@@ -1,0 +1,16 @@
+# No roles: every member is equal, with no signed operations
+
+Every member of a map can read and edit all of it. There are no read-only members and no admins in M0–M2, and **signed operations with per-member roles are ruled out**, not just deferred. Read-only would protect nothing that matters. Every member holds the full document, so a read-only member still sees the whole map, and roles could only restrict writing. Restricting writing doesn't fit Automerge either. Changes form a hash-linked graph, so a peer that rejects one change must also reject every change built on top of it, honest ones included. Peers that check permissions differently, or haven't checked yet, would end up with maps that no longer match. And in EVE the scouts are the ones doing most of the mapping, so a read-only scout role works against how the app is used.
+
+## Considered options
+
+- **Full roles with signed operations:** a keypair per member, and every peer checks every change against its author's role. Rejected, for the reasons above.
+- **Admin-signed control actions** (invites and revocation signed by an admin key, with edits open to everyone): deferred to M3+, when revocation is built. Revocation already creates a new map ID, secret and invite, so an admin public key can be added to the new map's invite then. Nothing in M0–M2 has to change for that.
+- **No roles:** chosen.
+
+## Consequences
+
+- M0–M2 hold no member or admin keys. Anyone holding the map secret can start a revocation, so kicking someone is a social decision, not one the software enforces.
+- The invite format must leave room for an admin public key later, via its version field. Until such a key exists, the first move to a new map has to be confirmed by members out of band, because a spy still in the map could otherwise send a fake one.
+- Each member writes under its own Automerge **actor ID**. It is random, created once per member (one installation's place in one map), stored locally and never reused across maps, so actor IDs can't link maps (see ADR 0003). `core` takes the actor ID from its caller and never derives it from anything machine-wide. Authorship is unsigned: it lets a group spot a vandal but proves nothing.
+- Vandalism has no undo, moderation or blocklist in M0–M2. Recovery uses the revocation mechanism: move to a new map ID and secret, seeded from the map's state as it was before the vandal's changes, using `heads()` and reading state at given heads (ADR 0002).
