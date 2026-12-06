@@ -96,7 +96,7 @@ The exchange at the start of every connection where both peers prove they hold t
 _Avoid_: Login, authentication (when meaning this exchange specifically)
 
 **Presence**:
-Which character is where, in which ship, and whether online. It is short-lived and never part of the map.
+Which character is where, in which ship, and whether online. It is short-lived and never part of the map. Presence from a member that hasn't been heard from recently is stale: still shown, marked with its age, until it is dropped.
 _Avoid_: Location (when meaning the shared, live state)
 
 **Layout**:
