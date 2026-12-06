@@ -1,0 +1,16 @@
+[package]
+name = "clipboard-poll"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Throwaway spike for "Task: verify background clipboard polling on GNOME Wayland" (#20).
+# Not part of the workspace and never merged.
+
+[dependencies]
+# Same backend the Tauri clipboard plugin uses: data-control first, X11 (Xwayland) fallback.
+arboard = { version = "3.7", features = ["wayland-data-control"] }
+# arboard logs which backend it fell back to at `warn` via the `log` crate.
+env_logger = "0.11"
+
+[workspace]
