@@ -8,6 +8,14 @@ A desktop wormhole mapper for EVE Online where every member keeps a full copy of
 The shared document a group of members edits together; it comes into being with one invite and its map secret.
 _Avoid_: Chain (when meaning the whole map), board, document
 
+**Epoch**:
+One continuous history of a map. A new epoch starts from a snapshot of the map's current state, and members on different epochs of a map don't sync with each other.
+_Avoid_: Generation, version
+
+**Re-base**:
+Starting a new epoch of a map from its current state, possibly leaving pruned systems and connections out.
+_Avoid_: Reset, compaction (compaction means tidying a member's local saved copy, not changing the history)
+
 **Chain**:
 A connected set of systems within a map, usually anchored at a home system. A map can hold several chains that aren't connected to each other.
 _Avoid_: Map (when meaning one connected set)
