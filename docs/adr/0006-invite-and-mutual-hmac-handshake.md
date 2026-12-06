@@ -1,0 +1,37 @@
+# Invite as a base32 string, and a mutual HMAC handshake bound to the dialed address
+
+An **invite** is `polarized:` followed by lowercase base32 (no padding) of a binary payload: a version byte, the map ID (16 random bytes), the map secret (32 random bytes), the map name (at most 64 UTF-8 bytes), an ordered list of up to 8 onion addresses (most reliably online first), and a 4-byte truncated SHA-256 checksum that catches truncated pastes. It carries no epoch, because a joiner starts empty and adopts its first peer's epoch (ADR 0002). It has no expiry, since nothing could enforce one, and doesn't say who sent it. Base32 is about 20% longer than base64url (around 295 characters with three addresses), but it survives EVE mail, EVE chat and Discord without case changes, `-`/`_` mangling or false auto-linking. A reader **rejects** any version it doesn't know.
+
+The **membership handshake** is a mutual challenge-response, and the listener proves first:
+
+1. D→L `Hello { proto_version, map_id, nonce_D, dialer_onion, dialed_onion }`
+2. L→D `Challenge { nonce_L, proof_L }`
+3. D→L `Proof { proof_D }`
+4. D→L `Doc { epoch: Option<Epoch> }` (`None` means a joiner with an empty document)
+5. L→D `Accept { epoch }` or `Refuse(EpochMismatch | NoDocument)`
+
+`K = HKDF-SHA256(ikm = secret, salt = map_id, info = "polarized/handshake/v1")`. Each proof is `HMAC-SHA256(K, role label ‖ transcript)`, and the transcript covers the version, both nonces (32 random bytes each) and both onion addresses. Fresh nonces on both sides prevent replay. The epoch is exchanged only after both proofs, so non-members never learn it. After `Accept`, the same stream carries the sync session.
+
+## Why the transcript binds `dialed_onion`
+
+Without it, a non-member M whose address got into someone's peer list could accept A's connection, open its own to member B, and relay the proofs between them. M would then sit in the middle and read the sync in plaintext, because Tor only encrypts each leg separately. B refuses any `Hello` whose `dialed_onion` isn't its own address, and A's proof covers that field, so a relay can't succeed.
+
+## Why the dialer's onion address is claimed, not proven
+
+Onion services authenticate only the listener, so the dialer is anonymous to Tor. The dialer states its own address, and its proof covers that statement, so the address can't be altered in transit. A member could still lie about it, but any member can already vandalise the map (ADR 0004), and a lie only makes sync less efficient. Sync state stays keyed by onion address (ADR 0005).
+
+## Considered options
+
+- **Proving the dialer's address** with a signature from its onion identity key: more machinery, and Arti may not expose the key. Rejected for now.
+- **Calling back** to the claimed address: doubles the Tor setup per session. Rejected.
+- **Only the dialer proves membership:** a listener holding an old, revoked secret would then go undetected. Rejected in favour of mutual proof.
+- **An extra encryption layer on top of Tor:** Tor already encrypts end to end to the onion service. Rejected.
+- **base64url encoding:** shorter but more fragile in EVE chat and mail. Rejected.
+
+## Consequences
+
+- **Failures:** a bad proof or a map ID mismatch closes the stream without a reason, so there is no oracle. An unknown `proto_version` gets `Unsupported { supported range }` before auth. The handshake must finish within 30 s. Frames before auth are capped at 512 B. Each onion service limits concurrent unauthenticated handshakes and backs off after repeated failures. Nothing is written to disk before `Accept`.
+- **Epoch checks:** a joiner adopts the listener's epoch. Two empty members refuse each other (`NoDocument`). A peer with a lower `seq` is the stale one. Equal `seq` with a different `id` is refused until M4's winner rule.
+- There is one sync session per peer per map. If two members dial each other at once, the connection dialed by the lexicographically smaller onion address is kept.
+- **Revocation (M3+)** adds the admin public key as invite v2. The handshake's `proto_version` and HKDF label are versioned the same way. Moving to a new map is just a new invite, so v1 reserves nothing.
+- An invite **is** the secret: anyone who sees it is a member until a revocation. Any member can make one. It lists their own address first, then members' addresses they have seen recently.
