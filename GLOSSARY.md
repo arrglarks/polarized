@@ -5,7 +5,7 @@ A desktop wormhole mapper for EVE Online where every member keeps a full copy of
 ## Maps and space
 
 **Map**:
-The shared document a group of members edits together; it comes into being with one invite and its map secret.
+The shared document a group of members edits together, identified by its map ID and protected by its map secret. A map nobody else has joined (a personal map) is still a map.
 _Avoid_: Chain (when meaning the whole map), board, document
 
 **Chain**:
@@ -55,9 +55,17 @@ _Avoid_: Deleted, removed
 An EVE character logged in through SSO. One person often has several.
 _Avoid_: Pilot, player, toon
 
+**Installation**:
+One copy of the app on one machine, with its own data. It can belong to any number of maps and hold any number of characters.
+_Avoid_: Client, node, profile, account
+
 **Member**:
-One app installation that belongs to a map by holding its secret. It has one onion address and zero or more characters.
+One installation's place in one map: it holds that map's secret, has its own onion address in that map, and has the characters switched on for that map. An installation in three maps is three members, which other members can't tell are the same installation.
 _Avoid_: User, player, pilot
+
+**Active map**:
+The map an installation is showing in its main view and overlay; pasted signatures and manual edits go into it.
+_Avoid_: Current map, selected map
 
 **Peer**:
 A member as seen from the network: the other end of a sync session.
