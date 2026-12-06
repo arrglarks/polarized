@@ -83,6 +83,10 @@ _Avoid_: Current map, selected map
 A member as seen from the network: the other end of a sync session.
 _Avoid_: Node, client (when meaning a member)
 
+**Known peer**:
+A member that another member will try to reach for a map: one listed in its invite, or one it has already connected to.
+_Avoid_: Contact, bootstrap node
+
 **Invite**:
 The text a member sends privately to let someone join a map. It contains the map's secret, so anyone who sees it can join until the members move to a new map.
 _Avoid_: Link, code, token
