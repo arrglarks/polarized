@@ -1,0 +1,3 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; font-size: 13px; }
+html, body, #app { margin: 0; height: 100%; background: #0d1117; color: #c9d1d9; }
+* { box-sizing: border-box; }
