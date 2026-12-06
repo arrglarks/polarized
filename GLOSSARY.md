@@ -16,6 +16,10 @@ _Avoid_: Generation, version
 Starting a new epoch of a map from its current state, possibly leaving pruned systems and connections out.
 _Avoid_: Reset, compaction (compaction means tidying a member's local saved copy, not changing the history)
 
+**Compaction**:
+Folding a member's locally saved changes to a map into a single saved copy. It tidies storage on one installation and never changes the map's history or epoch.
+_Avoid_: Re-base, pruning
+
 **Chain**:
 A connected set of systems within a map, usually anchored at a home system. A map can hold several chains that aren't connected to each other.
 _Avoid_: Map (when meaning one connected set)
