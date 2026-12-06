@@ -79,6 +79,10 @@ _Avoid_: User, player, pilot
 The map an installation is showing in its main view and overlay; pasted signatures and manual edits go into it.
 _Avoid_: Current map, selected map
 
+**Selected system**:
+The system in the active map that pasted signatures go into. It follows the jumps of your character on that map until you pick a different system, and only one system is selected at a time.
+_Avoid_: Current system, focused system
+
 **Peer**:
 A member as seen from the network: the other end of a sync session.
 _Avoid_: Node, client (when meaning a member)
