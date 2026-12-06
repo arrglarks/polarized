@@ -83,6 +83,14 @@ _Avoid_: Current map, selected map
 A member as seen from the network: the other end of a sync session.
 _Avoid_: Node, client (when meaning a member)
 
+**Invite**:
+The text a member sends privately to let someone join a map. It contains the map's secret, so anyone who sees it can join until the members move to a new map.
+_Avoid_: Link, code, token
+
+**Membership handshake**:
+The exchange at the start of every connection where both peers prove they hold the map's secret without revealing it, and check they are on the same epoch, before any part of the map is sent.
+_Avoid_: Login, authentication (when meaning this exchange specifically)
+
 **Presence**:
 Which character is where, in which ship, and whether online. It is short-lived and never part of the map.
 _Avoid_: Location (when meaning the shared, live state)
