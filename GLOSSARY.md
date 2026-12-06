@@ -82,3 +82,7 @@ _Avoid_: Node, client (when meaning a member)
 **Presence**:
 Which character is where, in which ship, and whether online. It is short-lived and never part of the map.
 _Avoid_: Location (when meaning the shared, live state)
+
+**Layout**:
+Where each system sits in the map view. It is worked out automatically from the map, comes out the same for every member, and is never part of the map.
+_Avoid_: Positions (when meaning something members set or share)
