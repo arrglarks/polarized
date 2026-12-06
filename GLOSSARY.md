@@ -56,7 +56,7 @@ An EVE character logged in through SSO. One person often has several.
 _Avoid_: Pilot, player, toon
 
 **Member**:
-One app installation that belongs to a map by holding its secret. It has one onion address and may have several characters.
+One app installation that belongs to a map by holding its secret. It has one onion address and zero or more characters.
 _Avoid_: User, player, pilot
 
 **Peer**:
