@@ -20,7 +20,9 @@ polarized-runtime = { path = "../runtime" }
 serde = { version = "1", features = ["derive"] }
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 specta-typescript = "=0.0.15"
-tauri = { version = "2", features = [] }
+# Keep on the same minor release as @tauri-apps/api in ui/package.json; the
+# Tauri CLI refuses to build when they differ.
+tauri = { version = "~2.12", features = [] }
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 tokio = { version = "1", features = ["sync"] }
 
