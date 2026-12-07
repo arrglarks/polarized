@@ -53,6 +53,9 @@ impl From<polarized_runtime::MapId> for MapId {
 pub struct Installation {
     /// The map shown in the main view, or `null` when there are no maps.
     pub active_map: Option<MapId>,
+    /// How long before a wormhole's estimated expiry it counts as end of
+    /// life, in minutes. An installation setting, 240 (4 h) by default.
+    pub eol_threshold_minutes: u32,
 }
 
 /// Topic `maps`: every map this installation is in, ordered by name
@@ -110,10 +113,24 @@ pub enum Notice {
 pub struct CharacterId(pub u64);
 
 /// A moment as Unix milliseconds (UTC). A `number` in TypeScript.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Type)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
 #[serde(transparent)]
 #[specta(transparent = false, type = u32)]
 pub struct UtcMillis(pub i64);
+
+impl From<polarized_runtime::Timestamp> for UtcMillis {
+    fn from(t: polarized_runtime::Timestamp) -> Self {
+        Self(t.unix_millis())
+    }
+}
+
+/// A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Type)]
+#[serde(transparent)]
+#[specta(transparent = false, type = u32)]
+pub struct Kilograms(pub u64);
 
 /// Topic `characters`: every character logged in on this installation,
 /// ordered by name (ignoring case). Per-map switches join it with
@@ -321,6 +338,100 @@ pub struct ConnectionLine {
     pub b: u32,
     /// Its wormholes are gone. It still counts for layout until pruned.
     pub collapsed: bool,
+    /// The wormhole in system `a`.
+    pub a_wormhole: WormholeLine,
+    /// The wormhole in system `b`.
+    pub b_wormhole: WormholeLine,
+    /// When the connection was first seen; members may override it.
+    pub first_seen: UtcMillis,
+    /// What members saw in game, each with when it was reported.
+    pub reported: Reported,
+    /// When it should reach end of life and expire, from its hole type and
+    /// reported state. `null` when collapsed or when nothing is known to go
+    /// on. The UI counts down to these itself: they don't change as time
+    /// passes, so time passing never causes a push.
+    pub estimate: Option<EstimateTimes>,
+}
+
+/// One end of a connection: the wormhole in one system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct WormholeLine {
+    /// The system this wormhole is in.
+    pub system: u32,
+    /// `ABC-123`, if known.
+    pub sig_id: Option<String>,
+    /// Such as `H296` or `K162`, if known.
+    pub hole_type: Option<String>,
+    /// What static data says about the hole type. A K162 has no data of its
+    /// own, so it shows the other end's lifetime and mass once that end's
+    /// type is known, leading to the other end's system.
+    pub details: Option<HoleTypeDetails>,
+}
+
+/// A hole type's static data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct HoleTypeDetails {
+    /// How long the wormhole lives after it spawns.
+    pub lifetime_minutes: u32,
+    /// Total mass it can pass before it collapses.
+    pub max_mass_kg: Kilograms,
+    /// The heaviest ship that fits through.
+    pub max_jump_mass_kg: Kilograms,
+    /// The short class it leads to, as in [`SystemCard::class`].
+    pub leads_to: Option<String>,
+}
+
+/// A connection's reported state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct Reported {
+    /// When end of life was reported.
+    pub eol: Option<UtcMillis>,
+    pub mass: Option<MassReport>,
+    /// When the connection was marked collapsed.
+    pub collapsed: Option<UtcMillis>,
+}
+
+/// A reported mass reduction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct MassReport {
+    pub mass: MassState,
+    pub at: UtcMillis,
+}
+
+/// How much mass a wormhole has left, as seen in game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum MassState {
+    /// Under half its mass left.
+    Reduced,
+    /// Under 10% of its mass left.
+    Critical,
+}
+
+impl From<polarized_runtime::MassState> for MassState {
+    fn from(m: polarized_runtime::MassState) -> Self {
+        match m {
+            polarized_runtime::MassState::Reduced => Self::Reduced,
+            polarized_runtime::MassState::Critical => Self::Critical,
+        }
+    }
+}
+
+impl From<MassState> for polarized_runtime::MassState {
+    fn from(m: MassState) -> Self {
+        match m {
+            MassState::Reduced => Self::Reduced,
+            MassState::Critical => Self::Critical,
+        }
+    }
+}
+
+/// A connection's estimate as absolute times. Before `eol_at` it is fresh,
+/// from `eol_at` it is at end of life, and from `expires_at` it has likely
+/// expired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct EstimateTimes {
+    pub eol_at: UtcMillis,
+    pub expires_at: UtcMillis,
 }
 
 /// A system found by [`search_systems`](crate::Shell::search_systems).

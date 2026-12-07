@@ -50,7 +50,8 @@ export interface Layout {
 /** Size of a system card, in pixels. */
 export const CARD = { width: 168, height: 64 } as const;
 const NODE_SEP = 14;
-const RANK_SEP = 56;
+/** Gap between columns: wide enough for a connection's countdown label. */
+const RANK_SEP = 150;
 /** Vertical gap between chains and before the group below them. */
 const GROUP_GAP = 40;
 /** Single systems per row in the group below the chains. */

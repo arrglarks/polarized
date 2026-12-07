@@ -8,8 +8,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_esi::{Browser, Characters, Keychain, OsKeychain, SsoConfig, SystemBrowser};
 use polarized_runtime::{
-    Character, EditError, Installation, MapName, MapState, Member, MemberError, OpenError, SigId,
-    Signature, Status, SystemId, Timestamp, looks_like_scanner_paste,
+    Character, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Installation, MapName, MapState,
+    Member, MemberError, OpenError, SigId, Signature, Status, SystemId, Timestamp, Wormhole,
+    looks_like_scanner_paste,
 };
 use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
@@ -22,6 +23,12 @@ use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, MapId, Notice, S
 /// How long after an `active_map_view` push further changes are held back
 /// and combined into one push (ADR 0008).
 pub const COMBINE_WINDOW: Duration = Duration::from_millis(100);
+
+/// The EOL threshold unless the user changes it: 4 h.
+const DEFAULT_EOL_THRESHOLD_MINUTES: u32 = (DEFAULT_EOL_THRESHOLD.as_secs() / 60) as u32;
+
+/// The longest EOL threshold the user can set: 24 h.
+pub const MAX_EOL_THRESHOLD_MINUTES: u32 = 24 * 60;
 
 /// An event the UI receives: a topic or a [`Notice`].
 pub trait UiEvent: tauri_specta::Event + Serialize + Clone + Send + 'static {}
@@ -92,6 +99,8 @@ struct Shared<S> {
 struct Model {
     names: BTreeMap<polarized_runtime::MapId, String>,
     active: Option<polarized_runtime::MapId>,
+    /// The installation's EOL threshold, in minutes.
+    eol_threshold_minutes: u32,
     /// Each map's selected system: where scanner pastes go. A UI idea, not
     /// part of the map, so it isn't saved.
     selected: BTreeMap<polarized_runtime::MapId, SystemId>,
@@ -123,6 +132,7 @@ impl Model {
     fn installation(&self) -> topic::Installation {
         topic::Installation {
             active_map: self.active.map(MapId::from),
+            eol_threshold_minutes: self.eol_threshold_minutes,
         }
     }
 
@@ -185,7 +195,13 @@ impl<S: Sink> Shell<S> {
                 .into_iter()
                 .map(|c| (c.id, c.name)),
         );
-        let mut model = Model::default();
+        let mut model = Model {
+            eol_threshold_minutes: installation
+                .settings()
+                .eol_threshold_minutes
+                .unwrap_or(DEFAULT_EOL_THRESHOLD_MINUTES),
+            ..Model::default()
+        };
         let members = installation.members();
         for member in &members {
             match member.state().await {
@@ -494,6 +510,108 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Sets the sig ID and hole type of the wormhole in `system` at one end of
+    /// `connection` (`"low:high"`). Blank values clear them. The hole type
+    /// must be one static data knows.
+    pub async fn set_wormhole(
+        &self,
+        map_id: MapId,
+        connection: String,
+        system: u32,
+        sig_id: Option<String>,
+        hole_type: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let id = connection_id(&connection)?;
+        let blank_to_none =
+            |s: Option<String>| s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+        let sig_id = blank_to_none(sig_id)
+            .map(|s| SigId::parse(&s))
+            .transpose()?;
+        let hole_type = blank_to_none(hole_type)
+            .map(|t| map_view::known_hole_type(&t))
+            .transpose()?;
+        member
+            .set_wormhole(id, SystemId(system), Wormhole { sig_id, hole_type })
+            .await?;
+        Ok(())
+    }
+
+    /// Records that `connection` was seen at end of life just now.
+    pub async fn report_eol(&self, map_id: MapId, connection: String) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .report_eol(connection_id(&connection)?, now())
+            .await?;
+        Ok(())
+    }
+
+    /// Records that `connection`'s mass was seen reduced or critical just now.
+    pub async fn report_mass(
+        &self,
+        map_id: MapId,
+        connection: String,
+        mass: topic::MassState,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .report_mass(connection_id(&connection)?, mass.into(), now())
+            .await?;
+        Ok(())
+    }
+
+    /// Marks `connection` collapsed. It stays on the map, with no estimate.
+    pub async fn mark_collapsed(
+        &self,
+        map_id: MapId,
+        connection: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .mark_collapsed(connection_id(&connection)?, now())
+            .await?;
+        Ok(())
+    }
+
+    /// Overrides when `connection` was first seen.
+    pub async fn set_first_seen(
+        &self,
+        map_id: MapId,
+        connection: String,
+        at: topic::UtcMillis,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .set_first_seen(connection_id(&connection)?, Timestamp(at.0))
+            .await?;
+        Ok(())
+    }
+
+    /// Sets how long before expiry a wormhole counts as end of life, from 1
+    /// minute to 24 hours, and remembers it across restarts.
+    pub async fn set_eol_threshold(&self, minutes: u32) -> Result<(), CommandError> {
+        if !(1..=MAX_EOL_THRESHOLD_MINUTES).contains(&minutes) {
+            return Err(CommandError::new(
+                ErrorKind::InvalidArgument,
+                format!(
+                    "the EOL threshold must be from 1 minute to 24 hours, not {minutes} minutes"
+                ),
+            ));
+        }
+        let _switching = self.switching.lock().await;
+        self.shared
+            .installation
+            .update_settings(move |s| s.eol_threshold_minutes = Some(minutes))
+            .await?;
+        let mut model = self.model();
+        if model.eol_threshold_minutes != minutes {
+            model.eol_threshold_minutes = minutes;
+            self.push_installation(&model);
+            self.shared.view_changed.notify_one();
+        }
+        Ok(())
+    }
+
     /// Up to 20 solar systems whose name starts with `query`, ignoring case.
     pub fn search_systems(&self, query: String) -> Vec<SystemHit> {
         map_view::search(&query)
@@ -677,8 +795,15 @@ impl<S: Sink> Shared<S> {
             .map(|((_, system), offer)| (*system, offer.sig_ids.clone()))
             .collect();
         let selected = model.selected.get(&id).copied();
+        let eol_threshold = Duration::from_secs(u64::from(model.eol_threshold_minutes) * 60);
         Ok(topic::ActiveMapView {
-            map: Some(map_view::build(id, &state, selected, &offers)),
+            map: Some(map_view::build(
+                id,
+                &state,
+                selected,
+                &offers,
+                eol_threshold,
+            )),
         })
     }
 
@@ -749,6 +874,11 @@ fn now() -> Timestamp {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     Timestamp(i64::try_from(millis).unwrap_or(i64::MAX))
+}
+
+fn connection_id(text: &str) -> Result<ConnectionId, CommandError> {
+    text.parse()
+        .map_err(|e| CommandError::new(ErrorKind::InvalidArgument, e))
 }
 
 fn not_on_map(system: SystemId) -> CommandError {

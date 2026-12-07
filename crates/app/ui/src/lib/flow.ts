@@ -4,11 +4,14 @@
  * hand (#17); pan and zoom stay with Svelte Flow and are local.
  */
 import type { Edge, Node } from "@xyflow/svelte";
-import type { MapView, SystemCard } from "./bindings";
+import type { ConnectionLine, MapView, SystemCard } from "./bindings";
 import { layout } from "./layout";
 
 export type SystemNode = Node<{ card: SystemCard }, "system">;
-export type ConnectionEdge = Edge<{ collapsed: boolean; crossLink: boolean }>;
+export type ConnectionEdge = Edge<
+  { collapsed: boolean; crossLink: boolean; line: ConnectionLine },
+  "connection"
+>;
 
 export function flowGraph(
   view: MapView,
@@ -27,16 +30,21 @@ export function flowGraph(
       selected: card.id === selected,
     }),
   );
+  const lines = new Map(view.connections.map((c) => [c.id, c]));
   const edges = laid.edges.map(
     (e): ConnectionEdge => ({
       id: e.id,
+      type: "connection",
       source: String(e.source),
       target: String(e.target),
-      data: { collapsed: e.collapsed, crossLink: e.crossLink },
+      data: {
+        collapsed: e.collapsed,
+        crossLink: e.crossLink,
+        line: lines.get(e.id)!,
+      },
       class: [e.collapsed && "collapsed", e.crossLink && "cross-link"]
         .filter(Boolean)
         .join(" "),
-      label: e.collapsed ? "collapsed" : undefined,
       ariaLabel: e.collapsed ? "Collapsed connection" : "Open connection",
       selectable: false,
       deletable: false,

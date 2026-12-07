@@ -219,3 +219,73 @@ pub async fn remove_signatures(
 ) -> Result<(), CommandError> {
     shell.remove_signatures(map_id, system_id, sig_ids).await
 }
+
+/// Sets the sig ID and hole type of the wormhole in `system_id` at one end
+/// of `connection` (`"low:high"`). Blank values clear them.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_wormhole(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    connection: String,
+    system_id: u32,
+    sig_id: Option<String>,
+    hole_type: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_wormhole(map_id, connection, system_id, sig_id, hole_type)
+        .await
+}
+
+/// Records that a connection was seen at end of life just now.
+#[tauri::command]
+#[specta::specta]
+pub async fn report_eol(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    connection: String,
+) -> Result<(), CommandError> {
+    shell.report_eol(map_id, connection).await
+}
+
+/// Records that a connection's mass was seen reduced or critical just now.
+#[tauri::command]
+#[specta::specta]
+pub async fn report_mass(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    connection: String,
+    mass: topic::MassState,
+) -> Result<(), CommandError> {
+    shell.report_mass(map_id, connection, mass).await
+}
+
+/// Marks a connection collapsed. It stays on the map with no estimate.
+#[tauri::command]
+#[specta::specta]
+pub async fn mark_collapsed(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    connection: String,
+) -> Result<(), CommandError> {
+    shell.mark_collapsed(map_id, connection).await
+}
+
+/// Overrides when a connection was first seen.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_first_seen(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    connection: String,
+    at: topic::UtcMillis,
+) -> Result<(), CommandError> {
+    shell.set_first_seen(map_id, connection, at).await
+}
+
+/// Sets the installation's EOL threshold, in minutes (1 to 1440).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_eol_threshold(shell: AppShell<'_>, minutes: u32) -> Result<(), CommandError> {
+    shell.set_eol_threshold(minutes).await
+}

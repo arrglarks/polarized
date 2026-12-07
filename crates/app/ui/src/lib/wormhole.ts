@@ -1,0 +1,78 @@
+/**
+ * How a connection's estimate reads at a given moment. Rust resolves the
+ * estimate into absolute times (ADR 0008); the UI only compares them with
+ * its own clock, so time passing never needs a push.
+ */
+import type { ConnectionLine, MassState } from "./bindings";
+
+/** Where a connection is in its life at some moment. */
+export type LifeState = "fresh" | "eol" | "expired" | "collapsed" | "unknown";
+
+export function lifeState(line: ConnectionLine, now: number): LifeState {
+  if (line.collapsed) return "collapsed";
+  const e = line.estimate;
+  if (e === null) return "unknown";
+  if (now >= e.expires_at) return "expired";
+  if (now >= e.eol_at) return "eol";
+  return "fresh";
+}
+
+/** `ms` left, as `3h 07m`, or `12m 05s` in the last hour. */
+export function countdown(ms: number): string {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  const two = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}h ${two(m)}m` : `${m}m ${two(s)}s`;
+}
+
+const MASS: Record<MassState, string> = { Reduced: "reduced", Critical: "crit" };
+
+/** The short text drawn on a connection's line at `now`. */
+export function connectionLabel(line: ConnectionLine, now: number): string {
+  const state = lifeState(line, now);
+  if (state === "collapsed") return "collapsed";
+  const parts: string[] = [];
+  const e = line.estimate;
+  if (e !== null) {
+    if (state === "fresh") parts.push(`EOL in ${countdown(e.eol_at - now)}`);
+    else if (state === "eol") parts.push(`EOL · ${countdown(e.expires_at - now)}`);
+    else parts.push("likely expired");
+  }
+  const mass = line.reported.mass;
+  if (mass !== null) parts.push(MASS[mass.mass]);
+  return parts.join(" · ");
+}
+
+/** A hole type's lifetime, as `24h` or `4h 30m`. */
+export function lifetimeText(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+/** A mass, as `3.3B kg` or `375M kg`. */
+export function massText(kg: number): string {
+  if (kg >= 1e9) return `${+(kg / 1e9).toFixed(2)}B kg`;
+  if (kg >= 1e6) return `${+(kg / 1e6).toFixed(2)}M kg`;
+  return `${kg} kg`;
+}
+
+/** `ms` as a `datetime-local` input value in local time, to the minute. */
+export function toLocalInput(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return (
+    `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}` +
+    `T${two(d.getHours())}:${two(d.getMinutes())}`
+  );
+}
+
+/** A `datetime-local` input value as Unix ms, or `null` if it isn't one. */
+export function fromLocalInput(text: string): number | null {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)$/.exec(text);
+  if (m === null) return null;
+  const [y, mo, d, h, mi] = m.slice(1).map(Number);
+  return new Date(y, mo - 1, d, h, mi).getTime();
+}

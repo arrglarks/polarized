@@ -2,24 +2,31 @@
 //! card shows through static data (`polarized-sde`).
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
-use polarized_runtime::{MapId, MapState, SigId, SystemId};
+use polarized_runtime::{
+    Connection, HoleType, HoleTypes, MapId, MapState, SigId, SystemId, Timestamp, Wormhole,
+};
 use polarized_sde::{EffectKind, Sde};
 
 use crate::error::{CommandError, ErrorKind};
-use crate::topic::{ConnectionLine, MapView, SignatureLine, Static, SystemCard, SystemHit};
+use crate::topic::{
+    ConnectionLine, EstimateTimes, HoleTypeDetails, Kilograms, MapView, MassReport, Reported,
+    SignatureLine, Static, SystemCard, SystemHit, WormholeLine,
+};
 
 /// How many systems a search returns at most.
 const SEARCH_LIMIT: usize = 20;
 
 /// The view of the map `map_id` in `state`, with `selected` as the selected
-/// system (if it is shown) and `offers` as the sig IDs offered for removal
-/// in each system.
+/// system (if it is shown), `offers` as the sig IDs offered for removal
+/// in each system, and estimates using `eol_threshold`.
 pub(crate) fn build(
     map_id: MapId,
     state: &MapState,
     selected: Option<SystemId>,
     offers: &BTreeMap<SystemId, Vec<SigId>>,
+    eol_threshold: Duration,
 ) -> MapView {
     let homes: Vec<SystemId> = state
         .homes
@@ -67,12 +74,7 @@ pub(crate) fn build(
     let connections = state
         .connections
         .values()
-        .map(|c| ConnectionLine {
-            id: c.id.to_string(),
-            a: c.id.low().0,
-            b: c.id.high().0,
-            collapsed: c.collapsed.is_some(),
-        })
+        .map(|c| connection_line(c, eol_threshold))
         .collect();
     MapView {
         map_id: map_id.into(),
@@ -81,6 +83,74 @@ pub(crate) fn build(
         systems,
         connections,
         selected,
+    }
+}
+
+fn connection_line(c: &Connection, eol_threshold: Duration) -> ConnectionLine {
+    let (low, high) = (c.id.low(), c.id.high());
+    // The estimate's times don't depend on the time it is asked at, only
+    // its status does, and the UI works the status out as it counts down.
+    let estimate = polarized_runtime::estimate(c, Sde::embedded(), eol_threshold, Timestamp(0))
+        .map(|e| EstimateTimes {
+            eol_at: e.eol_at.into(),
+            expires_at: e.expires_at.into(),
+        });
+    ConnectionLine {
+        id: c.id.to_string(),
+        a: low.0,
+        b: high.0,
+        collapsed: c.collapsed.is_some(),
+        a_wormhole: wormhole_line(low, &c.low_wormhole, high, &c.high_wormhole),
+        b_wormhole: wormhole_line(high, &c.high_wormhole, low, &c.low_wormhole),
+        first_seen: c.first_seen.into(),
+        reported: Reported {
+            eol: c.eol.as_ref().map(|r| r.at.into()),
+            mass: c.mass.as_ref().map(|r| MassReport {
+                mass: r.value.into(),
+                at: r.at.into(),
+            }),
+            collapsed: c.collapsed.as_ref().map(|r| r.at.into()),
+        },
+        estimate,
+    }
+}
+
+/// The wormhole `w` in `system`, whose other end is `far_w` in `far`.
+fn wormhole_line(system: SystemId, w: &Wormhole, far: SystemId, far_w: &Wormhole) -> WormholeLine {
+    let sde = Sde::embedded();
+    let details = w.hole_type.as_ref().and_then(|t| match sde.lookup(t) {
+        Some(info) => Some(details(info, info.target)),
+        // A K162 is the far end of the other end's type: same lifetime and
+        // mass, leading to the other end's system.
+        None if is_k162(t) => far_w
+            .hole_type
+            .as_ref()
+            .filter(|t| !is_k162(t))
+            .and_then(|t| sde.lookup(t))
+            .map(|info| details(info, sde.system(far).and_then(|s| s.class))),
+        None => None,
+    });
+    WormholeLine {
+        system: system.0,
+        sig_id: w.sig_id.as_ref().map(SigId::to_string),
+        hole_type: w.hole_type.as_ref().map(HoleType::to_string),
+        details,
+    }
+}
+
+fn is_k162(t: &HoleType) -> bool {
+    t.as_str() == "K162"
+}
+
+fn details(
+    info: polarized_runtime::HoleTypeInfo,
+    leads_to: Option<polarized_runtime::TargetClass>,
+) -> HoleTypeDetails {
+    HoleTypeDetails {
+        lifetime_minutes: u32::try_from(info.lifetime.as_secs() / 60).unwrap_or(u32::MAX),
+        max_mass_kg: Kilograms(info.max_mass_kg),
+        max_jump_mass_kg: Kilograms(info.max_jump_mass_kg),
+        leads_to: leads_to.map(class_name),
     }
 }
 
@@ -114,6 +184,16 @@ pub(crate) fn known_system(id: u32) -> Result<SystemId, CommandError> {
             ErrorKind::InvalidArgument,
             format!("there is no solar system with ID {id}"),
         )),
+    }
+}
+
+/// `text` as a hole type static data knows, such as `H296` or `K162`.
+pub(crate) fn known_hole_type(text: &str) -> Result<HoleType, CommandError> {
+    let invalid = |e: &dyn std::fmt::Display| CommandError::new(ErrorKind::InvalidArgument, e);
+    let hole_type = HoleType::parse(text).map_err(|e| invalid(&e))?;
+    match Sde::embedded().hole_type(&hole_type) {
+        Some(_) => Ok(hole_type),
+        None => Err(invalid(&format!("there is no wormhole type {hole_type}"))),
     }
 }
 

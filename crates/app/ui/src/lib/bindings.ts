@@ -58,6 +58,21 @@ export const commands = {
 	setSignature: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, group: SignatureGroup, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature", { mapId, systemId, sigId, scanGroup, group, name }, options),
 	/**  Removes these signatures from a system. */
 	removeSignatures: (mapId: MapId, systemId: number, sigIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signatures", { mapId, systemId, sigIds }, options),
+	/**
+	 *  Sets the sig ID and hole type of the wormhole in `system_id` at one end
+	 *  of `connection` (`"low:high"`). Blank values clear them.
+	 */
+	setWormhole: (mapId: MapId, connection: string, systemId: number, sigId: string | null, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_wormhole", { mapId, connection, systemId, sigId, holeType }, options),
+	/**  Records that a connection was seen at end of life just now. */
+	reportEol: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_eol", { mapId, connection }, options),
+	/**  Records that a connection's mass was seen reduced or critical just now. */
+	reportMass: (mapId: MapId, connection: string, mass: MassState, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_mass", { mapId, connection, mass }, options),
+	/**  Marks a connection collapsed. It stays on the map with no estimate. */
+	markCollapsed: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("mark_collapsed", { mapId, connection }, options),
+	/**  Overrides when a connection was first seen. */
+	setFirstSeen: (mapId: MapId, connection: string, at: UtcMillis, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_first_seen", { mapId, connection, at }, options),
+	/**  Sets the installation's EOL threshold, in minutes (1 to 1440). */
+	setEolThreshold: (minutes: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eol_threshold", { minutes }, options),
 };
 
 /** Events */
@@ -138,6 +153,21 @@ export type ConnectionLine = {
 	b: number,
 	/**  Its wormholes are gone. It still counts for layout until pruned. */
 	collapsed: boolean,
+	/**  The wormhole in system `a`. */
+	a_wormhole: WormholeLine,
+	/**  The wormhole in system `b`. */
+	b_wormhole: WormholeLine,
+	/**  When the connection was first seen; members may override it. */
+	first_seen: UtcMillis,
+	/**  What members saw in game, each with when it was reported. */
+	reported: Reported,
+	/**
+	 *  When it should reach end of life and expire, from its hole type and
+	 *  reported state. `null` when collapsed or when nothing is known to go
+	 *  on. The UI counts down to these itself: they don't change as time
+	 *  passes, so time passing never causes a push.
+	 */
+	estimate: EstimateTimes | null,
 };
 
 /**  What sort of failure a [`CommandError`] is. */
@@ -165,11 +195,41 @@ export type ErrorKind =
 /**  The OS keychain, where refresh tokens are kept, couldn't be used. */
 "Keychain";
 
+/**
+ *  A connection's estimate as absolute times. Before `eol_at` it is fresh,
+ *  from `eol_at` it is at end of life, and from `expires_at` it has likely
+ *  expired.
+ */
+export type EstimateTimes = {
+	eol_at: UtcMillis,
+	expires_at: UtcMillis,
+};
+
+/**  A hole type's static data. */
+export type HoleTypeDetails = {
+	/**  How long the wormhole lives after it spawns. */
+	lifetime_minutes: number,
+	/**  Total mass it can pass before it collapses. */
+	max_mass_kg: Kilograms,
+	/**  The heaviest ship that fits through. */
+	max_jump_mass_kg: Kilograms,
+	/**  The short class it leads to, as in [`SystemCard::class`]. */
+	leads_to: string | null,
+};
+
 /**  Topic `installation`: installation-wide state. Tor status joins it in M2. */
 export type Installation = {
 	/**  The map shown in the main view, or `null` when there are no maps. */
 	active_map: MapId | null,
+	/**
+	 *  How long before a wormhole's estimated expiry it counts as end of
+	 *  life, in minutes. An installation setting, 240 (4 h) by default.
+	 */
+	eol_threshold_minutes: number,
 };
+
+/**  A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`]. */
+export type Kilograms = number;
 
 /**  One map in the [`Maps`] topic. */
 export type MapEntry = {
@@ -217,6 +277,19 @@ export type Maps = {
 	maps: MapEntry[],
 };
 
+/**  A reported mass reduction. */
+export type MassReport = {
+	mass: MassState,
+	at: UtcMillis,
+};
+
+/**  How much mass a wormhole has left, as seen in game. */
+export type MassState = 
+/**  Under half its mass left. */
+"Reduced" | 
+/**  Under 10% of its mass left. */
+"Critical";
+
 /**  A one-off message for the user, not state: shown once and forgotten. */
 export type Notice = 
 /**  Something that wasn't the direct result of a command went wrong. */
@@ -236,6 +309,15 @@ missing: string[] } |
  *  changed. Text that doesn't look like a scan is ignored without one.
  */
 { kind: "PasteIgnored"; reason: string };
+
+/**  A connection's reported state. */
+export type Reported = {
+	/**  When end of life was reported. */
+	eol: UtcMillis | null,
+	mass: MassReport | null,
+	/**  When the connection was marked collapsed. */
+	collapsed: UtcMillis | null,
+};
 
 /**  The probe scanner's top-level category. */
 export type ScanGroup = "Signature" | "Anomaly";
@@ -305,6 +387,22 @@ export type SystemHit = {
 
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */
 export type UtcMillis = number;
+
+/**  One end of a connection: the wormhole in one system. */
+export type WormholeLine = {
+	/**  The system this wormhole is in. */
+	system: number,
+	/**  `ABC-123`, if known. */
+	sig_id: string | null,
+	/**  Such as `H296` or `K162`, if known. */
+	hole_type: string | null,
+	/**
+	 *  What static data says about the hole type. A K162 has no data of its
+	 *  own, so it shows the other end's lifetime and mass once that end's
+	 *  type is known, leading to the other end's system.
+	 */
+	details: HoleTypeDetails | null,
+};
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

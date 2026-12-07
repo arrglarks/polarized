@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { MapView, SystemCard } from "./bindings";
+import type { ConnectionLine, MapView, SystemCard } from "./bindings";
 import { flowGraph } from "./flow";
 
 const HOME = 31000709;
@@ -24,14 +24,34 @@ function card(id: number, extra: Partial<SystemCard> = {}): SystemCard {
   };
 }
 
+function link(a: number, b: number, collapsed: boolean): ConnectionLine {
+  const end = (system: number) => ({
+    system,
+    sig_id: null,
+    hole_type: null,
+    details: null,
+  });
+  return {
+    id: `${a}:${b}`,
+    a,
+    b,
+    collapsed,
+    a_wormhole: end(a),
+    b_wormhole: end(b),
+    first_seen: 0,
+    reported: { eol: null, mass: null, collapsed: collapsed ? 1 : null },
+    estimate: null,
+  };
+}
+
 const view: MapView = {
   map_id: "00".repeat(16),
   name: "Home",
   homes: [HOME],
   systems: [card(JITA), card(NEXT), card(HOME, { home: true })],
   connections: [
-    { id: `${JITA}:${NEXT}`, a: JITA, b: NEXT, collapsed: true },
-    { id: `${NEXT}:${HOME}`, a: NEXT, b: HOME, collapsed: false },
+    link(JITA, NEXT, true),
+    link(NEXT, HOME, false),
   ],
   selected: null,
 };
@@ -69,6 +89,15 @@ describe("flowGraph", () => {
     ]);
     expect(edges[0].class).toContain("collapsed");
     expect(edges[1].class ?? "").not.toContain("collapsed");
+  });
+
+  test("each connection edge carries its whole line, for its countdown", () => {
+    const { edges } = flowGraph(view, null);
+
+    for (const e of edges) {
+      expect(e.type).toBe("connection");
+      expect(e.data?.line.id).toBe(e.id);
+    }
   });
 
   test("the selected system stays selected across updates", () => {
