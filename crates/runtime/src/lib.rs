@@ -1,0 +1,414 @@
+//! Polarized runtime: runs every map an installation belongs to (ADR 0007).
+//!
+//! `app` and the later headless member depend on this crate alone for maps.
+//! It has no Tauri, ESI or UI code.
+//!
+//! # Use
+//!
+//! ```no_run
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! use polarized_core::{MapName, System, SystemId, Timestamp};
+//! use polarized_runtime::{Installation, Status};
+//!
+//! let installation = Installation::open("/path/to/data").await?;
+//! let member = installation.create_map(MapName::new("Home".into())?).await?;
+//! let mut status = member.status();
+//! member.put_system(System::new(SystemId(31000001), Timestamp(0))).await?; // on disk now
+//! let Ok(Status::Changed { heads }) = status.try_recv() else { unreachable!() };
+//! let state = member.state().await?;
+//! installation.shutdown().await?;
+//! # Ok(()) }
+//! ```
+//!
+//! - [`Installation::open`] takes a data directory (see `polarized-store`),
+//!   loads every map in it and returns with each one editable. There's no
+//!   transport in M1, so the installation is a single-player mapper.
+//! - Each map is a [`Member`]: a cheap, cloneable handle to **one actor task**
+//!   that exclusively owns the map's document and files. Edits and reads reach
+//!   it over a channel, never through a shared lock.
+//! - Edits return once persisted and send one [`Status::Changed`] each.
+//! - [`Installation::shutdown`] compacts every map and stops its actor, within
+//!   [`SHUTDOWN_TIMEOUT`].
+//!
+//! Persistence (ADR 0005): each change goes into its own file before the edit
+//! returns. After more than [`polarized_store::MAX_CHANGE_FILES`] change files,
+//! and on clean shutdown, the actor folds them into a new snapshot. On open,
+//! change files left by a crash are applied again.
+//!
+//! # Not here yet
+//!
+//! M2 adds the transport: `open` gains a transport argument, and per-peer sync
+//! sessions send their work to the same actor queue edits use. `join(invite)`,
+//! `leave`, `record_jump`, `apply_scan`, switches and the Tor bootstrap stream
+//! come in later tickets.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use polarized_core::{
+    ActorId, DocumentId, EditError, LoadError, MapDocument, MapId, MapName, ReadError,
+};
+use polarized_store::{DataDir, MapFiles, MapRecord, MapSecret};
+use tokio::task::JoinHandle;
+
+mod member;
+
+pub use member::{Member, Status};
+pub use polarized_store::StoreError;
+
+/// How long [`Installation::shutdown`] waits for every map to stop.
+pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// One copy of the app on one machine, with its own data directory, running
+/// every map it belongs to.
+///
+/// Methods take `&self`, so it can sit in shared app state. Holds the data
+/// directory's `LOCK` until [`Installation::shutdown`] (or until it and every
+/// [`Member`] are dropped).
+#[derive(Debug)]
+pub struct Installation {
+    state: Mutex<State>,
+}
+
+#[derive(Debug)]
+struct State {
+    /// `None` once shut down.
+    data_dir: Option<Arc<DataDir>>,
+    members: BTreeMap<MapId, Running>,
+}
+
+#[derive(Debug)]
+struct Running {
+    member: Member,
+    task: JoinHandle<Result<(), StoreError>>,
+}
+
+impl Installation {
+    /// Opens the installation in `data_dir`, creating it if needed, and starts
+    /// every map in it.
+    ///
+    /// Works fully offline: it returns once the maps are loaded from disk.
+    /// Fails if another installation has the directory open
+    /// ([`OpenError::Locked`]) or it was written by a newer version
+    /// ([`OpenError::NewerFormat`]).
+    pub async fn open(data_dir: impl Into<PathBuf>) -> Result<Self, OpenError> {
+        let root = data_dir.into();
+        let (dir, maps) = tokio::task::spawn_blocking(move || {
+            let dir = DataDir::open(root)?;
+            let maps = dir
+                .maps()?
+                .into_iter()
+                .map(|files| Ok((load_document(&files)?, files)))
+                .collect::<Result<Vec<_>, OpenError>>()?;
+            Ok::<_, OpenError>((dir, maps))
+        })
+        .await
+        .expect("opening the data directory panicked")?;
+
+        let members = maps
+            .into_iter()
+            .map(|(doc, files)| {
+                let (member, task) = member::spawn(doc, files);
+                (member.map_id(), Running { member, task })
+            })
+            .collect();
+        Ok(Self {
+            state: Mutex::new(State {
+                data_dir: Some(Arc::new(dir)),
+                members,
+            }),
+        })
+    }
+
+    /// Every map this installation is in, ordered by map ID.
+    pub fn members(&self) -> Vec<Member> {
+        self.lock()
+            .members
+            .values()
+            .map(|r| r.member.clone())
+            .collect()
+    }
+
+    /// The member for `map_id`, if this installation is in that map.
+    pub fn member(&self, map_id: MapId) -> Option<Member> {
+        self.lock().members.get(&map_id).map(|r| r.member.clone())
+    }
+
+    /// Creates a new map named `name`, with a fresh random map ID, map secret,
+    /// actor ID and onion nickname, and starts its member. The map is on disk
+    /// when this returns.
+    pub async fn create_map(&self, name: MapName) -> Result<Member, CreateMapError> {
+        let dir = self
+            .lock()
+            .data_dir
+            .clone()
+            .ok_or(CreateMapError::ShutDown)?;
+
+        let map_id = MapId(random());
+        let actor_id = ActorId(random::<16>().to_vec());
+        let mut doc = MapDocument::create(map_id, name, actor_id.clone());
+        let record = MapRecord {
+            map_id,
+            epoch: doc.id().epoch,
+            onion_nickname: onion_nickname(),
+            actor_id,
+            secret: MapSecret(random()),
+            switches: BTreeMap::new(),
+        };
+        let snapshot = doc.save();
+        let files = tokio::task::spawn_blocking(move || dir.create_map(&record, &snapshot))
+            .await
+            .expect("creating a map panicked")?;
+
+        let (member, task) = member::spawn(doc, files);
+        let running = Running {
+            member: member.clone(),
+            task,
+        };
+        let shut_down = {
+            let mut state = self.lock();
+            if state.data_dir.is_some() {
+                state.members.insert(map_id, running);
+                None
+            } else {
+                Some(running)
+            }
+        };
+        if let Some(running) = shut_down {
+            // Shut down while the map was being written. It's on disk and
+            // starts with the next open.
+            running.member.stop().await;
+            let _ = running.task.await;
+            return Err(CreateMapError::ShutDown);
+        }
+        Ok(member)
+    }
+
+    /// Compacts every map and stops its actor, waiting at most
+    /// [`SHUTDOWN_TIMEOUT`]. Edits already sent are finished first; later
+    /// calls on any [`Member`] fail with [`MemberError::Stopped`].
+    ///
+    /// Releases the data directory's `LOCK` once every actor has stopped.
+    /// Calling it again does nothing.
+    pub async fn shutdown(&self) -> Result<(), ShutdownError> {
+        let (members, dir) = {
+            let mut state = self.lock();
+            (std::mem::take(&mut state.members), state.data_dir.take())
+        };
+        drop(dir);
+
+        let deadline = tokio::time::Instant::now() + SHUTDOWN_TIMEOUT;
+        for running in members.values() {
+            let _ = tokio::time::timeout_at(deadline, running.member.stop()).await;
+        }
+        let mut unfinished = Vec::new();
+        for (map_id, running) in members {
+            let abort = running.task.abort_handle();
+            match tokio::time::timeout_at(deadline, running.task).await {
+                Ok(Ok(Ok(()))) => {}
+                Ok(_) => unfinished.push(map_id),
+                Err(_) => {
+                    abort.abort();
+                    unfinished.push(map_id);
+                }
+            }
+        }
+        if unfinished.is_empty() {
+            Ok(())
+        } else {
+            Err(ShutdownError { unfinished })
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Loads a map's snapshot and applies every change file left after it.
+fn load_document(files: &MapFiles) -> Result<MapDocument, OpenError> {
+    let record = files.record();
+    let corrupt = |error| OpenError::CorruptMap {
+        map_id: record.map_id,
+        error,
+    };
+    let stored = files.load()?;
+    let id = DocumentId {
+        map_id: record.map_id,
+        epoch: record.epoch,
+    };
+    let mut doc =
+        MapDocument::load(id, record.actor_id.clone(), &stored.snapshot).map_err(corrupt)?;
+    for change in &stored.changes {
+        doc.load_incremental(change).map_err(corrupt)?;
+    }
+    // Everything loaded is already on disk; start counting new changes here.
+    let _ = doc.save_incremental();
+    Ok(doc)
+}
+
+fn random<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).expect("the OS random number source failed");
+    bytes
+}
+
+/// A random Arti nickname (`[a-z0-9-]`), unrelated to anything else so it
+/// can't link one installation's maps.
+fn onion_nickname() -> String {
+    let hex: String = random::<10>().iter().map(|b| format!("{b:02x}")).collect();
+    format!("pz-{hex}")
+}
+
+/// Error returned by [`Installation::open`].
+#[derive(Debug)]
+pub enum OpenError {
+    /// Another installation, in this process or another, has the data
+    /// directory open.
+    Locked,
+    /// The data was written by a newer version of Polarized.
+    NewerFormat {
+        found: u32,
+        supported: u32,
+    },
+    Store(StoreError),
+    /// A map's saved document can't be loaded.
+    CorruptMap {
+        map_id: MapId,
+        error: LoadError,
+    },
+}
+
+impl From<polarized_store::OpenError> for OpenError {
+    fn from(e: polarized_store::OpenError) -> Self {
+        match e {
+            polarized_store::OpenError::Locked => Self::Locked,
+            polarized_store::OpenError::NewerFormat { found, supported } => {
+                Self::NewerFormat { found, supported }
+            }
+            polarized_store::OpenError::Store(e) => Self::Store(e),
+        }
+    }
+}
+
+impl From<StoreError> for OpenError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Locked => f.write_str("the data directory is in use by another Polarized"),
+            Self::NewerFormat { found, supported } => write!(
+                f,
+                "the data directory has format {found}, newer than the {supported} this version understands"
+            ),
+            Self::Store(e) => e.fmt(f),
+            Self::CorruptMap { map_id, error } => {
+                write!(f, "map {map_id} can't be loaded: {error}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for OpenError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Store(e) => Some(e),
+            Self::CorruptMap { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// Error returned by [`Installation::create_map`].
+#[derive(Debug)]
+pub enum CreateMapError {
+    /// The installation has been shut down.
+    ShutDown,
+    Store(StoreError),
+}
+
+impl From<StoreError> for CreateMapError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+impl fmt::Display for CreateMapError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ShutDown => f.write_str("the installation has been shut down"),
+            Self::Store(e) => write!(f, "the map couldn't be written: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for CreateMapError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Store(e) => Some(e),
+            Self::ShutDown => None,
+        }
+    }
+}
+
+/// Error returned by a [`Member`] call.
+#[derive(Debug)]
+pub enum MemberError {
+    /// The member's actor has stopped (the installation was shut down).
+    Stopped,
+    /// The edit doesn't apply to the map. Nothing was written.
+    Edit(EditError),
+    Read(ReadError),
+    /// The change couldn't be written to disk. It is in memory and is saved
+    /// with the next successful write or compaction.
+    Store(StoreError),
+}
+
+impl fmt::Display for MemberError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Stopped => f.write_str("the map has stopped"),
+            Self::Edit(e) => e.fmt(f),
+            Self::Read(e) => e.fmt(f),
+            Self::Store(e) => write!(f, "the change couldn't be saved: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for MemberError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Edit(e) => Some(e),
+            Self::Read(e) => Some(e),
+            Self::Store(e) => Some(e),
+            Self::Stopped => None,
+        }
+    }
+}
+
+/// Error returned by [`Installation::shutdown`] when some maps didn't stop
+/// cleanly in time. Their change files are still on disk and are applied on
+/// the next open, so no persisted edit is lost.
+#[derive(Debug)]
+pub struct ShutdownError {
+    pub unfinished: Vec<MapId>,
+}
+
+impl fmt::Display for ShutdownError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} map(s) didn't shut down cleanly",
+            self.unfinished.len()
+        )
+    }
+}
+
+impl std::error::Error for ShutdownError {}

@@ -1,0 +1,277 @@
+//! Polarized local storage: plain files under a data directory (ADR 0005).
+//!
+//! The caller passes in the data directory. Everything in it is a plain file:
+//!
+//! ```text
+//! <data_dir>/
+//!   installation.json        format_version, characters, settings
+//!   LOCK                     one process per data directory
+//!   tor/                     Arti state (M2, not written here yet)
+//!   maps/<map_id>/
+//!     map.json               map ID, current epoch, onion nickname, actor ID,
+//!                            map secret, switches (0600 on Unix)
+//!     epochs/<seq>-<id>/
+//!       snapshot.am          a saved MapDocument
+//!       changes/             one file per change since the snapshot
+//!       sync/                per-peer sync state (M2, not written here yet)
+//! ```
+//!
+//! # Use
+//!
+//! [`DataDir::open`] takes the `LOCK` and reads (or creates)
+//! `installation.json`. It refuses a data directory another [`DataDir`] holds
+//! ([`OpenError::Locked`]) or one written by a newer version
+//! ([`OpenError::NewerFormat`]).
+//!
+//! Each map is a [`MapFiles`], from [`DataDir::create_map`] or
+//! [`DataDir::maps`]. Its owner appends each change with
+//! [`MapFiles::append_change`] before reporting the edit as done, and folds the
+//! changes into a new snapshot with [`MapFiles::compact`] once
+//! [`MapFiles::needs_compaction`] says so, and on clean shutdown.
+//! [`MapFiles::load`] returns the snapshot plus every change file still there,
+//! which the caller applies in order; applying a change twice is harmless.
+//!
+//! Every write goes to a temp file, is fsynced and is then renamed into place.
+//! The lock is held until the [`DataDir`] and every [`MapFiles`] taken from it
+//! are dropped.
+//!
+//! This crate stores bytes and records; it never interprets a map document.
+
+use std::fmt;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+mod fsutil;
+mod map;
+
+pub use map::{MapFiles, MapRecord, MapSecret, StoredDocument};
+
+use fsutil::Access;
+
+/// The newest `installation.json` format this version reads and writes.
+pub const FORMAT_VERSION: u32 = 1;
+
+/// After more than this many change files a map should be compacted.
+pub const MAX_CHANGE_FILES: usize = 10;
+
+const INSTALLATION_FILE: &str = "installation.json";
+const LOCK_FILE: &str = "LOCK";
+const MAPS_DIR: &str = "maps";
+
+/// `installation.json`: what this installation knows outside any map.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallationRecord {
+    pub format_version: u32,
+    #[serde(default)]
+    pub characters: Vec<Character>,
+    #[serde(default)]
+    pub settings: Settings,
+}
+
+impl Default for InstallationRecord {
+    fn default() -> Self {
+        Self {
+            format_version: FORMAT_VERSION,
+            characters: Vec::new(),
+            settings: Settings::default(),
+        }
+    }
+}
+
+/// A character logged in on this installation (ESI comes in later tickets).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Character {
+    /// The EVE character ID.
+    pub id: u64,
+    pub name: String,
+}
+
+/// Installation-wide settings. None exist yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {}
+
+/// An open data directory. Holds its `LOCK` while it, or any [`MapFiles`]
+/// taken from it, is alive.
+#[derive(Debug)]
+pub struct DataDir {
+    root: PathBuf,
+    lock: Arc<Lock>,
+    installation: InstallationRecord,
+}
+
+/// The open, exclusively locked `LOCK` file. Dropping it releases the lock.
+#[derive(Debug)]
+pub(crate) struct Lock(#[allow(dead_code)] File);
+
+impl DataDir {
+    /// Opens the data directory at `root`, creating it if needed.
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self, OpenError> {
+        let root = root.into();
+        fs::create_dir_all(root.join(MAPS_DIR)).map_err(|e| StoreError::io(&root, e))?;
+
+        let lock_path = root.join(LOCK_FILE);
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| StoreError::io(&lock_path, e))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(OpenError::Locked),
+            Err(TryLockError::Error(e)) => return Err(StoreError::io(&lock_path, e).into()),
+        }
+
+        let installation = read_installation(&root)?;
+        Ok(Self {
+            root,
+            lock: Arc::new(Lock(lock)),
+            installation,
+        })
+    }
+
+    /// The data directory's path.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// What `installation.json` holds.
+    pub fn installation(&self) -> &InstallationRecord {
+        &self.installation
+    }
+
+    fn maps_dir(&self) -> PathBuf {
+        self.root.join(MAPS_DIR)
+    }
+}
+
+fn read_installation(root: &Path) -> Result<InstallationRecord, OpenError> {
+    #[derive(Deserialize)]
+    struct Version {
+        format_version: u32,
+    }
+
+    let path = root.join(INSTALLATION_FILE);
+    let Some(bytes) = fsutil::read_optional(&path).map_err(|e| StoreError::io(&path, e))? else {
+        let record = InstallationRecord::default();
+        write_json(&path, &record, Access::Normal)?;
+        return Ok(record);
+    };
+    let Version { format_version } =
+        serde_json::from_slice(&bytes).map_err(|e| StoreError::corrupt(&path, e))?;
+    if format_version > FORMAT_VERSION {
+        return Err(OpenError::NewerFormat {
+            found: format_version,
+            supported: FORMAT_VERSION,
+        });
+    }
+    Ok(serde_json::from_slice(&bytes).map_err(|e| StoreError::corrupt(&path, e))?)
+}
+
+pub(crate) fn write_json(
+    path: &Path,
+    value: &impl Serialize,
+    access: Access,
+) -> Result<(), StoreError> {
+    let mut bytes = serde_json::to_vec_pretty(value).expect("records always serialise");
+    bytes.push(b'\n');
+    fsutil::write_atomic(path, &bytes, access).map_err(|e| StoreError::io(path, e))
+}
+
+pub(crate) fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, StoreError> {
+    let bytes = fs::read(path).map_err(|e| StoreError::io(path, e))?;
+    serde_json::from_slice(&bytes).map_err(|e| StoreError::corrupt(path, e))
+}
+
+/// Error returned by [`DataDir::open`].
+#[derive(Debug)]
+pub enum OpenError {
+    /// Another [`DataDir`], in this process or another, holds the `LOCK`.
+    Locked,
+    /// The data was written by a newer version of Polarized.
+    NewerFormat {
+        found: u32,
+        supported: u32,
+    },
+    Store(StoreError),
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Locked => f.write_str("the data directory is in use by another Polarized"),
+            Self::NewerFormat { found, supported } => write!(
+                f,
+                "the data directory has format {found}, newer than the {supported} this version understands"
+            ),
+            Self::Store(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for OpenError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Store(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<StoreError> for OpenError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+/// Error reading or writing a file in the data directory.
+#[derive(Debug)]
+pub enum StoreError {
+    Io {
+        path: PathBuf,
+        source: io::Error,
+    },
+    /// A file exists but can't be understood.
+    Corrupt {
+        path: PathBuf,
+        reason: String,
+    },
+}
+
+impl StoreError {
+    pub(crate) fn io(path: &Path, source: io::Error) -> Self {
+        Self::Io {
+            path: path.to_owned(),
+            source,
+        }
+    }
+
+    pub(crate) fn corrupt(path: &Path, reason: impl fmt::Display) -> Self {
+        Self::Corrupt {
+            path: path.to_owned(),
+            reason: reason.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::Corrupt { path, reason } => write!(f, "{}: unreadable: {reason}", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            Self::Corrupt { .. } => None,
+        }
+    }
+}
