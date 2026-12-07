@@ -152,6 +152,15 @@ async fn wait_for(limit: Duration, mut done: impl AsyncFnMut() -> bool) -> bool 
 /// Waits until the fake clipboard was read `n` more times.
 async fn reads_after(clipboard: &FakeClipboard, n: usize) {
     let target = clipboard.reads() + n;
+    reads_reach(clipboard, target).await;
+}
+
+/// Waits until the fake clipboard has been read `target` times in total.
+///
+/// Use this, with the count taken *before* the trigger, when a read is
+/// triggered once (startup or focus): the read may finish before
+/// `reads_after` could sample the count, and then it would wait forever.
+async fn reads_reach(clipboard: &FakeClipboard, target: usize) {
     assert!(
         wait_for(Duration::from_secs(5), async || clipboard.reads() >= target).await,
         "the clipboard wasn't read"
@@ -239,18 +248,21 @@ async fn focusing_the_window_reads_a_new_scan_once() {
     let (shell, _) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("");
     // Polling alone wouldn't read again during the test.
+    let before = clipboard.reads();
     shell.watch_clipboard_every(clipboard.clone(), Duration::from_secs(3600));
-    reads_after(&clipboard, 1).await;
+    reads_reach(&clipboard, before + 1).await;
 
     clipboard.copy(SCAN);
+    let before = clipboard.reads();
     shell.read_clipboard();
-    reads_after(&clipboard, 1).await;
+    reads_reach(&clipboard, before + 1).await;
     assert!(
         wait_for(Duration::from_secs(2), async || accepted(&shell) == 1).await,
         "the scan wasn't applied on focus"
     );
+    let before = clipboard.reads();
     shell.read_clipboard();
-    reads_after(&clipboard, 1).await;
+    reads_reach(&clipboard, before + 1).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(accepted(&shell), 1);
     assert_eq!(
@@ -288,8 +300,9 @@ async fn polling_doesnt_reapply_a_scan_pasted_with_ctrl_v() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("");
+    let before = clipboard.reads();
     shell.watch_clipboard_every(clipboard.clone(), Duration::from_secs(3600));
-    reads_after(&clipboard, 1).await;
+    reads_reach(&clipboard, before + 1).await;
 
     // Pasted before the poller got to it.
     clipboard.copy(OTHER_SCAN);
@@ -297,8 +310,9 @@ async fn polling_doesnt_reapply_a_scan_pasted_with_ctrl_v() {
         .paste_scan(id.clone(), Some(J123555), OTHER_SCAN.into())
         .await
         .unwrap();
+    let before = clipboard.reads();
     shell.read_clipboard();
-    reads_after(&clipboard, 1).await;
+    reads_reach(&clipboard, before + 1).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(accepted(&shell), 1);
     shell.shutdown().await;
