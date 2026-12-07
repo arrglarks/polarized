@@ -78,6 +78,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::paste_scan,
             commands::set_signature,
             commands::remove_signatures,
+            commands::set_wormhole,
+            commands::report_eol,
+            commands::report_mass,
+            commands::mark_collapsed,
+            commands::set_first_seen,
+            commands::set_eol_threshold,
         ])
         .events(tauri_specta::collect_events![
             topic::Installation,

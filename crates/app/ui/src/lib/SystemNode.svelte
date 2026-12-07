@@ -1,13 +1,14 @@
 <script lang="ts">
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
   import type { SystemNode } from "./flow";
+  import { clock } from "./clock.svelte";
   import { heardText, isStale, shipText } from "./presence";
 
   let { data, selected }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
   const kind = $derived(classKind(card.class));
   const pilots = $derived(data.pilots ?? []);
-  const now = $derived(data.now ?? Date.now());
+  const now = $derived(clock.now);
   const first = $derived(pilots[0] ?? null);
   /** Every character here, one per line, for the tooltip. */
   const pilotsTitle = $derived(

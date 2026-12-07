@@ -5,11 +5,15 @@
     Background,
     Controls,
     SvelteFlow,
+    type EdgeTypes,
     type NodeTypes,
   } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { onMount, untrack } from "svelte";
   import { commands, events, type MapView, type Presence } from "./bindings";
+  import { useClock } from "./clock.svelte";
+  import ConnectionEdgeLine from "./ConnectionEdgeLine.svelte";
+  import ConnectionPanel from "./ConnectionPanel.svelte";
   import {
     flowGraph,
     withPilots,
@@ -28,6 +32,17 @@
     $props();
 
   const nodeTypes: NodeTypes = { system: SystemNodeCard };
+  const edgeTypes: EdgeTypes = { connection: ConnectionEdgeLine };
+
+  // One local 1 s tick drives every countdown on the map.
+  onMount(useClock);
+
+  // The connection whose panel is open. Local: only systems are selected
+  // in Rust, since only they take pastes.
+  let openConnection = $state<string | null>(null);
+  const connectionLine = $derived(
+    view.connections.find((c) => c.id === openConnection) ?? null,
+  );
 
   // The selected system lives in Rust: the paste target, which follows your
   // character's jumps; a click shows here before the push.
@@ -39,23 +54,12 @@
   let nodes = $state.raw<SystemNode[]>([]);
   let edges = $state.raw<ConnectionEdge[]>([]);
 
-  // Where your characters are. Staleness is worked out here from
-  // `last_heard_at`, so time alone never needs a push.
+  // Where your characters are. Staleness is worked out from
+  // `last_heard_at` on the clock's tick, so time alone never needs a push.
   let presence = $state.raw<Presence | null>(null);
-  let now = $state(Date.now());
-  onMount(() => {
-    const stop = subscribe(
-      events.presence,
-      commands.getPresence,
-      (v) => (presence = v),
-      onError,
-    );
-    const tick = setInterval(() => (now = Date.now()), 5000);
-    return () => {
-      stop();
-      clearInterval(tick);
-    };
-  });
+  onMount(() =>
+    subscribe(events.presence, commands.getPresence, (v) => (presence = v), onError),
+  );
   const placed = $derived(
     placePresence(
       presence?.map_id === view.map_id ? presence.characters : [],
@@ -72,7 +76,7 @@
   $effect(() => {
     const graph = flowGraph(view, selected);
     untrack(() => {
-      nodes = withPilots(graph.nodes, placed.onCards, now);
+      nodes = withPilots(graph.nodes, placed.onCards);
       edges = graph.edges;
     });
   });
@@ -80,13 +84,17 @@
   // Characters move without laying the map out again.
   $effect(() => {
     const onCards = placed.onCards;
-    const at = now;
     untrack(() => {
-      nodes = withPilots(nodes, onCards, at);
+      nodes = withPilots(nodes, onCards);
     });
   });
 
+  function nameOf(systemId: number): string {
+    return view.systems.find((s) => s.id === systemId)?.name ?? String(systemId);
+  }
+
   async function select(systemId: number | null) {
+    openConnection = null;
     selected = systemId;
     try {
       await commands.selectSystem(view.map_id, systemId);
@@ -127,7 +135,10 @@
 
 <svelte:window onpaste={paste} />
 
-<div class="map-view" class:with-panel={selectedCard !== null}>
+<div
+  class="map-view"
+  class:with-panel={selectedCard !== null || connectionLine !== null}
+>
   <div class="toolbar">
     <div class="tool">
       <SystemSearch
@@ -144,7 +155,7 @@
       />
     </div>
     <div class="elsewhere">
-      <PresenceList entries={placed.list} {now} />
+      <PresenceList entries={placed.list} />
     </div>
   </div>
 
@@ -159,6 +170,7 @@
         bind:nodes
         bind:edges
         {nodeTypes}
+        {edgeTypes}
         fitView
         minZoom={0.2}
         nodesDraggable={false}
@@ -170,6 +182,7 @@
         proOptions={{ hideAttribution: true }}
         onnodeclick={({ node }) => select(Number(node.id))}
         onpaneclick={() => select(null)}
+        onedgeclick={({ edge }) => (openConnection = edge.id)}
       >
         <Background gap={24} />
         <Controls showLock={false} />
@@ -177,7 +190,17 @@
     {/if}
   </div>
 
-  {#if selectedCard}
+  {#if connectionLine}
+    {#key connectionLine.id}
+      <ConnectionPanel
+        mapId={view.map_id}
+        line={connectionLine}
+        {nameOf}
+        onClose={() => (openConnection = null)}
+        {onError}
+      />
+    {/key}
+  {:else if selectedCard}
     {#key selectedCard.id}
       <SystemPanel
         mapId={view.map_id}
@@ -247,6 +270,27 @@
     stroke-dasharray: 3 5;
   }
 
+  .canvas :global(.svelte-flow__edge-path.life-eol) {
+    stroke: var(--eol);
+  }
+
+  .canvas :global(.svelte-flow__edge-path.life-expired) {
+    stroke: var(--danger);
+    stroke-dasharray: 2 4;
+  }
+
+  .canvas :global(.svelte-flow__edge-path.mass-reduced) {
+    stroke-width: 3;
+  }
+
+  .canvas :global(.svelte-flow__edge-path.mass-critical) {
+    stroke-width: 4;
+  }
+
+  .canvas :global(.svelte-flow__edge) {
+    cursor: pointer;
+  }
+
   .canvas :global(.svelte-flow__edge.cross-link path) {
     stroke-dasharray: 8 4;
   }
@@ -255,5 +299,20 @@
     font-size: 10px;
     color: var(--muted);
     background: var(--bg);
+    padding: 0 3px;
+    border-radius: 3px;
+  }
+
+  .canvas :global(.connection-label.life-eol) {
+    color: var(--eol);
+    font-weight: 600;
+  }
+
+  .canvas :global(.connection-label.life-expired) {
+    color: var(--danger);
+  }
+
+  .canvas :global(.connection-label.life-collapsed) {
+    opacity: 0.5;
   }
 </style>

@@ -1,0 +1,266 @@
+<script lang="ts">
+  // A connection's two wormholes, its countdown and what members saw in
+  // game. Every edit names the map, and the view push brings it back.
+  import {
+    commands,
+    type ConnectionLine,
+    type MapId,
+    type MassState,
+    type WormholeLine,
+  } from "./bindings";
+  import { clock } from "./clock.svelte";
+  import {
+    connectionLabel,
+    fromLocalInput,
+    lifeState,
+    lifetimeText,
+    massText,
+    toLocalInput,
+  } from "./wormhole";
+
+  let {
+    mapId,
+    line,
+    nameOf,
+    onClose,
+    onError,
+  }: {
+    mapId: MapId;
+    line: ConnectionLine;
+    nameOf: (systemId: number) => string;
+    onClose: () => void;
+    onError: (e: unknown) => void;
+  } = $props();
+
+  // The panel is keyed by connection, so the drafts start from it once.
+  const draft = (w: WormholeLine) => ({
+    sig_id: w.sig_id ?? "",
+    hole_type: w.hole_type ?? "",
+  });
+  // svelte-ignore state_referenced_locally
+  let ends = $state([draft(line.a_wormhole), draft(line.b_wormhole)]);
+  // svelte-ignore state_referenced_locally
+  let firstSeen = $state(toLocalInput(line.first_seen));
+
+  const wormholes = $derived([line.a_wormhole, line.b_wormhole]);
+  const life = $derived(lifeState(line, clock.now));
+  const status = $derived(connectionLabel(line, clock.now));
+  const when = (ms: number) => new Date(ms).toLocaleString();
+
+  async function run(edit: () => Promise<unknown>) {
+    try {
+      await edit();
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  function saveEnd(event: SubmitEvent, i: number) {
+    event.preventDefault();
+    const w = wormholes[i];
+    const e = ends[i];
+    run(() =>
+      commands.setWormhole(mapId, line.id, w.system, e.sig_id, e.hole_type),
+    );
+  }
+
+  function saveFirstSeen(event: SubmitEvent) {
+    event.preventDefault();
+    const at = fromLocalInput(firstSeen);
+    if (at === null) return;
+    run(() => commands.setFirstSeen(mapId, line.id, at));
+  }
+
+  function reportMass(mass: MassState) {
+    run(() => commands.reportMass(mapId, line.id, mass));
+  }
+</script>
+
+<aside aria-label="Connection {nameOf(line.a)} to {nameOf(line.b)}">
+  <header>
+    <h2>{nameOf(line.a)} ↔ {nameOf(line.b)}</h2>
+    <button class="close" onclick={onClose} aria-label="Close">×</button>
+  </header>
+
+  <p class="status life-{life}" role="status">
+    {#if life === "unknown"}
+      No estimate: set a hole type or report EOL.
+    {:else}
+      {status}
+    {/if}
+  </p>
+
+  {#each wormholes as w, i (w.system)}
+    <form class="end" onsubmit={(e) => saveEnd(e, i)}>
+      <h3>In {nameOf(w.system)}</h3>
+      <div class="fields">
+        <label>
+          Sig
+          <input bind:value={ends[i].sig_id} placeholder="ABC-123" maxlength="7" />
+        </label>
+        <label>
+          Type
+          <input bind:value={ends[i].hole_type} placeholder="K162" maxlength="8" />
+        </label>
+        <button type="submit">Save</button>
+      </div>
+      {#if w.details}
+        <p class="facts">
+          {lifetimeText(w.details.lifetime_minutes)}
+          · {massText(w.details.max_mass_kg)}
+          · jump {massText(w.details.max_jump_mass_kg)}
+          {#if w.details.leads_to}· to {w.details.leads_to}{/if}
+        </p>
+      {/if}
+    </form>
+  {/each}
+
+  <form class="first-seen" onsubmit={saveFirstSeen}>
+    <label>
+      First seen
+      <input type="datetime-local" bind:value={firstSeen} />
+    </label>
+    <button type="submit" disabled={fromLocalInput(firstSeen) === null}>
+      Set
+    </button>
+  </form>
+
+  {#if !line.collapsed}
+    <section>
+      <h3>Seen in game</h3>
+      <div class="actions">
+        <button onclick={() => run(() => commands.reportEol(mapId, line.id))}>
+          EOL
+        </button>
+        <button onclick={() => reportMass("Reduced")}>Mass reduced</button>
+        <button onclick={() => reportMass("Critical")}>Mass critical</button>
+        <button
+          class="danger"
+          onclick={() => run(() => commands.markCollapsed(mapId, line.id))}
+        >
+          Collapsed
+        </button>
+      </div>
+    </section>
+  {/if}
+
+  <ul class="reports">
+    {#if line.reported.eol !== null}
+      <li>EOL reported {when(line.reported.eol)}</li>
+    {/if}
+    {#if line.reported.mass !== null}
+      <li>
+        Mass {line.reported.mass.mass.toLowerCase()} reported
+        {when(line.reported.mass.at)}
+      </li>
+    {/if}
+    {#if line.reported.collapsed !== null}
+      <li>Collapsed {when(line.reported.collapsed)}</li>
+    {/if}
+  </ul>
+</aside>
+
+<style>
+  aside {
+    display: grid;
+    align-content: start;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-left: 1px solid var(--border);
+    background: var(--surface);
+    overflow-y: auto;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+  }
+
+  h2 {
+    flex: 1;
+    margin: 0;
+    font-size: 1.05rem;
+  }
+
+  h3 {
+    margin: 0 0 0.3rem;
+    font-size: 0.9rem;
+  }
+
+  .close {
+    border: none;
+    font-size: 1.2rem;
+    padding: 0 0.4rem;
+  }
+
+  .status {
+    margin: 0;
+    font-weight: 600;
+  }
+
+  .life-eol {
+    color: var(--eol);
+  }
+
+  .life-expired {
+    color: var(--danger);
+  }
+
+  .life-unknown,
+  .life-collapsed {
+    color: var(--muted);
+    font-weight: normal;
+  }
+
+  .fields {
+    display: flex;
+    align-items: end;
+    gap: 0.4rem;
+  }
+
+  label {
+    display: grid;
+    gap: 0.2rem;
+    font-size: 0.85rem;
+  }
+
+  .fields input {
+    width: 5.5rem;
+  }
+
+  input {
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+  }
+
+  .facts {
+    margin: 0.3rem 0 0;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  .first-seen {
+    display: flex;
+    align-items: end;
+    gap: 0.4rem;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .danger {
+    color: var(--danger);
+  }
+
+  .reports {
+    margin: 0;
+    padding-left: 1rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+</style>

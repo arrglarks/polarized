@@ -2,9 +2,11 @@
   // Characters that aren't on a system card: offline, or in a system the
   // map doesn't show. Peers' characters join this list in M2.
   import type { PresenceEntry } from "./bindings";
+  import { clock } from "./clock.svelte";
   import { heardText, isStale, shipText } from "./presence";
 
-  let { entries, now }: { entries: PresenceEntry[]; now: number } = $props();
+  let { entries }: { entries: PresenceEntry[] } = $props();
+  const now = $derived(clock.now);
 </script>
 
 {#if entries.length > 0}

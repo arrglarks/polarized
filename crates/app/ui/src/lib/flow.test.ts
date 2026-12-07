@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { MapView, PresenceEntry, SystemCard } from "./bindings";
+import type { ConnectionLine, MapView, PresenceEntry, SystemCard } from "./bindings";
 import { flowGraph, withPilots } from "./flow";
 
 const HOME = 31000709;
@@ -24,14 +24,34 @@ function card(id: number, extra: Partial<SystemCard> = {}): SystemCard {
   };
 }
 
+function link(a: number, b: number, collapsed: boolean): ConnectionLine {
+  const end = (system: number) => ({
+    system,
+    sig_id: null,
+    hole_type: null,
+    details: null,
+  });
+  return {
+    id: `${a}:${b}`,
+    a,
+    b,
+    collapsed,
+    a_wormhole: end(a),
+    b_wormhole: end(b),
+    first_seen: 0,
+    reported: { eol: null, mass: null, collapsed: collapsed ? 1 : null },
+    estimate: null,
+  };
+}
+
 const view: MapView = {
   map_id: "00".repeat(16),
   name: "Home",
   homes: [HOME],
   systems: [card(JITA), card(NEXT), card(HOME, { home: true })],
   connections: [
-    { id: `${JITA}:${NEXT}`, a: JITA, b: NEXT, collapsed: true },
-    { id: `${NEXT}:${HOME}`, a: NEXT, b: HOME, collapsed: false },
+    link(JITA, NEXT, true),
+    link(NEXT, HOME, false),
   ],
   selected: null,
 };
@@ -71,6 +91,15 @@ describe("flowGraph", () => {
     expect(edges[1].class ?? "").not.toContain("collapsed");
   });
 
+  test("each connection edge carries its whole line, for its countdown", () => {
+    const { edges } = flowGraph(view, null);
+
+    for (const e of edges) {
+      expect(e.type).toBe("connection");
+      expect(e.data?.line.id).toBe(e.id);
+    }
+  });
+
   test("the selected system stays selected across updates", () => {
     const { nodes } = flowGraph(view, NEXT);
 
@@ -94,10 +123,9 @@ describe("withPilots", () => {
       last_heard_at: 5,
     };
     const { nodes } = flowGraph(view, null);
-    const piloted = withPilots(nodes, new Map([[HOME, [arr]]]), 7);
+    const piloted = withPilots(nodes, new Map([[HOME, [arr]]]));
     const home = piloted.find((n) => n.id === String(HOME))!;
     expect(home.data.pilots).toEqual([arr]);
-    expect(home.data.now).toBe(7);
     expect(home.position).toEqual(nodes.find((n) => n.id === String(HOME))!.position);
     expect(piloted.find((n) => n.id === String(JITA))!.data.pilots).toEqual([]);
   });

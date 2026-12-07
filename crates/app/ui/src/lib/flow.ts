@@ -4,15 +4,15 @@
  * hand (#17); pan and zoom stay with Svelte Flow and are local.
  */
 import type { Edge, Node } from "@xyflow/svelte";
-import type { MapView, PresenceEntry, SystemCard } from "./bindings";
+import type { ConnectionLine, MapView, PresenceEntry, SystemCard } from "./bindings";
 import { layout } from "./layout";
 
 /** A system card, with the characters in it (see `withPilots`). */
-export type SystemNode = Node<
-  { card: SystemCard; pilots?: PresenceEntry[]; now?: number },
-  "system"
+export type SystemNode = Node<{ card: SystemCard; pilots?: PresenceEntry[] }, "system">;
+export type ConnectionEdge = Edge<
+  { collapsed: boolean; crossLink: boolean; line: ConnectionLine },
+  "connection"
 >;
-export type ConnectionEdge = Edge<{ collapsed: boolean; crossLink: boolean }>;
 
 export function flowGraph(
   view: MapView,
@@ -31,16 +31,21 @@ export function flowGraph(
       selected: card.id === selected,
     }),
   );
+  const lines = new Map(view.connections.map((c) => [c.id, c]));
   const edges = laid.edges.map(
     (e): ConnectionEdge => ({
       id: e.id,
+      type: "connection",
       source: String(e.source),
       target: String(e.target),
-      data: { collapsed: e.collapsed, crossLink: e.crossLink },
+      data: {
+        collapsed: e.collapsed,
+        crossLink: e.crossLink,
+        line: lines.get(e.id)!,
+      },
       class: [e.collapsed && "collapsed", e.crossLink && "cross-link"]
         .filter(Boolean)
         .join(" "),
-      label: e.collapsed ? "collapsed" : undefined,
       ariaLabel: e.collapsed ? "Collapsed connection" : "Open connection",
       selectable: false,
       deletable: false,
@@ -51,16 +56,15 @@ export function flowGraph(
 }
 
 /**
- * `nodes` with the characters in each system on its card, as of `now`
- * (UTC ms, for staleness). Leaves the layout alone.
+ * `nodes` with the characters in each system on its card. Leaves the layout
+ * alone.
  */
 export function withPilots(
   nodes: SystemNode[],
   onCards: Map<number, PresenceEntry[]>,
-  now: number,
 ): SystemNode[] {
   return nodes.map((n) => ({
     ...n,
-    data: { ...n.data, pilots: onCards.get(n.data.card.id) ?? [], now },
+    data: { ...n.data, pilots: onCards.get(n.data.card.id) ?? [] },
   }));
 }

@@ -99,6 +99,10 @@ pub struct Settings {
     /// gone; the app falls back to another map then.
     #[serde(default)]
     pub active_map: Option<MapId>,
+    /// How long before a wormhole's estimated expiry it counts as end of
+    /// life, in minutes, if the user changed it from the default.
+    #[serde(default)]
+    pub eol_threshold_minutes: Option<u32>,
     /// The one-time warning that a character switched on in two maps links
     /// those maps (ADR 0003) has been shown.
     #[serde(default)]

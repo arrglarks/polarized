@@ -14,12 +14,13 @@
   import MapSwitcher from "./lib/MapSwitcher.svelte";
   import MapView from "./lib/MapView.svelte";
   import Notices from "./lib/Notices.svelte";
+  import SettingsDialog from "./lib/SettingsDialog.svelte";
   import { subscribe } from "./lib/topic";
 
   let installation = $state.raw<Installation | null>(null);
   let maps = $state.raw<Maps | null>(null);
   let mapView = $state.raw<ActiveMapView | null>(null);
-  let dialog = $state<"create" | "rename" | null>(null);
+  let dialog = $state<"create" | "rename" | "settings" | null>(null);
   let notices: Notices;
 
   const activeMap = $derived(maps?.maps.find((m) => m.active) ?? null);
@@ -78,6 +79,7 @@
       </button>
       <span class="spacer"></span>
       <CharactersMenu onError={failed} />
+      <button onclick={() => (dialog = "settings")}>Settings</button>
       <button onclick={() => (dialog = "create")}>New map</button>
     </header>
     <main class="map">
@@ -95,6 +97,11 @@
     title="Create a map"
     submitLabel="Create"
     onSubmit={(name) => commands.createMap(name)}
+    onClose={() => (dialog = null)}
+  />
+{:else if dialog === "settings" && installation}
+  <SettingsDialog
+    eolThresholdMinutes={installation.eol_threshold_minutes}
     onClose={() => (dialog = null)}
   />
 {:else if dialog === "rename" && activeMap}
