@@ -47,3 +47,47 @@ jobs:
       - name: Build the app
         working-directory: crates/app
         run: npm --prefix ui exec -- tauri build --debug --no-bundle
+
+  # Drives the real app through tauri-driver and WebKitWebDriver. Linux
+  # only: there is no WebDriver for macOS's WKWebView.
+  e2e:
+    name: end-to-end (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Tauri's system libraries, Xvfb and WebKitWebDriver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            xvfb webkit2gtk-driver
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Lint the e2e seam
+        run: cargo clippy -p polarized-app --all-targets --features e2e -- -D warnings
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --version 2.1.0 --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            crates/app/ui/package-lock.json
+            crates/app/e2e/package-lock.json
+      - run: npm ci --prefix crates/app/ui
+      - run: npm ci --prefix crates/app/e2e
+      - name: Build the app with the e2e feature, and the test helpers
+        run: npm --prefix crates/app/e2e run build
+      - name: Run the end-to-end tests
+        run: npm --prefix crates/app/e2e test
+        env:
+          E2E_SCREENSHOTS: ${{ github.workspace }}/e2e-screenshots
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: e2e-screenshots/
+          if-no-files-found: ignore

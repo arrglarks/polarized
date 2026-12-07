@@ -1,0 +1,230 @@
+// Runs the real app for one test: a fresh data directory, a fake EVE SSO
+// and ESI (`examples/fake_eve.rs`), and a tauri-driver in front of
+// WebKitWebDriver. Build first with `npm run build`.
+
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, existsSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { remote } from "webdriverio";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = resolve(here, "../../../..");
+const target = process.env.CARGO_TARGET_DIR ?? join(repo, "target");
+
+/** The debug app, built with the `e2e` feature by `npm run build`. */
+export const APP = join(target, "debug", "polarized");
+const FAKE_EVE = join(target, "debug", "examples", "fake_eve");
+const SET_CLIPBOARD = join(target, "debug", "examples", "set_clipboard");
+const TAURI_DRIVER = process.env.TAURI_DRIVER ?? "tauri-driver";
+
+/** Where screenshots go. */
+export const SHOTS = resolve(process.env.E2E_SCREENSHOTS ?? join(here, "..", "screenshots"));
+
+for (const binary of [APP, FAKE_EVE, SET_CLIPBOARD]) {
+  if (!existsSync(binary)) {
+    throw new Error(`${binary} is missing: run \`npm run build\` in crates/app/e2e first`);
+  }
+}
+
+/** Every process started, so none outlives the test run. */
+const children = new Set();
+process.on("exit", () => {
+  for (const child of children) child.kill("SIGKILL");
+});
+
+function start(command, args, options = {}) {
+  const child = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"], ...options });
+  children.add(child);
+  child.on("exit", () => children.delete(child));
+  return child;
+}
+
+async function stop(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((done) => child.once("exit", done));
+  child.kill("SIGTERM");
+  const timeout = setTimeout(() => child.kill("SIGKILL"), 3000);
+  await exited;
+  clearTimeout(timeout);
+}
+
+/** The first line `child` prints. */
+function firstLine(child) {
+  return new Promise((done, fail) => {
+    const lines = createInterface({ input: child.stdout });
+    lines.once("line", (line) => {
+      lines.close();
+      done(line.trim());
+    });
+    child.once("exit", (code) => fail(new Error(`exited with ${code} before printing`)));
+  });
+}
+
+async function freePort() {
+  const server = createServer();
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address();
+  await new Promise((done) => server.close(done));
+  return port;
+}
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function waitForDriver(port) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/status`);
+      if (response.ok) return;
+    } catch {
+      // Not listening yet.
+    }
+    await sleep(100);
+  }
+  throw new Error("tauri-driver didn't start");
+}
+
+/** The fake EVE SSO and ESI, steered over HTTP. */
+export class FakeEve {
+  static async start() {
+    const child = start(FAKE_EVE, []);
+    return new FakeEve(child, await firstLine(child));
+  }
+
+  constructor(child, url) {
+    this.child = child;
+    this.url = url;
+  }
+
+  async #post(path, form) {
+    const response = await fetch(new URL(path, this.url), {
+      method: "POST",
+      body: new URLSearchParams(Object.entries(form).map(([k, v]) => [k, String(v)])),
+    });
+    if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`);
+  }
+
+  /** The next login logs in this character. */
+  willLogIn(id, name) {
+    return this.#post("fake/will-log-in", { id, name });
+  }
+
+  /** ESI reports the character online, in space in `system`. */
+  putCharacter(id, system) {
+    return this.#post("fake/character", { id, system });
+  }
+
+  stop() {
+    return stop(this.child);
+  }
+}
+
+/**
+ * One test's app. `open()` starts it; `restart()` quits it and starts it
+ * again on the same data directory.
+ */
+export class Harness {
+  /** Starts the fake EVE and tauri-driver; call `open()` next. */
+  static async start(name) {
+    const dataDir = mkdtempSync(join(tmpdir(), "polarized-e2e-"));
+    const eve = await FakeEve.start();
+    const port = await freePort();
+    const nativePort = await freePort();
+    const driver = start(TAURI_DRIVER, ["--port", String(port), "--native-port", String(nativePort)], {
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    await waitForDriver(port);
+    return new Harness(name, dataDir, eve, driver, port);
+  }
+
+  constructor(name, dataDir, eve, driver, port) {
+    this.name = name;
+    this.dataDir = dataDir;
+    this.eve = eve;
+    this.driver = driver;
+    this.port = port;
+    this.browser = null;
+    this.shots = 0;
+    this.clipboard = null;
+  }
+
+  /** Starts the app and waits for its first screen. */
+  async open() {
+    this.browser = await remote({
+      hostname: "127.0.0.1",
+      port: this.port,
+      logLevel: "warn",
+      connectionRetryTimeout: 60000,
+      waitforTimeout: 10000,
+      capabilities: {
+        "tauri:options": {
+          application: APP,
+          args: ["--e2e-data-dir", this.dataDir, "--e2e-fake-eve", this.eve.url],
+        },
+      },
+    });
+    await this.browser.$(".shell main:not([aria-busy])").waitForExist({ timeout: 30000 });
+    return this.browser;
+  }
+
+  /** Quits the app and starts it again on the same data directory. */
+  async restart() {
+    await this.browser.deleteSession();
+    this.browser = null;
+    return this.open();
+  }
+
+  /** Saves a screenshot named after the test and `step`. */
+  async shot(step) {
+    if (this.browser === null) return;
+    mkdirSync(SHOTS, { recursive: true });
+    const n = String(++this.shots).padStart(2, "0");
+    await this.browser.saveScreenshot(join(SHOTS, `${this.name}-${n}-${step}.png`));
+  }
+
+  /**
+   * Puts `text` on the system clipboard (the Xvfb display's), owned by a
+   * helper process until the next call or `stop()`.
+   */
+  async setClipboard(text) {
+    if (this.clipboard) await stop(this.clipboard);
+    this.clipboard = start(SET_CLIPBOARD, [text]);
+    const line = await firstLine(this.clipboard);
+    if (line !== "ready") throw new Error(`set_clipboard printed ${line}`);
+  }
+
+  /** Stops everything and removes the data directory. */
+  async stop() {
+    if (this.browser !== null) {
+      await this.browser.deleteSession().catch(() => {});
+    }
+    if (this.clipboard) await stop(this.clipboard);
+    await stop(this.driver);
+    await this.eve.stop();
+    rmSync(this.dataDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * A test against its own fresh app: `body` gets the opened harness.
+ * Everything is stopped afterwards; a failure leaves a screenshot.
+ */
+export function appTest(title, name, body) {
+  test(title, async () => {
+    const harness = await Harness.start(name);
+    try {
+      await harness.open();
+      await body(harness, harness.browser);
+    } catch (e) {
+      await harness.shot("failed").catch(() => {});
+      throw e;
+    } finally {
+      await harness.stop();
+    }
+  });
+}
