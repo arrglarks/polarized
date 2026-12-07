@@ -441,8 +441,8 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Sets the label and notes of `system`, which must be on the map. Blank
-    /// text clears them.
+    /// Sets the label and notes of `system`, which must be on the map. Text
+    /// is trimmed, and blank text clears them.
     pub async fn set_label_and_notes(
         &self,
         map_id: UiMapId,
@@ -451,7 +451,6 @@ impl<S: Sink> Shell<S> {
         notes: Option<String>,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        let blank_to_none = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
         member
             .set_label_and_notes(
                 map_view::known_system(system)?,
@@ -570,7 +569,7 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let sig_id = SigId::parse(sig_id.trim())?;
-        let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+        let name = blank_to_none(name);
         member
             .set_signature(
                 map_view::known_system(system)?,
@@ -616,8 +615,6 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let id = connection_id(&connection)?;
-        let blank_to_none =
-            |s: Option<String>| s.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
         let sig_id = blank_to_none(sig_id)
             .map(|s| SigId::parse(&s))
             .transpose()?;
@@ -1432,6 +1429,12 @@ fn now() -> Timestamp {
 fn timestamp(at: SystemTime) -> Timestamp {
     let millis = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
     Timestamp(i64::try_from(millis).unwrap_or(i64::MAX))
+}
+
+/// `text` without surrounding whitespace, or `None` if that leaves nothing:
+/// how edits treat text the user typed.
+fn blank_to_none(text: Option<String>) -> Option<String> {
+    text.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
 fn connection_id(text: &str) -> Result<ConnectionId, CommandError> {
