@@ -11,6 +11,7 @@
   import { untrack } from "svelte";
   import { commands, type MapView } from "./bindings";
   import { flowGraph, type ConnectionEdge, type SystemNode } from "./flow";
+  import { isTextEntry } from "./paste";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
@@ -20,7 +21,13 @@
 
   const nodeTypes: NodeTypes = { system: SystemNodeCard };
 
-  let selected = $state<number | null>(null);
+  // The selected system lives in Rust (the paste target, and later the
+  // system your character is in); a click shows here before the push.
+  // svelte-ignore state_referenced_locally
+  let selected = $state<number | null>(view.selected);
+  $effect(() => {
+    selected = view.selected;
+  });
   let nodes = $state.raw<SystemNode[]>([]);
   let edges = $state.raw<ConnectionEdge[]>([]);
 
@@ -38,6 +45,28 @@
     });
   });
 
+  async function select(systemId: number | null) {
+    selected = systemId;
+    try {
+      await commands.selectSystem(view.map_id, systemId);
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  /** Ctrl+V outside a text field: a probe scan for the selected system. */
+  async function paste(event: ClipboardEvent) {
+    if (isTextEntry(event.target as HTMLElement | null)) return;
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    if (text === "") return;
+    event.preventDefault();
+    try {
+      await commands.pasteScan(view.map_id, selected, text);
+    } catch (e) {
+      onError(e);
+    }
+  }
+
   async function addHome(systemId: number) {
     try {
       await commands.addHome(view.map_id, systemId);
@@ -54,6 +83,8 @@
     }
   }
 </script>
+
+<svelte:window onpaste={paste} />
 
 <div class="map-view" class:with-panel={selectedCard !== null}>
   <div class="toolbar">
@@ -93,8 +124,8 @@
         selectionKey={null}
         multiSelectionKey={null}
         proOptions={{ hideAttribution: true }}
-        onnodeclick={({ node }) => (selected = Number(node.id))}
-        onpaneclick={() => (selected = null)}
+        onnodeclick={({ node }) => select(Number(node.id))}
+        onpaneclick={() => select(null)}
       >
         <Background gap={24} />
         <Controls showLock={false} />
@@ -107,7 +138,7 @@
       <SystemPanel
         mapId={view.map_id}
         card={selectedCard}
-        onClose={() => (selected = null)}
+        onClose={() => select(null)}
         {onError}
       />
     {/key}

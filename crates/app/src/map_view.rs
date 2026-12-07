@@ -1,17 +1,26 @@
 //! Builds the `active_map_view` topic from a map's state, resolving what each
 //! card shows through static data (`polarized-sde`).
 
-use polarized_runtime::{MapId, MapState, SystemId};
+use std::collections::BTreeMap;
+
+use polarized_runtime::{MapId, MapState, SigId, SystemId};
 use polarized_sde::{EffectKind, Sde};
 
 use crate::error::{CommandError, ErrorKind};
-use crate::topic::{ConnectionLine, MapView, Static, SystemCard, SystemHit};
+use crate::topic::{ConnectionLine, MapView, SignatureLine, Static, SystemCard, SystemHit};
 
 /// How many systems a search returns at most.
 const SEARCH_LIMIT: usize = 20;
 
-/// The view of the map `map_id` in `state`.
-pub(crate) fn build(map_id: MapId, state: &MapState) -> MapView {
+/// The view of the map `map_id` in `state`, with `selected` as the selected
+/// system (if it is shown) and `offers` as the sig IDs offered for removal
+/// in each system.
+pub(crate) fn build(
+    map_id: MapId,
+    state: &MapState,
+    selected: Option<SystemId>,
+    offers: &BTreeMap<SystemId, Vec<SigId>>,
+) -> MapView {
     let homes: Vec<SystemId> = state
         .homes
         .as_ref()
@@ -33,9 +42,28 @@ pub(crate) fn build(map_id: MapId, state: &MapState) -> MapView {
             card.notes = s.notes.clone();
             card.home = homes.contains(&s.id);
             card.pinned = s.pinned;
+            card.signatures = state
+                .signatures
+                .values()
+                .filter(|sig| sig.system_id == s.id)
+                .map(|sig| SignatureLine {
+                    sig_id: sig.sig_id.to_string(),
+                    scan_group: sig.scan_group.into(),
+                    group: sig.group.into(),
+                    name: sig.name.clone(),
+                    signal: sig.signal_strength,
+                })
+                .collect();
+            card.offered_for_removal = offers
+                .get(&s.id)
+                .map(|ids| ids.iter().map(SigId::to_string).collect())
+                .unwrap_or_default();
             card
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let selected = selected
+        .filter(|id| systems.iter().any(|s| s.id == id.0))
+        .map(|id| id.0);
     let connections = state
         .connections
         .values()
@@ -52,6 +80,7 @@ pub(crate) fn build(map_id: MapId, state: &MapState) -> MapView {
         homes: homes.iter().map(|h| h.0).collect(),
         systems,
         connections,
+        selected,
     }
 }
 
@@ -110,6 +139,8 @@ fn card(id: SystemId) -> SystemCard {
         notes: None,
         home: false,
         pinned: false,
+        signatures: Vec::new(),
+        offered_for_removal: Vec::new(),
     };
     if let Some(system) = sde.system(id) {
         card.name = system.name.clone();

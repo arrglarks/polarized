@@ -178,3 +178,57 @@ pub async fn add_connection(
 pub fn search_systems(shell: AppShell<'_>, query: String) -> Vec<SystemHit> {
     shell.search_systems(query)
 }
+
+/// Selects `system_id` in the map, or clears the selection with `null`.
+#[tauri::command]
+#[specta::specta]
+pub async fn select_system(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    system_id: Option<u32>,
+) -> Result<(), CommandError> {
+    shell.select_system(map_id, system_id).await
+}
+
+/// Handles text pasted with Ctrl+V while `system_id` (or nothing) is
+/// selected. Only probe-scanner pastes do anything; the outcome is a notice.
+#[tauri::command]
+#[specta::specta]
+pub async fn paste_scan(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    system_id: Option<u32>,
+    text: String,
+) -> Result<(), CommandError> {
+    shell.paste_scan(map_id, system_id, text).await
+}
+
+/// Adds a signature by hand, or sets the scan group, group and name of an
+/// existing one. A blank name clears it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_signature(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    system_id: u32,
+    sig_id: String,
+    scan_group: topic::ScanGroup,
+    group: topic::SignatureGroup,
+    name: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_signature(map_id, system_id, sig_id, scan_group, group, name)
+        .await
+}
+
+/// Removes these signatures from a system.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_signatures(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    system_id: u32,
+    sig_ids: Vec<String>,
+) -> Result<(), CommandError> {
+    shell.remove_signatures(map_id, system_id, sig_ids).await
+}

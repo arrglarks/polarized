@@ -1,25 +1,28 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { events, type Notice } from "./bindings";
-  import { mapsLinkedText } from "./characters";
+  import { noticeText } from "./paste";
 
-  type Shown = { id: number; text: string };
+  type Shown = { id: number; text: string; info: boolean };
 
   let shown = $state<Shown[]>([]);
   let next = 0;
 
-  function text(notice: Notice): string {
-    switch (notice.kind) {
-      case "BackgroundFailure":
-        return notice.message;
-      case "MapsLinked":
-        return mapsLinkedText(notice.character, notice.maps);
+  /** How long good news stays up. */
+  const INFO_MS = 6000;
+
+  /** Shows a notice; the app can also call this for its own failures. */
+  export function show(message: string, info = false) {
+    shown = [...shown, { id: next++, text: message, info }];
+    // Good news goes away by itself; problems stay until dismissed.
+    if (info) {
+      const id = next - 1;
+      setTimeout(() => dismiss(id), INFO_MS);
     }
   }
 
-  /** Shows a notice; the app can also call this for its own failures. */
-  export function show(message: string) {
-    shown = [...shown, { id: next++, text: message }];
+  function received(notice: Notice) {
+    show(noticeText(notice), notice.kind === "PasteAccepted");
   }
 
   function dismiss(id: number) {
@@ -31,7 +34,7 @@
     let stop: (() => void) | undefined;
     let stopped = false;
     events.notice
-      .listen(({ payload }) => show(text(payload)))
+      .listen(({ payload }) => received(payload))
       .then((unlisten) => (stopped ? unlisten() : (stop = unlisten)));
     return () => {
       stopped = true;
@@ -42,7 +45,7 @@
 
 <ul class="notices" aria-live="polite">
   {#each shown as notice (notice.id)}
-    <li>
+    <li class:info={notice.info}>
       <span>{notice.text}</span>
       <button onclick={() => dismiss(notice.id)} aria-label="Dismiss">×</button>
     </li>
@@ -71,6 +74,10 @@
     border-left: 4px solid var(--danger);
     border-radius: 6px;
     background: var(--surface);
+  }
+
+  li.info {
+    border-left-color: var(--accent);
   }
 
   span {

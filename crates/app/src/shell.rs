@@ -11,7 +11,8 @@ use polarized_esi::{
     Browser, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig, SystemBrowser,
 };
 use polarized_runtime::{
-    Character, Installation, MapName, Member, OpenError, Status, SystemId, Timestamp,
+    Character, EditError, Installation, MapName, MapState, Member, MemberError, OpenError, SigId,
+    Signature, Status, SystemId, Timestamp, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
 use serde::Serialize;
@@ -107,6 +108,31 @@ struct Shared<S> {
 struct Model {
     names: BTreeMap<polarized_runtime::MapId, String>,
     active: Option<polarized_runtime::MapId>,
+    /// Each map's selected system: where scanner pastes go. A UI idea, not
+    /// part of the map, so it isn't saved.
+    selected: BTreeMap<polarized_runtime::MapId, SystemId>,
+    /// Signatures a paste didn't contain, offered for removal, by map and
+    /// system.
+    offers: BTreeMap<(polarized_runtime::MapId, SystemId), Offer>,
+}
+
+/// An offer to remove the signatures a scan didn't contain. It lasts until
+/// the system's signatures change.
+#[derive(Debug)]
+struct Offer {
+    sig_ids: Vec<SigId>,
+    /// The system's signatures when the offer was made.
+    signatures: Vec<Signature>,
+}
+
+/// The signatures of `system` in `state`, ordered by sig ID.
+fn signatures_of(state: &MapState, system: SystemId) -> Vec<Signature> {
+    state
+        .signatures
+        .values()
+        .filter(|s| s.system_id == system)
+        .cloned()
+        .collect()
 }
 
 impl Model {
@@ -357,6 +383,140 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Selects `system` in map `map_id`, or clears the selection. The
+    /// system must be on the map. One system per map is selected at a time.
+    pub async fn select_system(
+        &self,
+        map_id: MapId,
+        system: Option<u32>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = system.map(SystemId);
+        if let Some(system) = system
+            && !member.state().await?.systems.contains_key(&system)
+        {
+            return Err(not_on_map(system));
+        }
+        let id = member.map_id();
+        let mut model = self.model();
+        match system {
+            Some(system) => model.selected.insert(id, system),
+            None => model.selected.remove(&id),
+        };
+        if model.active == Some(id) {
+            self.shared.view_changed.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Handles a paste of `text` while `system` is selected in map
+    /// `map_id`.
+    ///
+    /// Text that doesn't look like a probe-scanner paste is ignored
+    /// silently. Otherwise the scan is merged into `system`: added and
+    /// updated signatures are written, and the ones it didn't contain are
+    /// offered for removal. The outcome is a [`Notice::PasteAccepted`], or a
+    /// [`Notice::PasteIgnored`] saying why it couldn't be used (such as no
+    /// system being selected).
+    pub async fn paste_scan(
+        &self,
+        map_id: MapId,
+        system: Option<u32>,
+        text: String,
+    ) -> Result<(), CommandError> {
+        if !looks_like_scanner_paste(&text) {
+            return Ok(());
+        }
+        let member = self.member(&map_id)?;
+        let Some(system) = system.map(SystemId) else {
+            self.ignore_paste("select a system first");
+            return Ok(());
+        };
+        let applied = match member.apply_scan(system, text, now()).await {
+            Ok(Ok(applied)) => applied,
+            Ok(Err(unusable)) => {
+                self.ignore_paste(unusable);
+                return Ok(());
+            }
+            Err(MemberError::Edit(EditError::UnknownSystem(_))) => {
+                self.ignore_paste(not_on_map(system));
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
+        // The offer is measured against the signatures just written; any
+        // later change to them withdraws it.
+        let signatures = signatures_of(&member.state().await?, system);
+        let id = member.map_id();
+        let mut model = self.model();
+        if applied.missing.is_empty() {
+            model.offers.remove(&(id, system));
+        } else {
+            let offer = Offer {
+                sig_ids: applied.missing.clone(),
+                signatures,
+            };
+            model.offers.insert((id, system), offer);
+        }
+        let count = |ids: &[SigId]| u32::try_from(ids.len()).unwrap_or(u32::MAX);
+        self.sink().emit(&Notice::PasteAccepted {
+            map_id: id.into(),
+            system_id: system.0,
+            system_name: map_view::system_name(system),
+            added: count(&applied.added),
+            updated: count(&applied.updated),
+            missing: applied.missing.iter().map(SigId::to_string).collect(),
+        });
+        if model.active == Some(id) {
+            self.shared.view_changed.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Adds signature `sig_id` to `system` by hand, or sets the scan group,
+    /// group and name of the one it has. A blank name clears it.
+    pub async fn set_signature(
+        &self,
+        map_id: MapId,
+        system: u32,
+        sig_id: String,
+        scan_group: topic::ScanGroup,
+        group: topic::SignatureGroup,
+        name: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let sig_id = SigId::parse(sig_id.trim())?;
+        let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+        member
+            .set_signature(
+                SystemId(system),
+                sig_id,
+                scan_group.into(),
+                group.into(),
+                name,
+                now(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Removes the signatures `sig_ids` from `system`, such as the ones a
+    /// paste offered for removal. IDs the system doesn't have are skipped.
+    pub async fn remove_signatures(
+        &self,
+        map_id: MapId,
+        system: u32,
+        sig_ids: Vec<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let sig_ids = sig_ids
+            .iter()
+            .map(|id| SigId::parse(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        member.remove_signatures(SystemId(system), sig_ids).await?;
+        Ok(())
+    }
+
     /// Up to 20 solar systems whose name starts with `query`, ignoring case.
     pub fn search_systems(&self, query: String) -> Vec<SystemHit> {
         map_view::search(&query)
@@ -507,6 +667,12 @@ impl<S: Sink> Shell<S> {
             .installation
             .member(id)
             .ok_or_else(|| unknown_map(map_id))
+    }
+
+    fn ignore_paste(&self, reason: impl ToString) {
+        self.sink().emit(&Notice::PasteIgnored {
+            reason: reason.to_string(),
+        });
     }
 
     fn push_installation(&self, model: &Model) {
@@ -667,9 +833,22 @@ impl<S: Sink> Shared<S> {
         let Some(member) = active.and_then(|id| self.installation.member(id)) else {
             return Ok(topic::ActiveMapView { map: None });
         };
+        let id = member.map_id();
         let state = member.state().await?;
+        let mut model = self.model();
+        // An offer lasts until its system's signatures change.
+        model.offers.retain(|(map, system), offer| {
+            *map != id || offer.signatures == signatures_of(&state, *system)
+        });
+        let offers = model
+            .offers
+            .iter()
+            .filter(|((map, _), _)| *map == id)
+            .map(|((_, system), offer)| (*system, offer.sig_ids.clone()))
+            .collect();
+        let selected = model.selected.get(&id).copied();
         Ok(topic::ActiveMapView {
-            map: Some(map_view::build(member.map_id(), &state)),
+            map: Some(map_view::build(id, &state, selected, &offers)),
         })
     }
 
@@ -749,6 +928,13 @@ fn unknown_character(id: u64) -> CommandError {
     CommandError::new(
         ErrorKind::UnknownCharacter,
         format!("character {id} isn't logged in"),
+    )
+}
+
+fn not_on_map(system: SystemId) -> CommandError {
+    CommandError::new(
+        ErrorKind::InvalidArgument,
+        format!("{} isn't on the map", map_view::system_name(system)),
     )
 }
 

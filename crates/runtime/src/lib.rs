@@ -49,7 +49,7 @@
 //!
 //! M2 adds the transport: `open` gains a transport argument, and per-peer sync
 //! sessions send their work to the same actor queue edits use. `join(invite)`,
-//! `leave`, `apply_scan` and the Tor bootstrap stream come in later tickets.
+//! `leave` and the Tor bootstrap stream come in later tickets.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -63,10 +63,11 @@ use tokio::task::JoinHandle;
 
 mod member;
 
-pub use member::{Member, Status};
+pub use member::{Member, ScanApplied, Status, UnusableScan};
 pub use polarized_core::{
-    ConnectionId, EditError, GateGraph, InvalidMapId, InvalidMapName, LastHome, MapId, MapName,
-    MapState, SystemId, TargetClass, Timestamp,
+    ConnectionId, EditError, GateGraph, InvalidMapId, InvalidMapName, InvalidSigId, LastHome,
+    MapId, MapName, MapState, ScanGroup, SigId, Signature, SignatureGroup, SkippedLine, SystemId,
+    TargetClass, Timestamp, looks_like_scanner_paste,
 };
 pub use polarized_store::{Character, Settings, StoreError};
 

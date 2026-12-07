@@ -18,6 +18,8 @@ function card(id: number, extra: Partial<SystemCard> = {}): SystemCard {
     notes: null,
     home: false,
     pinned: false,
+    signatures: [],
+    offered_for_removal: [],
     ...extra,
   };
 }
@@ -31,6 +33,7 @@ const view: MapView = {
     { id: `${JITA}:${NEXT}`, a: JITA, b: NEXT, collapsed: true },
     { id: `${NEXT}:${HOME}`, a: NEXT, b: HOME, collapsed: false },
   ],
+  selected: null,
 };
 
 describe("flowGraph", () => {

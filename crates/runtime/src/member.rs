@@ -1,9 +1,11 @@
 //! A [`Member`]: one installation's place in one map, run by one actor task.
 
+use std::fmt;
+
 use polarized_core::{
     ConnectionId, EditError, GateGraph, Heads, Homes, LastHome, MapDocument, MapId, MapName,
-    MapState, MassState, Signature, SignatureKey, System, SystemId, Timestamp, Wormhole,
-    should_map_jump,
+    MapState, MassState, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine,
+    System, SystemId, Timestamp, Wormhole, merge, parse_scan, should_map_jump,
 };
 use polarized_store::{MapFiles, MapRecord, StoreError};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -312,6 +314,117 @@ impl Member {
         self.edit(move |doc| doc.remove_signature(&key)).await
     }
 
+    /// Removes those of `sig_ids` that `system` has, in one change, and
+    /// returns how many there were.
+    pub async fn remove_signatures(
+        &self,
+        system: SystemId,
+        sig_ids: Vec<SigId>,
+    ) -> Result<usize, MemberError> {
+        self.edit(move |doc| {
+            let mut removed = 0;
+            for sig_id in sig_ids {
+                let key = SignatureKey {
+                    system_id: system,
+                    sig_id,
+                };
+                removed += usize::from(doc.remove_signature(&key)?);
+            }
+            Ok(removed)
+        })
+        .await
+    }
+
+    /// Adds a signature to `system` by hand, or sets the scan group, group
+    /// and name of one it has. An existing signature keeps its signal
+    /// strength and creation time; a new one starts at 0 %.
+    pub async fn set_signature(
+        &self,
+        system: SystemId,
+        sig_id: SigId,
+        scan_group: ScanGroup,
+        group: SignatureGroup,
+        name: Option<String>,
+        at: Timestamp,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| {
+            let key = SignatureKey {
+                system_id: system,
+                sig_id,
+            };
+            let signal_strength = read(doc)?
+                .signatures
+                .get(&key)
+                .map_or(0.0, |s| s.signal_strength);
+            doc.upsert_signature(&Signature {
+                system_id: system,
+                sig_id: key.sig_id,
+                scan_group,
+                group,
+                name,
+                signal_strength,
+                created_at: at,
+                updated_at: at,
+            })
+        })
+        .await
+    }
+
+    /// Merges a probe-scanner paste into the signatures of `system`, which
+    /// must be on the map.
+    ///
+    /// Added and updated signatures are written straight away, in one change
+    /// (a known group or name is never blanked). Known signatures that aren't
+    /// in the paste are only returned in [`ScanApplied::missing`]: removing
+    /// them is the caller's decision. A paste with no usable line changes
+    /// nothing and comes back as [`UnusableScan`].
+    pub async fn apply_scan(
+        &self,
+        system: SystemId,
+        text: String,
+        at: Timestamp,
+    ) -> Result<Result<ScanApplied, UnusableScan>, MemberError> {
+        self.edit(move |doc| {
+            let state = read(doc)?;
+            if !state.systems.contains_key(&system) {
+                return Err(EditError::UnknownSystem(system));
+            }
+            let scan = parse_scan(&text);
+            if scan.sigs.is_empty() {
+                return Ok(Err(UnusableScan {
+                    skipped: scan.skipped,
+                }));
+            }
+            let existing: Vec<Signature> = state
+                .signatures
+                .into_values()
+                .filter(|s| s.system_id == system)
+                .collect();
+            let diff = merge(&existing, &scan.sigs);
+            for sig in diff.added.iter().chain(&diff.updated) {
+                doc.upsert_signature(&Signature {
+                    system_id: system,
+                    sig_id: sig.sig_id.clone(),
+                    scan_group: sig.scan_group,
+                    group: sig.group,
+                    name: sig.name.clone(),
+                    signal_strength: sig.signal_strength,
+                    // Write-once: an updated signature keeps its own.
+                    created_at: at,
+                    updated_at: at,
+                })?;
+            }
+            let ids =
+                |sigs: Vec<polarized_core::ParsedSig>| sigs.into_iter().map(|s| s.sig_id).collect();
+            Ok(Ok(ScanApplied {
+                added: ids(diff.added),
+                updated: ids(diff.updated),
+                missing: diff.missing,
+            }))
+        })
+        .await
+    }
+
     async fn edit<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut MapDocument) -> Result<T, EditError> + Send + 'static,
@@ -353,6 +466,40 @@ impl Member {
         let _ = self.commands.send(Command::Shutdown).await;
     }
 }
+
+/// What [`Member::apply_scan`] did with a paste.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanApplied {
+    /// Signatures the system didn't have, now added.
+    pub added: Vec<SigId>,
+    /// Known signatures the paste improved, now updated.
+    pub updated: Vec<SigId>,
+    /// Known signatures that weren't in the paste. They are still there:
+    /// only offer to remove them.
+    pub missing: Vec<SigId>,
+}
+
+/// A paste in which no line could be used. Nothing changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnusableScan {
+    /// Every non-blank line, with why it couldn't be read.
+    pub skipped: Vec<SkippedLine>,
+}
+
+impl fmt::Display for UnusableScan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.skipped.first() {
+            Some(line) => write!(
+                f,
+                "no line of the scan could be read (line {}: {})",
+                line.line, line.reason
+            ),
+            None => f.write_str("the scan has no lines"),
+        }
+    }
+}
+
+impl std::error::Error for UnusableScan {}
 
 /// The document's state inside an edit. Only an uninitialised (joiner's)
 /// document can't be read, and that can't be edited either.

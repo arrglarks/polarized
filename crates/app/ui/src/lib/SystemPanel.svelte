@@ -1,5 +1,6 @@
 <script lang="ts">
   import { commands, type MapId, type SystemCard } from "./bindings";
+  import SignaturePanel from "./SignaturePanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
 
   let {
@@ -73,6 +74,8 @@
       </button>
     {/if}
   </div>
+
+  <SignaturePanel {mapId} {card} {run} />
 
   <form onsubmit={save}>
     <label>

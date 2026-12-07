@@ -3,7 +3,8 @@
 use std::fmt;
 
 use polarized_runtime::{
-    CreateMapError, EditError, InvalidMapId, InvalidMapName, MemberError, SettingsError, StoreError,
+    CreateMapError, EditError, InvalidMapId, InvalidMapName, InvalidSigId, MemberError,
+    SettingsError, StoreError,
 };
 use serde::Serialize;
 use specta::Type;
@@ -58,6 +59,12 @@ impl std::error::Error for CommandError {}
 
 impl From<InvalidMapName> for CommandError {
     fn from(e: InvalidMapName) -> Self {
+        Self::new(ErrorKind::InvalidArgument, e)
+    }
+}
+
+impl From<InvalidSigId> for CommandError {
+    fn from(e: InvalidSigId) -> Self {
         Self::new(ErrorKind::InvalidArgument, e)
     }
 }

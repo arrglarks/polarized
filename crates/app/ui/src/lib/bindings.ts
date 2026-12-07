@@ -49,6 +49,20 @@ export const commands = {
 	addConnection: (mapId: MapId, a: number, b: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_connection", { mapId, a, b }, options),
 	/**  Solar systems whose name starts with `query`. */
 	searchSystems: (query: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemHit[]>("search_systems", { query }, options),
+	/**  Selects `system_id` in the map, or clears the selection with `null`. */
+	selectSystem: (mapId: MapId, systemId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("select_system", { mapId, systemId }, options),
+	/**
+	 *  Handles text pasted with Ctrl+V while `system_id` (or nothing) is
+	 *  selected. Only probe-scanner pastes do anything; the outcome is a notice.
+	 */
+	pasteScan: (mapId: MapId, systemId: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("paste_scan", { mapId, systemId, text }, options),
+	/**
+	 *  Adds a signature by hand, or sets the scan group, group and name of an
+	 *  existing one. A blank name clears it.
+	 */
+	setSignature: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, group: SignatureGroup, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature", { mapId, systemId, sigId, scanGroup, group, name }, options),
+	/**  Removes these signatures from a system. */
+	removeSignatures: (mapId: MapId, systemId: number, sigIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signatures", { mapId, systemId, sigIds }, options),
 };
 
 /** Events */
@@ -203,6 +217,11 @@ export type MapView = {
 	systems: SystemCard[],
 	/**  Every connection, ordered by ID, collapsed ones included. */
 	connections: ConnectionLine[],
+	/**
+	 *  The selected system: where a scanner paste goes. Only ever one of
+	 *  [`MapView::systems`], or `null`.
+	 */
+	selected: number | null,
 };
 
 /**
@@ -218,6 +237,21 @@ export type Notice =
 /**  Something that wasn't the direct result of a command went wrong. */
 { kind: "BackgroundFailure"; message: string } | 
 /**
+ *  A scanner paste went into a system. Added and updated signatures are
+ *  on the map already; `missing` are only offered for removal (see
+ *  [`SystemCard::offered_for_removal`]).
+ */
+{ kind: "PasteAccepted"; map_id: MapId; system_id: number; 
+/**  Shown so a paste into the wrong system is obvious. */
+system_name: string; added: number; updated: number; 
+/**  Known sig IDs that weren't in the scan. */
+missing: string[] } | 
+/**
+ *  Text that looked like a scanner paste couldn't be used. Nothing
+ *  changed. Text that doesn't look like a scan is ignored without one.
+ */
+{ kind: "PasteIgnored"; reason: string } | 
+/**
  *  Shown once per installation: `character` is now switched on in
  *  several maps, which links them (ADR 0003). Anyone in two of those maps
  *  can tell they are the same installation's.
@@ -225,6 +259,27 @@ export type Notice =
 { kind: "MapsLinked"; character: string; 
 /**  The maps it is switched on in, by name. */
 maps: string[] };
+
+/**  The probe scanner's top-level category. */
+export type ScanGroup = "Signature" | "Anomaly";
+
+/**  What kind of site a signature is; `Unknown` until scanned far enough. */
+export type SignatureGroup = "Wormhole" | "Data" | "Relic" | "Gas" | "Combat" | "Ore" | "Unknown";
+
+/**  A signature in a system. */
+export type SignatureLine = {
+	/**  `ABC-123`. */
+	sig_id: string,
+	scan_group: ScanGroup,
+	group: SignatureGroup,
+	name: string | null,
+	/**
+	 *  Signal strength in percent, `0` to `100`. Signatures added by hand
+	 *  start at `0`. Never NaN, so it is typed as a plain number (specta
+	 *  would add `| null` for NaN); `u32` only picks that TS type.
+	 */
+	signal: number,
+};
 
 /**  A static wormhole of a system. */
 export type Static = {
@@ -253,6 +308,14 @@ export type SystemCard = {
 	notes: string | null,
 	home: boolean,
 	pinned: boolean,
+	/**  The system's signatures, ordered by sig ID. */
+	signatures: SignatureLine[],
+	/**
+	 *  Sig IDs the last scan pasted here didn't contain, offered for removal
+	 *  until the user removes them or the system's signatures next change.
+	 *  Empty when there is no offer.
+	 */
+	offered_for_removal: string[],
 };
 
 /**  A system found by [`search_systems`](crate::Shell::search_systems). */
