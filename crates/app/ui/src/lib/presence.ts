@@ -1,11 +1,13 @@
 /**
  * Where characters are shown, from the `presence` topic. Rust pushes it only
- * when it changes, so ageing happens here: an entry not heard from for
- * 150 s is stale (#30), for our own characters and peers' alike.
+ * when it changes (ADR 0008), so a still `last_heard_at` is no sign of
+ * trouble for our own characters: Rust marks them `stale` when polling
+ * them fails. Peers' characters (M2) are aged here instead: one not heard
+ * from for 150 s is stale (#30).
  */
 import type { PresenceEntry } from "./bindings";
 
-/** An entry is stale this long after `last_heard_at`. */
+/** A peer's entry is stale this long after `last_heard_at`. */
 export const STALE_AFTER_MS = 150_000;
 
 /**
@@ -32,13 +34,17 @@ export function placePresence(
   return { onCards, list };
 }
 
-/** Whether `entry` hasn't been heard from for too long, at `now` (UTC ms). */
+/**
+ * Whether `entry` may be out of date at `now` (UTC ms): ours when Rust says
+ * so, a peer's when it hasn't been heard from for too long.
+ */
 export function isStale(entry: PresenceEntry, now: number): boolean {
-  return now - entry.last_heard_at >= STALE_AFTER_MS;
+  return entry.ours ? entry.stale : now - entry.last_heard_at >= STALE_AFTER_MS;
 }
 
-/** "last heard 3 min ago", for a stale entry. */
-export function heardText(entry: PresenceEntry, now: number): string {
+/** Why a stale entry is shown greyed out, such as "last heard 3 min ago". */
+export function staleText(entry: PresenceEntry, now: number): string {
+  if (entry.ours) return "may be out of date";
   const minutes = Math.max(0, Math.round((now - entry.last_heard_at) / 60_000));
   const ago = minutes < 120 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
   return `last heard ${ago} ago`;

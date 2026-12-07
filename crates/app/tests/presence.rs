@@ -126,6 +126,7 @@ async fn an_online_switched_on_character_is_present_with_its_system_and_ship() {
             ship_type_name: Some("Heron".into()),
             ship_name: Some("Scout".into()),
             last_heard_at: millis(start),
+            stale: false,
         }]
     );
     shell.shutdown().await;
@@ -385,27 +386,66 @@ async fn presence_is_pushed_only_on_change_and_at_most_once_a_second() {
 }
 
 #[tokio::test]
-async fn last_heard_at_is_refreshed_once_a_minute_while_nothing_changes() {
+async fn a_character_sitting_still_is_never_pushed_again() {
     let tmp = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
     let (shell, _) = with_map(&setup, tmp.path()).await;
     setup.log_in(&shell, ARR, "Arr Glarks", J123555).await;
     let start = SystemTime::now();
     shell.poll_characters_at(start).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let before = shell.sink().all::<topic::Presence>().len();
 
+    for s in [30, 61, 125, 200] {
+        shell
+            .poll_characters_at(start + Duration::from_secs(s))
+            .await;
+    }
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+
+    assert_eq!(shell.sink().all::<topic::Presence>().len(), before);
+    let entry = &shell.get_presence().characters[0];
+    assert_eq!(entry.last_heard_at, millis(start));
+    assert!(!entry.stale);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_own_character_goes_stale_when_polling_it_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, _) = with_map(&setup, tmp.path()).await;
+    setup.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    let start = SystemTime::now();
+    shell.poll_characters_at(start).await;
+    assert!(!shell.get_presence().characters[0].stale);
+
+    setup.sso.fail_next(ARR, 503, None);
     shell
-        .poll_characters_at(start + Duration::from_secs(30))
+        .poll_characters_at(start + Duration::from_secs(5))
         .await;
-    assert_eq!(
-        shell.get_presence().characters[0].last_heard_at,
-        millis(start)
-    );
+    assert!(shell.get_presence().characters[0].stale);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert!(shell.sink().last::<topic::Presence>().unwrap().characters[0].stale);
 
-    let later = start + Duration::from_secs(61);
-    shell.poll_characters_at(later).await;
-    assert_eq!(
-        shell.get_presence().characters[0].last_heard_at,
-        millis(later)
-    );
+    // Polled again after the retry: fresh again.
+    shell
+        .poll_characters_at(start + Duration::from_secs(65))
+        .await;
+    assert!(!shell.get_presence().characters[0].stale);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_own_character_that_is_offline_is_stale() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, _) = with_map(&setup, tmp.path()).await;
+    setup.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    setup.sso.update_pilot(ARR, |p| p.online = false);
+
+    shell.poll_characters_at(SystemTime::now()).await;
+
+    assert!(shell.get_presence().characters[0].stale);
     shell.shutdown().await;
 }

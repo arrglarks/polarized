@@ -121,6 +121,7 @@ describe("withPilots", () => {
       ship_type_name: "Heron",
       ship_name: "Scout",
       last_heard_at: 5,
+      stale: false,
     };
     const { nodes } = flowGraph(view, null);
     const piloted = withPilots(nodes, new Map([[HOME, [arr]]]));

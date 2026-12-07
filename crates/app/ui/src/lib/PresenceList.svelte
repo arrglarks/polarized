@@ -3,7 +3,7 @@
   // map doesn't show. Peers' characters join this list in M2.
   import type { PresenceEntry } from "./bindings";
   import { clock } from "./clock.svelte";
-  import { heardText, isStale, shipText } from "./presence";
+  import { staleText, isStale, shipText } from "./presence";
 
   let { entries }: { entries: PresenceEntry[] } = $props();
   const now = $derived(clock.now);
@@ -13,7 +13,7 @@
   <ul class="presence-list" aria-label="Characters not on the map">
     {#each entries as e (e.character_id)}
       {@const stale = isStale(e, now)}
-      <li class:stale class:offline={!e.online} title={stale ? heardText(e, now) : undefined}>
+      <li class:stale class:offline={!e.online} title={stale ? staleText(e, now) : undefined}>
         <span class="name">{e.name}</span>
         {#if !e.online}
           <span class="where">offline</span>

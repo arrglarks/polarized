@@ -226,10 +226,16 @@ pub struct PresenceEntry {
     /// Such as `Heron`, `null` if not known yet.
     pub ship_type_name: Option<String>,
     pub ship_name: Option<String>,
-    /// When this was last confirmed. While nothing changes it is refreshed
-    /// once a minute, so an entry not heard from for longer (150 s) is
-    /// stale.
+    /// When this entry last changed. Rust pushes presence only when it
+    /// changes (ADR 0008), so for our own characters this is not a sign of
+    /// life: a character sitting still keeps its old time. Peers' entries
+    /// (M2) are refreshed by their heartbeat, and the UI ages those.
     pub last_heard_at: UtcMillis,
+    /// Polling this character isn't working, so the entry may be out of
+    /// date: its status is `TokenExpired`, `EsiError` or `Offline`. Always
+    /// `false` for a peer's entry, whose staleness the UI works out from
+    /// `last_heard_at`.
+    pub stale: bool,
 }
 
 /// Topic `active_map_view`: the active map's whole view model, rebuilt from

@@ -2,7 +2,7 @@
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
   import type { SystemNode } from "./flow";
   import { clock } from "./clock.svelte";
-  import { heardText, isStale, shipText } from "./presence";
+  import { staleText, isStale, shipText } from "./presence";
 
   let { data, selected }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
@@ -16,7 +16,7 @@
       .map((p) => {
         const ship = shipText(p);
         const line = ship === "" ? p.name : `${p.name}: ${ship}`;
-        return isStale(p, now) ? `${line} (${heardText(p, now)})` : line;
+        return isStale(p, now) ? `${line} (${staleText(p, now)})` : line;
       })
       .join("\n"),
   );

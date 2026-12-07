@@ -42,12 +42,6 @@ pub const COMBINE_WINDOW: Duration = Duration::from_millis(100);
 /// The `presence` topic is pushed at most this often (ADR 0008).
 pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(1);
 
-/// While a character's presence stays the same, its `last_heard_at` is
-/// refreshed this often, so the UI (stale after 150 s) can tell polling
-/// that stopped from a character that is sitting still. The same as the
-/// peer presence heartbeat (#30).
-pub const PRESENCE_HEARTBEAT: Duration = Duration::from_secs(60);
-
 /// The EOL threshold unless the user changes it: 4 h.
 const DEFAULT_EOL_THRESHOLD_MINUTES: u32 = (DEFAULT_EOL_THRESHOLD.as_secs() / 60) as u32;
 
@@ -163,7 +157,7 @@ enum Selection {
     Cleared,
 }
 
-/// A character's presence and when ESI last confirmed it.
+/// A character's presence and when it last changed.
 #[derive(Debug)]
 struct Heard {
     presence: polarized_esi::Presence,
@@ -1114,20 +1108,13 @@ impl<S: Sink> Shared<S> {
                 let Some(presence) = self.poller.presence(c.id) else {
                     continue;
                 };
-                let confirmed = matches!(c.status, CharacterStatus::Ok | CharacterStatus::Offline);
-                match model.heard.get_mut(&c.id) {
-                    Some(heard) if heard.presence == presence => {
-                        let due = at
-                            .duration_since(heard.at)
-                            .is_ok_and(|d| d >= PRESENCE_HEARTBEAT);
-                        if confirmed && due {
-                            heard.at = at;
-                        }
-                    }
-                    _ => {
-                        model.heard.insert(c.id, Heard { presence, at });
-                        moved = true;
-                    }
+                if model
+                    .heard
+                    .get(&c.id)
+                    .is_none_or(|h| h.presence != presence)
+                {
+                    model.heard.insert(c.id, Heard { presence, at });
+                    moved = true;
                 }
             }
             if polled.changed {
@@ -1173,6 +1160,7 @@ impl<S: Sink> Shared<S> {
                         .map(str::to_owned),
                     ship_name: presence.ship_name.clone(),
                     last_heard_at: UtcMillis(timestamp(*at).0),
+                    stale: c.status != CharacterStatus::Ok,
                 })
             })
             .collect();

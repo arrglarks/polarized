@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { PresenceEntry } from "./bindings";
-import { heardText, isStale, placePresence, shipText } from "./presence";
+import { isStale, placePresence, shipText, staleText } from "./presence";
 
 const now = 1_800_000_000_000;
 
@@ -15,6 +15,7 @@ function entry(over: Partial<PresenceEntry>): PresenceEntry {
     ship_type_name: "Heron",
     ship_name: "Scout",
     last_heard_at: now,
+    stale: false,
     ...over,
   };
 }
@@ -50,20 +51,27 @@ describe("placePresence", () => {
 });
 
 describe("isStale", () => {
-  test("is stale 150 s after it was last heard", () => {
-    expect(isStale(entry({ last_heard_at: now - 149_999 }), now)).toBe(false);
-    expect(isStale(entry({ last_heard_at: now - 150_000 }), now)).toBe(true);
+  test("our own character is stale only when Rust says polling it fails", () => {
+    expect(isStale(entry({ last_heard_at: now - 3_600_000 }), now)).toBe(false);
+    expect(isStale(entry({ stale: true }), now)).toBe(true);
+  });
+
+  test("a peer's character is stale 150 s after it was last heard", () => {
+    const peer = (last_heard_at: number) => entry({ ours: false, last_heard_at });
+    expect(isStale(peer(now - 149_999), now)).toBe(false);
+    expect(isStale(peer(now - 150_000), now)).toBe(true);
   });
 });
 
-describe("heardText", () => {
-  test("says how long ago a character was last heard from", () => {
-    expect(heardText(entry({ last_heard_at: now - 150_000 }), now)).toBe(
-      "last heard 3 min ago",
-    );
-    expect(heardText(entry({ last_heard_at: now - 3 * 3_600_000 }), now)).toBe(
-      "last heard 3 h ago",
-    );
+describe("staleText", () => {
+  test("says our own character may be out of date", () => {
+    expect(staleText(entry({ stale: true }), now)).toBe("may be out of date");
+  });
+
+  test("says how long ago a peer's character was last heard from", () => {
+    const peer = (last_heard_at: number) => entry({ ours: false, last_heard_at });
+    expect(staleText(peer(now - 150_000), now)).toBe("last heard 3 min ago");
+    expect(staleText(peer(now - 3 * 3_600_000), now)).toBe("last heard 3 h ago");
   });
 });
 

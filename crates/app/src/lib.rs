@@ -46,9 +46,7 @@ pub mod topic;
 
 pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
-pub use shell::{
-    COMBINE_WINDOW, Login, POLL_TICK, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, Shell, Sink, UiEvent,
-};
+pub use shell::{COMBINE_WINDOW, Login, POLL_TICK, PRESENCE_INTERVAL, Shell, Sink, UiEvent};
 
 /// Every command and event the UI can use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
