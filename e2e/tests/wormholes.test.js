@@ -6,6 +6,7 @@ import { appTest } from "../lib/harness.js";
 import {
   assert,
   clickConnection,
+  clickMiddleOf,
   createMap,
   fitView,
   panel,
@@ -65,4 +66,13 @@ appTest("hole type, EOL report and threshold drive the countdown", "wormholes", 
   });
   assert.match(await label.getText(), /^EOL · 9m \d\ds$/);
   await app.shot("threshold-10-minutes");
+
+  // The countdown sits on the middle of the line, where it gets clicked:
+  // that opens the connection too.
+  await (await connectionPanel.$("button[aria-label=Close]")).click();
+  await connectionPanel.waitForExist({ reverse: true });
+  await clickMiddleOf(browser, label);
+  await (await browser.$("aside[aria-label='Connection Jita to J214534']")).waitForDisplayed({
+    timeoutMsg: "clicking the countdown didn't open the connection",
+  });
 });

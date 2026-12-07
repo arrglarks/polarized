@@ -97,6 +97,18 @@ export function connection(browser, a, b) {
 }
 
 /**
+ * Clicks the middle of `element` with the pointer, as a user would: what
+ * gets the click is whatever is on top there, not necessarily `element`.
+ */
+export async function clickMiddleOf(browser, element) {
+  const { x, y } = await browser.execute((el) => {
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+  }, element);
+  await browser.action("pointer").move({ x, y, origin: "viewport" }).down().up().perform();
+}
+
+/**
  * Clicks a connection's line a quarter of the way along, clear of its label.
  * WebKitWebDriver won't click SVG elements, so this clicks the spot with the
  * pointer. The line must be straight (both ends in one row).

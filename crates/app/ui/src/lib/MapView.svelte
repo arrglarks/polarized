@@ -303,6 +303,12 @@
     border-radius: 3px;
   }
 
+  /* A click on the countdown goes through to its line, opening the
+     connection. Svelte Flow sets `pointer-events: all` inline. */
+  .canvas :global(.connection-label) {
+    pointer-events: none !important;
+  }
+
   .canvas :global(.connection-label.life-eol) {
     color: var(--eol);
     font-weight: 600;
