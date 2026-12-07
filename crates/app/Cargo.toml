@@ -16,6 +16,7 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+polarized-esi = { path = "../esi" }
 polarized-runtime = { path = "../runtime" }
 serde = { version = "1", features = ["derive"] }
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
@@ -27,5 +28,6 @@ tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 tokio = { version = "1", features = ["sync"] }
 
 [dev-dependencies]
+polarized-esi = { path = "../esi", features = ["fake"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt"] }

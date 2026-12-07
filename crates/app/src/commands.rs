@@ -5,7 +5,7 @@ use tauri::{AppHandle, State};
 
 use crate::error::CommandError;
 use crate::shell::Shell;
-use crate::topic::{self, MapEntry, MapId};
+use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, MapId};
 
 type AppShell<'a> = State<'a, Shell<AppHandle>>;
 
@@ -53,4 +53,30 @@ pub async fn rename_map(
     name: String,
 ) -> Result<(), CommandError> {
     shell.rename_map(map_id, name).await
+}
+
+/// The `characters` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_characters(shell: AppShell<'_>) -> topic::Characters {
+    shell.get_characters()
+}
+
+/// Logs a character in through EVE SSO in the system browser, and returns it
+/// once the browser comes back. Fails with `Login` if the user doesn't finish
+/// within 5 minutes, declines, or another program holds the callback port.
+#[tauri::command]
+#[specta::specta]
+pub async fn login_character(shell: AppShell<'_>) -> Result<CharacterEntry, CommandError> {
+    shell.login_character().await
+}
+
+/// Logs a character out and removes its login from the OS keychain.
+#[tauri::command]
+#[specta::specta]
+pub async fn logout_character(
+    shell: AppShell<'_>,
+    character_id: CharacterId,
+) -> Result<(), CommandError> {
+    shell.logout_character(character_id).await
 }

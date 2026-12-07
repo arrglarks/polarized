@@ -6,7 +6,7 @@ use std::path::Path;
 
 use polarized_core::{EditError, MapName, System, SystemId, Timestamp};
 use polarized_runtime::{
-    Installation, Member, MemberError, OpenError, Settings, SettingsError, Status,
+    Character, Installation, Member, MemberError, OpenError, Settings, SettingsError, Status,
 };
 
 fn name(s: &str) -> MapName {
@@ -334,6 +334,38 @@ async fn settings_survive_shutdown_and_reopen() {
 
     let reopened = Installation::open(tmp.path()).await.unwrap();
     assert_eq!(reopened.settings().active_map, Some(map_id));
+    reopened.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn characters_survive_shutdown_and_reopen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let installation = Installation::open(tmp.path()).await.unwrap();
+    assert!(installation.characters().is_empty());
+
+    installation
+        .update_characters(|c| {
+            c.push(Character {
+                id: 7,
+                name: "Seven".into(),
+            })
+        })
+        .await
+        .unwrap();
+    let expected = vec![Character {
+        id: 7,
+        name: "Seven".into(),
+    }];
+    assert_eq!(installation.characters(), expected);
+    installation.shutdown().await.unwrap();
+    assert_eq!(installation.characters(), expected);
+    assert!(matches!(
+        installation.update_characters(|c| c.clear()).await,
+        Err(SettingsError::ShutDown)
+    ));
+
+    let reopened = Installation::open(tmp.path()).await.unwrap();
+    assert_eq!(reopened.characters(), expected);
     reopened.shutdown().await.unwrap();
 }
 

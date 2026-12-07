@@ -30,6 +30,13 @@ pub enum ErrorKind {
     Storage,
     /// The map refused the change.
     Map,
+    /// The command names a character that isn't logged in.
+    UnknownCharacter,
+    /// An EVE SSO login didn't complete. The message says why, such as the
+    /// callback port being taken by another program.
+    Login,
+    /// The OS keychain, where refresh tokens are kept, couldn't be used.
+    Keychain,
 }
 
 impl CommandError {
@@ -82,6 +89,21 @@ impl From<SettingsError> for CommandError {
             SettingsError::ShutDown => Self::new(ErrorKind::ShutDown, e),
             SettingsError::Store(e) => e.into(),
         }
+    }
+}
+
+impl From<polarized_esi::LoginError> for CommandError {
+    fn from(e: polarized_esi::LoginError) -> Self {
+        match e {
+            polarized_esi::LoginError::Keychain(_) => Self::new(ErrorKind::Keychain, e),
+            _ => Self::new(ErrorKind::Login, e),
+        }
+    }
+}
+
+impl From<polarized_esi::KeychainError> for CommandError {
+    fn from(e: polarized_esi::KeychainError) -> Self {
+        Self::new(ErrorKind::Keychain, e)
     }
 }
 

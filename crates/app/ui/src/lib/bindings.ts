@@ -18,16 +18,58 @@ export const commands = {
 	createMap: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<MapId>("create_map", { name }, options),
 	/**  Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes). */
 	renameMap: (mapId: MapId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_map", { mapId, name }, options),
+	/**  The `characters` topic's current value. */
+	getCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<Characters>("get_characters", undefined, options),
+	/**
+	 *  Logs a character in through EVE SSO in the system browser, and returns it
+	 *  once the browser comes back. Fails with `Login` if the user doesn't finish
+	 *  within 5 minutes, declines, or another program holds the callback port.
+	 */
+	loginCharacter: (options?: InvokeOptions) => __TAURI_INVOKE<CharacterEntry>("login_character", undefined, options),
+	/**  Logs a character out and removes its login from the OS keychain. */
+	logoutCharacter: (characterId: CharacterId, options?: InvokeOptions) => __TAURI_INVOKE<null>("logout_character", { characterId }, options),
 };
 
 /** Events */
 export const events = {
+	characters: makeEvent<Characters, Characters>("characters"),
 	installation: makeEvent<Installation, Installation>("installation"),
 	maps: makeEvent<Maps, Maps>("maps"),
 	notice: makeEvent<Notice, Notice>("notice"),
 };
 
 /* Types */
+/**  One character in the [`Characters`] topic. */
+export type CharacterEntry = {
+	character_id: CharacterId,
+	name: string,
+	status: CharacterStatus,
+};
+
+/**  An EVE character ID. A `number` in TypeScript: IDs are far below 2^53. */
+export type CharacterId = number;
+
+/**
+ *  How a character is doing. Trouble is state, not a notice, so it stays
+ *  visible until it's fixed.
+ */
+export type CharacterStatus = { kind: "Ok" } | 
+/**  The login has expired or was revoked: log in again. */
+{ kind: "TokenExpired" } | 
+/**  ESI or EVE SSO failed; it is tried again at `retry_at`. */
+{ kind: "EsiError"; retry_at: UtcMillis } | 
+/**  The character isn't logged in to the game. */
+{ kind: "Offline" };
+
+/**
+ *  Topic `characters`: every character logged in on this installation,
+ *  ordered by name (ignoring case). Per-map switches join it with
+ *  auto-mapping.
+ */
+export type Characters = {
+	characters: CharacterEntry[],
+};
+
 /**
  *  Why a command failed: a [`kind`](ErrorKind) the UI can branch on and a
  *  message it can show as is.
@@ -51,7 +93,16 @@ export type ErrorKind =
 /**  Something couldn't be written to or read from disk. */
 "Storage" | 
 /**  The map refused the change. */
-"Map";
+"Map" | 
+/**  The command names a character that isn't logged in. */
+"UnknownCharacter" | 
+/**
+ *  An EVE SSO login didn't complete. The message says why, such as the
+ *  callback port being taken by another program.
+ */
+"Login" | 
+/**  The OS keychain, where refresh tokens are kept, couldn't be used. */
+"Keychain";
 
 /**  Topic `installation`: installation-wide state. Tor status joins it in M2. */
 export type Installation = {
@@ -85,6 +136,9 @@ export type Maps = {
 export type Notice = 
 /**  Something that wasn't the direct result of a command went wrong. */
 { kind: "BackgroundFailure"; message: string };
+
+/**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */
+export type UtcMillis = number;
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

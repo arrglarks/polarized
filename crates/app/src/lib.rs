@@ -20,7 +20,16 @@
 //!   Without the variable that test fails when the committed file is stale.
 //!
 //! `app` depends on `runtime` for everything about maps, never directly on
-//! `store` or `core`'s storage.
+//! `store` or `core`'s storage, and on `esi` for characters.
+//!
+//! # EVE SSO client ID
+//!
+//! Logins use the client ID Polarized is registered under with CCP. To use
+//! another application's, set `POLARIZED_SSO_CLIENT_ID`, either when running
+//! the app or when building it (the run-time value wins). That application
+//! must have the callback `http://localhost:52746/callback` and the scopes
+//! `esi-location.read_location.v1`, `esi-location.read_ship_type.v1` and
+//! `esi-location.read_online.v1`.
 
 use std::path::Path;
 
@@ -32,7 +41,7 @@ mod shell;
 pub mod topic;
 
 pub use error::{CommandError, ErrorKind};
-pub use shell::{Shell, Sink, UiEvent};
+pub use shell::{Login, Shell, Sink, UiEvent};
 
 /// Every command and event the UI can use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
@@ -47,10 +56,14 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_active_map,
             commands::create_map,
             commands::rename_map,
+            commands::get_characters,
+            commands::login_character,
+            commands::logout_character,
         ])
         .events(tauri_specta::collect_events![
             topic::Installation,
             topic::Maps,
+            topic::Characters,
             topic::Notice,
         ])
 }
@@ -70,9 +83,20 @@ pub fn run() {
         .setup(move |app| {
             builder.mount_events(app);
             let data_dir = app.path().app_data_dir()?;
-            let shell =
-                tauri::async_runtime::block_on(Shell::open(data_dir, app.handle().clone()))?;
+            let shell = tauri::async_runtime::block_on(Shell::open(
+                data_dir,
+                app.handle().clone(),
+                Login::system(),
+            ))?;
             app.manage(shell);
+            // Find out which logins still work, without holding up the window.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                handle
+                    .state::<Shell<tauri::AppHandle>>()
+                    .check_characters()
+                    .await;
+            });
             Ok(())
         })
         .build(tauri::generate_context!())

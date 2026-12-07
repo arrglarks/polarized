@@ -17,6 +17,16 @@ mod server;
 
 pub use server::{FakeBrowser, FakeSso};
 
+/// A browser that refuses to open anything, for tests that never log in.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoBrowser;
+
+impl crate::Browser for NoBrowser {
+    fn open(&self, _url: &url::Url) -> Result<(), String> {
+        Err("tests don't open a browser".into())
+    }
+}
+
 /// A refresh token store in memory, standing in for the OS keychain.
 #[derive(Debug, Default)]
 pub struct MemoryKeychain {

@@ -7,6 +7,7 @@
     type MapId,
     type Maps,
   } from "./lib/bindings";
+  import CharactersMenu from "./lib/CharactersMenu.svelte";
   import { errorMessage } from "./lib/errors";
   import MapNameDialog from "./lib/MapNameDialog.svelte";
   import MapSwitcher from "./lib/MapSwitcher.svelte";
@@ -67,6 +68,7 @@
         Rename
       </button>
       <span class="spacer"></span>
+      <CharactersMenu onError={failed} />
       <button onclick={() => (dialog = "create")}>New map</button>
     </header>
     <main class="map">
