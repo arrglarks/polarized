@@ -33,6 +33,8 @@ pub fn wanderer_url() -> String {
 const WORMHOLE_GROUP: u32 = 988;
 /// The SDE's group of system effect beacons.
 const EFFECT_BEACON_GROUP: u32 = 920;
+/// The SDE's ship category: every group in it is a kind of ship.
+const SHIP_CATEGORY: u32 = 6;
 const ATTR_TARGET_CLASS: u32 = 1381;
 const ATTR_LIFETIME_MINUTES: u32 = 1382;
 const ATTR_MAX_MASS: u32 = 1383;
@@ -74,11 +76,22 @@ pub fn generate(sde_dir: &Path, wanderer_json: &str) -> Result<Generated, Error>
         .next()
         .ok_or_else(|| Error("_sde.jsonl is empty".into()))?;
 
-    // Only wormholes and effect beacons are needed from the big types table.
+    let ship_groups: BTreeSet<u32> = read_table::<GroupRow>(sde_dir, "groups")?
+        .into_iter()
+        .filter(|g| g.category == SHIP_CATEGORY)
+        .map(|g| g.id)
+        .collect();
+    // Only wormholes, effect beacons and ships are needed from the big types
+    // table.
     let mut types = Vec::new();
+    let mut ships = BTreeMap::new();
     for_each_row::<TypeRow>(sde_dir, "types", |row| {
         if row.group == Some(WORMHOLE_GROUP) || row.group == Some(EFFECT_BEACON_GROUP) {
             types.push(row);
+        } else if let (Some(group), Some(name)) = (row.group, &row.name)
+            && ship_groups.contains(&group)
+        {
+            ships.insert(row.id, clean(&name.en)?.to_owned());
         }
         Ok(())
     })?;
@@ -143,6 +156,10 @@ pub fn generate(sde_dir: &Path, wanderer_json: &str) -> Result<Generated, Error>
             ),
         }
         .unwrap();
+    }
+
+    for (id, name) in &ships {
+        writeln!(out, "t\t{id}\t{name}").unwrap();
     }
 
     let mut by_region: BTreeMap<u32, Vec<&SystemRow>> = BTreeMap::new();
@@ -524,6 +541,14 @@ struct SecondarySunRow {
     system: u32,
     #[serde(rename = "effectBeaconTypeID")]
     beacon: u32,
+}
+
+#[derive(Deserialize)]
+struct GroupRow {
+    #[serde(rename = "_key")]
+    id: u32,
+    #[serde(rename = "categoryID")]
+    category: u32,
 }
 
 #[derive(Deserialize)]

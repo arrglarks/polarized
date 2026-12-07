@@ -33,6 +33,8 @@ export const commands = {
 	 *  auto-mapped into that map.
 	 */
 	setCharacterSwitch: (characterId: CharacterId, mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_character_switch", { characterId, mapId, on }, options),
+	/**  The `presence` topic's current value. */
+	getPresence: (options?: InvokeOptions) => __TAURI_INVOKE<Presence>("get_presence", undefined, options),
 	/**  The `active_map_view` topic's current value. */
 	getActiveMapView: (options?: InvokeOptions) => __TAURI_INVOKE<ActiveMapView>("get_active_map_view", undefined, options),
 	/**  Adds `system_id` to the end of the map's home list. */
@@ -87,6 +89,7 @@ export const events = {
 	installation: makeEvent<Installation, Installation>("installation"),
 	maps: makeEvent<Maps, Maps>("maps"),
 	notice: makeEvent<Notice, Notice>("notice"),
+	presence: makeEvent<Presence, Presence>("presence"),
 };
 
 /* Types */
@@ -332,6 +335,45 @@ missing: string[] } |
 { kind: "MapsLinked"; character: string; 
 /**  The maps it is switched on in, by name. */
 maps: string[] };
+
+/**
+ *  Topic `presence`: who is where in the active map. In M1 these are only
+ *  our own characters switched on for it, from ESI polling; peers'
+ *  characters join in M2. Pushed only when it changes, at most once a
+ *  second. Nothing here is ever written to the map.
+ * 
+ *  Time passing alone never changes it: the UI works out staleness from
+ *  `last_heard_at`.
+ */
+export type Presence = {
+	/**  The map this is for (the active map), or `null` when there is none. */
+	map_id: MapId | null,
+	/**  Ordered by name, ignoring case. */
+	characters: PresenceEntry[],
+};
+
+/**  One character in the [`Presence`] topic. */
+export type PresenceEntry = {
+	character_id: CharacterId,
+	name: string,
+	/**  One of ours (logged in here) rather than a peer's. */
+	ours: boolean,
+	/**  Logged in to the game. */
+	online: boolean,
+	/**  The system it was last seen in, `null` if not known yet. */
+	system_id: number | null,
+	/**  The system's name, for a character listed off the map. */
+	system_name: string | null,
+	/**  Such as `Heron`, `null` if not known yet. */
+	ship_type_name: string | null,
+	ship_name: string | null,
+	/**
+	 *  When this was last confirmed. While nothing changes it is refreshed
+	 *  once a minute, so an entry not heard from for longer (150 s) is
+	 *  stale.
+	 */
+	last_heard_at: UtcMillis,
+};
 
 /**  A connection's reported state. */
 export type Reported = {

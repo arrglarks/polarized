@@ -1,10 +1,25 @@
 <script lang="ts">
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
   import type { SystemNode } from "./flow";
+  import { clock } from "./clock.svelte";
+  import { heardText, isStale, shipText } from "./presence";
 
   let { data, selected }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
   const kind = $derived(classKind(card.class));
+  const pilots = $derived(data.pilots ?? []);
+  const now = $derived(clock.now);
+  const first = $derived(pilots[0] ?? null);
+  /** Every character here, one per line, for the tooltip. */
+  const pilotsTitle = $derived(
+    pilots
+      .map((p) => {
+        const ship = shipText(p);
+        const line = ship === "" ? p.name : `${p.name}: ${ship}`;
+        return isStale(p, now) ? `${line} (${heardText(p, now)})` : line;
+      })
+      .join("\n"),
+  );
 
   /** Colour group for a class badge. */
   function classKind(cls: string | null): string {
@@ -32,7 +47,7 @@
       {card.name}
       {#if card.label}<span class="label">{card.label}</span>{/if}
     </div>
-    <div class="meta">
+    <div class="meta" class:short={first !== null}>
       {#each card.statics as s (s.code)}
         <span class="static" title="Static {s.code}">{s.leads_to ?? s.code}</span>
       {/each}
@@ -41,6 +56,13 @@
         <span class="region">{card.region}</span>
       {/if}
     </div>
+    {#if first}
+      <div class="pilots" class:stale={isStale(first, now)} title={pilotsTitle}>
+        <span class="pilot">{first.name}</span>
+        <span class="ship">{shipText(first)}</span>
+        {#if pilots.length > 1}<span class="more">+{pilots.length - 1}</span>{/if}
+      </div>
+    {/if}
   </div>
 </div>
 <Handle type="source" position={Position.Right} />
@@ -146,5 +168,32 @@
 
   .effect {
     color: #bc8cff;
+  }
+
+  .meta.short {
+    max-height: 14px;
+  }
+
+  .pilots {
+    display: flex;
+    gap: 4px;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .pilots.stale {
+    opacity: 0.5;
+  }
+
+  .pilot {
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .ship {
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>

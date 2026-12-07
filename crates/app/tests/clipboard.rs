@@ -5,11 +5,11 @@ use std::any::Any;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use polarized_app::topic::{MapId, Notice, SystemCard};
 use polarized_app::{CLIPBOARD_POLL, Clipboard, Login, Shell, Sink, UiEvent};
-use polarized_esi::fake::{MemoryKeychain, NoBrowser};
+use polarized_esi::fake::{FakePilot, FakeSso, MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
 
 const J123555: u32 = 31000709;
@@ -168,10 +168,8 @@ async fn a_scan_copied_elsewhere_reaches_the_selected_system_within_half_a_secon
 
     clipboard.copy(SCAN);
     let copied = Instant::now();
-    let arrived = wait_for(Duration::from_secs(2), async || {
-        sig_ids(&card(&shell, J123555).await) == ["ABC-123", "DEF-456"]
-    })
-    .await;
+    // The notice comes last, after the signatures are written.
+    let arrived = wait_for(Duration::from_secs(2), async || accepted(&shell) == 1).await;
     assert!(arrived, "the scan never arrived");
     assert!(
         // One poll interval plus the paste, with room for a slow CI machine.
@@ -180,7 +178,10 @@ async fn a_scan_copied_elsewhere_reaches_the_selected_system_within_half_a_secon
         copied.elapsed()
     );
     assert_eq!(CLIPBOARD_POLL, Duration::from_millis(400));
-    assert_eq!(accepted(&shell), 1);
+    assert_eq!(
+        sig_ids(&card(&shell, J123555).await),
+        ["ABC-123", "DEF-456"]
+    );
     shell.shutdown().await;
 }
 
@@ -365,4 +366,40 @@ async fn shutting_down_stops_reading_the_clipboard() {
     let reads = clipboard.reads();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(clipboard.reads() <= reads + 1, "still reading");
+}
+
+#[tokio::test]
+async fn with_no_system_picked_a_copied_scan_goes_to_the_followed_character() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sso = FakeSso::start().await;
+    let login = Login {
+        config: sso.config(),
+        esi: sso.esi_config(),
+        keychain: Arc::new(MemoryKeychain::default()),
+        browser: Arc::new(sso.browser()),
+    };
+    let shell = Shell::open(tmp.path(), Recorder::default(), login)
+        .await
+        .unwrap();
+    let id = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(id.clone(), J123555).await.unwrap();
+    shell.add_home(id.clone(), J105443).await.unwrap();
+    sso.set_pilot(90000001, FakePilot::in_space(J105443));
+    sso.will_log_in(90000001, "Arr Glarks");
+    shell.login_character().await.unwrap();
+    shell.poll_characters_at(SystemTime::now()).await;
+    shell.sink().clear();
+
+    let clipboard = FakeClipboard::holding("");
+    shell.watch_clipboard_every(clipboard.clone(), FAST);
+    reads_after(&clipboard, 1).await;
+    clipboard.copy(SCAN);
+    reads_after(&clipboard, 3).await;
+    assert_eq!(
+        sig_ids(&card(&shell, J105443).await),
+        ["ABC-123", "DEF-456"],
+        "{:?}",
+        notices(&shell)
+    );
+    shell.shutdown().await;
 }

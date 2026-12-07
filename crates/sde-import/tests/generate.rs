@@ -138,3 +138,13 @@ fn tripwire_disagreements_are_listed() {
     assert!(diffs.iter().any(|d| d.contains("Thera")));
     assert!(diffs.iter().any(|d| d.contains("Sentinel")));
 }
+
+#[test]
+fn ship_types_are_every_type_in_the_ship_category() {
+    let sde = generated();
+    assert_eq!(sde.ship_type_name(587), Some("Rifter"));
+    assert_eq!(sde.ship_type_name(670), Some("Capsule"));
+    // Not ships: a character type and a mineral.
+    assert_eq!(sde.ship_type_name(3532), None);
+    assert_eq!(sde.ship_type_name(34), None);
+}

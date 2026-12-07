@@ -62,6 +62,13 @@ pub fn get_characters(shell: AppShell<'_>) -> topic::Characters {
     shell.get_characters()
 }
 
+/// The `presence` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_presence(shell: AppShell<'_>) -> topic::Presence {
+    shell.get_presence()
+}
+
 /// Logs a character in through EVE SSO in the system browser, and returns it
 /// once the browser comes back. Fails with `Login` if the user doesn't finish
 /// within 5 minutes, declines, or another program holds the callback port.
