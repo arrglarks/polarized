@@ -13,8 +13,10 @@ use serde::Serialize;
 
 use crate::{Keychain, KeychainError, RefreshToken};
 
+mod esi;
 mod server;
 
+pub use esi::{EsiRequest, FakePilot};
 pub use server::{FakeBrowser, FakeSso};
 
 /// A browser that refuses to open anything, for tests that never log in.

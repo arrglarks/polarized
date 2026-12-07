@@ -1,12 +1,19 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { commands, events, type CharacterId, type Characters } from "./bindings";
-  import { needsAttention, statusText } from "./characters";
+  import {
+    commands,
+    events,
+    type CharacterId,
+    type Characters,
+    type Maps,
+  } from "./bindings";
+  import { needsAttention, statusText, switchRows } from "./characters";
   import { subscribe } from "./topic";
 
   let { onError }: { onError: (e: unknown) => void } = $props();
 
   let characters = $state.raw<Characters | null>(null);
+  let maps = $state.raw<Maps | null>(null);
   let open = $state(false);
   let loggingIn = $state(false);
   let now = $state(Date.now());
@@ -21,10 +28,12 @@
       (v) => (characters = v),
       onError,
     );
+    const stopMaps = subscribe(events.maps, commands.getMaps, (v) => (maps = v), onError);
     // Retry countdowns are worked out here, so time alone never needs a push.
     const tick = setInterval(() => (now = Date.now()), 1000);
     return () => {
       stop();
+      stopMaps();
       clearInterval(tick);
     };
   });
@@ -37,6 +46,14 @@
       onError(e);
     } finally {
       loggingIn = false;
+    }
+  }
+
+  async function setSwitch(id: CharacterId, mapId: string, on: boolean) {
+    try {
+      await commands.setCharacterSwitch(id, mapId, on);
+    } catch (e) {
+      onError(e);
     }
   }
 
@@ -73,6 +90,17 @@
                 {statusText(character.status, now)}
               </span>
               <button onclick={() => logout(character.character_id)}>Log out</button>
+              {#each switchRows(character.switches, maps?.maps ?? []) as row (row.mapId)}
+                <label class="switch" title="Map this character's jumps into {row.name}">
+                  <input
+                    type="checkbox"
+                    checked={row.on}
+                    onchange={(e) =>
+                      setSwitch(character.character_id, row.mapId, e.currentTarget.checked)}
+                  />
+                  {row.name}
+                </label>
+              {/each}
             </li>
           {/each}
         </ul>
@@ -137,6 +165,14 @@
   li button {
     grid-column: 2;
     grid-row: 1 / span 2;
+  }
+
+  .switch {
+    grid-column: 1 / span 2;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.9rem;
   }
 
   .trouble {

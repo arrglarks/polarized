@@ -3,11 +3,12 @@
 use std::fmt;
 
 use polarized_core::{
-    ConnectionId, EditError, Heads, Homes, LastHome, MapDocument, MapId, MapName, MapState,
-    MassState, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System,
-    SystemId, Timestamp, Wormhole, merge, parse_scan,
+    ConnectionId, EditError, GateGraph, Heads, Homes, LastHome, MapDocument, MapId, MapName,
+    MapState, MassState, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine,
+    System, SystemId, Timestamp, Wormhole, merge, parse_scan, should_map_jump,
 };
-use polarized_store::{MapFiles, StoreError};
+use polarized_store::{MapFiles, MapRecord, StoreError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::MemberError;
@@ -49,6 +50,25 @@ pub struct Member {
     map_id: MapId,
     commands: mpsc::Sender<Command>,
     status: broadcast::Sender<Status>,
+    /// The switches as last written to `map.json`, readable without the
+    /// actor.
+    switches: Arc<Mutex<Switches>>,
+}
+
+/// Which characters are switched on for one map (from its `map.json`).
+#[derive(Debug, Clone)]
+struct Switches {
+    set: std::collections::BTreeMap<u64, bool>,
+    default: bool,
+}
+
+impl Switches {
+    fn of(record: &MapRecord) -> Self {
+        Self {
+            set: record.switches.clone(),
+            default: record.switch_default,
+        }
+    }
 }
 
 /// Work for the actor. Sync sessions (M2) will reach the actor through this
@@ -57,6 +77,8 @@ enum Command {
     /// Applies an edit and returns how to report its outcome once persisted.
     Edit(Box<dyn FnOnce(&mut MapDocument) -> Reply + Send>),
     Read(Box<dyn FnOnce(&mut MapDocument) + Send>),
+    /// Works on the map's files (such as `map.json`) off the async workers.
+    Files(Box<dyn FnOnce(&mut MapFiles) + Send>),
     /// Compact, then stop.
     Shutdown,
 }
@@ -75,6 +97,40 @@ impl Member {
     /// and should read [`Member::state`] again.
     pub fn status(&self) -> broadcast::Receiver<Status> {
         self.status.subscribe()
+    }
+
+    /// Whether `character_id`'s jumps are auto-mapped into this map (and, in
+    /// M2, its presence shared with the map's peers). Characters are switched
+    /// on by default in a map created here.
+    pub fn is_switched_on(&self, character_id: u64) -> bool {
+        let switches = self.lock_switches();
+        switches
+            .set
+            .get(&character_id)
+            .copied()
+            .unwrap_or(switches.default)
+    }
+
+    /// Switches `character_id` on or off for this map. The switch is in
+    /// `map.json` when this returns, so it survives a restart.
+    pub async fn set_switch(&self, character_id: u64, on: bool) -> Result<(), MemberError> {
+        let (tx, rx) = oneshot::channel();
+        let switches = self.switches.clone();
+        let job = move |files: &mut MapFiles| {
+            let result = files.update_record(|r| {
+                r.switches.insert(character_id, on);
+            });
+            if result.is_ok() {
+                *switches.lock().unwrap_or_else(|e| e.into_inner()) = Switches::of(files.record());
+            }
+            let _ = tx.send(result.map_err(MemberError::Store));
+        };
+        self.send(Command::Files(Box::new(job))).await?;
+        rx.await.map_err(|_| MemberError::Stopped)?
+    }
+
+    fn lock_switches(&self) -> MutexGuard<'_, Switches> {
+        self.switches.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The map's current state: a plain snapshot, not a live view.
@@ -134,6 +190,28 @@ impl Member {
             doc.add_connection(a, b, at)
         })
         .await
+    }
+
+    /// Auto-mapping: a character on this map moved from `from` to `to` at
+    /// `at`. If `core`'s [`should_map_jump`] says the jump went through a
+    /// wormhole (either end in J-space, or the systems aren't gate
+    /// neighbours in `gates`), adds both systems and their connection, with
+    /// `at` as first seen, and returns the connection. A gate jump adds
+    /// nothing and returns `None`.
+    ///
+    /// Connection IDs don't depend on direction, so jumping back through the
+    /// same wormhole changes nothing.
+    pub async fn record_jump(
+        &self,
+        from: SystemId,
+        to: SystemId,
+        at: Timestamp,
+        gates: &impl GateGraph,
+    ) -> Result<Option<ConnectionId>, MemberError> {
+        if !should_map_jump(from, to, gates) {
+            return Ok(None);
+        }
+        self.connect(from, to, at).await.map(Some)
     }
 
     /// Adds `system` to the end of the home list, first adding it to the map
@@ -451,6 +529,7 @@ pub(crate) fn spawn(
         map_id: doc.id().map_id,
         commands,
         status: status.clone(),
+        switches: Arc::new(Mutex::new(Switches::of(files.record()))),
     };
     let actor = Actor {
         doc,
@@ -495,6 +574,7 @@ impl Actor {
                     }
                 }
                 Command::Read(job) => job(&mut self.doc),
+                Command::Files(job) => self.with_files(job).await,
                 Command::Shutdown => break,
             }
         }

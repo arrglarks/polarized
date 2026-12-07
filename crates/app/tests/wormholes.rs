@@ -10,8 +10,8 @@ use polarized_app::topic::{
     ActiveMapView, ConnectionLine, Installation, MapId, MapView, MassState, UtcMillis,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
-use polarized_esi::SsoConfig;
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
+use polarized_esi::{EsiConfig, SsoConfig};
 
 const J123555: u32 = 31000709; // C2, statics E545 (to null) and N062 (to C5)
 const J105443: u32 = 31000007; // C1, static Z060
@@ -49,6 +49,7 @@ impl Recorder {
 fn offline_login() -> Login {
     Login {
         config: SsoConfig::eve("unused"),
+        esi: EsiConfig::eve(),
         keychain: Arc::new(MemoryKeychain::default()),
         browser: Arc::new(NoBrowser),
     }

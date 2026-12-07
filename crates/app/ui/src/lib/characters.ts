@@ -1,4 +1,4 @@
-import type { CharacterStatus } from "./bindings";
+import type { CharacterStatus, MapEntry, MapSwitch } from "./bindings";
 
 /** Whether the status is trouble the user should see without looking. */
 export function needsAttention(status: CharacterStatus): boolean {
@@ -27,4 +27,32 @@ export function statusText(status: CharacterStatus, now: number): string {
     case "Offline":
       return "Offline";
   }
+}
+
+/** One map's switch for a character, ready to show. */
+export type SwitchRow = { mapId: string; name: string; on: boolean };
+
+/**
+ * A character's switches named by map, in the map switcher's order. A switch
+ * for a map the `maps` topic doesn't list yet is left out until it does.
+ */
+export function switchRows(switches: MapSwitch[], maps: MapEntry[]): SwitchRow[] {
+  return maps.flatMap((map) => {
+    const found = switches.find((s) => s.map_id === map.map_id);
+    return found ? [{ mapId: map.map_id, name: map.name, on: found.on }] : [];
+  });
+}
+
+/** "A, B and C". */
+function listInWords(names: string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** The one-time warning that a character switched on in several maps links them. */
+export function mapsLinkedText(character: string, maps: string[]): string {
+  return (
+    `${character} is now switched on in ${listInWords(maps)}. Anyone in two of ` +
+    "these maps can tell they are yours. (Shown once.)"
+  );
 }

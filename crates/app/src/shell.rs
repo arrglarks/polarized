@@ -3,22 +3,33 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_esi::{Browser, Characters, Keychain, OsKeychain, SsoConfig, SystemBrowser};
+use polarized_esi::{
+    Browser, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig, SystemBrowser,
+};
 use polarized_runtime::{
     Character, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Installation, MapName, MapState,
     Member, MemberError, OpenError, SigId, Signature, Status, SystemId, Timestamp, Wormhole,
     looks_like_scanner_paste,
 };
+use polarized_sde::Sde;
 use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
 use crate::error::{CommandError, ErrorKind};
 use crate::map_view;
-use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, MapId, Notice, SystemHit};
+use crate::topic::{
+    self, CharacterEntry, CharacterId, MapEntry, MapId, MapSwitch, Notice, SystemHit,
+};
+
+/// How often [`Shell::start_polling`] polls ESI. Each poll asks only what
+/// is due (see `polarized_esi::Poller`), so this is the finest step, not the
+/// request rate.
+pub const POLL_TICK: Duration = Duration::from_secs(1);
 
 /// How long after an `active_map_view` push further changes are held back
 /// and combined into one push (ADR 0008).
@@ -48,10 +59,11 @@ impl<R: tauri::Runtime> Sink for tauri::AppHandle<R> {
     }
 }
 
-/// What logging characters in needs: where EVE SSO is, where refresh tokens
-/// go, and which browser to open.
+/// What logging characters in needs: where EVE SSO and ESI are, where
+/// refresh tokens go, and which browser to open.
 pub struct Login {
     pub config: SsoConfig,
+    pub esi: EsiConfig,
     pub keychain: Arc<dyn Keychain>,
     pub browser: Arc<dyn Browser>,
 }
@@ -62,6 +74,7 @@ impl Login {
     pub fn system() -> Self {
         Self {
             config: SsoConfig::from_env(),
+            esi: EsiConfig::eve(),
             keychain: Arc::new(OsKeychain::default()),
             browser: Arc::new(SystemBrowser),
         }
@@ -87,6 +100,9 @@ pub struct Shell<S> {
 struct Shared<S> {
     installation: Installation,
     characters: Characters,
+    poller: Poller,
+    /// The one-time "maps linked" warning has been shown (or is being).
+    linked_warned: AtomicBool,
     sink: S,
     /// What the topics are built from. Pushes happen while it is locked, so
     /// they reach the sink in the order the model changed.
@@ -220,9 +236,12 @@ impl<S: Sink> Shell<S> {
             .active_map
             .filter(|id| model.names.contains_key(id))
             .or_else(|| model.first_map());
+        let linked_warned = AtomicBool::new(installation.settings().linked_maps_warned);
         let shared = Arc::new(Shared {
             installation,
             characters,
+            poller: Poller::new(login.esi),
+            linked_warned,
             sink,
             model: Mutex::new(model),
             view_changed: Notify::new(),
@@ -275,12 +294,16 @@ impl<S: Sink> Shell<S> {
                 message: format!("the new map couldn't be remembered as active: {e}"),
             });
         }
-        let mut model = self.model();
-        model.names.insert(id, name.to_string());
-        model.active = Some(id);
-        self.push_installation(&model);
-        self.push_maps(&model);
+        {
+            let mut model = self.model();
+            model.names.insert(id, name.to_string());
+            model.active = Some(id);
+            self.push_installation(&model);
+            self.push_maps(&model);
+            self.shared.push_characters(&model);
+        }
         self.shared.view_changed.notify_one();
+        self.shared.warn_if_linked().await;
         Ok(id.into())
     }
 
@@ -619,15 +642,53 @@ impl<S: Sink> Shell<S> {
 
     /// The `characters` topic's current value.
     pub fn get_characters(&self) -> topic::Characters {
-        topic::Characters {
-            characters: self
-                .shared
-                .characters
-                .list()
-                .into_iter()
-                .map(CharacterEntry::from)
-                .collect(),
+        self.shared.characters_topic(&self.model())
+    }
+
+    /// Switches `character_id` on or off for map `map_id`. While on, its
+    /// jumps are auto-mapped into that map. The switch is kept in the map's
+    /// `map.json`. Switching a character on in a second map shows a one-time
+    /// warning that this links the maps (ADR 0003).
+    pub async fn set_character_switch(
+        &self,
+        character_id: CharacterId,
+        map_id: MapId,
+        on: bool,
+    ) -> Result<(), CommandError> {
+        let CharacterId(id) = character_id;
+        let member = self.member(&map_id)?;
+        if !self.shared.characters.list().iter().any(|c| c.id == id) {
+            return Err(unknown_character(id));
         }
+        member.set_switch(id, on).await?;
+        self.push_characters();
+        if on {
+            self.shared.warn_if_linked().await;
+        }
+        Ok(())
+    }
+
+    /// Polls ESI once for every character and auto-maps their jumps.
+    /// [`start_polling`](Self::start_polling) does this every [`POLL_TICK`].
+    pub async fn poll_characters(&self) {
+        self.poll_characters_at(SystemTime::now()).await
+    }
+
+    /// [`poll_characters`](Self::poll_characters) as if it were `at`, for
+    /// tests that step through time.
+    pub async fn poll_characters_at(&self, at: SystemTime) {
+        self.shared.poll(at).await
+    }
+
+    /// Polls ESI every [`POLL_TICK`] until shutdown.
+    pub fn start_polling(&self) {
+        let shared = self.shared.clone();
+        self.tasks().push(tokio::spawn(async move {
+            loop {
+                shared.poll(SystemTime::now()).await;
+                tokio::time::sleep(POLL_TICK).await;
+            }
+        }));
     }
 
     /// Logs a character in through EVE SSO in the system browser. Its refresh
@@ -655,8 +716,13 @@ impl<S: Sink> Shell<S> {
             self.push_characters();
             return Err(e.into());
         }
-        self.push_characters();
-        Ok(logged_in.into())
+        let entry = {
+            let model = self.model();
+            self.shared.push_characters(&model);
+            self.shared.entry(&model, logged_in)
+        };
+        self.shared.warn_if_linked().await;
+        Ok(entry)
     }
 
     /// Logs `character_id` out: removes its refresh token from the OS
@@ -664,10 +730,7 @@ impl<S: Sink> Shell<S> {
     pub async fn logout_character(&self, character_id: CharacterId) -> Result<(), CommandError> {
         let CharacterId(id) = character_id;
         if !self.shared.characters.logout(id).await? {
-            return Err(CommandError::new(
-                ErrorKind::UnknownCharacter,
-                format!("character {id} isn't logged in"),
-            ));
+            return Err(unknown_character(id));
         }
         let saved = self
             .shared
@@ -739,9 +802,7 @@ impl<S: Sink> Shell<S> {
     }
 
     fn push_characters(&self) {
-        // Read and push under the model lock, so pushes keep their order.
-        let _model = self.model();
-        self.sink().emit(&self.get_characters());
+        self.shared.push_characters(&self.model());
     }
 
     fn model(&self) -> MutexGuard<'_, Model> {
@@ -771,6 +832,115 @@ impl<S> Drop for Shell<S> {
 impl<S: Sink> Shared<S> {
     fn model(&self) -> MutexGuard<'_, Model> {
         self.model.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The `characters` topic, with switches in the order of `model`'s maps.
+    fn characters_topic(&self, model: &Model) -> topic::Characters {
+        topic::Characters {
+            characters: self
+                .characters
+                .list()
+                .into_iter()
+                .map(|c| self.entry(model, c))
+                .collect(),
+        }
+    }
+
+    fn entry(&self, model: &Model, c: polarized_esi::CharacterState) -> CharacterEntry {
+        let switches = model
+            .maps()
+            .maps
+            .into_iter()
+            .filter_map(|m| {
+                let member = self.installation.member(m.map_id.as_str().parse().ok()?)?;
+                Some(MapSwitch {
+                    map_id: m.map_id,
+                    on: member.is_switched_on(c.id),
+                })
+            })
+            .collect();
+        CharacterEntry {
+            character_id: CharacterId(c.id),
+            name: c.name,
+            status: c.status.into(),
+            switches,
+        }
+    }
+
+    /// Pushes the `characters` topic. Takes the model lock's guard, so
+    /// pushes keep their order.
+    fn push_characters(&self, model: &Model) {
+        self.sink.emit(&self.characters_topic(model));
+    }
+
+    /// Shows the one-time warning if some character is now switched on in
+    /// two or more maps, and remembers that it was shown.
+    async fn warn_if_linked(&self) {
+        if self.linked_warned.load(Ordering::SeqCst) {
+            return;
+        }
+        let linked = {
+            let model = self.model();
+            self.characters_topic(&model)
+                .characters
+                .into_iter()
+                .find_map(|c| {
+                    let maps: Vec<String> = model
+                        .maps()
+                        .maps
+                        .into_iter()
+                        .filter(|m| c.switches.iter().any(|s| s.on && s.map_id == m.map_id))
+                        .map(|m| m.name)
+                        .collect();
+                    (maps.len() >= 2).then_some((c.name, maps))
+                })
+        };
+        let Some((character, maps)) = linked else {
+            return;
+        };
+        if self.linked_warned.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Err(e) = self
+            .installation
+            .update_settings(|s| s.linked_maps_warned = true)
+            .await
+        {
+            self.sink.emit(&Notice::BackgroundFailure {
+                message: format!("couldn't remember that the linked-maps warning was shown: {e}"),
+            });
+        }
+        self.sink.emit(&Notice::MapsLinked { character, maps });
+    }
+
+    /// Polls ESI as at `at`, records each jump in every map its character
+    /// is switched on for, and pushes the `characters` topic if a status
+    /// changed.
+    async fn poll(&self, at: SystemTime) {
+        let polled = self.poller.poll(&self.characters, at).await;
+        for jump in &polled.jumps {
+            for member in self.installation.members() {
+                if !member.is_switched_on(jump.character_id) {
+                    continue;
+                }
+                let recorded = member
+                    .record_jump(
+                        SystemId(jump.from),
+                        SystemId(jump.to),
+                        timestamp(at),
+                        Sde::embedded(),
+                    )
+                    .await;
+                if let Err(e) = recorded {
+                    self.sink.emit(&Notice::BackgroundFailure {
+                        message: format!("a jump couldn't be added to the map: {e}"),
+                    });
+                }
+            }
+        }
+        if polled.changed {
+            self.push_characters(&self.model());
+        }
     }
 
     /// The view of map `active`, read now.
@@ -870,15 +1040,25 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
 
 /// The current time, as the map stores it.
 fn now() -> Timestamp {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
+    timestamp(SystemTime::now())
+}
+
+/// `at`, as the map stores it.
+fn timestamp(at: SystemTime) -> Timestamp {
+    let millis = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
     Timestamp(i64::try_from(millis).unwrap_or(i64::MAX))
 }
 
 fn connection_id(text: &str) -> Result<ConnectionId, CommandError> {
     text.parse()
         .map_err(|e| CommandError::new(ErrorKind::InvalidArgument, e))
+}
+
+fn unknown_character(id: u64) -> CommandError {
+    CommandError::new(
+        ErrorKind::UnknownCharacter,
+        format!("character {id} isn't logged in"),
+    )
 }
 
 fn not_on_map(system: SystemId) -> CommandError {

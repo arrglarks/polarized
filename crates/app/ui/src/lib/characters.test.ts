@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { needsAttention, statusText } from "./characters";
+import { mapsLinkedText, needsAttention, statusText, switchRows } from "./characters";
 
 const now = 1_800_000_000_000;
 
@@ -37,5 +37,37 @@ describe("needsAttention", () => {
     expect(needsAttention({ kind: "Offline" })).toBe(false);
     expect(needsAttention({ kind: "TokenExpired" })).toBe(true);
     expect(needsAttention({ kind: "EsiError", retry_at: now })).toBe(true);
+  });
+});
+
+describe("switchRows", () => {
+  const maps = [
+    { map_id: "a", name: "Corp", active: false },
+    { map_id: "b", name: "Home", active: true },
+  ];
+
+  test("names each map's switch, in the switcher's order", () => {
+    const switches = [
+      { map_id: "b", on: false },
+      { map_id: "a", on: true },
+    ];
+    expect(switchRows(switches, maps)).toEqual([
+      { mapId: "a", name: "Corp", on: true },
+      { mapId: "b", name: "Home", on: false },
+    ]);
+  });
+
+  test("leaves out switches for maps not in the switcher yet", () => {
+    expect(switchRows([{ map_id: "c", on: true }], maps)).toEqual([]);
+  });
+});
+
+describe("mapsLinkedText", () => {
+  test("names the character and the maps it links", () => {
+    expect(mapsLinkedText("Arr Glarks", ["Corp", "Home"])).toBe(
+      "Arr Glarks is now switched on in Corp and Home. Anyone in two of " +
+        "these maps can tell they are yours. (Shown once.)",
+    );
+    expect(mapsLinkedText("Arr", ["A", "B", "C"])).toContain("in A, B and C.");
   });
 });

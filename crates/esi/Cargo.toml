@@ -14,6 +14,7 @@ fake = []
 [dependencies]
 base64 = "0.22"
 getrandom = "0.4.4"
+httpdate = "1"
 jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 keyring = "4.2"
 opener = "0.9"

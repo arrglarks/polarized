@@ -20,7 +20,7 @@ pub enum CharacterStatus {
     EsiError {
         retry_at: i64,
     },
-    /// The character isn't logged in to the game (set by location polling).
+    /// The character isn't logged in to the game (set by [`crate::Poller`]).
     Offline,
 }
 
@@ -260,6 +260,21 @@ impl Characters {
         tokio::task::spawn_blocking(move || keychain.save(id, &token))
             .await
             .expect("the keychain panicked")
+    }
+
+    /// Sets a status found by polling ESI, keeping the access token. A
+    /// `TokenExpired` status stays until the character logs in again.
+    /// Returns whether the status changed.
+    pub(crate) fn set_polled_status(&self, id: u64, status: CharacterStatus) -> bool {
+        match self.lock().get_mut(&id) {
+            Some(entry)
+                if entry.status != status && entry.status != CharacterStatus::TokenExpired =>
+            {
+                entry.status = status;
+                true
+            }
+            _ => false,
+        }
     }
 
     fn set_status(&self, id: u64, status: CharacterStatus) {

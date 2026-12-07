@@ -44,7 +44,7 @@ mod shell;
 pub mod topic;
 
 pub use error::{CommandError, ErrorKind};
-pub use shell::{COMBINE_WINDOW, Login, Shell, Sink, UiEvent};
+pub use shell::{COMBINE_WINDOW, Login, POLL_TICK, Shell, Sink, UiEvent};
 
 /// Every command and event the UI can use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
@@ -62,6 +62,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::get_characters,
             commands::login_character,
             commands::logout_character,
+            commands::set_character_switch,
             commands::get_active_map_view,
             commands::add_home,
             commands::remove_home,
@@ -111,13 +112,13 @@ pub fn run() {
                 Login::system(),
             ))?;
             app.manage(shell);
-            // Find out which logins still work, without holding up the window.
+            // Find out which logins still work, without holding up the window,
+            // then start polling ESI for the characters' locations.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                handle
-                    .state::<Shell<tauri::AppHandle>>()
-                    .check_characters()
-                    .await;
+                let shell = handle.state::<Shell<tauri::AppHandle>>();
+                shell.check_characters().await;
+                shell.start_polling();
             });
             Ok(())
         })

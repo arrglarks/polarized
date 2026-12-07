@@ -27,6 +27,12 @@
 //!   that exclusively owns the map's document and files. Edits and reads reach
 //!   it over a channel, never through a shared lock.
 //! - Edits return once persisted and send one [`Status::Changed`] each.
+//! - Auto-mapping: [`Member::record_jump`] adds a character's jump when it
+//!   went through a wormhole (`core`'s `should_map_jump`, given gate data
+//!   such as `polarized-sde`'s). Each character has a switch per map
+//!   ([`Member::is_switched_on`], [`Member::set_switch`]), kept in the map's
+//!   `map.json`; the caller only records jumps into maps the character is
+//!   switched on for.
 //! - [`Installation::settings`] and [`Installation::update_settings`] read and
 //!   write the installation-wide [`Settings`], such as the app's active map.
 //!   [`Installation::characters`] and [`Installation::update_characters`] do
@@ -43,8 +49,7 @@
 //!
 //! M2 adds the transport: `open` gains a transport argument, and per-peer sync
 //! sessions send their work to the same actor queue edits use. `join(invite)`,
-//! `leave`, `record_jump`, switches and the Tor bootstrap stream
-//! come in later tickets.
+//! `leave` and the Tor bootstrap stream come in later tickets.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -60,10 +65,11 @@ mod member;
 
 pub use member::{Member, ScanApplied, Status, UnusableScan};
 pub use polarized_core::{
-    Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Estimate, HoleType, HoleTypeInfo,
-    HoleTypes, InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId,
-    LastHome, MapId, MapName, MapState, MassState, ScanGroup, SigId, Signature, SignatureGroup,
-    SkippedLine, SystemId, TargetClass, Timestamp, Wormhole, estimate, looks_like_scanner_paste,
+    Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Estimate, GateGraph, HoleType,
+    HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName,
+    InvalidSigId, LastHome, MapId, MapName, MapState, MassState, ScanGroup, SigId, Signature,
+    SignatureGroup, SkippedLine, SystemId, TargetClass, Timestamp, Wormhole, estimate,
+    looks_like_scanner_paste,
 };
 pub use polarized_store::{Character, Settings, StoreError};
 
@@ -222,6 +228,8 @@ impl Installation {
             actor_id,
             secret: MapSecret(random()),
             switches: BTreeMap::new(),
+            // Switches default to on for a map you create (spec #35).
+            switch_default: true,
         };
         let snapshot = doc.save();
         let files = tokio::task::spawn_blocking(move || dir.create_map(&record, &snapshot))

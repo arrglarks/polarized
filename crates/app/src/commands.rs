@@ -81,6 +81,19 @@ pub async fn logout_character(
     shell.logout_character(character_id).await
 }
 
+/// Switches a character on or off for a map. While on, its jumps are
+/// auto-mapped into that map.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_character_switch(
+    shell: AppShell<'_>,
+    character_id: CharacterId,
+    map_id: MapId,
+    on: bool,
+) -> Result<(), CommandError> {
+    shell.set_character_switch(character_id, map_id, on).await
+}
+
 /// The `active_map_view` topic's current value.
 #[tauri::command]
 #[specta::specta]
