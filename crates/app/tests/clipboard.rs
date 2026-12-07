@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use polarized_app::topic::{MapId, Notice, SystemCard};
+use polarized_app::topic::{Notice, SystemCard, UiMapId};
 use polarized_app::{CLIPBOARD_POLL, Clipboard, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -102,7 +102,7 @@ fn offline_login() -> Login {
 
 /// A shell with an active map whose homes are J123555 and J105443, J123555
 /// selected, and no events recorded yet.
-async fn with_selection(dir: &Path) -> (Shell<Recorder>, MapId) {
+async fn with_selection(dir: &Path) -> (Shell<Recorder>, UiMapId) {
     let shell = Shell::open(dir, Recorder::default(), offline_login())
         .await
         .unwrap();

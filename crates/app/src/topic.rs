@@ -22,13 +22,15 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
 
-/// A map ID as the UI sees it: 32 lowercase hex digits.
+/// A map ID as the UI sends and sees it: 32 lowercase hex digits, as text.
+/// Whatever the UI sends is only checked when a command parses it into a
+/// [`polarized_runtime::MapId`]. Named `MapId` in TypeScript.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
-#[serde(transparent)]
+#[serde(transparent, rename = "MapId")]
 #[specta(transparent)]
-pub struct MapId(String);
+pub struct UiMapId(String);
 
-impl MapId {
+impl UiMapId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -36,13 +38,13 @@ impl MapId {
 
 /// Any string, as the UI might send it. Whether it is a map ID is checked
 /// when a command uses it.
-impl From<String> for MapId {
+impl From<String> for UiMapId {
     fn from(s: String) -> Self {
         Self(s)
     }
 }
 
-impl From<polarized_runtime::MapId> for MapId {
+impl From<polarized_runtime::MapId> for UiMapId {
     fn from(id: polarized_runtime::MapId) -> Self {
         Self(id.to_string())
     }
@@ -52,7 +54,7 @@ impl From<polarized_runtime::MapId> for MapId {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
 pub struct Installation {
     /// The map shown in the main view, or `null` when there are no maps.
-    pub active_map: Option<MapId>,
+    pub active_map: Option<UiMapId>,
     /// How long before a wormhole's estimated expiry it counts as end of
     /// life, in minutes. An installation setting, 240 (4 h) by default.
     pub eol_threshold_minutes: u32,
@@ -68,7 +70,7 @@ pub struct Maps {
 /// One map in the [`Maps`] topic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct MapEntry {
-    pub map_id: MapId,
+    pub map_id: UiMapId,
     pub name: String,
     /// Whether this is the active map. Exactly one entry is active when there
     /// are any maps.
@@ -85,7 +87,7 @@ pub enum Notice {
     /// on the map already; `missing` are only offered for removal (see
     /// [`SystemCard::offered_for_removal`]).
     PasteAccepted {
-        map_id: MapId,
+        map_id: UiMapId,
         system_id: u32,
         /// Shown so a paste into the wrong system is obvious.
         system_name: String,
@@ -170,7 +172,7 @@ pub struct CharacterEntry {
 /// A character's switch for one map.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct MapSwitch {
-    pub map_id: MapId,
+    pub map_id: UiMapId,
     pub on: bool,
 }
 
@@ -214,7 +216,7 @@ impl From<polarized_esi::CharacterStatus> for CharacterStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
 pub struct Presence {
     /// The map this is for (the active map), or `null` when there is none.
-    pub map_id: Option<MapId>,
+    pub map_id: Option<UiMapId>,
     /// Ordered by name, ignoring case.
     pub characters: Vec<PresenceEntry>,
 }
@@ -260,7 +262,7 @@ pub struct ActiveMapView {
 /// One map as the map view draws it.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct MapView {
-    pub map_id: MapId,
+    pub map_id: UiMapId,
     pub name: String,
     /// Home system IDs in the map's home-list order: chains are stacked in
     /// this order.

@@ -5,7 +5,7 @@ use tauri::{AppHandle, State};
 
 use crate::error::CommandError;
 use crate::shell::Shell;
-use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, MapId, SystemHit};
+use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, SystemHit, UiMapId};
 
 type AppShell<'a> = State<'a, Shell<AppHandle>>;
 
@@ -33,14 +33,14 @@ pub fn list_maps(shell: AppShell<'_>) -> Vec<MapEntry> {
 /// Makes `map_id` the active map.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_active_map(shell: AppShell<'_>, map_id: MapId) -> Result<(), CommandError> {
+pub async fn set_active_map(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
     shell.set_active_map(map_id).await
 }
 
 /// Creates a map named `name` (1 to 64 UTF-8 bytes) and makes it active.
 #[tauri::command]
 #[specta::specta]
-pub async fn create_map(shell: AppShell<'_>, name: String) -> Result<MapId, CommandError> {
+pub async fn create_map(shell: AppShell<'_>, name: String) -> Result<UiMapId, CommandError> {
     shell.create_map(name).await
 }
 
@@ -49,7 +49,7 @@ pub async fn create_map(shell: AppShell<'_>, name: String) -> Result<MapId, Comm
 #[specta::specta]
 pub async fn rename_map(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     name: String,
 ) -> Result<(), CommandError> {
     shell.rename_map(map_id, name).await
@@ -97,7 +97,7 @@ pub async fn logout_character(
 pub async fn set_character_switch(
     shell: AppShell<'_>,
     character_id: CharacterId,
-    map_id: MapId,
+    map_id: UiMapId,
     on: bool,
 ) -> Result<topic::SwitchOutcome, CommandError> {
     shell.set_character_switch(character_id, map_id, on).await
@@ -125,7 +125,7 @@ pub async fn get_active_map_view(
 #[specta::specta]
 pub async fn add_home(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     system_id: u32,
 ) -> Result<(), CommandError> {
     shell.add_home(map_id, system_id).await
@@ -136,7 +136,7 @@ pub async fn add_home(
 #[specta::specta]
 pub async fn remove_home(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     system_id: u32,
 ) -> Result<(), CommandError> {
     shell.remove_home(map_id, system_id).await
@@ -147,7 +147,7 @@ pub async fn remove_home(
 #[specta::specta]
 pub async fn pin_system(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     system_id: u32,
 ) -> Result<(), CommandError> {
     shell.pin_system(map_id, system_id).await
@@ -158,7 +158,7 @@ pub async fn pin_system(
 #[specta::specta]
 pub async fn unpin_system(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     system_id: u32,
 ) -> Result<(), CommandError> {
     shell.unpin_system(map_id, system_id).await
@@ -169,7 +169,7 @@ pub async fn unpin_system(
 #[specta::specta]
 pub async fn edit_system(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     system_id: u32,
     label: Option<String>,
     notes: Option<String>,
@@ -182,7 +182,7 @@ pub async fn edit_system(
 #[specta::specta]
 pub async fn add_connection(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     a: u32,
     b: u32,
 ) -> Result<(), CommandError> {
@@ -201,7 +201,7 @@ pub fn search_systems(shell: AppShell<'_>, query: String) -> Vec<SystemHit> {
 #[specta::specta]
 pub async fn select_system(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     system_id: Option<u32>,
 ) -> Result<(), CommandError> {
     shell.select_system(map_id, system_id).await
@@ -213,7 +213,7 @@ pub async fn select_system(
 #[specta::specta]
 pub async fn paste_scan(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     system_id: Option<u32>,
     text: String,
 ) -> Result<(), CommandError> {
@@ -226,7 +226,7 @@ pub async fn paste_scan(
 #[specta::specta]
 pub async fn set_signature(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     system_id: u32,
     sig_id: String,
     scan_group: topic::ScanGroup,
@@ -243,7 +243,7 @@ pub async fn set_signature(
 #[specta::specta]
 pub async fn remove_signatures(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     system_id: u32,
     sig_ids: Vec<String>,
 ) -> Result<(), CommandError> {
@@ -256,7 +256,7 @@ pub async fn remove_signatures(
 #[specta::specta]
 pub async fn set_wormhole(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     connection: String,
     system_id: u32,
     sig_id: Option<String>,
@@ -272,7 +272,7 @@ pub async fn set_wormhole(
 #[specta::specta]
 pub async fn report_eol(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     connection: String,
 ) -> Result<(), CommandError> {
     shell.report_eol(map_id, connection).await
@@ -283,7 +283,7 @@ pub async fn report_eol(
 #[specta::specta]
 pub async fn report_mass(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     connection: String,
     mass: topic::MassState,
 ) -> Result<(), CommandError> {
@@ -295,7 +295,7 @@ pub async fn report_mass(
 #[specta::specta]
 pub async fn mark_collapsed(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     connection: String,
 ) -> Result<(), CommandError> {
     shell.mark_collapsed(map_id, connection).await
@@ -306,7 +306,7 @@ pub async fn mark_collapsed(
 #[specta::specta]
 pub async fn set_first_seen(
     shell: AppShell<'_>,
-    map_id: MapId,
+    map_id: UiMapId,
     connection: String,
     at: topic::UtcMillis,
 ) -> Result<(), CommandError> {

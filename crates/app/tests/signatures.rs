@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    MapId, MapView, Notice, ScanGroup, SignatureGroup, SignatureLine, SystemCard,
+    MapView, Notice, ScanGroup, SignatureGroup, SignatureLine, SystemCard, UiMapId,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -68,7 +68,7 @@ async fn open(dir: &Path) -> Shell<Recorder> {
 }
 
 /// A shell with an active map whose homes are J123555 and J105443.
-async fn with_map(dir: &Path) -> (Shell<Recorder>, MapId) {
+async fn with_map(dir: &Path) -> (Shell<Recorder>, UiMapId) {
     let shell = open(dir).await;
     let id = shell.create_map("Home".into()).await.unwrap();
     shell.add_home(id.clone(), J123555).await.unwrap();

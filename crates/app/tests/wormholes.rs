@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
-    ActiveMapView, ConnectionLine, Installation, MapId, MapView, MassState, UtcMillis,
+    ActiveMapView, ConnectionLine, Installation, MapView, MassState, UiMapId, UtcMillis,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -62,7 +62,7 @@ async fn open(dir: &Path) -> Shell<Recorder> {
 }
 
 /// A shell with an active map holding one connection, J123555 to J105443.
-async fn with_connection(dir: &Path) -> (Shell<Recorder>, MapId, String) {
+async fn with_connection(dir: &Path) -> (Shell<Recorder>, UiMapId, String) {
     let shell = open(dir).await;
     let id = shell.create_map("Home".into()).await.unwrap();
     shell.add_home(id.clone(), J123555).await.unwrap();

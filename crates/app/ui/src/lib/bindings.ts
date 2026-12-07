@@ -261,7 +261,11 @@ export type MapEntry = {
 	active: boolean,
 };
 
-/**  A map ID as the UI sees it: 32 lowercase hex digits. */
+/**
+ *  A map ID as the UI sends and sees it: 32 lowercase hex digits, as text.
+ *  Whatever the UI sends is only checked when a command parses it into a
+ *  [`polarized_runtime::MapId`]. Named `MapId` in TypeScript.
+ */
 export type MapId = string;
 
 /**  A character's switch for one map. */

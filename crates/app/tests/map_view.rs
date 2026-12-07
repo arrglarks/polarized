@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use polarized_app::topic::{self, ActiveMapView, MapId, MapView, SystemCard};
+use polarized_app::topic::{self, ActiveMapView, MapView, SystemCard, UiMapId};
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -62,7 +62,7 @@ async fn open(dir: &Path) -> Shell<Recorder> {
 }
 
 /// A shell with a map called "Home" that is active.
-async fn with_map(dir: &Path) -> (Shell<Recorder>, MapId) {
+async fn with_map(dir: &Path) -> (Shell<Recorder>, UiMapId) {
     let shell = open(dir).await;
     let id = shell.create_map("Home".into()).await.unwrap();
     (shell, id)
@@ -280,7 +280,7 @@ async fn edits_naming_bad_systems_or_maps_are_refused() {
         ErrorKind::InvalidArgument,
         "Jita isn't on the map"
     );
-    let unknown = MapId::from("00000000000000000000000000000000".to_owned());
+    let unknown = UiMapId::from("00000000000000000000000000000000".to_owned());
     assert_eq!(
         kind(shell.pin_system(unknown, JITA).await),
         ErrorKind::UnknownMap

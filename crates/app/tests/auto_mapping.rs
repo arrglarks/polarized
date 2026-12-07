@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use polarized_app::topic::{self, CharacterId, MapId, MapSwitch, SwitchOutcome};
+use polarized_app::topic::{self, CharacterId, MapSwitch, SwitchOutcome, UiMapId};
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
@@ -79,7 +79,7 @@ impl Setup {
 }
 
 /// The connections on `map_id`, as `(low, high)` system pairs.
-async fn connections(shell: &Shell<Recorder>, map_id: &MapId) -> Vec<(u32, u32)> {
+async fn connections(shell: &Shell<Recorder>, map_id: &UiMapId) -> Vec<(u32, u32)> {
     shell.set_active_map(map_id.clone()).await.unwrap();
     let view = shell.get_active_map_view().await.unwrap().map.unwrap();
     view.connections.iter().map(|c| (c.a, c.b)).collect()
@@ -100,7 +100,7 @@ fn arr_on(shell: &Shell<Recorder>) -> Vec<bool> {
     switches(shell, ARR).iter().map(|s| s.on).collect()
 }
 
-async fn switch(shell: &Shell<Recorder>, map_id: &MapId, on: bool) -> SwitchOutcome {
+async fn switch(shell: &Shell<Recorder>, map_id: &UiMapId, on: bool) -> SwitchOutcome {
     shell
         .set_character_switch(CharacterId(ARR), map_id.clone(), on)
         .await
@@ -326,7 +326,7 @@ async fn switching_an_unknown_character_or_map_is_refused() {
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::UnknownCharacter);
     let err = shell
-        .set_character_switch(CharacterId(ARR), MapId::from("00".repeat(16)), false)
+        .set_character_switch(CharacterId(ARR), UiMapId::from("00".repeat(16)), false)
         .await
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::UnknownMap);

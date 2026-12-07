@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use polarized_app::topic::{self, CharacterId, MapId, Notice, PresenceEntry, UtcMillis};
+use polarized_app::topic::{self, CharacterId, Notice, PresenceEntry, UiMapId, UtcMillis};
 use polarized_app::{Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
@@ -94,7 +94,7 @@ fn millis(at: SystemTime) -> UtcMillis {
 }
 
 /// A shell with an active map "Home" whose homes are J123555 and J105443.
-async fn with_map(setup: &Setup, dir: &Path) -> (Shell<Recorder>, MapId) {
+async fn with_map(setup: &Setup, dir: &Path) -> (Shell<Recorder>, UiMapId) {
     let shell = setup.open(dir).await;
     let id = shell.create_map("Home".into()).await.unwrap();
     shell.add_home(id.clone(), J123555).await.unwrap();
@@ -144,7 +144,7 @@ async fn selected(shell: &Shell<Recorder>) -> Option<u32> {
 
 /// Pastes a scan as Ctrl+V does, with the UI's selection, and returns the
 /// notice it gave.
-async fn paste(shell: &Shell<Recorder>, map_id: &MapId, system: Option<u32>) -> Notice {
+async fn paste(shell: &Shell<Recorder>, map_id: &UiMapId, system: Option<u32>) -> Notice {
     shell
         .paste_scan(map_id.clone(), system, SCAN.into())
         .await

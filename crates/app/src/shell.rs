@@ -13,9 +13,9 @@ use polarized_esi::{
     SystemBrowser,
 };
 use polarized_runtime::{
-    Character, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Installation, MapName, MapState,
-    Member, MemberError, OpenError, SigId, Signature, Status, SystemId, Timestamp, Wormhole,
-    looks_like_scanner_paste,
+    Character, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Installation, MapId, MapName,
+    MapState, Member, MemberError, OpenError, SigId, Signature, Status, SystemId, Timestamp,
+    Wormhole, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
 use serde::Serialize;
@@ -26,8 +26,8 @@ use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
 use crate::map_view;
 use crate::topic::{
-    self, CharacterEntry, CharacterId, MapEntry, MapId, MapSwitch, Notice, PresenceEntry,
-    SwitchOutcome, SystemHit, UtcMillis,
+    self, CharacterEntry, CharacterId, MapEntry, MapSwitch, Notice, PresenceEntry, SwitchOutcome,
+    SystemHit, UiMapId, UtcMillis,
 };
 
 /// How often [`Shell::start_polling`] polls ESI. Each poll asks only what
@@ -127,15 +127,15 @@ struct Shared<S> {
 
 #[derive(Debug, Default)]
 struct Model {
-    names: BTreeMap<polarized_runtime::MapId, String>,
-    active: Option<polarized_runtime::MapId>,
+    names: BTreeMap<MapId, String>,
+    active: Option<MapId>,
     /// The installation's EOL threshold, in minutes.
     eol_threshold_minutes: u32,
     /// Each map's selected system, where it was picked by hand: where
     /// scanner pastes go. A map that isn't here follows its characters (see
     /// [`Shared::followed_system`]). A UI idea, not part of the map, so it
     /// isn't saved.
-    selected: BTreeMap<polarized_runtime::MapId, Selection>,
+    selected: BTreeMap<MapId, Selection>,
     /// What each of our characters was last seen doing, from ESI.
     heard: BTreeMap<u64, Heard>,
     /// When each character last jumped, as a count of jumps seen: higher is
@@ -146,7 +146,7 @@ struct Model {
     pushed_presence: Option<topic::Presence>,
     /// Signatures a paste didn't contain, offered for removal, by map and
     /// system.
-    offers: BTreeMap<(polarized_runtime::MapId, SystemId), Offer>,
+    offers: BTreeMap<(MapId, SystemId), Offer>,
 }
 
 /// A selection picked by hand. It lasts until a character switched on for
@@ -187,7 +187,7 @@ fn signatures_of(state: &MapState, system: SystemId) -> Vec<Signature> {
 impl Model {
     fn installation(&self) -> topic::Installation {
         topic::Installation {
-            active_map: self.active.map(MapId::from),
+            active_map: self.active.map(UiMapId::from),
             eol_threshold_minutes: self.eol_threshold_minutes,
         }
     }
@@ -207,13 +207,13 @@ impl Model {
 
     /// Every map's ID and name, in the map switcher's order: by name,
     /// ignoring case.
-    fn in_order(&self) -> Vec<(polarized_runtime::MapId, &str)> {
+    fn in_order(&self) -> Vec<(MapId, &str)> {
         let mut maps: Vec<_> = self.names.iter().map(|(id, n)| (*id, n.as_str())).collect();
         maps.sort_by_key(|(id, name)| (name.to_lowercase(), *name, id.to_string()));
         maps
     }
 
-    fn first_map(&self) -> Option<polarized_runtime::MapId> {
+    fn first_map(&self) -> Option<MapId> {
         self.in_order().first().map(|(id, _)| *id)
     }
 }
@@ -330,7 +330,7 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Creates a map named `name` and makes it the active map.
-    pub async fn create_map(&self, name: String) -> Result<MapId, CommandError> {
+    pub async fn create_map(&self, name: String) -> Result<UiMapId, CommandError> {
         let name = MapName::new(name)?;
         let _switching = self.switching.lock().await;
         // A character starts switched on only if it is on in no other map,
@@ -372,7 +372,7 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Makes `map_id` the active map and remembers it across restarts.
-    pub async fn set_active_map(&self, map_id: MapId) -> Result<(), CommandError> {
+    pub async fn set_active_map(&self, map_id: UiMapId) -> Result<(), CommandError> {
         let id = self.known_map(&map_id)?;
         let _switching = self.switching.lock().await;
         self.remember_active(id).await?;
@@ -389,7 +389,7 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Renames the map `map_id`. Any member can rename a map.
-    pub async fn rename_map(&self, map_id: MapId, name: String) -> Result<(), CommandError> {
+    pub async fn rename_map(&self, map_id: UiMapId, name: String) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let name = MapName::new(name)?;
         member.rename(name.clone()).await?;
@@ -401,7 +401,7 @@ impl<S: Sink> Shell<S> {
 
     /// Adds `system` to the end of the map's home list, adding it to the map
     /// if needed.
-    pub async fn add_home(&self, map_id: MapId, system: u32) -> Result<(), CommandError> {
+    pub async fn add_home(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = map_view::known_system(system)?;
         member.add_home(system, now()).await?;
@@ -410,7 +410,7 @@ impl<S: Sink> Shell<S> {
 
     /// Takes `system` off the map's home list. The map's only home can't be
     /// removed.
-    pub async fn remove_home(&self, map_id: MapId, system: u32) -> Result<(), CommandError> {
+    pub async fn remove_home(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         member
             .remove_home(map_view::known_system(system)?)
@@ -427,7 +427,7 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Pins `system`, adding it to the map if needed.
-    pub async fn pin_system(&self, map_id: MapId, system: u32) -> Result<(), CommandError> {
+    pub async fn pin_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = map_view::known_system(system)?;
         member.pin_system(system, now()).await?;
@@ -435,7 +435,7 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Unpins `system`. It leaves the view unless it is a home or connected.
-    pub async fn unpin_system(&self, map_id: MapId, system: u32) -> Result<(), CommandError> {
+    pub async fn unpin_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         member
             .set_pinned(map_view::known_system(system)?, false)
@@ -447,7 +447,7 @@ impl<S: Sink> Shell<S> {
     /// text clears them.
     pub async fn edit_system(
         &self,
-        map_id: MapId,
+        map_id: UiMapId,
         system: u32,
         label: Option<String>,
         notes: Option<String>,
@@ -465,7 +465,12 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Connects systems `a` and `b`, adding either to the map if needed.
-    pub async fn add_connection(&self, map_id: MapId, a: u32, b: u32) -> Result<(), CommandError> {
+    pub async fn add_connection(
+        &self,
+        map_id: UiMapId,
+        a: u32,
+        b: u32,
+    ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let a = map_view::known_system(a)?;
         let b = map_view::known_system(b)?;
@@ -479,7 +484,7 @@ impl<S: Sink> Shell<S> {
     /// the selection then follows that character again.
     pub async fn select_system(
         &self,
-        map_id: MapId,
+        map_id: UiMapId,
         system: Option<u32>,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
@@ -514,7 +519,7 @@ impl<S: Sink> Shell<S> {
     /// system of the character it follows.
     pub async fn paste_scan(
         &self,
-        map_id: MapId,
+        map_id: UiMapId,
         system: Option<u32>,
         text: String,
     ) -> Result<(), CommandError> {
@@ -563,7 +568,7 @@ impl<S: Sink> Shell<S> {
     /// group and name of the one it has. A blank name clears it.
     pub async fn set_signature(
         &self,
-        map_id: MapId,
+        map_id: UiMapId,
         system: u32,
         sig_id: String,
         scan_group: topic::ScanGroup,
@@ -590,7 +595,7 @@ impl<S: Sink> Shell<S> {
     /// paste offered for removal. IDs the system doesn't have are skipped.
     pub async fn remove_signatures(
         &self,
-        map_id: MapId,
+        map_id: UiMapId,
         system: u32,
         sig_ids: Vec<String>,
     ) -> Result<(), CommandError> {
@@ -610,7 +615,7 @@ impl<S: Sink> Shell<S> {
     /// must be one static data knows.
     pub async fn set_wormhole(
         &self,
-        map_id: MapId,
+        map_id: UiMapId,
         connection: String,
         system: u32,
         sig_id: Option<String>,
@@ -637,7 +642,11 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Records that `connection` was seen at end of life just now.
-    pub async fn report_eol(&self, map_id: MapId, connection: String) -> Result<(), CommandError> {
+    pub async fn report_eol(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+    ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         member
             .report_eol(connection_id(&connection)?, now())
@@ -648,7 +657,7 @@ impl<S: Sink> Shell<S> {
     /// Records that `connection`'s mass was seen reduced or critical just now.
     pub async fn report_mass(
         &self,
-        map_id: MapId,
+        map_id: UiMapId,
         connection: String,
         mass: topic::MassState,
     ) -> Result<(), CommandError> {
@@ -662,7 +671,7 @@ impl<S: Sink> Shell<S> {
     /// Marks `connection` collapsed. It stays on the map, with no estimate.
     pub async fn mark_collapsed(
         &self,
-        map_id: MapId,
+        map_id: UiMapId,
         connection: String,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
@@ -675,7 +684,7 @@ impl<S: Sink> Shell<S> {
     /// Overrides when `connection` was first seen.
     pub async fn set_first_seen(
         &self,
-        map_id: MapId,
+        map_id: UiMapId,
         connection: String,
         at: topic::UtcMillis,
     ) -> Result<(), CommandError> {
@@ -738,7 +747,7 @@ impl<S: Sink> Shell<S> {
     pub async fn set_character_switch(
         &self,
         character_id: CharacterId,
-        map_id: MapId,
+        map_id: UiMapId,
         on: bool,
     ) -> Result<SwitchOutcome, CommandError> {
         let CharacterId(id) = character_id;
@@ -933,7 +942,7 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    async fn remember_active(&self, id: polarized_runtime::MapId) -> Result<(), CommandError> {
+    async fn remember_active(&self, id: MapId) -> Result<(), CommandError> {
         self.shared
             .installation
             .update_settings(move |s| s.active_map = Some(id))
@@ -941,7 +950,7 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    fn known_map(&self, map_id: &MapId) -> Result<polarized_runtime::MapId, CommandError> {
+    fn known_map(&self, map_id: &UiMapId) -> Result<MapId, CommandError> {
         let id = map_id.as_str().parse()?;
         if self.model().names.contains_key(&id) {
             Ok(id)
@@ -950,7 +959,7 @@ impl<S: Sink> Shell<S> {
         }
     }
 
-    fn member(&self, map_id: &MapId) -> Result<Member, CommandError> {
+    fn member(&self, map_id: &UiMapId) -> Result<Member, CommandError> {
         let id = self.known_map(map_id)?;
         self.shared
             .installation
@@ -1267,7 +1276,7 @@ impl<S: Sink> Shared<S> {
     /// The view of map `active`, read now.
     async fn view(
         &self,
-        active: Option<polarized_runtime::MapId>,
+        active: Option<MapId>,
     ) -> Result<topic::ActiveMapView, polarized_runtime::MemberError> {
         let Some(member) = active.and_then(|id| self.installation.member(id)) else {
             return Ok(topic::ActiveMapView { map: None });
@@ -1451,7 +1460,7 @@ fn not_on_map(system: SystemId) -> CommandError {
     )
 }
 
-fn unknown_map(map_id: &MapId) -> CommandError {
+fn unknown_map(map_id: &UiMapId) -> CommandError {
     CommandError::new(
         ErrorKind::UnknownMap,
         format!("this installation isn't in map {}", map_id.as_str()),

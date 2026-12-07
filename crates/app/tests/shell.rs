@@ -5,7 +5,7 @@ use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use polarized_app::topic::{self, MapEntry, MapId};
+use polarized_app::topic::{self, MapEntry, UiMapId};
 use polarized_app::{CommandError, ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -61,7 +61,7 @@ fn names(maps: &topic::Maps) -> Vec<(&str, bool)> {
         .collect()
 }
 
-fn entry<'a>(maps: &'a topic::Maps, id: &MapId) -> &'a MapEntry {
+fn entry<'a>(maps: &'a topic::Maps, id: &UiMapId) -> &'a MapEntry {
     maps.maps.iter().find(|m| &m.map_id == id).unwrap()
 }
 
@@ -188,8 +188,8 @@ async fn commands_naming_an_unknown_or_malformed_map_id_fail_without_pushing() {
     shell.create_map("Home".into()).await.unwrap();
     shell.sink().clear();
 
-    let unknown = MapId::from("00000000000000000000000000000000".to_owned());
-    let malformed = MapId::from("not a map".to_owned());
+    let unknown = UiMapId::from("00000000000000000000000000000000".to_owned());
+    let malformed = UiMapId::from("not a map".to_owned());
     let kind = |r: Result<(), CommandError>| r.unwrap_err().kind;
 
     assert_eq!(
