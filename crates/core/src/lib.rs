@@ -33,14 +33,23 @@ pub use document::{
     EditError, Heads, LoadError, MapDocument, MapState, PeerSyncState, ReadError, SyncError,
 };
 pub use map::{DocumentId, Epoch, InvalidMapName, MapId, MapMeta, MapName};
+pub use scan::{
+    ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,
+};
 pub use signature::{InvalidSigId, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 pub use system::{Homes, InvalidHomes, LastHome, System, SystemId};
 pub use time::Timestamp;
+pub use wormhole::{
+    DEFAULT_EOL_THRESHOLD, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus, Space,
+    TargetClass, classify, estimate, should_map_jump,
+};
 
 pub mod actor;
 pub mod connection;
 pub mod document;
 pub mod map;
+pub mod scan;
 pub mod signature;
 pub mod system;
 pub mod time;
+pub mod wormhole;
