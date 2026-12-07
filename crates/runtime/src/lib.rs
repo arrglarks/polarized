@@ -29,6 +29,8 @@
 //! - Edits return once persisted and send one [`Status::Changed`] each.
 //! - [`Installation::settings`] and [`Installation::update_settings`] read and
 //!   write the installation-wide [`Settings`], such as the app's active map.
+//!   [`Installation::characters`] and [`Installation::update_characters`] do
+//!   the same for the logged-in [`Character`]s (ID and name only).
 //! - [`Installation::shutdown`] compacts every map and stops its actor, within
 //!   [`SHUTDOWN_TIMEOUT`].
 //!
@@ -51,7 +53,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, ReadError};
-use polarized_store::{DataDir, MapFiles, MapRecord, MapSecret};
+use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecret};
 use tokio::task::JoinHandle;
 
 mod member;
@@ -62,7 +64,7 @@ pub use polarized_core::{
     ScanGroup, SigId, Signature, SignatureGroup, SkippedLine, SystemId, TargetClass, Timestamp,
     looks_like_scanner_paste,
 };
-pub use polarized_store::{Settings, StoreError};
+pub use polarized_store::{Character, Settings, StoreError};
 
 /// How long [`Installation::shutdown`] waits for every map to stop.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -82,8 +84,8 @@ pub struct Installation {
 struct State {
     /// `None` once shut down.
     data_dir: Option<Arc<DataDir>>,
-    /// The settings as they were at shutdown, once `data_dir` is gone.
-    settings_at_shutdown: Settings,
+    /// `installation.json` as it was at shutdown, once `data_dir` is gone.
+    record_at_shutdown: InstallationRecord,
     members: BTreeMap<MapId, Running>,
 }
 
@@ -125,7 +127,7 @@ impl Installation {
         Ok(Self {
             state: Mutex::new(State {
                 data_dir: Some(Arc::new(dir)),
-                settings_at_shutdown: Settings::default(),
+                record_at_shutdown: InstallationRecord::default(),
                 members,
             }),
         })
@@ -147,11 +149,7 @@ impl Installation {
 
     /// The installation's settings (`installation.json`).
     pub fn settings(&self) -> Settings {
-        let state = self.lock();
-        match &state.data_dir {
-            Some(dir) => dir.installation().settings,
-            None => state.settings_at_shutdown.clone(),
-        }
+        self.installation_record().settings
     }
 
     /// Changes the installation's settings with `change` and writes them to
@@ -160,16 +158,46 @@ impl Installation {
         &self,
         change: impl FnOnce(&mut Settings) + Send + 'static,
     ) -> Result<(), SettingsError> {
+        self.update_record(move |record| change(&mut record.settings))
+            .await
+    }
+
+    /// The characters logged in on this installation (ID and name only; their
+    /// tokens are in the OS keychain).
+    pub fn characters(&self) -> Vec<Character> {
+        self.installation_record().characters
+    }
+
+    /// Changes the list of characters with `change` and writes it to disk
+    /// before returning. If the write fails, the list is unchanged.
+    pub async fn update_characters(
+        &self,
+        change: impl FnOnce(&mut Vec<Character>) + Send + 'static,
+    ) -> Result<(), SettingsError> {
+        self.update_record(move |record| change(&mut record.characters))
+            .await
+    }
+
+    fn installation_record(&self) -> InstallationRecord {
+        let state = self.lock();
+        match &state.data_dir {
+            Some(dir) => dir.installation(),
+            None => state.record_at_shutdown.clone(),
+        }
+    }
+
+    async fn update_record(
+        &self,
+        change: impl FnOnce(&mut InstallationRecord) + Send + 'static,
+    ) -> Result<(), SettingsError> {
         let dir = self
             .lock()
             .data_dir
             .clone()
             .ok_or(SettingsError::ShutDown)?;
-        tokio::task::spawn_blocking(move || {
-            dir.update_installation(|record| change(&mut record.settings))
-        })
-        .await
-        .expect("writing the settings panicked")?;
+        tokio::task::spawn_blocking(move || dir.update_installation(change))
+            .await
+            .expect("writing installation.json panicked")?;
         Ok(())
     }
 
@@ -233,7 +261,7 @@ impl Installation {
         let (members, dir) = {
             let mut state = self.lock();
             if let Some(dir) = &state.data_dir {
-                state.settings_at_shutdown = dir.installation().settings;
+                state.record_at_shutdown = dir.installation();
             }
             (std::mem::take(&mut state.members), state.data_dir.take())
         };
@@ -397,7 +425,8 @@ impl std::error::Error for CreateMapError {
     }
 }
 
-/// Error returned by [`Installation::update_settings`].
+/// Error returned by [`Installation::update_settings`] and
+/// [`Installation::update_characters`].
 #[derive(Debug)]
 pub enum SettingsError {
     /// The installation has been shut down.
@@ -415,7 +444,7 @@ impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ShutDown => f.write_str("the installation has been shut down"),
-            Self::Store(e) => write!(f, "the settings couldn't be written: {e}"),
+            Self::Store(e) => write!(f, "installation.json couldn't be written: {e}"),
         }
     }
 }

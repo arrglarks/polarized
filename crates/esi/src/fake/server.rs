@@ -1,0 +1,264 @@
+//! The fake EVE SSO server and the fake browsers that log in against it.
+
+use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use url::Url;
+
+use super::{Claims, JWKS};
+use crate::http;
+use crate::pkce::{self, Pkce};
+use crate::{Browser, SsoConfig};
+
+/// A fake EVE SSO on a local port: a token endpoint and a JWKS, plus fake
+/// browsers that play the user's part of a login. Stops when dropped.
+pub struct FakeSso {
+    port: u16,
+    state: Arc<Mutex<FakeState>>,
+    server: JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct FakeState {
+    next_login: Option<(u64, String)>,
+    /// Authorization code -> character, name and PKCE challenge.
+    codes: BTreeMap<String, (u64, String, String)>,
+    /// Live refresh token -> character and name.
+    refresh: BTreeMap<String, (u64, String)>,
+    issued: Vec<String>,
+    opened: Vec<Url>,
+    down: bool,
+}
+
+impl FakeSso {
+    /// The client ID the fake issues tokens to.
+    pub const CLIENT_ID: &str = "fake-client-id";
+
+    pub async fn start() -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("the fake SSO binds");
+        let port = listener.local_addr().expect("a bound address").port();
+        let state = Arc::new(Mutex::new(FakeState::default()));
+        let server = tokio::spawn({
+            let state = state.clone();
+            async move {
+                loop {
+                    let Ok((mut stream, _)) = listener.accept().await else {
+                        continue;
+                    };
+                    let state = state.clone();
+                    tokio::spawn(async move {
+                        let Ok(request) = http::read_request(&mut stream).await else {
+                            return;
+                        };
+                        let (status, body) = serve(&state, &request);
+                        let _ = http::respond(&mut stream, status, "application/json", &body).await;
+                    });
+                }
+            }
+        });
+        Self {
+            port,
+            state,
+            server,
+        }
+    }
+
+    /// A config pointing at this fake, with any free callback port.
+    pub fn config(&self) -> SsoConfig {
+        let url = |path: &str| {
+            Url::parse(&format!("http://127.0.0.1:{}{path}", self.port)).expect("a valid URL")
+        };
+        SsoConfig {
+            client_id: Self::CLIENT_ID.into(),
+            callback_port: 0,
+            authorize_url: url("/v2/oauth/authorize"),
+            token_url: url("/v2/oauth/token"),
+            jwks_url: url("/oauth/jwks"),
+            login_timeout: Duration::from_secs(10),
+        }
+    }
+
+    /// The next login through a fake browser logs in this character.
+    pub fn will_log_in(&self, character_id: u64, name: &str) {
+        self.lock().next_login = Some((character_id, name.into()));
+    }
+
+    /// Revokes every refresh token issued for the character.
+    pub fn revoke(&self, character_id: u64) {
+        self.lock().refresh.retain(|_, (id, _)| *id != character_id);
+    }
+
+    /// While down, the token endpoint answers 503.
+    pub fn set_down(&self, down: bool) {
+        self.lock().down = down;
+    }
+
+    /// Every refresh token issued so far, oldest first.
+    pub fn refresh_tokens_issued(&self) -> Vec<String> {
+        self.lock().issued.clone()
+    }
+
+    /// Every URL a fake browser was asked to open, oldest first.
+    pub fn opened_urls(&self) -> Vec<Url> {
+        self.lock().opened.clone()
+    }
+
+    /// A browser in which the user logs in the character from
+    /// [`will_log_in`](Self::will_log_in).
+    pub fn browser(&self) -> FakeBrowser {
+        self.browser_doing(Act::LogIn)
+    }
+
+    /// A browser that comes back with a `state` the login didn't send.
+    pub fn browser_with_wrong_state(&self) -> FakeBrowser {
+        self.browser_doing(Act::WrongState)
+    }
+
+    /// A browser in which the user declines the login.
+    pub fn browser_that_declines(&self) -> FakeBrowser {
+        self.browser_doing(Act::Decline)
+    }
+
+    /// A browser the user never finishes the login in.
+    pub fn browser_that_never_returns(&self) -> FakeBrowser {
+        self.browser_doing(Act::Nothing)
+    }
+
+    fn browser_doing(&self, act: Act) -> FakeBrowser {
+        FakeBrowser {
+            state: self.state.clone(),
+            act,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, FakeState> {
+        lock(&self.state)
+    }
+}
+
+impl Drop for FakeSso {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+fn lock(state: &Mutex<FakeState>) -> MutexGuard<'_, FakeState> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn serve(state: &Mutex<FakeState>, request: &http::Request) -> (&'static str, String) {
+    match (request.method.as_str(), request.path()) {
+        ("GET", "/oauth/jwks") => ("200 OK", JWKS.to_string()),
+        ("POST", "/v2/oauth/token") => token(&mut lock(state), &request.form()),
+        _ => ("404 Not Found", "{}".into()),
+    }
+}
+
+fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, String) {
+    let get = |name: &str| {
+        form.iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or("")
+    };
+    let refused = |error: &str| ("400 Bad Request", format!(r#"{{"error":"{error}"}}"#));
+    if state.down {
+        return ("503 Service Unavailable", "{}".into());
+    }
+    if get("client_id") != FakeSso::CLIENT_ID {
+        return refused("invalid_client");
+    }
+    let (id, name) = match get("grant_type") {
+        "authorization_code" => {
+            let Some((id, name, challenge)) = state.codes.remove(get("code")) else {
+                return refused("invalid_grant");
+            };
+            if Pkce::from_verifier(get("code_verifier").into()).challenge() != challenge {
+                return refused("invalid_grant");
+            }
+            (id, name)
+        }
+        "refresh_token" => match state.refresh.remove(get("refresh_token")) {
+            Some(found) => found,
+            None => return refused("invalid_grant"),
+        },
+        _ => return refused("unsupported_grant_type"),
+    };
+    // Refresh tokens rotate on every use, so callers must keep the new one.
+    let refresh_token = format!("fake-refresh-{}", pkce::random_token());
+    state
+        .refresh
+        .insert(refresh_token.clone(), (id, name.clone()));
+    state.issued.push(refresh_token.clone());
+    let access_token = Claims::new(FakeSso::CLIENT_ID, id, &name).sign();
+    let body = serde_json::json!({
+        "access_token": access_token,
+        "expires_in": 1199,
+        "token_type": "Bearer",
+        "refresh_token": refresh_token,
+    });
+    ("200 OK", body.to_string())
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Act {
+    LogIn,
+    WrongState,
+    Decline,
+    Nothing,
+}
+
+/// Plays the user's part of a login: given the authorization URL, it "logs
+/// in" and sends the browser back to the callback.
+pub struct FakeBrowser {
+    state: Arc<Mutex<FakeState>>,
+    act: Act,
+}
+
+impl Browser for FakeBrowser {
+    fn open(&self, url: &Url) -> Result<(), String> {
+        let query: BTreeMap<String, String> = url.query_pairs().into_owned().collect();
+        let param = |name: &str| query.get(name).cloned().unwrap_or_default();
+        let mut state = lock(&self.state);
+        state.opened.push(url.clone());
+        let mut callback = Url::parse(&param("redirect_uri")).map_err(|e| e.to_string())?;
+        match self.act {
+            Act::Nothing => return Ok(()),
+            Act::Decline => {
+                callback
+                    .query_pairs_mut()
+                    .append_pair("error", "access_denied")
+                    .append_pair("error_description", "The user declined.")
+                    .append_pair("state", &param("state"));
+            }
+            Act::LogIn | Act::WrongState => {
+                let (id, name) = state
+                    .next_login
+                    .take()
+                    .ok_or("the test didn't say who logs in")?;
+                let code = pkce::random_token();
+                state
+                    .codes
+                    .insert(code.clone(), (id, name, param("code_challenge")));
+                let sent_state = match self.act {
+                    Act::WrongState => "not-the-state-sent".to_string(),
+                    _ => param("state"),
+                };
+                callback
+                    .query_pairs_mut()
+                    .append_pair("code", &code)
+                    .append_pair("state", &sent_state);
+            }
+        }
+        tokio::spawn(async move {
+            let _ = reqwest::get(callback).await;
+        });
+        Ok(())
+    }
+}

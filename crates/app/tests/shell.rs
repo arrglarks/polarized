@@ -3,10 +3,12 @@
 
 use std::any::Any;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{self, MapEntry, MapId};
-use polarized_app::{CommandError, ErrorKind, Shell, Sink, UiEvent};
+use polarized_app::{CommandError, ErrorKind, Login, Shell, Sink, UiEvent};
+use polarized_esi::SsoConfig;
+use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 
 /// Records every push, in order.
 #[derive(Default)]
@@ -43,7 +45,12 @@ impl Recorder {
 }
 
 async fn open(dir: &Path) -> Shell<Recorder> {
-    Shell::open(dir, Recorder::default()).await.unwrap()
+    let login = Login {
+        config: SsoConfig::eve("unused"),
+        keychain: Arc::new(MemoryKeychain::default()),
+        browser: Arc::new(NoBrowser),
+    };
+    Shell::open(dir, Recorder::default(), login).await.unwrap()
 }
 
 fn names(maps: &topic::Maps) -> Vec<(&str, bool)> {

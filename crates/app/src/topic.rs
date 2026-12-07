@@ -96,6 +96,75 @@ pub enum Notice {
     PasteIgnored { reason: String },
 }
 
+/// An EVE character ID. A `number` in TypeScript: IDs are far below 2^53.
+///
+/// Specta exports 64-bit integers as `bigint` (which JSON can't carry) and
+/// `f64` as `number | null`, so the TypeScript shape is borrowed from `u32`,
+/// which is a plain `number`. The JSON is the full 64-bit value. `UtcMillis`
+/// does the same; reuse the trick for other 64-bit numbers the UI sees.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(transparent)]
+#[specta(transparent = false, type = u32)]
+pub struct CharacterId(pub u64);
+
+/// A moment as Unix milliseconds (UTC). A `number` in TypeScript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Type)]
+#[serde(transparent)]
+#[specta(transparent = false, type = u32)]
+pub struct UtcMillis(pub i64);
+
+/// Topic `characters`: every character logged in on this installation,
+/// ordered by name (ignoring case). Per-map switches join it with
+/// auto-mapping.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct Characters {
+    pub characters: Vec<CharacterEntry>,
+}
+
+/// One character in the [`Characters`] topic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CharacterEntry {
+    pub character_id: CharacterId,
+    pub name: String,
+    pub status: CharacterStatus,
+}
+
+/// How a character is doing. Trouble is state, not a notice, so it stays
+/// visible until it's fixed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum CharacterStatus {
+    Ok,
+    /// The login has expired or was revoked: log in again.
+    TokenExpired,
+    /// ESI or EVE SSO failed; it is tried again at `retry_at`.
+    EsiError {
+        retry_at: UtcMillis,
+    },
+    /// The character isn't logged in to the game.
+    Offline,
+}
+
+impl From<polarized_esi::CharacterState> for CharacterEntry {
+    fn from(c: polarized_esi::CharacterState) -> Self {
+        use polarized_esi::CharacterStatus as Esi;
+        Self {
+            character_id: CharacterId(c.id),
+            name: c.name,
+            status: match c.status {
+                Esi::Ok => CharacterStatus::Ok,
+                Esi::TokenExpired => CharacterStatus::TokenExpired,
+                Esi::EsiError { retry_at } => CharacterStatus::EsiError {
+                    retry_at: UtcMillis(retry_at),
+                },
+                Esi::Offline => CharacterStatus::Offline,
+            },
+        }
+    }
+}
+
 /// Topic `active_map_view`: the active map's whole view model, rebuilt from
 /// the map on every change. Everything shown is already resolved through
 /// static data, so the UI holds none. Changes are combined: the first in a

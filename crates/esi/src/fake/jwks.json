@@ -1,0 +1,13 @@
+{
+  "keys": [
+    {
+      "alg": "RS256",
+      "e": "AQAB",
+      "kid": "JWT-Signature-Key",
+      "kty": "RSA",
+      "n": "vG6Cwx9VdsQmE0vAOCoOqhHPTkGf9hlQx1Gm9CBdho3IbleyOeLutN1rJ0cIxkznfw6F_IDHVvR94Dn-jKHoh3gR2fofMf34wlMdPMFHUdyISn-TMZFV_ybaPkdBPd3aNBjUX2uettKftQ6rYg9if-52X_KkCQc2eOlyXp-FWEj_vVlnTJCOspDWsPHZ0z9ZtbdaimH57kwPdCbA9xP8aKCIXn5Q2gN55gErXKOiIfmrfElFOXdoHXBnGkHH9IUZ7oPbuqw7JuXgwH1zW5eXs6OOlCWPdIriwUAm7qtG9jN0JoZwLUdNKWA_9Qrk6Y_FA06rfOquLUhPBa6AYIxSrQ",
+      "use": "sig"
+    }
+  ],
+  "SkipUnresolvedJsonWebKeys": true
+}

@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use polarized_esi::{Browser, Characters, Keychain, OsKeychain, SsoConfig, SystemBrowser};
 use polarized_runtime::{
-    EditError, Installation, MapName, MapState, Member, MemberError, OpenError, SigId, Signature,
-    Status, SystemId, Timestamp, looks_like_scanner_paste,
+    Character, EditError, Installation, MapName, MapState, Member, MemberError, OpenError, SigId,
+    Signature, Status, SystemId, Timestamp, looks_like_scanner_paste,
 };
 use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
@@ -16,7 +17,7 @@ use tokio::task::JoinHandle;
 
 use crate::error::{CommandError, ErrorKind};
 use crate::map_view;
-use crate::topic::{self, MapEntry, MapId, Notice, SystemHit};
+use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, MapId, Notice, SystemHit};
 
 /// How long after an `active_map_view` push further changes are held back
 /// and combined into one push (ADR 0008).
@@ -40,6 +41,26 @@ impl<R: tauri::Runtime> Sink for tauri::AppHandle<R> {
     }
 }
 
+/// What logging characters in needs: where EVE SSO is, where refresh tokens
+/// go, and which browser to open.
+pub struct Login {
+    pub config: SsoConfig,
+    pub keychain: Arc<dyn Keychain>,
+    pub browser: Arc<dyn Browser>,
+}
+
+impl Login {
+    /// The real EVE SSO (client ID from [`SsoConfig::from_env`]), the OS
+    /// keychain and the system browser.
+    pub fn system() -> Self {
+        Self {
+            config: SsoConfig::from_env(),
+            keychain: Arc::new(OsKeychain::default()),
+            browser: Arc::new(SystemBrowser),
+        }
+    }
+}
+
 /// The open installation plus the UI's view of it.
 ///
 /// Every command takes `&self`, so a `Shell` lives in Tauri's managed state.
@@ -58,6 +79,7 @@ pub struct Shell<S> {
 /// What the background tasks share with the commands.
 struct Shared<S> {
     installation: Installation,
+    characters: Characters,
     sink: S,
     /// What the topics are built from. Pushes happen while it is locked, so
     /// they reach the sink in the order the model changed.
@@ -135,9 +157,14 @@ impl Model {
 impl<S: Sink> Shell<S> {
     /// Opens the installation in `data_dir` and works out the active map: the
     /// one remembered in the settings if it still exists, otherwise the first
-    /// in the switcher.
-    pub async fn open(data_dir: impl Into<PathBuf>, sink: S) -> Result<Self, OpenError> {
-        Self::open_with_window(data_dir, sink, COMBINE_WINDOW).await
+    /// in the switcher. Characters are listed as `Ok` until
+    /// [`check_characters`](Self::check_characters) runs.
+    pub async fn open(
+        data_dir: impl Into<PathBuf>,
+        sink: S,
+        login: Login,
+    ) -> Result<Self, OpenError> {
+        Self::open_with_window(data_dir, sink, login, COMBINE_WINDOW).await
     }
 
     /// [`Shell::open`] with `active_map_view` changes combined over `window`
@@ -145,9 +172,19 @@ impl<S: Sink> Shell<S> {
     pub async fn open_with_window(
         data_dir: impl Into<PathBuf>,
         sink: S,
+        login: Login,
         window: Duration,
     ) -> Result<Self, OpenError> {
         let installation = Installation::open(data_dir).await?;
+        let characters = Characters::new(
+            login.config,
+            login.keychain,
+            login.browser,
+            installation
+                .characters()
+                .into_iter()
+                .map(|c| (c.id, c.name)),
+        );
         let mut model = Model::default();
         let members = installation.members();
         for member in &members {
@@ -169,6 +206,7 @@ impl<S: Sink> Shell<S> {
             .or_else(|| model.first_map());
         let shared = Arc::new(Shared {
             installation,
+            characters,
             sink,
             model: Mutex::new(model),
             view_changed: Notify::new(),
@@ -461,6 +499,79 @@ impl<S: Sink> Shell<S> {
         map_view::search(&query)
     }
 
+    /// The `characters` topic's current value.
+    pub fn get_characters(&self) -> topic::Characters {
+        topic::Characters {
+            characters: self
+                .shared
+                .characters
+                .list()
+                .into_iter()
+                .map(CharacterEntry::from)
+                .collect(),
+        }
+    }
+
+    /// Logs a character in through EVE SSO in the system browser. Its refresh
+    /// token goes in the OS keychain, its ID and name in installation data.
+    /// Logging in a character that is already listed renews its login.
+    pub async fn login_character(&self) -> Result<CharacterEntry, CommandError> {
+        let logged_in = self.shared.characters.login().await?;
+        let character = Character {
+            id: logged_in.id,
+            name: logged_in.name.clone(),
+        };
+        let saved = self
+            .shared
+            .installation
+            .update_characters(
+                move |list| match list.iter_mut().find(|c| c.id == character.id) {
+                    Some(known) => known.name = character.name,
+                    None => list.push(character),
+                },
+            )
+            .await;
+        if let Err(e) = saved {
+            // It isn't listed, so don't keep its token either.
+            let _ = self.shared.characters.logout(logged_in.id).await;
+            self.push_characters();
+            return Err(e.into());
+        }
+        self.push_characters();
+        Ok(logged_in.into())
+    }
+
+    /// Logs `character_id` out: removes its refresh token from the OS
+    /// keychain and the character from installation data.
+    pub async fn logout_character(&self, character_id: CharacterId) -> Result<(), CommandError> {
+        let CharacterId(id) = character_id;
+        if !self.shared.characters.logout(id).await? {
+            return Err(CommandError::new(
+                ErrorKind::UnknownCharacter,
+                format!("character {id} isn't logged in"),
+            ));
+        }
+        let saved = self
+            .shared
+            .installation
+            .update_characters(move |list| list.retain(|c| c.id != id))
+            .await;
+        self.push_characters();
+        saved?;
+        Ok(())
+    }
+
+    /// Checks every character's login with EVE SSO and pushes their statuses.
+    /// The app runs this once at start-up.
+    pub async fn check_characters(&self) {
+        for (id, e) in self.shared.characters.check_all().await {
+            self.sink().emit(&Notice::BackgroundFailure {
+                message: format!("character {id}: {e}"),
+            });
+        }
+        self.push_characters();
+    }
+
     /// Stops every map, saving each one. Commands fail with
     /// [`ErrorKind::ShutDown`] afterwards.
     pub async fn shutdown(&self) {
@@ -507,6 +618,12 @@ impl<S: Sink> Shell<S> {
 
     fn push_maps(&self, model: &Model) {
         self.sink().emit(&model.maps());
+    }
+
+    fn push_characters(&self) {
+        // Read and push under the model lock, so pushes keep their order.
+        let _model = self.model();
+        self.sink().emit(&self.get_characters());
     }
 
     fn model(&self) -> MutexGuard<'_, Model> {

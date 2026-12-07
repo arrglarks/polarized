@@ -1,0 +1,380 @@
+//! EVE SSO v2: authorization code with PKCE, no client secret.
+
+use std::fmt;
+use std::io;
+use std::time::Duration;
+
+use serde::Deserialize;
+use url::Url;
+
+use crate::callback;
+use crate::jwt::{self, Jwks, JwtError, VerifiedToken};
+use crate::pkce::{self, Pkce};
+use crate::token::{AccessToken, RefreshToken};
+use crate::{SCOPES, USER_AGENT};
+
+/// The client ID Polarized is registered under with CCP (issue #37).
+pub const REGISTERED_CLIENT_ID: &str = "85db2b584978459c83dfb49367eb72cc";
+
+/// The registered callback is `http://localhost:52746/callback`. CCP allows
+/// only one callback URL per application, so there's no fallback port.
+pub const CALLBACK_PORT: u16 = 52746;
+
+/// The environment variable that overrides the client ID, read at run time
+/// first and then at build time.
+pub const CLIENT_ID_ENV: &str = "POLARIZED_SSO_CLIENT_ID";
+
+/// How long a login waits for the browser to come back.
+pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// Where EVE SSO is and who we are to it.
+#[derive(Debug, Clone)]
+pub struct SsoConfig {
+    pub client_id: String,
+    /// The loopback port the redirect comes back to. `0` picks a free port,
+    /// which only a fake SSO accepts.
+    pub callback_port: u16,
+    pub authorize_url: Url,
+    pub token_url: Url,
+    pub jwks_url: Url,
+    pub login_timeout: Duration,
+}
+
+impl SsoConfig {
+    /// The real EVE SSO, for `client_id`.
+    pub fn eve(client_id: impl Into<String>) -> Self {
+        let url = |s: &str| Url::parse(s).expect("a valid built-in URL");
+        Self {
+            client_id: client_id.into(),
+            callback_port: CALLBACK_PORT,
+            authorize_url: url("https://login.eveonline.com/v2/oauth/authorize"),
+            token_url: url("https://login.eveonline.com/v2/oauth/token"),
+            jwks_url: url("https://login.eveonline.com/oauth/jwks"),
+            login_timeout: LOGIN_TIMEOUT,
+        }
+    }
+
+    /// The real EVE SSO, with the client ID from `POLARIZED_SSO_CLIENT_ID` at
+    /// run time, else at build time, else [`REGISTERED_CLIENT_ID`].
+    pub fn from_env() -> Self {
+        let client_id = std::env::var(CLIENT_ID_ENV)
+            .ok()
+            .or_else(|| option_env!("POLARIZED_SSO_CLIENT_ID").map(str::to_string))
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| REGISTERED_CLIENT_ID.to_string());
+        Self::eve(client_id.trim())
+    }
+}
+
+/// Opens a URL in the user's browser.
+pub trait Browser: Send + Sync + 'static {
+    fn open(&self, url: &Url) -> Result<(), String>;
+}
+
+/// The system's default browser. Never a webview.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemBrowser;
+
+impl Browser for SystemBrowser {
+    fn open(&self, url: &Url) -> Result<(), String> {
+        opener::open_browser(url.as_str()).map_err(|e| e.to_string())
+    }
+}
+
+/// A successful login or refresh: who, and their fresh tokens.
+#[derive(Debug, Clone)]
+pub struct Session {
+    pub character_id: u64,
+    pub name: String,
+    pub access_token: AccessToken,
+    /// Unix seconds.
+    pub expires_at: i64,
+    pub refresh_token: RefreshToken,
+}
+
+/// Why a login failed.
+#[derive(Debug)]
+pub enum LoginError {
+    /// Another program holds the callback port.
+    PortInUse {
+        port: u16,
+    },
+    Listen(io::Error),
+    /// The browser couldn't be opened.
+    Browser(String),
+    TimedOut,
+    /// A newer login replaced this one.
+    Cancelled,
+    /// The callback's `state` wasn't the one this login sent.
+    StateMismatch,
+    /// EVE SSO said no, for example because the user declined.
+    Denied(String),
+    /// The token request failed.
+    Token(String),
+    Jwt(JwtError),
+    /// The refresh token couldn't be stored.
+    Keychain(String),
+}
+
+impl fmt::Display for LoginError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PortInUse { port } => write!(
+                f,
+                "port {port} is in use by another program, so the EVE login can't come back to \
+                 Polarized; close that program and try again"
+            ),
+            Self::Listen(e) => write!(f, "the login can't listen for the browser: {e}"),
+            Self::Browser(e) => write!(f, "the browser couldn't be opened: {e}"),
+            Self::TimedOut => f.write_str("the login timed out waiting for the browser"),
+            Self::Cancelled => f.write_str("the login was replaced by a newer one"),
+            Self::StateMismatch => {
+                f.write_str("the browser came back from a different login; try again")
+            }
+            Self::Denied(why) => write!(f, "EVE SSO refused the login: {why}"),
+            Self::Token(why) => write!(f, "EVE SSO didn't issue tokens: {why}"),
+            Self::Jwt(e) => e.fmt(f),
+            Self::Keychain(e) => write!(f, "the login couldn't be saved in the keychain: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for LoginError {}
+
+/// Why a refresh failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefreshError {
+    /// The refresh token was revoked or has expired: log in again.
+    Revoked,
+    /// Anything else, such as SSO being down. Try again after `retry_after`.
+    Failed {
+        reason: String,
+        retry_after: Duration,
+    },
+}
+
+impl fmt::Display for RefreshError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Revoked => f.write_str("the login has expired or was revoked"),
+            Self::Failed { reason, .. } => write!(f, "EVE SSO refresh failed: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for RefreshError {}
+
+/// How long to wait after a failed refresh that gave no `Retry-After`.
+const DEFAULT_RETRY: Duration = Duration::from_secs(60);
+
+/// An EVE SSO client.
+#[derive(Debug)]
+pub struct Sso {
+    config: SsoConfig,
+    http: reqwest::Client,
+    jwks: tokio::sync::Mutex<Option<Jwks>>,
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    refresh_token: String,
+}
+
+#[derive(Deserialize)]
+struct ErrorResponse {
+    error: String,
+}
+
+enum TokenRequestError {
+    Rejected { status: u16, error: Option<String> },
+    Failed(String, Option<Duration>),
+}
+
+impl Sso {
+    pub fn new(config: SsoConfig) -> Self {
+        let http = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .timeout(Duration::from_secs(30))
+            .build()
+            .expect("the HTTP client builds");
+        Self {
+            config,
+            http,
+            jwks: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    pub fn config(&self) -> &SsoConfig {
+        &self.config
+    }
+
+    /// Logs a character in: opens `browser` at EVE SSO, waits for the
+    /// redirect to the loopback callback, exchanges the code (with the PKCE
+    /// verifier) for tokens and verifies the access token.
+    pub async fn login(&self, browser: &dyn Browser) -> Result<Session, LoginError> {
+        let listener = callback::Listener::bind(self.config.callback_port).await?;
+        let pkce = Pkce::generate();
+        let state = pkce::random_token();
+        let url = self.authorize_url(&listener.redirect_uri(), &pkce, &state);
+        browser.open(&url).map_err(LoginError::Browser)?;
+        let code = tokio::time::timeout(self.config.login_timeout, listener.wait_for_code(&state))
+            .await
+            .map_err(|_| LoginError::TimedOut)??;
+
+        let tokens = self
+            .token_request(&[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("client_id", &self.config.client_id),
+                ("code_verifier", pkce.verifier()),
+            ])
+            .await
+            .map_err(|e| match e {
+                TokenRequestError::Rejected { status, error } => LoginError::Token(format!(
+                    "HTTP {status}{}",
+                    error.map(|e| format!(" ({e})")).unwrap_or_default()
+                )),
+                TokenRequestError::Failed(why, _) => LoginError::Token(why),
+            })?;
+        let verified = self
+            .verify(&tokens.access_token)
+            .await
+            .map_err(LoginError::Jwt)?;
+        Ok(session(verified, tokens))
+    }
+
+    /// Swaps `refresh_token` for new tokens. The response may carry a new
+    /// refresh token, which replaces the old one.
+    pub async fn refresh(&self, refresh_token: &RefreshToken) -> Result<Session, RefreshError> {
+        let tokens = self
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token.secret()),
+                ("client_id", &self.config.client_id),
+            ])
+            .await
+            .map_err(|e| match e {
+                TokenRequestError::Rejected { status, error }
+                    if status == 401
+                        || matches!(error.as_deref(), Some("invalid_grant" | "invalid_token")) =>
+                {
+                    RefreshError::Revoked
+                }
+                TokenRequestError::Rejected { status, error } => RefreshError::Failed {
+                    reason: format!(
+                        "HTTP {status}{}",
+                        error.map(|e| format!(" ({e})")).unwrap_or_default()
+                    ),
+                    retry_after: DEFAULT_RETRY,
+                },
+                TokenRequestError::Failed(reason, retry_after) => RefreshError::Failed {
+                    reason,
+                    retry_after: retry_after.unwrap_or(DEFAULT_RETRY),
+                },
+            })?;
+        let verified =
+            self.verify(&tokens.access_token)
+                .await
+                .map_err(|e| RefreshError::Failed {
+                    reason: e.to_string(),
+                    retry_after: DEFAULT_RETRY,
+                })?;
+        Ok(session(verified, tokens))
+    }
+
+    fn authorize_url(&self, redirect_uri: &str, pkce: &Pkce, state: &str) -> Url {
+        let mut url = self.config.authorize_url.clone();
+        url.query_pairs_mut()
+            .append_pair("response_type", "code")
+            .append_pair("redirect_uri", redirect_uri)
+            .append_pair("client_id", &self.config.client_id)
+            .append_pair("scope", &SCOPES.join(" "))
+            .append_pair("code_challenge", pkce.challenge())
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("state", state);
+        url
+    }
+
+    async fn token_request(
+        &self,
+        form: &[(&str, &str)],
+    ) -> Result<TokenResponse, TokenRequestError> {
+        let failed = |e: reqwest::Error| TokenRequestError::Failed(without_url(e), None);
+        let response = self
+            .http
+            .post(self.config.token_url.clone())
+            .form(form)
+            .send()
+            .await
+            .map_err(failed)?;
+        let status = response.status();
+        if status.is_success() {
+            return response.json().await.map_err(failed);
+        }
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()?.trim().parse().ok())
+            .map(Duration::from_secs);
+        if status.is_client_error() && status.as_u16() != 429 {
+            let error = response.json::<ErrorResponse>().await.ok().map(|e| e.error);
+            Err(TokenRequestError::Rejected {
+                status: status.as_u16(),
+                error,
+            })
+        } else {
+            Err(TokenRequestError::Failed(
+                format!("HTTP {}", status.as_u16()),
+                retry_after,
+            ))
+        }
+    }
+
+    /// Verifies an access token, fetching the JWKS when it isn't cached or
+    /// doesn't have the token's key (CCP may have rotated it).
+    async fn verify(&self, token: &str) -> Result<VerifiedToken, JwtError> {
+        let mut cached = self.jwks.lock().await;
+        if let Some(jwks) = cached.as_ref() {
+            match jwt::verify(token, jwks, &self.config.client_id) {
+                Err(JwtError::UnknownKey) => {}
+                result => return result,
+            }
+        }
+        let jwks = self.fetch_jwks().await?;
+        let result = jwt::verify(token, &jwks, &self.config.client_id);
+        *cached = Some(jwks);
+        result
+    }
+
+    async fn fetch_jwks(&self) -> Result<Jwks, JwtError> {
+        let fetch_failed = |e: reqwest::Error| JwtError::Malformed(format!("JWKS fetch: {e}"));
+        let body = self
+            .http
+            .get(self.config.jwks_url.clone())
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(fetch_failed)?
+            .text()
+            .await
+            .map_err(fetch_failed)?;
+        Jwks::parse(&body)
+    }
+}
+
+fn session(verified: VerifiedToken, tokens: TokenResponse) -> Session {
+    Session {
+        character_id: verified.character_id,
+        name: verified.name,
+        access_token: AccessToken::new(tokens.access_token),
+        expires_at: verified.expires_at,
+        refresh_token: RefreshToken::new(tokens.refresh_token),
+    }
+}
+
+/// A request error's text. Token requests carry secrets only in the body,
+/// never the URL, but strip the URL anyway so nothing secret reaches a log.
+fn without_url(e: reqwest::Error) -> String {
+    e.without_url().to_string()
+}

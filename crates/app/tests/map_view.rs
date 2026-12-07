@@ -3,11 +3,13 @@
 
 use std::any::Any;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polarized_app::topic::{ActiveMapView, MapId, MapView, SystemCard};
-use polarized_app::{ErrorKind, Shell, Sink, UiEvent};
+use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
+use polarized_esi::SsoConfig;
+use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 
 const J123555: u32 = 31000709; // C2, statics E545 (to null) and N062 (to C5)
 const J105443: u32 = 31000007; // C1, static Z060
@@ -43,8 +45,19 @@ impl Recorder {
     }
 }
 
+/// No character logs in here.
+fn offline_login() -> Login {
+    Login {
+        config: SsoConfig::eve("unused"),
+        keychain: Arc::new(MemoryKeychain::default()),
+        browser: Arc::new(NoBrowser),
+    }
+}
+
 async fn open(dir: &Path) -> Shell<Recorder> {
-    Shell::open(dir, Recorder::default()).await.unwrap()
+    Shell::open(dir, Recorder::default(), offline_login())
+        .await
+        .unwrap()
 }
 
 /// A shell with a map called "Home" that is active.
@@ -312,9 +325,14 @@ async fn an_edit_is_pushed_at_once() {
 #[tokio::test]
 async fn a_burst_of_edits_is_combined_into_at_most_two_pushes() {
     let tmp = tempfile::tempdir().unwrap();
-    let shell = Shell::open_with_window(tmp.path(), Recorder::default(), Duration::from_secs(1))
-        .await
-        .unwrap();
+    let shell = Shell::open_with_window(
+        tmp.path(),
+        Recorder::default(),
+        offline_login(),
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
     let id = shell.create_map("Home".into()).await.unwrap();
     wait_for_views(&shell, |v| !v.is_empty()).await;
     tokio::time::sleep(Duration::from_millis(1100)).await;

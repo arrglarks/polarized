@@ -3,12 +3,14 @@
 
 use std::any::Any;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
     MapId, MapView, Notice, ScanGroup, SignatureGroup, SignatureLine, SystemCard,
 };
-use polarized_app::{ErrorKind, Shell, Sink, UiEvent};
+use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
+use polarized_esi::SsoConfig;
+use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 
 const J123555: u32 = 31000709;
 const J105443: u32 = 31000007;
@@ -50,8 +52,18 @@ impl Recorder {
     }
 }
 
+fn offline_login() -> Login {
+    Login {
+        config: SsoConfig::eve("unused"),
+        keychain: Arc::new(MemoryKeychain::default()),
+        browser: Arc::new(NoBrowser),
+    }
+}
+
 async fn open(dir: &Path) -> Shell<Recorder> {
-    Shell::open(dir, Recorder::default()).await.unwrap()
+    Shell::open(dir, Recorder::default(), offline_login())
+        .await
+        .unwrap()
 }
 
 /// A shell with an active map whose homes are J123555 and J105443.
