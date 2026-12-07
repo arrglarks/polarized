@@ -314,3 +314,49 @@ fn tokens_never_show_in_debug_output() {
     let token = polarized_esi::AccessToken::new("very-secret-access".into());
     assert!(!format!("{token:?}").contains("very-secret"));
 }
+
+/// What the end-to-end tests do from another process: steer the fake over
+/// HTTP and log in through its authorize page with a plain HTTP browser.
+#[tokio::test]
+async fn a_login_through_the_fakes_authorize_page_works_from_another_process() {
+    let sso = FakeSso::start().await;
+    let base = sso.url();
+    let characters = Characters::new(
+        polarized_esi::fake::sso_config_at(&base),
+        Arc::new(MemoryKeychain::default()),
+        Arc::new(polarized_esi::fake::HttpBrowser),
+        vec![],
+    );
+    let client = reqwest::Client::new();
+    for (path, form) in [
+        (
+            "fake/will-log-in",
+            vec![("id", "2112625428"), ("name", "Arr Glarks")],
+        ),
+        (
+            "fake/character",
+            vec![("id", "2112625428"), ("system", "31000005")],
+        ),
+    ] {
+        let url = base.join(path).unwrap();
+        let response = client.post(url).form(&form).send().await.unwrap();
+        assert!(
+            response.status().is_success(),
+            "{path}: {}",
+            response.status()
+        );
+    }
+
+    let logged_in = characters.login().await.unwrap();
+
+    assert_eq!(
+        logged_in,
+        state(2112625428, "Arr Glarks", CharacterStatus::Ok)
+    );
+    let poller = polarized_esi::Poller::new(polarized_esi::fake::esi_config_at(&base));
+    poller.poll(&characters, std::time::SystemTime::now()).await;
+    assert_eq!(
+        poller.presence(2112625428).and_then(|p| p.solar_system_id),
+        Some(31000005)
+    );
+}

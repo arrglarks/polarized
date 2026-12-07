@@ -62,6 +62,11 @@ impl FakeSso {
                         let Ok(request) = http::read_request(&mut stream).await else {
                             return;
                         };
+                        if request.path() == "/v2/oauth/authorize" {
+                            let (status, headers, body) = authorize_page(&state, &request);
+                            let _ = http::respond_with(&mut stream, status, &headers, &body).await;
+                            return;
+                        }
                         let response = {
                             let mut state = lock(&state);
                             let access = state.access.clone();
@@ -85,26 +90,21 @@ impl FakeSso {
         }
     }
 
+    /// Where this fake is: `http://127.0.0.1:<port>/`. Another process logs
+    /// in against it with [`sso_config_at`], [`esi_config_at`] and
+    /// [`HttpBrowser`].
+    pub fn url(&self) -> Url {
+        Url::parse(&format!("http://127.0.0.1:{}/", self.port)).expect("a valid URL")
+    }
+
     /// A config pointing at this fake, with any free callback port.
     pub fn config(&self) -> SsoConfig {
-        let url = |path: &str| {
-            Url::parse(&format!("http://127.0.0.1:{}{path}", self.port)).expect("a valid URL")
-        };
-        SsoConfig {
-            client_id: Self::CLIENT_ID.into(),
-            callback_port: 0,
-            authorize_url: url("/v2/oauth/authorize"),
-            token_url: url("/v2/oauth/token"),
-            jwks_url: url("/oauth/jwks"),
-            login_timeout: Duration::from_secs(10),
-        }
+        sso_config_at(&self.url())
     }
 
     /// An ESI config pointing at this fake.
     pub fn esi_config(&self) -> EsiConfig {
-        EsiConfig {
-            base_url: Url::parse(&format!("http://127.0.0.1:{}/", self.port)).expect("a valid URL"),
-        }
+        esi_config_at(&self.url())
     }
 
     /// Puts `character_id` where `character` says, as ESI will report it.
@@ -216,6 +216,27 @@ impl Drop for FakeSso {
     }
 }
 
+/// An SSO config for a [`FakeSso`] at `base` (its [`url`](FakeSso::url)),
+/// with any free callback port.
+pub fn sso_config_at(base: &Url) -> SsoConfig {
+    let url = |path: &str| base.join(path).expect("a valid URL");
+    SsoConfig {
+        client_id: FakeSso::CLIENT_ID.into(),
+        callback_port: 0,
+        authorize_url: url("v2/oauth/authorize"),
+        token_url: url("v2/oauth/token"),
+        jwks_url: url("oauth/jwks"),
+        login_timeout: Duration::from_secs(10),
+    }
+}
+
+/// An ESI config for a [`FakeSso`] at `base`.
+pub fn esi_config_at(base: &Url) -> EsiConfig {
+    EsiConfig {
+        base_url: base.clone(),
+    }
+}
+
 fn lock(state: &Mutex<FakeState>) -> MutexGuard<'_, FakeState> {
     state.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -224,7 +245,79 @@ fn serve(state: &Mutex<FakeState>, request: &http::Request) -> (&'static str, St
     match (request.method.as_str(), request.path()) {
         ("GET", "/oauth/jwks") => ("200 OK", JWKS.to_string()),
         ("POST", "/v2/oauth/token") => token(&mut lock(state), &request.form()),
+        ("POST", "/fake/will-log-in") => control(state, &request.form(), will_log_in),
+        ("POST", "/fake/character") => control(state, &request.form(), put_character),
         _ => ("404 Not Found", "{}".into()),
+    }
+}
+
+/// Form parameters by name.
+type Form<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// Runs a control route: a test in another process (the end-to-end tests)
+/// steering the fake as [`FakeSso::will_log_in`] and
+/// [`FakeSso::set_character`] do.
+fn control(
+    state: &Mutex<FakeState>,
+    form: &[(String, String)],
+    act: fn(&mut FakeState, Form) -> Result<(), String>,
+) -> (&'static str, String) {
+    let get = |name: &str| form.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+    match act(&mut lock(state), &get) {
+        Ok(()) => ("200 OK", "{}".into()),
+        Err(why) => (
+            "400 Bad Request",
+            serde_json::json!({ "error": why }).to_string(),
+        ),
+    }
+}
+
+/// `id` and `name`: the next login logs in this character.
+fn will_log_in(state: &mut FakeState, get: Form) -> Result<(), String> {
+    let id = parse_param(get, "id")?;
+    let name = get("name").ok_or("no name")?;
+    state.next_login = Some((id, name));
+    Ok(())
+}
+
+/// `id`, `system` and optionally `online` (`true` or `false`, default
+/// `true`): ESI reports the character in space in that system.
+fn put_character(state: &mut FakeState, get: Form) -> Result<(), String> {
+    let id = parse_param(get, "id")?;
+    let mut character = FakeCharacter::in_space(parse_param(get, "system")?);
+    character.online = get("online").is_none_or(|v| v != "false");
+    state.esi.characters.insert(id, character);
+    Ok(())
+}
+
+fn parse_param<T: std::str::FromStr>(get: Form, name: &str) -> Result<T, String> {
+    get(name)
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| format!("no valid {name}"))
+}
+
+/// `GET /v2/oauth/authorize`: the user logs in the character from
+/// [`FakeSso::will_log_in`] at once, and the page redirects back to the
+/// callback, as EVE SSO does after a login. See [`HttpBrowser`].
+fn authorize_page(
+    state: &Mutex<FakeState>,
+    request: &http::Request,
+) -> (&'static str, Vec<(String, String)>, String) {
+    let url = Url::parse("http://fake.invalid/")
+        .and_then(|base| base.join(&request.target))
+        .expect("a request target joins a base URL");
+    match authorize(&mut lock(state), &url, Act::LogIn) {
+        Ok(Some(callback)) => (
+            "302 Found",
+            vec![("Location".into(), callback.to_string())],
+            String::new(),
+        ),
+        Ok(None) => ("200 OK", Vec::new(), String::new()),
+        Err(why) => (
+            "400 Bad Request",
+            vec![("Content-Type".into(), "text/plain".into())],
+            why,
+        ),
     }
 }
 
@@ -292,41 +385,70 @@ pub struct FakeBrowser {
 
 impl Browser for FakeBrowser {
     fn open(&self, url: &Url) -> Result<(), String> {
-        let query: BTreeMap<String, String> = url.query_pairs().into_owned().collect();
-        let param = |name: &str| query.get(name).cloned().unwrap_or_default();
-        let mut state = lock(&self.state);
-        state.opened.push(url.clone());
-        let mut callback = Url::parse(&param("redirect_uri")).map_err(|e| e.to_string())?;
-        match self.act {
-            Act::Nothing => return Ok(()),
-            Act::Decline => {
-                callback
-                    .query_pairs_mut()
-                    .append_pair("error", "access_denied")
-                    .append_pair("error_description", "The user declined.")
-                    .append_pair("state", &param("state"));
-            }
-            Act::LogIn | Act::WrongState => {
-                let (id, name) = state
-                    .next_login
-                    .take()
-                    .ok_or("the test didn't say who logs in")?;
-                let code = pkce::random_token();
-                state
-                    .codes
-                    .insert(code.clone(), (id, name, param("code_challenge")));
-                let sent_state = match self.act {
-                    Act::WrongState => "not-the-state-sent".to_string(),
-                    _ => param("state"),
-                };
-                callback
-                    .query_pairs_mut()
-                    .append_pair("code", &code)
-                    .append_pair("state", &sent_state);
-            }
+        let callback = authorize(&mut lock(&self.state), url, self.act)?;
+        if let Some(callback) = callback {
+            tokio::spawn(async move {
+                let _ = reqwest::get(callback).await;
+            });
         }
+        Ok(())
+    }
+}
+
+/// The user's part of a login at the authorization URL `url`: where the
+/// browser is sent back to, if anywhere.
+fn authorize(state: &mut FakeState, url: &Url, act: Act) -> Result<Option<Url>, String> {
+    let query: BTreeMap<String, String> = url.query_pairs().into_owned().collect();
+    let param = |name: &str| query.get(name).cloned().unwrap_or_default();
+    state.opened.push(url.clone());
+    let mut callback = Url::parse(&param("redirect_uri")).map_err(|e| e.to_string())?;
+    match act {
+        Act::Nothing => return Ok(None),
+        Act::Decline => {
+            callback
+                .query_pairs_mut()
+                .append_pair("error", "access_denied")
+                .append_pair("error_description", "The user declined.")
+                .append_pair("state", &param("state"));
+        }
+        Act::LogIn | Act::WrongState => {
+            let (id, name) = state
+                .next_login
+                .take()
+                .ok_or("the test didn't say who logs in")?;
+            let code = pkce::random_token();
+            state
+                .codes
+                .insert(code.clone(), (id, name, param("code_challenge")));
+            let sent_state = match act {
+                Act::WrongState => "not-the-state-sent".to_string(),
+                _ => param("state"),
+            };
+            callback
+                .query_pairs_mut()
+                .append_pair("code", &code)
+                .append_pair("state", &sent_state);
+        }
+    }
+    Ok(Some(callback))
+}
+
+/// A browser that loads the authorization URL over HTTP and follows its
+/// redirects, for a [`FakeSso`] in another process: the fake's authorize
+/// page logs the user in at once (see [`FakeSso::will_log_in`]) and
+/// redirects back to the callback.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct HttpBrowser;
+
+impl Browser for HttpBrowser {
+    fn open(&self, url: &Url) -> Result<(), String> {
+        let url = url.clone();
         tokio::spawn(async move {
-            let _ = reqwest::get(callback).await;
+            match reqwest::get(url).await {
+                Ok(r) if r.status().is_success() => {}
+                Ok(r) => eprintln!("the fake SSO's authorize page answered {}", r.status()),
+                Err(e) => eprintln!("couldn't load the fake SSO's authorize page: {e}"),
+            }
         });
         Ok(())
     }

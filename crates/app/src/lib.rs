@@ -33,13 +33,15 @@
 //! `esi-location.read_location.v1`, `esi-location.read_ship_type.v1` and
 //! `esi-location.read_online.v1`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
 mod args;
 mod clipboard;
 mod commands;
+#[cfg(feature = "e2e")]
+mod e2e;
 mod error;
 mod map_view;
 mod shell;
@@ -104,6 +106,20 @@ pub fn export_bindings(path: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// The OS data directory, the real EVE SSO and ESI.
+#[cfg(not(feature = "e2e"))]
+fn data_dir_and_login(os_data_dir: PathBuf) -> (PathBuf, Login) {
+    (os_data_dir, Login::system())
+}
+
+/// As without the `e2e` feature, unless the command line overrides them.
+#[cfg(feature = "e2e")]
+fn data_dir_and_login(os_data_dir: PathBuf) -> (PathBuf, Login) {
+    let overrides = e2e::Overrides::from_args();
+    let login = overrides.login().unwrap_or_else(Login::system);
+    (overrides.data_dir.unwrap_or(os_data_dir), login)
+}
+
 /// Runs the app until the user quits.
 pub fn run() {
     let builder = specta_builder();
@@ -120,12 +136,9 @@ pub fn run() {
         })
         .setup(move |app| {
             builder.mount_events(app);
-            let data_dir = app.path().app_data_dir()?;
-            let shell = tauri::async_runtime::block_on(Shell::open(
-                data_dir,
-                app.handle().clone(),
-                Login::system(),
-            ))?;
+            let (data_dir, login) = data_dir_and_login(app.path().app_data_dir()?);
+            let shell =
+                tauri::async_runtime::block_on(Shell::open(data_dir, app.handle().clone(), login))?;
             app.manage(shell);
             // Watch the clipboard for scanner pastes. Find out which logins
             // still work, without holding up the window, then start polling

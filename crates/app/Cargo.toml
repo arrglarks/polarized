@@ -12,6 +12,12 @@ default-run = "polarized"
 name = "polarized"
 path = "src/main.rs"
 
+[features]
+# For the end-to-end tests in `e2e/` only: command line options that point
+# a debug build at a temporary data directory and a fake EVE SSO and ESI
+# (see `src/e2e.rs`). Refuses to compile into a release build.
+e2e = ["polarized-esi/fake", "dep:url"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -30,6 +36,7 @@ specta-typescript = "=0.0.15"
 tauri = { version = "~2.12", features = [] }
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
+url = { version = "2.5", optional = true }
 
 [dev-dependencies]
 polarized-esi = { path = "../esi", features = ["fake"] }

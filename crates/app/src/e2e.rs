@@ -1,0 +1,61 @@
+//! The end-to-end tests' seam (feature `e2e`, debug builds only): command
+//! line options that point the app at a throwaway data directory and at a
+//! fake EVE SSO and ESI (`polarized_esi::fake::FakeSso`, run by
+//! `examples/fake_eve.rs`) instead of CCP.
+//!
+//! - `--e2e-data-dir <path>`: the data directory, instead of the OS one.
+//! - `--e2e-fake-eve <url>`: the fake's URL. Logins go to its SSO, which
+//!   logs in at once through a plain HTTP "browser", refresh tokens stay in
+//!   memory, and characters are polled from its ESI.
+//!
+//! The release build never has this module, so it only ever talks to CCP.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use polarized_esi::fake::{HttpBrowser, MemoryKeychain, esi_config_at, sso_config_at};
+
+use crate::Login;
+
+#[cfg(not(debug_assertions))]
+compile_error!("the `e2e` feature is for end-to-end tests of debug builds only");
+
+/// What the command line asked to override.
+#[derive(Debug, Default)]
+pub struct Overrides {
+    pub data_dir: Option<PathBuf>,
+    pub fake_eve: Option<url::Url>,
+}
+
+impl Overrides {
+    /// Reads the options from the process's arguments. Anything else is
+    /// left alone.
+    pub fn from_args() -> Self {
+        let mut overrides = Self::default();
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--e2e-data-dir" => overrides.data_dir = args.next().map(PathBuf::from),
+                "--e2e-fake-eve" => {
+                    let value = args.next().unwrap_or_default();
+                    let url = url::Url::parse(&value)
+                        .unwrap_or_else(|e| panic!("--e2e-fake-eve {value:?}: {e}"));
+                    overrides.fake_eve = Some(url);
+                }
+                _ => {}
+            }
+        }
+        overrides
+    }
+
+    /// Logins against the fake EVE, if one was given.
+    pub fn login(&self) -> Option<Login> {
+        let base = self.fake_eve.as_ref()?;
+        Some(Login {
+            config: sso_config_at(base),
+            esi: esi_config_at(base),
+            keychain: Arc::new(MemoryKeychain::default()),
+            browser: Arc::new(HttpBrowser),
+        })
+    }
+}
