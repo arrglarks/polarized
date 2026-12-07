@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mapsLinkedText, needsAttention, statusText, switchRows } from "./characters";
+import { needsAttention, sharedCharacterQuestion, statusText, switchRows } from "./characters";
 
 const now = 1_800_000_000_000;
 
@@ -62,12 +62,12 @@ describe("switchRows", () => {
   });
 });
 
-describe("mapsLinkedText", () => {
-  test("names the character and the maps it links", () => {
-    expect(mapsLinkedText("Arr Glarks", ["Corp", "Home"])).toBe(
-      "Arr Glarks is now switched on in Corp and Home. Anyone in two of " +
-        "these maps can tell they are yours. (Shown once.)",
+describe("sharedCharacterQuestion", () => {
+  test("names the character and the maps it would be on in", () => {
+    expect(sharedCharacterQuestion("Arr Glarks", ["Corp", "Home"])).toBe(
+      "Switch Arr Glarks on in Corp and Home? Anyone in two of these maps " +
+        "could tell they are yours. You're only asked this once.",
     );
-    expect(mapsLinkedText("Arr", ["A", "B", "C"])).toContain("in A, B and C.");
+    expect(sharedCharacterQuestion("Arr", ["A", "B", "C"])).toContain("in A, B and C?");
   });
 });

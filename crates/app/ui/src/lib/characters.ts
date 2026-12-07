@@ -49,10 +49,13 @@ function listInWords(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/** The one-time warning that a character switched on in several maps links them. */
-export function mapsLinkedText(character: string, maps: string[]): string {
+/**
+ * The one-time question asked before a character is switched on in a second
+ * map, making it a shared character.
+ */
+export function sharedCharacterQuestion(character: string, maps: string[]): string {
   return (
-    `${character} is now switched on in ${listInWords(maps)}. Anyone in two of ` +
-    "these maps can tell they are yours. (Shown once.)"
+    `Switch ${character} on in ${listInWords(maps)}? Anyone in two of these maps ` +
+    "could tell they are yours. You're only asked this once."
   );
 }

@@ -30,9 +30,16 @@ export const commands = {
 	logoutCharacter: (characterId: CharacterId, options?: InvokeOptions) => __TAURI_INVOKE<null>("logout_character", { characterId }, options),
 	/**
 	 *  Switches a character on or off for a map. While on, its jumps are
-	 *  auto-mapped into that map.
+	 *  auto-mapped into that map. Switching one on in a second map first needs
+	 *  the user's one-time confirmation: until then nothing changes and the
+	 *  outcome is `NeedsConfirmation`.
 	 */
-	setCharacterSwitch: (characterId: CharacterId, mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_character_switch", { characterId, mapId, on }, options),
+	setCharacterSwitch: (characterId: CharacterId, mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<SwitchOutcome>("set_character_switch", { characterId, mapId, on }, options),
+	/**
+	 *  Records that the user is fine with characters switched on in more than
+	 *  one map (shared characters). Asked once, after a `NeedsConfirmation`.
+	 */
+	confirmSharedCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_shared_characters", undefined, options),
 	/**  The `presence` topic's current value. */
 	getPresence: (options?: InvokeOptions) => __TAURI_INVOKE<Presence>("get_presence", undefined, options),
 	/**  The `active_map_view` topic's current value. */
@@ -326,15 +333,7 @@ missing: string[] } |
  *  Text that looked like a scanner paste couldn't be used. Nothing
  *  changed. Text that doesn't look like a scan is ignored without one.
  */
-{ kind: "PasteIgnored"; reason: string } | 
-/**
- *  Shown once per installation: `character` is now switched on in
- *  several maps, which links them (ADR 0003). Anyone in two of those maps
- *  can tell they are the same installation's.
- */
-{ kind: "MapsLinked"; character: string; 
-/**  The maps it is switched on in, by name. */
-maps: string[] };
+{ kind: "PasteIgnored"; reason: string };
 
 /**
  *  Topic `presence`: who is where in the active map. In M1 these are only
@@ -420,6 +419,19 @@ export type Static = {
 	/**  The short class it leads to, as in [`SystemCard::class`]. */
 	leads_to: string | null,
 };
+
+/**  What [`set_character_switch`](crate::Shell::set_character_switch) did. */
+export type SwitchOutcome = 
+/**  The switch is set. */
+{ kind: "Switched" } | 
+/**
+ *  Nothing changed: switching `character` on would make it a shared
+ *  character, on in all of `maps` (by name), and the user hasn't
+ *  confirmed that this is all right yet. Anyone in two of those maps
+ *  could tell they are the same installation's (ADR 0003). Ask, and on
+ *  yes call `confirm_shared_characters` and switch again.
+ */
+{ kind: "NeedsConfirmation"; character: string; maps: string[] };
 
 /**  What a system's card shows. */
 export type SystemCard = {

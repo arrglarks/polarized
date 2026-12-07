@@ -38,8 +38,8 @@ pub struct MapRecord {
     #[serde(default)]
     pub switches: BTreeMap<u64, bool>,
     /// Whether a character not in [`switches`](Self::switches) is switched
-    /// on: `true` for a map created here, `false` for one joined (M2). Files
-    /// written before this field existed are all for created maps.
+    /// on. New maps write `false` and list who is on; files written before
+    /// this field existed default to `true`, as maps created then did.
     #[serde(default = "switched_on")]
     pub switch_default: bool,
 }

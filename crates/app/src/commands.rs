@@ -89,7 +89,9 @@ pub async fn logout_character(
 }
 
 /// Switches a character on or off for a map. While on, its jumps are
-/// auto-mapped into that map.
+/// auto-mapped into that map. Switching one on in a second map first needs
+/// the user's one-time confirmation: until then nothing changes and the
+/// outcome is `NeedsConfirmation`.
 #[tauri::command]
 #[specta::specta]
 pub async fn set_character_switch(
@@ -97,8 +99,16 @@ pub async fn set_character_switch(
     character_id: CharacterId,
     map_id: MapId,
     on: bool,
-) -> Result<(), CommandError> {
+) -> Result<topic::SwitchOutcome, CommandError> {
     shell.set_character_switch(character_id, map_id, on).await
+}
+
+/// Records that the user is fine with characters switched on in more than
+/// one map (shared characters). Asked once, after a `NeedsConfirmation`.
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_shared_characters(shell: AppShell<'_>) -> Result<(), CommandError> {
+    shell.confirm_shared_characters().await
 }
 
 /// The `active_map_view` topic's current value.

@@ -4,7 +4,6 @@
  * outcome arrives as a notice.
  */
 import type { Notice } from "./bindings";
-import { mapsLinkedText } from "./characters";
 
 /** The one line a notice is shown as. */
 export function noticeText(notice: Notice): string {
@@ -22,8 +21,6 @@ export function noticeText(notice: Notice): string {
     }
     case "PasteIgnored":
       return `Scan ignored: ${notice.reason}`;
-    case "MapsLinked":
-      return mapsLinkedText(notice.character, notice.maps);
   }
 }
 

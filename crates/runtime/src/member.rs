@@ -100,8 +100,9 @@ impl Member {
     }
 
     /// Whether `character_id`'s jumps are auto-mapped into this map (and, in
-    /// M2, its presence shared with the map's peers). Characters are switched
-    /// on by default in a map created here.
+    /// M2, its presence shared with the map's peers). A character is on
+    /// only where it was switched on (or, for maps created before switches
+    /// were set explicitly, by default).
     pub fn is_switched_on(&self, character_id: u64) -> bool {
         let switches = self.lock_switches();
         switches

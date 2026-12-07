@@ -67,6 +67,10 @@ _Avoid_: Deleted, removed
 An EVE character logged in through SSO. One person often has several.
 _Avoid_: Pilot, player, toon
 
+**Shared character**:
+A character switched on in more than one map, so its jumps go into each of them. Anyone in two of those maps could tell they belong to the same installation, so the app asks once before a character becomes shared.
+_Avoid_: Linked maps, link
+
 **Installation**:
 One copy of the app on one machine, with its own data. It can belong to any number of maps and hold any number of characters.
 _Avoid_: Client, node, profile, account

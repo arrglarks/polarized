@@ -27,7 +27,7 @@ use crate::error::{CommandError, ErrorKind};
 use crate::map_view;
 use crate::topic::{
     self, CharacterEntry, CharacterId, MapEntry, MapId, MapSwitch, Notice, PresenceEntry,
-    SystemHit, UtcMillis,
+    SwitchOutcome, SystemHit, UtcMillis,
 };
 
 /// How often [`Shell::start_polling`] polls ESI. Each poll asks only what
@@ -110,8 +110,9 @@ struct Shared<S> {
     installation: Installation,
     characters: Characters,
     poller: Poller,
-    /// The one-time "maps linked" warning has been shown (or is being).
-    linked_warned: AtomicBool,
+    /// The user has confirmed that characters may be switched on in more
+    /// than one map (shared characters).
+    sharing_confirmed: AtomicBool,
     sink: S,
     /// What the topics are built from. Pushes happen while it is locked, so
     /// they reach the sink in the order the model changed.
@@ -192,30 +193,28 @@ impl Model {
     }
 
     fn maps(&self) -> topic::Maps {
-        let mut maps: Vec<_> = self
-            .names
-            .iter()
+        let maps = self
+            .in_order()
+            .into_iter()
             .map(|(id, name)| MapEntry {
-                map_id: (*id).into(),
-                name: name.clone(),
-                active: self.active == Some(*id),
+                map_id: id.into(),
+                name: name.to_owned(),
+                active: self.active == Some(id),
             })
             .collect();
-        maps.sort_by(|a, b| {
-            (a.name.to_lowercase(), &a.name, &a.map_id).cmp(&(
-                b.name.to_lowercase(),
-                &b.name,
-                &b.map_id,
-            ))
-        });
         topic::Maps { maps }
     }
 
+    /// Every map's ID and name, in the map switcher's order: by name,
+    /// ignoring case.
+    fn in_order(&self) -> Vec<(polarized_runtime::MapId, &str)> {
+        let mut maps: Vec<_> = self.names.iter().map(|(id, n)| (*id, n.as_str())).collect();
+        maps.sort_by_key(|(id, name)| (name.to_lowercase(), *name, id.to_string()));
+        maps
+    }
+
     fn first_map(&self) -> Option<polarized_runtime::MapId> {
-        self.maps()
-            .maps
-            .first()
-            .map(|m| m.map_id.as_str().parse().expect("built from a MapId"))
+        self.in_order().first().map(|(id, _)| *id)
     }
 }
 
@@ -275,12 +274,13 @@ impl<S: Sink> Shell<S> {
             .active_map
             .filter(|id| model.names.contains_key(id))
             .or_else(|| model.first_map());
-        let linked_warned = AtomicBool::new(installation.settings().linked_maps_warned);
+        let sharing_confirmed =
+            AtomicBool::new(installation.settings().shared_characters_confirmed);
         let shared = Arc::new(Shared {
             installation,
             characters,
             poller: Poller::new(login.esi),
-            linked_warned,
+            sharing_confirmed,
             sink,
             model: Mutex::new(model),
             view_changed: Notify::new(),
@@ -333,7 +333,22 @@ impl<S: Sink> Shell<S> {
     pub async fn create_map(&self, name: String) -> Result<MapId, CommandError> {
         let name = MapName::new(name)?;
         let _switching = self.switching.lock().await;
-        let member = self.shared.installation.create_map(name.clone()).await?;
+        // A character starts switched on only if it is on in no other map,
+        // so none becomes a shared character unasked.
+        let others = self.shared.installation.members();
+        let switched_on: Vec<u64> = self
+            .shared
+            .characters
+            .list()
+            .iter()
+            .map(|c| c.id)
+            .filter(|&c| !others.iter().any(|m| m.is_switched_on(c)))
+            .collect();
+        let member = self
+            .shared
+            .installation
+            .create_map_for(name.clone(), &switched_on)
+            .await?;
         let id = member.map_id();
         self.tasks()
             .push(watch(self.shared.clone(), member.clone()));
@@ -353,7 +368,6 @@ impl<S: Sink> Shell<S> {
         }
         self.shared.view_changed.notify_one();
         self.shared.presence_changed.notify_one();
-        self.shared.warn_if_linked().await;
         Ok(id.into())
     }
 
@@ -699,26 +713,68 @@ impl<S: Sink> Shell<S> {
 
     /// Switches `character_id` on or off for map `map_id`. While on, its
     /// jumps are auto-mapped into that map. The switch is kept in the map's
-    /// `map.json`. Switching a character on in a second map shows a one-time
-    /// warning that this links the maps (ADR 0003).
+    /// `map.json`.
+    ///
+    /// Switching a character on in a second map would make it a shared
+    /// character (ADR 0003): until the user has confirmed that once (see
+    /// [`confirm_shared_characters`](Self::confirm_shared_characters)),
+    /// nothing changes and [`SwitchOutcome::NeedsConfirmation`] says which
+    /// maps it would be on in.
     pub async fn set_character_switch(
         &self,
         character_id: CharacterId,
         map_id: MapId,
         on: bool,
-    ) -> Result<(), CommandError> {
+    ) -> Result<SwitchOutcome, CommandError> {
         let CharacterId(id) = character_id;
         let member = self.member(&map_id)?;
-        if !self.shared.characters.list().iter().any(|c| c.id == id) {
+        let Some(character) = self
+            .shared
+            .characters
+            .list()
+            .into_iter()
+            .find(|c| c.id == id)
+        else {
             return Err(unknown_character(id));
+        };
+        if on && !self.shared.sharing_confirmed.load(Ordering::SeqCst) {
+            let maps: Vec<String> = self
+                .model()
+                .in_order()
+                .into_iter()
+                .filter(|(map, _)| {
+                    *map == member.map_id()
+                        || self
+                            .shared
+                            .installation
+                            .member(*map)
+                            .is_some_and(|m| m.is_switched_on(id))
+                })
+                .map(|(_, name)| name.to_owned())
+                .collect();
+            if maps.len() >= 2 {
+                return Ok(SwitchOutcome::NeedsConfirmation {
+                    character: character.name,
+                    maps,
+                });
+            }
         }
         member.set_switch(id, on).await?;
         self.push_characters();
         self.shared.view_changed.notify_one();
         self.shared.presence_changed.notify_one();
-        if on {
-            self.shared.warn_if_linked().await;
-        }
+        Ok(SwitchOutcome::Switched)
+    }
+
+    /// Records, for good, that the user is fine with characters switched on
+    /// in more than one map (shared characters). Asked for once, by
+    /// [`SwitchOutcome::NeedsConfirmation`].
+    pub async fn confirm_shared_characters(&self) -> Result<(), CommandError> {
+        self.shared
+            .installation
+            .update_settings(|s| s.shared_characters_confirmed = true)
+            .await?;
+        self.shared.sharing_confirmed.store(true, Ordering::SeqCst);
         Ok(())
     }
 
@@ -748,8 +804,18 @@ impl<S: Sink> Shell<S> {
     /// Logs a character in through EVE SSO in the system browser. Its refresh
     /// token goes in the OS keychain, its ID and name in installation data.
     /// Logging in a character that is already listed renews its login.
+    ///
+    /// A character new to this installation is left switched on in exactly
+    /// one map: the first it is on in (active map first), or else the active
+    /// map. It never becomes a shared character by logging in.
     pub async fn login_character(&self) -> Result<CharacterEntry, CommandError> {
         let logged_in = self.shared.characters.login().await?;
+        let listed = self
+            .shared
+            .installation
+            .characters()
+            .iter()
+            .any(|c| c.id == logged_in.id);
         let character = Character {
             id: logged_in.id,
             name: logged_in.name.clone(),
@@ -770,13 +836,16 @@ impl<S: Sink> Shell<S> {
             self.push_characters();
             return Err(e.into());
         }
+        if !listed {
+            self.switch_on_in_one_map(logged_in.id).await?;
+        }
         let entry = {
             let model = self.model();
             self.shared.push_characters(&model);
             self.shared.entry(&model, logged_in)
         };
+        self.shared.view_changed.notify_one();
         self.shared.presence_changed.notify_one();
-        self.shared.warn_if_linked().await;
         Ok(entry)
     }
 
@@ -822,6 +891,31 @@ impl<S: Sink> Shell<S> {
         if let Err(e) = self.shared.installation.shutdown().await {
             eprintln!("{e}; their changes are applied again on the next start");
         }
+    }
+
+    /// Leaves `character` switched on in exactly one map, if there are any:
+    /// the first it is on in, active map first, or else the active map.
+    async fn switch_on_in_one_map(&self, character: u64) -> Result<(), CommandError> {
+        let maps: Vec<Member> = {
+            let model = self.model();
+            let mut order: Vec<_> = model.in_order().into_iter().map(|(id, _)| id).collect();
+            order.sort_by_key(|id| model.active != Some(*id));
+            order
+                .into_iter()
+                .filter_map(|id| self.shared.installation.member(id))
+                .collect()
+        };
+        let keep = maps
+            .iter()
+            .position(|m| m.is_switched_on(character))
+            .unwrap_or(0);
+        for (i, member) in maps.iter().enumerate() {
+            let on = i == keep;
+            if member.is_switched_on(character) != on {
+                member.set_switch(character, on).await?;
+            }
+        }
+        Ok(())
     }
 
     async fn remember_active(&self, id: polarized_runtime::MapId) -> Result<(), CommandError> {
@@ -995,13 +1089,12 @@ impl<S: Sink> Shared<S> {
 
     fn entry(&self, model: &Model, c: polarized_esi::CharacterState) -> CharacterEntry {
         let switches = model
-            .maps()
-            .maps
+            .in_order()
             .into_iter()
-            .filter_map(|m| {
-                let member = self.installation.member(m.map_id.as_str().parse().ok()?)?;
+            .filter_map(|(id, _)| {
+                let member = self.installation.member(id)?;
                 Some(MapSwitch {
-                    map_id: m.map_id,
+                    map_id: id.into(),
                     on: member.is_switched_on(c.id),
                 })
             })
@@ -1018,46 +1111,6 @@ impl<S: Sink> Shared<S> {
     /// pushes keep their order.
     fn push_characters(&self, model: &Model) {
         self.sink.emit(&self.characters_topic(model));
-    }
-
-    /// Shows the one-time warning if some character is now switched on in
-    /// two or more maps, and remembers that it was shown.
-    async fn warn_if_linked(&self) {
-        if self.linked_warned.load(Ordering::SeqCst) {
-            return;
-        }
-        let linked = {
-            let model = self.model();
-            self.characters_topic(&model)
-                .characters
-                .into_iter()
-                .find_map(|c| {
-                    let maps: Vec<String> = model
-                        .maps()
-                        .maps
-                        .into_iter()
-                        .filter(|m| c.switches.iter().any(|s| s.on && s.map_id == m.map_id))
-                        .map(|m| m.name)
-                        .collect();
-                    (maps.len() >= 2).then_some((c.name, maps))
-                })
-        };
-        let Some((character, maps)) = linked else {
-            return;
-        };
-        if self.linked_warned.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        if let Err(e) = self
-            .installation
-            .update_settings(|s| s.linked_maps_warned = true)
-            .await
-        {
-            self.sink.emit(&Notice::BackgroundFailure {
-                message: format!("couldn't remember that the linked-maps warning was shown: {e}"),
-            });
-        }
-        self.sink.emit(&Notice::MapsLinked { character, maps });
     }
 
     /// Polls ESI as at `at`, records each jump in every map its character

@@ -97,12 +97,21 @@ pub enum Notice {
     /// Text that looked like a scanner paste couldn't be used. Nothing
     /// changed. Text that doesn't look like a scan is ignored without one.
     PasteIgnored { reason: String },
-    /// Shown once per installation: `character` is now switched on in
-    /// several maps, which links them (ADR 0003). Anyone in two of those maps
-    /// can tell they are the same installation's.
-    MapsLinked {
+}
+
+/// What [`set_character_switch`](crate::Shell::set_character_switch) did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum SwitchOutcome {
+    /// The switch is set.
+    Switched,
+    /// Nothing changed: switching `character` on would make it a shared
+    /// character, on in all of `maps` (by name), and the user hasn't
+    /// confirmed that this is all right yet. Anyone in two of those maps
+    /// could tell they are the same installation's (ADR 0003). Ask, and on
+    /// yes call `confirm_shared_characters` and switch again.
+    NeedsConfirmation {
         character: String,
-        /// The maps it is switched on in, by name.
         maps: Vec<String>,
     },
 }

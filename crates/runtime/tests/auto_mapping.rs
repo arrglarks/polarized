@@ -23,10 +23,11 @@ impl GateGraph for Gates {
     }
 }
 
+/// A new map "Home" with both test characters switched on.
 async fn member(dir: &std::path::Path) -> (Installation, Member) {
     let installation = Installation::open(dir).await.unwrap();
     let member = installation
-        .create_map(MapName::new("Home".into()).unwrap())
+        .create_map_for(MapName::new("Home".into()).unwrap(), &[CHARACTER, OTHER])
         .await
         .unwrap();
     (installation, member)
@@ -130,12 +131,24 @@ const CHARACTER: u64 = 2112625428;
 const OTHER: u64 = 90000001;
 
 #[tokio::test]
-async fn every_character_is_switched_on_for_a_map_created_here() {
+async fn a_map_created_here_has_only_the_given_characters_switched_on() {
     let tmp = tempfile::tempdir().unwrap();
-    let (installation, member) = member(tmp.path()).await;
+    let installation = Installation::open(tmp.path()).await.unwrap();
+    let name = MapName::new("Home".into()).unwrap();
+
+    let member = installation
+        .create_map_for(name, &[CHARACTER])
+        .await
+        .unwrap();
 
     assert!(member.is_switched_on(CHARACTER));
-    assert!(member.is_switched_on(OTHER));
+    assert!(!member.is_switched_on(OTHER), "nor one logged in later");
+    let map_id = member.map_id();
+    installation.shutdown().await.unwrap();
+    let installation = Installation::open(tmp.path()).await.unwrap();
+    let member = installation.member(map_id).unwrap();
+    assert!(member.is_switched_on(CHARACTER));
+    assert!(!member.is_switched_on(OTHER));
     installation.shutdown().await.unwrap();
 }
 

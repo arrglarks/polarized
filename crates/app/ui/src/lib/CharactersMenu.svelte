@@ -7,7 +7,7 @@
     type Characters,
     type Maps,
   } from "./bindings";
-  import { needsAttention, statusText, switchRows } from "./characters";
+  import { needsAttention, sharedCharacterQuestion, statusText, switchRows } from "./characters";
   import { subscribe } from "./topic";
 
   let { onError }: { onError: (e: unknown) => void } = $props();
@@ -16,6 +16,12 @@
   let maps = $state.raw<Maps | null>(null);
   let open = $state(false);
   let loggingIn = $state(false);
+  /** A switch-on waiting for the one-time shared-character confirmation. */
+  let asking = $state.raw<{
+    id: CharacterId;
+    mapId: string;
+    question: string;
+  } | null>(null);
   let now = $state(Date.now());
 
   const list = $derived(characters?.characters ?? []);
@@ -50,11 +56,28 @@
   }
 
   async function setSwitch(id: CharacterId, mapId: string, on: boolean) {
+    asking = null;
     try {
-      await commands.setCharacterSwitch(id, mapId, on);
+      const outcome = await commands.setCharacterSwitch(id, mapId, on);
+      if (outcome.kind === "NeedsConfirmation") {
+        asking = { id, mapId, question: sharedCharacterQuestion(outcome.character, outcome.maps) };
+      }
     } catch (e) {
       onError(e);
     }
+  }
+
+  async function confirmSharing() {
+    if (asking === null) return;
+    const { id, mapId } = asking;
+    try {
+      await commands.confirmSharedCharacters();
+    } catch (e) {
+      asking = null;
+      onError(e);
+      return;
+    }
+    await setSwitch(id, mapId, true);
   }
 
   async function logout(id: CharacterId) {
@@ -77,6 +100,15 @@
   </button>
   {#if open}
     <div class="panel">
+      {#if asking}
+        <div class="ask" role="alertdialog" aria-label="Share a character between maps">
+          <p>{asking.question}</p>
+          <div class="ask-buttons">
+            <button onclick={() => (asking = null)}>Cancel</button>
+            <button class="primary" onclick={confirmSharing}>Switch on</button>
+          </div>
+        </div>
+      {/if}
       {#if list.length === 0}
         <p class="muted">
           Log in your EVE characters so their jumps can be mapped.
@@ -95,8 +127,13 @@
                   <input
                     type="checkbox"
                     checked={row.on}
-                    onchange={(e) =>
-                      setSwitch(character.character_id, row.mapId, e.currentTarget.checked)}
+                    onchange={(e) => {
+                      const on = e.currentTarget.checked;
+                      // The checkbox shows the topic: it changes when a push
+                      // says the switch did, not before (it may need asking).
+                      e.currentTarget.checked = row.on;
+                      setSwitch(character.character_id, row.mapId, on);
+                    }}
                   />
                   {row.name}
                 </label>
@@ -186,6 +223,24 @@
   .badge {
     margin-left: 0.35rem;
     font-weight: 700;
+  }
+
+  .ask {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+  }
+
+  .ask p {
+    margin: 0;
+  }
+
+  .ask-buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
   }
 
   .muted {

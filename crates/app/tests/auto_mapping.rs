@@ -1,13 +1,14 @@
 //! Auto-mapping (#46): a logged-in character's jumps, polled from a fake
 //! ESI, land in every map it is switched on for, and the per-map switches on
-//! the `characters` topic.
+//! the `characters` topic. A character is never switched on in a second map
+//! (made a shared character) without the user confirming it once.
 
 use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use polarized_app::topic::{self, CharacterId, MapId, MapSwitch, Notice};
+use polarized_app::topic::{self, CharacterId, MapId, MapSwitch, SwitchOutcome};
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakePilot, FakeSso, MemoryKeychain};
 
@@ -94,13 +95,16 @@ fn switches(shell: &Shell<Recorder>, id: u64) -> Vec<MapSwitch> {
         .switches
 }
 
-fn linked_warnings(shell: &Shell<Recorder>) -> usize {
+/// Whether Arr is switched on in each map, in the maps' (name) order.
+fn arr_on(shell: &Shell<Recorder>) -> Vec<bool> {
+    switches(shell, ARR).iter().map(|s| s.on).collect()
+}
+
+async fn switch(shell: &Shell<Recorder>, map_id: &MapId, on: bool) -> SwitchOutcome {
     shell
-        .sink()
-        .all::<Notice>()
-        .iter()
-        .filter(|n| matches!(n, Notice::MapsLinked { .. }))
-        .count()
+        .set_character_switch(CharacterId(ARR), map_id.clone(), on)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -112,10 +116,10 @@ async fn a_jump_into_a_wormhole_lands_in_every_map_the_character_is_switched_on_
     let corp = shell.create_map("Corp".into()).await.unwrap();
     let other = shell.create_map("Other".into()).await.unwrap();
     setup.log_in_arr(&shell, JITA).await;
-    shell
-        .set_character_switch(CharacterId(ARR), other.clone(), false)
-        .await
-        .unwrap();
+    shell.confirm_shared_characters().await.unwrap();
+    switch(&shell, &home, true).await;
+    switch(&shell, &corp, true).await;
+    switch(&shell, &other, false).await;
     let start = SystemTime::now();
     shell.poll_characters_at(start).await;
 
@@ -200,67 +204,105 @@ async fn a_switch_turned_off_stops_auto_mapping_and_stays_off_after_a_restart() 
 }
 
 #[tokio::test]
-async fn switching_a_character_on_in_a_second_map_warns_once_and_only_once() {
+async fn logging_in_switches_a_character_on_in_the_active_map_only() {
     let tmp = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
     let shell = setup.open(tmp.path()).await;
-    let home = shell.create_map("Home".into()).await.unwrap();
-    setup.log_in_arr(&shell, JITA).await;
-    shell
-        .set_character_switch(CharacterId(ARR), home.clone(), false)
-        .await
-        .unwrap();
     let corp = shell.create_map("Corp".into()).await.unwrap();
-    assert_eq!(linked_warnings(&shell), 0, "on in one map only");
+    shell.create_map("Home".into()).await.unwrap();
+    shell.set_active_map(corp).await.unwrap();
 
-    shell
-        .set_character_switch(CharacterId(ARR), home.clone(), true)
-        .await
-        .unwrap();
-    assert_eq!(linked_warnings(&shell), 1);
-    let Some(Notice::MapsLinked { character, maps }) = shell.sink().last::<Notice>() else {
-        panic!("no warning");
-    };
-    assert_eq!(character, "Arr Glarks");
-    assert_eq!(maps, vec!["Corp".to_string(), "Home".to_string()]);
+    setup.log_in_arr(&shell, JITA).await;
 
-    shell
-        .set_character_switch(CharacterId(ARR), corp.clone(), false)
-        .await
-        .unwrap();
-    shell
-        .set_character_switch(CharacterId(ARR), corp.clone(), true)
-        .await
-        .unwrap();
-    assert_eq!(linked_warnings(&shell), 1);
-    shell.shutdown().await;
-    drop(shell);
-
-    let shell = setup.open(tmp.path()).await;
-    shell
-        .set_character_switch(CharacterId(ARR), corp.clone(), false)
-        .await
-        .unwrap();
-    shell
-        .set_character_switch(CharacterId(ARR), corp, true)
-        .await
-        .unwrap();
-    assert_eq!(linked_warnings(&shell), 0, "not again after a restart");
+    assert_eq!(arr_on(&shell), [true, false], "Corp, Home");
     shell.shutdown().await;
 }
 
 #[tokio::test]
-async fn a_second_map_created_with_a_character_on_in_the_first_warns() {
+async fn logging_in_again_keeps_the_switches() {
     let tmp = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
     let shell = setup.open(tmp.path()).await;
-    shell.create_map("Home".into()).await.unwrap();
+    let corp = shell.create_map("Corp".into()).await.unwrap();
+    let home = shell.create_map("Home".into()).await.unwrap();
     setup.log_in_arr(&shell, JITA).await;
-    assert_eq!(linked_warnings(&shell), 0);
+    shell.confirm_shared_characters().await.unwrap();
+    switch(&shell, &corp, true).await;
+    switch(&shell, &home, false).await;
+    switch(&shell, &home, true).await;
 
+    setup.log_in_arr(&shell, JITA).await;
+
+    assert_eq!(arr_on(&shell), [true, true]);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_new_map_starts_with_a_character_on_only_if_it_is_on_in_no_other_map() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(tmp.path()).await;
+    let corp = shell.create_map("Corp".into()).await.unwrap();
+    setup.log_in_arr(&shell, JITA).await;
+    assert_eq!(arr_on(&shell), [true]);
+
+    shell.create_map("Home".into()).await.unwrap();
+    assert_eq!(arr_on(&shell), [true, false], "on in Corp already");
+
+    switch(&shell, &corp, false).await;
+    shell.create_map("Other".into()).await.unwrap();
+    assert_eq!(arr_on(&shell), [false, false, true], "on nowhere else");
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn switching_a_character_on_in_a_second_map_asks_first_and_only_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(tmp.path()).await;
     shell.create_map("Corp".into()).await.unwrap();
+    setup.log_in_arr(&shell, JITA).await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    let other = shell.create_map("Other".into()).await.unwrap();
 
-    assert_eq!(linked_warnings(&shell), 1);
+    assert_eq!(
+        switch(&shell, &home, true).await,
+        SwitchOutcome::NeedsConfirmation {
+            character: "Arr Glarks".into(),
+            maps: vec!["Corp".into(), "Home".into()],
+        }
+    );
+    assert_eq!(arr_on(&shell), [true, false, false], "not switched yet");
+
+    shell.confirm_shared_characters().await.unwrap();
+    assert_eq!(switch(&shell, &home, true).await, SwitchOutcome::Switched);
+    assert_eq!(arr_on(&shell), [true, true, false]);
+    assert_eq!(switch(&shell, &other, true).await, SwitchOutcome::Switched);
+    shell.shutdown().await;
+    drop(shell);
+
+    let shell = setup.open(tmp.path()).await;
+    switch(&shell, &other, false).await;
+    assert_eq!(
+        switch(&shell, &other, true).await,
+        SwitchOutcome::Switched,
+        "not asked again after a restart"
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn switching_on_in_a_first_map_needs_no_confirmation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(tmp.path()).await;
+    let corp = shell.create_map("Corp".into()).await.unwrap();
+    let home = shell.create_map("Home".into()).await.unwrap();
+    setup.log_in_arr(&shell, JITA).await;
+    switch(&shell, &home, false).await;
+
+    assert_eq!(switch(&shell, &corp, true).await, SwitchOutcome::Switched);
+    assert_eq!(arr_on(&shell), [true, false]);
     shell.shutdown().await;
 }
 

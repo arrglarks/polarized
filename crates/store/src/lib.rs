@@ -103,10 +103,10 @@ pub struct Settings {
     /// life, in minutes, if the user changed it from the default.
     #[serde(default)]
     pub eol_threshold_minutes: Option<u32>,
-    /// The one-time warning that a character switched on in two maps links
-    /// those maps (ADR 0003) has been shown.
-    #[serde(default)]
-    pub linked_maps_warned: bool,
+    /// The user has confirmed, once, that a character may be switched on
+    /// in more than one map (a shared character, ADR 0003).
+    #[serde(default, alias = "linked_maps_warned")]
+    pub shared_characters_confirmed: bool,
 }
 
 /// An open data directory. Holds its `LOCK` while it, or any [`MapFiles`]

@@ -209,9 +209,20 @@ impl Installation {
     }
 
     /// Creates a new map named `name`, with a fresh random map ID, map secret,
-    /// actor ID and onion nickname, and starts its member. The map is on disk
-    /// when this returns.
+    /// actor ID and onion nickname, and starts its member. No character is
+    /// switched on for it. The map is on disk when this returns.
     pub async fn create_map(&self, name: MapName) -> Result<Member, CreateMapError> {
+        self.create_map_for(name, &[]).await
+    }
+
+    /// [`create_map`](Self::create_map) with `characters` switched on from
+    /// the start, so none of their jumps is missed. Every other character,
+    /// including any logged in later, starts switched off.
+    pub async fn create_map_for(
+        &self,
+        name: MapName,
+        characters: &[u64],
+    ) -> Result<Member, CreateMapError> {
         let dir = self
             .lock()
             .data_dir
@@ -227,9 +238,10 @@ impl Installation {
             onion_nickname: onion_nickname(),
             actor_id,
             secret: MapSecret(random()),
-            switches: BTreeMap::new(),
-            // Switches default to on for a map you create (spec #35).
-            switch_default: true,
+            switches: characters.iter().map(|&c| (c, true)).collect(),
+            // The app decides who starts switched on, so a character is
+            // never switched on in a second map unasked.
+            switch_default: false,
         };
         let snapshot = doc.save();
         let files = tokio::task::spawn_blocking(move || dir.create_map(&record, &snapshot))
