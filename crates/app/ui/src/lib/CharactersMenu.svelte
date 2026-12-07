@@ -7,6 +7,7 @@
     type Characters,
     type Maps,
   } from "./bindings";
+  import { clock, useClock } from "./clock.svelte";
   import { needsAttention, sharedCharacterQuestion, statusText, switchRows } from "./characters";
   import { subscribe } from "./topic";
 
@@ -22,7 +23,6 @@
     mapId: string;
     question: string;
   } | null>(null);
-  let now = $state(Date.now());
 
   const list = $derived(characters?.characters ?? []);
   const trouble = $derived(list.some((c) => needsAttention(c.status)));
@@ -35,12 +35,13 @@
       onError,
     );
     const stopMaps = subscribe(events.maps, commands.getMaps, (v) => (maps = v), onError);
-    // Retry countdowns are worked out here, so time alone never needs a push.
-    const tick = setInterval(() => (now = Date.now()), 1000);
+    // Retry countdowns run on the shared tick, so time alone never needs a
+    // push.
+    const stopClock = useClock();
     return () => {
       stop();
       stopMaps();
-      clearInterval(tick);
+      stopClock();
     };
   });
 
@@ -119,7 +120,7 @@
             <li>
               <span class="name">{character.name}</span>
               <span class="status" class:trouble={needsAttention(character.status)}>
-                {statusText(character.status, now)}
+                {statusText(character.status, clock.now)}
               </span>
               <button onclick={() => logout(character.character_id)}>Log out</button>
               {#each switchRows(character.switches, maps?.maps ?? []) as row (row.mapId)}

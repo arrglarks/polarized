@@ -1,5 +1,5 @@
 /**
- * One local 1 s tick for every countdown on the map. Rust never pushes
+ * One local 1 s tick for every countdown in the UI. Rust never pushes
  * just because time passes (ADR 0008); countdowns read `clock.now`.
  */
 export const clock = $state({ now: Date.now() });
