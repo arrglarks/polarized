@@ -3,3 +3,34 @@
 //!
 //! This crate does no I/O and has no UI or network code. It must never depend
 //! on Tauri, Arti or tokio networking.
+//!
+//! # Domain model
+//!
+//! Plain types for what a map holds, named as in `GLOSSARY.md`:
+//!
+//! - [`MapMeta`] (map ID and shared name) and [`Homes`], one per map.
+//! - [`System`]s keyed by [`SystemId`], [`Connection`]s keyed by
+//!   [`ConnectionId`], and [`Signature`]s keyed by [`SignatureKey`].
+//! - [`DocumentId`] (map ID plus [`Epoch`]) identifies a map document and is
+//!   held outside it.
+//!
+//! Systems and connections have no delete or removal state: connections are
+//! marked collapsed, and pruning happens only in a re-base (ADR 0002).
+//! Presence, layout and roles are never part of the map.
+
+pub use actor::ActorId;
+pub use connection::{
+    Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,
+    SelfConnection, Wormhole,
+};
+pub use map::{DocumentId, Epoch, InvalidMapName, MapId, MapMeta, MapName};
+pub use signature::{InvalidSigId, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
+pub use system::{Homes, InvalidHomes, LastHome, System, SystemId};
+pub use time::Timestamp;
+
+pub mod actor;
+pub mod connection;
+pub mod map;
+pub mod signature;
+pub mod system;
+pub mod time;
