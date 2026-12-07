@@ -1,0 +1,12 @@
+[package]
+name = "polarized-runtime"
+description = "Polarized runtime: runs every map an installation belongs to, one actor per map (ADR 0007)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+polarized-core = { path = "../core" }
+polarized-store = { path = "../store" }

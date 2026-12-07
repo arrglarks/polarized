@@ -1,0 +1,191 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use polarized_core::{ActorId, Epoch, MapId};
+use polarized_store::{DataDir, MAX_CHANGE_FILES, MapFiles, MapRecord, MapSecret};
+
+fn record(n: u8) -> MapRecord {
+    MapRecord {
+        map_id: MapId([n; 16]),
+        epoch: Epoch {
+            seq: 0,
+            id: [n + 1; 16],
+        },
+        onion_nickname: format!("pz-test-{n}"),
+        actor_id: ActorId(vec![n; 16]),
+        secret: MapSecret([n + 2; 32]),
+        switches: BTreeMap::from([(90000001, true)]),
+    }
+}
+
+fn reopen_only_map(root: &Path) -> (DataDir, MapFiles) {
+    let dir = DataDir::open(root).unwrap();
+    let mut maps = dir.maps().unwrap();
+    assert_eq!(maps.len(), 1);
+    let map = maps.pop().unwrap();
+    (dir, map)
+}
+
+#[test]
+fn a_created_map_is_found_again_with_its_record_and_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        dir.create_map(&record(1), b"snapshot one").unwrap();
+    }
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    assert_eq!(map.record(), &record(1));
+    let stored = map.load().unwrap();
+    assert_eq!(stored.snapshot, b"snapshot one");
+    assert!(stored.changes.is_empty());
+}
+
+#[test]
+fn appended_changes_are_loaded_after_the_snapshot_in_the_order_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        let mut map = dir.create_map(&record(1), b"snap").unwrap();
+        for change in [&b"first"[..], b"second", b"third"] {
+            map.append_change(change).unwrap();
+        }
+        // Dropped without compacting, as after a crash.
+    }
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    let stored = map.load().unwrap();
+    assert_eq!(stored.snapshot, b"snap");
+    assert_eq!(
+        stored.changes,
+        vec![b"first".to_vec(), b"second".to_vec(), b"third".to_vec()]
+    );
+    assert_eq!(map.change_files(), 3);
+}
+
+#[test]
+fn appending_continues_after_the_changes_found_on_load() {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        let mut map = dir.create_map(&record(1), b"snap").unwrap();
+        map.append_change(b"a").unwrap();
+    }
+    {
+        let (_dir, mut map) = reopen_only_map(tmp.path());
+        map.append_change(b"b").unwrap();
+    }
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    assert_eq!(
+        map.load().unwrap().changes,
+        vec![b"a".to_vec(), b"b".to_vec()]
+    );
+}
+
+#[test]
+fn a_map_needs_compaction_once_it_has_more_than_ten_change_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::open(tmp.path()).unwrap();
+    let mut map = dir.create_map(&record(1), b"snap").unwrap();
+
+    for i in 0..MAX_CHANGE_FILES {
+        map.append_change(&[i as u8]).unwrap();
+    }
+    assert_eq!(MAX_CHANGE_FILES, 10);
+    assert!(!map.needs_compaction());
+
+    map.append_change(b"eleventh").unwrap();
+    assert!(map.needs_compaction());
+}
+
+#[test]
+fn compaction_replaces_the_snapshot_and_removes_the_change_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        let mut map = dir.create_map(&record(1), b"old").unwrap();
+        map.append_change(b"x").unwrap();
+        map.append_change(b"y").unwrap();
+        map.compact(b"new").unwrap();
+        assert_eq!(map.change_files(), 0);
+        assert!(!map.needs_compaction());
+        map.append_change(b"z").unwrap();
+    }
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    let stored = map.load().unwrap();
+    assert_eq!(stored.snapshot, b"new");
+    assert_eq!(stored.changes, vec![b"z".to_vec()]);
+}
+
+#[test]
+fn a_half_written_change_file_is_ignored_on_load() {
+    let tmp = tempfile::tempdir().unwrap();
+    let changes_dir = {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        let mut map = dir.create_map(&record(1), b"snap").unwrap();
+        map.append_change(b"whole").unwrap();
+        map.changes_dir().to_owned()
+    };
+    // A write that died before its rename leaves only a temp file behind.
+    fs::write(changes_dir.join("00000000000000000099.am.tmp"), b"torn").unwrap();
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    assert_eq!(map.load().unwrap().changes, vec![b"whole".to_vec()]);
+}
+
+#[test]
+fn every_map_in_the_data_directory_is_found() {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        dir.create_map(&record(1), b"one").unwrap();
+        dir.create_map(&record(2), b"two").unwrap();
+    }
+
+    let dir = DataDir::open(tmp.path()).unwrap();
+    let mut ids: Vec<_> = dir
+        .maps()
+        .unwrap()
+        .iter()
+        .map(|m| m.record().map_id)
+        .collect();
+    ids.sort();
+    assert_eq!(ids, vec![MapId([1; 16]), MapId([2; 16])]);
+}
+
+#[test]
+fn the_lock_is_held_while_a_map_taken_from_the_data_directory_is_alive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::open(tmp.path()).unwrap();
+    let map = dir.create_map(&record(1), b"snap").unwrap();
+    drop(dir);
+
+    assert!(DataDir::open(tmp.path()).is_err());
+    drop(map);
+    DataDir::open(tmp.path()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn map_json_is_readable_only_by_its_owner() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::open(tmp.path()).unwrap();
+    let map = dir.create_map(&record(1), b"snap").unwrap();
+
+    let mode = fs::metadata(map.dir().join("map.json"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn the_map_secret_is_not_shown_in_debug_output() {
+    let shown = format!("{:?}", record(1));
+    assert!(!shown.contains("3, 3, 3"), "{shown}");
+}
