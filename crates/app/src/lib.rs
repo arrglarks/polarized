@@ -35,14 +35,16 @@
 
 use std::path::Path;
 
-use tauri::{Manager, RunEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 
+mod clipboard;
 mod commands;
 mod error;
 mod map_view;
 mod shell;
 pub mod topic;
 
+pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
 pub use shell::{COMBINE_WINDOW, Login, POLL_TICK, Shell, Sink, UiEvent};
 
@@ -103,6 +105,15 @@ pub fn run() {
     let builder = specta_builder();
     let app = tauri::Builder::default()
         .invoke_handler(builder.invoke_handler())
+        .on_window_event(|window, event| {
+            // A scan copied while the window was in the background, in case
+            // polling can't see the clipboard (#13).
+            if let WindowEvent::Focused(true) = event
+                && let Some(shell) = window.try_state::<Shell<tauri::AppHandle>>()
+            {
+                shell.read_clipboard();
+            }
+        })
         .setup(move |app| {
             builder.mount_events(app);
             let data_dir = app.path().app_data_dir()?;
@@ -112,11 +123,13 @@ pub fn run() {
                 Login::system(),
             ))?;
             app.manage(shell);
-            // Find out which logins still work, without holding up the window,
-            // then start polling ESI for the characters' locations.
+            // Watch the clipboard for scanner pastes. Find out which logins
+            // still work, without holding up the window, then start polling
+            // ESI for the characters' locations.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let shell = handle.state::<Shell<tauri::AppHandle>>();
+                shell.watch_clipboard(SystemClipboard::default());
                 shell.check_characters().await;
                 shell.start_polling();
             });

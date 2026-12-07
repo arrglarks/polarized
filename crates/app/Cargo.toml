@@ -16,6 +16,9 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# Without image support. `wayland-data-control` uses the Wayland clipboard
+# where the compositor allows it; elsewhere arboard falls back to X11 (#13).
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 polarized-esi = { path = "../esi" }
 polarized-runtime = { path = "../runtime" }
 polarized-sde = { path = "../sde" }

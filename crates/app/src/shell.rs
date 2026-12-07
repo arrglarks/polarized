@@ -20,6 +20,7 @@ use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
+use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
 use crate::map_view;
 use crate::topic::{
@@ -94,6 +95,8 @@ pub struct Shell<S> {
     switching: tokio::sync::Mutex<()>,
     /// The view pusher and one status watcher per map.
     tasks: Mutex<Vec<JoinHandle<()>>>,
+    /// Wakes the clipboard thread to read now; dropping it stops the thread.
+    clipboard: Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
 /// What the background tasks share with the commands.
@@ -109,6 +112,8 @@ struct Shared<S> {
     model: Mutex<Model>,
     /// Wakes the view pusher: the active map or its contents changed.
     view_changed: Notify,
+    /// The clipboard text last read or pasted.
+    clipboard_seen: Mutex<Seen>,
 }
 
 #[derive(Debug, Default)]
@@ -245,6 +250,7 @@ impl<S: Sink> Shell<S> {
             sink,
             model: Mutex::new(model),
             view_changed: Notify::new(),
+            clipboard_seen: Mutex::default(),
         });
         let mut tasks = vec![tokio::spawn(push_views(shared.clone(), window))];
         tasks.extend(members.into_iter().map(|m| watch(shared.clone(), m)));
@@ -252,6 +258,7 @@ impl<S: Sink> Shell<S> {
             shared,
             switching: tokio::sync::Mutex::new(()),
             tasks: Mutex::new(tasks),
+            clipboard: Mutex::default(),
         })
     }
 
@@ -440,53 +447,45 @@ impl<S: Sink> Shell<S> {
         system: Option<u32>,
         text: String,
     ) -> Result<(), CommandError> {
+        self.shared.clipboard_seen().handled(&text);
         if !looks_like_scanner_paste(&text) {
             return Ok(());
         }
         let member = self.member(&map_id)?;
-        let Some(system) = system.map(SystemId) else {
-            self.ignore_paste("select a system first");
-            return Ok(());
-        };
-        let applied = match member.apply_scan(system, text, now()).await {
-            Ok(Ok(applied)) => applied,
-            Ok(Err(unusable)) => {
-                self.ignore_paste(unusable);
-                return Ok(());
-            }
-            Err(MemberError::Edit(EditError::UnknownSystem(_))) => {
-                self.ignore_paste(not_on_map(system));
-                return Ok(());
-            }
-            Err(e) => return Err(e.into()),
-        };
-        // The offer is measured against the signatures just written; any
-        // later change to them withdraws it.
-        let signatures = signatures_of(&member.state().await?, system);
-        let id = member.map_id();
-        let mut model = self.model();
-        if applied.missing.is_empty() {
-            model.offers.remove(&(id, system));
-        } else {
-            let offer = Offer {
-                sig_ids: applied.missing.clone(),
-                signatures,
-            };
-            model.offers.insert((id, system), offer);
+        self.shared.paste(&member, system.map(SystemId), text).await
+    }
+
+    /// Reads the clipboard every [`CLIPBOARD_POLL`] on a thread of its own
+    /// and handles each new scanner paste on it like
+    /// [`paste_scan`](Self::paste_scan) into the active map's selected
+    /// system. Text is new if it isn't what was last read or pasted; the
+    /// text the clipboard holds at the first read counts as old. Must be
+    /// called within a Tokio runtime.
+    pub fn watch_clipboard(&self, clipboard: impl Clipboard) {
+        self.watch_clipboard_every(clipboard, CLIPBOARD_POLL)
+    }
+
+    /// [`watch_clipboard`](Self::watch_clipboard) reading every `interval`
+    /// instead of [`CLIPBOARD_POLL`], for tests.
+    pub fn watch_clipboard_every(&self, clipboard: impl Clipboard, interval: Duration) {
+        let (wake, woken) = std::sync::mpsc::channel();
+        let shared = self.shared.clone();
+        let runtime = tokio::runtime::Handle::current();
+        let started = std::thread::Builder::new()
+            .name("clipboard".into())
+            .spawn(move || poll_clipboard(&shared, &runtime, clipboard, interval, &woken));
+        match started {
+            // Replacing the sender stops an earlier thread.
+            Ok(_) => *self.clipboard_waker() = Some(wake),
+            Err(e) => eprintln!("couldn't start reading the clipboard: {e}"),
         }
-        let count = |ids: &[SigId]| u32::try_from(ids.len()).unwrap_or(u32::MAX);
-        self.sink().emit(&Notice::PasteAccepted {
-            map_id: id.into(),
-            system_id: system.0,
-            system_name: map_view::system_name(system),
-            added: count(&applied.added),
-            updated: count(&applied.updated),
-            missing: applied.missing.iter().map(SigId::to_string).collect(),
-        });
-        if model.active == Some(id) {
-            self.shared.view_changed.notify_one();
+    }
+
+    /// Reads the clipboard now, such as when the window gains focus.
+    pub fn read_clipboard(&self) {
+        if let Some(wake) = &*self.clipboard_waker() {
+            let _ = wake.send(());
         }
-        Ok(())
     }
 
     /// Adds signature `sig_id` to `system` by hand, or sets the scan group,
@@ -787,12 +786,6 @@ impl<S: Sink> Shell<S> {
             .ok_or_else(|| unknown_map(map_id))
     }
 
-    fn ignore_paste(&self, reason: impl ToString) {
-        self.sink().emit(&Notice::PasteIgnored {
-            reason: reason.to_string(),
-        });
-    }
-
     fn push_installation(&self, model: &Model) {
         self.sink().emit(&model.installation());
     }
@@ -809,11 +802,16 @@ impl<S: Sink> Shell<S> {
         self.shared.model()
     }
 
+    fn clipboard_waker(&self) -> MutexGuard<'_, Option<std::sync::mpsc::Sender<()>>> {
+        self.clipboard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn tasks(&self) -> MutexGuard<'_, Vec<JoinHandle<()>>> {
         self.tasks.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn stop_tasks(&self) {
+        self.clipboard_waker().take();
         for task in self.tasks().drain(..) {
             task.abort();
         }
@@ -832,6 +830,94 @@ impl<S> Drop for Shell<S> {
 impl<S: Sink> Shared<S> {
     fn model(&self) -> MutexGuard<'_, Model> {
         self.model.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn clipboard_seen(&self) -> MutexGuard<'_, Seen> {
+        self.clipboard_seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Merges the scanner paste `text` into `system` of `member`'s map (see
+    /// [`Shell::paste_scan`]).
+    async fn paste(
+        &self,
+        member: &Member,
+        system: Option<SystemId>,
+        text: String,
+    ) -> Result<(), CommandError> {
+        let Some(system) = system else {
+            self.ignore_paste("select a system first");
+            return Ok(());
+        };
+        let applied = match member.apply_scan(system, text, now()).await {
+            Ok(Ok(applied)) => applied,
+            Ok(Err(unusable)) => {
+                self.ignore_paste(unusable);
+                return Ok(());
+            }
+            Err(MemberError::Edit(EditError::UnknownSystem(_))) => {
+                self.ignore_paste(not_on_map(system));
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
+        // The offer is measured against the signatures just written; any
+        // later change to them withdraws it.
+        let signatures = signatures_of(&member.state().await?, system);
+        let id = member.map_id();
+        let mut model = self.model();
+        if applied.missing.is_empty() {
+            model.offers.remove(&(id, system));
+        } else {
+            let offer = Offer {
+                sig_ids: applied.missing.clone(),
+                signatures,
+            };
+            model.offers.insert((id, system), offer);
+        }
+        let count = |ids: &[SigId]| u32::try_from(ids.len()).unwrap_or(u32::MAX);
+        self.sink.emit(&Notice::PasteAccepted {
+            map_id: id.into(),
+            system_id: system.0,
+            system_name: map_view::system_name(system),
+            added: count(&applied.added),
+            updated: count(&applied.updated),
+            missing: applied.missing.iter().map(SigId::to_string).collect(),
+        });
+        if model.active == Some(id) {
+            self.view_changed.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Handles a scanner paste from the clipboard: into the active map's
+    /// selected system. Without an active map it is dropped.
+    async fn paste_from_clipboard(&self, text: String) {
+        let (member, system) = {
+            let model = self.model();
+            let Some(active) = model.active else {
+                return;
+            };
+            (
+                self.installation.member(active),
+                model.selected.get(&active).copied(),
+            )
+        };
+        let Some(member) = member else {
+            return;
+        };
+        if let Err(e) = self.paste(&member, system, text).await {
+            self.sink.emit(&Notice::BackgroundFailure {
+                message: format!("a scan from the clipboard couldn't be added: {}", e.message),
+            });
+        }
+    }
+
+    fn ignore_paste(&self, reason: impl ToString) {
+        self.sink.emit(&Notice::PasteIgnored {
+            reason: reason.to_string(),
+        });
     }
 
     /// The `characters` topic, with switches in the order of `model`'s maps.
@@ -1019,6 +1105,45 @@ async fn push_views<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
         // A change during the sleep leaves a permit, so the next
         // `notified()` returns at once.
         tokio::time::sleep(window).await;
+    }
+}
+
+/// Reads `clipboard` every `interval`, or when woken, until the waker is
+/// dropped, and pastes each new scanner paste. Read errors are logged when
+/// they change, never shown, and the read is retried.
+fn poll_clipboard<S: Sink>(
+    shared: &Shared<S>,
+    runtime: &tokio::runtime::Handle,
+    mut clipboard: impl Clipboard,
+    interval: Duration,
+    woken: &std::sync::mpsc::Receiver<()>,
+) {
+    let mut primed = false;
+    let mut last_error = None;
+    loop {
+        match clipboard.read_text() {
+            Ok(text) => {
+                last_error = None;
+                let new = shared.clipboard_seen().read(text);
+                if let Some(text) = new
+                    && primed
+                    && looks_like_scanner_paste(&text)
+                {
+                    runtime.block_on(shared.paste_from_clipboard(text));
+                }
+                primed = true;
+            }
+            Err(e) => {
+                if last_error.as_ref() != Some(&e) {
+                    eprintln!("couldn't read the clipboard (retrying): {e}");
+                    last_error = Some(e);
+                }
+            }
+        }
+        match woken.recv_timeout(interval) {
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
     }
 }
 
