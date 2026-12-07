@@ -16,7 +16,11 @@
 //!   used up ESI answers **420** on every route until the window resets. CCP's
 //!   docs don't say what it is keyed on; it is not per character, so a 420
 //!   pauses every character, and the poller stops early when few errors are
-//!   left. CCP bans clients that ignore it (bans are by IP).
+//!   left. CCP bans clients that ignore it (bans are by IP). This is a
+//!   deliberate deviation from #46, which asks for `Retry-After` to be
+//!   handled per character: that holds for 429, but after a 420 every
+//!   character's next request would be refused too, and each refusal counts
+//!   against the same limit.
 //! - **Caches**: location and ship are cached for 5 s, online status for
 //!   60 s. A route is never asked again before its `Expires`, and `ETag` /
 //!   `If-None-Match` turns an unchanged answer into a cheaper 304.
@@ -26,6 +30,19 @@
 //! under 30 tokens a minute (450 per 15 minutes, of 1200) even if every
 //! answer is a 200. Docked characters are asked every 15 s, offline ones only
 //! whether they are online, once a minute.
+//!
+//! # Jumps
+//!
+//! A jump is a change of system between two location answers in a row, the
+//! second asked on time (see [`JUMP_GAP_SLACK`]). After any gap in polling,
+//! such as a 420 or 429 pause, a failure, the character being offline or the
+//! machine sleeping, the old system may be several jumps back, so the new
+//! system is taken as a fresh starting point instead of a jump.
+//!
+//! Open question: a pod death or clone jump between two polls looks exactly
+//! like a jump from location alone, and would be mapped as a connection.
+//! Telling them apart needs more than the location route (such as the clone
+//! or ship routes), and isn't attempted.
 //!
 //! # Routes
 //!
@@ -64,6 +81,10 @@ pub const SHIP_INTERVAL: Duration = Duration::from_secs(30);
 pub const ONLINE_INTERVAL: Duration = Duration::from_secs(60);
 /// How long to wait after a failure that gave no `Retry-After`.
 pub const DEFAULT_RETRY: Duration = Duration::from_secs(60);
+/// How late a location may be asked for and still count as following the
+/// last one directly. A change of system after a longer gap isn't reported
+/// as a jump: the character may have jumped several times since.
+pub const JUMP_GAP_SLACK: Duration = Duration::from_secs(5);
 /// Polling stops until the error window resets when this few errors are
 /// left in it.
 pub const ERROR_LIMIT_FLOOR: u32 = 10;
@@ -96,7 +117,8 @@ pub struct Presence {
     pub ship_name: Option<String>,
 }
 
-/// A character's system changed between two polls.
+/// A character's system changed between two location answers in a row,
+/// with no gap in polling between them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Jump {
     pub character_id: u64,
@@ -165,6 +187,18 @@ impl<T> Cached<T> {
     /// least `interval` has passed since it was last asked.
     fn due(&self, now: SystemTime, interval: Duration) -> bool {
         self.expires.is_none_or(|e| now >= e) && self.fetched.is_none_or(|f| now >= f + interval)
+    }
+
+    /// Whether, at `now`, it was last asked on time: no more than
+    /// [`JUMP_GAP_SLACK`] after it was next due. Otherwise polling had a gap
+    /// (a pause, a failure, the character offline, the machine asleep) and
+    /// the old value may be several changes behind.
+    fn on_time(&self, now: SystemTime, interval: Duration) -> bool {
+        let Some(fetched) = self.fetched else {
+            return false;
+        };
+        let next_due = (fetched + interval).max(self.expires.unwrap_or(fetched));
+        now <= next_due + JUMP_GAP_SLACK
     }
 }
 
@@ -347,7 +381,14 @@ impl Poller {
             LOCATION_INTERVAL
         };
         if track.location.due(now, interval) {
-            let before = track.location.value.as_ref().map(|l| l.solar_system_id);
+            // After a gap the old system is no starting point: the new one
+            // is the start for the next jump.
+            let before = track
+                .location
+                .value
+                .as_ref()
+                .filter(|_| track.location.on_time(now, interval))
+                .map(|l| l.solar_system_id);
             ask.fetch("location", &mut track.location).await?;
             let after = track.location.value.as_ref().map(|l| l.solar_system_id);
             if let (Some(from), Some(to)) = (before, after)

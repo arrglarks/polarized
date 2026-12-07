@@ -16,6 +16,7 @@ const ARR: u64 = 2112625428;
 const BEE: u64 = 90000001;
 const JITA: u32 = 30000142;
 const J1: u32 = 31000001;
+const J2: u32 = 31000002;
 
 struct Setup {
     sso: FakeSso,
@@ -192,6 +193,74 @@ async fn a_change_of_system_is_reported_as_a_jump() {
         }]
     );
     assert_eq!(setup.poll_at(10).await, vec![]);
+}
+
+#[tokio::test]
+async fn a_change_of_system_after_a_gap_in_polling_is_not_a_jump() {
+    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+
+    // Nothing polled for a minute (such as the machine sleeping): the old
+    // system may be several jumps back.
+    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J1);
+    assert_eq!(setup.poll_at(60).await, vec![]);
+
+    // The new system is the starting point for the next jump.
+    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J2);
+    assert_eq!(
+        setup.poll_at(65).await,
+        vec![Jump {
+            character_id: ARR,
+            from: J1,
+            to: J2
+        }]
+    );
+}
+
+#[tokio::test]
+async fn a_change_of_system_after_a_429_pause_is_not_a_jump() {
+    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+    setup.sso.fail_next(ARR, 429, Some(30));
+    setup.poll_at(5).await;
+    assert!(matches!(
+        setup.status(ARR),
+        CharacterStatus::EsiError { .. }
+    ));
+
+    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J1);
+    assert_eq!(setup.poll_at(35).await, vec![]);
+    assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+}
+
+#[tokio::test]
+async fn a_change_of_system_after_a_420_pause_is_not_a_jump() {
+    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+    setup.sso.fail_next(ARR, 420, Some(40));
+    setup.poll_at(5).await;
+
+    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J1);
+    assert_eq!(setup.poll_at(45).await, vec![]);
+}
+
+#[tokio::test]
+async fn a_change_of_system_while_offline_is_not_a_jump() {
+    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+    setup.sso.update_pilot(ARR, |p| p.online = false);
+    setup.poll_at(60).await;
+    assert_eq!(setup.status(ARR), CharacterStatus::Offline);
+
+    setup.sso.update_pilot(ARR, |p| {
+        p.online = true;
+        p.solar_system_id = J1;
+    });
+    assert_eq!(setup.poll_at(120).await, vec![]);
+    assert_eq!(
+        setup.poller.presence(ARR).unwrap().solar_system_id,
+        Some(J1)
+    );
 }
 
 #[tokio::test]
