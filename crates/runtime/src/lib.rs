@@ -27,6 +27,8 @@
 //!   that exclusively owns the map's document and files. Edits and reads reach
 //!   it over a channel, never through a shared lock.
 //! - Edits return once persisted and send one [`Status::Changed`] each.
+//! - [`Installation::settings`] and [`Installation::update_settings`] read and
+//!   write the installation-wide [`Settings`], such as the app's active map.
 //! - [`Installation::shutdown`] compacts every map and stops its actor, within
 //!   [`SHUTDOWN_TIMEOUT`].
 //!
@@ -49,7 +51,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, DocumentId, EditError, LoadError, MapDocument, MapId, MapName, ReadError,
+    ActorId, DocumentId, EditError, LoadError, MapDocument, ReadError,
 };
 use polarized_store::{DataDir, MapFiles, MapRecord, MapSecret};
 use tokio::task::JoinHandle;
@@ -57,7 +59,8 @@ use tokio::task::JoinHandle;
 mod member;
 
 pub use member::{Member, Status};
-pub use polarized_store::StoreError;
+pub use polarized_core::{InvalidMapId, InvalidMapName, MapId, MapName};
+pub use polarized_store::{Settings, StoreError};
 
 /// How long [`Installation::shutdown`] waits for every map to stop.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -77,6 +80,8 @@ pub struct Installation {
 struct State {
     /// `None` once shut down.
     data_dir: Option<Arc<DataDir>>,
+    /// The settings as they were at shutdown, once `data_dir` is gone.
+    settings_at_shutdown: Settings,
     members: BTreeMap<MapId, Running>,
 }
 
@@ -118,6 +123,7 @@ impl Installation {
         Ok(Self {
             state: Mutex::new(State {
                 data_dir: Some(Arc::new(dir)),
+                settings_at_shutdown: Settings::default(),
                 members,
             }),
         })
@@ -135,6 +141,34 @@ impl Installation {
     /// The member for `map_id`, if this installation is in that map.
     pub fn member(&self, map_id: MapId) -> Option<Member> {
         self.lock().members.get(&map_id).map(|r| r.member.clone())
+    }
+
+    /// The installation's settings (`installation.json`).
+    pub fn settings(&self) -> Settings {
+        let state = self.lock();
+        match &state.data_dir {
+            Some(dir) => dir.installation().settings,
+            None => state.settings_at_shutdown.clone(),
+        }
+    }
+
+    /// Changes the installation's settings with `change` and writes them to
+    /// disk before returning. If the write fails, the settings are unchanged.
+    pub async fn update_settings(
+        &self,
+        change: impl FnOnce(&mut Settings) + Send + 'static,
+    ) -> Result<(), SettingsError> {
+        let dir = self
+            .lock()
+            .data_dir
+            .clone()
+            .ok_or(SettingsError::ShutDown)?;
+        tokio::task::spawn_blocking(move || {
+            dir.update_installation(|record| change(&mut record.settings))
+        })
+        .await
+        .expect("writing the settings panicked")?;
+        Ok(())
     }
 
     /// Creates a new map named `name`, with a fresh random map ID, map secret,
@@ -196,6 +230,9 @@ impl Installation {
     pub async fn shutdown(&self) -> Result<(), ShutdownError> {
         let (members, dir) = {
             let mut state = self.lock();
+            if let Some(dir) = &state.data_dir {
+                state.settings_at_shutdown = dir.installation().settings;
+            }
             (std::mem::take(&mut state.members), state.data_dir.take())
         };
         drop(dir);
@@ -350,6 +387,38 @@ impl fmt::Display for CreateMapError {
 }
 
 impl std::error::Error for CreateMapError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Store(e) => Some(e),
+            Self::ShutDown => None,
+        }
+    }
+}
+
+/// Error returned by [`Installation::update_settings`].
+#[derive(Debug)]
+pub enum SettingsError {
+    /// The installation has been shut down.
+    ShutDown,
+    Store(StoreError),
+}
+
+impl From<StoreError> for SettingsError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+impl fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ShutDown => f.write_str("the installation has been shut down"),
+            Self::Store(e) => write!(f, "the settings couldn't be written: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for SettingsError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Store(e) => Some(e),

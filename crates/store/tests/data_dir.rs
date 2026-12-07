@@ -18,7 +18,7 @@ fn a_new_data_directory_starts_with_an_empty_installation_in_the_current_format(
     let tmp = tempfile::tempdir().unwrap();
     let dir = DataDir::open(tmp.path().join("data")).unwrap();
 
-    assert_eq!(dir.installation(), &InstallationRecord::default());
+    assert_eq!(dir.installation(), InstallationRecord::default());
     assert_eq!(dir.installation().format_version, FORMAT_VERSION);
     assert!(dir.maps().unwrap().is_empty());
 }
@@ -52,4 +52,32 @@ fn data_in_the_current_format_opens_with_its_characters() {
 
     let dir = DataDir::open(tmp.path()).unwrap();
     assert_eq!(dir.installation().characters[0].name, "Some Pilot");
+}
+
+#[test]
+fn an_updated_installation_is_read_back_after_reopening() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::open(tmp.path()).unwrap();
+    let map_id = polarized_core::MapId([7; 16]);
+
+    dir.update_installation(|record| record.settings.active_map = Some(map_id))
+        .unwrap();
+    assert_eq!(dir.installation().settings.active_map, Some(map_id));
+
+    drop(dir);
+    let dir = DataDir::open(tmp.path()).unwrap();
+    assert_eq!(dir.installation().settings.active_map, Some(map_id));
+}
+
+#[test]
+fn settings_written_before_the_active_map_existed_still_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("installation.json"),
+        r#"{ "format_version": 1, "characters": [], "settings": {} }"#,
+    )
+    .unwrap();
+
+    let dir = DataDir::open(tmp.path()).unwrap();
+    assert_eq!(dir.installation().settings.active_map, None);
 }

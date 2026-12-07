@@ -5,7 +5,9 @@ use std::fs;
 use std::path::Path;
 
 use polarized_core::{EditError, MapName, System, SystemId, Timestamp};
-use polarized_runtime::{Installation, Member, MemberError, OpenError, Status};
+use polarized_runtime::{
+    Installation, Member, MemberError, OpenError, Settings, SettingsError, Status,
+};
 
 fn name(s: &str) -> MapName {
     MapName::new(s.to_owned()).unwrap()
@@ -309,6 +311,38 @@ async fn members_stop_after_shutdown() {
     assert!(matches!(member.state().await, Err(MemberError::Stopped)));
     assert!(installation.members().is_empty());
     assert!(installation.create_map(name("Late")).await.is_err());
+}
+
+#[tokio::test]
+async fn settings_survive_shutdown_and_reopen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let installation = Installation::open(tmp.path()).await.unwrap();
+    assert_eq!(installation.settings(), Settings::default());
+    let map_id = installation.create_map(name("Home")).await.unwrap().map_id();
+
+    installation
+        .update_settings(move |s| s.active_map = Some(map_id))
+        .await
+        .unwrap();
+    assert_eq!(installation.settings().active_map, Some(map_id));
+    installation.shutdown().await.unwrap();
+    assert_eq!(installation.settings().active_map, Some(map_id));
+
+    let reopened = Installation::open(tmp.path()).await.unwrap();
+    assert_eq!(reopened.settings().active_map, Some(map_id));
+    reopened.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn settings_cant_be_changed_after_shutdown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let installation = Installation::open(tmp.path()).await.unwrap();
+    installation.shutdown().await.unwrap();
+
+    assert!(matches!(
+        installation.update_settings(|s| s.active_map = None).await,
+        Err(SettingsError::ShutDown)
+    ));
 }
 
 #[cfg(unix)]

@@ -41,8 +41,9 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use polarized_core::MapId;
 use serde::{Deserialize, Serialize};
 
 mod fsutil;
@@ -90,9 +91,15 @@ pub struct Character {
     pub name: String,
 }
 
-/// Installation-wide settings. None exist yet.
+/// Installation-wide settings. Every field has a default, so settings written
+/// by an older version still open.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Settings {}
+pub struct Settings {
+    /// The map the app shows, if one was chosen. It may name a map that is
+    /// gone; the app falls back to another map then.
+    #[serde(default)]
+    pub active_map: Option<MapId>,
+}
 
 /// An open data directory. Holds its `LOCK` while it, or any [`MapFiles`]
 /// taken from it, is alive.
@@ -100,7 +107,8 @@ pub struct Settings {}
 pub struct DataDir {
     root: PathBuf,
     lock: Arc<Lock>,
-    installation: InstallationRecord,
+    /// What `installation.json` holds. The mutex also orders writes to it.
+    installation: Mutex<InstallationRecord>,
 }
 
 /// The open, exclusively locked `LOCK` file. Dropping it releases the lock.
@@ -130,7 +138,7 @@ impl DataDir {
         Ok(Self {
             root,
             lock: Arc::new(Lock(lock)),
-            installation,
+            installation: Mutex::new(installation),
         })
     }
 
@@ -140,8 +148,33 @@ impl DataDir {
     }
 
     /// What `installation.json` holds.
-    pub fn installation(&self) -> &InstallationRecord {
-        &self.installation
+    pub fn installation(&self) -> InstallationRecord {
+        self.lock_installation().clone()
+    }
+
+    /// Changes `installation.json` with `change` and writes it. If the write
+    /// fails, nothing changes, on disk or in [`DataDir::installation`].
+    pub fn update_installation(
+        &self,
+        change: impl FnOnce(&mut InstallationRecord),
+    ) -> Result<(), StoreError> {
+        let mut current = self.lock_installation();
+        let mut record = current.clone();
+        change(&mut record);
+        record.format_version = FORMAT_VERSION;
+        if record != *current {
+            write_json(
+                &self.root.join(INSTALLATION_FILE),
+                &record,
+                Access::Normal,
+            )?;
+            *current = record;
+        }
+        Ok(())
+    }
+
+    fn lock_installation(&self) -> std::sync::MutexGuard<'_, InstallationRecord> {
+        self.installation.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn maps_dir(&self) -> PathBuf {

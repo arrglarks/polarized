@@ -32,7 +32,7 @@ pub use connection::{
 pub use document::{
     EditError, Heads, LoadError, MapDocument, MapState, PeerSyncState, ReadError, SyncError,
 };
-pub use map::{DocumentId, Epoch, InvalidMapName, MapId, MapMeta, MapName};
+pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use scan::{
     ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,
 };

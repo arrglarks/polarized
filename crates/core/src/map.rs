@@ -15,6 +15,40 @@ impl fmt::Display for MapId {
     }
 }
 
+/// Parses the [`Display`](fmt::Display) form: exactly 32 hex digits, in either
+/// case.
+impl std::str::FromStr for MapId {
+    type Err = InvalidMapId;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.as_bytes();
+        if s.len() != 32 {
+            return Err(InvalidMapId);
+        }
+        let mut bytes = [0; 16];
+        for (byte, pair) in bytes.iter_mut().zip(s.chunks_exact(2)) {
+            let digits = std::str::from_utf8(pair).map_err(|_| InvalidMapId)?;
+            if !digits.bytes().all(|d| d.is_ascii_hexdigit()) {
+                return Err(InvalidMapId);
+            }
+            *byte = u8::from_str_radix(digits, 16).map_err(|_| InvalidMapId)?;
+        }
+        Ok(Self(bytes))
+    }
+}
+
+/// Error returned for text that isn't a map ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidMapId;
+
+impl fmt::Display for InvalidMapId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a map ID is 32 hex digits")
+    }
+}
+
+impl std::error::Error for InvalidMapId {}
+
 /// A map's display name: 1 to [`MapName::MAX_BYTES`] bytes of UTF-8.
 ///
 /// The name lives in the map, so it is shared and any member can rename it
@@ -152,5 +186,29 @@ mod tests {
             0xee, 0xff,
         ]);
         assert_eq!(id.to_string(), "00010203040506070809aabbccddeeff");
+    }
+
+    #[test]
+    fn map_id_parses_its_own_display_form_in_either_case() {
+        let id = MapId([
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xaa, 0xbb, 0xcc, 0xdd,
+            0xee, 0xff,
+        ]);
+        assert_eq!("00010203040506070809aabbccddeeff".parse(), Ok(id));
+        assert_eq!("00010203040506070809AABBCCDDEEFF".parse(), Ok(id));
+    }
+
+    #[test]
+    fn map_id_refuses_anything_but_32_hex_digits() {
+        for bad in [
+            "",
+            "00010203040506070809aabbccddeeff00",
+            "00010203040506070809aabbccddeef",
+            "0001020304050607080 aabbccddeeff",
+            "00010203040506070809aabbccddeefg",
+            "€0010203040506070809aabbccddeef",
+        ] {
+            assert_eq!(bad.parse::<MapId>(), Err(InvalidMapId), "{bad:?}");
+        }
     }
 }
