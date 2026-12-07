@@ -1,8 +1,8 @@
 //! A [`Member`]: one installation's place in one map, run by one actor task.
 
 use polarized_core::{
-    ConnectionId, EditError, Heads, Homes, MapDocument, MapId, MapName, MapState, MassState,
-    Signature, SignatureKey, System, SystemId, Timestamp, Wormhole,
+    ConnectionId, EditError, Heads, Homes, LastHome, MapDocument, MapId, MapName, MapState,
+    MassState, Signature, SignatureKey, System, SystemId, Timestamp, Wormhole,
 };
 use polarized_store::{MapFiles, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -115,6 +115,84 @@ impl Member {
             .await
     }
 
+    /// Connects two systems, first adding either one that isn't on the map
+    /// yet (with `at` as its `added_at`). `at` is also the connection's
+    /// `first_seen` if it is new. One edit: a single [`Status::Changed`].
+    pub async fn connect(
+        &self,
+        a: SystemId,
+        b: SystemId,
+        at: Timestamp,
+    ) -> Result<ConnectionId, MemberError> {
+        self.edit(move |doc| {
+            ConnectionId::new(a, b).map_err(EditError::SelfConnection)?;
+            add_if_missing(doc, a, at)?;
+            add_if_missing(doc, b, at)?;
+            doc.add_connection(a, b, at)
+        })
+        .await
+    }
+
+    /// Adds `system` to the end of the home list, first adding it to the map
+    /// if it isn't there. Does nothing if it is already a home.
+    pub async fn add_home(&self, system: SystemId, at: Timestamp) -> Result<(), MemberError> {
+        self.edit(move |doc| {
+            add_if_missing(doc, system, at)?;
+            let homes = match read(doc)?.homes {
+                Some(mut homes) => {
+                    homes.add(system);
+                    homes
+                }
+                None => Homes::new(system),
+            };
+            doc.set_homes(&homes)
+        })
+        .await
+    }
+
+    /// Takes `system` off the home list. The system stays on the map. Does
+    /// nothing if it isn't a home, and refuses to remove the only home.
+    pub async fn remove_home(&self, system: SystemId) -> Result<Result<(), LastHome>, MemberError> {
+        self.edit(move |doc| {
+            let Some(mut homes) = read(doc)?.homes else {
+                return Ok(Ok(()));
+            };
+            if let Err(last) = homes.remove(system) {
+                return Ok(Err(last));
+            }
+            doc.set_homes(&homes).map(Ok)
+        })
+        .await
+    }
+
+    /// Pins `system`, first adding it to the map if it isn't there.
+    pub async fn pin_system(&self, system: SystemId, at: Timestamp) -> Result<(), MemberError> {
+        self.edit(move |doc| {
+            add_if_missing(doc, system, at)?;
+            doc.set_pinned(system, true)
+        })
+        .await
+    }
+
+    /// Sets the label and notes of a system on the map, keeping its pin.
+    pub async fn set_label_and_notes(
+        &self,
+        system: SystemId,
+        label: Option<String>,
+        notes: Option<String>,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| {
+            let mut current = read(doc)?
+                .systems
+                .remove(&system)
+                .ok_or(EditError::UnknownSystem(system))?;
+            current.label = label;
+            current.notes = notes;
+            doc.put_system(&current)
+        })
+        .await
+    }
+
     pub async fn set_wormhole(
         &self,
         id: ConnectionId,
@@ -195,6 +273,21 @@ impl Member {
     pub(crate) async fn stop(&self) {
         let _ = self.commands.send(Command::Shutdown).await;
     }
+}
+
+/// The document's state inside an edit. Only an uninitialised (joiner's)
+/// document can't be read, and that can't be edited either.
+fn read(doc: &MapDocument) -> Result<MapState, EditError> {
+    doc.state().map_err(|_| EditError::NotInitialised)
+}
+
+/// Adds `system` to the map unless it is already there, leaving an existing
+/// system's label, notes, pin and `added_at` alone.
+fn add_if_missing(doc: &mut MapDocument, system: SystemId, at: Timestamp) -> Result<(), EditError> {
+    if read(doc)?.systems.contains_key(&system) {
+        return Ok(());
+    }
+    doc.put_system(&System::new(system, at))
 }
 
 /// Starts the actor for one map and returns its handle and task.

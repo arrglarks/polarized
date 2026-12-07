@@ -20,7 +20,8 @@
 //!   Without the variable that test fails when the committed file is stale.
 //!
 //! `app` depends on `runtime` for everything about maps, never directly on
-//! `store` or `core`'s storage.
+//! `store` or `core`'s storage, and on `sde` for static data, which it
+//! resolves into the topics (`map_view.rs`) so the UI holds none.
 
 use std::path::Path;
 
@@ -28,11 +29,12 @@ use tauri::{Manager, RunEvent};
 
 mod commands;
 mod error;
+mod map_view;
 mod shell;
 pub mod topic;
 
 pub use error::{CommandError, ErrorKind};
-pub use shell::{Shell, Sink, UiEvent};
+pub use shell::{COMBINE_WINDOW, Shell, Sink, UiEvent};
 
 /// Every command and event the UI can use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
@@ -47,11 +49,20 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_active_map,
             commands::create_map,
             commands::rename_map,
+            commands::get_active_map_view,
+            commands::add_home,
+            commands::remove_home,
+            commands::pin_system,
+            commands::unpin_system,
+            commands::edit_system,
+            commands::add_connection,
+            commands::search_systems,
         ])
         .events(tauri_specta::collect_events![
             topic::Installation,
             topic::Maps,
             topic::Notice,
+            topic::ActiveMapView,
         ])
 }
 

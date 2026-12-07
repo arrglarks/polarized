@@ -50,14 +50,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use polarized_core::{ActorId, DocumentId, EditError, LoadError, MapDocument, ReadError};
+use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, ReadError};
 use polarized_store::{DataDir, MapFiles, MapRecord, MapSecret};
 use tokio::task::JoinHandle;
 
 mod member;
 
 pub use member::{Member, Status};
-pub use polarized_core::{InvalidMapId, InvalidMapName, MapId, MapName};
+pub use polarized_core::{
+    EditError, InvalidMapId, InvalidMapName, LastHome, MapId, MapName, MapState, SystemId,
+    TargetClass, Timestamp,
+};
 pub use polarized_store::{Settings, StoreError};
 
 /// How long [`Installation::shutdown`] waits for every map to stop.

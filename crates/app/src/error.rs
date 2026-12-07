@@ -3,7 +3,7 @@
 use std::fmt;
 
 use polarized_runtime::{
-    CreateMapError, InvalidMapId, InvalidMapName, MemberError, SettingsError, StoreError,
+    CreateMapError, EditError, InvalidMapId, InvalidMapName, MemberError, SettingsError, StoreError,
 };
 use serde::Serialize;
 use specta::Type;
@@ -90,6 +90,13 @@ impl From<MemberError> for CommandError {
         match e {
             MemberError::Stopped => Self::new(ErrorKind::ShutDown, e),
             MemberError::Store(e) => e.into(),
+            // The command named a system or connection the edit can't use.
+            MemberError::Edit(
+                EditError::UnknownSystem(_)
+                | EditError::UnknownConnection(_)
+                | EditError::SelfConnection(_)
+                | EditError::NotAnEnd { .. },
+            ) => Self::new(ErrorKind::InvalidArgument, e),
             MemberError::Edit(_) | MemberError::Read(_) => Self::new(ErrorKind::Map, e),
         }
     }
