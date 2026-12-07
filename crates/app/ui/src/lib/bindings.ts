@@ -28,10 +28,27 @@ export const commands = {
 	loginCharacter: (options?: InvokeOptions) => __TAURI_INVOKE<CharacterEntry>("login_character", undefined, options),
 	/**  Logs a character out and removes its login from the OS keychain. */
 	logoutCharacter: (characterId: CharacterId, options?: InvokeOptions) => __TAURI_INVOKE<null>("logout_character", { characterId }, options),
+	/**  The `active_map_view` topic's current value. */
+	getActiveMapView: (options?: InvokeOptions) => __TAURI_INVOKE<ActiveMapView>("get_active_map_view", undefined, options),
+	/**  Adds `system_id` to the end of the map's home list. */
+	addHome: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_home", { mapId, systemId }, options),
+	/**  Takes `system_id` off the map's home list (not the only home). */
+	removeHome: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_home", { mapId, systemId }, options),
+	/**  Pins `system_id`, adding it to the map if needed. */
+	pinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_system", { mapId, systemId }, options),
+	/**  Unpins `system_id`. */
+	unpinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("unpin_system", { mapId, systemId }, options),
+	/**  Sets a system's label and notes; blank or `null` clears them. */
+	editSystem: (mapId: MapId, systemId: number, label: string | null, notes: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("edit_system", { mapId, systemId, label, notes }, options),
+	/**  Connects two systems, adding either to the map if needed. */
+	addConnection: (mapId: MapId, a: number, b: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_connection", { mapId, a, b }, options),
+	/**  Solar systems whose name starts with `query`. */
+	searchSystems: (query: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemHit[]>("search_systems", { query }, options),
 };
 
 /** Events */
 export const events = {
+	activeMapView: makeEvent<ActiveMapView, ActiveMapView>("active-map-view"),
 	characters: makeEvent<Characters, Characters>("characters"),
 	installation: makeEvent<Installation, Installation>("installation"),
 	maps: makeEvent<Maps, Maps>("maps"),
@@ -39,6 +56,17 @@ export const events = {
 };
 
 /* Types */
+/**
+ *  Topic `active_map_view`: the active map's whole view model, rebuilt from
+ *  the map on every change. Everything shown is already resolved through
+ *  static data, so the UI holds none. Changes are combined: the first in a
+ *  burst is pushed at once and the rest within 100 ms go out as one push.
+ */
+export type ActiveMapView = {
+	/**  `null` when there is no active map. */
+	map: MapView | null,
+};
+
 /**  One character in the [`Characters`] topic. */
 export type CharacterEntry = {
 	character_id: CharacterId,
@@ -46,7 +74,14 @@ export type CharacterEntry = {
 	status: CharacterStatus,
 };
 
-/**  An EVE character ID. A `number` in TypeScript: IDs are far below 2^53. */
+/**
+ *  An EVE character ID. A `number` in TypeScript: IDs are far below 2^53.
+ * 
+ *  Specta exports 64-bit integers as `bigint` (which JSON can't carry) and
+ *  `f64` as `number | null`, so the TypeScript shape is borrowed from `u32`,
+ *  which is a plain `number`. The JSON is the full 64-bit value. `UtcMillis`
+ *  does the same; reuse the trick for other 64-bit numbers the UI sees.
+ */
 export type CharacterId = number;
 
 /**
@@ -77,6 +112,18 @@ export type Characters = {
 export type CommandError = {
 	kind: ErrorKind,
 	message: string,
+};
+
+/**  A connection between two systems on the map. */
+export type ConnectionLine = {
+	/**  `"<low>:<high>"`, the same whichever way it was jumped. */
+	id: string,
+	/**  The lower system ID. */
+	a: number,
+	/**  The higher system ID. */
+	b: number,
+	/**  Its wormholes are gone. It still counts for layout until pruned. */
+	collapsed: boolean,
 };
 
 /**  What sort of failure a [`CommandError`] is. */
@@ -124,6 +171,25 @@ export type MapEntry = {
 /**  A map ID as the UI sees it: 32 lowercase hex digits. */
 export type MapId = string;
 
+/**  One map as the map view draws it. */
+export type MapView = {
+	map_id: MapId,
+	name: string,
+	/**
+	 *  Home system IDs in the map's home-list order: chains are stacked in
+	 *  this order.
+	 */
+	homes: number[],
+	/**
+	 *  The systems shown, ordered by ID: every home, every pinned system and
+	 *  every system with a connection. A system that is none of these stays
+	 *  in the map but isn't shown.
+	 */
+	systems: SystemCard[],
+	/**  Every connection, ordered by ID, collapsed ones included. */
+	connections: ConnectionLine[],
+};
+
 /**
  *  Topic `maps`: every map this installation is in, ordered by name
  *  (ignoring case). Peer and sync fields join it in M2.
@@ -136,6 +202,43 @@ export type Maps = {
 export type Notice = 
 /**  Something that wasn't the direct result of a command went wrong. */
 { kind: "BackgroundFailure"; message: string };
+
+/**  A static wormhole of a system. */
+export type Static = {
+	/**  The hole type, such as `N062`. */
+	code: string,
+	/**  The short class it leads to, as in [`SystemCard::class`]. */
+	leads_to: string | null,
+};
+
+/**  What a system's card shows. */
+export type SystemCard = {
+	/**  The EVE solar system ID. */
+	id: number,
+	/**  The system's name, or its ID when static data doesn't know it. */
+	name: string,
+	/**
+	 *  Short class: `C1` to `C6`, `C13`, `C14` to `C18`, `HS`, `LS`, `NS`,
+	 *  `Pochven` or `Thera`.
+	 */
+	class: string | null,
+	region: string | null,
+	statics: Static[],
+	/**  The system effect, such as `Pulsar`. */
+	effect: string | null,
+	label: string | null,
+	notes: string | null,
+	home: boolean,
+	pinned: boolean,
+};
+
+/**  A system found by [`search_systems`](crate::Shell::search_systems). */
+export type SystemHit = {
+	id: number,
+	name: string,
+	class: string | null,
+	region: string | null,
+};
 
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */
 export type UtcMillis = number;

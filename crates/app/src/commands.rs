@@ -5,7 +5,7 @@ use tauri::{AppHandle, State};
 
 use crate::error::CommandError;
 use crate::shell::Shell;
-use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, MapId};
+use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, MapId, SystemHit};
 
 type AppShell<'a> = State<'a, Shell<AppHandle>>;
 
@@ -79,4 +79,89 @@ pub async fn logout_character(
     character_id: CharacterId,
 ) -> Result<(), CommandError> {
     shell.logout_character(character_id).await
+}
+
+/// The `active_map_view` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_active_map_view(
+    shell: AppShell<'_>,
+) -> Result<topic::ActiveMapView, CommandError> {
+    shell.get_active_map_view().await
+}
+
+/// Adds `system_id` to the end of the map's home list.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_home(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    system_id: u32,
+) -> Result<(), CommandError> {
+    shell.add_home(map_id, system_id).await
+}
+
+/// Takes `system_id` off the map's home list (not the only home).
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_home(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    system_id: u32,
+) -> Result<(), CommandError> {
+    shell.remove_home(map_id, system_id).await
+}
+
+/// Pins `system_id`, adding it to the map if needed.
+#[tauri::command]
+#[specta::specta]
+pub async fn pin_system(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    system_id: u32,
+) -> Result<(), CommandError> {
+    shell.pin_system(map_id, system_id).await
+}
+
+/// Unpins `system_id`.
+#[tauri::command]
+#[specta::specta]
+pub async fn unpin_system(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    system_id: u32,
+) -> Result<(), CommandError> {
+    shell.unpin_system(map_id, system_id).await
+}
+
+/// Sets a system's label and notes; blank or `null` clears them.
+#[tauri::command]
+#[specta::specta]
+pub async fn edit_system(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    system_id: u32,
+    label: Option<String>,
+    notes: Option<String>,
+) -> Result<(), CommandError> {
+    shell.edit_system(map_id, system_id, label, notes).await
+}
+
+/// Connects two systems, adding either to the map if needed.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_connection(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    a: u32,
+    b: u32,
+) -> Result<(), CommandError> {
+    shell.add_connection(map_id, a, b).await
+}
+
+/// Solar systems whose name starts with `query`.
+#[tauri::command]
+#[specta::specta]
+pub fn search_systems(shell: AppShell<'_>, query: String) -> Vec<SystemHit> {
+    shell.search_systems(query)
 }

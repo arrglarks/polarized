@@ -3,6 +3,7 @@
   import {
     commands,
     events,
+    type ActiveMapView,
     type Installation,
     type MapId,
     type Maps,
@@ -11,11 +12,13 @@
   import { errorMessage } from "./lib/errors";
   import MapNameDialog from "./lib/MapNameDialog.svelte";
   import MapSwitcher from "./lib/MapSwitcher.svelte";
+  import MapView from "./lib/MapView.svelte";
   import Notices from "./lib/Notices.svelte";
   import { subscribe } from "./lib/topic";
 
   let installation = $state.raw<Installation | null>(null);
   let maps = $state.raw<Maps | null>(null);
+  let mapView = $state.raw<ActiveMapView | null>(null);
   let dialog = $state<"create" | "rename" | null>(null);
   let notices: Notices;
 
@@ -30,6 +33,12 @@
         failed,
       ),
       subscribe(events.maps, commands.getMaps, (v) => (maps = v), failed),
+      subscribe(
+        events.activeMapView,
+        commands.getActiveMapView,
+        (v) => (mapView = v),
+        failed,
+      ),
     ];
     return () => stops.forEach((stop) => stop());
   });
@@ -72,7 +81,11 @@
       <button onclick={() => (dialog = "create")}>New map</button>
     </header>
     <main class="map">
-      <p>The map view for <strong>{activeMap?.name}</strong> comes here.</p>
+      {#if mapView?.map}
+        {#key mapView.map.map_id}
+          <MapView view={mapView.map} onError={failed} />
+        {/key}
+      {/if}
     </main>
   {/if}
 </div>
@@ -121,6 +134,11 @@
     padding: 1rem;
   }
 
+  main.map {
+    padding: 0;
+    min-height: 0;
+  }
+
   .empty {
     grid-row: 1 / -1;
     display: grid;
@@ -135,7 +153,4 @@
     color: var(--muted);
   }
 
-  .map {
-    color: var(--muted);
-  }
 </style>

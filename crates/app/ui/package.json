@@ -11,7 +11,9 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@tauri-apps/api": "~2.12.5"
+    "@dagrejs/dagre": "^3.1.4",
+    "@tauri-apps/api": "~2.12.5",
+    "@xyflow/svelte": "^2.0.3"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",

@@ -1,0 +1,178 @@
+<script lang="ts">
+  // The active map drawn as a graph. Layout is automatic and the same for
+  // every member (#17): nobody can drag systems; pan and zoom are local.
+  import {
+    Background,
+    Controls,
+    SvelteFlow,
+    type NodeTypes,
+  } from "@xyflow/svelte";
+  import "@xyflow/svelte/dist/style.css";
+  import { untrack } from "svelte";
+  import { commands, type MapView } from "./bindings";
+  import { flowGraph, type ConnectionEdge, type SystemNode } from "./flow";
+  import SystemNodeCard from "./SystemNode.svelte";
+  import SystemPanel from "./SystemPanel.svelte";
+  import SystemSearch from "./SystemSearch.svelte";
+
+  let { view, onError }: { view: MapView; onError: (e: unknown) => void } =
+    $props();
+
+  const nodeTypes: NodeTypes = { system: SystemNodeCard };
+
+  let selected = $state<number | null>(null);
+  let nodes = $state.raw<SystemNode[]>([]);
+  let edges = $state.raw<ConnectionEdge[]>([]);
+
+  const selectedCard = $derived(
+    view.systems.find((s) => s.id === selected) ?? null,
+  );
+
+  // Lay the whole map out again on every push. Reads `view` and `selected`,
+  // writes `nodes` and `edges`, so the writes are untracked.
+  $effect(() => {
+    const graph = flowGraph(view, selected);
+    untrack(() => {
+      nodes = graph.nodes;
+      edges = graph.edges;
+    });
+  });
+
+  async function addHome(systemId: number) {
+    try {
+      await commands.addHome(view.map_id, systemId);
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  async function pin(systemId: number) {
+    try {
+      await commands.pinSystem(view.map_id, systemId);
+    } catch (e) {
+      onError(e);
+    }
+  }
+</script>
+
+<div class="map-view" class:with-panel={selectedCard !== null}>
+  <div class="toolbar">
+    <div class="tool">
+      <SystemSearch
+        placeholder="Add a home"
+        actionLabel="Add home"
+        onPick={(hit) => addHome(hit.id)}
+      />
+    </div>
+    <div class="tool">
+      <SystemSearch
+        placeholder="Pin a system"
+        actionLabel="Pin"
+        onPick={(hit) => pin(hit.id)}
+      />
+    </div>
+  </div>
+
+  <div class="canvas">
+    {#if view.systems.length === 0}
+      <p class="hint">
+        Add a home to start the map, then select a system to connect it to
+        others.
+      </p>
+    {:else}
+      <SvelteFlow
+        bind:nodes
+        bind:edges
+        {nodeTypes}
+        fitView
+        minZoom={0.2}
+        nodesDraggable={false}
+        nodesConnectable={false}
+        elementsSelectable={true}
+        deleteKey={null}
+        selectionKey={null}
+        multiSelectionKey={null}
+        proOptions={{ hideAttribution: true }}
+        onnodeclick={({ node }) => (selected = Number(node.id))}
+        onpaneclick={() => (selected = null)}
+      >
+        <Background gap={24} />
+        <Controls showLock={false} />
+      </SvelteFlow>
+    {/if}
+  </div>
+
+  {#if selectedCard}
+    {#key selectedCard.id}
+      <SystemPanel
+        mapId={view.map_id}
+        card={selectedCard}
+        onClose={() => (selected = null)}
+        {onError}
+      />
+    {/key}
+  {/if}
+</div>
+
+<style>
+  .map-view {
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .map-view.with-panel {
+    grid-template-columns: 1fr 18rem;
+  }
+
+  .toolbar {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tool {
+    width: 16rem;
+  }
+
+  .canvas {
+    position: relative;
+    min-height: 0;
+  }
+
+  .hint {
+    padding: 1rem;
+    color: var(--muted);
+  }
+
+  .canvas :global(.svelte-flow) {
+    --xy-background-color: var(--bg);
+    --xy-edge-stroke: var(--muted);
+    --xy-edge-stroke-width: 2;
+  }
+
+  /* The app's button padding would squash the control icons. */
+  .canvas :global(.svelte-flow__controls-button) {
+    padding: 4px;
+    border-radius: 0;
+  }
+
+  .canvas :global(.svelte-flow__edge.collapsed path) {
+    opacity: 0.35;
+    stroke-dasharray: 3 5;
+  }
+
+  .canvas :global(.svelte-flow__edge.cross-link path) {
+    stroke-dasharray: 8 4;
+  }
+
+  .canvas :global(.svelte-flow__edge-label) {
+    font-size: 10px;
+    color: var(--muted);
+    background: var(--bg);
+  }
+</style>

@@ -4,13 +4,23 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_esi::{Browser, Characters, Keychain, OsKeychain, SsoConfig, SystemBrowser};
-use polarized_runtime::{Character, Installation, MapName, OpenError};
+use polarized_runtime::{
+    Character, Installation, MapName, Member, OpenError, Status, SystemId, Timestamp,
+};
 use serde::Serialize;
+use tokio::sync::{Notify, broadcast};
+use tokio::task::JoinHandle;
 
 use crate::error::{CommandError, ErrorKind};
-use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, MapId, Notice};
+use crate::map_view;
+use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, MapId, Notice, SystemHit};
+
+/// How long after an `active_map_view` push further changes are held back
+/// and combined into one push (ADR 0008).
+pub const COMBINE_WINDOW: Duration = Duration::from_millis(100);
 
 /// An event the UI receives: a topic or a [`Notice`].
 pub trait UiEvent: tauri_specta::Event + Serialize + Clone + Send + 'static {}
@@ -53,16 +63,28 @@ impl Login {
 /// The open installation plus the UI's view of it.
 ///
 /// Every command takes `&self`, so a `Shell` lives in Tauri's managed state.
+/// Background tasks watch each map's status stream: a change refreshes the
+/// map's name in the `maps` topic and, for the active map, the
+/// `active_map_view` topic.
 pub struct Shell<S> {
+    shared: Arc<Shared<S>>,
+    /// Held while the active map is being changed, so the order settings are
+    /// written in is the order the model changes in.
+    switching: tokio::sync::Mutex<()>,
+    /// The view pusher and one status watcher per map.
+    tasks: Mutex<Vec<JoinHandle<()>>>,
+}
+
+/// What the background tasks share with the commands.
+struct Shared<S> {
     installation: Installation,
     characters: Characters,
     sink: S,
     /// What the topics are built from. Pushes happen while it is locked, so
     /// they reach the sink in the order the model changed.
     model: Mutex<Model>,
-    /// Held while the active map is being changed, so the order settings are
-    /// written in is the order the model changes in.
-    switching: tokio::sync::Mutex<()>,
+    /// Wakes the view pusher: the active map or its contents changed.
+    view_changed: Notify,
 }
 
 #[derive(Debug, Default)]
@@ -116,6 +138,17 @@ impl<S: Sink> Shell<S> {
         sink: S,
         login: Login,
     ) -> Result<Self, OpenError> {
+        Self::open_with_window(data_dir, sink, login, COMBINE_WINDOW).await
+    }
+
+    /// [`Shell::open`] with `active_map_view` changes combined over `window`
+    /// instead of [`COMBINE_WINDOW`], for tests that can't rely on timing.
+    pub async fn open_with_window(
+        data_dir: impl Into<PathBuf>,
+        sink: S,
+        login: Login,
+        window: Duration,
+    ) -> Result<Self, OpenError> {
         let installation = Installation::open(data_dir).await?;
         let characters = Characters::new(
             login.config,
@@ -127,7 +160,8 @@ impl<S: Sink> Shell<S> {
                 .map(|c| (c.id, c.name)),
         );
         let mut model = Model::default();
-        for member in installation.members() {
+        let members = installation.members();
+        for member in &members {
             match member.state().await {
                 Ok(state) => {
                     model
@@ -144,17 +178,24 @@ impl<S: Sink> Shell<S> {
             .active_map
             .filter(|id| model.names.contains_key(id))
             .or_else(|| model.first_map());
-        Ok(Self {
+        let shared = Arc::new(Shared {
             installation,
             characters,
             sink,
             model: Mutex::new(model),
+            view_changed: Notify::new(),
+        });
+        let mut tasks = vec![tokio::spawn(push_views(shared.clone(), window))];
+        tasks.extend(members.into_iter().map(|m| watch(shared.clone(), m)));
+        Ok(Self {
+            shared,
             switching: tokio::sync::Mutex::new(()),
+            tasks: Mutex::new(tasks),
         })
     }
 
     pub fn sink(&self) -> &S {
-        &self.sink
+        &self.shared.sink
     }
 
     /// The `installation` topic's current value.
@@ -172,15 +213,23 @@ impl<S: Sink> Shell<S> {
         self.get_maps().maps
     }
 
+    /// The `active_map_view` topic's current value.
+    pub async fn get_active_map_view(&self) -> Result<topic::ActiveMapView, CommandError> {
+        let active = self.model().active;
+        Ok(self.shared.view(active).await?)
+    }
+
     /// Creates a map named `name` and makes it the active map.
     pub async fn create_map(&self, name: String) -> Result<MapId, CommandError> {
         let name = MapName::new(name)?;
         let _switching = self.switching.lock().await;
-        let member = self.installation.create_map(name.clone()).await?;
+        let member = self.shared.installation.create_map(name.clone()).await?;
         let id = member.map_id();
+        self.tasks()
+            .push(watch(self.shared.clone(), member.clone()));
         if let Err(e) = self.remember_active(id).await {
             // The map exists and is shown; only remembering it failed.
-            self.sink.emit(&Notice::BackgroundFailure {
+            self.sink().emit(&Notice::BackgroundFailure {
                 message: format!("the new map couldn't be remembered as active: {e}"),
             });
         }
@@ -189,6 +238,7 @@ impl<S: Sink> Shell<S> {
         model.active = Some(id);
         self.push_installation(&model);
         self.push_maps(&model);
+        self.shared.view_changed.notify_one();
         Ok(id.into())
     }
 
@@ -204,28 +254,96 @@ impl<S: Sink> Shell<S> {
         model.active = Some(id);
         self.push_installation(&model);
         self.push_maps(&model);
+        self.shared.view_changed.notify_one();
         Ok(())
     }
 
     /// Renames the map `map_id`. Any member can rename a map.
     pub async fn rename_map(&self, map_id: MapId, name: String) -> Result<(), CommandError> {
-        let id = self.known_map(&map_id)?;
+        let member = self.member(&map_id)?;
         let name = MapName::new(name)?;
-        let member = self
-            .installation
-            .member(id)
-            .ok_or_else(|| unknown_map(&map_id))?;
         member.rename(name.clone()).await?;
         let mut model = self.model();
-        model.names.insert(id, name.to_string());
+        model.names.insert(member.map_id(), name.to_string());
         self.push_maps(&model);
         Ok(())
+    }
+
+    /// Adds `system` to the end of the map's home list, adding it to the map
+    /// if needed.
+    pub async fn add_home(&self, map_id: MapId, system: u32) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = map_view::known_system(system)?;
+        member.add_home(system, now()).await?;
+        Ok(())
+    }
+
+    /// Takes `system` off the map's home list. The map's only home can't be
+    /// removed.
+    pub async fn remove_home(&self, map_id: MapId, system: u32) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member.remove_home(SystemId(system)).await?.map_err(|last| {
+            CommandError::new(
+                ErrorKind::InvalidArgument,
+                format!(
+                    "{} is the map's only home; add another home first",
+                    map_view::system_name(last.0)
+                ),
+            )
+        })
+    }
+
+    /// Pins `system`, adding it to the map if needed.
+    pub async fn pin_system(&self, map_id: MapId, system: u32) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = map_view::known_system(system)?;
+        member.pin_system(system, now()).await?;
+        Ok(())
+    }
+
+    /// Unpins `system`. It leaves the view unless it is a home or connected.
+    pub async fn unpin_system(&self, map_id: MapId, system: u32) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member.set_pinned(SystemId(system), false).await?;
+        Ok(())
+    }
+
+    /// Sets the label and notes of `system`, which must be on the map. Blank
+    /// text clears them.
+    pub async fn edit_system(
+        &self,
+        map_id: MapId,
+        system: u32,
+        label: Option<String>,
+        notes: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let blank_to_none = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
+        member
+            .set_label_and_notes(SystemId(system), blank_to_none(label), blank_to_none(notes))
+            .await?;
+        Ok(())
+    }
+
+    /// Connects systems `a` and `b`, adding either to the map if needed.
+    pub async fn add_connection(&self, map_id: MapId, a: u32, b: u32) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let a = map_view::known_system(a)?;
+        let b = map_view::known_system(b)?;
+        member.connect(a, b, now()).await?;
+        Ok(())
+    }
+
+    /// Up to 20 solar systems whose name starts with `query`, ignoring case.
+    pub fn search_systems(&self, query: String) -> Vec<SystemHit> {
+        map_view::search(&query)
     }
 
     /// The `characters` topic's current value.
     pub fn get_characters(&self) -> topic::Characters {
         topic::Characters {
             characters: self
+                .shared
                 .characters
                 .list()
                 .into_iter()
@@ -238,12 +356,13 @@ impl<S: Sink> Shell<S> {
     /// token goes in the OS keychain, its ID and name in installation data.
     /// Logging in a character that is already listed renews its login.
     pub async fn login_character(&self) -> Result<CharacterEntry, CommandError> {
-        let logged_in = self.characters.login().await?;
+        let logged_in = self.shared.characters.login().await?;
         let character = Character {
             id: logged_in.id,
             name: logged_in.name.clone(),
         };
         let saved = self
+            .shared
             .installation
             .update_characters(
                 move |list| match list.iter_mut().find(|c| c.id == character.id) {
@@ -254,7 +373,7 @@ impl<S: Sink> Shell<S> {
             .await;
         if let Err(e) = saved {
             // It isn't listed, so don't keep its token either.
-            let _ = self.characters.logout(logged_in.id).await;
+            let _ = self.shared.characters.logout(logged_in.id).await;
             self.push_characters();
             return Err(e.into());
         }
@@ -266,13 +385,14 @@ impl<S: Sink> Shell<S> {
     /// keychain and the character from installation data.
     pub async fn logout_character(&self, character_id: CharacterId) -> Result<(), CommandError> {
         let CharacterId(id) = character_id;
-        if !self.characters.logout(id).await? {
+        if !self.shared.characters.logout(id).await? {
             return Err(CommandError::new(
                 ErrorKind::UnknownCharacter,
                 format!("character {id} isn't logged in"),
             ));
         }
         let saved = self
+            .shared
             .installation
             .update_characters(move |list| list.retain(|c| c.id != id))
             .await;
@@ -284,8 +404,8 @@ impl<S: Sink> Shell<S> {
     /// Checks every character's login with EVE SSO and pushes their statuses.
     /// The app runs this once at start-up.
     pub async fn check_characters(&self) {
-        for (id, e) in self.characters.check_all().await {
-            self.sink.emit(&Notice::BackgroundFailure {
+        for (id, e) in self.shared.characters.check_all().await {
+            self.sink().emit(&Notice::BackgroundFailure {
                 message: format!("character {id}: {e}"),
             });
         }
@@ -295,13 +415,15 @@ impl<S: Sink> Shell<S> {
     /// Stops every map, saving each one. Commands fail with
     /// [`ErrorKind::ShutDown`] afterwards.
     pub async fn shutdown(&self) {
-        if let Err(e) = self.installation.shutdown().await {
+        self.stop_tasks();
+        if let Err(e) = self.shared.installation.shutdown().await {
             eprintln!("{e}; their changes are applied again on the next start");
         }
     }
 
     async fn remember_active(&self, id: polarized_runtime::MapId) -> Result<(), CommandError> {
-        self.installation
+        self.shared
+            .installation
             .update_settings(move |s| s.active_map = Some(id))
             .await?;
         Ok(())
@@ -316,23 +438,138 @@ impl<S: Sink> Shell<S> {
         }
     }
 
+    fn member(&self, map_id: &MapId) -> Result<Member, CommandError> {
+        let id = self.known_map(map_id)?;
+        self.shared
+            .installation
+            .member(id)
+            .ok_or_else(|| unknown_map(map_id))
+    }
+
     fn push_installation(&self, model: &Model) {
-        self.sink.emit(&model.installation());
+        self.sink().emit(&model.installation());
     }
 
     fn push_maps(&self, model: &Model) {
-        self.sink.emit(&model.maps());
+        self.sink().emit(&model.maps());
     }
 
     fn push_characters(&self) {
         // Read and push under the model lock, so pushes keep their order.
         let _model = self.model();
-        self.sink.emit(&self.get_characters());
+        self.sink().emit(&self.get_characters());
     }
 
     fn model(&self) -> MutexGuard<'_, Model> {
+        self.shared.model()
+    }
+
+    fn tasks(&self) -> MutexGuard<'_, Vec<JoinHandle<()>>> {
+        self.tasks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn stop_tasks(&self) {
+        for task in self.tasks().drain(..) {
+            task.abort();
+        }
+    }
+}
+
+impl<S> Drop for Shell<S> {
+    fn drop(&mut self) {
+        let tasks = self.tasks.get_mut().unwrap_or_else(|e| e.into_inner());
+        for task in tasks.drain(..) {
+            task.abort();
+        }
+    }
+}
+
+impl<S: Sink> Shared<S> {
+    fn model(&self) -> MutexGuard<'_, Model> {
         self.model.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// The view of map `active`, read now.
+    async fn view(
+        &self,
+        active: Option<polarized_runtime::MapId>,
+    ) -> Result<topic::ActiveMapView, polarized_runtime::MemberError> {
+        let Some(member) = active.and_then(|id| self.installation.member(id)) else {
+            return Ok(topic::ActiveMapView { map: None });
+        };
+        let state = member.state().await?;
+        Ok(topic::ActiveMapView {
+            map: Some(map_view::build(member.map_id(), &state)),
+        })
+    }
+
+    /// Pushes the active map's view, unless the active map changed while it
+    /// was being read (a newer push follows then).
+    async fn push_view(&self) {
+        let active = self.model().active;
+        let Ok(view) = self.view(active).await else {
+            return;
+        };
+        let model = self.model();
+        if model.active == active {
+            self.sink.emit(&view);
+        }
+    }
+
+    /// Map `member` changed: refresh its name and, if it is the active map,
+    /// its view.
+    async fn map_changed(&self, member: &Member) {
+        let Ok(state) = member.state().await else {
+            return;
+        };
+        let id = member.map_id();
+        let mut model = self.model();
+        let name = state.meta.name.to_string();
+        if model.names.get(&id) != Some(&name) {
+            model.names.insert(id, name);
+            self.sink.emit(&model.maps());
+        }
+        if model.active == Some(id) {
+            self.view_changed.notify_one();
+        }
+    }
+}
+
+/// Pushes `active_map_view` whenever it may have changed. The first change
+/// is pushed at once; changes in the `window` after a push are combined into
+/// one push at its end.
+async fn push_views<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
+    loop {
+        shared.view_changed.notified().await;
+        shared.push_view().await;
+        // A change during the sleep leaves a permit, so the next
+        // `notified()` returns at once.
+        tokio::time::sleep(window).await;
+    }
+}
+
+/// Follows `member`'s status stream until it closes.
+fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
+    let mut status = member.status();
+    tokio::spawn(async move {
+        loop {
+            match status.recv().await {
+                Ok(Status::Changed { .. }) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                    shared.map_changed(&member).await
+                }
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    })
+}
+
+/// The current time, as the map stores it.
+fn now() -> Timestamp {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    Timestamp(i64::try_from(millis).unwrap_or(i64::MAX))
 }
 
 fn unknown_map(map_id: &MapId) -> CommandError {

@@ -3351,6 +3351,7 @@ version = "0.1.0"
 dependencies = [
  "polarized-esi",
  "polarized-runtime",
+ "polarized-sde",
  "serde",
  "specta",
  "specta-typescript",

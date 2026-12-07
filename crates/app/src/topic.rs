@@ -148,3 +148,80 @@ impl From<polarized_esi::CharacterState> for CharacterEntry {
         }
     }
 }
+
+/// Topic `active_map_view`: the active map's whole view model, rebuilt from
+/// the map on every change. Everything shown is already resolved through
+/// static data, so the UI holds none. Changes are combined: the first in a
+/// burst is pushed at once and the rest within 100 ms go out as one push.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct ActiveMapView {
+    /// `null` when there is no active map.
+    pub map: Option<MapView>,
+}
+
+/// One map as the map view draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct MapView {
+    pub map_id: MapId,
+    pub name: String,
+    /// Home system IDs in the map's home-list order: chains are stacked in
+    /// this order.
+    pub homes: Vec<u32>,
+    /// The systems shown, ordered by ID: every home, every pinned system and
+    /// every system with a connection. A system that is none of these stays
+    /// in the map but isn't shown.
+    pub systems: Vec<SystemCard>,
+    /// Every connection, ordered by ID, collapsed ones included.
+    pub connections: Vec<ConnectionLine>,
+}
+
+/// What a system's card shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SystemCard {
+    /// The EVE solar system ID.
+    pub id: u32,
+    /// The system's name, or its ID when static data doesn't know it.
+    pub name: String,
+    /// Short class: `C1` to `C6`, `C13`, `C14` to `C18`, `HS`, `LS`, `NS`,
+    /// `Pochven` or `Thera`.
+    pub class: Option<String>,
+    pub region: Option<String>,
+    pub statics: Vec<Static>,
+    /// The system effect, such as `Pulsar`.
+    pub effect: Option<String>,
+    pub label: Option<String>,
+    pub notes: Option<String>,
+    pub home: bool,
+    pub pinned: bool,
+}
+
+/// A static wormhole of a system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct Static {
+    /// The hole type, such as `N062`.
+    pub code: String,
+    /// The short class it leads to, as in [`SystemCard::class`].
+    pub leads_to: Option<String>,
+}
+
+/// A connection between two systems on the map.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ConnectionLine {
+    /// `"<low>:<high>"`, the same whichever way it was jumped.
+    pub id: String,
+    /// The lower system ID.
+    pub a: u32,
+    /// The higher system ID.
+    pub b: u32,
+    /// Its wormholes are gone. It still counts for layout until pruned.
+    pub collapsed: bool,
+}
+
+/// A system found by [`search_systems`](crate::Shell::search_systems).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SystemHit {
+    pub id: u32,
+    pub name: String,
+    pub class: Option<String>,
+    pub region: Option<String>,
+}

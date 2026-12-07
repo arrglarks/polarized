@@ -1,0 +1,83 @@
+//! Manual edits that add a system to the map when it isn't there yet: homes,
+//! pins and connections, plus labels and notes.
+
+use polarized_core::{ConnectionId, EditError, LastHome, MapName, SystemId, Timestamp};
+use polarized_runtime::{Installation, Member, MemberError};
+
+const A: SystemId = SystemId(31000001);
+const B: SystemId = SystemId(31000002);
+const C: SystemId = SystemId(31000003);
+
+async fn member(dir: &std::path::Path) -> (Installation, Member) {
+    let installation = Installation::open(dir).await.unwrap();
+    let member = installation
+        .create_map(MapName::new("Home".into()).unwrap())
+        .await
+        .unwrap();
+    (installation, member)
+}
+
+#[tokio::test]
+async fn connecting_adds_missing_systems_and_keeps_existing_ones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    member.pin_system(A, Timestamp(1)).await.unwrap();
+    member
+        .set_label_and_notes(A, Some("Staging".into()), None)
+        .await
+        .unwrap();
+    let mut status = member.status();
+
+    let id = member.connect(B, A, Timestamp(5)).await.unwrap();
+
+    assert_eq!(id, ConnectionId::new(A, B).unwrap());
+    assert!(status.try_recv().is_ok());
+    assert!(status.try_recv().is_err(), "one edit, one Changed");
+    let state = member.state().await.unwrap();
+    assert_eq!(state.systems[&A].label.as_deref(), Some("Staging"));
+    assert!(state.systems[&A].pinned);
+    assert_eq!(state.systems[&A].added_at, Timestamp(1));
+    assert_eq!(state.systems[&B].added_at, Timestamp(5));
+    assert_eq!(state.connections[&id].first_seen, Timestamp(5));
+
+    let err = member.connect(C, C, Timestamp(6)).await.unwrap_err();
+    assert!(matches!(
+        err,
+        MemberError::Edit(EditError::SelfConnection(_))
+    ));
+    assert!(!member.state().await.unwrap().systems.contains_key(&C));
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn homes_are_added_in_order_and_the_last_one_stays() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+
+    member.add_home(B, Timestamp(1)).await.unwrap();
+    member.add_home(A, Timestamp(2)).await.unwrap();
+    member.add_home(B, Timestamp(3)).await.unwrap();
+    let state = member.state().await.unwrap();
+    assert_eq!(state.homes.unwrap().as_slice(), [B, A]);
+    assert!(state.systems.contains_key(&A));
+
+    assert_eq!(member.remove_home(B).await.unwrap(), Ok(()));
+    assert_eq!(member.remove_home(C).await.unwrap(), Ok(()));
+    assert_eq!(member.remove_home(A).await.unwrap(), Err(LastHome(A)));
+    assert_eq!(member.state().await.unwrap().homes.unwrap().as_slice(), [A]);
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn labels_need_the_system_on_the_map() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+
+    let err = member
+        .set_label_and_notes(A, Some("x".into()), None)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, MemberError::Edit(EditError::UnknownSystem(s)) if s == A));
+    installation.shutdown().await.unwrap();
+}
