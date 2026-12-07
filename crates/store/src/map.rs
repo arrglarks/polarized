@@ -34,8 +34,28 @@ pub struct MapRecord {
     pub actor_id: ActorId,
     pub secret: MapSecret,
     /// Which characters are switched on for this map, by EVE character ID.
+    /// A character not listed has [`switch_default`](Self::switch_default).
     #[serde(default)]
     pub switches: BTreeMap<u64, bool>,
+    /// Whether a character not in [`switches`](Self::switches) is switched
+    /// on: `true` for a map created here, `false` for one joined (M2). Files
+    /// written before this field existed are all for created maps.
+    #[serde(default = "switched_on")]
+    pub switch_default: bool,
+}
+
+impl MapRecord {
+    /// Whether `character_id` is switched on for this map.
+    pub fn is_switched_on(&self, character_id: u64) -> bool {
+        self.switches
+            .get(&character_id)
+            .copied()
+            .unwrap_or(self.switch_default)
+    }
+}
+
+fn switched_on() -> bool {
+    true
 }
 
 /// The map secret: whoever holds it can join the map (ADR 0006).
@@ -154,6 +174,19 @@ impl MapFiles {
     /// What `map.json` holds.
     pub fn record(&self) -> &MapRecord {
         &self.record
+    }
+
+    /// Changes `map.json` with `change` and writes it atomically. If the
+    /// write fails, the record is unchanged.
+    pub fn update_record(&mut self, change: impl FnOnce(&mut MapRecord)) -> Result<(), StoreError> {
+        let mut record = self.record.clone();
+        change(&mut record);
+        if record == self.record {
+            return Ok(());
+        }
+        write_json(&self.dir.join(MAP_FILE), &record, Access::Private)?;
+        self.record = record;
+        Ok(())
     }
 
     /// The map's directory, `maps/<map_id>/`.

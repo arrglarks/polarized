@@ -16,6 +16,7 @@ fn record(n: u8) -> MapRecord {
         actor_id: ActorId(vec![n; 16]),
         secret: MapSecret([n + 2; 32]),
         switches: BTreeMap::from([(90000001, true)]),
+        switch_default: true,
     }
 }
 
@@ -188,4 +189,48 @@ fn map_json_is_readable_only_by_its_owner() {
 fn the_map_secret_is_not_shown_in_debug_output() {
     let shown = format!("{:?}", record(1));
     assert!(!shown.contains("3, 3, 3"), "{shown}");
+}
+
+#[test]
+fn an_updated_record_is_found_again_and_stays_private() {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        let mut map = dir.create_map(&record(1), b"snap").unwrap();
+        map.update_record(|r| {
+            r.switches.insert(90000001, false);
+            r.switches.insert(90000002, true);
+        })
+        .unwrap();
+        assert!(!map.record().switches[&90000001]);
+    }
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    let expected = BTreeMap::from([(90000001, false), (90000002, true)]);
+    assert_eq!(map.record().switches, expected);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(map.dir().join("map.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn a_map_json_from_before_switch_defaults_switches_characters_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        let map = dir.create_map(&record(1), b"snap").unwrap();
+        map.dir().join("map.json")
+    };
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    json.as_object_mut().unwrap().remove("switch_default");
+    fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    assert!(map.record().switch_default);
 }
