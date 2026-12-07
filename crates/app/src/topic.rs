@@ -78,20 +78,36 @@ pub struct MapEntry {
 pub enum Notice {
     /// Something that wasn't the direct result of a command went wrong.
     BackgroundFailure { message: String },
+    /// A scanner paste went into a system. Added and updated signatures are
+    /// on the map already; `missing` are only offered for removal (see
+    /// [`SystemCard::offered_for_removal`]).
+    PasteAccepted {
+        map_id: MapId,
+        system_id: u32,
+        /// Shown so a paste into the wrong system is obvious.
+        system_name: String,
+        added: u32,
+        updated: u32,
+        /// Known sig IDs that weren't in the scan.
+        missing: Vec<String>,
+    },
+    /// Text that looked like a scanner paste couldn't be used. Nothing
+    /// changed. Text that doesn't look like a scan is ignored without one.
+    PasteIgnored { reason: String },
 }
 
 /// Topic `active_map_view`: the active map's whole view model, rebuilt from
 /// the map on every change. Everything shown is already resolved through
 /// static data, so the UI holds none. Changes are combined: the first in a
 /// burst is pushed at once and the rest within 100 ms go out as one push.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+#[derive(Debug, Clone, PartialEq, Serialize, Type, Event)]
 pub struct ActiveMapView {
     /// `null` when there is no active map.
     pub map: Option<MapView>,
 }
 
 /// One map as the map view draws it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct MapView {
     pub map_id: MapId,
     pub name: String,
@@ -104,10 +120,13 @@ pub struct MapView {
     pub systems: Vec<SystemCard>,
     /// Every connection, ordered by ID, collapsed ones included.
     pub connections: Vec<ConnectionLine>,
+    /// The selected system: where a scanner paste goes. Only ever one of
+    /// [`MapView::systems`], or `null`.
+    pub selected: Option<u32>,
 }
 
 /// What a system's card shows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct SystemCard {
     /// The EVE solar system ID.
     pub id: u32,
@@ -124,6 +143,93 @@ pub struct SystemCard {
     pub notes: Option<String>,
     pub home: bool,
     pub pinned: bool,
+    /// The system's signatures, ordered by sig ID.
+    pub signatures: Vec<SignatureLine>,
+    /// Sig IDs the last scan pasted here didn't contain, offered for removal
+    /// until the user removes them or the system's signatures next change.
+    /// Empty when there is no offer.
+    pub offered_for_removal: Vec<String>,
+}
+
+/// A signature in a system.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct SignatureLine {
+    /// `ABC-123`.
+    pub sig_id: String,
+    pub scan_group: ScanGroup,
+    pub group: SignatureGroup,
+    pub name: Option<String>,
+    /// Signal strength in percent, `0` to `100`. Signatures added by hand
+    /// start at `0`. Never NaN, so it is typed as a plain number (specta
+    /// would add `| null` for NaN); `u32` only picks that TS type.
+    #[specta(type = u32)]
+    pub signal: f32,
+}
+
+/// The probe scanner's top-level category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum ScanGroup {
+    Signature,
+    Anomaly,
+}
+
+/// What kind of site a signature is; `Unknown` until scanned far enough.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum SignatureGroup {
+    Wormhole,
+    Data,
+    Relic,
+    Gas,
+    Combat,
+    Ore,
+    Unknown,
+}
+
+impl From<polarized_runtime::ScanGroup> for ScanGroup {
+    fn from(g: polarized_runtime::ScanGroup) -> Self {
+        match g {
+            polarized_runtime::ScanGroup::CosmicSignature => Self::Signature,
+            polarized_runtime::ScanGroup::CosmicAnomaly => Self::Anomaly,
+        }
+    }
+}
+
+impl From<ScanGroup> for polarized_runtime::ScanGroup {
+    fn from(g: ScanGroup) -> Self {
+        match g {
+            ScanGroup::Signature => Self::CosmicSignature,
+            ScanGroup::Anomaly => Self::CosmicAnomaly,
+        }
+    }
+}
+
+impl From<polarized_runtime::SignatureGroup> for SignatureGroup {
+    fn from(g: polarized_runtime::SignatureGroup) -> Self {
+        use polarized_runtime::SignatureGroup as G;
+        match g {
+            G::Wormhole => Self::Wormhole,
+            G::Data => Self::Data,
+            G::Relic => Self::Relic,
+            G::Gas => Self::Gas,
+            G::Combat => Self::Combat,
+            G::Ore => Self::Ore,
+            G::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl From<SignatureGroup> for polarized_runtime::SignatureGroup {
+    fn from(g: SignatureGroup) -> Self {
+        match g {
+            SignatureGroup::Wormhole => Self::Wormhole,
+            SignatureGroup::Data => Self::Data,
+            SignatureGroup::Relic => Self::Relic,
+            SignatureGroup::Gas => Self::Gas,
+            SignatureGroup::Combat => Self::Combat,
+            SignatureGroup::Ore => Self::Ore,
+            SignatureGroup::Unknown => Self::Unknown,
+        }
+    }
 }
 
 /// A static wormhole of a system.

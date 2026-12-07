@@ -57,6 +57,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::edit_system,
             commands::add_connection,
             commands::search_systems,
+            commands::select_system,
+            commands::paste_scan,
+            commands::set_signature,
+            commands::remove_signatures,
         ])
         .events(tauri_specta::collect_events![
             topic::Installation,
