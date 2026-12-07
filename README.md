@@ -43,6 +43,6 @@ cd crates/app
 npm --prefix ui exec -- tauri dev
 ```
 
-End-to-end tests in `e2e/` drive the real app (Linux only). They need Xvfb, `webkit2gtk-driver` and `cargo install tauri-driver --version 2.1.0 --locked`; then `npm ci --prefix e2e && npm --prefix e2e run e2e` builds the app with the test-only `e2e` feature and runs them, saving screenshots to `e2e/screenshots/` (or `$E2E_SCREENSHOTS`).
+End-to-end tests in `e2e/` drive the real app (Linux only). They need Xvfb, `webkitgtk-webdriver` (older releases: `webkit2gtk-driver`) and `cargo install tauri-driver --version 2.1.0 --locked`; then `npm ci --prefix e2e && npm --prefix e2e run e2e` builds the app with the test-only `e2e` feature and runs them, saving screenshots to `e2e/screenshots/` (or `$E2E_SCREENSHOTS`).
 
 The UI's TypeScript bindings, `crates/app/ui/src/lib/bindings.ts`, are generated from the Rust commands and events and committed. After changing any of them, regenerate the file with `POLARIZED_UPDATE_BINDINGS=1 cargo test -p polarized-app --test bindings`; CI fails while it is out of date.
