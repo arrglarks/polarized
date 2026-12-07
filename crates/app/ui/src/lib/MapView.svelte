@@ -16,7 +16,7 @@
   import ConnectionPanel from "./ConnectionPanel.svelte";
   import {
     flowGraph,
-    withPilots,
+    withCharacters,
     type ConnectionEdge,
     type SystemNode,
   } from "./flow";
@@ -54,7 +54,7 @@
   let nodes = $state.raw<SystemNode[]>([]);
   let edges = $state.raw<ConnectionEdge[]>([]);
 
-  // Where your characters are. Staleness is worked out from
+  // Where your characters are. Peers' staleness (M2) is worked out from
   // `last_heard_at` on the clock's tick, so time alone never needs a push.
   let presence = $state.raw<Presence | null>(null);
   onMount(() =>
@@ -76,7 +76,7 @@
   $effect(() => {
     const graph = flowGraph(view, selected);
     untrack(() => {
-      nodes = withPilots(graph.nodes, placed.onCards);
+      nodes = withCharacters(graph.nodes, placed.onCards);
       edges = graph.edges;
     });
   });
@@ -85,7 +85,7 @@
   $effect(() => {
     const onCards = placed.onCards;
     untrack(() => {
-      nodes = withPilots(nodes, onCards);
+      nodes = withCharacters(nodes, onCards);
     });
   });
 

@@ -9,7 +9,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use url::Url;
 
-use super::esi::{self, EsiRequest, EsiState, FakePilot, Scripted};
+use super::esi::{self, EsiRequest, EsiState, FakeCharacter, Scripted};
 use super::{Claims, JWKS};
 use crate::http;
 use crate::pkce::{self, Pkce};
@@ -107,20 +107,20 @@ impl FakeSso {
         }
     }
 
-    /// Puts `character_id` where `pilot` says, as ESI will report it.
-    pub fn set_pilot(&self, character_id: u64, pilot: FakePilot) {
-        self.lock().esi.pilots.insert(character_id, pilot);
+    /// Puts `character_id` where `character` says, as ESI will report it.
+    pub fn set_character(&self, character_id: u64, character: FakeCharacter) {
+        self.lock().esi.characters.insert(character_id, character);
     }
 
     /// Changes what ESI reports for `character_id`.
-    pub fn update_pilot(&self, character_id: u64, change: impl FnOnce(&mut FakePilot)) {
+    pub fn update_character(&self, character_id: u64, change: impl FnOnce(&mut FakeCharacter)) {
         let mut state = self.lock();
-        let pilot = state
+        let character = state
             .esi
-            .pilots
+            .characters
             .get_mut(&character_id)
-            .expect("set_pilot first");
-        change(pilot);
+            .expect("set_character first");
+        change(character);
     }
 
     /// The next ESI request for `character_id` is answered with `status`

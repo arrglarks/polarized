@@ -46,12 +46,12 @@ fn data_in_the_current_format_opens_with_its_characters() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(
         tmp.path().join("installation.json"),
-        r#"{ "format_version": 1, "characters": [{ "id": 90000001, "name": "Some Pilot" }], "settings": {} }"#,
+        r#"{ "format_version": 1, "characters": [{ "id": 90000001, "name": "Some Character" }], "settings": {} }"#,
     )
     .unwrap();
 
     let dir = DataDir::open(tmp.path()).unwrap();
-    assert_eq!(dir.installation().characters[0].name, "Some Pilot");
+    assert_eq!(dir.installation().characters[0].name, "Some Character");
 }
 
 #[test]

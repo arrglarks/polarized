@@ -14,7 +14,7 @@ pub(super) const ONLINE_CACHE: u64 = 60;
 
 /// Where a fake character is, as ESI would report it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FakePilot {
+pub struct FakeCharacter {
     pub online: bool,
     pub solar_system_id: u32,
     /// The station it is docked in, if any.
@@ -23,7 +23,7 @@ pub struct FakePilot {
     pub ship_name: String,
 }
 
-impl FakePilot {
+impl FakeCharacter {
     /// Online, in space in `solar_system_id`, flying a Heron.
     pub fn in_space(solar_system_id: u32) -> Self {
         Self {
@@ -63,7 +63,7 @@ pub(super) struct Scripted {
 
 #[derive(Debug)]
 pub(super) struct EsiState {
-    pub pilots: BTreeMap<u64, FakePilot>,
+    pub characters: BTreeMap<u64, FakeCharacter>,
     pub requests: Vec<EsiRequest>,
     /// Per character, responses to send before the real ones.
     pub scripted: BTreeMap<u64, VecDeque<Scripted>>,
@@ -74,7 +74,7 @@ pub(super) struct EsiState {
 impl Default for EsiState {
     fn default() -> Self {
         Self {
-            pilots: BTreeMap::new(),
+            characters: BTreeMap::new(),
             requests: Vec::new(),
             scripted: BTreeMap::new(),
             error_limit: (100, 60),
@@ -149,26 +149,26 @@ pub(super) fn serve(
     if request.header("x-compatibility-date").is_none() {
         return Some(error("400 Bad Request", headers));
     }
-    let Some(pilot) = state.pilots.get(&character_id) else {
+    let Some(character) = state.characters.get(&character_id) else {
         return Some(error("404 Not Found", headers));
     };
     let (body, cache) = match route.as_str() {
         "location" => {
-            let mut body = serde_json::json!({ "solar_system_id": pilot.solar_system_id });
-            if let Some(station) = pilot.station_id {
+            let mut body = serde_json::json!({ "solar_system_id": character.solar_system_id });
+            if let Some(station) = character.station_id {
                 body["station_id"] = station.into();
             }
             (body, LOCATION_CACHE)
         }
         "online" => (
-            serde_json::json!({ "online": pilot.online, "logins": 9001 }),
+            serde_json::json!({ "online": character.online, "logins": 9001 }),
             ONLINE_CACHE,
         ),
         _ => (
             serde_json::json!({
-                "ship_type_id": pilot.ship_type_id,
+                "ship_type_id": character.ship_type_id,
                 "ship_item_id": 1_000_000_000_000u64,
-                "ship_name": pilot.ship_name,
+                "ship_name": character.ship_name,
             }),
             SHIP_CACHE,
         ),

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use polarized_app::topic::{MapId, Notice, SystemCard};
 use polarized_app::{CLIPBOARD_POLL, Clipboard, Login, Shell, Sink, UiEvent};
-use polarized_esi::fake::{FakePilot, FakeSso, MemoryKeychain, NoBrowser};
+use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
 
 const J123555: u32 = 31000709;
@@ -384,7 +384,7 @@ async fn with_no_system_picked_a_copied_scan_goes_to_the_followed_character() {
     let id = shell.create_map("Home".into()).await.unwrap();
     shell.add_home(id.clone(), J123555).await.unwrap();
     shell.add_home(id.clone(), J105443).await.unwrap();
-    sso.set_pilot(90000001, FakePilot::in_space(J105443));
+    sso.set_character(90000001, FakeCharacter::in_space(J105443));
     sso.will_log_in(90000001, "Arr Glarks");
     shell.login_character().await.unwrap();
     shell.poll_characters_at(SystemTime::now()).await;

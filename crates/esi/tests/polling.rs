@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_esi::fake::{EsiRequest, FakePilot, FakeSso, MemoryKeychain};
+use polarized_esi::fake::{EsiRequest, FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_esi::{
     COMPATIBILITY_DATE, CharacterStatus, Characters, Jump, Poller, Presence, USER_AGENT,
 };
@@ -26,8 +26,8 @@ struct Setup {
 }
 
 impl Setup {
-    /// A fake SSO and ESI with `pilots` logged in.
-    async fn new(pilots: &[(u64, FakePilot)]) -> Self {
+    /// A fake SSO and ESI with `in_game` logged in.
+    async fn new(in_game: &[(u64, FakeCharacter)]) -> Self {
         let sso = FakeSso::start().await;
         let characters = Characters::new(
             sso.config(),
@@ -35,9 +35,9 @@ impl Setup {
             Arc::new(sso.browser()),
             vec![],
         );
-        for (id, pilot) in pilots {
-            sso.set_pilot(*id, pilot.clone());
-            sso.will_log_in(*id, &format!("Pilot {id}"));
+        for (id, character) in in_game {
+            sso.set_character(*id, character.clone());
+            sso.will_log_in(*id, &format!("Character {id}"));
             characters.login().await.unwrap();
         }
         let poller = Poller::new(sso.esi_config());
@@ -90,7 +90,7 @@ fn routes(id: u64, names: &[&str]) -> Vec<(u64, String)> {
 
 #[tokio::test]
 async fn every_request_is_unversioned_with_the_pinned_compatibility_date_and_our_user_agent() {
-    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
 
     setup.poll_at(0).await;
 
@@ -106,11 +106,11 @@ async fn every_request_is_unversioned_with_the_pinned_compatibility_date_and_our
 
 #[tokio::test]
 async fn an_offline_character_is_only_asked_whether_it_is_online() {
-    let pilot = FakePilot {
+    let character = FakeCharacter {
         online: false,
-        ..FakePilot::in_space(JITA)
+        ..FakeCharacter::in_space(JITA)
     };
-    let setup = Setup::new(&[(ARR, pilot)]).await;
+    let setup = Setup::new(&[(ARR, character)]).await;
 
     setup.poll_at(0).await;
 
@@ -130,7 +130,7 @@ async fn an_offline_character_is_only_asked_whether_it_is_online() {
 
 #[tokio::test]
 async fn nothing_is_asked_again_before_its_cache_expires() {
-    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
 
     setup.poll_at(0).await;
     assert_eq!(
@@ -157,7 +157,7 @@ async fn nothing_is_asked_again_before_its_cache_expires() {
 
 #[tokio::test]
 async fn an_unchanged_answer_is_asked_for_with_its_etag() {
-    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
     setup.poll_at(0).await;
     setup.sso.clear_esi_requests();
 
@@ -178,10 +178,10 @@ async fn an_unchanged_answer_is_asked_for_with_its_etag() {
 
 #[tokio::test]
 async fn a_change_of_system_is_reported_as_a_jump() {
-    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
     assert_eq!(setup.poll_at(0).await, vec![], "no jump on first sight");
 
-    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J1);
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
     let jumps = setup.poll_at(5).await;
 
     assert_eq!(
@@ -197,16 +197,16 @@ async fn a_change_of_system_is_reported_as_a_jump() {
 
 #[tokio::test]
 async fn a_change_of_system_after_a_gap_in_polling_is_not_a_jump() {
-    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
     setup.poll_at(0).await;
 
     // Nothing polled for a minute (such as the machine sleeping): the old
     // system may be several jumps back.
-    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J1);
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
     assert_eq!(setup.poll_at(60).await, vec![]);
 
     // The new system is the starting point for the next jump.
-    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J2);
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J2);
     assert_eq!(
         setup.poll_at(65).await,
         vec![Jump {
@@ -219,7 +219,7 @@ async fn a_change_of_system_after_a_gap_in_polling_is_not_a_jump() {
 
 #[tokio::test]
 async fn a_change_of_system_after_a_429_pause_is_not_a_jump() {
-    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
     setup.poll_at(0).await;
     setup.sso.fail_next(ARR, 429, Some(30));
     setup.poll_at(5).await;
@@ -228,31 +228,31 @@ async fn a_change_of_system_after_a_429_pause_is_not_a_jump() {
         CharacterStatus::EsiError { .. }
     ));
 
-    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J1);
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
     assert_eq!(setup.poll_at(35).await, vec![]);
     assert_eq!(setup.status(ARR), CharacterStatus::Ok);
 }
 
 #[tokio::test]
 async fn a_change_of_system_after_a_420_pause_is_not_a_jump() {
-    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
     setup.poll_at(0).await;
     setup.sso.fail_next(ARR, 420, Some(40));
     setup.poll_at(5).await;
 
-    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J1);
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
     assert_eq!(setup.poll_at(45).await, vec![]);
 }
 
 #[tokio::test]
 async fn a_change_of_system_while_offline_is_not_a_jump() {
-    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
     setup.poll_at(0).await;
-    setup.sso.update_pilot(ARR, |p| p.online = false);
+    setup.sso.update_character(ARR, |p| p.online = false);
     setup.poll_at(60).await;
     assert_eq!(setup.status(ARR), CharacterStatus::Offline);
 
-    setup.sso.update_pilot(ARR, |p| {
+    setup.sso.update_character(ARR, |p| {
         p.online = true;
         p.solar_system_id = J1;
     });
@@ -265,9 +265,9 @@ async fn a_change_of_system_while_offline_is_not_a_jump() {
 
 #[tokio::test]
 async fn a_docked_character_is_asked_where_it_is_less_often() {
-    let docked = FakePilot {
+    let docked = FakeCharacter {
         station_id: Some(60003760),
-        ..FakePilot::in_space(JITA)
+        ..FakeCharacter::in_space(JITA)
     };
     let setup = Setup::new(&[(ARR, docked)]).await;
     setup.poll_at(0).await;
@@ -282,11 +282,11 @@ async fn a_docked_character_is_asked_where_it_is_less_often() {
 
 #[tokio::test]
 async fn a_character_going_offline_is_shown_offline_and_only_asked_whether_it_is_online() {
-    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
     setup.poll_at(0).await;
     assert_eq!(setup.status(ARR), CharacterStatus::Ok);
 
-    setup.sso.update_pilot(ARR, |p| p.online = false);
+    setup.sso.update_character(ARR, |p| p.online = false);
     setup.poll_at(60).await;
     assert_eq!(setup.status(ARR), CharacterStatus::Offline);
     setup.requested();
@@ -297,7 +297,7 @@ async fn a_character_going_offline_is_shown_offline_and_only_asked_whether_it_is
     setup.poll_at(120).await;
     assert_eq!(setup.requested(), routes(ARR, &["online"]));
 
-    setup.sso.update_pilot(ARR, |p| p.online = true);
+    setup.sso.update_character(ARR, |p| p.online = true);
     setup.poll_at(180).await;
     assert_eq!(setup.status(ARR), CharacterStatus::Ok);
 }
@@ -305,8 +305,8 @@ async fn a_character_going_offline_is_shown_offline_and_only_asked_whether_it_is
 #[tokio::test]
 async fn a_429_pauses_only_that_character_until_retry_after() {
     let setup = Setup::new(&[
-        (ARR, FakePilot::in_space(JITA)),
-        (BEE, FakePilot::in_space(JITA)),
+        (ARR, FakeCharacter::in_space(JITA)),
+        (BEE, FakeCharacter::in_space(JITA)),
     ])
     .await;
     setup.sso.fail_next(ARR, 429, Some(30));
@@ -335,8 +335,8 @@ async fn a_429_pauses_only_that_character_until_retry_after() {
 #[tokio::test]
 async fn a_420_pauses_every_character_until_retry_after() {
     let setup = Setup::new(&[
-        (ARR, FakePilot::in_space(JITA)),
-        (BEE, FakePilot::in_space(JITA)),
+        (ARR, FakeCharacter::in_space(JITA)),
+        (BEE, FakeCharacter::in_space(JITA)),
     ])
     .await;
     setup.sso.fail_next(ARR, 420, Some(40));
@@ -362,8 +362,8 @@ async fn a_420_pauses_every_character_until_retry_after() {
 #[tokio::test]
 async fn polling_stops_until_the_error_window_resets_when_few_errors_are_left() {
     let setup = Setup::new(&[
-        (ARR, FakePilot::in_space(JITA)),
-        (BEE, FakePilot::in_space(JITA)),
+        (ARR, FakeCharacter::in_space(JITA)),
+        (BEE, FakeCharacter::in_space(JITA)),
     ])
     .await;
     setup.sso.set_error_limit(5, 20);
@@ -380,7 +380,7 @@ async fn polling_stops_until_the_error_window_resets_when_few_errors_are_left() 
 
 #[tokio::test]
 async fn a_server_error_is_shown_and_retried_later() {
-    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
     setup.sso.fail_next(ARR, 503, None);
 
     setup.poll_at(0).await;

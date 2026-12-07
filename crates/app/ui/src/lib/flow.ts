@@ -7,8 +7,8 @@ import type { Edge, Node } from "@xyflow/svelte";
 import type { ConnectionLine, MapView, PresenceEntry, SystemCard } from "./bindings";
 import { layout } from "./layout";
 
-/** A system card, with the characters in it (see `withPilots`). */
-export type SystemNode = Node<{ card: SystemCard; pilots?: PresenceEntry[] }, "system">;
+/** A system card, with the characters in it (see `withCharacters`). */
+export type SystemNode = Node<{ card: SystemCard; characters?: PresenceEntry[] }, "system">;
 export type ConnectionEdge = Edge<
   { collapsed: boolean; crossLink: boolean; line: ConnectionLine },
   "connection"
@@ -59,12 +59,12 @@ export function flowGraph(
  * `nodes` with the characters in each system on its card. Leaves the layout
  * alone.
  */
-export function withPilots(
+export function withCharacters(
   nodes: SystemNode[],
   onCards: Map<number, PresenceEntry[]>,
 ): SystemNode[] {
   return nodes.map((n) => ({
     ...n,
-    data: { ...n.data, pilots: onCards.get(n.data.card.id) ?? [] },
+    data: { ...n.data, characters: onCards.get(n.data.card.id) ?? [] },
   }));
 }

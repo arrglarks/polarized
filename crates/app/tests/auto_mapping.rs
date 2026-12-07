@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use polarized_app::topic::{self, CharacterId, MapId, MapSwitch, SwitchOutcome};
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
-use polarized_esi::fake::{FakePilot, FakeSso, MemoryKeychain};
+use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
 const ARR: u64 = 2112625428;
 const JITA: u32 = 30000142;
@@ -72,7 +72,7 @@ impl Setup {
 
     /// Logs Arr in, flying in space in `system`.
     async fn log_in_arr(&self, shell: &Shell<Recorder>, system: u32) {
-        self.sso.set_pilot(ARR, FakePilot::in_space(system));
+        self.sso.set_character(ARR, FakeCharacter::in_space(system));
         self.sso.will_log_in(ARR, "Arr Glarks");
         shell.login_character().await.unwrap();
     }
@@ -123,7 +123,9 @@ async fn a_jump_into_a_wormhole_lands_in_every_map_the_character_is_switched_on_
     let start = SystemTime::now();
     shell.poll_characters_at(start).await;
 
-    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J123555);
+    setup
+        .sso
+        .update_character(ARR, |p| p.solar_system_id = J123555);
     shell
         .poll_characters_at(start + Duration::from_secs(5))
         .await;
@@ -133,7 +135,9 @@ async fn a_jump_into_a_wormhole_lands_in_every_map_the_character_is_switched_on_
     assert_eq!(connections(&shell, &other).await, vec![]);
 
     // Back through the same hole: still one connection.
-    setup.sso.update_pilot(ARR, |p| p.solar_system_id = JITA);
+    setup
+        .sso
+        .update_character(ARR, |p| p.solar_system_id = JITA);
     shell
         .poll_characters_at(start + Duration::from_secs(10))
         .await;
@@ -153,7 +157,7 @@ async fn a_gate_jump_adds_nothing() {
 
     setup
         .sso
-        .update_pilot(ARR, |p| p.solar_system_id = PERIMETER);
+        .update_character(ARR, |p| p.solar_system_id = PERIMETER);
     shell
         .poll_characters_at(start + Duration::from_secs(5))
         .await;
@@ -195,7 +199,9 @@ async fn a_switch_turned_off_stops_auto_mapping_and_stays_off_after_a_restart() 
     assert_eq!(switches(&shell, ARR), off);
     let start = SystemTime::now();
     shell.poll_characters_at(start).await;
-    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J123555);
+    setup
+        .sso
+        .update_character(ARR, |p| p.solar_system_id = J123555);
     shell
         .poll_characters_at(start + Duration::from_secs(5))
         .await;
@@ -333,7 +339,7 @@ async fn going_offline_shows_on_the_characters_topic() {
     let setup = Setup::new().await;
     let shell = setup.open(tmp.path()).await;
     setup.log_in_arr(&shell, JITA).await;
-    setup.sso.update_pilot(ARR, |p| p.online = false);
+    setup.sso.update_character(ARR, |p| p.online = false);
 
     shell.poll_characters_at(SystemTime::now()).await;
 

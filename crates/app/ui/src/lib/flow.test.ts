@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ConnectionLine, MapView, PresenceEntry, SystemCard } from "./bindings";
-import { flowGraph, withPilots } from "./flow";
+import { flowGraph, withCharacters } from "./flow";
 
 const HOME = 31000709;
 const NEXT = 31000007;
@@ -109,7 +109,7 @@ describe("flowGraph", () => {
   });
 });
 
-describe("withPilots", () => {
+describe("withCharacters", () => {
   test("puts each system's characters on its card without moving it", () => {
     const arr: PresenceEntry = {
       character_id: 1,
@@ -124,10 +124,10 @@ describe("withPilots", () => {
       stale: false,
     };
     const { nodes } = flowGraph(view, null);
-    const piloted = withPilots(nodes, new Map([[HOME, [arr]]]));
-    const home = piloted.find((n) => n.id === String(HOME))!;
-    expect(home.data.pilots).toEqual([arr]);
+    const placed = withCharacters(nodes, new Map([[HOME, [arr]]]));
+    const home = placed.find((n) => n.id === String(HOME))!;
+    expect(home.data.characters).toEqual([arr]);
     expect(home.position).toEqual(nodes.find((n) => n.id === String(HOME))!.position);
-    expect(piloted.find((n) => n.id === String(JITA))!.data.pilots).toEqual([]);
+    expect(placed.find((n) => n.id === String(JITA))!.data.characters).toEqual([]);
   });
 });

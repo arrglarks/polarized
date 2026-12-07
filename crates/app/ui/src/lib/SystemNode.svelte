@@ -7,12 +7,12 @@
   let { data, selected }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
   const kind = $derived(classKind(card.class));
-  const pilots = $derived(data.pilots ?? []);
+  const characters = $derived(data.characters ?? []);
   const now = $derived(clock.now);
-  const first = $derived(pilots[0] ?? null);
+  const first = $derived(characters[0] ?? null);
   /** Every character here, one per line, for the tooltip. */
-  const pilotsTitle = $derived(
-    pilots
+  const charactersTitle = $derived(
+    characters
       .map((p) => {
         const ship = shipText(p);
         const line = ship === "" ? p.name : `${p.name}: ${ship}`;
@@ -57,10 +57,10 @@
       {/if}
     </div>
     {#if first}
-      <div class="pilots" class:stale={isStale(first, now)} title={pilotsTitle}>
-        <span class="pilot">{first.name}</span>
+      <div class="characters" class:stale={isStale(first, now)} title={charactersTitle}>
+        <span class="character">{first.name}</span>
         <span class="ship">{shipText(first)}</span>
-        {#if pilots.length > 1}<span class="more">+{pilots.length - 1}</span>{/if}
+        {#if characters.length > 1}<span class="more">+{characters.length - 1}</span>{/if}
       </div>
     {/if}
   </div>
@@ -174,7 +174,7 @@
     max-height: 14px;
   }
 
-  .pilots {
+  .characters {
     display: flex;
     gap: 4px;
     font-size: 11px;
@@ -182,11 +182,11 @@
     overflow: hidden;
   }
 
-  .pilots.stale {
+  .characters.stale {
     opacity: 0.5;
   }
 
-  .pilot {
+  .character {
     font-weight: 600;
     color: var(--accent);
   }

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use polarized_app::topic::{self, CharacterId, MapId, Notice, PresenceEntry, UtcMillis};
 use polarized_app::{Login, Shell, Sink, UiEvent};
-use polarized_esi::fake::{FakePilot, FakeSso, MemoryKeychain};
+use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
 const ARR: u64 = 2112625428;
 const BEE: u64 = 2112625429;
@@ -79,13 +79,13 @@ impl Setup {
 
     /// Logs a character in, flying in space in `system`.
     async fn log_in(&self, shell: &Shell<Recorder>, id: u64, name: &str, system: u32) {
-        self.sso.set_pilot(id, FakePilot::in_space(system));
+        self.sso.set_character(id, FakeCharacter::in_space(system));
         self.sso.will_log_in(id, name);
         shell.login_character().await.unwrap();
     }
 
     fn jump(&self, id: u64, to: u32) {
-        self.sso.update_pilot(id, |p| p.solar_system_id = to);
+        self.sso.update_character(id, |p| p.solar_system_id = to);
     }
 }
 
@@ -250,7 +250,7 @@ async fn with_no_character_available_a_paste_asks_for_a_system() {
     let setup = Setup::new().await;
     let (shell, map_id) = with_map(&setup, tmp.path()).await;
     setup.log_in(&shell, ARR, "Arr Glarks", J123555).await;
-    setup.sso.update_pilot(ARR, |p| p.online = false);
+    setup.sso.update_character(ARR, |p| p.online = false);
     shell.poll_characters_at(SystemTime::now()).await;
 
     let notice = paste(&shell, &map_id, None).await;
@@ -355,7 +355,9 @@ async fn presence_is_pushed_only_on_change_and_at_most_once_a_second() {
     // A burst of changes: the first poll, then three ship renames.
     shell.poll_characters_at(start).await;
     for (i, name) in ["One", "Two", "Three"].into_iter().enumerate() {
-        setup.sso.update_pilot(ARR, |p| p.ship_name = name.into());
+        setup
+            .sso
+            .update_character(ARR, |p| p.ship_name = name.into());
         let at = start + Duration::from_secs(30 * (i as u64 + 1));
         shell.poll_characters_at(at).await;
     }
@@ -442,7 +444,7 @@ async fn an_own_character_that_is_offline_is_stale() {
     let setup = Setup::new().await;
     let (shell, _) = with_map(&setup, tmp.path()).await;
     setup.log_in(&shell, ARR, "Arr Glarks", J123555).await;
-    setup.sso.update_pilot(ARR, |p| p.online = false);
+    setup.sso.update_character(ARR, |p| p.online = false);
 
     shell.poll_characters_at(SystemTime::now()).await;
 
