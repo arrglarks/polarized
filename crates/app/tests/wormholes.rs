@@ -66,10 +66,7 @@ async fn with_connection(dir: &Path) -> (Shell<Recorder>, UiMapId, String) {
     let shell = open(dir).await;
     let id = shell.create_map("Home".into()).await.unwrap();
     shell.add_home(id.clone(), J123555).await.unwrap();
-    shell
-        .add_connection(id.clone(), J123555, J105443)
-        .await
-        .unwrap();
+    shell.connect(id.clone(), J123555, J105443).await.unwrap();
     (shell, id, format!("{J105443}:{J123555}"))
 }
 

@@ -437,15 +437,13 @@ impl<S: Sink> Shell<S> {
     /// Unpins `system`. It leaves the view unless it is a home or connected.
     pub async fn unpin_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        member
-            .set_pinned(map_view::known_system(system)?, false)
-            .await?;
+        member.unpin_system(map_view::known_system(system)?).await?;
         Ok(())
     }
 
     /// Sets the label and notes of `system`, which must be on the map. Blank
     /// text clears them.
-    pub async fn edit_system(
+    pub async fn set_label_and_notes(
         &self,
         map_id: UiMapId,
         system: u32,
@@ -465,12 +463,7 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Connects systems `a` and `b`, adding either to the map if needed.
-    pub async fn add_connection(
-        &self,
-        map_id: UiMapId,
-        a: u32,
-        b: u32,
-    ) -> Result<(), CommandError> {
+    pub async fn connect(&self, map_id: UiMapId, a: u32, b: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let a = map_view::known_system(a)?;
         let b = map_view::known_system(b)?;

@@ -34,7 +34,7 @@
 
   function save(event: SubmitEvent) {
     event.preventDefault();
-    run(() => commands.editSystem(mapId, card.id, label, notes));
+    run(() => commands.setLabelAndNotes(mapId, card.id, label, notes));
   }
 </script>
 
@@ -94,7 +94,7 @@
     <SystemSearch
       placeholder="Connect to a system"
       actionLabel="Connect"
-      onPick={(hit) => run(() => commands.addConnection(mapId, card.id, hit.id))}
+      onPick={(hit) => run(() => commands.connect(mapId, card.id, hit.id))}
     />
   </section>
 </aside>

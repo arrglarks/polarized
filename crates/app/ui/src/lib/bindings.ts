@@ -53,9 +53,9 @@ export const commands = {
 	/**  Unpins `system_id`. */
 	unpinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("unpin_system", { mapId, systemId }, options),
 	/**  Sets a system's label and notes; blank or `null` clears them. */
-	editSystem: (mapId: MapId, systemId: number, label: string | null, notes: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("edit_system", { mapId, systemId, label, notes }, options),
+	setLabelAndNotes: (mapId: MapId, systemId: number, label: string | null, notes: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_label_and_notes", { mapId, systemId, label, notes }, options),
 	/**  Connects two systems, adding either to the map if needed. */
-	addConnection: (mapId: MapId, a: number, b: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_connection", { mapId, a, b }, options),
+	connect: (mapId: MapId, a: number, b: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("connect", { mapId, a, b }, options),
 	/**  Solar systems whose name starts with `query`. */
 	searchSystems: (query: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemHit[]>("search_systems", { query }, options),
 	/**  Selects `system_id` in the map, or clears the selection with `null`. */

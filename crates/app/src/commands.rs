@@ -167,26 +167,28 @@ pub async fn unpin_system(
 /// Sets a system's label and notes; blank or `null` clears them.
 #[tauri::command]
 #[specta::specta]
-pub async fn edit_system(
+pub async fn set_label_and_notes(
     shell: AppShell<'_>,
     map_id: UiMapId,
     system_id: u32,
     label: Option<String>,
     notes: Option<String>,
 ) -> Result<(), CommandError> {
-    shell.edit_system(map_id, system_id, label, notes).await
+    shell
+        .set_label_and_notes(map_id, system_id, label, notes)
+        .await
 }
 
 /// Connects two systems, adding either to the map if needed.
 #[tauri::command]
 #[specta::specta]
-pub async fn add_connection(
+pub async fn connect(
     shell: AppShell<'_>,
     map_id: UiMapId,
     a: u32,
     b: u32,
 ) -> Result<(), CommandError> {
-    shell.add_connection(map_id, a, b).await
+    shell.connect(map_id, a, b).await
 }
 
 /// Solar systems whose name starts with `query`.

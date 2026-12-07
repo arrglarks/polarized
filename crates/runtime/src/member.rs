@@ -256,6 +256,11 @@ impl Member {
         .await
     }
 
+    /// Unpins `system`, which must be on the map. It stays on the map.
+    pub async fn unpin_system(&self, system: SystemId) -> Result<(), MemberError> {
+        self.set_pinned(system, false).await
+    }
+
     /// Sets the label and notes of a system on the map, keeping its pin.
     pub async fn set_label_and_notes(
         &self,

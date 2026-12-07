@@ -128,14 +128,8 @@ async fn a_chain_built_by_hand_survives_a_restart() {
     let (shell, id) = with_map(tmp.path()).await;
 
     shell.add_home(id.clone(), J123555).await.unwrap();
-    shell
-        .add_connection(id.clone(), J123555, J105443)
-        .await
-        .unwrap();
-    shell
-        .add_connection(id.clone(), J105443, JITA)
-        .await
-        .unwrap();
+    shell.connect(id.clone(), J123555, J105443).await.unwrap();
+    shell.connect(id.clone(), J105443, JITA).await.unwrap();
 
     let before = view(&shell).await;
     assert_eq!(before.homes, [J123555]);
@@ -215,10 +209,7 @@ async fn pinning_keeps_an_unconnected_system_on_the_view() {
 
     // A connected system stays when unpinned.
     shell.pin_system(id.clone(), JITA).await.unwrap();
-    shell
-        .add_connection(id.clone(), JITA, J105443)
-        .await
-        .unwrap();
+    shell.connect(id.clone(), JITA, J105443).await.unwrap();
     shell.unpin_system(id.clone(), JITA).await.unwrap();
     assert!(!card(&view(&shell).await, JITA).pinned);
     shell.shutdown().await;
@@ -231,7 +222,7 @@ async fn labels_and_notes_are_kept_when_the_system_is_connected_later() {
     shell.pin_system(id.clone(), J105443).await.unwrap();
 
     shell
-        .edit_system(
+        .set_label_and_notes(
             id.clone(),
             J105443,
             Some("Staging".into()),
@@ -239,10 +230,7 @@ async fn labels_and_notes_are_kept_when_the_system_is_connected_later() {
         )
         .await
         .unwrap();
-    shell
-        .add_connection(id.clone(), J123555, J105443)
-        .await
-        .unwrap();
+    shell.connect(id.clone(), J123555, J105443).await.unwrap();
 
     let v = view(&shell).await;
     let c = card(&v, J105443);
@@ -252,7 +240,7 @@ async fn labels_and_notes_are_kept_when_the_system_is_connected_later() {
 
     // Blank text clears them.
     shell
-        .edit_system(id.clone(), J105443, Some("  ".into()), None)
+        .set_label_and_notes(id.clone(), J105443, Some("  ".into()), None)
         .await
         .unwrap();
     let v = view(&shell).await;
@@ -272,11 +260,15 @@ async fn edits_naming_bad_systems_or_maps_are_refused() {
         ErrorKind::InvalidArgument
     );
     assert_eq!(
-        kind(shell.add_connection(id.clone(), JITA, JITA).await),
+        kind(shell.connect(id.clone(), JITA, JITA).await),
         ErrorKind::InvalidArgument
     );
     assert_eq!(
-        kind(shell.edit_system(id.clone(), JITA, None, None).await),
+        kind(
+            shell
+                .set_label_and_notes(id.clone(), JITA, None, None)
+                .await
+        ),
         ErrorKind::InvalidArgument,
         "Jita isn't on the map"
     );
@@ -300,13 +292,10 @@ async fn every_edit_naming_a_system_static_data_doesnt_know_is_refused_alike() {
         ("pin_system", shell.pin_system(id.clone(), bad).await),
         ("unpin_system", shell.unpin_system(id.clone(), bad).await),
         (
-            "edit_system",
-            shell.edit_system(id.clone(), bad, None, None).await,
+            "set_label_and_notes",
+            shell.set_label_and_notes(id.clone(), bad, None, None).await,
         ),
-        (
-            "add_connection",
-            shell.add_connection(id.clone(), JITA, bad).await,
-        ),
+        ("connect", shell.connect(id.clone(), JITA, bad).await),
         (
             "select_system",
             shell.select_system(id.clone(), Some(bad)).await,
