@@ -37,6 +37,7 @@ use std::path::Path;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
+mod args;
 mod clipboard;
 mod commands;
 mod error;

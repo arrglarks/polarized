@@ -9,7 +9,6 @@ use polarized_runtime::{
 };
 use polarized_sde::{EffectKind, Sde};
 
-use crate::error::{CommandError, ErrorKind};
 use crate::topic::{
     ConnectionLine, EstimateTimes, HoleTypeDetails, Kilograms, MapView, MassReport, Reported,
     SignatureLine, Static, SystemCard, SystemHit, WormholeLine,
@@ -169,28 +168,6 @@ pub(crate) fn search(query: &str) -> Vec<SystemHit> {
             }
         })
         .collect()
-}
-
-/// `id` as a system ID, if static data knows the system.
-pub(crate) fn known_system(id: u32) -> Result<SystemId, CommandError> {
-    let id = SystemId(id);
-    match Sde::embedded().system(id) {
-        Some(_) => Ok(id),
-        None => Err(CommandError::new(
-            ErrorKind::InvalidArgument,
-            format!("there is no solar system with ID {id}"),
-        )),
-    }
-}
-
-/// `text` as a hole type static data knows, such as `H296` or `K162`.
-pub(crate) fn known_hole_type(text: &str) -> Result<HoleType, CommandError> {
-    let invalid = |e: &dyn std::fmt::Display| CommandError::new(ErrorKind::InvalidArgument, e);
-    let hole_type = HoleType::parse(text).map_err(|e| invalid(&e))?;
-    match Sde::embedded().hole_type(&hole_type) {
-        Some(_) => Ok(hole_type),
-        None => Err(invalid(&format!("there is no wormhole type {hole_type}"))),
-    }
 }
 
 /// The name of `id`, or the ID itself when static data doesn't know it.
