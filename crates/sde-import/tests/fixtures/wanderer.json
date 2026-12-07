@@ -1,0 +1,5 @@
+[
+	{"wanderers": ["G024"], "solarSystemID": 31002318, "statics": ["E175"], "systemName": "J111613", "effectName": "Cataclysmic Variable"},
+	{"wanderers": [], "solarSystemID": 31000005, "statics": ["F135"], "systemName": "Thera", "effectName": null},
+	{"wanderers": [], "solarSystemID": 31000001, "statics": ["G024"], "systemName": "Sentinel", "effectName": "Red Giant"}
+]

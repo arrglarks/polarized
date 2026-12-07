@@ -23,6 +23,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "polarized-sde"
+version = "0.1.0"
+dependencies = [
+ "polarized-core",
+]
+
+[[package]]
+name = "polarized-sde-import"
+version = "0.1.0"
+dependencies = [
+ "polarized-core",
+ "polarized-sde",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"

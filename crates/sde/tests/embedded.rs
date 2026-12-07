@@ -1,0 +1,157 @@
+//! Spot checks of the bundled data, and `core`'s rules running against it.
+
+use std::time::Duration;
+
+use polarized_core::{
+    Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, GateGraph, HoleType, HoleTypes, LifeStatus,
+    SigId, SystemId, TargetClass, Timestamp, Wormhole, estimate, should_map_jump,
+};
+use polarized_sde::{Effect, EffectKind, Sde};
+
+const JITA: SystemId = SystemId(30_000_142);
+const PERIMETER: SystemId = SystemId(30_000_144);
+const AMARR: SystemId = SystemId(30_002_187);
+const THERA: SystemId = SystemId(31_000_005);
+const J111613: SystemId = SystemId(31_002_318);
+const J105443: SystemId = SystemId(31_000_007);
+const SENTINEL_MZ: SystemId = SystemId(31_000_001);
+
+fn sde() -> &'static Sde {
+    Sde::embedded()
+}
+
+fn hole(code: &str) -> HoleType {
+    HoleType::parse(code).unwrap()
+}
+
+#[test]
+fn the_embedded_data_loads_with_its_sources() {
+    let sde = sde();
+    assert!(sde.systems().len() > 8000);
+    assert_eq!(
+        sde.sources().wanderer_commit,
+        "e57b355cf400677bc3da2b1213eebede22fbada6"
+    );
+    assert!(!sde.sources().sde_build.is_empty());
+}
+
+#[test]
+fn a_j_space_system_has_its_class_statics_and_effect() {
+    let j = sde().system(J111613).unwrap();
+    assert_eq!(j.name, "J111613");
+    assert_eq!(j.class, Some(TargetClass::Wormhole(5)));
+    assert_eq!(j.statics, [hole("E175")]);
+    assert_eq!(
+        j.effect,
+        Some(Effect {
+            kind: EffectKind::CataclysmicVariable,
+            class: 5
+        })
+    );
+
+    let c1 = sde().system(J105443).unwrap();
+    assert_eq!(c1.class, Some(TargetClass::Wormhole(1)));
+    assert_eq!(c1.statics, [hole("Z060")]);
+    assert_eq!(c1.effect, None);
+}
+
+#[test]
+fn thera_resolves_by_id() {
+    let thera = sde().system(THERA).unwrap();
+    assert_eq!(thera.name, "Thera");
+    assert_eq!(thera.class, Some(TargetClass::Thera));
+    assert_eq!(thera.statics, [hole("E587"), hole("Q063"), hole("V898")]);
+}
+
+#[test]
+fn a_renamed_drifter_system_resolves_by_id_with_its_statics() {
+    let drifter = sde().system(SENTINEL_MZ).unwrap();
+    assert_eq!(drifter.name, "Sentinel MZ");
+    assert_eq!(drifter.class, Some(TargetClass::Wormhole(14)));
+    assert_eq!(drifter.statics, [hole("D382")]);
+}
+
+#[test]
+fn a_system_has_its_region() {
+    let jita = sde().system(JITA).unwrap();
+    assert_eq!(sde().region(jita.region).unwrap().name, "The Forge");
+    assert_eq!(jita.class, Some(TargetClass::HighSec));
+}
+
+#[test]
+fn gate_neighbours_are_adjacent_and_others_are_not() {
+    assert!(sde().are_gate_neighbours(JITA, PERIMETER));
+    assert!(sde().are_gate_neighbours(PERIMETER, JITA));
+    assert!(!sde().are_gate_neighbours(JITA, AMARR));
+    assert!(!sde().are_gate_neighbours(JITA, THERA));
+}
+
+#[test]
+fn h296_has_its_lifetime_mass_and_target() {
+    let h296 = sde().lookup(&hole("H296")).unwrap();
+    assert_eq!(h296.lifetime, Duration::from_secs(24 * 3600));
+    assert_eq!(h296.max_mass_kg, 3_300_000_000);
+    assert_eq!(h296.max_jump_mass_kg, 2_000_000_000);
+    assert_eq!(h296.target, Some(TargetClass::Wormhole(5)));
+}
+
+#[test]
+fn k162_is_a_known_type_with_no_lifetime_mass_or_target_of_its_own() {
+    let k162 = sde().hole_type(&hole("K162")).unwrap();
+    assert_eq!(k162.type_id, 30831);
+    assert_eq!(k162.info, None);
+    assert_eq!(sde().lookup(&hole("K162")), None);
+}
+
+#[test]
+fn should_map_jump_works_against_the_real_gate_graph() {
+    assert!(!should_map_jump(JITA, PERIMETER, sde()));
+    assert!(should_map_jump(JITA, AMARR, sde()), "not gate neighbours");
+    assert!(should_map_jump(JITA, THERA, sde()));
+    assert!(should_map_jump(J111613, J105443, sde()));
+}
+
+fn at(hours: i64) -> Timestamp {
+    Timestamp::from_unix_millis(1_800_000_000_000 + hours * 3_600_000)
+}
+
+#[test]
+fn estimates_use_the_real_hole_types() {
+    let mut connection = Connection {
+        id: ConnectionId::new(J111613, J105443).unwrap(),
+        low_wormhole: Wormhole {
+            sig_id: Some(SigId::parse("ABC-123").unwrap()),
+            hole_type: Some(hole("K162")),
+        },
+        high_wormhole: Wormhole {
+            sig_id: None,
+            hole_type: Some(hole("H296")),
+        },
+        first_seen: at(0),
+        eol: None,
+        mass: None,
+        collapsed: None,
+    };
+
+    let e = estimate(&connection, sde(), DEFAULT_EOL_THRESHOLD, at(1)).unwrap();
+    assert_eq!(e.status, LifeStatus::Fresh);
+    assert_eq!(e.eol_at, at(20));
+    assert_eq!(e.expires_at, at(24));
+
+    // A lone K162 gives nothing to go on.
+    connection.high_wormhole.hole_type = None;
+    assert_eq!(
+        estimate(&connection, sde(), DEFAULT_EOL_THRESHOLD, at(1)),
+        None
+    );
+}
+
+#[test]
+fn name_search_finds_a_system_from_a_short_prefix() {
+    let first = |prefix| sde().search(prefix).next().map(|s| s.name.as_str());
+    assert_eq!(first("jit"), Some("Jita"));
+    assert_eq!(first("THER"), Some("Thera"));
+    assert_eq!(first("j11161"), Some("J111613"));
+    assert_eq!(first("sentinel"), Some("Sentinel MZ"));
+    assert!(sde().search("zzzz").next().is_none());
+}

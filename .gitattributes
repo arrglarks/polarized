@@ -1,0 +1,2 @@
+# Generated static data is embedded byte for byte; keep it LF on every OS.
+crates/sde/data/static.tsv -text

@@ -1,0 +1,11 @@
+[package]
+name = "polarized-sde"
+description = "Static EVE data bundled with Polarized: systems, regions, the gate graph, wormhole classes, statics, effects and hole types."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+polarized-core = { path = "../core" }

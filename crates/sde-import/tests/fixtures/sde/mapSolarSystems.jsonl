@@ -1,0 +1,7 @@
+{"_key": 30000142, "constellationID": 20000020, "name": {"en": "Jita"}, "regionID": 10000002, "securityStatus": 0.945913, "stargateIDs": [50001248]}
+{"_key": 30000144, "constellationID": 20000020, "name": {"en": "Perimeter"}, "regionID": 10000002, "securityStatus": 0.935, "stargateIDs": [50001249]}
+{"_key": 30000145, "constellationID": 20000020, "name": {"en": "New Caldari"}, "regionID": 10000002, "securityStatus": 0.95}
+{"_key": 31000001, "constellationID": 21000001, "name": {"en": "Sentinel MZ"}, "regionID": 11000001, "securityStatus": -1.0, "wormholeClassID": 14}
+{"_key": 31000005, "constellationID": 21000324, "name": {"en": "Thera"}, "regionID": 11000031, "securityStatus": -0.99}
+{"_key": 31002318, "constellationID": 21000001, "name": {"en": "J111613"}, "regionID": 11000001, "securityStatus": -0.99}
+{"_key": 32000001, "constellationID": 22000001, "name": {"en": "AD001"}, "regionID": 12000001, "securityStatus": -1.0}
