@@ -105,6 +105,595 @@ h	Z142	30706	960	3300000000	2000000000	9
 h	Z457	30710	960	2000000000	375000000	4
 h	Z647	30671	960	500000000	62000000	1
 h	Z971	30579	960	100000000	62000000	1
+t	582	Bantam
+t	583	Condor
+t	584	Griffin
+t	585	Slasher
+t	586	Probe
+t	587	Rifter
+t	588	Reaper
+t	589	Executioner
+t	590	Inquisitor
+t	591	Tormentor
+t	592	Navitas
+t	593	Tristan
+t	594	Incursus
+t	595	Gallente Police Ship
+t	596	Impairor
+t	597	Punisher
+t	598	Breacher
+t	599	Burst
+t	600	Minmatar Peacekeeper Ship
+t	601	Ibis
+t	602	Kestrel
+t	603	Merlin
+t	605	Heron
+t	606	Velator
+t	607	Imicus
+t	608	Atron
+t	609	Maulus
+t	613	Devourer
+t	614	Fury
+t	615	Immolator
+t	616	Medusa
+t	617	Echo
+t	618	Lynx
+t	619	Swordspine
+t	620	Osprey
+t	621	Caracal
+t	622	Stabber
+t	623	Moa
+t	624	Maller
+t	625	Augoror
+t	626	Vexor
+t	627	Thorax
+t	628	Arbitrator
+t	629	Rupture
+t	630	Bellicose
+t	631	Scythe
+t	632	Blackbird
+t	633	Celestis
+t	634	Exequror
+t	635	Opux Luxury Yacht
+t	638	Raven
+t	639	Tempest
+t	640	Scorpion
+t	641	Megathron
+t	642	Apocalypse
+t	643	Armageddon
+t	644	Typhoon
+t	645	Dominix
+t	648	Badger
+t	649	Tayra
+t	650	Nereus
+t	651	Hoarder
+t	652	Mammoth
+t	653	Wreathe
+t	654	Kryos
+t	655	Epithal
+t	656	Miasmos
+t	657	Iteron Mark V
+t	670	Capsule
+t	671	Erebus
+t	672	Caldari Shuttle
+t	1233	Polaris Enigma Frigate
+t	1896	Concord Police Frigate
+t	1898	Concord SWAT Frigate
+t	1900	Concord Army Frigate
+t	1902	Concord Special Ops Frigate
+t	1904	Concord Police Cruiser
+t	1912	Concord Police Battleship
+t	1914	Concord Special Ops Battleship
+t	1916	Concord SWAT Battleship
+t	1918	Concord Army Battleship
+t	1944	Bestower
+t	2006	Omen
+t	2078	Zephyr
+t	2161	Crucifier
+t	2834	Utu
+t	2836	Adrestia
+t	2863	Primae
+t	2998	Noctis
+t	3514	Revenant
+t	3516	Malice
+t	3518	Vangel
+t	3532	Echelon
+t	3628	Nation
+t	3751	SOCT 1
+t	3753	SOCT 2
+t	3756	Gnosis
+t	3764	Leviathan
+t	3766	Vigil
+t	3768	Amarr Police Frigate
+t	4005	Scorpion Ishukone Watch
+t	4302	Oracle
+t	4306	Naga
+t	4308	Talos
+t	4310	Tornado
+t	4363	Miasmos Quafe Ultra Edition
+t	4388	Miasmos Quafe Ultramarine Edition
+t	9854	Polaris Inspector Frigate
+t	9858	Polaris Centurion TEST
+t	9860	Polaris Legatus Frigate
+t	9862	Polaris Centurion Frigate
+t	11011	Guardian-Vexor
+t	11019	Cockroach
+t	11129	Gallente Shuttle
+t	11132	Minmatar Shuttle
+t	11134	Amarr Shuttle
+t	11172	Helios
+t	11174	Keres
+t	11176	Crow
+t	11178	Raptor
+t	11182	Cheetah
+t	11184	Crusader
+t	11186	Malediction
+t	11188	Anathema
+t	11190	Sentinel
+t	11192	Buzzard
+t	11194	Kitsune
+t	11196	Claw
+t	11198	Stiletto
+t	11200	Taranis
+t	11202	Ares
+t	11365	Vengeance
+t	11371	Wolf
+t	11373	Blade
+t	11375	Erinye
+t	11377	Nemesis
+t	11379	Hawk
+t	11381	Harpy
+t	11383	Gatherer
+t	11387	Hyena
+t	11389	Kishar
+t	11393	Retribution
+t	11400	Jaguar
+t	11567	Avatar
+t	11936	Apocalypse Imperial Issue
+t	11938	Armageddon Imperial Issue
+t	11940	Gold Magnate
+t	11942	Silver Magnate
+t	11957	Falcon
+t	11959	Rook
+t	11961	Huginn
+t	11963	Rapier
+t	11965	Pilgrim
+t	11969	Arazu
+t	11971	Lachesis
+t	11978	Scimitar
+t	11985	Basilisk
+t	11987	Guardian
+t	11989	Oneiros
+t	11993	Cerberus
+t	11995	Onyx
+t	11999	Vagabond
+t	12003	Zealot
+t	12005	Ishtar
+t	12011	Eagle
+t	12013	Broadsword
+t	12015	Muninn
+t	12017	Devoter
+t	12019	Sacrilege
+t	12021	Phobos
+t	12023	Deimos
+t	12032	Manticore
+t	12034	Hound
+t	12036	Dagger
+t	12038	Purifier
+t	12042	Ishkur
+t	12044	Enyo
+t	12729	Crane
+t	12731	Bustard
+t	12733	Prorator
+t	12735	Prowler
+t	12743	Viator
+t	12745	Occator
+t	12747	Mastodon
+t	12753	Impel
+t	13202	Megathron Federate Issue
+t	16227	Ferox
+t	16229	Brutix
+t	16231	Cyclone
+t	16233	Prophecy
+t	16236	Coercer
+t	16238	Cormorant
+t	16240	Catalyst
+t	16242	Thrasher
+t	17360	Immovable Enigma
+t	17476	Covetor
+t	17478	Retriever
+t	17480	Procurer
+t	17619	Caldari Navy Hookbill
+t	17634	Caracal Navy Issue
+t	17636	Raven Navy Issue
+t	17703	Imperial Navy Slicer
+t	17705	Khanid Navy Frigate
+t	17707	Mordus Frigate
+t	17709	Omen Navy Issue
+t	17713	Stabber Fleet Issue
+t	17715	Gila
+t	17718	Phantasm
+t	17720	Cynabal
+t	17722	Vigilant
+t	17726	Apocalypse Navy Issue
+t	17728	Megathron Navy Issue
+t	17732	Tempest Fleet Issue
+t	17736	Nightmare
+t	17738	Machariel
+t	17740	Vindicator
+t	17812	Republic Fleet Firetail
+t	17841	Federation Navy Comet
+t	17843	Vexor Navy Issue
+t	17918	Rattlesnake
+t	17920	Bhaalgorn
+t	17922	Ashimmu
+t	17924	Succubus
+t	17926	Cruor
+t	17928	Daredevil
+t	17930	Worm
+t	17932	Dramiel
+t	19720	Revelation
+t	19722	Naglfar
+t	19724	Moros
+t	19726	Phoenix
+t	19744	Sigil
+t	20125	Curse
+t	20183	Providence
+t	20185	Charon
+t	20187	Obelisk
+t	20189	Fenrir
+t	21097	Goru's Shuttle
+t	21628	Guristas Shuttle
+t	22428	Redeemer
+t	22430	Sin
+t	22436	Widow
+t	22440	Panther
+t	22442	Eos
+t	22444	Sleipnir
+t	22446	Vulture
+t	22448	Absolution
+t	22452	Heretic
+t	22456	Sabre
+t	22460	Eris
+t	22464	Flycatcher
+t	22466	Astarte
+t	22468	Claymore
+t	22470	Nighthawk
+t	22474	Damnation
+t	22544	Hulk
+t	22546	Skiff
+t	22548	Mackinaw
+t	22852	Hel
+t	23757	Archon
+t	23773	Ragnarok
+t	23911	Thanatos
+t	23913	Nyx
+t	23915	Chimera
+t	23917	Wyvern
+t	23919	Aeon
+t	24483	Nidhoggur
+t	24688	Rokh
+t	24690	Hyperion
+t	24692	Abaddon
+t	24694	Maelstrom
+t	24696	Harbinger
+t	24698	Drake
+t	24700	Myrmidon
+t	24702	Hurricane
+t	25560	Opux Dragoon Yacht
+t	26840	Raven State Issue
+t	26842	Tempest Tribal Issue
+t	27299	Civilian Amarr Shuttle
+t	27301	Civilian Caldari Shuttle
+t	27303	Civilian Gallente Shuttle
+t	27305	Civilian Minmatar Shuttle
+t	28352	Rorqual
+t	28606	Orca
+t	28659	Paladin
+t	28661	Kronos
+t	28665	Vargur
+t	28710	Golem
+t	28844	Rhea
+t	28846	Nomad
+t	28848	Anshar
+t	28850	Ark
+t	29248	Magnate
+t	29266	Apotheosis
+t	29328	Amarr Media Shuttle
+t	29330	Caldari Media Shuttle
+t	29332	Gallente Media Shuttle
+t	29334	Minmatar Media Shuttle
+t	29336	Scythe Fleet Issue
+t	29337	Augoror Navy Issue
+t	29340	Osprey Navy Issue
+t	29344	Exequror Navy Issue
+t	29984	Tengu
+t	29986	Legion
+t	29988	Proteus
+t	29990	Loki
+t	30842	InterBus Shuttle
+t	32207	Freki
+t	32209	Mimir
+t	32305	Armageddon Navy Issue
+t	32307	Dominix Navy Issue
+t	32309	Scorpion Navy Issue
+t	32311	Typhoon Fleet Issue
+t	32788	Cambion
+t	32790	Etana
+t	32811	Miasmos Amastris Edition
+t	32840	InterBus Catalyst
+t	32842	Intaki Syndicate Catalyst
+t	32844	Inner Zone Shipping Catalyst
+t	32846	Quafe Catalyst
+t	32848	Aliastra Catalyst
+t	32872	Algos
+t	32874	Dragoon
+t	32876	Corax
+t	32878	Talwar
+t	32880	Venture
+t	32983	Sukuuvestaa Heron
+t	32985	Inner Zone Shipping Imicus
+t	32987	Sarum Magnate
+t	32989	Vherokior Probe
+t	33079	Hematos
+t	33081	Taipan
+t	33083	Violator
+t	33099	Nefantar Thrasher
+t	33151	Brutix Navy Issue
+t	33153	Drake Navy Issue
+t	33155	Harbinger Navy Issue
+t	33157	Hurricane Fleet Issue
+t	33190	Tash-Murkon Magnate
+t	33328	Capsule - Genolution 'Auroral' 197-variant
+t	33395	Moracha
+t	33397	Chremoas
+t	33468	Astero
+t	33470	Stratios
+t	33472	Nestor
+t	33513	Leopard
+t	33553	Stratios Emergency Responder
+t	33623	Abaddon Tash-Murkon Edition
+t	33625	Abaddon Kador Edition
+t	33627	Rokh Nugoeihuvi Edition
+t	33629	Rokh Wiyrkomi Edition
+t	33631	Maelstrom Nefantar Edition
+t	33633	Maelstrom Krusual Edition
+t	33635	Hyperion Aliastra Edition
+t	33637	Hyperion Inner Zone Shipping Edition
+t	33639	Omen Kador Edition
+t	33641	Omen Tash-Murkon Edition
+t	33643	Caracal Nugoeihuvi Edition
+t	33645	Caracal Wiyrkomi Edition
+t	33647	Stabber Nefantar Edition
+t	33649	Stabber Krusual Edition
+t	33651	Thorax Aliastra Edition
+t	33653	Thorax Inner Zone Shipping Edition
+t	33655	Punisher Kador Edition
+t	33657	Punisher Tash-Murkon Edition
+t	33659	Merlin Nugoeihuvi Edition
+t	33661	Merlin Wiyrkomi Edition
+t	33663	Rifter Nefantar Edition
+t	33665	Rifter Krusual Edition
+t	33667	Incursus Aliastra Edition
+t	33669	Incursus Inner Zone Shipping Edition
+t	33673	Whiptail
+t	33675	Chameleon
+t	33677	Police Pursuit Comet
+t	33683	Mackinaw ORE Development Edition
+t	33685	Orca ORE Development Edition
+t	33687	Rorqual ORE Development Edition
+t	33689	Iteron Inner Zone Shipping Edition
+t	33691	Tayra Wiyrkomi Edition
+t	33693	Mammoth Nefantar Edition
+t	33695	Bestower Tash-Murkon Edition
+t	33697	Prospect
+t	33816	Garmur
+t	33818	Orthrus
+t	33820	Barghest
+t	33869	Brutix Serpentis Edition
+t	33871	Cyclone Thukker Tribe Edition
+t	33873	Ferox Guristas Edition
+t	33875	Prophecy Blood Raiders Edition
+t	33877	Catalyst Serpentis Edition
+t	33879	Coercer Blood Raiders Edition
+t	33881	Cormorant Guristas Edition
+t	33883	Thrasher Thukker Tribe Edition
+t	34118	Megathron Quafe Edition
+t	34151	Rattlesnake Victory Edition
+t	34213	Apocalypse Blood Raider Edition
+t	34215	Apocalypse Kador Edition
+t	34217	Apocalypse Tash-Murkon Edition
+t	34219	Paladin Blood Raider Edition
+t	34221	Paladin Kador Edition
+t	34223	Paladin Tash-Murkon Edition
+t	34225	Raven Guristas Edition
+t	34227	Raven Kaalakiota Edition
+t	34229	Raven Nugoeihuvi Edition
+t	34231	Golem Guristas Edition
+t	34233	Golem Kaalakiota Edition
+t	34235	Golem Nugoeihuvi Edition
+t	34237	Megathron Police Edition
+t	34239	Megathron Inner Zone Shipping Edition
+t	34241	Kronos Police Edition
+t	34243	Kronos Quafe Edition
+t	34245	Kronos Inner Zone Shipping Edition
+t	34247	Tempest Justice Edition
+t	34249	Tempest Krusual Edition
+t	34251	Tempest Nefantar Edition
+t	34253	Vargur Justice Edition
+t	34255	Vargur Krusual Edition
+t	34257	Vargur Nefantar Edition
+t	34317	Confessor
+t	34328	Bowhead
+t	34339	Moros Interbus Edition
+t	34341	Naglfar Justice Edition
+t	34343	Phoenix Wiyrkomi Edition
+t	34345	Revelation Sarum Edition
+t	34441	Dominix Quafe Edition
+t	34443	Tristan Quafe Edition
+t	34445	Vexor Quafe Edition
+t	34457	末日沙场级YC117年特别版
+t	34459	地狱天使级YC117年特别版
+t	34461	马克瑞级YC117年特别版
+t	34463	响尾蛇级YC117年特别版
+t	34465	多米尼克斯级YC117年特别版
+t	34467	万王宝座级YC117年特别版
+t	34469	乌鸦级YC117年特别版
+t	34471	灾难级YC117年特别版
+t	34473	幼龙级YC117年特别版
+t	34475	毒蜥级YC117年特别版
+t	34477	银鹰级YC117年特别版
+t	34479	伊什塔级YC117年特别版
+t	34496	Council Diplomatic Shuttle
+t	34562	Svipul
+t	34590	Victorieux Luxury Yacht
+t	34828	Jackdaw
+t	35683	Hecate
+t	35779	Imp
+t	35781	Fiend
+t	37135	Endurance
+t	37453	Crucifier Navy Issue
+t	37454	Vigil Fleet Issue
+t	37455	Griffin Navy Issue
+t	37456	Maulus Navy Issue
+t	37457	Deacon
+t	37458	Kirin
+t	37459	Thalia
+t	37460	Scalpel
+t	37480	Bifrost
+t	37481	Pontifex
+t	37482	Stork
+t	37483	Magus
+t	37604	Apostle
+t	37605	Minokawa
+t	37606	Lif
+t	37607	Ninazu
+t	42124	Vehement
+t	42125	Vendetta
+t	42126	Vanquisher
+t	42132	Vanguard
+t	42133	Venerable
+t	42241	Molok
+t	42242	Dagon
+t	42243	Chemosh
+t	42244	Porpoise
+t	42245	Rabisu
+t	42246	Caedes
+t	42685	Sunesis
+t	44993	Pacifier
+t	44995	Enforcer
+t	44996	Marshal
+t	45530	Virtuoso
+t	45531	Victor
+t	45534	Monitor
+t	45645	Loggerhead
+t	45647	Caiman
+t	45649	Komodo
+t	47269	Damavik
+t	47270	Vedmak
+t	47271	Leshak
+t	47466	Praxis
+t	47727	GFX Test Vargur 1/2
+t	47728	GFX Test Vargur 2/2
+t	48635	Tiamat
+t	48636	Hydra
+t	48648	Citizen Venture
+t	49710	Kikimora
+t	49711	Drekavac
+t	49712	Rodiva
+t	49713	Zarmazd
+t	52250	Nergal
+t	52252	Ikitursa
+t	52254	Draugur
+t	52267	Test Site Maller
+t	52907	Zirnitra
+t	54731	Skybreaker
+t	54732	Stormbringer
+t	54733	Thunderchild
+t	58745	AIR Civilian Astero
+t	60764	Laelaps
+t	60765	Raiju
+t	64034	Boobook
+t	72811	Cyclone Fleet Issue
+t	72812	Ferox Navy Issue
+t	72869	Myrmidon Navy Issue
+t	72872	Prophecy Navy Issue
+t	72903	Probe Fleet Issue
+t	72904	Heron Navy Issue
+t	72907	Magnate Navy Issue
+t	72913	Imicus Navy Issue
+t	73787	Naglfar Fleet Issue
+t	73789	Coercer Navy Issue
+t	73790	Revelation Navy Issue
+t	73792	Moros Navy Issue
+t	73793	Phoenix Navy Issue
+t	73794	Thrasher Fleet Issue
+t	73795	Cormorant Navy Issue
+t	73796	Catalyst Navy Issue
+t	74141	Geri
+t	74316	Bestla
+t	77114	Metamorphosis
+t	77281	Hubris
+t	77283	Bane
+t	77284	Karura
+t	77288	Valravn
+t	77726	Cybele
+t	78333	Mekubal
+t	78366	Alligator
+t	78367	Mamba
+t	78369	Khizriel
+t	78414	Shapash
+t	78576	Azariel
+t	81008	Squall
+t	81040	Avalanche
+t	81046	Deluge
+t	81047	Torrent
+t	85062	Sidewinder
+t	85086	Cenotaph
+t	85087	Tholos
+t	85229	Cobra
+t	85236	Python
+t	87381	Sarathiel
+t	88001	Babaroga
+t	89240	Pioneer
+t	89607	Odysseus
+t	89647	Pioneer Consortium Issue
+t	89648	Venture Consortium Issue
+t	89649	Outrider
+t	89807	Anhinga
+t	89808	Skua
+t	91174	Perseverance
+t	91775	Dragoon Navy Issue
+t	91849	Algos Navy Issue
+t	91857	Corax Navy Issue
+t	91858	Talwar Fleet Issue
+t	92282	Tenzin YC128 Campaign Bus
+t	92283	Moreau YC128 Campaign Bus
+t	92284	Roden YC128 Campaign Bus
+t	92822	Salvation
+t	92823	Simurgh
+t	92824	Gaia
+t	92825	Ymir
+t	95629	Oracle Navy Issue
+t	95630	Naga Navy Issue
+t	95631	Talos Navy Issue
+t	95632	Tornado Fleet Issue
+t	95741	Akoman
+t	95859	Academy Merlin
+t	95860	Academy Incursus
+t	95861	Academy Probe
+t	95862	Academy Venture
+t	97266	Academy Kestrel
+t	97267	Academy Tristan
+t	97268	Academy Rifter
+t	97269	Academy Breacher
+t	97270	Academy Punisher
+t	97271	Academy Tormentor
+t	97272	Academy Heron
+t	97273	Academy Imicus
+t	97274	Academy Magnate
+t	97793	Herald
+t	97904	Penitence
 r	10000001	Derelik
 s	30000001	Tanoo	0.858324	7			30000003 30000005 30000007
 s	30000002	Lashesih	0.751689	7			30000005 30002973

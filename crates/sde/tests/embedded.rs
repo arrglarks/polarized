@@ -155,3 +155,10 @@ fn name_search_finds_a_system_from_a_short_prefix() {
     assert_eq!(first("sentinel"), Some("Sentinel MZ"));
     assert!(sde().search("zzzz").next().is_none());
 }
+
+#[test]
+fn ship_types_have_their_names() {
+    assert_eq!(sde().ship_type_name(587), Some("Rifter"));
+    assert_eq!(sde().ship_type_name(670), Some("Capsule"));
+    assert_eq!(sde().ship_type_name(34), None);
+}
