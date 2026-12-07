@@ -1,0 +1,494 @@
+//! Polling ESI for each character's location, online status and ship.
+//!
+//! # ESI's limits (checked against CCP's docs, December 2026)
+//!
+//! - **Rate limits** are token buckets per *rate-limit group* and *user*. For
+//!   authenticated routes the user is `<application ID>:<character ID>`, so
+//!   every installation shares Polarized's client ID but each character has
+//!   its own buckets: one user's polling never eats into another's. (Only
+//!   unauthenticated routes are keyed by source IP.) Location, online and
+//!   ship are all in group `char-location`: 1200 tokens per 15-minute
+//!   floating window. A 2xx costs 2 tokens, a 304 costs 1, a 4xx 5 and a
+//!   5xx none. An empty bucket answers **429** with `Retry-After`, for that
+//!   character only, so a 429 pauses only that character.
+//! - **The error limit** (100 non-2xx/3xx responses per minute, shown in
+//!   `X-ESI-Error-Limit-Remain` / `-Reset`) is older and coarser: once it is
+//!   used up ESI answers **420** on every route until the window resets. CCP's
+//!   docs don't say what it is keyed on; it is not per character, so a 420
+//!   pauses every character, and the poller stops early when few errors are
+//!   left. CCP bans clients that ignore it (bans are by IP).
+//! - **Caches**: location and ship are cached for 5 s, online status for
+//!   60 s. A route is never asked again before its `Expires`, and `ETag` /
+//!   `If-None-Match` turns an unchanged answer into a cheaper 304.
+//!
+//! The intervals below stay far inside the budget: in space a character
+//! costs at most 12 location + 2 ship + 1 online requests a minute, which is
+//! under 30 tokens a minute (450 per 15 minutes, of 1200) even if every
+//! answer is a 200. Docked characters are asked every 15 s, offline ones only
+//! whether they are online, once a minute.
+//!
+//! # Routes
+//!
+//! Unversioned (`/characters/{id}/location`, no `/latest/`), with the
+//! `X-Compatibility-Date` header pinned to [`COMPATIBILITY_DATE`] so a newer
+//! ESI keeps answering in the shape this code expects, and Polarized's
+//! [`USER_AGENT`](crate::USER_AGENT).
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use reqwest::StatusCode;
+use reqwest::header::{ACCEPT, ETAG, EXPIRES, HeaderMap, IF_NONE_MATCH, RETRY_AFTER};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use url::Url;
+
+use crate::USER_AGENT;
+use crate::characters::{CharacterStatus, Characters};
+
+/// The ESI compatibility date every request is pinned to (sent as
+/// `X-Compatibility-Date`). The location, online and ship routes have the
+/// same shape at every date ESI lists up to this one.
+pub const COMPATIBILITY_DATE: &str = "2026-11-19";
+
+/// How often an online character in space is asked where it is: ESI's
+/// cache time for the route.
+pub const LOCATION_INTERVAL: Duration = Duration::from_secs(5);
+/// How often a docked character is asked where it is. Undocking and jumping
+/// twice takes longer than this, so no jump is missed.
+pub const DOCKED_LOCATION_INTERVAL: Duration = Duration::from_secs(15);
+/// How often an online character is asked what it is flying.
+pub const SHIP_INTERVAL: Duration = Duration::from_secs(30);
+/// How often each character is asked whether it is online: ESI's cache time.
+pub const ONLINE_INTERVAL: Duration = Duration::from_secs(60);
+/// How long to wait after a failure that gave no `Retry-After`.
+pub const DEFAULT_RETRY: Duration = Duration::from_secs(60);
+/// Polling stops until the error window resets when this few errors are
+/// left in it.
+pub const ERROR_LIMIT_FLOOR: u32 = 10;
+
+/// Where ESI is.
+#[derive(Debug, Clone)]
+pub struct EsiConfig {
+    /// The root the routes hang off, ending in `/`.
+    pub base_url: Url,
+}
+
+impl EsiConfig {
+    /// The real ESI.
+    pub fn eve() -> Self {
+        Self {
+            base_url: Url::parse("https://esi.evetech.net/").expect("a valid built-in URL"),
+        }
+    }
+}
+
+/// Where a character is and in what, as last polled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Presence {
+    pub online: bool,
+    /// The last system ESI reported, `None` until it has been asked.
+    pub solar_system_id: Option<u32>,
+    /// Docked in a station or structure.
+    pub docked: bool,
+    pub ship_type_id: Option<u32>,
+    pub ship_name: Option<String>,
+}
+
+/// A character's system changed between two polls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Jump {
+    pub character_id: u64,
+    pub from: u32,
+    pub to: u32,
+}
+
+/// What one [`Poller::poll`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Polled {
+    /// Systems changed, in the order seen.
+    pub jumps: Vec<Jump>,
+    /// Some character's status or presence changed.
+    pub changed: bool,
+}
+
+/// Polls ESI for every logged-in character.
+///
+/// Call [`poll`](Self::poll) often (every second suits); each call asks
+/// only for what is due, honouring cache expiry, `Retry-After` and the error
+/// limit, and puts trouble in the characters' statuses on [`Characters`]:
+/// `Offline`, or `EsiError { retry_at }`.
+pub struct Poller {
+    config: EsiConfig,
+    http: reqwest::Client,
+    state: tokio::sync::Mutex<PollState>,
+    presence: Mutex<BTreeMap<u64, Presence>>,
+}
+
+#[derive(Default)]
+struct PollState {
+    tracks: BTreeMap<u64, Track>,
+    /// The error limit is (nearly) used up: nothing is asked before this.
+    paused_until: Option<SystemTime>,
+}
+
+#[derive(Default)]
+struct Track {
+    online: Cached<Online>,
+    location: Cached<Location>,
+    ship: Cached<Ship>,
+    /// After a 429 or a failure, this character waits until then.
+    retry_at: Option<SystemTime>,
+}
+
+struct Cached<T> {
+    value: Option<T>,
+    etag: Option<String>,
+    expires: Option<SystemTime>,
+    fetched: Option<SystemTime>,
+}
+
+impl<T> Default for Cached<T> {
+    fn default() -> Self {
+        Self {
+            value: None,
+            etag: None,
+            expires: None,
+            fetched: None,
+        }
+    }
+}
+
+impl<T> Cached<T> {
+    /// Whether it may be asked again at `now`: its cache has expired and at
+    /// least `interval` has passed since it was last asked.
+    fn due(&self, now: SystemTime, interval: Duration) -> bool {
+        self.expires.is_none_or(|e| now >= e) && self.fetched.is_none_or(|f| now >= f + interval)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Online {
+    online: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Location {
+    solar_system_id: u32,
+    station_id: Option<u64>,
+    structure_id: Option<u64>,
+}
+
+impl Location {
+    fn docked(&self) -> bool {
+        self.station_id.is_some() || self.structure_id.is_some()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Ship {
+    ship_type_id: u32,
+    ship_name: String,
+}
+
+/// Why a character's poll stopped.
+enum Failure {
+    /// The access token couldn't be had; [`Characters`] set the status.
+    Token,
+    /// 429: this character's bucket is empty.
+    RateLimited(Duration),
+    /// 420: the error limit is used up, for every character.
+    ErrorLimited(Duration),
+    /// Anything else: try this character again later.
+    Other(Duration),
+}
+
+impl Poller {
+    pub fn new(config: EsiConfig) -> Self {
+        let http = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .timeout(Duration::from_secs(10))
+            .build()
+            .expect("the HTTP client builds");
+        Self {
+            config,
+            http,
+            state: tokio::sync::Mutex::new(PollState::default()),
+            presence: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// What `character_id` was last seen doing, if it has been polled.
+    pub fn presence(&self, character_id: u64) -> Option<Presence> {
+        self.lock_presence().get(&character_id).cloned()
+    }
+
+    /// Asks ESI whatever is due at `now` for every character in
+    /// `characters`, one character after another, and reports the jumps
+    /// seen. Characters whose login has expired, or that are waiting for a
+    /// retry, are skipped.
+    pub async fn poll(&self, characters: &Characters, now: SystemTime) -> Polled {
+        let list = characters.list();
+        let mut state = self.state.lock().await;
+        let PollState {
+            tracks,
+            paused_until,
+        } = &mut *state;
+        let mut polled = Polled::default();
+        tracks.retain(|id, _| list.iter().any(|c| c.id == *id));
+        self.lock_presence()
+            .retain(|id, _| list.iter().any(|c| c.id == *id));
+        if paused_until.is_some_and(|until| now < until) {
+            return polled;
+        }
+        *paused_until = None;
+
+        for character in &list {
+            let id = character.id;
+            match character.status {
+                CharacterStatus::TokenExpired => continue,
+                CharacterStatus::EsiError { retry_at } if retry_at > millis(now) => continue,
+                _ => {}
+            }
+            let track = tracks.entry(id).or_default();
+            if track.retry_at.is_some_and(|at| now < at) {
+                continue;
+            }
+            track.retry_at = None;
+            let result = self
+                .poll_one(characters, id, track, now, paused_until)
+                .await;
+            let status = match result {
+                Ok(jump) => {
+                    polled.jumps.extend(jump);
+                    let presence = track.presence();
+                    let mut all = self.lock_presence();
+                    if all.get(&id) != Some(&presence) {
+                        all.insert(id, presence.clone());
+                        polled.changed = true;
+                    }
+                    if presence.online {
+                        CharacterStatus::Ok
+                    } else {
+                        CharacterStatus::Offline
+                    }
+                }
+                Err(Failure::Token) => {
+                    polled.changed = true;
+                    continue;
+                }
+                Err(Failure::RateLimited(wait) | Failure::Other(wait)) => {
+                    let retry_at = now + wait;
+                    track.retry_at = Some(retry_at);
+                    CharacterStatus::EsiError {
+                        retry_at: millis(retry_at),
+                    }
+                }
+                Err(Failure::ErrorLimited(wait)) => {
+                    let retry_at = now + wait;
+                    *paused_until = Some(retry_at);
+                    for c in &list {
+                        polled.changed |= characters.set_polled_status(
+                            c.id,
+                            CharacterStatus::EsiError {
+                                retry_at: millis(retry_at),
+                            },
+                        );
+                    }
+                    break;
+                }
+            };
+            polled.changed |= characters.set_polled_status(id, status);
+            if paused_until.is_some() {
+                // Few errors left: stop before using them up.
+                break;
+            }
+        }
+        polled
+    }
+
+    /// Asks what is due for one character. Returns its jump, if it moved.
+    async fn poll_one(
+        &self,
+        characters: &Characters,
+        id: u64,
+        track: &mut Track,
+        now: SystemTime,
+        paused_until: &mut Option<SystemTime>,
+    ) -> Result<Option<Jump>, Failure> {
+        let online_due = track.online.due(now, ONLINE_INTERVAL);
+        let was_online = track.online.value.as_ref().is_some_and(|o| o.online);
+        if !online_due && !was_online {
+            return Ok(None);
+        }
+        let token = characters
+            .access_token(id)
+            .await
+            .map_err(|_| Failure::Token)?;
+        let mut ask = Ask {
+            poller: self,
+            id,
+            token: token.secret(),
+            now,
+            paused_until,
+        };
+        if online_due {
+            ask.fetch("online", &mut track.online).await?;
+        }
+        if !track.online.value.as_ref().is_some_and(|o| o.online) {
+            return Ok(None);
+        }
+        let mut jump = None;
+        let docked = track.location.value.as_ref().is_some_and(Location::docked);
+        let interval = if docked {
+            DOCKED_LOCATION_INTERVAL
+        } else {
+            LOCATION_INTERVAL
+        };
+        if track.location.due(now, interval) {
+            let before = track.location.value.as_ref().map(|l| l.solar_system_id);
+            ask.fetch("location", &mut track.location).await?;
+            let after = track.location.value.as_ref().map(|l| l.solar_system_id);
+            if let (Some(from), Some(to)) = (before, after)
+                && from != to
+            {
+                jump = Some(Jump {
+                    character_id: id,
+                    from,
+                    to,
+                });
+            }
+        }
+        if track.ship.due(now, SHIP_INTERVAL) {
+            ask.fetch("ship", &mut track.ship).await?;
+        }
+        Ok(jump)
+    }
+
+    fn lock_presence(&self) -> MutexGuard<'_, BTreeMap<u64, Presence>> {
+        self.presence.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Track {
+    fn presence(&self) -> Presence {
+        let location = self.location.value.as_ref();
+        let ship = self.ship.value.as_ref();
+        Presence {
+            online: self.online.value.as_ref().is_some_and(|o| o.online),
+            solar_system_id: location.map(|l| l.solar_system_id),
+            docked: location.is_some_and(Location::docked),
+            ship_type_id: ship.map(|s| s.ship_type_id),
+            ship_name: ship.map(|s| s.ship_name.clone()),
+        }
+    }
+}
+
+/// One character's requests within a poll.
+struct Ask<'a> {
+    poller: &'a Poller,
+    id: u64,
+    token: &'a str,
+    now: SystemTime,
+    paused_until: &'a mut Option<SystemTime>,
+}
+
+impl Ask<'_> {
+    /// Asks `/characters/{id}/{route}` and updates `cached`.
+    async fn fetch<T: DeserializeOwned>(
+        &mut self,
+        route: &str,
+        cached: &mut Cached<T>,
+    ) -> Result<(), Failure> {
+        if self.paused_until.is_some() {
+            // Few errors left: ask again once the window resets.
+            return Ok(());
+        }
+        let url = self
+            .poller
+            .config
+            .base_url
+            .join(&format!("characters/{}/{route}", self.id))
+            .expect("a valid route");
+        let mut request = self
+            .poller
+            .http
+            .get(url)
+            .bearer_auth(self.token)
+            .header("X-Compatibility-Date", COMPATIBILITY_DATE)
+            .header(ACCEPT, "application/json");
+        if let Some(etag) = &cached.etag {
+            request = request.header(IF_NONE_MATCH, etag);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|_| Failure::Other(DEFAULT_RETRY))?;
+        let status = response.status();
+        let headers = response.headers().clone();
+        self.note_error_limit(&headers);
+        match status {
+            StatusCode::NOT_MODIFIED => {}
+            s if s.is_success() => {
+                let value = response
+                    .json::<T>()
+                    .await
+                    .map_err(|_| Failure::Other(DEFAULT_RETRY))?;
+                cached.value = Some(value);
+                cached.etag = header(&headers, ETAG).map(str::to_string);
+            }
+            s if s.as_u16() == 420 => {
+                let wait = seconds(&headers, RETRY_AFTER.as_str())
+                    .or_else(|| seconds(&headers, "x-esi-error-limit-reset"))
+                    .unwrap_or(DEFAULT_RETRY);
+                return Err(Failure::ErrorLimited(wait));
+            }
+            StatusCode::TOO_MANY_REQUESTS => {
+                let wait = seconds(&headers, RETRY_AFTER.as_str()).unwrap_or(DEFAULT_RETRY);
+                return Err(Failure::RateLimited(wait));
+            }
+            _ => {
+                let wait = seconds(&headers, RETRY_AFTER.as_str()).unwrap_or(DEFAULT_RETRY);
+                return Err(Failure::Other(wait));
+            }
+        }
+        cached.fetched = Some(self.now);
+        cached.expires = cache_time(&headers).map(|t| self.now + t);
+        Ok(())
+    }
+
+    /// Pauses all polling until the error window resets when few errors are
+    /// left in it.
+    fn note_error_limit(&mut self, headers: &HeaderMap) {
+        let remain =
+            header(headers, "x-esi-error-limit-remain").and_then(|v| v.parse::<u32>().ok());
+        if remain.is_some_and(|r| r <= ERROR_LIMIT_FLOOR) {
+            let reset = seconds(headers, "x-esi-error-limit-reset").unwrap_or(DEFAULT_RETRY);
+            *self.paused_until = Some(self.now + reset);
+        }
+    }
+}
+
+fn header(headers: &HeaderMap, name: impl reqwest::header::AsHeaderName) -> Option<&str> {
+    headers.get(name)?.to_str().ok().map(str::trim)
+}
+
+/// A header holding whole seconds, such as `Retry-After`.
+fn seconds(headers: &HeaderMap, name: &str) -> Option<Duration> {
+    header(headers, name)?.parse().ok().map(Duration::from_secs)
+}
+
+/// How long the answer stays cached: `Expires - Date`, so a wrong local
+/// clock doesn't matter.
+fn cache_time(headers: &HeaderMap) -> Option<Duration> {
+    let date = httpdate::parse_http_date(header(headers, "date")?).ok()?;
+    let expires = httpdate::parse_http_date(header(headers, EXPIRES)?).ok()?;
+    expires.duration_since(date).ok()
+}
+
+/// `time` as Unix milliseconds.
+fn millis(time: SystemTime) -> i64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}

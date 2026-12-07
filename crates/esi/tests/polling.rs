@@ -1,0 +1,325 @@
+//! Polling characters' location, online status and ship from a fake ESI.
+//!
+//! Each poll is given the time it runs at, so tests step through minutes
+//! without waiting. The fake's cache headers are relative to its real clock,
+//! and the poller only uses their difference (`Expires - Date`).
+
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use polarized_esi::fake::{EsiRequest, FakePilot, FakeSso, MemoryKeychain};
+use polarized_esi::{
+    COMPATIBILITY_DATE, CharacterStatus, Characters, Jump, Poller, Presence, USER_AGENT,
+};
+
+const ARR: u64 = 2112625428;
+const BEE: u64 = 90000001;
+const JITA: u32 = 30000142;
+const J1: u32 = 31000001;
+
+struct Setup {
+    sso: FakeSso,
+    characters: Characters,
+    poller: Poller,
+    start: SystemTime,
+}
+
+impl Setup {
+    /// A fake SSO and ESI with `pilots` logged in.
+    async fn new(pilots: &[(u64, FakePilot)]) -> Self {
+        let sso = FakeSso::start().await;
+        let characters = Characters::new(
+            sso.config(),
+            Arc::new(MemoryKeychain::default()),
+            Arc::new(sso.browser()),
+            vec![],
+        );
+        for (id, pilot) in pilots {
+            sso.set_pilot(*id, pilot.clone());
+            sso.will_log_in(*id, &format!("Pilot {id}"));
+            characters.login().await.unwrap();
+        }
+        let poller = Poller::new(sso.esi_config());
+        Self {
+            sso,
+            characters,
+            poller,
+            start: SystemTime::now(),
+        }
+    }
+
+    /// Polls as if `secs` seconds had passed since the setup.
+    async fn poll_at(&self, secs: u64) -> Vec<Jump> {
+        self.poller
+            .poll(&self.characters, self.start + Duration::from_secs(secs))
+            .await
+            .jumps
+    }
+
+    /// The routes requested since the last call, as `(character, route)`.
+    fn requested(&self) -> Vec<(u64, String)> {
+        let requests = self.sso.esi_requests();
+        self.sso.clear_esi_requests();
+        requests
+            .into_iter()
+            .map(|r| (r.character_id, r.route))
+            .collect()
+    }
+
+    fn status(&self, id: u64) -> CharacterStatus {
+        self.characters
+            .list()
+            .into_iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .status
+    }
+
+    fn millis_at(&self, secs: u64) -> i64 {
+        (self.start + Duration::from_secs(secs))
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+    }
+}
+
+fn routes(id: u64, names: &[&str]) -> Vec<(u64, String)> {
+    names.iter().map(|n| (id, n.to_string())).collect()
+}
+
+#[tokio::test]
+async fn every_request_is_unversioned_with_the_pinned_compatibility_date_and_our_user_agent() {
+    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+
+    setup.poll_at(0).await;
+
+    let requests: Vec<EsiRequest> = setup.sso.esi_requests();
+    assert!(!requests.is_empty());
+    for r in &requests {
+        assert!(r.path.starts_with(&format!("/characters/{ARR}/")), "{r:?}");
+        assert_eq!(r.header("x-compatibility-date"), Some(COMPATIBILITY_DATE));
+        assert_eq!(r.header("user-agent"), Some(USER_AGENT));
+        assert!(r.header("authorization").unwrap().starts_with("Bearer "));
+    }
+}
+
+#[tokio::test]
+async fn an_offline_character_is_only_asked_whether_it_is_online() {
+    let pilot = FakePilot {
+        online: false,
+        ..FakePilot::in_space(JITA)
+    };
+    let setup = Setup::new(&[(ARR, pilot)]).await;
+
+    setup.poll_at(0).await;
+
+    assert_eq!(setup.requested(), routes(ARR, &["online"]));
+    assert_eq!(setup.status(ARR), CharacterStatus::Offline);
+    assert_eq!(
+        setup.poller.presence(ARR),
+        Some(Presence {
+            online: false,
+            solar_system_id: None,
+            docked: false,
+            ship_type_id: None,
+            ship_name: None,
+        })
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_asked_again_before_its_cache_expires() {
+    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+
+    setup.poll_at(0).await;
+    assert_eq!(
+        setup.requested(),
+        routes(ARR, &["online", "location", "ship"])
+    );
+
+    setup.poll_at(4).await;
+    assert_eq!(setup.requested(), vec![], "location is cached for 5 s");
+
+    setup.poll_at(5).await;
+    assert_eq!(setup.requested(), routes(ARR, &["location"]));
+
+    setup.poll_at(30).await;
+    assert_eq!(setup.requested(), routes(ARR, &["location", "ship"]));
+
+    setup.poll_at(60).await;
+    assert_eq!(
+        setup.requested(),
+        routes(ARR, &["online", "location", "ship"]),
+        "online is cached for 60 s"
+    );
+}
+
+#[tokio::test]
+async fn an_unchanged_answer_is_asked_for_with_its_etag() {
+    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+    setup.sso.clear_esi_requests();
+
+    let polled = setup
+        .poller
+        .poll(&setup.characters, setup.start + Duration::from_secs(5))
+        .await;
+
+    let request = setup.sso.esi_requests().pop().unwrap();
+    assert_eq!(request.route, "location");
+    assert!(request.header("if-none-match").is_some());
+    assert!(!polled.changed);
+    assert_eq!(
+        setup.poller.presence(ARR).unwrap().solar_system_id,
+        Some(JITA)
+    );
+}
+
+#[tokio::test]
+async fn a_change_of_system_is_reported_as_a_jump() {
+    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    assert_eq!(setup.poll_at(0).await, vec![], "no jump on first sight");
+
+    setup.sso.update_pilot(ARR, |p| p.solar_system_id = J1);
+    let jumps = setup.poll_at(5).await;
+
+    assert_eq!(
+        jumps,
+        vec![Jump {
+            character_id: ARR,
+            from: JITA,
+            to: J1
+        }]
+    );
+    assert_eq!(setup.poll_at(10).await, vec![]);
+}
+
+#[tokio::test]
+async fn a_docked_character_is_asked_where_it_is_less_often() {
+    let docked = FakePilot {
+        station_id: Some(60003760),
+        ..FakePilot::in_space(JITA)
+    };
+    let setup = Setup::new(&[(ARR, docked)]).await;
+    setup.poll_at(0).await;
+    setup.requested();
+    assert!(setup.poller.presence(ARR).unwrap().docked);
+
+    setup.poll_at(10).await;
+    assert_eq!(setup.requested(), vec![]);
+    setup.poll_at(15).await;
+    assert_eq!(setup.requested(), routes(ARR, &["location"]));
+}
+
+#[tokio::test]
+async fn a_character_going_offline_is_shown_offline_and_only_asked_whether_it_is_online() {
+    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+    assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+
+    setup.sso.update_pilot(ARR, |p| p.online = false);
+    setup.poll_at(60).await;
+    assert_eq!(setup.status(ARR), CharacterStatus::Offline);
+    setup.requested();
+
+    setup.poll_at(65).await;
+    setup.poll_at(90).await;
+    assert_eq!(setup.requested(), vec![]);
+    setup.poll_at(120).await;
+    assert_eq!(setup.requested(), routes(ARR, &["online"]));
+
+    setup.sso.update_pilot(ARR, |p| p.online = true);
+    setup.poll_at(180).await;
+    assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+}
+
+#[tokio::test]
+async fn a_429_pauses_only_that_character_until_retry_after() {
+    let setup = Setup::new(&[
+        (ARR, FakePilot::in_space(JITA)),
+        (BEE, FakePilot::in_space(JITA)),
+    ])
+    .await;
+    setup.sso.fail_next(ARR, 429, Some(30));
+
+    setup.poll_at(0).await;
+
+    assert_eq!(
+        setup.status(ARR),
+        CharacterStatus::EsiError {
+            retry_at: setup.millis_at(30)
+        }
+    );
+    assert_eq!(setup.status(BEE), CharacterStatus::Ok);
+    let asked = setup.requested();
+    assert_eq!(asked[0], (ARR, "online".to_string()));
+    assert_eq!(&asked[1..], routes(BEE, &["online", "location", "ship"]));
+
+    setup.poll_at(29).await;
+    assert!(setup.requested().iter().all(|(id, _)| *id == BEE));
+
+    setup.poll_at(30).await;
+    assert!(setup.requested().contains(&(ARR, "online".to_string())));
+    assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+}
+
+#[tokio::test]
+async fn a_420_pauses_every_character_until_retry_after() {
+    let setup = Setup::new(&[
+        (ARR, FakePilot::in_space(JITA)),
+        (BEE, FakePilot::in_space(JITA)),
+    ])
+    .await;
+    setup.sso.fail_next(ARR, 420, Some(40));
+
+    setup.poll_at(0).await;
+
+    let paused = CharacterStatus::EsiError {
+        retry_at: setup.millis_at(40),
+    };
+    assert_eq!(setup.status(ARR), paused);
+    assert_eq!(setup.status(BEE), paused);
+    assert_eq!(setup.requested(), routes(ARR, &["online"]));
+
+    setup.poll_at(39).await;
+    assert_eq!(setup.requested(), vec![]);
+
+    setup.poll_at(40).await;
+    assert_eq!(setup.requested().len(), 6);
+    assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+    assert_eq!(setup.status(BEE), CharacterStatus::Ok);
+}
+
+#[tokio::test]
+async fn polling_stops_until_the_error_window_resets_when_few_errors_are_left() {
+    let setup = Setup::new(&[
+        (ARR, FakePilot::in_space(JITA)),
+        (BEE, FakePilot::in_space(JITA)),
+    ])
+    .await;
+    setup.sso.set_error_limit(5, 20);
+
+    setup.poll_at(0).await;
+    assert_eq!(setup.requested(), routes(ARR, &["online"]));
+
+    setup.sso.set_error_limit(100, 60);
+    setup.poll_at(19).await;
+    assert_eq!(setup.requested(), vec![]);
+    setup.poll_at(20).await;
+    assert!(!setup.requested().is_empty());
+}
+
+#[tokio::test]
+async fn a_server_error_is_shown_and_retried_later() {
+    let setup = Setup::new(&[(ARR, FakePilot::in_space(JITA))]).await;
+    setup.sso.fail_next(ARR, 503, None);
+
+    setup.poll_at(0).await;
+
+    assert_eq!(
+        setup.status(ARR),
+        CharacterStatus::EsiError {
+            retry_at: setup.millis_at(60)
+        }
+    );
+}

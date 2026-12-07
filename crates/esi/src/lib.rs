@@ -1,5 +1,6 @@
-//! Polarized ESI: logging EVE characters in through EVE SSO, and (next) polling
-//! their location. Free of Tauri, so tests drive it directly.
+//! Polarized ESI: logging EVE characters in through EVE SSO, and polling
+//! their location, online status and ship. Free of Tauri, so tests drive it
+//! directly.
 //!
 //! # Use
 //!
@@ -18,6 +19,9 @@
 //!   expired or revoked, or `EsiError { retry_at }` when SSO can't be reached.
 //! - [`Characters::access_token`] hands out a verified access token, refreshed
 //!   when needed, for ESI calls.
+//! - [`Poller::poll`] asks ESI what is due for every character, reports the
+//!   [`Jump`]s it saw, and sets `Offline` or `EsiError { retry_at }`. See the
+//!   [`Poller`] docs for the rate limits, cache times and intervals.
 //!
 //! # SSO
 //!
@@ -49,6 +53,7 @@ mod http;
 pub mod jwt;
 mod keychain;
 pub mod pkce;
+mod poll;
 mod sso;
 mod token;
 
@@ -57,6 +62,10 @@ pub mod fake;
 
 pub use characters::{CharacterState, CharacterStatus, Characters, TokenError};
 pub use keychain::{Keychain, KeychainError, OsKeychain};
+pub use poll::{
+    COMPATIBILITY_DATE, DEFAULT_RETRY, DOCKED_LOCATION_INTERVAL, ERROR_LIMIT_FLOOR, EsiConfig,
+    Jump, LOCATION_INTERVAL, ONLINE_INTERVAL, Polled, Poller, Presence, SHIP_INTERVAL,
+};
 pub use sso::{
     Browser, CALLBACK_PORT, CLIENT_ID_ENV, LOGIN_TIMEOUT, LoginError, REGISTERED_CLIENT_ID,
     RefreshError, Session, Sso, SsoConfig, SystemBrowser,

@@ -13,6 +13,9 @@ pub(crate) struct Request {
     pub method: String,
     /// The path and query, as sent.
     pub target: String,
+    /// Header names in lower case, with their values, as sent.
+    #[cfg_attr(not(feature = "fake"), allow(dead_code))]
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
@@ -27,6 +30,15 @@ impl Request {
         url::form_urlencoded::parse(query.as_bytes())
             .into_owned()
             .collect()
+    }
+
+    /// The first value of header `name` (in lower case).
+    #[cfg_attr(not(feature = "fake"), allow(dead_code))]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
     }
 
     /// The body as form parameters, decoded.
@@ -63,10 +75,14 @@ pub(crate) async fn read_request(stream: &mut TcpStream) -> io::Result<Request> 
         .next()
         .ok_or_else(|| invalid("no request target"))?
         .to_string();
-    let content_length = lines
+    let headers: Vec<(String, String)> = lines
         .filter_map(|l| l.split_once(':'))
-        .find(|(name, _)| name.trim().eq_ignore_ascii_case("content-length"))
-        .map(|(_, v)| v.trim().parse::<usize>())
+        .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string()))
+        .collect();
+    let content_length = headers
+        .iter()
+        .find(|(name, _)| name == "content-length")
+        .map(|(_, v)| v.parse::<usize>())
         .transpose()
         .map_err(|_| invalid("bad content-length"))?
         .unwrap_or(0);
@@ -86,6 +102,7 @@ pub(crate) async fn read_request(stream: &mut TcpStream) -> io::Result<Request> 
     Ok(Request {
         method,
         target,
+        headers,
         body,
     })
 }
@@ -97,8 +114,27 @@ pub(crate) async fn respond(
     content_type: &str,
     body: &str,
 ) -> io::Result<()> {
+    let headers = [
+        ("Content-Type".to_string(), content_type.to_string()),
+        ("Cache-Control".to_string(), "no-store".to_string()),
+    ];
+    respond_with(stream, status, &headers, body).await
+}
+
+/// Writes a whole response with `headers` (besides `Content-Length` and
+/// `Connection`) and closes the stream.
+pub(crate) async fn respond_with(
+    stream: &mut TcpStream,
+    status: &str,
+    headers: &[(String, String)],
+    body: &str,
+) -> io::Result<()> {
+    let headers: String = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .collect();
     let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(response.as_bytes()).await?;

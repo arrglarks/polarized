@@ -9,13 +9,16 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use url::Url;
 
+use super::esi::{self, EsiRequest, EsiState, FakePilot, Scripted};
 use super::{Claims, JWKS};
 use crate::http;
 use crate::pkce::{self, Pkce};
-use crate::{Browser, SsoConfig};
+use crate::{Browser, EsiConfig, SsoConfig};
 
 /// A fake EVE SSO on a local port: a token endpoint and a JWKS, plus fake
-/// browsers that play the user's part of a login. Stops when dropped.
+/// browsers that play the user's part of a login. It also serves the ESI
+/// routes Polarized polls (location, online, ship) for the characters it
+/// logged in; see [`esi_config`](Self::esi_config). Stops when dropped.
 pub struct FakeSso {
     port: u16,
     state: Arc<Mutex<FakeState>>,
@@ -32,6 +35,9 @@ struct FakeState {
     issued: Vec<String>,
     opened: Vec<Url>,
     down: bool,
+    /// Live access token -> character.
+    access: BTreeMap<String, u64>,
+    esi: EsiState,
 }
 
 impl FakeSso {
@@ -56,6 +62,16 @@ impl FakeSso {
                         let Ok(request) = http::read_request(&mut stream).await else {
                             return;
                         };
+                        let response = {
+                            let mut state = lock(&state);
+                            let access = state.access.clone();
+                            esi::serve(&mut state.esi, &request, |token| access.get(token).copied())
+                        };
+                        if let Some(r) = response {
+                            let _ = http::respond_with(&mut stream, r.status, &r.headers, &r.body)
+                                .await;
+                            return;
+                        }
                         let (status, body) = serve(&state, &request);
                         let _ = http::respond(&mut stream, status, "application/json", &body).await;
                     });
@@ -82,6 +98,58 @@ impl FakeSso {
             jwks_url: url("/oauth/jwks"),
             login_timeout: Duration::from_secs(10),
         }
+    }
+
+    /// An ESI config pointing at this fake.
+    pub fn esi_config(&self) -> EsiConfig {
+        EsiConfig {
+            base_url: Url::parse(&format!("http://127.0.0.1:{}/", self.port)).expect("a valid URL"),
+        }
+    }
+
+    /// Puts `character_id` where `pilot` says, as ESI will report it.
+    pub fn set_pilot(&self, character_id: u64, pilot: FakePilot) {
+        self.lock().esi.pilots.insert(character_id, pilot);
+    }
+
+    /// Changes what ESI reports for `character_id`.
+    pub fn update_pilot(&self, character_id: u64, change: impl FnOnce(&mut FakePilot)) {
+        let mut state = self.lock();
+        let pilot = state
+            .esi
+            .pilots
+            .get_mut(&character_id)
+            .expect("set_pilot first");
+        change(pilot);
+    }
+
+    /// The next ESI request for `character_id` is answered with `status`
+    /// (and `Retry-After: retry_after` seconds, if given) instead.
+    pub fn fail_next(&self, character_id: u64, status: u16, retry_after: Option<u64>) {
+        self.lock()
+            .esi
+            .scripted
+            .entry(character_id)
+            .or_default()
+            .push_back(Scripted {
+                status,
+                retry_after,
+            });
+    }
+
+    /// Sets the `X-ESI-Error-Limit-Remain` and `-Reset` headers sent from now.
+    pub fn set_error_limit(&self, remain: u32, reset_secs: u32) {
+        self.lock().esi.error_limit = (remain, reset_secs);
+    }
+
+    /// Every ESI request received so far, oldest first.
+    pub fn esi_requests(&self) -> Vec<EsiRequest> {
+        self.lock().esi.requests.clone()
+    }
+
+    /// Forgets the ESI requests received so far.
+    pub fn clear_esi_requests(&self) {
+        self.lock().esi.requests.clear();
     }
 
     /// The next login through a fake browser logs in this character.
@@ -197,6 +265,7 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
         .insert(refresh_token.clone(), (id, name.clone()));
     state.issued.push(refresh_token.clone());
     let access_token = Claims::new(FakeSso::CLIENT_ID, id, &name).sign();
+    state.access.insert(access_token.clone(), id);
     let body = serde_json::json!({
         "access_token": access_token,
         "expires_in": 1199,
