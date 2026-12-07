@@ -24,7 +24,9 @@ pub use connection::{
     SelfConnection, Wormhole,
 };
 pub use map::{DocumentId, Epoch, InvalidMapName, MapId, MapMeta, MapName};
-pub use scan::{ParsedScan, ParsedSig, SkippedLine, parse_scan};
+pub use scan::{
+    ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,
+};
 pub use signature::{InvalidSigId, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 pub use system::{Homes, InvalidHomes, LastHome, System, SystemId};
 pub use time::Timestamp;

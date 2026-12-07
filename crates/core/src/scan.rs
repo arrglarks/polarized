@@ -1,7 +1,78 @@
 //! The probe-scanner paste: parsing what the in-game scanner copies to the
 //! clipboard, and merging it into the signatures known for a system.
 
-use crate::signature::{ScanGroup, SigId, SignatureGroup};
+use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup};
+
+/// How a scanner paste changes the signatures known for one system.
+///
+/// Added and updated are applied straight away; missing sigs are only
+/// offered for removal, and the caller decides.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SigDiff {
+    /// Sigs whose IDs weren't known before.
+    pub added: Vec<ParsedSig>,
+    /// Known sigs that the paste improved, with their merged values.
+    pub updated: Vec<ParsedSig>,
+    /// Known sig IDs that aren't in the paste, in the order given.
+    pub missing: Vec<SigId>,
+}
+
+/// Merges a parsed paste into `existing`, the signatures known for the
+/// system the paste is for.
+///
+/// A sig ID that appears more than once in the paste is combined into one
+/// entry by the same rules. Nothing is ever removed: known sigs absent from
+/// the paste are only listed in [`SigDiff::missing`].
+pub fn merge(existing: &[Signature], pasted: &[ParsedSig]) -> SigDiff {
+    let mut combined: Vec<ParsedSig> = Vec::with_capacity(pasted.len());
+    for sig in pasted {
+        match combined.iter_mut().find(|c| c.sig_id == sig.sig_id) {
+            Some(seen) => *seen = improve(seen, sig),
+            None => combined.push(sig.clone()),
+        }
+    }
+
+    let mut diff = SigDiff::default();
+    for sig in combined {
+        match existing.iter().find(|e| e.sig_id == sig.sig_id) {
+            None => diff.added.push(sig),
+            Some(known) => {
+                let known = ParsedSig {
+                    sig_id: known.sig_id.clone(),
+                    scan_group: known.scan_group,
+                    group: known.group,
+                    name: known.name.clone(),
+                    signal_strength: known.signal_strength,
+                };
+                let merged = improve(&known, &sig);
+                if merged != known {
+                    diff.updated.push(merged);
+                }
+            }
+        }
+    }
+    diff.missing = existing
+        .iter()
+        .filter(|e| !pasted.iter().any(|p| p.sig_id == e.sig_id))
+        .map(|e| e.sig_id.clone())
+        .collect();
+    diff
+}
+
+/// `known` with whatever `pasted` adds to it. A known group or name is never
+/// replaced by an empty one, and signal strength never goes down.
+fn improve(known: &ParsedSig, pasted: &ParsedSig) -> ParsedSig {
+    ParsedSig {
+        sig_id: known.sig_id.clone(),
+        scan_group: known.scan_group,
+        group: match pasted.group {
+            SignatureGroup::Unknown => known.group,
+            group => group,
+        },
+        name: pasted.name.clone().or_else(|| known.name.clone()),
+        signal_strength: known.signal_strength.max(pasted.signal_strength),
+    }
+}
 
 /// One signature line from a scanner paste.
 #[derive(Debug, Clone, PartialEq)]
@@ -160,6 +231,8 @@ fn parse_signal(text: &str) -> Result<f32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::SystemId;
+    use crate::time::Timestamp;
 
     const EXAMPLE: &str = "ABC-123\tCosmic Signature\tWormhole\tUnstable Wormhole\t100.0%\t4.21 AU\n\
 DEF-456\tCosmic Signature\t\t\t12.5%\t18.04 AU\n\
@@ -290,5 +363,134 @@ GHI-789\tCosmic Anomaly\tCombat Site\tSerpentis Hideaway\t100.0%\t2.1 AU";
         ] {
             assert!(!looks_like_scanner_paste(text), "{text:?}");
         }
+    }
+
+    fn known(id: &str, group: SignatureGroup, name: Option<&str>, signal: f32) -> Signature {
+        Signature {
+            system_id: SystemId(31000005),
+            sig_id: SigId::parse(id).unwrap(),
+            scan_group: ScanGroup::CosmicSignature,
+            group,
+            name: name.map(str::to_owned),
+            signal_strength: signal,
+            created_at: Timestamp(1_000),
+            updated_at: Timestamp(1_000),
+        }
+    }
+
+    fn ids(sigs: &[ParsedSig]) -> Vec<&str> {
+        sigs.iter().map(|s| s.sig_id.as_str()).collect()
+    }
+
+    #[test]
+    fn merge_into_an_empty_system_adds_everything() {
+        let pasted = parse_scan(EXAMPLE).sigs;
+        let diff = merge(&[], &pasted);
+        assert_eq!(diff.added, pasted);
+        assert_eq!(diff.updated, vec![]);
+        assert_eq!(diff.missing, vec![]);
+    }
+
+    #[test]
+    fn merge_offers_known_sigs_absent_from_the_paste_as_missing() {
+        let existing = [
+            known(
+                "ABC-123",
+                SignatureGroup::Wormhole,
+                Some("Unstable Wormhole"),
+                100.0,
+            ),
+            known("ZZZ-999", SignatureGroup::Data, None, 40.0),
+            known("YYY-888", SignatureGroup::Unknown, None, 3.0),
+        ];
+        let diff = merge(&existing, &parse_scan(EXAMPLE).sigs);
+        assert_eq!(ids(&diff.added), vec!["DEF-456", "GHI-789"]);
+        assert_eq!(diff.updated, vec![]);
+        assert_eq!(
+            diff.missing,
+            vec![
+                SigId::parse("ZZZ-999").unwrap(),
+                SigId::parse("YYY-888").unwrap()
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_updates_known_sigs_the_paste_improves() {
+        let existing = [
+            known("ABC-123", SignatureGroup::Unknown, None, 20.0),
+            known("DEF-456", SignatureGroup::Unknown, None, 5.0),
+            known(
+                "GHI-789",
+                SignatureGroup::Combat,
+                Some("Serpentis Hideaway"),
+                100.0,
+            ),
+        ];
+        let diff = merge(&existing, &parse_scan(EXAMPLE).sigs);
+        assert_eq!(diff.added, vec![]);
+        assert_eq!(diff.missing, vec![]);
+        assert_eq!(
+            diff.updated,
+            vec![
+                sig(
+                    "ABC-123",
+                    ScanGroup::CosmicSignature,
+                    SignatureGroup::Wormhole,
+                    Some("Unstable Wormhole"),
+                    100.0
+                ),
+                sig(
+                    "DEF-456",
+                    ScanGroup::CosmicSignature,
+                    SignatureGroup::Unknown,
+                    None,
+                    12.5
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_never_downgrades_a_known_sig() {
+        let existing = [known(
+            "ABC-123",
+            SignatureGroup::Wormhole,
+            Some("Unstable Wormhole"),
+            100.0,
+        )];
+        let partial = parse_scan("ABC-123\tCosmic Signature\t\t\t12.5%\t4.21 AU").sigs;
+        assert_eq!(merge(&existing, &partial), SigDiff::default());
+
+        // A new group or name from the paste still counts as an update, but
+        // an empty field keeps what is known.
+        let renamed = parse_scan("ABC-123\tCosmic Signature\t\tOther Name\t50%\t4.21 AU").sigs;
+        assert_eq!(
+            merge(&existing, &renamed).updated,
+            vec![sig(
+                "ABC-123",
+                ScanGroup::CosmicSignature,
+                SignatureGroup::Wormhole,
+                Some("Other Name"),
+                100.0
+            )]
+        );
+    }
+
+    #[test]
+    fn merge_combines_repeated_sig_ids_in_one_paste() {
+        let paste = "ABC-123\tCosmic Signature\tWormhole\t\t30%\t1 AU\n\
+                     ABC-123\tCosmic Signature\t\t\t10%\t1 AU";
+        let diff = merge(&[], &parse_scan(paste).sigs);
+        assert_eq!(
+            diff.added,
+            vec![sig(
+                "ABC-123",
+                ScanGroup::CosmicSignature,
+                SignatureGroup::Wormhole,
+                None,
+                30.0
+            )]
+        );
     }
 }
