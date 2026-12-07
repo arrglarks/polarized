@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use polarized_app::topic::{ActiveMapView, MapId, MapView, SystemCard};
+use polarized_app::topic::{self, ActiveMapView, MapId, MapView, SystemCard};
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -286,6 +286,66 @@ async fn edits_naming_bad_systems_or_maps_are_refused() {
         ErrorKind::UnknownMap
     );
     assert!(view(&shell).await.systems.is_empty());
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn every_edit_naming_a_system_static_data_doesnt_know_is_refused_alike() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = with_map(tmp.path()).await;
+    let bad = 12345;
+    let results = [
+        ("add_home", shell.add_home(id.clone(), bad).await),
+        ("remove_home", shell.remove_home(id.clone(), bad).await),
+        ("pin_system", shell.pin_system(id.clone(), bad).await),
+        ("unpin_system", shell.unpin_system(id.clone(), bad).await),
+        (
+            "edit_system",
+            shell.edit_system(id.clone(), bad, None, None).await,
+        ),
+        (
+            "add_connection",
+            shell.add_connection(id.clone(), JITA, bad).await,
+        ),
+        (
+            "select_system",
+            shell.select_system(id.clone(), Some(bad)).await,
+        ),
+        (
+            "set_signature",
+            shell
+                .set_signature(
+                    id.clone(),
+                    bad,
+                    "ABC-123".into(),
+                    topic::ScanGroup::Signature,
+                    topic::SignatureGroup::Wormhole,
+                    None,
+                )
+                .await,
+        ),
+        (
+            "remove_signatures",
+            shell
+                .remove_signatures(id.clone(), bad, vec!["ABC-123".into()])
+                .await,
+        ),
+        (
+            "set_wormhole",
+            shell
+                .set_wormhole(id.clone(), format!("{bad}:{JITA}"), bad, None, None)
+                .await,
+        ),
+    ];
+
+    for (command, result) in results {
+        let err = result.expect_err(command);
+        assert_eq!(err.kind, ErrorKind::InvalidArgument, "{command}");
+        assert_eq!(
+            err.message, "there is no solar system with ID 12345",
+            "{command}"
+        );
+    }
     shell.shutdown().await;
 }
 

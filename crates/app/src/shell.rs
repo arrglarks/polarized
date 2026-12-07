@@ -412,15 +412,18 @@ impl<S: Sink> Shell<S> {
     /// removed.
     pub async fn remove_home(&self, map_id: MapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        member.remove_home(SystemId(system)).await?.map_err(|last| {
-            CommandError::new(
-                ErrorKind::InvalidArgument,
-                format!(
-                    "{} is the map's only home; add another home first",
-                    map_view::system_name(last.0)
-                ),
-            )
-        })
+        member
+            .remove_home(map_view::known_system(system)?)
+            .await?
+            .map_err(|last| {
+                CommandError::new(
+                    ErrorKind::InvalidArgument,
+                    format!(
+                        "{} is the map's only home; add another home first",
+                        map_view::system_name(last.0)
+                    ),
+                )
+            })
     }
 
     /// Pins `system`, adding it to the map if needed.
@@ -434,7 +437,9 @@ impl<S: Sink> Shell<S> {
     /// Unpins `system`. It leaves the view unless it is a home or connected.
     pub async fn unpin_system(&self, map_id: MapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        member.set_pinned(SystemId(system), false).await?;
+        member
+            .set_pinned(map_view::known_system(system)?, false)
+            .await?;
         Ok(())
     }
 
@@ -450,7 +455,11 @@ impl<S: Sink> Shell<S> {
         let member = self.member(&map_id)?;
         let blank_to_none = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
         member
-            .set_label_and_notes(SystemId(system), blank_to_none(label), blank_to_none(notes))
+            .set_label_and_notes(
+                map_view::known_system(system)?,
+                blank_to_none(label),
+                blank_to_none(notes),
+            )
             .await?;
         Ok(())
     }
@@ -474,7 +483,7 @@ impl<S: Sink> Shell<S> {
         system: Option<u32>,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        let system = system.map(SystemId);
+        let system = system.map(map_view::known_system).transpose()?;
         if let Some(system) = system
             && !member.state().await?.systems.contains_key(&system)
         {
@@ -566,7 +575,7 @@ impl<S: Sink> Shell<S> {
         let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
         member
             .set_signature(
-                SystemId(system),
+                map_view::known_system(system)?,
                 sig_id,
                 scan_group.into(),
                 group.into(),
@@ -590,7 +599,9 @@ impl<S: Sink> Shell<S> {
             .iter()
             .map(|id| SigId::parse(id))
             .collect::<Result<Vec<_>, _>>()?;
-        member.remove_signatures(SystemId(system), sig_ids).await?;
+        member
+            .remove_signatures(map_view::known_system(system)?, sig_ids)
+            .await?;
         Ok(())
     }
 
@@ -616,7 +627,11 @@ impl<S: Sink> Shell<S> {
             .map(|t| map_view::known_hole_type(&t))
             .transpose()?;
         member
-            .set_wormhole(id, SystemId(system), Wormhole { sig_id, hole_type })
+            .set_wormhole(
+                id,
+                map_view::known_system(system)?,
+                Wormhole { sig_id, hole_type },
+            )
             .await?;
         Ok(())
     }
