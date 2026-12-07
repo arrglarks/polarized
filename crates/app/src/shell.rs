@@ -492,8 +492,9 @@ impl<S: Sink> Shell<S> {
     /// [`Notice::PasteIgnored`] saying why it couldn't be used (such as no
     /// system being selected).
     ///
-    /// With no system selected, the scan goes into the system of the
-    /// character the selection follows, if there is one.
+    /// With no system given, the scan goes into the map's selected system:
+    /// the one picked by hand or, unless the selection was cleared, the
+    /// system of the character it follows.
     pub async fn paste_scan(
         &self,
         map_id: MapId,
@@ -907,15 +908,15 @@ impl<S: Sink> Shared<S> {
     }
 
     /// Merges the scanner paste `text` into `system` of `member`'s map, or
-    /// with no system into the followed character's (see
-    /// [`Shell::paste_scan`]).
+    /// with no system into the map's selected system (see
+    /// [`Shell::paste_scan`]). A selection cleared by hand takes no pastes.
     async fn paste(
         &self,
         member: &Member,
         system: Option<SystemId>,
         text: String,
     ) -> Result<(), CommandError> {
-        let system = system.or_else(|| self.followed_system(&self.model(), member));
+        let system = system.or_else(|| self.selected(&self.model(), member));
         let Some(system) = system else {
             self.ignore_paste("select a system first");
             return Ok(());

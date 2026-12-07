@@ -215,18 +215,31 @@ async fn a_system_picked_by_hand_stays_selected_until_the_next_jump() {
 }
 
 #[tokio::test]
-async fn clearing_the_selection_leaves_pastes_going_to_the_character() {
+async fn a_cleared_selection_takes_no_pastes_until_the_next_jump() {
     let tmp = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
     let (shell, map_id) = with_map(&setup, tmp.path()).await;
     setup.log_in(&shell, ARR, "Arr Glarks", J123555).await;
-    shell.poll_characters_at(SystemTime::now()).await;
+    let start = SystemTime::now();
+    shell.poll_characters_at(start).await;
 
     shell.select_system(map_id.clone(), None).await.unwrap();
 
     assert_eq!(selected(&shell).await, None);
     let notice = paste(&shell, &map_id, None).await;
-    assert_eq!(accepted_into(&notice), Some(J123555), "{notice:?}");
+    assert_eq!(
+        notice,
+        Notice::PasteIgnored {
+            reason: "select a system first".into()
+        }
+    );
+
+    setup.jump(ARR, J105443);
+    shell
+        .poll_characters_at(start + Duration::from_secs(5))
+        .await;
+    let notice = paste(&shell, &map_id, None).await;
+    assert_eq!(accepted_into(&notice), Some(J105443), "{notice:?}");
     shell.shutdown().await;
 }
 
