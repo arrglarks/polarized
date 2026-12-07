@@ -17,11 +17,20 @@
 //! Systems and connections have no delete or removal state: connections are
 //! marked collapsed, and pruning happens only in a re-base (ADR 0002).
 //! Presence, layout and roles are never part of the map.
+//!
+//! # Map document
+//!
+//! [`MapDocument`] stores one map in one epoch in Automerge, with typed edits,
+//! reads (now or at earlier [`Heads`]), save/load, and sync as opaque byte
+//! messages per [`PeerSyncState`]. It knows nothing about transports.
 
 pub use actor::ActorId;
 pub use connection::{
     Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,
     SelfConnection, Wormhole,
+};
+pub use document::{
+    EditError, Heads, LoadError, MapDocument, MapState, PeerSyncState, ReadError, SyncError,
 };
 pub use map::{DocumentId, Epoch, InvalidMapName, MapId, MapMeta, MapName};
 pub use scan::{
@@ -37,6 +46,7 @@ pub use wormhole::{
 
 pub mod actor;
 pub mod connection;
+pub mod document;
 pub mod map;
 pub mod scan;
 pub mod signature;

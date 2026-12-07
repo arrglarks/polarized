@@ -8,6 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+automerge = "0.12"
+getrandom = "0.4.4"
 serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]

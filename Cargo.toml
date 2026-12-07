@@ -5,6 +5,6 @@ members = ["crates/core", "crates/sde", "crates/sde-import"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.90"
 repository = "https://github.com/arrglarks/polarized"
 publish = false
