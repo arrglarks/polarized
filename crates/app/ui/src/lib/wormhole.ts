@@ -17,13 +17,17 @@ export function lifeState(line: ConnectionLine, now: number): LifeState {
   return "fresh";
 }
 
+/** `n` as at least two digits: `7` -> `07`. */
+function two(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
 /** `ms` left, as `3h 07m`, or `12m 05s` in the last hour. */
 export function countdown(ms: number): string {
   const secs = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(secs / 3600);
   const m = Math.floor((secs % 3600) / 60);
   const s = secs % 60;
-  const two = (n: number) => String(n).padStart(2, "0");
   return h > 0 ? `${h}h ${two(m)}m` : `${m}m ${two(s)}s`;
 }
 
@@ -62,7 +66,6 @@ export function massText(kg: number): string {
 /** `ms` as a `datetime-local` input value in local time, to the minute. */
 export function toLocalInput(ms: number): string {
   const d = new Date(ms);
-  const two = (n: number) => String(n).padStart(2, "0");
   return (
     `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}` +
     `T${two(d.getHours())}:${two(d.getMinutes())}`
