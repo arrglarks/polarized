@@ -1,1 +1,5 @@
 .claude/worktrees/
+
+# Rust
+/target/
+**/*.rs.bk
