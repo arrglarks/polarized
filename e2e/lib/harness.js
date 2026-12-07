@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { remote } from "webdriverio";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repo = resolve(here, "../../../..");
+const repo = resolve(here, "../..");
 const target = process.env.CARGO_TARGET_DIR ?? join(repo, "target");
 
 /** The debug app, built with the `e2e` feature by `npm run build`. */
@@ -27,7 +27,7 @@ export const SHOTS = resolve(process.env.E2E_SCREENSHOTS ?? join(here, "..", "sc
 
 for (const binary of [APP, FAKE_EVE, SET_CLIPBOARD]) {
   if (!existsSync(binary)) {
-    throw new Error(`${binary} is missing: run \`npm run build\` in crates/app/e2e first`);
+    throw new Error(`${binary} is missing: run \`npm run build\` in e2e/ first`);
   }
 }
 

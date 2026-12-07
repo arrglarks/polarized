@@ -1,4 +1,4 @@
-//! A fake EVE SSO and ESI for the end-to-end tests (`e2e/`): prints its URL
+//! A fake EVE SSO and ESI for the end-to-end tests (`/e2e`): prints its URL
 //! on the first line of stdout, then serves until killed. Pass the URL to an
 //! app built with the `e2e` feature as `--e2e-fake-eve <url>`.
 //!

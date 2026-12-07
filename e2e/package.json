@@ -4,7 +4,7 @@
   "description": "End-to-end tests that drive the real Polarized app through tauri-driver and WebKitWebDriver (Linux only).",
   "type": "module",
   "scripts": {
-    "build": "cd .. && npm --prefix ui exec -- tauri build --debug --no-bundle --features e2e && cargo build -p polarized-app --examples",
+    "build": "cd ../crates/app && npm --prefix ui exec -- tauri build --debug --no-bundle --features e2e && cargo build -p polarized-app --examples",
     "test": "xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' node --test --test-concurrency=1 --test-timeout=180000 tests/",
     "e2e": "npm run build && npm test"
   },

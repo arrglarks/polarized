@@ -1,5 +1,5 @@
 //! Puts its first argument on the system clipboard and keeps it there until
-//! stdin closes, for the end-to-end tests (`e2e/`). On X11 a clipboard's
+//! stdin closes, for the end-to-end tests (`/e2e`). On X11 a clipboard's
 //! text lives in the process that set it, so this one has to stay up while
 //! the app reads it. Prints `ready` once the text is on the clipboard.
 

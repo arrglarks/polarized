@@ -3,3 +3,7 @@
 # Rust
 /target/
 **/*.rs.bk
+
+# End-to-end tests
+/e2e/node_modules/
+/e2e/screenshots/
