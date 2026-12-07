@@ -9,7 +9,7 @@ import { layout } from "./layout";
 
 /** A system card, with the characters in it (see `withCharacters`). */
 export type SystemNode = Node<{ card: SystemCard; characters?: PresenceEntry[] }, "system">;
-export type ConnectionEdge = Edge<
+export type ConnectionPath = Edge<
   { collapsed: boolean; crossLink: boolean; line: ConnectionLine },
   "connection"
 >;
@@ -17,7 +17,7 @@ export type ConnectionEdge = Edge<
 export function flowGraph(
   view: MapView,
   selected: number | null,
-): { nodes: SystemNode[]; edges: ConnectionEdge[] } {
+): { nodes: SystemNode[]; edges: ConnectionPath[] } {
   const laid = layout(view);
   const nodes = view.systems.map(
     (card): SystemNode => ({
@@ -33,7 +33,7 @@ export function flowGraph(
   );
   const lines = new Map(view.connections.map((c) => [c.id, c]));
   const edges = laid.edges.map(
-    (e): ConnectionEdge => ({
+    (e): ConnectionPath => ({
       id: e.id,
       type: "connection",
       source: String(e.source),

@@ -12,12 +12,12 @@
   import { onMount, untrack } from "svelte";
   import { commands, events, type MapView, type Presence } from "./bindings";
   import { useClock } from "./clock.svelte";
-  import ConnectionEdgeLine from "./ConnectionEdgeLine.svelte";
+  import ConnectionPathLine from "./ConnectionPath.svelte";
   import ConnectionPanel from "./ConnectionPanel.svelte";
   import {
     flowGraph,
     withCharacters,
-    type ConnectionEdge,
+    type ConnectionPath,
     type SystemNode,
   } from "./flow";
   import { isTextEntry } from "./paste";
@@ -32,7 +32,7 @@
     $props();
 
   const nodeTypes: NodeTypes = { system: SystemNodeCard };
-  const edgeTypes: EdgeTypes = { connection: ConnectionEdgeLine };
+  const edgeTypes: EdgeTypes = { connection: ConnectionPathLine };
 
   // One local 1 s tick drives every countdown on the map.
   onMount(useClock);
@@ -52,7 +52,7 @@
     selected = view.selected;
   });
   let nodes = $state.raw<SystemNode[]>([]);
-  let edges = $state.raw<ConnectionEdge[]>([]);
+  let edges = $state.raw<ConnectionPath[]>([]);
 
   // Where your characters are. Peers' staleness (M2) is worked out from
   // `last_heard_at` on the clock's tick, so time alone never needs a push.

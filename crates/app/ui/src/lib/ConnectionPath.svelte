@@ -9,7 +9,7 @@
     type EdgeProps,
   } from "@xyflow/svelte";
   import { clock } from "./clock.svelte";
-  import type { ConnectionEdge } from "./flow";
+  import type { ConnectionPath } from "./flow";
   import { connectionLabel, lifeState } from "./wormhole";
 
   let {
@@ -21,7 +21,7 @@
     targetY,
     sourcePosition,
     targetPosition,
-  }: EdgeProps<ConnectionEdge> = $props();
+  }: EdgeProps<ConnectionPath> = $props();
 
   const geometry = $derived(
     getBezierPath({
