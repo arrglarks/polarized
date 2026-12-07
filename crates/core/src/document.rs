@@ -1,0 +1,907 @@
+//! The map document: one map, in one epoch, held in an Automerge document.
+//!
+//! # Layout inside the document
+//!
+//! Only the map's creator builds the root objects (ADR 0002), so they never
+//! conflict. Below the root every value is a scalar. There are no per-system
+//! or per-connection objects, because two members creating the same object
+//! concurrently would conflict, and one side's edits would vanish. Instead each
+//! collection is one map whose keys are `<entity>/<field>`:
+//!
+//! ```text
+//! name         Str        the map name
+//! homes        List<Int>  replaced whole by set_homes
+//! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool
+//! connections  Map        "<low:high>/first_seen" Int,
+//!                         "/low_sig" "/low_hole" "/high_sig" "/high_hole" Str,
+//!                         "/eol" "/mass" "/collapsed" Bytes (an encoded report)
+//! signatures   Map        "<system>:<sig>/<field>", one scalar per field
+//! ```
+//!
+//! Every field merges on its own, last writer wins. So a collapse and a
+//! concurrent EOL report both survive, and two members adding the same
+//! connection end up with one. A record missing a required field (for example
+//! a signature removed by one member while another updated it) is skipped on
+//! read.
+//!
+//! Nothing outside the map's facts and reported state is written: estimates,
+//! presence and view state stay out (ADR 0002), and an edit that changes
+//! nothing writes nothing.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use automerge::sync::SyncDoc;
+use automerge::transaction::Transactable;
+use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value};
+use serde::{Deserialize, Serialize};
+
+use crate::actor::ActorId;
+use crate::connection::{
+    Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
+};
+use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
+use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
+use crate::system::{Homes, System, SystemId};
+use crate::time::Timestamp;
+
+const NAME: &str = "name";
+const HOMES: &str = "homes";
+const SYSTEMS: &str = "systems";
+const CONNECTIONS: &str = "connections";
+const SIGNATURES: &str = "signatures";
+
+/// Marks the bytes from [`MapDocument::save`], ahead of the document ID.
+const SAVE_MAGIC: &[u8; 4] = b"PZMD";
+const SAVE_VERSION: u8 = 1;
+const SAVE_HEADER_LEN: usize = SAVE_MAGIC.len() + 1 + 16 + 4 + 16;
+
+/// The map's state, read out of the document as domain types.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapState {
+    pub meta: MapMeta,
+    /// `None` until a member sets the homes.
+    pub homes: Option<Homes>,
+    pub systems: BTreeMap<SystemId, System>,
+    pub connections: BTreeMap<ConnectionId, Connection>,
+    pub signatures: BTreeMap<SignatureKey, Signature>,
+}
+
+/// A point in the document's history: the hashes of its latest changes.
+///
+/// Read the map as it was at that point with [`MapDocument::state_at`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Heads(pub Vec<[u8; 32]>);
+
+/// Error returned by an edit that can't be applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditError {
+    /// The document is a joiner's empty one and hasn't received its first
+    /// sync yet.
+    NotInitialised,
+    UnknownSystem(SystemId),
+    UnknownConnection(ConnectionId),
+    SelfConnection(SelfConnection),
+    /// The system isn't either end of the connection.
+    NotAnEnd {
+        connection: ConnectionId,
+        system: SystemId,
+    },
+}
+
+impl fmt::Display for EditError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotInitialised => {
+                f.write_str("the map hasn't arrived yet: edits wait for the first sync")
+            }
+            Self::UnknownSystem(id) => write!(f, "system {id} isn't on the map"),
+            Self::UnknownConnection(id) => write!(f, "connection {id} isn't on the map"),
+            Self::SelfConnection(e) => e.fmt(f),
+            Self::NotAnEnd { connection, system } => {
+                write!(f, "system {system} isn't an end of connection {connection}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for EditError {}
+
+/// Error returned when reading a map that can't be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadError {
+    /// The document is a joiner's empty one, or was empty at the given heads.
+    NotInitialised,
+    /// The heads name a change this document doesn't have.
+    UnknownHeads,
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotInitialised => f.write_str("the map hasn't arrived yet"),
+            Self::UnknownHeads => f.write_str("the document doesn't have those heads"),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+/// Error returned by [`MapDocument::load`] and [`MapDocument::load_incremental`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadError {
+    /// The bytes don't start like a saved map document.
+    NotAMapDocument,
+    /// The bytes hold a different map, or the same map in another epoch.
+    WrongDocument {
+        expected: DocumentId,
+        found: DocumentId,
+    },
+    /// Automerge couldn't read the document.
+    Corrupt(String),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAMapDocument => f.write_str("not a saved map document"),
+            Self::WrongDocument { expected, found } => write!(
+                f,
+                "expected map {} epoch {}, found map {} epoch {}",
+                expected.map_id, expected.epoch.seq, found.map_id, found.epoch.seq
+            ),
+            Self::Corrupt(e) => write!(f, "corrupt map document: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+/// Error returned for a sync message that can't be used. The bytes came from
+/// a peer and are untrusted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncError(String);
+
+impl fmt::Display for SyncError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "bad sync message: {}", self.0)
+    }
+}
+
+impl std::error::Error for SyncError {}
+
+/// What this document knows about one peer's copy, for the sync protocol.
+///
+/// Keep one per peer (and per epoch). [`PeerSyncState::encode`] gives the part
+/// worth persisting between sessions.
+#[derive(Debug, Clone, Default)]
+pub struct PeerSyncState(automerge::sync::State);
+
+impl PeerSyncState {
+    /// The state for a peer we know nothing about yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The persistent part of the state, as bytes.
+    pub fn encode(&self) -> Vec<u8> {
+        self.0.encode()
+    }
+
+    /// Reads back bytes from [`PeerSyncState::encode`].
+    pub fn decode(bytes: &[u8]) -> Result<Self, SyncError> {
+        automerge::sync::State::decode(bytes)
+            .map(Self)
+            .map_err(|e| SyncError(e.to_string()))
+    }
+}
+
+/// One map document: a map in one epoch, stored in Automerge.
+///
+/// Its [`DocumentId`] is held beside the Automerge document, never inside it
+/// (ADR 0002). There's no operation that deletes a system or connection.
+#[derive(Debug, Clone)]
+pub struct MapDocument {
+    id: DocumentId,
+    doc: AutoCommit,
+}
+
+impl MapDocument {
+    /// Creates a new map named `name`, in a fresh random epoch with `seq` 0.
+    ///
+    /// Only the map's creator calls this. Everyone else starts from
+    /// [`MapDocument::empty`] and receives the map by sync, because root
+    /// objects created independently would conflict (ADR 0002).
+    ///
+    /// `actor` is the member's own random actor ID (ADR 0004).
+    pub fn create(map_id: MapId, name: MapName, actor: ActorId) -> Self {
+        let mut epoch_id = [0; 16];
+        getrandom::fill(&mut epoch_id).expect("the OS random number source failed");
+        let id = DocumentId {
+            map_id,
+            epoch: Epoch {
+                seq: 0,
+                id: epoch_id,
+            },
+        };
+        let mut this = Self::empty(id, actor);
+        this.put(&ROOT, NAME, name.as_str());
+        for key in [SYSTEMS, CONNECTIONS, SIGNATURES] {
+            this.doc
+                .put_object(ROOT, key, ObjType::Map)
+                .expect("writing to the root can't fail");
+        }
+        this
+    }
+
+    /// A joiner's document for `id`, holding nothing until the first sync
+    /// arrives. Until then every edit fails with [`EditError::NotInitialised`].
+    pub fn empty(id: DocumentId, actor: ActorId) -> Self {
+        let doc = AutoCommit::new().with_actor(automerge::ActorId::from(actor.0));
+        Self { id, doc }
+    }
+
+    /// Loads bytes from [`MapDocument::save`], refusing them unless they hold
+    /// the document `id`.
+    pub fn load(id: DocumentId, actor: ActorId, bytes: &[u8]) -> Result<Self, LoadError> {
+        let (found, body) = read_header(bytes)?;
+        if found != id {
+            return Err(LoadError::WrongDocument {
+                expected: id,
+                found,
+            });
+        }
+        let doc = AutoCommit::load(body)
+            .map_err(|e| LoadError::Corrupt(e.to_string()))?
+            .with_actor(automerge::ActorId::from(actor.0));
+        Ok(Self { id, doc })
+    }
+
+    /// Applies bytes from [`MapDocument::save_incremental`].
+    pub fn load_incremental(&mut self, bytes: &[u8]) -> Result<(), LoadError> {
+        self.doc
+            .load_incremental(bytes)
+            .map(drop)
+            .map_err(|e| LoadError::Corrupt(e.to_string()))
+    }
+
+    /// The whole document, compacted, with its [`DocumentId`] in front.
+    pub fn save(&mut self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(SAVE_HEADER_LEN);
+        out.extend_from_slice(SAVE_MAGIC);
+        out.push(SAVE_VERSION);
+        out.extend_from_slice(&self.id.map_id.0);
+        out.extend_from_slice(&self.id.epoch.seq.to_be_bytes());
+        out.extend_from_slice(&self.id.epoch.id);
+        out.extend_from_slice(&self.doc.save());
+        out
+    }
+
+    /// The changes made since the last `save` or `save_incremental`, to be
+    /// applied after the last save with [`MapDocument::load_incremental`].
+    pub fn save_incremental(&mut self) -> Vec<u8> {
+        self.doc.save_incremental()
+    }
+
+    /// The map ID and epoch this document belongs to.
+    pub fn id(&self) -> DocumentId {
+        self.id
+    }
+
+    /// The actor ID this document writes its changes under.
+    pub fn actor_id(&self) -> ActorId {
+        ActorId(self.doc.get_actor().to_bytes().to_vec())
+    }
+
+    /// Whether the map has arrived, so edits are accepted.
+    pub fn is_initialised(&self) -> bool {
+        let reader = self.reader();
+        reader.scalar(&ROOT, NAME).is_some()
+            && [SYSTEMS, CONNECTIONS, SIGNATURES]
+                .iter()
+                .all(|key| reader.root_map(key).is_some())
+    }
+
+    /// The document's current point in history.
+    pub fn heads(&mut self) -> Heads {
+        Heads(self.doc.get_heads().into_iter().map(|h| h.0).collect())
+    }
+
+    // ----- Sync -----
+
+    /// The next message to send to the peer, or `None` if there's nothing to
+    /// send until the peer replies. A message may hold the whole document.
+    pub fn generate_sync_message(&mut self, peer: &mut PeerSyncState) -> Option<Vec<u8>> {
+        self.doc
+            .sync()
+            .generate_sync_message(&mut peer.0)
+            .map(|m| m.encode())
+    }
+
+    /// Applies a message received from the peer. The bytes are untrusted:
+    /// anything malformed is an error, never a panic.
+    pub fn receive_sync_message(
+        &mut self,
+        peer: &mut PeerSyncState,
+        message: &[u8],
+    ) -> Result<(), SyncError> {
+        let message =
+            automerge::sync::Message::decode(message).map_err(|e| SyncError(e.to_string()))?;
+        self.doc
+            .sync()
+            .receive_sync_message(&mut peer.0, message)
+            .map_err(|e| SyncError(e.to_string()))
+    }
+
+    // ----- Edits -----
+
+    /// Renames the map.
+    pub fn rename(&mut self, name: MapName) -> Result<(), EditError> {
+        self.require_initialised()?;
+        self.put_if_changed(&ROOT, NAME, name.as_str());
+        Ok(())
+    }
+
+    /// Replaces the map's homes.
+    pub fn set_homes(&mut self, homes: &Homes) -> Result<(), EditError> {
+        self.require_initialised()?;
+        let current = self.reader().homes();
+        if current.as_ref() == Some(homes) {
+            return Ok(());
+        }
+        let list = self
+            .doc
+            .put_object(ROOT, HOMES, ObjType::List)
+            .expect("writing to the root can't fail");
+        for (i, home) in homes.as_slice().iter().enumerate() {
+            self.doc
+                .insert(&list, i, i64::from(home.0))
+                .expect("appending to a new list can't fail");
+        }
+        Ok(())
+    }
+
+    /// Adds `system` to the map, or updates its label, notes and pin.
+    /// `added_at` is written only when the system is first added.
+    pub fn put_system(&mut self, system: &System) -> Result<(), EditError> {
+        let systems = self.collection(SYSTEMS)?;
+        let key = |field: &str| format!("{}/{field}", system.id);
+        self.put_once(&systems, &key("added_at"), system.added_at.0);
+        self.put_opt(&systems, &key("label"), system.label.as_deref());
+        self.put_opt(&systems, &key("notes"), system.notes.as_deref());
+        self.put_flag(&systems, &key("pinned"), system.pinned);
+        Ok(())
+    }
+
+    /// Pins or unpins a system that's on the map.
+    pub fn set_pinned(&mut self, system: SystemId, pinned: bool) -> Result<(), EditError> {
+        let systems = self.require_system(system)?;
+        self.put_flag(&systems, &format!("{system}/pinned"), pinned);
+        Ok(())
+    }
+
+    /// Adds the connection between `a` and `b`, which must both be on the map.
+    ///
+    /// The connection's ID doesn't depend on direction, so adding it again,
+    /// from either end or by another member concurrently, gives one connection.
+    /// If it already exists nothing changes: `first_seen` is written once (see
+    /// [`MapDocument::set_first_seen`] to override it).
+    pub fn add_connection(
+        &mut self,
+        a: SystemId,
+        b: SystemId,
+        first_seen: Timestamp,
+    ) -> Result<ConnectionId, EditError> {
+        let id = ConnectionId::new(a, b).map_err(EditError::SelfConnection)?;
+        self.require_system(a)?;
+        self.require_system(b)?;
+        let connections = self.collection(CONNECTIONS)?;
+        self.put_once(&connections, &format!("{id}/first_seen"), first_seen.0);
+        Ok(id)
+    }
+
+    /// Sets what's known about the wormhole on `system`'s side of a connection.
+    pub fn set_wormhole(
+        &mut self,
+        id: ConnectionId,
+        system: SystemId,
+        wormhole: &Wormhole,
+    ) -> Result<(), EditError> {
+        let connections = self.require_connection(id)?;
+        let side = if system == id.low() {
+            "low"
+        } else if system == id.high() {
+            "high"
+        } else {
+            return Err(EditError::NotAnEnd {
+                connection: id,
+                system,
+            });
+        };
+        let sig = wormhole.sig_id.as_ref().map(SigId::as_str);
+        let hole = wormhole.hole_type.as_ref().map(HoleType::as_str);
+        self.put_opt(&connections, &format!("{id}/{side}_sig"), sig);
+        self.put_opt(&connections, &format!("{id}/{side}_hole"), hole);
+        Ok(())
+    }
+
+    /// Overrides when a connection was first seen.
+    pub fn set_first_seen(&mut self, id: ConnectionId, at: Timestamp) -> Result<(), EditError> {
+        let connections = self.require_connection(id)?;
+        self.put_if_changed(&connections, &format!("{id}/first_seen"), at.0);
+        Ok(())
+    }
+
+    /// Records that this member saw the connection reach end of life at `at`.
+    pub fn report_eol(&mut self, id: ConnectionId, at: Timestamp) -> Result<(), EditError> {
+        let connections = self.require_connection(id)?;
+        let report = encode_report(None, at, &self.actor_id());
+        self.put_if_changed(&connections, &format!("{id}/eol"), report);
+        Ok(())
+    }
+
+    /// Records that this member saw the connection's mass at `mass` at `at`.
+    pub fn report_mass(
+        &mut self,
+        id: ConnectionId,
+        mass: MassState,
+        at: Timestamp,
+    ) -> Result<(), EditError> {
+        let connections = self.require_connection(id)?;
+        let report = encode_report(Some(mass_byte(mass)), at, &self.actor_id());
+        self.put_if_changed(&connections, &format!("{id}/mass"), report);
+        Ok(())
+    }
+
+    /// Marks the connection collapsed, as seen by this member at `at`.
+    ///
+    /// Written once: marking an already collapsed connection changes nothing.
+    /// The connection stays on the map; only a re-base prunes it (ADR 0002).
+    pub fn mark_collapsed(&mut self, id: ConnectionId, at: Timestamp) -> Result<(), EditError> {
+        let connections = self.require_connection(id)?;
+        let report = encode_report(None, at, &self.actor_id());
+        self.put_once(&connections, &format!("{id}/collapsed"), report);
+        Ok(())
+    }
+
+    /// Adds a signature to a system on the map, or replaces it.
+    /// `created_at` is written only when the signature is first added.
+    pub fn upsert_signature(&mut self, signature: &Signature) -> Result<(), EditError> {
+        self.require_system(signature.system_id)?;
+        let signatures = self.collection(SIGNATURES)?;
+        let entity = signature_entity(&signature.key());
+        let key = |field: &str| format!("{entity}/{field}");
+        self.put_once(&signatures, &key("created_at"), signature.created_at.0);
+        self.put_if_changed(
+            &signatures,
+            &key("scan_group"),
+            scan_group_str(signature.scan_group),
+        );
+        self.put_if_changed(&signatures, &key("group"), group_str(signature.group));
+        self.put_opt(&signatures, &key("name"), signature.name.as_deref());
+        self.put_if_changed(
+            &signatures,
+            &key("signal"),
+            f64::from(signature.signal_strength),
+        );
+        self.put_if_changed(&signatures, &key("updated_at"), signature.updated_at.0);
+        Ok(())
+    }
+
+    /// Removes a signature. Returns whether it was on the map.
+    pub fn remove_signature(&mut self, key: &SignatureKey) -> Result<bool, EditError> {
+        let signatures = self.collection(SIGNATURES)?;
+        let prefix = format!("{}/", signature_entity(key));
+        let keys: Vec<String> = self
+            .doc
+            .map_range(&signatures, prefix.clone()..)
+            .map(|item| item.key.into_owned())
+            .take_while(|k| k.starts_with(&prefix))
+            .collect();
+        for k in &keys {
+            self.doc
+                .delete(&signatures, k.as_str())
+                .expect("deleting from an existing map can't fail");
+        }
+        Ok(!keys.is_empty())
+    }
+
+    // ----- Reads -----
+
+    /// The map's current state.
+    pub fn state(&self) -> Result<MapState, ReadError> {
+        Reader {
+            doc: &self.doc,
+            heads: None,
+        }
+        .state(self.id.map_id)
+    }
+
+    /// The map as it was at `heads`, from an earlier call to
+    /// [`MapDocument::heads`].
+    pub fn state_at(&self, heads: &Heads) -> Result<MapState, ReadError> {
+        let heads: Vec<ChangeHash> = heads.0.iter().copied().map(ChangeHash).collect();
+        if heads
+            .iter()
+            .any(|h| ReadDoc::get_change_by_hash(&self.doc, h).is_none())
+        {
+            return Err(ReadError::UnknownHeads);
+        }
+        Reader {
+            doc: &self.doc,
+            heads: Some(&heads),
+        }
+        .state(self.id.map_id)
+    }
+
+    // ----- Helpers -----
+
+    fn reader(&self) -> Reader<'_> {
+        Reader {
+            doc: &self.doc,
+            heads: None,
+        }
+    }
+
+    fn require_initialised(&self) -> Result<(), EditError> {
+        if self.is_initialised() {
+            Ok(())
+        } else {
+            Err(EditError::NotInitialised)
+        }
+    }
+
+    /// The collection map at `key`, once the map has arrived.
+    fn collection(&self, key: &str) -> Result<ObjId, EditError> {
+        self.require_initialised()?;
+        self.reader().root_map(key).ok_or(EditError::NotInitialised)
+    }
+
+    /// The systems collection, after checking `system` is in it.
+    fn require_system(&self, system: SystemId) -> Result<ObjId, EditError> {
+        let systems = self.collection(SYSTEMS)?;
+        match self
+            .reader()
+            .scalar(&systems, &format!("{system}/added_at"))
+        {
+            Some(_) => Ok(systems),
+            None => Err(EditError::UnknownSystem(system)),
+        }
+    }
+
+    /// The connections collection, after checking `id` is in it.
+    fn require_connection(&self, id: ConnectionId) -> Result<ObjId, EditError> {
+        let connections = self.collection(CONNECTIONS)?;
+        match self
+            .reader()
+            .scalar(&connections, &format!("{id}/first_seen"))
+        {
+            Some(_) => Ok(connections),
+            None => Err(EditError::UnknownConnection(id)),
+        }
+    }
+
+    /// Writes `value` unless the key already holds a value.
+    fn put_once(&mut self, obj: &ObjId, key: &str, value: impl Into<ScalarValue>) {
+        if self.reader().scalar(obj, key).is_none() {
+            self.put(obj, key, value);
+        }
+    }
+
+    /// Writes `value` unless the key already holds exactly that value, so
+    /// repeating an edit adds nothing to the history.
+    fn put_if_changed(&mut self, obj: &ObjId, key: &str, value: impl Into<ScalarValue>) {
+        let value = value.into();
+        if self.reader().scalar(obj, key).as_ref() != Some(&value) {
+            self.put(obj, key, value);
+        }
+    }
+
+    /// Writes `value`, or deletes the key for `None`.
+    fn put_opt(&mut self, obj: &ObjId, key: &str, value: Option<&str>) {
+        match value {
+            Some(value) => self.put_if_changed(obj, key, value),
+            None => {
+                if self.reader().scalar(obj, key).is_some() {
+                    self.doc
+                        .delete(obj, key)
+                        .expect("deleting from an existing map can't fail");
+                }
+            }
+        }
+    }
+
+    /// A flag that reads as `false` when absent, so `false` is only written to
+    /// clear a `true`.
+    fn put_flag(&mut self, obj: &ObjId, key: &str, value: bool) {
+        let current = self
+            .reader()
+            .scalar(obj, key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if current != value {
+            self.put(obj, key, value);
+        }
+    }
+
+    fn put(&mut self, obj: &ObjId, key: &str, value: impl Into<ScalarValue>) {
+        self.doc
+            .put(obj, key, value.into())
+            .expect("writing a scalar into an existing map can't fail");
+    }
+}
+
+/// Reads the map out of the document, now or at given heads.
+struct Reader<'a> {
+    doc: &'a AutoCommit,
+    heads: Option<&'a [ChangeHash]>,
+}
+
+type Fields = BTreeMap<String, ScalarValue>;
+
+impl Reader<'_> {
+    fn get(&self, obj: &ObjId, key: &str) -> Option<(Value<'_>, ObjId)> {
+        let got = match self.heads {
+            None => self.doc.get(obj, key),
+            Some(heads) => self.doc.get_at(obj, key, heads),
+        };
+        got.ok().flatten()
+    }
+
+    fn scalar(&self, obj: &ObjId, key: &str) -> Option<ScalarValue> {
+        match self.get(obj, key)? {
+            (Value::Scalar(s), _) => Some(s.into_owned()),
+            _ => None,
+        }
+    }
+
+    fn root_map(&self, key: &str) -> Option<ObjId> {
+        match self.get(&ROOT, key)? {
+            (Value::Object(ObjType::Map), id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Groups the `<entity>/<field>` keys of the collection `key` by entity.
+    fn entities(&self, key: &str) -> Option<BTreeMap<String, Fields>> {
+        let obj = self.root_map(key)?;
+        let range = match self.heads {
+            None => self.doc.map_range(&obj, ..),
+            Some(heads) => self.doc.map_range_at(&obj, .., heads),
+        };
+        let mut out: BTreeMap<String, Fields> = BTreeMap::new();
+        for item in range {
+            let Some((entity, field)) = item.key.rsplit_once('/') else {
+                continue;
+            };
+            let automerge::ValueRef::Scalar(value) = item.value else {
+                continue;
+            };
+            out.entry(entity.to_owned())
+                .or_default()
+                .insert(field.to_owned(), ScalarValue::from(value));
+        }
+        Some(out)
+    }
+
+    fn homes(&self) -> Option<Homes> {
+        let (Value::Object(ObjType::List), list) = self.get(&ROOT, HOMES)? else {
+            return None;
+        };
+        let range = match self.heads {
+            None => self.doc.list_range(&list, ..),
+            Some(heads) => self.doc.list_range_at(&list, .., heads),
+        };
+        let homes = range
+            .map(|item| match item.value {
+                automerge::ValueRef::Scalar(v) => ScalarValue::from(v)
+                    .as_i64()
+                    .and_then(|id| u32::try_from(id).ok())
+                    .map(SystemId),
+                automerge::ValueRef::Object(_) => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Homes::try_from(homes).ok()
+    }
+
+    fn state(&self, map_id: MapId) -> Result<MapState, ReadError> {
+        let not_init = || ReadError::NotInitialised;
+        let name = self
+            .scalar(&ROOT, NAME)
+            .and_then(|n| MapName::new(n.as_str()?.to_owned()).ok())
+            .ok_or_else(not_init)?;
+        let systems = self.entities(SYSTEMS).ok_or_else(not_init)?;
+        let connections = self.entities(CONNECTIONS).ok_or_else(not_init)?;
+        let signatures = self.entities(SIGNATURES).ok_or_else(not_init)?;
+        Ok(MapState {
+            meta: MapMeta { id: map_id, name },
+            homes: self.homes(),
+            systems: systems
+                .iter()
+                .filter_map(|(k, f)| read_system(k, f))
+                .map(|s| (s.id, s))
+                .collect(),
+            connections: connections
+                .iter()
+                .filter_map(|(k, f)| read_connection(k, f))
+                .map(|c| (c.id, c))
+                .collect(),
+            signatures: signatures
+                .iter()
+                .filter_map(|(k, f)| read_signature(k, f))
+                .map(|s| (s.key(), s))
+                .collect(),
+        })
+    }
+}
+
+fn int(fields: &Fields, key: &str) -> Option<i64> {
+    fields.get(key)?.as_i64()
+}
+
+fn text<'f>(fields: &'f Fields, key: &str) -> Option<&'f str> {
+    fields.get(key)?.as_str()
+}
+
+fn read_system(entity: &str, fields: &Fields) -> Option<System> {
+    let id = SystemId(entity.parse().ok()?);
+    let mut system = System::new(id, Timestamp(int(fields, "added_at")?));
+    system.label = text(fields, "label").map(str::to_owned);
+    system.notes = text(fields, "notes").map(str::to_owned);
+    system.pinned = fields
+        .get("pinned")
+        .and_then(ScalarValue::as_bool)
+        .unwrap_or(false);
+    Some(system)
+}
+
+fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
+    let id: ConnectionId = entity.parse().ok()?;
+    let wormhole = |side: &str| Wormhole {
+        sig_id: text(fields, &format!("{side}_sig")).and_then(|s| SigId::parse(s).ok()),
+        hole_type: text(fields, &format!("{side}_hole")).and_then(|h| HoleType::parse(h).ok()),
+    };
+    let report = |key: &str| {
+        let bytes = fields.get(key)?.as_bytes()?;
+        decode_report(bytes, false).map(|(_, at, by)| Report::new(at, by))
+    };
+    let mass = fields
+        .get("mass")
+        .and_then(ScalarValue::as_bytes)
+        .and_then(|bytes| decode_report(bytes, true))
+        .and_then(|(value, at, by)| {
+            Some(Report {
+                value: mass_from_byte(value?)?,
+                at,
+                by,
+            })
+        });
+    Some(Connection {
+        id,
+        low_wormhole: wormhole("low"),
+        high_wormhole: wormhole("high"),
+        first_seen: Timestamp(int(fields, "first_seen")?),
+        eol: report("eol"),
+        mass,
+        collapsed: report("collapsed"),
+    })
+}
+
+fn read_signature(entity: &str, fields: &Fields) -> Option<Signature> {
+    let (system, sig) = entity.split_once(':')?;
+    Some(Signature {
+        system_id: SystemId(system.parse().ok()?),
+        sig_id: SigId::parse(sig).ok()?,
+        scan_group: scan_group_from_str(text(fields, "scan_group")?)?,
+        group: group_from_str(text(fields, "group")?)?,
+        name: text(fields, "name").map(str::to_owned),
+        signal_strength: fields.get("signal")?.as_f64()? as f32,
+        created_at: Timestamp(int(fields, "created_at")?),
+        updated_at: Timestamp(int(fields, "updated_at")?),
+    })
+}
+
+fn signature_entity(key: &SignatureKey) -> String {
+    format!("{}:{}", key.system_id, key.sig_id)
+}
+
+/// A report as one scalar, so its parts always change together: an optional
+/// value byte, then the time (8 bytes, big-endian), then the reporter's actor
+/// ID.
+fn encode_report(value: Option<u8>, at: Timestamp, by: &ActorId) -> Vec<u8> {
+    let mut out = Vec::with_capacity(9 + by.0.len());
+    out.extend(value);
+    out.extend_from_slice(&at.0.to_be_bytes());
+    out.extend_from_slice(&by.0);
+    out
+}
+
+fn decode_report(bytes: &[u8], has_value: bool) -> Option<(Option<u8>, Timestamp, ActorId)> {
+    let (value, rest) = if has_value {
+        let (v, rest) = bytes.split_first()?;
+        (Some(*v), rest)
+    } else {
+        (None, bytes)
+    };
+    let (at, by) = rest.split_first_chunk::<8>()?;
+    Some((
+        value,
+        Timestamp(i64::from_be_bytes(*at)),
+        ActorId(by.to_vec()),
+    ))
+}
+
+fn mass_byte(mass: MassState) -> u8 {
+    match mass {
+        MassState::Reduced => 1,
+        MassState::Critical => 2,
+    }
+}
+
+fn mass_from_byte(byte: u8) -> Option<MassState> {
+    match byte {
+        1 => Some(MassState::Reduced),
+        2 => Some(MassState::Critical),
+        _ => None,
+    }
+}
+
+fn scan_group_str(group: ScanGroup) -> &'static str {
+    match group {
+        ScanGroup::CosmicSignature => "cosmic_signature",
+        ScanGroup::CosmicAnomaly => "cosmic_anomaly",
+    }
+}
+
+fn scan_group_from_str(text: &str) -> Option<ScanGroup> {
+    [ScanGroup::CosmicSignature, ScanGroup::CosmicAnomaly]
+        .into_iter()
+        .find(|g| scan_group_str(*g) == text)
+}
+
+const GROUPS: [SignatureGroup; 7] = [
+    SignatureGroup::Wormhole,
+    SignatureGroup::Data,
+    SignatureGroup::Relic,
+    SignatureGroup::Gas,
+    SignatureGroup::Combat,
+    SignatureGroup::Ore,
+    SignatureGroup::Unknown,
+];
+
+fn group_str(group: SignatureGroup) -> &'static str {
+    match group {
+        SignatureGroup::Wormhole => "wormhole",
+        SignatureGroup::Data => "data",
+        SignatureGroup::Relic => "relic",
+        SignatureGroup::Gas => "gas",
+        SignatureGroup::Combat => "combat",
+        SignatureGroup::Ore => "ore",
+        SignatureGroup::Unknown => "unknown",
+    }
+}
+
+fn group_from_str(text: &str) -> Option<SignatureGroup> {
+    GROUPS.into_iter().find(|g| group_str(*g) == text)
+}
+
+fn read_header(bytes: &[u8]) -> Result<(DocumentId, &[u8]), LoadError> {
+    if bytes.len() < SAVE_HEADER_LEN || &bytes[..4] != SAVE_MAGIC || bytes[4] != SAVE_VERSION {
+        return Err(LoadError::NotAMapDocument);
+    }
+    let (header, body) = bytes.split_at(SAVE_HEADER_LEN);
+    let mut map_id = [0; 16];
+    map_id.copy_from_slice(&header[5..21]);
+    let mut seq = [0; 4];
+    seq.copy_from_slice(&header[21..25]);
+    let mut epoch_id = [0; 16];
+    epoch_id.copy_from_slice(&header[25..41]);
+    let id = DocumentId {
+        map_id: MapId(map_id),
+        epoch: Epoch {
+            seq: u32::from_be_bytes(seq),
+            id: epoch_id,
+        },
+    };
+    Ok((id, body))
+}
