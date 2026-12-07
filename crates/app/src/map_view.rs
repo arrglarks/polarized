@@ -88,8 +88,9 @@ pub(crate) fn build(
 
 fn connection_line(c: &Connection, eol_threshold: Duration) -> ConnectionLine {
     let (low, high) = (c.id.low(), c.id.high());
-    // The estimate's times don't depend on the time it is asked at, only
-    // its status does, and the UI works the status out as it counts down.
+    // The estimate's times don't depend on the time it is made for, only
+    // its status does. The view carries just the times, so it never goes
+    // stale; the UI works the status out from them on its 1 s tick.
     let estimate = polarized_runtime::estimate(c, Sde::embedded(), eol_threshold, Timestamp(0))
         .map(|e| EstimateTimes {
             eol_at: e.eol_at.into(),
@@ -100,8 +101,8 @@ fn connection_line(c: &Connection, eol_threshold: Duration) -> ConnectionLine {
         a: low.0,
         b: high.0,
         collapsed: c.collapsed.is_some(),
-        a_wormhole: wormhole_line(low, &c.low_wormhole, high, &c.high_wormhole),
-        b_wormhole: wormhole_line(high, &c.high_wormhole, low, &c.low_wormhole),
+        a_wormhole: wormhole_line(c, low, &c.low_wormhole, high),
+        b_wormhole: wormhole_line(c, high, &c.high_wormhole, low),
         first_seen: c.first_seen.into(),
         reported: Reported {
             eol: c.eol.as_ref().map(|r| r.at.into()),
@@ -115,20 +116,19 @@ fn connection_line(c: &Connection, eol_threshold: Duration) -> ConnectionLine {
     }
 }
 
-/// The wormhole `w` in `system`, whose other end is `far_w` in `far`.
-fn wormhole_line(system: SystemId, w: &Wormhole, far: SystemId, far_w: &Wormhole) -> WormholeLine {
+/// The wormhole `w` of connection `c` in `system`, whose other end is in
+/// `far`.
+fn wormhole_line(c: &Connection, system: SystemId, w: &Wormhole, far: SystemId) -> WormholeLine {
     let sde = Sde::embedded();
-    let details = w.hole_type.as_ref().and_then(|t| match sde.lookup(t) {
-        Some(info) => Some(details(info, info.target)),
-        // A K162 is the far end of the other end's type: same lifetime and
-        // mass, leading to the other end's system.
-        None if is_k162(t) => far_w
-            .hole_type
-            .as_ref()
-            .filter(|t| !is_k162(t))
-            .and_then(|t| sde.lookup(t))
-            .map(|info| details(info, sde.system(far).and_then(|s| s.class))),
-        None => None,
+    let details = w.hole_type.as_ref().and_then(|t| {
+        if t.is_k162() {
+            // The pair's type decides a K162's lifetime and mass; it leads
+            // to the other end's system.
+            polarized_runtime::pair_info(c, sde)
+                .map(|info| details(info, sde.system(far).and_then(|s| s.class)))
+        } else {
+            sde.lookup(t).map(|info| details(info, info.target))
+        }
     });
     WormholeLine {
         system: system.0,
@@ -136,10 +136,6 @@ fn wormhole_line(system: SystemId, w: &Wormhole, far: SystemId, far_w: &Wormhole
         hole_type: w.hole_type.as_ref().map(HoleType::to_string),
         details,
     }
-}
-
-fn is_k162(t: &HoleType) -> bool {
-    t.as_str() == "K162"
 }
 
 fn details(

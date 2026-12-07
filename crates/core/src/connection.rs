@@ -143,6 +143,12 @@ impl HoleType {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether this is a K162: the far end of a wormhole whose type is the
+    /// other end's, with no lifetime or mass of its own.
+    pub fn is_k162(&self) -> bool {
+        self.0 == "K162"
+    }
 }
 
 impl fmt::Display for HoleType {

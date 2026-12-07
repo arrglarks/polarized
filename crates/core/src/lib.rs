@@ -41,7 +41,7 @@ pub use system::{Homes, InvalidHomes, LastHome, System, SystemId};
 pub use time::Timestamp;
 pub use wormhole::{
     DEFAULT_EOL_THRESHOLD, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus, Space,
-    TargetClass, classify, estimate, should_map_jump,
+    TargetClass, classify, estimate, pair_info, should_map_jump,
 };
 
 pub mod actor;

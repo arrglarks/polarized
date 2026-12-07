@@ -69,7 +69,7 @@ pub use polarized_core::{
     HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName,
     InvalidSigId, LastHome, MapId, MapName, MapState, MassState, ScanGroup, SigId, Signature,
     SignatureGroup, SkippedLine, SystemId, TargetClass, Timestamp, Wormhole, estimate,
-    looks_like_scanner_paste,
+    looks_like_scanner_paste, pair_info,
 };
 pub use polarized_store::{Character, Settings, StoreError};
 

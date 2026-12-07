@@ -108,6 +108,10 @@ pub enum LifeStatus {
 
 /// When a connection reaches end of life and expires, worked out from its
 /// first-seen time, its hole type and any reported end of life.
+///
+/// `eol_at` and `expires_at` don't depend on the time the estimate is made
+/// for; only `status` does. A caller that shows a countdown can keep the
+/// times and work the status out again as the clock moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Estimate {
     pub status: LifeStatus,
@@ -125,7 +129,7 @@ pub struct Estimate {
 /// least EOL from the report on, and caps expiry at the report time plus
 /// `eol_threshold`, whichever is earlier.
 ///
-/// Returns `None` for a collapsed connection, which has no timer, and when
+/// Returns `None` for a collapsed connection, which has no estimate, and when
 /// neither a known hole type nor a reported end of life gives anything to go
 /// on.
 pub fn estimate(
@@ -166,19 +170,22 @@ pub fn estimate(
     })
 }
 
-/// The lifetime of the connection's wormhole pair, from whichever end's type
-/// is known. A K162 is the far end of some other type, which decides the
-/// lifetime, so the other end is looked up first.
-fn lifetime(connection: &Connection, hole_types: &impl HoleTypes) -> Option<Duration> {
+/// What the connection's wormhole pair is, from whichever end's type is
+/// known: lifetime, mass and where the non-K162 end leads. A K162 is the
+/// far end of some other type, which decides all of these, so the other end
+/// is looked up first.
+pub fn pair_info(connection: &Connection, hole_types: &impl HoleTypes) -> Option<HoleTypeInfo> {
     let mut types: Vec<&HoleType> = [&connection.low_wormhole, &connection.high_wormhole]
         .into_iter()
         .filter_map(|w| w.hole_type.as_ref())
         .collect();
-    types.sort_by_key(|t| t.as_str() == "K162");
-    types
-        .into_iter()
-        .find_map(|t| hole_types.lookup(t))
-        .map(|info| info.lifetime)
+    types.sort_by_key(|t| t.is_k162());
+    types.into_iter().find_map(|t| hole_types.lookup(t))
+}
+
+/// The lifetime of the connection's wormhole pair (see [`pair_info`]).
+fn lifetime(connection: &Connection, hole_types: &impl HoleTypes) -> Option<Duration> {
+    pair_info(connection, hole_types).map(|info| info.lifetime)
 }
 
 fn millis(duration: Duration) -> i64 {
