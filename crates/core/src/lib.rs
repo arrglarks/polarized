@@ -24,6 +24,7 @@ pub use connection::{
     SelfConnection, Wormhole,
 };
 pub use map::{DocumentId, Epoch, InvalidMapName, MapId, MapMeta, MapName};
+pub use scan::{ParsedScan, ParsedSig, SkippedLine, parse_scan};
 pub use signature::{InvalidSigId, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 pub use system::{Homes, InvalidHomes, LastHome, System, SystemId};
 pub use time::Timestamp;
@@ -31,6 +32,7 @@ pub use time::Timestamp;
 pub mod actor;
 pub mod connection;
 pub mod map;
+pub mod scan;
 pub mod signature;
 pub mod system;
 pub mod time;
