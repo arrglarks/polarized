@@ -30,6 +30,10 @@ pub use scan::{
 pub use signature::{InvalidSigId, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 pub use system::{Homes, InvalidHomes, LastHome, System, SystemId};
 pub use time::Timestamp;
+pub use wormhole::{
+    DEFAULT_EOL_THRESHOLD, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus, Space,
+    TargetClass, classify, estimate, should_map_jump,
+};
 
 pub mod actor;
 pub mod connection;
@@ -38,3 +42,4 @@ pub mod scan;
 pub mod signature;
 pub mod system;
 pub mod time;
+pub mod wormhole;
