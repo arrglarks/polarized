@@ -1,0 +1,132 @@
+//! The loopback listener EVE SSO redirects the browser to after login.
+
+use std::io;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+
+use crate::LoginError;
+use crate::http;
+
+/// How long one connection may take to send its request. Browsers open
+/// speculative connections that never send anything; each is served on its
+/// own task, so they can't hold up the real callback.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Polarized</title>\
+<p>Logged in. You can close this tab and go back to Polarized.</p>";
+const FAILED_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Polarized</title>\
+<p>The login didn't complete. Go back to Polarized and try again.</p>";
+
+/// Bound to `localhost:<port>` (IPv4, and IPv6 where available) until
+/// dropped.
+pub(crate) struct Listener {
+    port: u16,
+    v4: TcpListener,
+    v6: Option<TcpListener>,
+}
+
+impl Listener {
+    /// Binds the callback port. A port another program holds is
+    /// [`LoginError::PortInUse`]; there's no fallback port, because EVE SSO
+    /// only redirects to the one registered callback URL.
+    pub async fn bind(port: u16) -> Result<Self, LoginError> {
+        let v4 = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+            .await
+            .map_err(|e| bind_error(port, e))?;
+        let port = v4.local_addr().map_err(LoginError::Listen)?.port();
+        // `localhost` may resolve to ::1 first. Take it too so nothing else
+        // can, but carry on without it where the OS has no IPv6.
+        let v6 = match TcpListener::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, port))).await {
+            Ok(l) => Some(l),
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+                return Err(LoginError::PortInUse { port });
+            }
+            Err(_) => None,
+        };
+        Ok(Self { port, v4, v6 })
+    }
+
+    /// The redirect URI to register and send: `http://localhost:<port>/callback`.
+    pub fn redirect_uri(&self) -> String {
+        format!("http://localhost:{}/callback", self.port)
+    }
+
+    /// Waits for the browser to arrive at `/callback` and returns the
+    /// authorization code, after checking `state` matches.
+    pub async fn wait_for_code(self, state: &str) -> Result<String, LoginError> {
+        let state: Arc<str> = state.into();
+        let (tx, mut rx) = mpsc::channel(4);
+        loop {
+            let accepted = tokio::select! {
+                outcome = rx.recv() => {
+                    return outcome.expect("this loop holds a sender");
+                }
+                accepted = self.v4.accept() => accepted,
+                accepted = accept(&self.v6) => accepted,
+            };
+            let Ok((stream, _)) = accepted else { continue };
+            let (tx, state) = (tx.clone(), state.clone());
+            tokio::spawn(async move {
+                if let Ok(Some(outcome)) =
+                    tokio::time::timeout(REQUEST_TIMEOUT, serve(stream, &state)).await
+                {
+                    let _ = tx.send(outcome).await;
+                }
+            });
+        }
+    }
+}
+
+async fn accept(listener: &Option<TcpListener>) -> io::Result<(TcpStream, SocketAddr)> {
+    match listener {
+        Some(l) => l.accept().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Serves one connection. `None` if it wasn't the callback.
+async fn serve(mut stream: TcpStream, state: &str) -> Option<Result<String, LoginError>> {
+    let request = http::read_request(&mut stream).await.ok()?;
+    if request.method != "GET" || request.path() != "/callback" {
+        let _ = http::respond(&mut stream, "404 Not Found", "text/plain", "not found").await;
+        return None;
+    }
+    let query = request.query();
+    let param = |name: &str| {
+        query
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+    };
+    let outcome = if param("state").as_deref() != Some(state) {
+        Err(LoginError::StateMismatch)
+    } else if let Some(error) = param("error") {
+        Err(LoginError::Denied(
+            param("error_description").unwrap_or(error),
+        ))
+    } else if let Some(code) = param("code") {
+        Ok(code)
+    } else {
+        Err(LoginError::Denied(
+            "EVE SSO sent no authorization code".into(),
+        ))
+    };
+    let (status, page) = match outcome {
+        Ok(_) => ("200 OK", DONE_PAGE),
+        Err(_) => ("400 Bad Request", FAILED_PAGE),
+    };
+    let _ = http::respond(&mut stream, status, "text/html; charset=utf-8", page).await;
+    Some(outcome)
+}
+
+fn bind_error(port: u16, e: io::Error) -> LoginError {
+    if e.kind() == io::ErrorKind::AddrInUse {
+        LoginError::PortInUse { port }
+    } else {
+        LoginError::Listen(e)
+    }
+}
