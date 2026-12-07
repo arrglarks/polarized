@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { events, type Notice } from "./bindings";
+  import { mapsLinkedText } from "./characters";
 
   type Shown = { id: number; text: string };
 
@@ -11,6 +12,8 @@
     switch (notice.kind) {
       case "BackgroundFailure":
         return notice.message;
+      case "MapsLinked":
+        return mapsLinkedText(notice.character, notice.maps);
     }
   }
 

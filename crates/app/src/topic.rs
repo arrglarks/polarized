@@ -78,6 +78,14 @@ pub struct MapEntry {
 pub enum Notice {
     /// Something that wasn't the direct result of a command went wrong.
     BackgroundFailure { message: String },
+    /// Shown once per installation: `character` is now switched on in
+    /// several maps, which links them (ADR 0003). Anyone in two of those maps
+    /// can tell they are the same installation's.
+    MapsLinked {
+        character: String,
+        /// The maps it is switched on in, by name.
+        maps: Vec<String>,
+    },
 }
 
 /// An EVE character ID. A `number` in TypeScript: IDs are far below 2^53.
@@ -100,8 +108,7 @@ pub struct CharacterId(pub u64);
 pub struct UtcMillis(pub i64);
 
 /// Topic `characters`: every character logged in on this installation,
-/// ordered by name (ignoring case). Per-map switches join it with
-/// auto-mapping.
+/// ordered by name (ignoring case), with its switch for each map.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
 pub struct Characters {
     pub characters: Vec<CharacterEntry>,
@@ -113,6 +120,16 @@ pub struct CharacterEntry {
     pub character_id: CharacterId,
     pub name: String,
     pub status: CharacterStatus,
+    /// One per map, in the `maps` topic's order. While a switch is on, the
+    /// character's jumps are auto-mapped into that map.
+    pub switches: Vec<MapSwitch>,
+}
+
+/// A character's switch for one map.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct MapSwitch {
+    pub map_id: MapId,
+    pub on: bool,
 }
 
 /// How a character is doing. Trouble is state, not a notice, so it stays
@@ -131,20 +148,16 @@ pub enum CharacterStatus {
     Offline,
 }
 
-impl From<polarized_esi::CharacterState> for CharacterEntry {
-    fn from(c: polarized_esi::CharacterState) -> Self {
+impl From<polarized_esi::CharacterStatus> for CharacterStatus {
+    fn from(status: polarized_esi::CharacterStatus) -> Self {
         use polarized_esi::CharacterStatus as Esi;
-        Self {
-            character_id: CharacterId(c.id),
-            name: c.name,
-            status: match c.status {
-                Esi::Ok => CharacterStatus::Ok,
-                Esi::TokenExpired => CharacterStatus::TokenExpired,
-                Esi::EsiError { retry_at } => CharacterStatus::EsiError {
-                    retry_at: UtcMillis(retry_at),
-                },
-                Esi::Offline => CharacterStatus::Offline,
+        match status {
+            Esi::Ok => Self::Ok,
+            Esi::TokenExpired => Self::TokenExpired,
+            Esi::EsiError { retry_at } => Self::EsiError {
+                retry_at: UtcMillis(retry_at),
             },
+            Esi::Offline => Self::Offline,
         }
     }
 }

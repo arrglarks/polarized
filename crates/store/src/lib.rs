@@ -99,6 +99,10 @@ pub struct Settings {
     /// gone; the app falls back to another map then.
     #[serde(default)]
     pub active_map: Option<MapId>,
+    /// The one-time warning that a character switched on in two maps links
+    /// those maps (ADR 0003) has been shown.
+    #[serde(default)]
+    pub linked_maps_warned: bool,
 }
 
 /// An open data directory. Holds its `LOCK` while it, or any [`MapFiles`]

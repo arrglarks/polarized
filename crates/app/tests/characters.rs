@@ -55,6 +55,7 @@ impl Setup {
     async fn open(&self, dir: &Path) -> Shell<Recorder> {
         let login = Login {
             config: self.sso.config(),
+            esi: self.sso.esi_config(),
             keychain: self.keychain.clone(),
             browser: Arc::new(self.sso.browser()),
         };
@@ -67,6 +68,7 @@ fn entry(id: u64, name: &str, status: CharacterStatus) -> CharacterEntry {
         character_id: CharacterId(id),
         name: name.into(),
         status,
+        switches: vec![],
     }
 }
 
@@ -201,6 +203,7 @@ async fn a_failed_login_says_why_and_lists_nothing() {
     let setup = Setup::new().await;
     let login = Login {
         config: setup.sso.config(),
+        esi: setup.sso.esi_config(),
         keychain: setup.keychain.clone(),
         browser: Arc::new(setup.sso.browser_that_declines()),
     };

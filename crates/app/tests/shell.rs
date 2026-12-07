@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{self, MapEntry, MapId};
 use polarized_app::{CommandError, ErrorKind, Login, Shell, Sink, UiEvent};
-use polarized_esi::SsoConfig;
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
+use polarized_esi::{EsiConfig, SsoConfig};
 
 /// Records every push, in order.
 #[derive(Default)]
@@ -47,6 +47,7 @@ impl Recorder {
 async fn open(dir: &Path) -> Shell<Recorder> {
     let login = Login {
         config: SsoConfig::eve("unused"),
+        esi: EsiConfig::eve(),
         keychain: Arc::new(MemoryKeychain::default()),
         browser: Arc::new(NoBrowser),
     };

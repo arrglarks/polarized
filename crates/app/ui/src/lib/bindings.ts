@@ -28,6 +28,11 @@ export const commands = {
 	loginCharacter: (options?: InvokeOptions) => __TAURI_INVOKE<CharacterEntry>("login_character", undefined, options),
 	/**  Logs a character out and removes its login from the OS keychain. */
 	logoutCharacter: (characterId: CharacterId, options?: InvokeOptions) => __TAURI_INVOKE<null>("logout_character", { characterId }, options),
+	/**
+	 *  Switches a character on or off for a map. While on, its jumps are
+	 *  auto-mapped into that map.
+	 */
+	setCharacterSwitch: (characterId: CharacterId, mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_character_switch", { characterId, mapId, on }, options),
 	/**  The `active_map_view` topic's current value. */
 	getActiveMapView: (options?: InvokeOptions) => __TAURI_INVOKE<ActiveMapView>("get_active_map_view", undefined, options),
 	/**  Adds `system_id` to the end of the map's home list. */
@@ -72,6 +77,11 @@ export type CharacterEntry = {
 	character_id: CharacterId,
 	name: string,
 	status: CharacterStatus,
+	/**
+	 *  One per map, in the `maps` topic's order. While a switch is on, the
+	 *  character's jumps are auto-mapped into that map.
+	 */
+	switches: MapSwitch[],
 };
 
 /**
@@ -98,8 +108,7 @@ export type CharacterStatus = { kind: "Ok" } |
 
 /**
  *  Topic `characters`: every character logged in on this installation,
- *  ordered by name (ignoring case). Per-map switches join it with
- *  auto-mapping.
+ *  ordered by name (ignoring case), with its switch for each map.
  */
 export type Characters = {
 	characters: CharacterEntry[],
@@ -171,6 +180,12 @@ export type MapEntry = {
 /**  A map ID as the UI sees it: 32 lowercase hex digits. */
 export type MapId = string;
 
+/**  A character's switch for one map. */
+export type MapSwitch = {
+	map_id: MapId,
+	on: boolean,
+};
+
 /**  One map as the map view draws it. */
 export type MapView = {
 	map_id: MapId,
@@ -201,7 +216,15 @@ export type Maps = {
 /**  A one-off message for the user, not state: shown once and forgotten. */
 export type Notice = 
 /**  Something that wasn't the direct result of a command went wrong. */
-{ kind: "BackgroundFailure"; message: string };
+{ kind: "BackgroundFailure"; message: string } | 
+/**
+ *  Shown once per installation: `character` is now switched on in
+ *  several maps, which links them (ADR 0003). Anyone in two of those maps
+ *  can tell they are the same installation's.
+ */
+{ kind: "MapsLinked"; character: string; 
+/**  The maps it is switched on in, by name. */
+maps: string[] };
 
 /**  A static wormhole of a system. */
 export type Static = {
