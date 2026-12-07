@@ -8,5 +8,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+getrandom = "0.4.4"
 polarized-core = { path = "../core" }
 polarized-store = { path = "../store" }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }
