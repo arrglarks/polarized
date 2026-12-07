@@ -178,6 +178,43 @@ impl From<polarized_esi::CharacterStatus> for CharacterStatus {
     }
 }
 
+/// Topic `presence`: who is where in the active map. In M1 these are only
+/// our own characters switched on for it, from ESI polling; peers'
+/// characters join in M2. Pushed only when it changes, at most once a
+/// second. Nothing here is ever written to the map.
+///
+/// Time passing alone never changes it: the UI works out staleness from
+/// `last_heard_at`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct Presence {
+    /// The map this is for (the active map), or `null` when there is none.
+    pub map_id: Option<MapId>,
+    /// Ordered by name, ignoring case.
+    pub characters: Vec<PresenceEntry>,
+}
+
+/// One character in the [`Presence`] topic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PresenceEntry {
+    pub character_id: CharacterId,
+    pub name: String,
+    /// One of ours (logged in here) rather than a peer's.
+    pub ours: bool,
+    /// Logged in to the game.
+    pub online: bool,
+    /// The system it was last seen in, `null` if not known yet.
+    pub system_id: Option<u32>,
+    /// The system's name, for a character listed off the map.
+    pub system_name: Option<String>,
+    /// Such as `Heron`, `null` if not known yet.
+    pub ship_type_name: Option<String>,
+    pub ship_name: Option<String>,
+    /// When this was last confirmed. While nothing changes it is refreshed
+    /// once a minute, so an entry not heard from for longer (150 s) is
+    /// stale.
+    pub last_heard_at: UtcMillis,
+}
+
 /// Topic `active_map_view`: the active map's whole view model, rebuilt from
 /// the map on every change. Everything shown is already resolved through
 /// static data, so the UI holds none. Changes are combined: the first in a

@@ -1,6 +1,7 @@
 //! The app's Rust side without Tauri: the installation, the UI model built
 //! from it, the commands, and the topic pushes they cause.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,7 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_esi::{
-    Browser, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig, SystemBrowser,
+    Browser, CharacterStatus, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig,
+    SystemBrowser,
 };
 use polarized_runtime::{
     Character, EditError, Installation, MapName, MapState, Member, MemberError, OpenError, SigId,
@@ -22,7 +24,8 @@ use tokio::task::JoinHandle;
 use crate::error::{CommandError, ErrorKind};
 use crate::map_view;
 use crate::topic::{
-    self, CharacterEntry, CharacterId, MapEntry, MapId, MapSwitch, Notice, SystemHit,
+    self, CharacterEntry, CharacterId, MapEntry, MapId, MapSwitch, Notice, PresenceEntry,
+    SystemHit, UtcMillis,
 };
 
 /// How often [`Shell::start_polling`] polls ESI. Each poll asks only what
@@ -33,6 +36,15 @@ pub const POLL_TICK: Duration = Duration::from_secs(1);
 /// How long after an `active_map_view` push further changes are held back
 /// and combined into one push (ADR 0008).
 pub const COMBINE_WINDOW: Duration = Duration::from_millis(100);
+
+/// The `presence` topic is pushed at most this often (ADR 0008).
+pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(1);
+
+/// While a character's presence stays the same, its `last_heard_at` is
+/// refreshed this often, so the UI (stale after 150 s) can tell polling
+/// that stopped from a character that is sitting still. The same as the
+/// peer presence heartbeat (#30).
+pub const PRESENCE_HEARTBEAT: Duration = Duration::from_secs(60);
 
 /// An event the UI receives: a topic or a [`Notice`].
 pub trait UiEvent: tauri_specta::Event + Serialize + Clone + Send + 'static {}
@@ -102,18 +114,46 @@ struct Shared<S> {
     model: Mutex<Model>,
     /// Wakes the view pusher: the active map or its contents changed.
     view_changed: Notify,
+    /// Wakes the presence pusher: the `presence` topic may have changed.
+    presence_changed: Notify,
 }
 
 #[derive(Debug, Default)]
 struct Model {
     names: BTreeMap<polarized_runtime::MapId, String>,
     active: Option<polarized_runtime::MapId>,
-    /// Each map's selected system: where scanner pastes go. A UI idea, not
-    /// part of the map, so it isn't saved.
-    selected: BTreeMap<polarized_runtime::MapId, SystemId>,
+    /// Each map's selected system, where it was picked by hand: where
+    /// scanner pastes go. A map that isn't here follows its characters (see
+    /// [`Shared::followed_system`]). A UI idea, not part of the map, so it
+    /// isn't saved.
+    selected: BTreeMap<polarized_runtime::MapId, Selection>,
+    /// What each of our characters was last seen doing, from ESI.
+    heard: BTreeMap<u64, Heard>,
+    /// When each character last jumped, as a count of jumps seen: higher is
+    /// more recent.
+    last_jump: BTreeMap<u64, u64>,
+    jumps_seen: u64,
+    /// The `presence` topic as last pushed.
+    pushed_presence: Option<topic::Presence>,
     /// Signatures a paste didn't contain, offered for removal, by map and
     /// system.
     offers: BTreeMap<(polarized_runtime::MapId, SystemId), Offer>,
+}
+
+/// A selection picked by hand. It lasts until a character switched on for
+/// the map jumps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Picked(SystemId),
+    /// Nothing is selected.
+    Cleared,
+}
+
+/// A character's presence and when ESI last confirmed it.
+#[derive(Debug)]
+struct Heard {
+    presence: polarized_esi::Presence,
+    at: SystemTime,
 }
 
 /// An offer to remove the signatures a scan didn't contain. It lasts until
@@ -229,8 +269,16 @@ impl<S: Sink> Shell<S> {
             sink,
             model: Mutex::new(model),
             view_changed: Notify::new(),
+            presence_changed: Notify::new(),
         });
-        let mut tasks = vec![tokio::spawn(push_views(shared.clone(), window))];
+        {
+            let mut model = shared.model();
+            model.pushed_presence = Some(shared.presence_topic(&model));
+        }
+        let mut tasks = vec![
+            tokio::spawn(push_views(shared.clone(), window)),
+            tokio::spawn(push_presence(shared.clone())),
+        ];
         tasks.extend(members.into_iter().map(|m| watch(shared.clone(), m)));
         Ok(Self {
             shared,
@@ -287,6 +335,7 @@ impl<S: Sink> Shell<S> {
             self.shared.push_characters(&model);
         }
         self.shared.view_changed.notify_one();
+        self.shared.presence_changed.notify_one();
         self.shared.warn_if_linked().await;
         Ok(id.into())
     }
@@ -304,6 +353,7 @@ impl<S: Sink> Shell<S> {
         self.push_installation(&model);
         self.push_maps(&model);
         self.shared.view_changed.notify_one();
+        self.shared.presence_changed.notify_one();
         Ok(())
     }
 
@@ -385,6 +435,8 @@ impl<S: Sink> Shell<S> {
 
     /// Selects `system` in map `map_id`, or clears the selection. The
     /// system must be on the map. One system per map is selected at a time.
+    /// The choice lasts until a character switched on for the map jumps;
+    /// the selection then follows that character again.
     pub async fn select_system(
         &self,
         map_id: MapId,
@@ -399,10 +451,8 @@ impl<S: Sink> Shell<S> {
         }
         let id = member.map_id();
         let mut model = self.model();
-        match system {
-            Some(system) => model.selected.insert(id, system),
-            None => model.selected.remove(&id),
-        };
+        let selection = system.map_or(Selection::Cleared, Selection::Picked);
+        model.selected.insert(id, selection);
         if model.active == Some(id) {
             self.shared.view_changed.notify_one();
         }
@@ -418,6 +468,9 @@ impl<S: Sink> Shell<S> {
     /// offered for removal. The outcome is a [`Notice::PasteAccepted`], or a
     /// [`Notice::PasteIgnored`] saying why it couldn't be used (such as no
     /// system being selected).
+    ///
+    /// With no system selected, the scan goes into the system of the
+    /// character the selection follows, if there is one.
     pub async fn paste_scan(
         &self,
         map_id: MapId,
@@ -428,7 +481,10 @@ impl<S: Sink> Shell<S> {
             return Ok(());
         }
         let member = self.member(&map_id)?;
-        let Some(system) = system.map(SystemId) else {
+        let system = system
+            .map(SystemId)
+            .or_else(|| self.shared.followed_system(&self.model(), &member));
+        let Some(system) = system else {
             self.ignore_paste("select a system first");
             return Ok(());
         };
@@ -527,6 +583,11 @@ impl<S: Sink> Shell<S> {
         self.shared.characters_topic(&self.model())
     }
 
+    /// The `presence` topic's current value.
+    pub fn get_presence(&self) -> topic::Presence {
+        self.shared.presence_topic(&self.model())
+    }
+
     /// Switches `character_id` on or off for map `map_id`. While on, its
     /// jumps are auto-mapped into that map. The switch is kept in the map's
     /// `map.json`. Switching a character on in a second map shows a one-time
@@ -544,6 +605,8 @@ impl<S: Sink> Shell<S> {
         }
         member.set_switch(id, on).await?;
         self.push_characters();
+        self.shared.view_changed.notify_one();
+        self.shared.presence_changed.notify_one();
         if on {
             self.shared.warn_if_linked().await;
         }
@@ -603,6 +666,7 @@ impl<S: Sink> Shell<S> {
             self.shared.push_characters(&model);
             self.shared.entry(&model, logged_in)
         };
+        self.shared.presence_changed.notify_one();
         self.shared.warn_if_linked().await;
         Ok(entry)
     }
@@ -619,7 +683,14 @@ impl<S: Sink> Shell<S> {
             .installation
             .update_characters(move |list| list.retain(|c| c.id != id))
             .await;
-        self.push_characters();
+        {
+            let mut model = self.model();
+            model.heard.remove(&id);
+            model.last_jump.remove(&id);
+            self.shared.push_characters(&model);
+        }
+        self.shared.view_changed.notify_one();
+        self.shared.presence_changed.notify_one();
         saved?;
         Ok(())
     }
@@ -820,8 +891,120 @@ impl<S: Sink> Shared<S> {
                 }
             }
         }
-        if polled.changed {
-            self.push_characters(&self.model());
+        let list = self.characters.list();
+        let moved = {
+            let mut model = self.model();
+            for jump in &polled.jumps {
+                model.jumps_seen += 1;
+                let seen = model.jumps_seen;
+                model.last_jump.insert(jump.character_id, seen);
+                // The selection follows the jump again.
+                for member in self.installation.members() {
+                    if member.is_switched_on(jump.character_id) {
+                        model.selected.remove(&member.map_id());
+                    }
+                }
+            }
+            model.heard.retain(|id, _| list.iter().any(|c| c.id == *id));
+            model
+                .last_jump
+                .retain(|id, _| list.iter().any(|c| c.id == *id));
+            let mut moved = !polled.jumps.is_empty();
+            for c in &list {
+                let Some(presence) = self.poller.presence(c.id) else {
+                    continue;
+                };
+                let confirmed = matches!(c.status, CharacterStatus::Ok | CharacterStatus::Offline);
+                match model.heard.get_mut(&c.id) {
+                    Some(heard) if heard.presence == presence => {
+                        let due = at
+                            .duration_since(heard.at)
+                            .is_ok_and(|d| d >= PRESENCE_HEARTBEAT);
+                        if confirmed && due {
+                            heard.at = at;
+                        }
+                    }
+                    _ => {
+                        model.heard.insert(c.id, Heard { presence, at });
+                        moved = true;
+                    }
+                }
+            }
+            if polled.changed {
+                self.push_characters(&model);
+            }
+            moved
+        };
+        if moved {
+            self.view_changed.notify_one();
+        }
+        // The pusher compares with what it last pushed.
+        self.presence_changed.notify_one();
+    }
+
+    /// The `presence` topic for `model`'s active map: our characters that
+    /// are switched on for it and have been polled.
+    fn presence_topic(&self, model: &Model) -> topic::Presence {
+        let Some(member) = model.active.and_then(|id| self.installation.member(id)) else {
+            return topic::Presence {
+                map_id: None,
+                characters: Vec::new(),
+            };
+        };
+        let characters = self
+            .characters
+            .list()
+            .into_iter()
+            .filter(|c| member.is_switched_on(c.id))
+            .filter_map(|c| {
+                let Heard { presence, at } = model.heard.get(&c.id)?;
+                Some(PresenceEntry {
+                    character_id: CharacterId(c.id),
+                    name: c.name,
+                    ours: true,
+                    online: presence.online,
+                    system_id: presence.solar_system_id,
+                    system_name: presence
+                        .solar_system_id
+                        .map(|s| map_view::system_name(SystemId(s))),
+                    ship_type_name: presence
+                        .ship_type_id
+                        .and_then(|t| Sde::embedded().ship_type_name(t))
+                        .map(str::to_owned),
+                    ship_name: presence.ship_name.clone(),
+                    last_heard_at: UtcMillis(timestamp(*at).0),
+                })
+            })
+            .collect();
+        topic::Presence {
+            map_id: Some(member.map_id().into()),
+            characters,
+        }
+    }
+
+    /// The system of the character `member`'s selection follows: of our
+    /// online characters switched on for the map, the one that jumped most
+    /// recently.
+    fn followed_system(&self, model: &Model, member: &Member) -> Option<SystemId> {
+        model
+            .heard
+            .iter()
+            .filter(|(id, heard)| heard.presence.online && member.is_switched_on(**id))
+            .filter_map(|(id, heard)| {
+                let system = heard.presence.solar_system_id?;
+                Some((model.last_jump.get(id), Reverse(*id), system))
+            })
+            .max()
+            .map(|(_, _, system)| SystemId(system))
+    }
+
+    /// The selected system of `member`'s map: the one picked by hand, or
+    /// else the system of the character it follows.
+    fn selected(&self, model: &Model, member: &Member) -> Option<SystemId> {
+        match model.selected.get(&member.map_id()) {
+            Some(Selection::Picked(system)) => Some(*system),
+            Some(Selection::Cleared) => None,
+            None => self.followed_system(model, member),
         }
     }
 
@@ -846,7 +1029,7 @@ impl<S: Sink> Shared<S> {
             .filter(|((map, _), _)| *map == id)
             .map(|((_, system), offer)| (*system, offer.sig_ids.clone()))
             .collect();
-        let selected = model.selected.get(&id).copied();
+        let selected = self.selected(&model, &member);
         Ok(topic::ActiveMapView {
             map: Some(map_view::build(id, &state, selected, &offers)),
         })
@@ -894,6 +1077,29 @@ async fn push_views<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
         // A change during the sleep leaves a permit, so the next
         // `notified()` returns at once.
         tokio::time::sleep(window).await;
+    }
+}
+
+/// Pushes `presence` whenever it differs from the last push, at most once
+/// every [`PRESENCE_INTERVAL`].
+async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
+    loop {
+        shared.presence_changed.notified().await;
+        let pushed = {
+            let mut model = shared.model();
+            let presence = shared.presence_topic(&model);
+            let changed = model.pushed_presence.as_ref() != Some(&presence);
+            if changed {
+                shared.sink.emit(&presence);
+                model.pushed_presence = Some(presence);
+            }
+            changed
+        };
+        if pushed {
+            // A change during the sleep leaves a permit, so the next
+            // `notified()` returns at once.
+            tokio::time::sleep(PRESENCE_INTERVAL).await;
+        }
     }
 }
 

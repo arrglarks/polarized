@@ -4,10 +4,14 @@
  * hand (#17); pan and zoom stay with Svelte Flow and are local.
  */
 import type { Edge, Node } from "@xyflow/svelte";
-import type { MapView, SystemCard } from "./bindings";
+import type { MapView, PresenceEntry, SystemCard } from "./bindings";
 import { layout } from "./layout";
 
-export type SystemNode = Node<{ card: SystemCard }, "system">;
+/** A system card, with the characters in it (see `withPilots`). */
+export type SystemNode = Node<
+  { card: SystemCard; pilots?: PresenceEntry[]; now?: number },
+  "system"
+>;
 export type ConnectionEdge = Edge<{ collapsed: boolean; crossLink: boolean }>;
 
 export function flowGraph(
@@ -44,4 +48,19 @@ export function flowGraph(
     }),
   );
   return { nodes, edges };
+}
+
+/**
+ * `nodes` with the characters in each system on its card, as of `now`
+ * (UTC ms, for staleness). Leaves the layout alone.
+ */
+export function withPilots(
+  nodes: SystemNode[],
+  onCards: Map<number, PresenceEntry[]>,
+  now: number,
+): SystemNode[] {
+  return nodes.map((n) => ({
+    ...n,
+    data: { ...n.data, pilots: onCards.get(n.data.card.id) ?? [], now },
+  }));
 }

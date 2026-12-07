@@ -8,10 +8,18 @@
     type NodeTypes,
   } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
-  import { untrack } from "svelte";
-  import { commands, type MapView } from "./bindings";
-  import { flowGraph, type ConnectionEdge, type SystemNode } from "./flow";
+  import { onMount, untrack } from "svelte";
+  import { commands, events, type MapView, type Presence } from "./bindings";
+  import {
+    flowGraph,
+    withPilots,
+    type ConnectionEdge,
+    type SystemNode,
+  } from "./flow";
   import { isTextEntry } from "./paste";
+  import { placePresence } from "./presence";
+  import PresenceList from "./PresenceList.svelte";
+  import { subscribe } from "./topic";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
@@ -21,8 +29,8 @@
 
   const nodeTypes: NodeTypes = { system: SystemNodeCard };
 
-  // The selected system lives in Rust (the paste target, and later the
-  // system your character is in); a click shows here before the push.
+  // The selected system lives in Rust: the paste target, which follows your
+  // character's jumps; a click shows here before the push.
   // svelte-ignore state_referenced_locally
   let selected = $state<number | null>(view.selected);
   $effect(() => {
@@ -30,6 +38,30 @@
   });
   let nodes = $state.raw<SystemNode[]>([]);
   let edges = $state.raw<ConnectionEdge[]>([]);
+
+  // Where your characters are. Staleness is worked out here from
+  // `last_heard_at`, so time alone never needs a push.
+  let presence = $state.raw<Presence | null>(null);
+  let now = $state(Date.now());
+  onMount(() => {
+    const stop = subscribe(
+      events.presence,
+      commands.getPresence,
+      (v) => (presence = v),
+      onError,
+    );
+    const tick = setInterval(() => (now = Date.now()), 5000);
+    return () => {
+      stop();
+      clearInterval(tick);
+    };
+  });
+  const placed = $derived(
+    placePresence(
+      presence?.map_id === view.map_id ? presence.characters : [],
+      view.systems.map((s) => s.id),
+    ),
+  );
 
   const selectedCard = $derived(
     view.systems.find((s) => s.id === selected) ?? null,
@@ -40,8 +72,17 @@
   $effect(() => {
     const graph = flowGraph(view, selected);
     untrack(() => {
-      nodes = graph.nodes;
+      nodes = withPilots(graph.nodes, placed.onCards, now);
       edges = graph.edges;
+    });
+  });
+
+  // Characters move without laying the map out again.
+  $effect(() => {
+    const onCards = placed.onCards;
+    const at = now;
+    untrack(() => {
+      nodes = withPilots(nodes, onCards, at);
     });
   });
 
@@ -101,6 +142,9 @@
         actionLabel="Pin"
         onPick={(hit) => pin(hit.id)}
       />
+    </div>
+    <div class="elsewhere">
+      <PresenceList entries={placed.list} {now} />
     </div>
   </div>
 
@@ -168,6 +212,12 @@
 
   .tool {
     width: 16rem;
+  }
+
+  .elsewhere {
+    flex: 1;
+    min-width: 0;
+    align-self: center;
   }
 
   .canvas {
