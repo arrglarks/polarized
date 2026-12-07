@@ -163,11 +163,7 @@ impl DataDir {
         change(&mut record);
         record.format_version = FORMAT_VERSION;
         if record != *current {
-            write_json(
-                &self.root.join(INSTALLATION_FILE),
-                &record,
-                Access::Normal,
-            )?;
+            write_json(&self.root.join(INSTALLATION_FILE), &record, Access::Normal)?;
             *current = record;
         }
         Ok(())

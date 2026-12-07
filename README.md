@@ -4,7 +4,7 @@ Polarized is a desktop wormhole mapper for EVE Online. Every member keeps a full
 
 ## Crate layout
 
-The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde` and `sde-import` exist so far.
+The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime` and `app` exist so far.
 
 | Crate | Milestone | Owns | Depends on |
 |---|---|---|---|
@@ -25,8 +25,22 @@ To regenerate `crates/sde/data/static.tsv`, run `cargo run --release -p polarize
 
 ## Development
 
+On Linux, install [Tauri's system libraries](https://v2.tauri.app/start/prerequisites/#linux) first (`libwebkit2gtk-4.1-dev` and friends). The UI needs Node and npm.
+
 ```sh
+npm ci --prefix crates/app/ui
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+npm --prefix crates/app/ui run check
+npm --prefix crates/app/ui test
 ```
+
+Run the app with hot reload from `crates/app`:
+
+```sh
+cd crates/app
+npm --prefix ui exec -- tauri dev
+```
+
+The UI's TypeScript bindings, `crates/app/ui/src/lib/bindings.ts`, are generated from the Rust commands and events and committed. After changing any of them, regenerate the file with `POLARIZED_UPDATE_BINDINGS=1 cargo test -p polarized-app --test bindings`; CI fails while it is out of date.

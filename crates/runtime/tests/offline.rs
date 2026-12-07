@@ -318,7 +318,11 @@ async fn settings_survive_shutdown_and_reopen() {
     let tmp = tempfile::tempdir().unwrap();
     let installation = Installation::open(tmp.path()).await.unwrap();
     assert_eq!(installation.settings(), Settings::default());
-    let map_id = installation.create_map(name("Home")).await.unwrap().map_id();
+    let map_id = installation
+        .create_map(name("Home"))
+        .await
+        .unwrap()
+        .map_id();
 
     installation
         .update_settings(move |s| s.active_map = Some(map_id))

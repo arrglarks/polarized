@@ -1,0 +1,96 @@
+//! The one error type every command returns (ADR 0008).
+
+use std::fmt;
+
+use polarized_runtime::{
+    CreateMapError, InvalidMapId, InvalidMapName, MemberError, SettingsError, StoreError,
+};
+use serde::Serialize;
+use specta::Type;
+
+/// Why a command failed: a [`kind`](ErrorKind) the UI can branch on and a
+/// message it can show as is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CommandError {
+    pub kind: ErrorKind,
+    pub message: String,
+}
+
+/// What sort of failure a [`CommandError`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum ErrorKind {
+    /// An argument can't be used, such as an over-long map name. Nothing
+    /// changed.
+    InvalidArgument,
+    /// The command names a map this installation isn't in.
+    UnknownMap,
+    /// The app is shutting down.
+    ShutDown,
+    /// Something couldn't be written to or read from disk.
+    Storage,
+    /// The map refused the change.
+    Map,
+}
+
+impl CommandError {
+    pub fn new(kind: ErrorKind, message: impl fmt::Display) -> Self {
+        Self {
+            kind,
+            message: message.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+impl From<InvalidMapName> for CommandError {
+    fn from(e: InvalidMapName) -> Self {
+        Self::new(ErrorKind::InvalidArgument, e)
+    }
+}
+
+impl From<InvalidMapId> for CommandError {
+    fn from(e: InvalidMapId) -> Self {
+        Self::new(ErrorKind::InvalidArgument, e)
+    }
+}
+
+impl From<StoreError> for CommandError {
+    fn from(e: StoreError) -> Self {
+        Self::new(ErrorKind::Storage, e)
+    }
+}
+
+impl From<CreateMapError> for CommandError {
+    fn from(e: CreateMapError) -> Self {
+        match e {
+            CreateMapError::ShutDown => Self::new(ErrorKind::ShutDown, e),
+            CreateMapError::Store(e) => e.into(),
+        }
+    }
+}
+
+impl From<SettingsError> for CommandError {
+    fn from(e: SettingsError) -> Self {
+        match e {
+            SettingsError::ShutDown => Self::new(ErrorKind::ShutDown, e),
+            SettingsError::Store(e) => e.into(),
+        }
+    }
+}
+
+impl From<MemberError> for CommandError {
+    fn from(e: MemberError) -> Self {
+        match e {
+            MemberError::Stopped => Self::new(ErrorKind::ShutDown, e),
+            MemberError::Store(e) => e.into(),
+            MemberError::Edit(_) | MemberError::Read(_) => Self::new(ErrorKind::Map, e),
+        }
+    }
+}

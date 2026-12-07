@@ -21,17 +21,22 @@ impl std::str::FromStr for MapId {
     type Err = InvalidMapId;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let s = s.as_bytes();
-        if s.len() != 32 {
+        fn digit(d: u8) -> Result<u8, InvalidMapId> {
+            (d as char)
+                .to_digit(16)
+                .map(|v| v as u8)
+                .ok_or(InvalidMapId)
+        }
+
+        let (pairs, []) = s.as_bytes().as_chunks::<2>() else {
+            return Err(InvalidMapId);
+        };
+        if pairs.len() != 16 {
             return Err(InvalidMapId);
         }
         let mut bytes = [0; 16];
-        for (byte, pair) in bytes.iter_mut().zip(s.chunks_exact(2)) {
-            let digits = std::str::from_utf8(pair).map_err(|_| InvalidMapId)?;
-            if !digits.bytes().all(|d| d.is_ascii_hexdigit()) {
-                return Err(InvalidMapId);
-            }
-            *byte = u8::from_str_radix(digits, 16).map_err(|_| InvalidMapId)?;
+        for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
+            *byte = digit(*high)? << 4 | digit(*low)?;
         }
         Ok(Self(bytes))
     }

@@ -1,0 +1,56 @@
+//! Tauri commands: thin wrappers over [`Shell`]. Every edit names its
+//! `map_id` (ADR 0008).
+
+use tauri::{AppHandle, State};
+
+use crate::error::CommandError;
+use crate::shell::Shell;
+use crate::topic::{self, MapEntry, MapId};
+
+type AppShell<'a> = State<'a, Shell<AppHandle>>;
+
+/// The `installation` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_installation(shell: AppShell<'_>) -> topic::Installation {
+    shell.get_installation()
+}
+
+/// The `maps` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_maps(shell: AppShell<'_>) -> topic::Maps {
+    shell.get_maps()
+}
+
+/// Every map, as in the `maps` topic.
+#[tauri::command]
+#[specta::specta]
+pub fn list_maps(shell: AppShell<'_>) -> Vec<MapEntry> {
+    shell.list_maps()
+}
+
+/// Makes `map_id` the active map.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_active_map(shell: AppShell<'_>, map_id: MapId) -> Result<(), CommandError> {
+    shell.set_active_map(map_id).await
+}
+
+/// Creates a map named `name` (1 to 64 UTF-8 bytes) and makes it active.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_map(shell: AppShell<'_>, name: String) -> Result<MapId, CommandError> {
+    shell.create_map(name).await
+}
+
+/// Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes).
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_map(
+    shell: AppShell<'_>,
+    map_id: MapId,
+    name: String,
+) -> Result<(), CommandError> {
+    shell.rename_map(map_id, name).await
+}

@@ -50,9 +50,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use polarized_core::{
-    ActorId, DocumentId, EditError, LoadError, MapDocument, ReadError,
-};
+use polarized_core::{ActorId, DocumentId, EditError, LoadError, MapDocument, ReadError};
 use polarized_store::{DataDir, MapFiles, MapRecord, MapSecret};
 use tokio::task::JoinHandle;
 
