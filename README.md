@@ -2,6 +2,41 @@
 
 Polarized is a desktop wormhole mapper for EVE Online. Every member keeps a full copy of a shared map as an Automerge document and syncs it with other members peer-to-peer, only over Tor, so there is no server and peers never learn each other's IP addresses. Terms are defined in [GLOSSARY.md](GLOSSARY.md) and decisions are recorded in [docs/adr/](docs/adr/).
 
+## Installation
+
+There are no prebuilt releases yet, so build Polarized from source. It runs on Linux, macOS and Windows.
+
+### Prerequisites
+
+- [Rust](https://rustup.rs/) 1.90 or newer.
+- [Node.js](https://nodejs.org/) with npm (CI uses Node 24).
+- Tauri's system dependencies for your platform ([details](https://v2.tauri.app/start/prerequisites/)):
+  - **Linux (Debian/Ubuntu):**
+    ```sh
+    sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+    ```
+  - **macOS:** the Xcode Command Line Tools (`xcode-select --install`).
+  - **Windows:** the Microsoft C++ Build Tools ("Desktop development with C++") and WebView2, which Windows 10 (1803 and later) and Windows 11 already include.
+
+### Build and install
+
+```sh
+git clone https://github.com/arrglarks/polarized.git
+cd polarized
+npm ci --prefix crates/app/ui
+cd crates/app
+npm --prefix ui exec -- tauri build
+```
+
+The build creates installers for your platform under `target/release/bundle/`: `.deb`, `.rpm` and `.AppImage` on Linux, `.app` and `.dmg` on macOS, and `.msi` and `.exe` (NSIS) on Windows. Install one of them the usual way, or run the binary `target/release/polarized` (`polarized.exe` on Windows) directly.
+
+### Running
+
+- Polarized keeps its data in the OS's app data directory under `io.github.arrglarks.polarized`. On Linux that's `~/.local/share/io.github.arrglarks.polarized`, on macOS `~/Library/Application Support/io.github.arrglarks.polarized`, and on Windows `%APPDATA%\io.github.arrglarks.polarized`.
+- Logging in a character opens EVE SSO in your default browser, which then redirects to `http://localhost:52746/callback`. No other program can be using port 52746 during a login.
+- To use your own EVE developer application instead of Polarized's registered one, set `POLARIZED_SSO_CLIENT_ID` when you build or run the app. The application needs the callback URL above and the location scopes.
+
 ## Crate layout
 
 The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime` and `app` exist so far.
