@@ -1,0 +1,488 @@
+//! Wormhole rules: which space a system is in, whether a jump gets mapped, and
+//! the estimate of when a connection reaches end of life and expires.
+
+use std::time::Duration;
+
+use crate::connection::{Connection, HoleType};
+use crate::system::SystemId;
+use crate::time::Timestamp;
+
+/// The kind of space a system is in, worked out from its ID alone.
+///
+/// Security status and wormhole class need static data and aren't covered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Space {
+    /// Known space, reached by stargates: `30000000..31000000`. Includes
+    /// Pochven and Turnur.
+    KSpace,
+    /// Wormhole space: `31000000..32000000`, except Thera.
+    JSpace,
+    /// Thera (`31000005`), the wormhole hub. It is J-space, with wormholes to
+    /// all over New Eden.
+    Thera,
+    /// Abyssal deadspace pockets, reached by filament: `32000000..33000000`.
+    Abyssal,
+    /// Any other ID.
+    Unknown,
+}
+
+/// Which kind of space `system` is in.
+pub fn classify(system: SystemId) -> Space {
+    match system.0 {
+        THERA => Space::Thera,
+        30_000_000..31_000_000 => Space::KSpace,
+        31_000_000..32_000_000 => Space::JSpace,
+        32_000_000..33_000_000 => Space::Abyssal,
+        _ => Space::Unknown,
+    }
+}
+
+const THERA: u32 = 31_000_005;
+
+/// The stargate network, from static data.
+pub trait GateGraph {
+    /// Whether a stargate joins `a` and `b` directly.
+    fn are_gate_neighbours(&self, a: SystemId, b: SystemId) -> bool;
+}
+
+/// Whether a character's jump from `from` to `to` should be added to the map.
+///
+/// It should when either end is in J-space (Thera included), or when the two
+/// systems aren't stargate neighbours, as with a wormhole between two k-space
+/// systems. Ordinary gate jumps aren't mapped, and neither are trips into or
+/// out of Abyssal deadspace (filaments, not wormholes) or "jumps" that stay in
+/// the same system.
+pub fn should_map_jump(from: SystemId, to: SystemId, gates: &impl GateGraph) -> bool {
+    if from == to || classify(from) == Space::Abyssal || classify(to) == Space::Abyssal {
+        return false;
+    }
+    let in_j_space = |s| matches!(classify(s), Space::JSpace | Space::Thera);
+    in_j_space(from) || in_j_space(to) || !gates.are_gate_neighbours(from, to)
+}
+
+/// Where a wormhole type leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TargetClass {
+    HighSec,
+    LowSec,
+    NullSec,
+    Pochven,
+    Thera,
+    /// A J-space class: 1 to 6, 13 (shattered), or 14 to 18 (Drifter).
+    Wormhole(u8),
+}
+
+/// What static data says about a wormhole type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoleTypeInfo {
+    /// How long the wormhole lives after it spawns.
+    pub lifetime: Duration,
+    /// Total mass it can pass before it collapses, in kg.
+    pub max_mass_kg: u64,
+    /// Heaviest ship that fits through, in kg.
+    pub max_jump_mass_kg: u64,
+    /// Where it leads. `None` for K162, which leads back to wherever the
+    /// matching wormhole came from.
+    pub target: Option<TargetClass>,
+}
+
+/// Wormhole types, from static data.
+pub trait HoleTypes {
+    /// What's known about `hole_type`, or `None` if it isn't a known type.
+    fn lookup(&self, hole_type: &HoleType) -> Option<HoleTypeInfo>;
+}
+
+/// The default end-of-life threshold: a wormhole with this long or less left
+/// to live is at end of life.
+pub const DEFAULT_EOL_THRESHOLD: Duration = Duration::from_secs(4 * 60 * 60);
+
+/// Whether a connection's wormholes are still young, at end of life, or
+/// probably gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LifeStatus {
+    Fresh,
+    Eol,
+    /// Past its expiry: likely gone, though nobody has reported it collapsed.
+    Expired,
+}
+
+/// When a connection reaches end of life and expires, worked out from its
+/// first-seen time, its hole type and any reported end of life.
+///
+/// `eol_at` and `expires_at` don't depend on the time the estimate is made
+/// for; only `status` does. A caller that shows a countdown can keep the
+/// times and work the status out again as the clock moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Estimate {
+    pub status: LifeStatus,
+    pub eol_at: Timestamp,
+    pub expires_at: Timestamp,
+}
+
+/// Estimates `connection`'s end of life and expiry as of `now`.
+///
+/// From the hole type's lifetime, the connection expires at `first_seen` plus
+/// that lifetime and reaches end of life `eol_threshold` before it. A K162's
+/// lifetime is only used when the other end's type isn't known.
+///
+/// Reported state always wins: a reported end of life makes the connection at
+/// least EOL from the report on, and caps expiry at the report time plus
+/// `eol_threshold`, whichever is earlier.
+///
+/// Returns `None` for a collapsed connection, which has no estimate, and when
+/// neither a known hole type nor a reported end of life gives anything to go
+/// on.
+pub fn estimate(
+    connection: &Connection,
+    hole_types: &impl HoleTypes,
+    eol_threshold: Duration,
+    now: Timestamp,
+) -> Option<Estimate> {
+    if connection.is_collapsed() {
+        return None;
+    }
+    let from_type = lifetime(connection, hole_types).map(|lifetime| {
+        let expires_at = plus(connection.first_seen, lifetime);
+        (minus(expires_at, eol_threshold), expires_at)
+    });
+    let from_report = connection
+        .eol
+        .as_ref()
+        .map(|report| (report.at, plus(report.at, eol_threshold)));
+    let (eol_at, expires_at) = match (from_type, from_report) {
+        (Some((eol, exp)), Some((reported_eol, capped_exp))) => {
+            (eol.min(reported_eol), exp.min(capped_exp))
+        }
+        (Some(e), None) | (None, Some(e)) => e,
+        (None, None) => return None,
+    };
+    let status = if now >= expires_at {
+        LifeStatus::Expired
+    } else if now >= eol_at {
+        LifeStatus::Eol
+    } else {
+        LifeStatus::Fresh
+    };
+    Some(Estimate {
+        status,
+        eol_at,
+        expires_at,
+    })
+}
+
+/// What the connection's wormhole pair is, from whichever end's type is
+/// known: lifetime, mass and where the non-K162 end leads. A K162 is the
+/// far end of some other type, which decides all of these, so the other end
+/// is looked up first.
+pub fn pair_info(connection: &Connection, hole_types: &impl HoleTypes) -> Option<HoleTypeInfo> {
+    let mut types: Vec<&HoleType> = [&connection.low_wormhole, &connection.high_wormhole]
+        .into_iter()
+        .filter_map(|w| w.hole_type.as_ref())
+        .collect();
+    types.sort_by_key(|t| t.is_k162());
+    types.into_iter().find_map(|t| hole_types.lookup(t))
+}
+
+/// The lifetime of the connection's wormhole pair (see [`pair_info`]).
+fn lifetime(connection: &Connection, hole_types: &impl HoleTypes) -> Option<Duration> {
+    pair_info(connection, hole_types).map(|info| info.lifetime)
+}
+
+fn millis(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+}
+
+fn plus(t: Timestamp, d: Duration) -> Timestamp {
+    Timestamp::from_unix_millis(t.unix_millis().saturating_add(millis(d)))
+}
+
+fn minus(t: Timestamp, d: Duration) -> Timestamp {
+    Timestamp::from_unix_millis(t.unix_millis().saturating_sub(millis(d)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actor::ActorId;
+    use crate::connection::Report;
+
+    #[test]
+    fn systems_are_classified_by_id_range() {
+        let cases = [
+            (0, Space::Unknown),
+            (29_999_999, Space::Unknown),
+            (30_000_000, Space::KSpace),
+            (30_000_142, Space::KSpace), // Jita
+            (30_002_086, Space::KSpace), // Turnur
+            (30_999_999, Space::KSpace),
+            (31_000_000, Space::JSpace),
+            (31_000_001, Space::JSpace),
+            (31_000_005, Space::Thera),
+            (31_002_605, Space::JSpace),
+            (31_999_999, Space::JSpace),
+            (32_000_000, Space::Abyssal),
+            (32_999_999, Space::Abyssal),
+            (33_000_000, Space::Unknown),
+        ];
+        for (id, expected) in cases {
+            assert_eq!(classify(SystemId(id)), expected, "system {id}");
+        }
+    }
+
+    /// A gate graph listing its gates as pairs, in either direction.
+    struct Gates(&'static [(u32, u32)]);
+
+    impl GateGraph for Gates {
+        fn are_gate_neighbours(&self, a: SystemId, b: SystemId) -> bool {
+            self.0
+                .iter()
+                .any(|&(x, y)| (x, y) == (a.0, b.0) || (y, x) == (a.0, b.0))
+        }
+    }
+
+    const JITA: SystemId = SystemId(30_000_142);
+    const PERIMETER: SystemId = SystemId(30_000_144);
+    const AMARR: SystemId = SystemId(30_002_187);
+    const HOME: SystemId = SystemId(31_000_001);
+    const C5: SystemId = SystemId(31_002_605);
+    const GATES: Gates = Gates(&[(30_000_142, 30_000_144)]);
+
+    #[test]
+    fn jumps_touching_j_space_are_mapped() {
+        assert!(should_map_jump(HOME, C5, &GATES));
+        assert!(should_map_jump(JITA, HOME, &GATES));
+        assert!(should_map_jump(HOME, JITA, &GATES));
+        assert!(should_map_jump(SystemId(THERA), JITA, &GATES));
+    }
+
+    #[test]
+    fn gate_jumps_in_k_space_are_not_mapped() {
+        assert!(!should_map_jump(JITA, PERIMETER, &GATES));
+        assert!(!should_map_jump(PERIMETER, JITA, &GATES));
+    }
+
+    #[test]
+    fn k_space_jumps_between_non_neighbours_are_mapped() {
+        // A wormhole from Jita straight to Amarr.
+        assert!(should_map_jump(JITA, AMARR, &GATES));
+    }
+
+    #[test]
+    fn staying_in_the_same_system_is_not_a_jump() {
+        assert!(!should_map_jump(HOME, HOME, &GATES));
+        assert!(!should_map_jump(JITA, JITA, &GATES));
+    }
+
+    #[test]
+    fn abyssal_filament_trips_are_not_mapped() {
+        let abyss = SystemId(32_000_001);
+        assert!(!should_map_jump(JITA, abyss, &GATES));
+        assert!(!should_map_jump(abyss, JITA, &GATES));
+        assert!(!should_map_jump(HOME, abyss, &GATES));
+    }
+
+    #[test]
+    fn turnur_wormholes_are_mapped_like_any_k_space_wormhole() {
+        // Turnur is k-space but, like Thera, gets wormholes to all over New
+        // Eden. Those join non-neighbours, so they're mapped.
+        let turnur = SystemId(30_002_086);
+        assert!(should_map_jump(turnur, AMARR, &GATES));
+        assert!(should_map_jump(turnur, SystemId(THERA), &GATES));
+    }
+
+    #[test]
+    #[ignore = "TODO: needs to know how the character travelled, not just where"]
+    fn pochven_filament_trips_are_not_mapped() {
+        // Pochven systems keep their k-space IDs and are joined to each other
+        // by stargates, so gate jumps inside Pochven are already left out.
+        // Filaments into and out of Pochven, and other k-space filaments,
+        // look like jumps between non-neighbours and are wrongly mapped.
+        let pochven = SystemId(30_000_021); // Kuharah
+        assert!(!should_map_jump(JITA, pochven, &GATES));
+    }
+
+    /// A few hole types, with lifetimes in hours.
+    struct Holes;
+
+    impl HoleTypes for Holes {
+        fn lookup(&self, hole_type: &HoleType) -> Option<HoleTypeInfo> {
+            let (hours, target) = match hole_type.as_str() {
+                "H296" => (24, Some(TargetClass::Wormhole(5))),
+                "C247" => (16, Some(TargetClass::Wormhole(3))),
+                "K162" => (24, None),
+                _ => return None,
+            };
+            Some(HoleTypeInfo {
+                lifetime: Duration::from_secs(hours * 3600),
+                max_mass_kg: 3_000_000_000,
+                max_jump_mass_kg: 1_350_000_000,
+                target,
+            })
+        }
+    }
+
+    const HOUR: i64 = 3_600_000;
+    const T0: i64 = 1_700_000_000_000;
+
+    fn at(hours: i64) -> Timestamp {
+        Timestamp::from_unix_millis(T0 + hours * HOUR)
+    }
+
+    /// A connection first seen at `T0`, with `low` and `high` as the hole
+    /// types at each end.
+    fn connection(low: Option<&str>, high: Option<&str>) -> Connection {
+        let mut c = Connection::new(HOME, C5, at(0)).unwrap();
+        c.low_wormhole.hole_type = low.map(|t| HoleType::parse(t).unwrap());
+        c.high_wormhole.hole_type = high.map(|t| HoleType::parse(t).unwrap());
+        c
+    }
+
+    fn estimate_at(c: &Connection, hours: i64) -> Option<Estimate> {
+        estimate(c, &Holes, DEFAULT_EOL_THRESHOLD, at(hours))
+    }
+
+    #[test]
+    fn a_young_hole_is_fresh_with_eol_and_expiry_from_its_lifetime() {
+        let c = connection(Some("H296"), Some("K162"));
+        assert_eq!(
+            estimate_at(&c, 1),
+            Some(Estimate {
+                status: LifeStatus::Fresh,
+                eol_at: at(20),
+                expires_at: at(24),
+            })
+        );
+    }
+
+    fn status_at(c: &Connection, millis_after_t0: i64) -> LifeStatus {
+        let now = Timestamp::from_unix_millis(T0 + millis_after_t0);
+        estimate(c, &Holes, DEFAULT_EOL_THRESHOLD, now)
+            .unwrap()
+            .status
+    }
+
+    #[test]
+    fn a_hole_is_eol_once_four_hours_or_less_are_left() {
+        let c = connection(Some("H296"), Some("K162"));
+        assert_eq!(status_at(&c, 20 * HOUR - 1), LifeStatus::Fresh);
+        assert_eq!(status_at(&c, 20 * HOUR), LifeStatus::Eol);
+        assert_eq!(status_at(&c, 24 * HOUR - 1), LifeStatus::Eol);
+    }
+
+    #[test]
+    fn a_hole_past_its_lifetime_has_expired() {
+        let c = connection(Some("H296"), Some("K162"));
+        assert_eq!(status_at(&c, 24 * HOUR), LifeStatus::Expired);
+        assert_eq!(status_at(&c, 100 * HOUR), LifeStatus::Expired);
+    }
+
+    #[test]
+    fn the_eol_threshold_is_configurable() {
+        let c = connection(Some("H296"), Some("K162"));
+        let one_hour = Duration::from_secs(3600);
+        let e = estimate(&c, &Holes, one_hour, at(20)).unwrap();
+        assert_eq!(e.status, LifeStatus::Fresh);
+        assert_eq!(e.eol_at, at(23));
+        assert_eq!(e.expires_at, at(24));
+        let e = estimate(&c, &Holes, one_hour, at(23)).unwrap();
+        assert_eq!(e.status, LifeStatus::Eol);
+    }
+
+    #[test]
+    fn an_overridden_first_seen_moves_the_estimate() {
+        let mut c = connection(Some("H296"), Some("K162"));
+        // A member says the hole was already six hours old when mapped.
+        c.first_seen = at(-6);
+        let e = estimate_at(&c, 14).unwrap();
+        assert_eq!(e.status, LifeStatus::Eol);
+        assert_eq!(e.eol_at, at(14));
+        assert_eq!(e.expires_at, at(18));
+    }
+
+    #[test]
+    fn the_lifetime_comes_from_the_end_that_is_not_a_k162() {
+        // The fixture gives K162 24 hours and C247 16: a K162 is the far end
+        // of some other type, so the C247 decides, from either end.
+        for c in [
+            connection(Some("K162"), Some("C247")),
+            connection(Some("C247"), Some("K162")),
+            connection(None, Some("C247")),
+        ] {
+            assert_eq!(estimate_at(&c, 0).unwrap().expires_at, at(16));
+        }
+    }
+
+    #[test]
+    fn a_lone_k162_still_gives_an_estimate() {
+        let c = connection(Some("K162"), None);
+        assert_eq!(estimate_at(&c, 0).unwrap().expires_at, at(24));
+    }
+
+    #[test]
+    fn there_is_no_estimate_without_a_known_hole_type() {
+        assert_eq!(estimate_at(&connection(None, None), 0), None);
+        assert_eq!(estimate_at(&connection(Some("Q003"), None), 0), None);
+    }
+
+    fn report(hours: i64) -> Report {
+        Report::new(at(hours), ActorId(vec![1]))
+    }
+
+    #[test]
+    fn a_collapsed_connection_has_no_estimate() {
+        let mut c = connection(Some("H296"), Some("K162"));
+        c.collapsed = Some(report(2));
+        assert_eq!(estimate_at(&c, 3), None);
+    }
+
+    #[test]
+    fn a_reported_eol_beats_a_fresh_estimate_and_caps_expiry() {
+        let mut c = connection(Some("H296"), Some("K162"));
+        c.eol = Some(report(2));
+        assert_eq!(
+            estimate_at(&c, 3),
+            Some(Estimate {
+                status: LifeStatus::Eol,
+                eol_at: at(2),
+                expires_at: at(6),
+            })
+        );
+        assert_eq!(estimate_at(&c, 6).unwrap().status, LifeStatus::Expired);
+    }
+
+    #[test]
+    fn a_reported_eol_keeps_an_earlier_estimated_expiry() {
+        let mut c = connection(Some("H296"), Some("K162"));
+        c.eol = Some(report(22));
+        assert_eq!(
+            estimate_at(&c, 22),
+            Some(Estimate {
+                status: LifeStatus::Eol,
+                eol_at: at(20),
+                expires_at: at(24),
+            })
+        );
+    }
+
+    #[test]
+    fn a_reported_eol_caps_expiry_using_the_configured_threshold() {
+        let mut c = connection(Some("H296"), Some("K162"));
+        c.eol = Some(report(2));
+        let e = estimate(&c, &Holes, Duration::from_secs(3600), at(2)).unwrap();
+        assert_eq!(e.expires_at, at(3));
+    }
+
+    #[test]
+    fn a_reported_eol_gives_an_estimate_without_a_hole_type() {
+        let mut c = connection(None, None);
+        c.eol = Some(report(5));
+        assert_eq!(
+            estimate_at(&c, 5),
+            Some(Estimate {
+                status: LifeStatus::Eol,
+                eol_at: at(5),
+                expires_at: at(9),
+            })
+        );
+    }
+}

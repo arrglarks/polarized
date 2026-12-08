@@ -1,0 +1,6 @@
+{"_key": 1, "categoryID": 1, "name": {"en": "Character"}, "published": false}
+{"_key": 18, "categoryID": 4, "name": {"en": "Mineral"}, "published": true}
+{"_key": 25, "categoryID": 6, "name": {"en": "Frigate"}, "published": true}
+{"_key": 29, "categoryID": 6, "name": {"en": "Capsule"}, "published": true}
+{"_key": 920, "categoryID": 2, "name": {"en": "Effect Beacon"}, "published": false}
+{"_key": 988, "categoryID": 2, "name": {"en": "Wormhole"}, "published": false}

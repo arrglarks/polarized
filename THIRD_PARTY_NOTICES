@@ -1,0 +1,45 @@
+Polarized bundles static game data from the sources below. Polarized is free
+and non-commercial, as CCP's Developer License Agreement requires: it must
+never charge for access or use.
+
+--------------------------------------------------------------------------------
+EVE Online Static Data Export (SDE)
+https://developers.eveonline.com/docs/services/static-data/
+
+Solar systems, regions, the stargate network, wormhole classes, system effects
+and wormhole types come from CCP's Static Data Export, used under the EVE
+Online Developer License Agreement
+(https://developers.eveonline.com/license-agreement).
+
+© 2014 CCP hf. All rights reserved. "EVE", "EVE Online", "CCP", and all
+related logos and images are trademarks or registered trademarks of CCP hf.
+
+--------------------------------------------------------------------------------
+Wanderer
+https://github.com/wanderer-industries/wanderer
+
+Per-system wormhole statics come from Wanderer's
+priv/repo/data/wormholeSystems.json at commit
+e57b355cf400677bc3da2b1213eebede22fbada6, under the MIT License:
+
+MIT License
+
+Copyright (c) 2024 Wanderer Industries
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

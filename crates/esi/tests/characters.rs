@@ -1,0 +1,362 @@
+//! Logging characters in and out through a fake EVE SSO, with refresh tokens
+//! in a fake keychain.
+
+use std::net::TcpListener;
+use std::sync::Arc;
+
+use polarized_esi::fake::{FakeSso, MemoryKeychain};
+use polarized_esi::{CharacterState, CharacterStatus, Characters, Keychain, LoginError};
+
+struct Setup {
+    sso: FakeSso,
+    keychain: Arc<MemoryKeychain>,
+}
+
+impl Setup {
+    async fn new() -> Self {
+        Self {
+            sso: FakeSso::start().await,
+            keychain: Arc::new(MemoryKeychain::default()),
+        }
+    }
+
+    fn characters(&self, known: Vec<(u64, String)>) -> Characters {
+        Characters::new(
+            self.sso.config(),
+            self.keychain.clone(),
+            Arc::new(self.sso.browser()),
+            known,
+        )
+    }
+}
+
+fn state(id: u64, name: &str, status: CharacterStatus) -> CharacterState {
+    CharacterState {
+        id,
+        name: name.into(),
+        status,
+    }
+}
+
+#[tokio::test]
+async fn logging_in_lists_the_character_as_ok_and_keeps_its_refresh_token_in_the_keychain() {
+    let setup = Setup::new().await;
+    let characters = setup.characters(vec![]);
+    setup.sso.will_log_in(2112625428, "Arr Glarks");
+
+    let logged_in = characters.login().await.unwrap();
+
+    assert_eq!(
+        logged_in,
+        state(2112625428, "Arr Glarks", CharacterStatus::Ok)
+    );
+    assert_eq!(characters.list(), vec![logged_in]);
+    let stored = setup.keychain.load(2112625428).unwrap().unwrap();
+    assert_eq!(
+        setup.sso.refresh_tokens_issued(),
+        vec![stored.secret().to_string()]
+    );
+}
+
+#[tokio::test]
+async fn the_browser_is_sent_to_sso_with_pkce_and_the_location_scopes() {
+    let setup = Setup::new().await;
+    let characters = setup.characters(vec![]);
+    setup.sso.will_log_in(1, "A");
+
+    characters.login().await.unwrap();
+
+    let url = setup.sso.opened_urls().pop().unwrap();
+    let query: std::collections::BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!(query["response_type"], "code");
+    assert_eq!(query["client_id"], FakeSso::CLIENT_ID);
+    assert_eq!(query["code_challenge_method"], "S256");
+    assert_eq!(
+        query["scope"],
+        "esi-location.read_location.v1 esi-location.read_ship_type.v1 esi-location.read_online.v1"
+    );
+    assert!(query["redirect_uri"].starts_with("http://localhost:"));
+    assert!(query["redirect_uri"].ends_with("/callback"));
+    // The fake SSO refuses a token request whose verifier doesn't match the
+    // challenge, so getting here means PKCE round-tripped.
+}
+
+#[tokio::test]
+async fn several_characters_can_be_logged_in_and_one_logged_out() {
+    let setup = Setup::new().await;
+    let characters = setup.characters(vec![]);
+    setup.sso.will_log_in(1, "Bravo");
+    characters.login().await.unwrap();
+    setup.sso.will_log_in(2, "alpha");
+    characters.login().await.unwrap();
+
+    assert_eq!(
+        characters.list(),
+        vec![
+            state(2, "alpha", CharacterStatus::Ok),
+            state(1, "Bravo", CharacterStatus::Ok)
+        ]
+    );
+
+    assert!(characters.logout(1).await.unwrap());
+
+    assert_eq!(
+        characters.list(),
+        vec![state(2, "alpha", CharacterStatus::Ok)]
+    );
+    assert!(setup.keychain.load(1).unwrap().is_none());
+    assert!(setup.keychain.load(2).unwrap().is_some());
+    assert!(!characters.logout(1).await.unwrap());
+}
+
+#[tokio::test]
+async fn known_characters_with_working_refresh_tokens_check_ok() {
+    let setup = Setup::new().await;
+    setup.sso.will_log_in(7, "Seven");
+    setup.characters(vec![]).login().await.unwrap();
+
+    // A restart: the list comes from installation data, the token from the
+    // keychain.
+    let characters = setup.characters(vec![(7, "Seven".into())]);
+    assert!(characters.check_all().await.is_empty());
+
+    assert_eq!(
+        characters.list(),
+        vec![state(7, "Seven", CharacterStatus::Ok)]
+    );
+}
+
+#[tokio::test]
+async fn a_revoked_refresh_token_shows_token_expired_until_logging_in_again() {
+    let setup = Setup::new().await;
+    setup.sso.will_log_in(7, "Seven");
+    setup.characters(vec![]).login().await.unwrap();
+    setup.sso.revoke(7);
+
+    let characters = setup.characters(vec![(7, "Seven".into())]);
+    characters.check_all().await;
+    assert_eq!(
+        characters.list(),
+        vec![state(7, "Seven", CharacterStatus::TokenExpired)]
+    );
+
+    setup.sso.will_log_in(7, "Seven");
+    characters.login().await.unwrap();
+    assert_eq!(
+        characters.list(),
+        vec![state(7, "Seven", CharacterStatus::Ok)]
+    );
+}
+
+#[tokio::test]
+async fn a_character_without_a_keychain_entry_shows_token_expired() {
+    let setup = Setup::new().await;
+    let characters = setup.characters(vec![(7, "Seven".into())]);
+
+    characters.check_all().await;
+
+    assert_eq!(
+        characters.list(),
+        vec![state(7, "Seven", CharacterStatus::TokenExpired)]
+    );
+}
+
+#[tokio::test]
+async fn sso_being_down_shows_an_esi_error_with_a_retry_time() {
+    let setup = Setup::new().await;
+    setup.sso.will_log_in(7, "Seven");
+    setup.characters(vec![]).login().await.unwrap();
+    setup.sso.set_down(true);
+
+    let characters = setup.characters(vec![(7, "Seven".into())]);
+    let before = polarized_esi::fake::now_secs() * 1000;
+    characters.check_all().await;
+
+    let [
+        CharacterState {
+            status: CharacterStatus::EsiError { retry_at },
+            ..
+        },
+    ] = characters.list()[..]
+    else {
+        panic!("expected an ESI error: {:?}", characters.list());
+    };
+    assert!(retry_at > before);
+}
+
+#[tokio::test]
+async fn a_rotated_refresh_token_replaces_the_old_one_in_the_keychain() {
+    let setup = Setup::new().await;
+    setup.sso.will_log_in(7, "Seven");
+    setup.characters(vec![]).login().await.unwrap();
+
+    let characters = setup.characters(vec![(7, "Seven".into())]);
+    characters.check_all().await;
+
+    let stored = setup.keychain.load(7).unwrap().unwrap();
+    assert_eq!(
+        Some(stored.secret().to_string()),
+        setup.sso.refresh_tokens_issued().pop()
+    );
+}
+
+#[tokio::test]
+async fn an_access_token_is_handed_out_for_a_logged_in_character() {
+    let setup = Setup::new().await;
+    setup.sso.will_log_in(7, "Seven");
+    let characters = setup.characters(vec![]);
+    characters.login().await.unwrap();
+
+    let token = characters.access_token(7).await.unwrap();
+
+    let verified = polarized_esi::jwt::verify(
+        token.secret(),
+        &polarized_esi::jwt::Jwks::parse(polarized_esi::fake::JWKS).unwrap(),
+        FakeSso::CLIENT_ID,
+    )
+    .unwrap();
+    assert_eq!(verified.character_id, 7);
+}
+
+#[tokio::test]
+async fn a_callback_with_the_wrong_state_fails_the_login() {
+    let setup = Setup::new().await;
+    let characters = Characters::new(
+        setup.sso.config(),
+        setup.keychain.clone(),
+        Arc::new(setup.sso.browser_with_wrong_state()),
+        vec![],
+    );
+    setup.sso.will_log_in(7, "Seven");
+
+    let err = characters.login().await.unwrap_err();
+
+    assert!(matches!(err, LoginError::StateMismatch), "{err:?}");
+    assert!(characters.list().is_empty());
+    assert!(setup.keychain.load(7).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_login_the_user_declines_fails_with_sso_s_reason() {
+    let setup = Setup::new().await;
+    let characters = Characters::new(
+        setup.sso.config(),
+        setup.keychain.clone(),
+        Arc::new(setup.sso.browser_that_declines()),
+        vec![],
+    );
+
+    let err = characters.login().await.unwrap_err();
+
+    assert!(matches!(err, LoginError::Denied(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_busy_callback_port_fails_with_an_error_naming_the_port() {
+    let setup = Setup::new().await;
+    let busy = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = busy.local_addr().unwrap().port();
+    let mut config = setup.sso.config();
+    config.callback_port = port;
+    let characters = Characters::new(
+        config,
+        setup.keychain.clone(),
+        Arc::new(setup.sso.browser()),
+        vec![],
+    );
+
+    let err = characters.login().await.unwrap_err();
+
+    assert!(
+        matches!(err, LoginError::PortInUse { port: p } if p == port),
+        "{err:?}"
+    );
+    let message = err.to_string();
+    assert!(message.contains(&port.to_string()), "{message}");
+    assert!(message.contains("another program"), "{message}");
+    assert!(setup.sso.opened_urls().is_empty());
+}
+
+#[tokio::test]
+async fn a_new_login_cancels_one_still_waiting_for_the_browser() {
+    let setup = Setup::new().await;
+    let characters = Arc::new(Characters::new(
+        setup.sso.config(),
+        setup.keychain.clone(),
+        Arc::new(setup.sso.browser_that_never_returns()),
+        vec![],
+    ));
+    let first = tokio::spawn({
+        let characters = characters.clone();
+        async move { characters.login().await }
+    });
+    while setup.sso.opened_urls().is_empty() {
+        tokio::task::yield_now().await;
+    }
+
+    let second = tokio::spawn({
+        let characters = characters.clone();
+        async move { characters.login().await }
+    });
+    let first = first.await.unwrap();
+
+    assert!(matches!(first, Err(LoginError::Cancelled)), "{first:?}");
+    while setup.sso.opened_urls().len() < 2 {
+        tokio::task::yield_now().await;
+    }
+    second.abort();
+}
+
+#[test]
+fn tokens_never_show_in_debug_output() {
+    let token = polarized_esi::RefreshToken::new("very-secret-refresh".into());
+    assert!(!format!("{token:?}").contains("very-secret"));
+    let token = polarized_esi::AccessToken::new("very-secret-access".into());
+    assert!(!format!("{token:?}").contains("very-secret"));
+}
+
+/// What the end-to-end tests do from another process: steer the fake over
+/// HTTP and log in through its authorize page with a plain HTTP browser.
+#[tokio::test]
+async fn a_login_through_the_fakes_authorize_page_works_from_another_process() {
+    let sso = FakeSso::start().await;
+    let base = sso.url();
+    let characters = Characters::new(
+        polarized_esi::fake::sso_config_at(&base),
+        Arc::new(MemoryKeychain::default()),
+        Arc::new(polarized_esi::fake::HttpBrowser),
+        vec![],
+    );
+    let client = reqwest::Client::new();
+    for (path, form) in [
+        (
+            "fake/will-log-in",
+            vec![("id", "2112625428"), ("name", "Arr Glarks")],
+        ),
+        (
+            "fake/character",
+            vec![("id", "2112625428"), ("system", "31000005")],
+        ),
+    ] {
+        let url = base.join(path).unwrap();
+        let response = client.post(url).form(&form).send().await.unwrap();
+        assert!(
+            response.status().is_success(),
+            "{path}: {}",
+            response.status()
+        );
+    }
+
+    let logged_in = characters.login().await.unwrap();
+
+    assert_eq!(
+        logged_in,
+        state(2112625428, "Arr Glarks", CharacterStatus::Ok)
+    );
+    let poller = polarized_esi::Poller::new(polarized_esi::fake::esi_config_at(&base));
+    poller.poll(&characters, std::time::SystemTime::now()).await;
+    assert_eq!(
+        poller.presence(2112625428).and_then(|p| p.solar_system_id),
+        Some(31000005)
+    );
+}

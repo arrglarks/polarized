@@ -1,0 +1,16 @@
+[package]
+name = "polarized-core"
+description = "Polarized domain model, map document and wormhole rules. No I/O, UI or network code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+automerge = "0.12"
+getrandom = "0.4.4"
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1.0.157"

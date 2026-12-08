@@ -1,0 +1,323 @@
+//! Tauri commands: thin wrappers over [`Shell`]. Every edit names its
+//! `map_id` (ADR 0008).
+
+use tauri::{AppHandle, State};
+
+use crate::error::CommandError;
+use crate::shell::Shell;
+use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, SystemHit, UiMapId};
+
+type AppShell<'a> = State<'a, Shell<AppHandle>>;
+
+/// The `installation` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_installation(shell: AppShell<'_>) -> topic::Installation {
+    shell.get_installation()
+}
+
+/// The `maps` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_maps(shell: AppShell<'_>) -> topic::Maps {
+    shell.get_maps()
+}
+
+/// Every map, as in the `maps` topic.
+#[tauri::command]
+#[specta::specta]
+pub fn list_maps(shell: AppShell<'_>) -> Vec<MapEntry> {
+    shell.list_maps()
+}
+
+/// Makes `map_id` the active map.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_active_map(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
+    shell.set_active_map(map_id).await
+}
+
+/// Creates a map named `name` (1 to 64 UTF-8 bytes) and makes it active.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_map(shell: AppShell<'_>, name: String) -> Result<UiMapId, CommandError> {
+    shell.create_map(name).await
+}
+
+/// Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes).
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_map(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    name: String,
+) -> Result<(), CommandError> {
+    shell.rename_map(map_id, name).await
+}
+
+/// The `characters` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_characters(shell: AppShell<'_>) -> topic::Characters {
+    shell.get_characters()
+}
+
+/// The `presence` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_presence(shell: AppShell<'_>) -> topic::Presence {
+    shell.get_presence()
+}
+
+/// Logs a character in through EVE SSO in the system browser, and returns it
+/// once the browser comes back. Fails with `Login` if the user doesn't finish
+/// within 5 minutes, declines, or another program holds the callback port.
+#[tauri::command]
+#[specta::specta]
+pub async fn login_character(shell: AppShell<'_>) -> Result<CharacterEntry, CommandError> {
+    shell.login_character().await
+}
+
+/// Logs a character out and removes its login from the OS keychain.
+#[tauri::command]
+#[specta::specta]
+pub async fn logout_character(
+    shell: AppShell<'_>,
+    character_id: CharacterId,
+) -> Result<(), CommandError> {
+    shell.logout_character(character_id).await
+}
+
+/// Switches a character on or off for a map. While on, its jumps are
+/// auto-mapped into that map. Switching one on in a second map first needs
+/// the user's one-time confirmation: until then nothing changes and the
+/// outcome is `NeedsConfirmation`.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_character_switch(
+    shell: AppShell<'_>,
+    character_id: CharacterId,
+    map_id: UiMapId,
+    on: bool,
+) -> Result<topic::SwitchOutcome, CommandError> {
+    shell.set_character_switch(character_id, map_id, on).await
+}
+
+/// Records that the user is fine with characters switched on in more than
+/// one map (shared characters). Asked once, after a `NeedsConfirmation`.
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_shared_characters(shell: AppShell<'_>) -> Result<(), CommandError> {
+    shell.confirm_shared_characters().await
+}
+
+/// The `active_map_view` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_active_map_view(
+    shell: AppShell<'_>,
+) -> Result<topic::ActiveMapView, CommandError> {
+    shell.get_active_map_view().await
+}
+
+/// Adds `system_id` to the end of the map's home list.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_home(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+) -> Result<(), CommandError> {
+    shell.add_home(map_id, system_id).await
+}
+
+/// Takes `system_id` off the map's home list (not the only home).
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_home(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+) -> Result<(), CommandError> {
+    shell.remove_home(map_id, system_id).await
+}
+
+/// Pins `system_id`, adding it to the map if needed.
+#[tauri::command]
+#[specta::specta]
+pub async fn pin_system(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+) -> Result<(), CommandError> {
+    shell.pin_system(map_id, system_id).await
+}
+
+/// Unpins `system_id`.
+#[tauri::command]
+#[specta::specta]
+pub async fn unpin_system(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+) -> Result<(), CommandError> {
+    shell.unpin_system(map_id, system_id).await
+}
+
+/// Sets a system's label and notes; blank or `null` clears them.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_label_and_notes(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    label: Option<String>,
+    notes: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_label_and_notes(map_id, system_id, label, notes)
+        .await
+}
+
+/// Connects two systems, adding either to the map if needed.
+#[tauri::command]
+#[specta::specta]
+pub async fn connect(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    a: u32,
+    b: u32,
+) -> Result<(), CommandError> {
+    shell.connect(map_id, a, b).await
+}
+
+/// Solar systems whose name starts with `query`.
+#[tauri::command]
+#[specta::specta]
+pub fn search_systems(shell: AppShell<'_>, query: String) -> Vec<SystemHit> {
+    shell.search_systems(query)
+}
+
+/// Selects `system_id` in the map, or clears the selection with `null`.
+#[tauri::command]
+#[specta::specta]
+pub async fn select_system(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: Option<u32>,
+) -> Result<(), CommandError> {
+    shell.select_system(map_id, system_id).await
+}
+
+/// Handles text pasted with Ctrl+V while `system_id` (or nothing) is
+/// selected. Only probe-scanner pastes do anything; the outcome is a notice.
+#[tauri::command]
+#[specta::specta]
+pub async fn paste_scan(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: Option<u32>,
+    text: String,
+) -> Result<(), CommandError> {
+    shell.paste_scan(map_id, system_id, text).await
+}
+
+/// Adds a signature by hand, or sets the scan group, group and name of an
+/// existing one. A blank name clears it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_signature(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    scan_group: topic::ScanGroup,
+    group: topic::SignatureGroup,
+    name: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_signature(map_id, system_id, sig_id, scan_group, group, name)
+        .await
+}
+
+/// Removes these signatures from a system.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_signatures(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_ids: Vec<String>,
+) -> Result<(), CommandError> {
+    shell.remove_signatures(map_id, system_id, sig_ids).await
+}
+
+/// Sets the sig ID and hole type of the wormhole in `system_id` at one end
+/// of `connection` (`"low:high"`). Blank values clear them.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_wormhole(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    system_id: u32,
+    sig_id: Option<String>,
+    hole_type: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_wormhole(map_id, connection, system_id, sig_id, hole_type)
+        .await
+}
+
+/// Records that a connection was seen at end of life just now.
+#[tauri::command]
+#[specta::specta]
+pub async fn report_eol(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+) -> Result<(), CommandError> {
+    shell.report_eol(map_id, connection).await
+}
+
+/// Records that a connection's mass was seen reduced or critical just now.
+#[tauri::command]
+#[specta::specta]
+pub async fn report_mass(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    mass: topic::MassState,
+) -> Result<(), CommandError> {
+    shell.report_mass(map_id, connection, mass).await
+}
+
+/// Marks a connection collapsed. It stays on the map with no estimate.
+#[tauri::command]
+#[specta::specta]
+pub async fn mark_collapsed(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+) -> Result<(), CommandError> {
+    shell.mark_collapsed(map_id, connection).await
+}
+
+/// Overrides when a connection was first seen.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_first_seen(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    at: topic::UtcMillis,
+) -> Result<(), CommandError> {
+    shell.set_first_seen(map_id, connection, at).await
+}
+
+/// Sets the installation's EOL threshold, in minutes (1 to 1440).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_eol_threshold(shell: AppShell<'_>, minutes: u32) -> Result<(), CommandError> {
+    shell.set_eol_threshold(minutes).await
+}

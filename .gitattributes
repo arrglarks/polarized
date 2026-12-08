@@ -1,0 +1,4 @@
+# Generated static data is embedded byte for byte; keep it LF on every OS.
+crates/sde/data/static.tsv -text
+# Generated bindings are compared byte for byte in CI; keep them LF on every OS.
+crates/app/ui/src/lib/bindings.ts text eol=lf

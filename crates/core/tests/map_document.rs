@@ -1,0 +1,490 @@
+//! Behaviour of `MapDocument` through its public interface: typed edits, reads,
+//! persistence and transport-agnostic sync.
+
+use polarized_core::{
+    ActorId, ConnectionId, EditError, Heads, HoleType, Homes, LoadError, MapDocument, MapId,
+    MapName, MassState, PeerSyncState, ReadError, Report, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole,
+};
+
+const MAP: MapId = MapId([7; 16]);
+const HOME: SystemId = SystemId(31000005);
+const OUT: SystemId = SystemId(30000142);
+const THIRD: SystemId = SystemId(31000123);
+
+fn t(millis: i64) -> Timestamp {
+    Timestamp::from_unix_millis(millis)
+}
+
+fn actor(byte: u8) -> ActorId {
+    ActorId(vec![byte; 16])
+}
+
+fn name(text: &str) -> MapName {
+    MapName::new(text.to_owned()).unwrap()
+}
+
+#[test]
+fn a_created_map_holds_its_name_and_the_systems_added_to_it() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    doc.put_system(&System::new(HOME, t(1_000))).unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.meta.id, MAP);
+    assert_eq!(state.meta.name.as_str(), "Home chain");
+    assert_eq!(state.systems.len(), 1);
+    assert_eq!(state.systems[&HOME], System::new(HOME, t(1_000)));
+    assert_eq!(doc.id().map_id, MAP);
+    assert_eq!(doc.id().epoch.seq, 0);
+}
+
+fn sig(system: SystemId, id: &str, group: SignatureGroup, at: i64) -> Signature {
+    Signature {
+        system_id: system,
+        sig_id: SigId::parse(id).unwrap(),
+        scan_group: ScanGroup::CosmicSignature,
+        group,
+        name: None,
+        signal_strength: 100.0,
+        created_at: t(at),
+        updated_at: t(at),
+    }
+}
+
+fn wormhole(sig_id: &str, hole: &str) -> Wormhole {
+    Wormhole {
+        sig_id: Some(SigId::parse(sig_id).unwrap()),
+        hole_type: Some(HoleType::parse(hole).unwrap()),
+    }
+}
+
+/// Exchanges sync messages in both directions until neither side has anything
+/// left to send.
+fn sync(a: &mut MapDocument, b: &mut MapDocument) {
+    let mut a_to_b = PeerSyncState::new();
+    let mut b_to_a = PeerSyncState::new();
+    for _ in 0..100 {
+        let from_a = a.generate_sync_message(&mut a_to_b);
+        if let Some(msg) = &from_a {
+            b.receive_sync_message(&mut b_to_a, msg).unwrap();
+        }
+        let from_b = b.generate_sync_message(&mut b_to_a);
+        if let Some(msg) = &from_b {
+            a.receive_sync_message(&mut a_to_b, msg).unwrap();
+        }
+        if from_a.is_none() && from_b.is_none() {
+            return;
+        }
+    }
+    panic!("sync did not settle");
+}
+
+/// A creator with HOME and OUT on the map, and a second member who has synced
+/// it.
+fn two_members() -> (MapDocument, MapDocument) {
+    let mut a = MapDocument::create(MAP, name("Home chain"), actor(1));
+    a.put_system(&System::new(HOME, t(1_000))).unwrap();
+    a.put_system(&System::new(OUT, t(1_000))).unwrap();
+    let mut b = MapDocument::empty(a.id(), actor(2));
+    sync(&mut a, &mut b);
+    (a, b)
+}
+
+#[test]
+fn concurrent_offline_edits_converge() {
+    let (mut a, mut b) = two_members();
+    a.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Unknown, 2_000))
+        .unwrap();
+    sync(&mut a, &mut b);
+
+    // Offline: A maps HOME -> OUT and scans a sig; B maps OUT -> THIRD.
+    let a_conn = a.add_connection(HOME, OUT, t(3_000)).unwrap();
+    a.upsert_signature(&sig(HOME, "DEF-456", SignatureGroup::Data, 3_000))
+        .unwrap();
+    b.put_system(&System::new(THIRD, t(3_100))).unwrap();
+    let b_conn = b.add_connection(OUT, THIRD, t(3_100)).unwrap();
+    b.upsert_signature(&sig(THIRD, "GHI-789", SignatureGroup::Gas, 3_100))
+        .unwrap();
+    // Both edit the same signature.
+    a.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Wormhole, 3_200))
+        .unwrap();
+    b.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Relic, 3_300))
+        .unwrap();
+
+    sync(&mut a, &mut b);
+
+    let (sa, sb) = (a.state().unwrap(), b.state().unwrap());
+    assert_eq!(sa, sb);
+    assert_eq!(sa.systems.len(), 3);
+    assert!(sa.connections.contains_key(&a_conn));
+    assert!(sa.connections.contains_key(&b_conn));
+    assert_eq!(sa.signatures.len(), 3);
+}
+
+#[test]
+fn the_same_jump_mapped_in_opposite_directions_is_one_connection() {
+    let (mut a, mut b) = two_members();
+    a.add_connection(HOME, OUT, t(2_000)).unwrap();
+    b.add_connection(OUT, HOME, t(2_001)).unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    assert_eq!(state.connections.len(), 1);
+    assert!(
+        state
+            .connections
+            .contains_key(&ConnectionId::new(HOME, OUT).unwrap())
+    );
+    assert_eq!(state, b.state().unwrap());
+}
+
+#[test]
+fn a_collapse_and_a_concurrent_edit_both_survive() {
+    let (mut a, mut b) = two_members();
+    let id = a.add_connection(HOME, OUT, t(2_000)).unwrap();
+    sync(&mut a, &mut b);
+
+    a.mark_collapsed(id, t(5_000)).unwrap();
+    b.report_eol(id, t(4_000)).unwrap();
+    b.set_wormhole(id, HOME, &wormhole("ABC-123", "H296"))
+        .unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    let c = &state.connections[&id];
+    assert_eq!(c.collapsed, Some(Report::new(t(5_000), actor(1))));
+    assert_eq!(c.eol, Some(Report::new(t(4_000), actor(2))));
+    assert_eq!(c.wormhole_in(HOME), Some(&wormhole("ABC-123", "H296")));
+    assert_eq!(state, b.state().unwrap());
+}
+
+#[test]
+fn a_joiner_refuses_edits_until_its_first_sync() {
+    let mut a = MapDocument::create(MAP, name("Home chain"), actor(1));
+    a.put_system(&System::new(HOME, t(1_000))).unwrap();
+    let mut b = MapDocument::empty(a.id(), actor(2));
+
+    assert_eq!(
+        b.put_system(&System::new(OUT, t(1_000))),
+        Err(EditError::NotInitialised)
+    );
+    assert_eq!(b.rename(name("Mine")), Err(EditError::NotInitialised));
+    assert!(b.state().is_err());
+
+    sync(&mut a, &mut b);
+    assert_eq!(b.state().unwrap(), a.state().unwrap());
+    b.put_system(&System::new(OUT, t(1_500))).unwrap();
+    sync(&mut a, &mut b);
+    assert!(a.state().unwrap().systems.contains_key(&OUT));
+}
+
+#[test]
+fn garbage_sync_bytes_are_an_error_not_a_panic() {
+    let (mut a, mut b) = two_members();
+    let mut state = PeerSyncState::new();
+    for garbage in [
+        &b""[..],
+        b"\x00",
+        b"hello, world",
+        &[0x42; 64],
+        &[0x42, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x0f],
+    ] {
+        assert!(a.receive_sync_message(&mut state, garbage).is_err());
+    }
+    // Real messages, including one carrying the whole document to a joiner,
+    // with their bytes corrupted one at a time.
+    a.add_connection(HOME, OUT, t(2_000)).unwrap();
+    let mut joiner = MapDocument::empty(a.id(), actor(3));
+    let (mut to_joiner, mut from_a) = (PeerSyncState::new(), PeerSyncState::new());
+    let mut messages = Vec::new();
+    while let Some(msg) = a.generate_sync_message(&mut to_joiner) {
+        joiner.receive_sync_message(&mut from_a, &msg).unwrap();
+        messages.push(msg);
+        if let Some(reply) = joiner.generate_sync_message(&mut from_a) {
+            a.receive_sync_message(&mut to_joiner, &reply).unwrap();
+        }
+    }
+    assert!(messages.len() >= 2);
+    for msg in &messages {
+        for i in 0..msg.len() {
+            for flip in [0x01, 0xa5, 0xff] {
+                let mut bad = msg.clone();
+                bad[i] ^= flip;
+                let mut fresh = MapDocument::empty(a.id(), actor(4));
+                let _ = fresh.receive_sync_message(&mut PeerSyncState::new(), &bad);
+                let _ = b.receive_sync_message(&mut PeerSyncState::new(), &bad);
+            }
+        }
+        let _ = b.receive_sync_message(&mut PeerSyncState::new(), &msg[..msg.len() / 2]);
+    }
+}
+
+#[test]
+fn edits_on_unknown_systems_and_connections_are_refused() {
+    let (mut a, _) = two_members();
+    let unknown = ConnectionId::new(HOME, THIRD).unwrap();
+    assert_eq!(
+        a.add_connection(HOME, THIRD, t(1)),
+        Err(EditError::UnknownSystem(THIRD))
+    );
+    assert_eq!(
+        a.mark_collapsed(unknown, t(1)),
+        Err(EditError::UnknownConnection(unknown))
+    );
+    assert_eq!(
+        a.upsert_signature(&sig(THIRD, "ABC-123", SignatureGroup::Gas, 1)),
+        Err(EditError::UnknownSystem(THIRD))
+    );
+    assert_eq!(
+        a.set_pinned(THIRD, true),
+        Err(EditError::UnknownSystem(THIRD))
+    );
+}
+
+/// A map with something in every field.
+fn busy_map() -> MapDocument {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    let mut home = System::new(HOME, t(1_000));
+    home.label = Some("C5 static".into());
+    home.notes = Some("bubbled on the K162".into());
+    doc.put_system(&home).unwrap();
+    doc.put_system(&System::new(OUT, t(1_100))).unwrap();
+    doc.put_system(&System::new(THIRD, t(1_200))).unwrap();
+    doc.set_pinned(THIRD, true).unwrap();
+    let mut homes = Homes::new(HOME);
+    homes.add(OUT);
+    doc.set_homes(&homes).unwrap();
+    let id = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
+    doc.set_wormhole(id, HOME, &wormhole("ABC-123", "H296"))
+        .unwrap();
+    doc.set_wormhole(id, OUT, &wormhole("XYZ-789", "K162"))
+        .unwrap();
+    doc.set_first_seen(id, t(1_900)).unwrap();
+    doc.report_eol(id, t(3_000)).unwrap();
+    doc.report_mass(id, MassState::Critical, t(3_100)).unwrap();
+    let other = doc.add_connection(OUT, THIRD, t(2_500)).unwrap();
+    doc.mark_collapsed(other, t(4_000)).unwrap();
+    let mut named = sig(HOME, "ABC-123", SignatureGroup::Wormhole, 2_000);
+    named.name = Some("Unstable Wormhole".into());
+    named.signal_strength = 42.5;
+    doc.upsert_signature(&named).unwrap();
+    doc.upsert_signature(&sig(OUT, "QQQ-111", SignatureGroup::Ore, 2_100))
+        .unwrap();
+    doc
+}
+
+fn key(system: SystemId, sig_id: &str) -> SignatureKey {
+    SignatureKey {
+        system_id: system,
+        sig_id: SigId::parse(sig_id).unwrap(),
+    }
+}
+
+#[test]
+fn every_edit_reads_back_as_domain_types() {
+    let state = busy_map().state().unwrap();
+    let home = &state.systems[&HOME];
+    assert_eq!(home.label.as_deref(), Some("C5 static"));
+    assert_eq!(home.notes.as_deref(), Some("bubbled on the K162"));
+    assert!(state.systems[&THIRD].pinned);
+    assert_eq!(state.homes.as_ref().unwrap().as_slice(), &[HOME, OUT]);
+
+    let c = &state.connections[&ConnectionId::new(HOME, OUT).unwrap()];
+    assert_eq!(c.wormhole_in(HOME), Some(&wormhole("ABC-123", "H296")));
+    assert_eq!(c.wormhole_in(OUT), Some(&wormhole("XYZ-789", "K162")));
+    assert_eq!(c.first_seen, t(1_900));
+    assert_eq!(c.eol, Some(Report::new(t(3_000), actor(1))));
+    assert_eq!(
+        c.mass,
+        Some(Report {
+            value: MassState::Critical,
+            at: t(3_100),
+            by: actor(1)
+        })
+    );
+    assert!(!c.is_collapsed());
+    let other = &state.connections[&ConnectionId::new(OUT, THIRD).unwrap()];
+    assert_eq!(other.collapsed, Some(Report::new(t(4_000), actor(1))));
+
+    let s = &state.signatures[&key(HOME, "ABC-123")];
+    assert_eq!(s.name.as_deref(), Some("Unstable Wormhole"));
+    assert_eq!(s.signal_strength, 42.5);
+    assert_eq!(s.group, SignatureGroup::Wormhole);
+    assert_eq!(
+        state.signatures[&key(OUT, "QQQ-111")].group,
+        SignatureGroup::Ore
+    );
+}
+
+#[test]
+fn write_once_facts_are_not_overwritten() {
+    let mut doc = busy_map();
+    let id = ConnectionId::new(OUT, THIRD).unwrap();
+    doc.mark_collapsed(id, t(9_000)).unwrap();
+    doc.add_connection(THIRD, OUT, t(9_000)).unwrap();
+    doc.put_system(&System::new(HOME, t(9_000))).unwrap();
+    doc.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Wormhole, 9_000))
+        .unwrap();
+
+    let state = doc.state().unwrap();
+    let c = &state.connections[&id];
+    assert_eq!(c.collapsed, Some(Report::new(t(4_000), actor(1))));
+    assert_eq!(c.first_seen, t(2_500));
+    assert_eq!(state.systems[&HOME].added_at, t(1_000));
+    let s = &state.signatures[&key(HOME, "ABC-123")];
+    assert_eq!(s.created_at, t(2_000));
+    assert_eq!(s.updated_at, t(9_000));
+}
+
+#[test]
+fn repeating_an_edit_adds_nothing_to_the_history() {
+    let mut doc = busy_map();
+    let before = doc.heads();
+    let id = ConnectionId::new(HOME, OUT).unwrap();
+    doc.set_wormhole(id, HOME, &wormhole("ABC-123", "H296"))
+        .unwrap();
+    doc.report_mass(id, MassState::Critical, t(3_100)).unwrap();
+    doc.set_pinned(THIRD, true).unwrap();
+    doc.set_pinned(OUT, false).unwrap();
+    doc.rename(name("Home chain")).unwrap();
+    let mut homes = Homes::new(HOME);
+    homes.add(OUT);
+    doc.set_homes(&homes).unwrap();
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn removed_signatures_are_gone_and_renames_sync() {
+    let mut a = busy_map();
+    let mut b = MapDocument::empty(a.id(), actor(2));
+    sync(&mut a, &mut b);
+    let gone = key(OUT, "QQQ-111");
+    assert_eq!(b.remove_signature(&gone), Ok(true));
+    assert_eq!(b.remove_signature(&gone), Ok(false));
+    a.rename(name("Renamed")).unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    assert!(!state.signatures.contains_key(&gone));
+    assert_eq!(state.signatures.len(), 1);
+    assert_eq!(state.meta.name.as_str(), "Renamed");
+    assert_eq!(state, b.state().unwrap());
+}
+
+#[test]
+fn save_and_load_keep_all_state() {
+    let mut doc = busy_map();
+    let bytes = doc.save();
+    let loaded = MapDocument::load(doc.id(), actor(1), &bytes).unwrap();
+    assert_eq!(loaded.state().unwrap(), doc.state().unwrap());
+    assert_eq!(loaded.id(), doc.id());
+
+    // A snapshot plus incremental changes, as `store` writes them.
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    let snapshot = doc.save();
+    doc.put_system(&System::new(HOME, t(1_000))).unwrap();
+    let first = doc.save_incremental();
+    doc.put_system(&System::new(OUT, t(1_100))).unwrap();
+    let second = doc.save_incremental();
+    let mut loaded = MapDocument::load(doc.id(), actor(1), &snapshot).unwrap();
+    loaded.load_incremental(&first).unwrap();
+    loaded.load_incremental(&second).unwrap();
+    assert_eq!(loaded.state().unwrap(), doc.state().unwrap());
+}
+
+#[test]
+fn load_refuses_another_map_or_epoch() {
+    let mut doc = busy_map();
+    let bytes = doc.save();
+    let mut other_map = doc.id();
+    other_map.map_id = MapId([8; 16]);
+    let mut other_epoch = doc.id();
+    other_epoch.epoch.id[0] ^= 1;
+    let mut later_epoch = doc.id();
+    later_epoch.epoch.seq = 1;
+    for id in [other_map, other_epoch, later_epoch] {
+        assert_eq!(
+            MapDocument::load(id, actor(1), &bytes).err(),
+            Some(LoadError::WrongDocument {
+                expected: id,
+                found: doc.id()
+            })
+        );
+    }
+    assert_eq!(
+        MapDocument::load(doc.id(), actor(1), b"garbage").err(),
+        Some(LoadError::NotAMapDocument)
+    );
+    assert!(MapDocument::load(doc.id(), actor(1), &bytes[..bytes.len() / 2]).is_err());
+}
+
+#[test]
+fn each_created_map_gets_its_own_random_epoch() {
+    let a = MapDocument::create(MAP, name("A"), actor(1));
+    let b = MapDocument::create(MAP, name("A"), actor(1));
+    assert_ne!(a.id().epoch.id, b.id().epoch.id);
+}
+
+#[test]
+fn the_map_can_be_read_as_it_was_at_earlier_heads() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    doc.put_system(&System::new(HOME, t(1_000))).unwrap();
+    let earlier = doc.heads();
+    let before = doc.state().unwrap();
+
+    doc.put_system(&System::new(OUT, t(1_100))).unwrap();
+    let id = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
+    doc.mark_collapsed(id, t(3_000)).unwrap();
+    doc.rename(name("Later")).unwrap();
+
+    assert_ne!(doc.state().unwrap(), before);
+    assert_eq!(doc.state_at(&earlier).unwrap(), before);
+    let now = doc.heads();
+    assert_eq!(doc.state_at(&now).unwrap(), doc.state().unwrap());
+    assert_eq!(
+        doc.state_at(&Heads(vec![[9; 32]])),
+        Err(ReadError::UnknownHeads)
+    );
+}
+
+#[test]
+fn members_write_under_the_actor_id_they_were_given() {
+    let mut a = MapDocument::create(MAP, name("Home chain"), actor(1));
+    a.put_system(&System::new(HOME, t(1_000))).unwrap();
+    a.put_system(&System::new(OUT, t(1_000))).unwrap();
+    let id = a.add_connection(HOME, OUT, t(2_000)).unwrap();
+    let mut b = MapDocument::load(a.id(), actor(2), &a.save()).unwrap();
+    assert_eq!(a.actor_id(), actor(1));
+    assert_eq!(b.actor_id(), actor(2));
+
+    a.report_eol(id, t(3_000)).unwrap();
+    b.mark_collapsed(id, t(3_500)).unwrap();
+    b.put_system(&System::new(THIRD, t(3_600))).unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    assert_eq!(state, b.state().unwrap());
+    assert!(state.systems.contains_key(&THIRD));
+    assert_eq!(state.connections[&id].eol.as_ref().unwrap().by, actor(1));
+    assert_eq!(
+        state.connections[&id].collapsed.as_ref().unwrap().by,
+        actor(2)
+    );
+}
+
+#[test]
+fn peer_sync_state_survives_encoding() {
+    let (mut a, mut b) = two_members();
+    let mut a_to_b = PeerSyncState::new();
+    let mut b_to_a = PeerSyncState::new();
+    a.put_system(&System::new(THIRD, t(5_000))).unwrap();
+    while let Some(msg) = a.generate_sync_message(&mut a_to_b) {
+        b.receive_sync_message(&mut b_to_a, &msg).unwrap();
+        if let Some(reply) = b.generate_sync_message(&mut b_to_a) {
+            a.receive_sync_message(&mut a_to_b, &reply).unwrap();
+        }
+    }
+    let restored = PeerSyncState::decode(&a_to_b.encode()).unwrap();
+    assert_eq!(restored.encode(), a_to_b.encode());
+    assert!(PeerSyncState::decode(b"garbage").is_err());
+}

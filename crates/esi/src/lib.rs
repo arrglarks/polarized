@@ -1,0 +1,88 @@
+//! Polarized ESI: logging EVE characters in through EVE SSO, and polling
+//! their location, online status and ship. Free of Tauri, so tests drive it
+//! directly.
+//!
+//! # Use
+//!
+//! [`Characters`] is the installation's set of characters. Build it with an
+//! [`SsoConfig`], a [`Keychain`] ([`OsKeychain`] in the app) and a [`Browser`]
+//! ([`SystemBrowser`] in the app), plus the characters listed in installation
+//! data. Then:
+//!
+//! - [`Characters::login`] opens EVE SSO in the browser, waits for the
+//!   redirect to `http://localhost:52746/callback`, and stores the refresh
+//!   token in the keychain. The caller adds the character (ID and name) to
+//!   installation data.
+//! - [`Characters::logout`] deletes the keychain entry.
+//! - [`Characters::check_all`] refreshes every character's token at start-up,
+//!   which sets each status: `Ok`, or `TokenExpired` when the token is gone,
+//!   expired or revoked, or `EsiError { retry_at }` when SSO can't be reached.
+//! - [`Characters::access_token`] hands out a verified access token, refreshed
+//!   when needed, for ESI calls.
+//! - [`Poller::poll`] asks ESI what is due for every character, reports the
+//!   [`Jump`]s it saw, and sets `Offline` or `EsiError { retry_at }`. See the
+//!   [`Poller`] docs for the rate limits, cache times and intervals.
+//!
+//! # SSO
+//!
+//! EVE SSO v2, authorization code with PKCE (`S256`) and no client secret, in
+//! the system browser (never a webview). The loopback listener binds port
+//! [`CALLBACK_PORT`] on localhost; CCP allows one callback URL, so there's no
+//! fallback port, and a busy port is [`LoginError::PortInUse`]. Access tokens
+//! are JWTs verified against CCP's JWKS: signature, issuer, audience (our
+//! client ID and `"EVE Online"`) and expiry.
+//!
+//! # Client ID
+//!
+//! The client ID comes from [`SsoConfig::from_env`]: the
+//! `POLARIZED_SSO_CLIENT_ID` environment variable when the app runs, else the
+//! same variable when it was built, else [`REGISTERED_CLIENT_ID`]. A different
+//! client ID must be registered with the callback
+//! `http://localhost:52746/callback` and the three location scopes in
+//! [`SCOPES`].
+//!
+//! # Secrets
+//!
+//! Refresh tokens are kept in the OS keychain and only there (spec #35,
+//! security invariant 3). [`RefreshToken`] and [`AccessToken`] have no
+//! `Display` or `Serialize`, and their `Debug` hides the secret.
+
+mod callback;
+mod characters;
+mod http;
+pub mod jwt;
+mod keychain;
+pub mod pkce;
+mod poll;
+mod sso;
+mod token;
+
+#[cfg(feature = "fake")]
+pub mod fake;
+
+pub use characters::{CharacterState, CharacterStatus, Characters, TokenError};
+pub use keychain::{Keychain, KeychainError, OsKeychain};
+pub use poll::{
+    COMPATIBILITY_DATE, DEFAULT_RETRY, DOCKED_LOCATION_INTERVAL, ERROR_LIMIT_FLOOR, EsiConfig,
+    Jump, LOCATION_INTERVAL, ONLINE_INTERVAL, Polled, Poller, Presence, SHIP_INTERVAL,
+};
+pub use sso::{
+    Browser, CALLBACK_PORT, CLIENT_ID_ENV, LOGIN_TIMEOUT, LoginError, REGISTERED_CLIENT_ID,
+    RefreshError, Session, Sso, SsoConfig, SystemBrowser,
+};
+pub use token::{AccessToken, RefreshToken};
+
+/// The scopes Polarized asks for: where a character is, in what ship, and
+/// whether it's online.
+pub const SCOPES: [&str; 3] = [
+    "esi-location.read_location.v1",
+    "esi-location.read_ship_type.v1",
+    "esi-location.read_online.v1",
+];
+
+/// Sent with every request to CCP. It names the project, never the user.
+pub const USER_AGENT: &str = concat!(
+    "Polarized/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/arrglarks/polarized)"
+);

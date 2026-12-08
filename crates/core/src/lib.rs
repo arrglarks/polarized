@@ -1,0 +1,55 @@
+//! Polarized core: the domain model, the CRDT map document, the signature
+//! parser and the wormhole rules.
+//!
+//! This crate does no I/O and has no UI or network code. It must never depend
+//! on Tauri, Arti or tokio networking.
+//!
+//! # Domain model
+//!
+//! Plain types for what a map holds, named as in `GLOSSARY.md`:
+//!
+//! - [`MapMeta`] (map ID and shared name) and [`Homes`], one per map.
+//! - [`System`]s keyed by [`SystemId`], [`Connection`]s keyed by
+//!   [`ConnectionId`], and [`Signature`]s keyed by [`SignatureKey`].
+//! - [`DocumentId`] (map ID plus [`Epoch`]) identifies a map document and is
+//!   held outside it.
+//!
+//! Systems and connections have no delete or removal state: connections are
+//! marked collapsed, and pruning happens only in a re-base (ADR 0002).
+//! Presence, layout and roles are never part of the map.
+//!
+//! # Map document
+//!
+//! [`MapDocument`] stores one map in one epoch in Automerge, with typed edits,
+//! reads (now or at earlier [`Heads`]), save/load, and sync as opaque byte
+//! messages per [`PeerSyncState`]. It knows nothing about transports.
+
+pub use actor::ActorId;
+pub use connection::{
+    Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,
+    SelfConnection, Wormhole,
+};
+pub use document::{
+    EditError, Heads, LoadError, MapDocument, MapState, PeerSyncState, ReadError, SyncError,
+};
+pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
+pub use scan::{
+    ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,
+};
+pub use signature::{InvalidSigId, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
+pub use system::{Homes, InvalidHomes, LastHome, System, SystemId};
+pub use time::Timestamp;
+pub use wormhole::{
+    DEFAULT_EOL_THRESHOLD, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus, Space,
+    TargetClass, classify, estimate, pair_info, should_map_jump,
+};
+
+pub mod actor;
+pub mod connection;
+pub mod document;
+pub mod map;
+pub mod scan;
+pub mod signature;
+pub mod system;
+pub mod time;
+pub mod wormhole;

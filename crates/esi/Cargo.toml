@@ -1,0 +1,32 @@
+[package]
+name = "polarized-esi"
+description = "Polarized ESI: EVE SSO login with PKCE, tokens in the OS keychain, and character status."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# A fake EVE SSO server and browser, for tests here and in `app`.
+fake = []
+
+[dependencies]
+base64 = "0.22"
+getrandom = "0.4.4"
+httpdate = "1"
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+keyring = "4.2"
+opener = "0.9"
+# native-tls: SChannel on Windows, Security.framework on macOS, OpenSSL on
+# Linux. Unlike rustls's providers it needs no C toolchain for the target.
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "form", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+url = "2.5"
+
+[dev-dependencies]
+polarized-esi = { path = ".", features = ["fake"] }
+tokio = { version = "1", features = ["macros", "rt"] }

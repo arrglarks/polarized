@@ -1,0 +1,511 @@
+//! What the UI sees: state topics and notices (ADR 0008).
+//!
+//! Each **topic** is one type that is at once the payload of its typed event
+//! and the return value of its `get_*` command, and it always carries the
+//! topic's **whole** value. A push replaces the last one, so a missed or
+//! reordered push does no harm. The UI starts listening, then calls `get_*`.
+//!
+//! # Adding a topic
+//!
+//! 1. Define its type here with
+//!    `#[derive(Debug, Clone, PartialEq, Serialize, Type, Event)]`. The event
+//!    name is the type name in kebab case.
+//! 2. Build its value in [`Shell`](crate::Shell) from the model there, add a
+//!    `get_*` method, and push it with `self.sink.emit(&value)` wherever the
+//!    value can change (while holding the model lock, so pushes keep order).
+//! 3. Add a `get_*` command in `commands.rs`, and register the command and the
+//!    event in [`crate::specta_builder`].
+//! 4. Regenerate `ui/src/lib/bindings.ts` (see the crate docs) and subscribe
+//!    in the UI with `topic(events.x, commands.getX)` from `ui/src/lib/topic.ts`.
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri_specta::Event;
+
+/// A map ID as the UI sends and sees it: 32 lowercase hex digits, as text.
+/// Whatever the UI sends is only checked when a command parses it into a
+/// [`polarized_runtime::MapId`]. Named `MapId` in TypeScript.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[serde(transparent, rename = "MapId")]
+#[specta(transparent)]
+pub struct UiMapId(String);
+
+impl UiMapId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Any string, as the UI might send it. Whether it is a map ID is checked
+/// when a command uses it.
+impl From<String> for UiMapId {
+    fn from(s: String) -> Self {
+        Self(s)
+    }
+}
+
+impl From<polarized_runtime::MapId> for UiMapId {
+    fn from(id: polarized_runtime::MapId) -> Self {
+        Self(id.to_string())
+    }
+}
+
+/// Topic `installation`: installation-wide state. Tor status joins it in M2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct Installation {
+    /// The map shown in the main view, or `null` when there are no maps.
+    pub active_map: Option<UiMapId>,
+    /// How long before a wormhole's estimated expiry it counts as end of
+    /// life, in minutes. An installation setting, 240 (4 h) by default.
+    pub eol_threshold_minutes: u32,
+}
+
+/// Topic `maps`: every map this installation is in, ordered by name
+/// (ignoring case). Peer and sync fields join it in M2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct Maps {
+    pub maps: Vec<MapEntry>,
+}
+
+/// One map in the [`Maps`] topic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct MapEntry {
+    pub map_id: UiMapId,
+    pub name: String,
+    /// Whether this is the active map. Exactly one entry is active when there
+    /// are any maps.
+    pub active: bool,
+}
+
+/// A one-off message for the user, not state: shown once and forgotten.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+#[serde(tag = "kind")]
+pub enum Notice {
+    /// Something that wasn't the direct result of a command went wrong.
+    BackgroundFailure { message: String },
+    /// A scanner paste went into a system. Added and updated signatures are
+    /// on the map already; `missing` are only offered for removal (see
+    /// [`SystemCard::offered_for_removal`]).
+    PasteAccepted {
+        map_id: UiMapId,
+        system_id: u32,
+        /// Shown so a paste into the wrong system is obvious.
+        system_name: String,
+        added: u32,
+        updated: u32,
+        /// Known sig IDs that weren't in the scan.
+        missing: Vec<String>,
+    },
+    /// Text that looked like a scanner paste couldn't be used. Nothing
+    /// changed. Text that doesn't look like a scan is ignored without one.
+    PasteIgnored { reason: String },
+}
+
+/// What [`set_character_switch`](crate::Shell::set_character_switch) did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum SwitchOutcome {
+    /// The switch is set.
+    Switched,
+    /// Nothing changed: switching `character` on would make it a shared
+    /// character, on in all of `maps` (by name), and the user hasn't
+    /// confirmed that this is all right yet. Anyone in two of those maps
+    /// could tell they are the same installation's (ADR 0003). Ask, and on
+    /// yes call `confirm_shared_characters` and switch again.
+    NeedsConfirmation {
+        character: String,
+        maps: Vec<String>,
+    },
+}
+
+/// An EVE character ID. A `number` in TypeScript: IDs are far below 2^53.
+///
+/// Specta exports 64-bit integers as `bigint` (which JSON can't carry) and
+/// `f64` as `number | null`, so the TypeScript shape is borrowed from `u32`,
+/// which is a plain `number`. The JSON is the full 64-bit value. `UtcMillis`
+/// does the same; reuse the trick for other 64-bit numbers the UI sees.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(transparent)]
+#[specta(transparent = false, type = u32)]
+pub struct CharacterId(pub u64);
+
+/// A moment as Unix milliseconds (UTC). A `number` in TypeScript.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(transparent)]
+#[specta(transparent = false, type = u32)]
+pub struct UtcMillis(pub i64);
+
+impl From<polarized_runtime::Timestamp> for UtcMillis {
+    fn from(t: polarized_runtime::Timestamp) -> Self {
+        Self(t.unix_millis())
+    }
+}
+
+/// A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Type)]
+#[serde(transparent)]
+#[specta(transparent = false, type = u32)]
+pub struct Kilograms(pub u64);
+
+/// Topic `characters`: every character logged in on this installation,
+/// ordered by name (ignoring case), with its switch for each map.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct Characters {
+    pub characters: Vec<CharacterEntry>,
+}
+
+/// One character in the [`Characters`] topic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CharacterEntry {
+    pub character_id: CharacterId,
+    pub name: String,
+    pub status: CharacterStatus,
+    /// One per map, in the `maps` topic's order. While a switch is on, the
+    /// character's jumps are auto-mapped into that map.
+    pub switches: Vec<MapSwitch>,
+}
+
+/// A character's switch for one map.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct MapSwitch {
+    pub map_id: UiMapId,
+    pub on: bool,
+}
+
+/// How a character is doing. Trouble is state, not a notice, so it stays
+/// visible until it's fixed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum CharacterStatus {
+    Ok,
+    /// The login has expired or was revoked: log in again.
+    TokenExpired,
+    /// ESI or EVE SSO failed; it is tried again at `retry_at`.
+    EsiError {
+        retry_at: UtcMillis,
+    },
+    /// The character isn't logged in to the game.
+    Offline,
+}
+
+impl From<polarized_esi::CharacterStatus> for CharacterStatus {
+    fn from(status: polarized_esi::CharacterStatus) -> Self {
+        use polarized_esi::CharacterStatus as Esi;
+        match status {
+            Esi::Ok => Self::Ok,
+            Esi::TokenExpired => Self::TokenExpired,
+            Esi::EsiError { retry_at } => Self::EsiError {
+                retry_at: UtcMillis(retry_at),
+            },
+            Esi::Offline => Self::Offline,
+        }
+    }
+}
+
+/// Topic `presence`: who is where in the active map. In M1 these are only
+/// our own characters switched on for it, from ESI polling; peers'
+/// characters join in M2. Pushed only when it changes, at most once a
+/// second. Nothing here is ever written to the map.
+///
+/// Time passing alone never changes it: the UI works out staleness from
+/// `last_heard_at`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct Presence {
+    /// The map this is for (the active map), or `null` when there is none.
+    pub map_id: Option<UiMapId>,
+    /// Ordered by name, ignoring case.
+    pub characters: Vec<PresenceEntry>,
+}
+
+/// One character in the [`Presence`] topic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PresenceEntry {
+    pub character_id: CharacterId,
+    pub name: String,
+    /// One of ours (logged in here) rather than a peer's.
+    pub ours: bool,
+    /// Logged in to the game.
+    pub online: bool,
+    /// The system it was last seen in, `null` if not known yet.
+    pub system_id: Option<u32>,
+    /// The system's name, for a character listed off the map.
+    pub system_name: Option<String>,
+    /// Such as `Heron`, `null` if not known yet.
+    pub ship_type_name: Option<String>,
+    pub ship_name: Option<String>,
+    /// When this entry last changed. Rust pushes presence only when it
+    /// changes (ADR 0008), so for our own characters this is not a sign of
+    /// life: a character sitting still keeps its old time. Peers' entries
+    /// (M2) are refreshed by their heartbeat, and the UI ages those.
+    pub last_heard_at: UtcMillis,
+    /// Polling this character isn't working, so the entry may be out of
+    /// date: its status is `TokenExpired`, `EsiError` or `Offline`. Always
+    /// `false` for a peer's entry, whose staleness the UI works out from
+    /// `last_heard_at`.
+    pub stale: bool,
+}
+
+/// Topic `active_map_view`: the active map's whole view model, rebuilt from
+/// the map on every change. Everything shown is already resolved through
+/// static data, so the UI holds none. Changes are combined: the first in a
+/// burst is pushed at once and the rest within 100 ms go out as one push.
+#[derive(Debug, Clone, PartialEq, Serialize, Type, Event)]
+pub struct ActiveMapView {
+    /// `null` when there is no active map.
+    pub map: Option<MapView>,
+}
+
+/// One map as the map view draws it.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct MapView {
+    pub map_id: UiMapId,
+    pub name: String,
+    /// Home system IDs in the map's home-list order: chains are stacked in
+    /// this order.
+    pub homes: Vec<u32>,
+    /// The systems shown, ordered by ID: every home, every pinned system and
+    /// every system with a connection. A system that is none of these stays
+    /// in the map but isn't shown.
+    pub systems: Vec<SystemCard>,
+    /// Every connection, ordered by ID, collapsed ones included.
+    pub connections: Vec<ConnectionLine>,
+    /// The selected system: where a scanner paste goes. Only ever one of
+    /// [`MapView::systems`], or `null`.
+    pub selected: Option<u32>,
+}
+
+/// What a system's card shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct SystemCard {
+    /// The EVE solar system ID.
+    pub id: u32,
+    /// The system's name, or its ID when static data doesn't know it.
+    pub name: String,
+    /// Short class: `C1` to `C6`, `C13`, `C14` to `C18`, `HS`, `LS`, `NS`,
+    /// `Pochven` or `Thera`.
+    pub class: Option<String>,
+    pub region: Option<String>,
+    pub statics: Vec<Static>,
+    /// The system effect, such as `Pulsar`.
+    pub effect: Option<String>,
+    pub label: Option<String>,
+    pub notes: Option<String>,
+    pub home: bool,
+    pub pinned: bool,
+    /// The system's signatures, ordered by sig ID.
+    pub signatures: Vec<SignatureLine>,
+    /// Sig IDs the last scan pasted here didn't contain, offered for removal
+    /// until the user removes them or the system's signatures next change.
+    /// Empty when there is no offer.
+    pub offered_for_removal: Vec<String>,
+}
+
+/// A signature in a system.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct SignatureLine {
+    /// `ABC-123`.
+    pub sig_id: String,
+    pub scan_group: ScanGroup,
+    pub group: SignatureGroup,
+    pub name: Option<String>,
+    /// Signal strength in percent, `0` to `100`. Signatures added by hand
+    /// start at `0`. Never NaN, so it is typed as a plain number (specta
+    /// would add `| null` for NaN); `u32` only picks that TS type.
+    #[specta(type = u32)]
+    pub signal: f32,
+}
+
+/// The probe scanner's top-level category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum ScanGroup {
+    Signature,
+    Anomaly,
+}
+
+/// What kind of site a signature is; `Unknown` until scanned far enough.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum SignatureGroup {
+    Wormhole,
+    Data,
+    Relic,
+    Gas,
+    Combat,
+    Ore,
+    Unknown,
+}
+
+impl From<polarized_runtime::ScanGroup> for ScanGroup {
+    fn from(g: polarized_runtime::ScanGroup) -> Self {
+        match g {
+            polarized_runtime::ScanGroup::CosmicSignature => Self::Signature,
+            polarized_runtime::ScanGroup::CosmicAnomaly => Self::Anomaly,
+        }
+    }
+}
+
+impl From<ScanGroup> for polarized_runtime::ScanGroup {
+    fn from(g: ScanGroup) -> Self {
+        match g {
+            ScanGroup::Signature => Self::CosmicSignature,
+            ScanGroup::Anomaly => Self::CosmicAnomaly,
+        }
+    }
+}
+
+impl From<polarized_runtime::SignatureGroup> for SignatureGroup {
+    fn from(g: polarized_runtime::SignatureGroup) -> Self {
+        use polarized_runtime::SignatureGroup as G;
+        match g {
+            G::Wormhole => Self::Wormhole,
+            G::Data => Self::Data,
+            G::Relic => Self::Relic,
+            G::Gas => Self::Gas,
+            G::Combat => Self::Combat,
+            G::Ore => Self::Ore,
+            G::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl From<SignatureGroup> for polarized_runtime::SignatureGroup {
+    fn from(g: SignatureGroup) -> Self {
+        match g {
+            SignatureGroup::Wormhole => Self::Wormhole,
+            SignatureGroup::Data => Self::Data,
+            SignatureGroup::Relic => Self::Relic,
+            SignatureGroup::Gas => Self::Gas,
+            SignatureGroup::Combat => Self::Combat,
+            SignatureGroup::Ore => Self::Ore,
+            SignatureGroup::Unknown => Self::Unknown,
+        }
+    }
+}
+
+/// A static wormhole of a system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct Static {
+    /// The hole type, such as `N062`.
+    pub code: String,
+    /// The short class it leads to, as in [`SystemCard::class`].
+    pub leads_to: Option<String>,
+}
+
+/// A connection between two systems on the map.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ConnectionLine {
+    /// `"<low>:<high>"`, the same whichever way it was jumped.
+    pub id: String,
+    /// The lower system ID.
+    pub a: u32,
+    /// The higher system ID.
+    pub b: u32,
+    /// Its wormholes are gone. It still counts for layout until pruned.
+    pub collapsed: bool,
+    /// The wormhole in system `a`.
+    pub a_wormhole: WormholeLine,
+    /// The wormhole in system `b`.
+    pub b_wormhole: WormholeLine,
+    /// When the connection was first seen; members may override it.
+    pub first_seen: UtcMillis,
+    /// What members saw in game, each with when it was reported.
+    pub reported: Reported,
+    /// When it should reach end of life and expire, from its hole type and
+    /// reported state. `null` when collapsed or when nothing is known to go
+    /// on. The UI counts down to these itself: they don't change as time
+    /// passes, so time passing never causes a push.
+    pub estimate: Option<EstimateTimes>,
+}
+
+/// One end of a connection: the wormhole in one system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct WormholeLine {
+    /// The system this wormhole is in.
+    pub system: u32,
+    /// `ABC-123`, if known.
+    pub sig_id: Option<String>,
+    /// Such as `H296` or `K162`, if known.
+    pub hole_type: Option<String>,
+    /// What static data says about the hole type. A K162 has no data of its
+    /// own, so it shows the other end's lifetime and mass once that end's
+    /// type is known, leading to the other end's system.
+    pub details: Option<HoleTypeDetails>,
+}
+
+/// A hole type's static data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct HoleTypeDetails {
+    /// How long the wormhole lives after it spawns.
+    pub lifetime_minutes: u32,
+    /// Total mass it can pass before it collapses.
+    pub max_mass_kg: Kilograms,
+    /// The heaviest ship that fits through.
+    pub max_jump_mass_kg: Kilograms,
+    /// The short class it leads to, as in [`SystemCard::class`].
+    pub leads_to: Option<String>,
+}
+
+/// A connection's reported state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct Reported {
+    /// When end of life was reported.
+    pub eol: Option<UtcMillis>,
+    pub mass: Option<MassReport>,
+    /// When the connection was marked collapsed.
+    pub collapsed: Option<UtcMillis>,
+}
+
+/// A reported mass reduction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct MassReport {
+    pub mass: MassState,
+    pub at: UtcMillis,
+}
+
+/// How much mass a wormhole has left, as seen in game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum MassState {
+    /// Under half its mass left.
+    Reduced,
+    /// Under 10% of its mass left.
+    Critical,
+}
+
+impl From<polarized_runtime::MassState> for MassState {
+    fn from(m: polarized_runtime::MassState) -> Self {
+        match m {
+            polarized_runtime::MassState::Reduced => Self::Reduced,
+            polarized_runtime::MassState::Critical => Self::Critical,
+        }
+    }
+}
+
+impl From<MassState> for polarized_runtime::MassState {
+    fn from(m: MassState) -> Self {
+        match m {
+            MassState::Reduced => Self::Reduced,
+            MassState::Critical => Self::Critical,
+        }
+    }
+}
+
+/// A connection's estimate as absolute times. Before `eol_at` it is fresh,
+/// from `eol_at` it is at end of life, and from `expires_at` it has likely
+/// expired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct EstimateTimes {
+    pub eol_at: UtcMillis,
+    pub expires_at: UtcMillis,
+}
+
+/// A system found by [`search_systems`](crate::Shell::search_systems).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SystemHit {
+    pub id: u32,
+    pub name: String,
+    pub class: Option<String>,
+    pub region: Option<String>,
+}

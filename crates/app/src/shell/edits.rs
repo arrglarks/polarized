@@ -1,0 +1,206 @@
+//! Edits to a map's contents: homes, pins, labels, connections, signatures
+//! and wormholes. Each names its map (ADR 0008) and mirrors a `Member` edit.
+
+use super::*;
+
+impl<S: Sink> Shell<S> {
+    /// Adds `system` to the end of the map's home list, adding it to the map
+    /// if needed.
+    pub async fn add_home(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = args::known_system(system)?;
+        member.add_home(system, now()).await?;
+        Ok(())
+    }
+
+    /// Takes `system` off the map's home list. The map's only home can't be
+    /// removed.
+    pub async fn remove_home(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .remove_home(args::known_system(system)?)
+            .await?
+            .map_err(|last| {
+                CommandError::new(
+                    ErrorKind::InvalidArgument,
+                    format!(
+                        "{} is the map's only home; add another home first",
+                        map_view::system_name(last.0)
+                    ),
+                )
+            })
+    }
+
+    /// Pins `system`, adding it to the map if needed.
+    pub async fn pin_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = args::known_system(system)?;
+        member.pin_system(system, now()).await?;
+        Ok(())
+    }
+
+    /// Unpins `system`. It leaves the view unless it is a home or connected.
+    pub async fn unpin_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member.unpin_system(args::known_system(system)?).await?;
+        Ok(())
+    }
+
+    /// Sets the label and notes of `system`, which must be on the map. Text
+    /// is trimmed, and blank text clears them.
+    pub async fn set_label_and_notes(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        label: Option<String>,
+        notes: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .set_label_and_notes(
+                args::known_system(system)?,
+                args::blank_to_none(label),
+                args::blank_to_none(notes),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Connects systems `a` and `b`, adding either to the map if needed.
+    pub async fn connect(&self, map_id: UiMapId, a: u32, b: u32) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let a = args::known_system(a)?;
+        let b = args::known_system(b)?;
+        member.connect(a, b, now()).await?;
+        Ok(())
+    }
+
+    /// Adds signature `sig_id` to `system` by hand, or sets the scan group,
+    /// group and name of the one it has. A blank name clears it.
+    pub async fn set_signature(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        scan_group: topic::ScanGroup,
+        group: topic::SignatureGroup,
+        name: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let sig_id = SigId::parse(sig_id.trim())?;
+        let name = args::blank_to_none(name);
+        member
+            .set_signature(
+                args::known_system(system)?,
+                sig_id,
+                scan_group.into(),
+                group.into(),
+                name,
+                now(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Removes the signatures `sig_ids` from `system`, such as the ones a
+    /// paste offered for removal. IDs the system doesn't have are skipped.
+    pub async fn remove_signatures(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_ids: Vec<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let sig_ids = sig_ids
+            .iter()
+            .map(|id| SigId::parse(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        member
+            .remove_signatures(args::known_system(system)?, sig_ids)
+            .await?;
+        Ok(())
+    }
+
+    /// Sets the sig ID and hole type of the wormhole in `system` at one end of
+    /// `connection` (`"low:high"`). Blank values clear them. The hole type
+    /// must be one static data knows.
+    pub async fn set_wormhole(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+        system: u32,
+        sig_id: Option<String>,
+        hole_type: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let id = args::connection_id(&connection)?;
+        let sig_id = args::blank_to_none(sig_id)
+            .map(|s| SigId::parse(&s))
+            .transpose()?;
+        let hole_type = args::blank_to_none(hole_type)
+            .map(|t| args::known_hole_type(&t))
+            .transpose()?;
+        member
+            .set_wormhole(
+                id,
+                args::known_system(system)?,
+                Wormhole { sig_id, hole_type },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Records that `connection` was seen at end of life just now.
+    pub async fn report_eol(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .report_eol(args::connection_id(&connection)?, now())
+            .await?;
+        Ok(())
+    }
+
+    /// Records that `connection`'s mass was seen reduced or critical just now.
+    pub async fn report_mass(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+        mass: topic::MassState,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .report_mass(args::connection_id(&connection)?, mass.into(), now())
+            .await?;
+        Ok(())
+    }
+
+    /// Marks `connection` collapsed. It stays on the map, with no estimate.
+    pub async fn mark_collapsed(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .mark_collapsed(args::connection_id(&connection)?, now())
+            .await?;
+        Ok(())
+    }
+
+    /// Overrides when `connection` was first seen.
+    pub async fn set_first_seen(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+        at: topic::UtcMillis,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .set_first_seen(args::connection_id(&connection)?, Timestamp(at.0))
+            .await?;
+        Ok(())
+    }
+}
