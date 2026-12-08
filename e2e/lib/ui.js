@@ -69,9 +69,9 @@ export async function searchAndPick(browser, placeholder, system, scope = browse
 }
 
 /**
- * Fits the map to the window with the zoom controls' button. The view is
- * fitted only when the map first shows, so systems added since can be off
- * screen.
+ * Fits the map to the window with the zoom controls' button. Pan and zoom
+ * are the user's: the view is fitted only when a map first shows, so
+ * systems added since can be off screen until the user fits it.
  */
 export async function fitView(browser) {
   await (await browser.$(".svelte-flow__controls-fitview")).click();

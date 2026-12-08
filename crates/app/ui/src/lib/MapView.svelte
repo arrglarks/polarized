@@ -27,9 +27,14 @@
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
+  import { FIT_VIEW, viewports } from "./viewports";
 
   let { view, onError }: { view: MapView; onError: (e: unknown) => void } =
     $props();
+
+  // This map's pan and zoom from the last time it was shown, if any. Read
+  // once per map: the canvas is rebuilt when the map changes.
+  const savedViewport = $derived(viewports.get(view.map_id));
 
   const nodeTypes: NodeTypes = { system: SystemNodeCard };
   const edgeTypes: EdgeTypes = { connection: ConnectionPathLine };
@@ -166,27 +171,32 @@
         others.
       </p>
     {:else}
-      <SvelteFlow
-        bind:nodes
-        bind:edges
-        {nodeTypes}
-        {edgeTypes}
-        fitView
-        minZoom={0.2}
-        nodesDraggable={false}
-        nodesConnectable={false}
-        elementsSelectable={true}
-        deleteKey={null}
-        selectionKey={null}
-        multiSelectionKey={null}
-        proOptions={{ hideAttribution: true }}
-        onnodeclick={({ node }) => select(Number(node.id))}
-        onpaneclick={() => select(null)}
-        onedgeclick={({ edge }) => (openConnection = edge.id)}
-      >
-        <Background gap={24} />
-        <Controls showLock={false} />
-      </SvelteFlow>
+      {#key view.map_id}
+        <SvelteFlow
+          bind:nodes
+          bind:edges
+          {nodeTypes}
+          {edgeTypes}
+          fitView={savedViewport === undefined}
+          fitViewOptions={FIT_VIEW}
+          initialViewport={savedViewport}
+          onmoveend={(_, viewport) => viewports.remember(view.map_id, viewport)}
+          minZoom={0.2}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          elementsSelectable={true}
+          deleteKey={null}
+          selectionKey={null}
+          multiSelectionKey={null}
+          proOptions={{ hideAttribution: true }}
+          onnodeclick={({ node }) => select(Number(node.id))}
+          onpaneclick={() => select(null)}
+          onedgeclick={({ edge }) => (openConnection = edge.id)}
+        >
+          <Background gap={24} />
+          <Controls showLock={false} fitViewOptions={FIT_VIEW} />
+        </SvelteFlow>
+      {/key}
     {/if}
   </div>
 

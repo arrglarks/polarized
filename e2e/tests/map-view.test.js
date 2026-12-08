@@ -11,7 +11,9 @@ import {
   fitView,
   panel,
   searchAndPick,
+  switchTo,
   waitForCard,
+  waitForSwitcher,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -77,4 +79,47 @@ function flowPosition(browser, systemId) {
     (id) => document.querySelector(`.svelte-flow__node[data-id="${id}"]`).style.transform,
     String(systemId),
   );
+}
+
+// Pan and zoom are the user's: a map is fitted (never past 1:1) only the
+// first time it shows, systems added later don't move the view, and each
+// map keeps its own pan and zoom across switches.
+appTest("each map keeps the user's pan and zoom", "viewport", async (app, browser) => {
+  await createMap(browser, "First");
+  await searchAndPick(browser, "Add a home", "Jita");
+  await waitForCard(browser, JITA);
+  await browser.pause(300);
+  assert.ok((await viewport(browser)).zoom <= 1, "a one-system map isn't zoomed in past 1:1");
+
+  await (await browser.$(".svelte-flow__controls-zoomout")).click();
+  await (await browser.$(".svelte-flow__controls-zoomout")).click();
+  await browser.pause(500);
+  const mine = await viewport(browser);
+
+  await searchAndPick(browser, "Pin a system", "Amarr");
+  await waitForCard(browser, AMARR);
+  await browser.pause(300);
+  assert.deepEqual(await viewport(browser), mine, "adding a system doesn't move the view");
+
+  await createMap(browser, "Second");
+  await waitForSwitcher(browser, ["First", "Second"], "Second");
+  await searchAndPick(browser, "Add a home", "Amarr");
+  await waitForCard(browser, AMARR);
+  await browser.pause(300);
+  assert.notDeepEqual(await viewport(browser), mine, "a new map is fitted, not given First's view");
+
+  await switchTo(browser, "First");
+  await waitForCard(browser, JITA);
+  await browser.pause(300);
+  assert.deepEqual(await viewport(browser), mine, "First comes back as the user left it");
+  await app.shot("kept");
+});
+
+/** The flow's pan and zoom, from its viewport element's transform. */
+async function viewport(browser) {
+  const transform = await browser.execute(
+    () => document.querySelector(".svelte-flow__viewport").style.transform,
+  );
+  const [, x, y, zoom] = transform.match(/translate\(([-\d.]+)px, ?([-\d.]+)px\) scale\(([-\d.]+)\)/);
+  return { x: Number(x), y: Number(y), zoom: Number(zoom) };
 }
