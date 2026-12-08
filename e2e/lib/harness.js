@@ -41,11 +41,17 @@ function start(command, args, options = {}) {
   const child = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"], ...options });
   children.add(child);
   child.on("exit", () => children.delete(child));
+  // A program that can't be started (say, not on PATH) never exits; keep
+  // the error so waiting for it fails instead of hanging.
+  child.on("error", (error) => {
+    child.startError = error;
+    children.delete(child);
+  });
   return child;
 }
 
 async function stop(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (child.startError || child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise((done) => child.once("exit", done));
   child.kill("SIGTERM");
   const timeout = setTimeout(() => child.kill("SIGKILL"), 3000);
@@ -75,9 +81,14 @@ async function freePort() {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-async function waitForDriver(port) {
+async function waitForDriver(port, driver) {
   const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
+    if (driver.startError) {
+      throw new Error(
+        `couldn't start ${TAURI_DRIVER} (${driver.startError.message}); put ~/.cargo/bin on PATH or set TAURI_DRIVER`,
+      );
+    }
     try {
       const response = await fetch(`http://127.0.0.1:${port}/status`);
       if (response.ok) return;
@@ -138,7 +149,13 @@ export class Harness {
     const driver = start(TAURI_DRIVER, ["--port", String(port), "--native-port", String(nativePort)], {
       stdio: ["ignore", "ignore", "inherit"],
     });
-    await waitForDriver(port);
+    try {
+      await waitForDriver(port, driver);
+    } catch (e) {
+      // Nothing else will stop these, and they'd keep the run alive.
+      await Promise.all([stop(driver), stop(eve.child)]);
+      throw e;
+    }
     return new Harness(name, dataDir, eve, driver, port);
   }
 
