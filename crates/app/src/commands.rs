@@ -319,6 +319,21 @@ pub async fn preview_connection_removal(
         .await
 }
 
+/// The × on signature `sig_id`'s row in `system`. A claimed signature
+/// previews the cascade removal from the connection that claims it, shown
+/// in the view's `removal` until `confirm_removal` or `cancel_removal`. An
+/// unclaimed one is removed at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_signature(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+) -> Result<(), CommandError> {
+    shell.remove_signature(map_id, system_id, sig_id).await
+}
+
 /// Drops the map's removal preview, writing nothing.
 #[tauri::command]
 #[specta::specta]

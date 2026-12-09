@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use polarized_runtime::{
-    CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState, SigId, SystemId,
-    Timestamp, Wormhole, cascade_removal, is_shown,
+    Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState, SigId,
+    SignatureKey, SystemId, Timestamp, Wormhole, cascade_removal, claimed_by, is_shown,
+    signature_cascade,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -131,36 +132,60 @@ pub(crate) fn removal_preview(
                 .find(|_| c.surviving_ends.len() == 1)
         })
         .unwrap_or(start.low());
-    let to = if from == start.low() {
-        start.high()
-    } else {
-        start.low()
-    };
     let sig_id = state
         .connections
         .get(&start)
         .and_then(|c| c.wormhole_in(from)?.sig_id.as_ref())
         .map(SigId::to_string);
+    Ok(preview(start, from, sig_id, cascade.as_ref(), choice))
+}
+
+/// The preview of removing claimed signature `key` with the × on its row
+/// (#84 §6): the cascade removal from the connection that claims it, read
+/// from the signature's system ("Removing ABC-123 (to J150401)"). There is
+/// never a Keep choice: with no home reached, that system is the anchor.
+pub(crate) fn signature_removal_preview(
+    state: &MapState,
+    key: &SignatureKey,
+) -> Result<RemovalPreview, CascadeError> {
+    let cascade = signature_cascade(state, key)?;
+    Ok(preview(
+        cascade.start,
+        key.system_id,
+        Some(key.sig_id.to_string()),
+        Some(&cascade),
+        None,
+    ))
+}
+
+/// A [`RemovalPreview`] of `cascade` (or of only `start`, before an end is
+/// kept), read from end `from`.
+fn preview(
+    start: ConnectionId,
+    from: SystemId,
+    sig_id: Option<String>,
+    cascade: Option<&Cascade>,
+    choice: Option<KeepChoice>,
+) -> RemovalPreview {
+    let to = if from == start.low() {
+        start.high()
+    } else {
+        start.low()
+    };
     let ids = |set: &std::collections::BTreeSet<SystemId>| set.iter().map(|s| s.0).collect();
-    Ok(RemovalPreview {
+    RemovalPreview {
         connection: start.to_string(),
         from: from.0,
         to: to.0,
         sig_id,
-        systems: cascade
-            .as_ref()
-            .map(|c| ids(&c.systems))
-            .unwrap_or_default(),
-        connections: cascade.as_ref().map_or_else(
+        systems: cascade.map(|c| ids(&c.systems)).unwrap_or_default(),
+        connections: cascade.map_or_else(
             || vec![start.to_string()],
             |c| c.connections.iter().map(ConnectionId::to_string).collect(),
         ),
-        lone_pins: cascade
-            .as_ref()
-            .map(|c| ids(&c.lone_pins))
-            .unwrap_or_default(),
+        lone_pins: cascade.map(|c| ids(&c.lone_pins)).unwrap_or_default(),
         keep: choice,
-    })
+    }
 }
 
 /// Where signature `sig_id` in `system` leads, if a shown connection's
@@ -172,11 +197,11 @@ fn far_end(
     system: SystemId,
     sig_id: &SigId,
 ) -> Option<FarEnd> {
-    let c = state.connections.values().find(|c| {
-        is_shown(state, c)
-            && c.wormhole_in(system)
-                .is_some_and(|w| w.sig_id.as_ref() == Some(sig_id))
-    })?;
+    let key = SignatureKey {
+        system_id: system,
+        sig_id: sig_id.clone(),
+    };
+    let c = state.connections.get(&claimed_by(state, &key)?)?;
     let far = if c.id.low() == system {
         c.id.high()
     } else {
