@@ -315,3 +315,27 @@ async fn setting_the_same_map_active_again_keeps_the_undo_record() {
     assert_eq!(shown(&view(&shell).await), [C, A, B, HOME]);
     shell.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_removal_that_writes_no_mark_keeps_the_undo_record() {
+    let tmp = tempfile::tempdir().unwrap();
+    // In A, BBB-222 leads to C (a dead end); CCC-333 is unclaimed, so
+    // removing only the missing signatures that take no systems marks
+    // nothing.
+    let (shell, id) = map(tmp.path(), &[(HOME, A), (A, C), (HOME, B)]).await;
+    claim(&shell, &id, A, C, "BBB-222").await;
+    add_signature(&shell, &id, A, "CCC-333").await;
+    let token = remove(&shell, &id, HOME, B).await;
+    let missing = ["BBB-222", "CCC-333"].map(String::from).to_vec();
+
+    shell
+        .preview_missing_removal(id.clone(), A, missing, true)
+        .await
+        .unwrap();
+    shell.confirm_removal(id.clone()).await.unwrap();
+    assert_eq!(last_token(&shell), token, "no new toast");
+
+    shell.undo_removal(token).await.unwrap();
+    assert_eq!(shown(&view(&shell).await), [C, A, B, HOME]);
+    shell.shutdown().await;
+}

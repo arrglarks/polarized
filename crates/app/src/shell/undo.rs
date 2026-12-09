@@ -32,9 +32,8 @@ impl Model {
 
     /// Keeps what a confirmed removal in map `map` wrote, replacing any
     /// older record, and tells the UI to show the undo toast. A removal
-    /// that marked nothing gets no toast.
+    /// that marked nothing gets no toast and leaves the older record.
     pub(super) fn keep_for_undo(&mut self, sink: &impl Sink, map: MapId, removed: Removed) {
-        self.undo = None;
         if removed.marks.is_empty() {
             return;
         }
