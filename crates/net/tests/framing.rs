@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use polarized_core::SystemId;
 use polarized_net::{
     CharacterPresence, FrameError, FrameReader, Location, MAX_PRESENCE_FRAME, MAX_SYNC_BYTES,
     PeerMsg, PresenceSnapshot, write_msg,
@@ -15,7 +16,7 @@ fn presence() -> PresenceSnapshot {
                 name: "Ann Scout".into(),
                 online: true,
                 location: Some(Location {
-                    system_id: 31_000_005,
+                    system_id: SystemId(31_000_005),
                     ship_type_id: 11_188,
                     ship_name: "Ann's Buzzard".into(),
                 }),

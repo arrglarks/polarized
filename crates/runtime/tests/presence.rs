@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::*;
+use polarized_core::SystemId;
 use polarized_net::{FrameReader, Membership, PeerMsg, PresenceSnapshot, write_msg};
 use polarized_runtime::{
     BoxedStream, CharacterPresence, Location, Member, MemoryNetwork, OnionAddr, PRESENCE_BURST,
@@ -21,7 +22,7 @@ fn pilot(id: u64, name: &str, system: Option<u32>) -> CharacterPresence {
         name: name.to_owned(),
         online: system.is_some(),
         location: system.map(|system_id| Location {
-            system_id,
+            system_id: SystemId(system_id),
             ship_type_id: 11182,
             ship_name: "Cheetah".to_owned(),
         }),
@@ -36,7 +37,7 @@ fn seen(member: &Member, id: u64) -> Option<Option<u32>> {
         .borrow()
         .iter()
         .find(|p| p.character.character_id == id)
-        .map(|p| p.character.location.as_ref().map(|l| l.system_id))
+        .map(|p| p.character.location.as_ref().map(|l| l.system_id.0))
 }
 
 fn entry(member: &Member, id: u64) -> Option<PeerCharacter> {
@@ -87,7 +88,7 @@ async fn a_peer_sees_a_members_characters_on_connecting_and_within_a_second_of_a
         // the full second; a millisecond covers timer ordering.
         let at_new_system = view.wait_for(|v| {
             v.iter()
-                .any(|p| p.character.location.as_ref().map(|l| l.system_id) == Some(system))
+                .any(|p| p.character.location.as_ref().map(|l| l.system_id.0) == Some(system))
         });
         tokio::time::timeout_at(
             changed + Duration::from_secs(1) + Duration::from_millis(1),

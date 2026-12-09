@@ -178,8 +178,8 @@ impl<S: Sink> Shared<S> {
                 name: c.name.clone(),
                 ours: false,
                 online: c.online,
-                system_id: location.map(|l| l.system_id),
-                system_name: location.map(|l| map_view::system_name(SystemId(l.system_id))),
+                system_id: location.map(|l| l.system_id.0),
+                system_name: location.map(|l| map_view::system_name(l.system_id)),
                 ship_type_name: location
                     .and_then(|l| Sde::embedded().ship_type_name(l.ship_type_id))
                     .map(str::to_owned),
@@ -260,7 +260,7 @@ fn shared_presence(
         presence.ship_type_id,
     ) {
         (true, Some(system_id), Some(ship_type_id)) => Some(Location {
-            system_id,
+            system_id: SystemId(system_id),
             ship_type_id,
             ship_name: presence.ship_name.clone().unwrap_or_default(),
         }),

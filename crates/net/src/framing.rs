@@ -10,6 +10,7 @@
 use std::fmt;
 use std::io;
 
+use polarized_core::SystemId;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -56,7 +57,7 @@ pub struct CharacterPresence {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Location {
-    pub system_id: u32,
+    pub system_id: SystemId,
     pub ship_type_id: u32,
     pub ship_name: String,
 }
