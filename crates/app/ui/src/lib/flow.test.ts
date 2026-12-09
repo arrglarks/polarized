@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { ConnectionLine, MapView, PresenceEntry, SystemCard } from "./bindings";
-import { flowGraph, withCharacters, withOutline, withRemoval } from "./flow";
+import {
+  flowGraph,
+  withCharacters,
+  withOutline,
+  withRemoval,
+  type ConnectionPath,
+  type SystemNode,
+} from "./flow";
 
 const HOME = 31000709;
 const NEXT = 31000007;
@@ -53,6 +60,7 @@ const view: MapView = {
     link(JITA, NEXT, true),
     link(NEXT, HOME, false),
   ],
+  unknowns: [],
   selected: null,
   removal: null,
 };
@@ -80,7 +88,7 @@ describe("flowGraph", () => {
   });
 
   test("connections run away from home and show whether they are collapsed", () => {
-    const { edges } = flowGraph(view, null);
+    const edges = flowGraph(view, null).edges as ConnectionPath[];
 
     expect(
       edges.map((e) => [e.source, e.target, e.data?.collapsed]),
@@ -93,7 +101,7 @@ describe("flowGraph", () => {
   });
 
   test("each connection edge carries its whole line, for its countdown", () => {
-    const { edges } = flowGraph(view, null);
+    const edges = flowGraph(view, null).edges as ConnectionPath[];
 
     for (const e of edges) {
       expect(e.type).toBe("connection");
@@ -107,6 +115,77 @@ describe("flowGraph", () => {
     expect(nodes.filter((n) => n.selected).map((n) => n.id)).toEqual([
       String(NEXT),
     ]);
+  });
+});
+
+describe("unknown systems", () => {
+  const ghostView: MapView = {
+    ...view,
+    unknowns: [{ system: NEXT, sig_id: "ABC-123" }],
+  };
+  const ghostKey = `${NEXT}/ABC-123`;
+  const ghosts = <N extends { type?: string }>(nodes: N[]) =>
+    nodes.filter((n) => n.type === "unknown");
+
+  test("each one is a ghost card beside its system that nobody can drag", () => {
+    const { nodes } = flowGraph(ghostView, null);
+
+    const [ghost] = ghosts(nodes);
+    expect(ghosts(nodes)).toHaveLength(1);
+    expect(ghost.data).toEqual({ unknown: { system: NEXT, sig_id: "ABC-123" } });
+    expect(ghost.draggable).toBe(false);
+    expect(ghost.connectable).toBe(false);
+    const next = nodes.find((n) => n.id === String(NEXT))!;
+    expect(ghost.position.x).toBeGreaterThan(next.position.x);
+  });
+
+  test("its line runs from its system and is not a connection", () => {
+    const { nodes, edges } = flowGraph(ghostView, null);
+
+    const lines = edges.filter((e) => e.type === "unknown");
+    const [ghost] = ghosts(nodes);
+    expect(lines.map((e) => [e.source, e.target])).toEqual([[String(NEXT), ghost.id]]);
+    expect(lines[0].selectable).toBe(false);
+    expect(edges.filter((e) => e.type === "connection")).toHaveLength(2);
+  });
+
+  test("an open one is outlined while the selected system stays selected", () => {
+    const { nodes } = flowGraph(ghostView, HOME, ghostKey);
+
+    const selected = nodes.filter((n) => n.selected);
+    expect(selected.map((n) => n.type)).toEqual(["system", "unknown"]);
+    expect(selected[0].id).toBe(String(HOME));
+  });
+
+  test("a removal that takes its system strikes it out too", () => {
+    const graph = flowGraph(ghostView, null);
+    const { nodes, edges } = withRemoval(graph.nodes, graph.edges, {
+      connection: `${NEXT}:${HOME}`,
+      from: HOME,
+      to: NEXT,
+      sig_id: null,
+      systems: [NEXT],
+      connections: [`${NEXT}:${HOME}`],
+      lone_pins: [],
+      keep: null,
+      paste: null,
+    });
+
+    expect(ghosts(nodes)[0].class).toBe("removing");
+    expect(edges.find((e) => e.type === "unknown")!.class).toBe("removing");
+  });
+
+  test("characters and outlines leave it alone", () => {
+    const graph = flowGraph(ghostView, null);
+    const placed = withCharacters(graph.nodes, new Map());
+    const outlined = withOutline(placed, graph.edges, {
+      connection: `${NEXT}:${HOME}`,
+      system: NEXT,
+    });
+
+    const [ghost] = ghosts(outlined.nodes);
+    expect(ghost.data).toEqual({ unknown: { system: NEXT, sig_id: "ABC-123" } });
+    expect(ghost.class ?? "").toBe("");
   });
 });
 
@@ -222,9 +301,11 @@ describe("withCharacters", () => {
     };
     const { nodes } = flowGraph(view, null);
     const placed = withCharacters(nodes, new Map([[HOME, [arr]]]));
-    const home = placed.find((n) => n.id === String(HOME))!;
-    expect(home.data.characters).toEqual([arr]);
-    expect(home.position).toEqual(nodes.find((n) => n.id === String(HOME))!.position);
-    expect(placed.find((n) => n.id === String(JITA))!.data.characters).toEqual([]);
+    const system = (id: number) => placed.find((n) => n.id === String(id)) as SystemNode;
+    expect(system(HOME).data.characters).toEqual([arr]);
+    expect(system(HOME).position).toEqual(
+      nodes.find((n) => n.id === String(HOME))!.position,
+    );
+    expect(system(JITA).data.characters).toEqual([]);
   });
 });

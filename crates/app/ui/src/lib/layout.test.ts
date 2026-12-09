@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { layout, type LayoutInput } from "./layout";
+import { CARD, layout, unknownKey, type LayoutInput } from "./layout";
 
 const H1 = 31000001;
 const H2 = 31000002;
@@ -13,9 +13,11 @@ function map(
   homes: number[],
   systems: number[],
   links: [number, number, boolean?][],
+  unknowns: [number, string][] = [],
 ): LayoutInput {
   return {
     homes,
+    unknowns: unknowns.map(([system, sig_id]) => ({ system, sig_id })),
     systems: systems.map((id) => ({ id })),
     connections: links.map(([a, b, collapsed]) => ({
       id: `${Math.min(a, b)}:${Math.max(a, b)}`,
@@ -41,6 +43,7 @@ function shuffled(input: LayoutInput, seed: number): LayoutInput {
     connections: shuffle(input.connections).map((c) =>
       rand() < 0.5 ? { ...c, a: c.b, b: c.a } : c,
     ),
+    unknowns: shuffle(input.unknowns),
   };
 }
 
@@ -120,6 +123,7 @@ describe("layout", () => {
       [H2, H1],
       [H1, H2, A, B, C, D, P],
       [[H1, A], [A, B], [H1, B], [H2, C], [C, D, true], [D, A]],
+      [[A, "ABC-123"], [A, "DEF-456"], [P, "GHI-789"], [H2, "JKL-012"]],
     );
     const expected = layout(input);
 
@@ -129,6 +133,40 @@ describe("layout", () => {
   });
 
   test("an empty map has no positions", () => {
-    expect(layout(map([], [], []))).toEqual({ positions: {}, edges: [] });
+    expect(layout(map([], [], []))).toEqual({ positions: {}, unknowns: {}, edges: [] });
+  });
+});
+
+describe("unknown systems in the layout", () => {
+  const at = (l: ReturnType<typeof layout>, system: number, sig_id: string) =>
+    l.unknowns[unknownKey({ system, sig_id })];
+
+  test("an unknown system is a leaf child of its system, a column to its right", () => {
+    const l = layout(map([H1], [H1, A, B], [[H1, A], [A, B]], [[A, "ABC-123"]]));
+
+    const ghost = at(l, A, "ABC-123");
+    // In the same column as A's real child B, not overlapping it.
+    expect(ghost.x).toBe(l.positions[B].x);
+    expect(Math.abs(ghost.y - l.positions[B].y)).toBeGreaterThanOrEqual(CARD.height);
+    // It takes no part in connections.
+    expect(l.edges.map((e) => e.id)).toEqual([`${H1}:${A}`, `${A}:${B}`]);
+  });
+
+  test("several unknown systems of one system don't overlap", () => {
+    const l = layout(map([H1], [H1], [], [[H1, "ABC-123"], [H1, "DEF-456"]]));
+
+    const [p, q] = [at(l, H1, "ABC-123"), at(l, H1, "DEF-456")];
+    expect(p.x).toBe(q.x);
+    expect(p.x).toBeGreaterThan(l.positions[H1].x);
+    expect(Math.abs(p.y - q.y)).toBeGreaterThanOrEqual(CARD.height);
+  });
+
+  test("a pinned system with an unknown system is a small tree below the chains", () => {
+    const l = layout(map([H1], [H1, A, P], [[H1, A]], [[P, "ABC-123"]]));
+
+    const ghost = at(l, P, "ABC-123");
+    expect(ghost.x).toBeGreaterThan(l.positions[P].x);
+    expect(ghost.y).toBe(l.positions[P].y);
+    expect(l.positions[P].y).toBeGreaterThan(bottom(l, [H1, A]));
   });
 });
