@@ -8,7 +8,7 @@ use polarized_core::{
     CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, Homes, LastHome,
     MapDocument, MapId, MapName, MapState, MassState, PeerSyncState, Removal, Removed, ScanGroup,
     SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemId, Timestamp,
-    Wormhole, cascade_removal, merge, parse_scan, should_map_jump,
+    Wormhole, cascade_removal, merge, parse_scan, should_map_jump, signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -578,6 +578,26 @@ impl Member {
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
         self.cascade(at, move |state| {
             Ok(cascade_removal(state, id, keep)?.removing_connection(state))
+        })
+        .await
+    }
+
+    /// Removes claimed signature `key` (the × on its row, #84 §3): a
+    /// cascade removal from the connection that claims it, on either end
+    /// (see [`signature_cascade`]). Only that signature is deleted; in a
+    /// loop the one at the other end is kept. Refused with
+    /// [`CascadeError::NotClaimed`], writing nothing, if no connection on
+    /// the map claims it.
+    ///
+    /// The set is worked out from the map as it is when the edit runs, and
+    /// written in one commit. Returns what was written, for undo.
+    pub async fn remove_claimed_signature(
+        &self,
+        key: SignatureKey,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.cascade(at, move |state| {
+            Ok(signature_cascade(state, &key)?.removing_signature(key))
         })
         .await
     }

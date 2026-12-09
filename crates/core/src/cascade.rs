@@ -44,6 +44,9 @@ pub enum CascadeError {
         connection: ConnectionId,
         system: SystemId,
     },
+    /// No connection on the map claims the signature in `system`, so
+    /// removing it starts no cascade removal.
+    NotClaimed { system: SystemId },
 }
 
 impl fmt::Display for CascadeError {
@@ -55,6 +58,9 @@ impl fmt::Display for CascadeError {
             }
             Self::NotAnEnd { connection, system } => {
                 write!(f, "system {system} isn't an end of connection {connection}")
+            }
+            Self::NotClaimed { system } => {
+                write!(f, "no connection claims the signature in system {system}")
             }
         }
     }
@@ -145,6 +151,33 @@ pub fn cascade_removal(
     })
 }
 
+/// The connection on the map that claims signature `key`: the shown
+/// connection whose wormhole in the signature's system has its sig ID. A
+/// signature claimed only by a removed or hidden connection has none.
+pub fn claimed_by(state: &MapState, key: &SignatureKey) -> Option<ConnectionId> {
+    state
+        .connections
+        .values()
+        .find(|c| {
+            is_shown(state, c)
+                && c.wormhole_in(key.system_id)
+                    .is_some_and(|w| w.sig_id.as_ref() == Some(&key.sig_id))
+        })
+        .map(|c| c.id)
+}
+
+/// What removing claimed signature `key` takes (#84 §2, the signature
+/// trigger): the cascade removal from the connection that claims it. If
+/// neither end reaches a home, the signature's system is the anchor, so
+/// there is no end to choose. [`CascadeError::NotClaimed`] if no connection
+/// on the map claims it.
+pub fn signature_cascade(state: &MapState, key: &SignatureKey) -> Result<Cascade, CascadeError> {
+    let start = claimed_by(state, key).ok_or(CascadeError::NotClaimed {
+        system: key.system_id,
+    })?;
+    cascade_removal(state, start, Some(key.system_id))
+}
+
 /// What a cascade removal writes, in one commit: a `removed_at` mark on
 /// each system and connection, and the deletion of each signature.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -204,6 +237,18 @@ impl Cascade {
             systems: self.systems.clone(),
             connections: self.connections.clone(),
             signatures: claimed,
+        }
+    }
+
+    /// What removing claimed signature `key` writes (#84 §3): marks on
+    /// everything taken, `start` included, and the deletion of that one
+    /// signature. In a loop, the signature `start` claims at its other end
+    /// is kept, for a paste there to offer.
+    pub fn removing_signature(&self, key: SignatureKey) -> Removal {
+        Removal {
+            systems: self.systems.clone(),
+            connections: self.connections.clone(),
+            signatures: BTreeSet::from([key]),
         }
     }
 }

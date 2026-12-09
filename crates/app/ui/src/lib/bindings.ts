@@ -91,6 +91,13 @@ export const commands = {
 	 *  reaches a home. Nothing is written until `confirm_removal`.
 	 */
 	previewConnectionRemoval: (mapId: MapId, connection: string, keep: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_connection_removal", { mapId, connection, keep }, options),
+	/**
+	 *  The × on signature `sig_id`'s row in `system`. A claimed signature
+	 *  previews the cascade removal from the connection that claims it, shown
+	 *  in the view's `removal` until `confirm_removal` or `cancel_removal`. An
+	 *  unclaimed one is removed at once.
+	 */
+	removeSignature: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signature", { mapId, systemId, sigId }, options),
 	/**  Drops the map's removal preview, writing nothing. */
 	cancelRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_removal", { mapId }, options),
 	/**  Confirms the map's previewed removal, in one commit. */

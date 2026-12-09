@@ -5,13 +5,13 @@
 //! preview out again on every push, so it always matches the map; nothing
 //! is written until [`Shell::confirm_removal`].
 
-use polarized_runtime::{CascadeError, ConnectionId, Marked, Removed};
+use polarized_runtime::{CascadeError, ConnectionId, Marked, Removed, SignatureKey};
 
 use super::*;
 
 /// A cascade removal waiting for the user to confirm or cancel it. Each
 /// trigger is one variant: its preview and its write.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PendingRemoval {
     /// Remove in the Connection panel: removing `start` by hand, keeping
     /// `keep` if neither end reaches a home.
@@ -19,21 +19,28 @@ pub(super) enum PendingRemoval {
         start: ConnectionId,
         keep: Option<SystemId>,
     },
+    /// The × on claimed signature `key`'s row: removing the connection
+    /// that claims it, anchored on its system if no home is reached.
+    Signature { key: SignatureKey },
 }
 
 impl PendingRemoval {
     /// What the map previews for this removal in `state`.
     pub(super) fn preview(&self, state: &MapState) -> Result<topic::RemovalPreview, CascadeError> {
-        match *self {
-            Self::Connection { start, keep } => map_view::removal_preview(state, start, keep),
+        match self {
+            Self::Connection { start, keep } => map_view::removal_preview(state, *start, *keep),
+            Self::Signature { key } => map_view::signature_removal_preview(state, key),
         }
     }
 
     /// Writes the removal to `member`'s map, worked out from the map as it
     /// is then, in one commit.
     async fn confirm(&self, member: &Member) -> Result<Result<Removed, CascadeError>, MemberError> {
-        match *self {
-            Self::Connection { start, keep } => member.remove_connection(start, keep, now()).await,
+        match self {
+            Self::Connection { start, keep } => {
+                member.remove_connection(*start, *keep, now()).await
+            }
+            Self::Signature { key } => member.remove_claimed_signature(key.clone(), now()).await,
         }
     }
 }
@@ -61,6 +68,32 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// The × on signature `sig_id`'s row in `system`, map `map_id`. A
+    /// claimed signature previews the cascade removal from the connection
+    /// that claims it (in the view's `removal`, replacing any other),
+    /// writing nothing. An unclaimed one never cascades: it is removed at
+    /// once.
+    pub async fn remove_signature(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = SignatureKey {
+            system_id: args::known_system(system)?,
+            sig_id: SigId::parse(&sig_id)?,
+        };
+        match map_view::signature_removal_preview(&member.state().await?, &key) {
+            Ok(_) => self.set_pending(&member, Some(PendingRemoval::Signature { key })),
+            Err(CascadeError::NotClaimed { .. }) => {
+                member.remove_signature(key).await?;
+            }
+            Err(e) => return Err(cannot_remove(e)),
+        }
+        Ok(())
+    }
+
     /// Drops map `map_id`'s preview, writing nothing.
     pub async fn cancel_removal(&self, map_id: UiMapId) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
@@ -74,7 +107,7 @@ impl<S: Sink> Shell<S> {
     pub async fn confirm_removal(&self, map_id: UiMapId) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let id = member.map_id();
-        let pending = self.model().removals.get(&id).copied().ok_or_else(|| {
+        let pending = self.model().removals.get(&id).cloned().ok_or_else(|| {
             CommandError::new(ErrorKind::InvalidArgument, "there is no removal to confirm")
         })?;
         let removed = pending.confirm(&member).await?.map_err(cannot_remove)?;
@@ -119,6 +152,10 @@ fn cannot_remove(e: CascadeError) -> CommandError {
         ),
         CascadeError::NotAnEnd { system, .. } => format!(
             "{} isn't an end of the connection",
+            map_view::system_name(system)
+        ),
+        CascadeError::NotClaimed { system } => format!(
+            "no connection claims that signature in {}",
             map_view::system_name(system)
         ),
     };

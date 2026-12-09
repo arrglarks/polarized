@@ -76,6 +76,12 @@
   function remove(ids: string[]) {
     run(() => commands.removeSignatures(mapId, card.id, ids));
   }
+
+  /** The × on a row. A claimed signature previews its cascade removal on
+   * the map; an unclaimed one goes at once (Rust decides which). */
+  function removeOne(sigId: string) {
+    run(() => commands.removeSignature(mapId, card.id, sigId));
+  }
 </script>
 
 <section aria-label="Signatures">
@@ -152,7 +158,7 @@
               ✎
             </button>
             <button
-              onclick={() => remove([sig.sig_id])}
+              onclick={() => removeOne(sig.sig_id)}
               aria-label="Remove {sig.sig_id}">×</button
             >
           </div>

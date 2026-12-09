@@ -92,6 +92,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::mark_collapsed,
             commands::set_first_seen,
             commands::preview_connection_removal,
+            commands::remove_signature,
             commands::cancel_removal,
             commands::confirm_removal,
             commands::set_eol_threshold,
