@@ -149,6 +149,30 @@ async fn tor(data_dir: &Path) -> std::io::Result<(Network, Tor)> {
     Ok((network, Some(arti)))
 }
 
+/// Quits as closing the window does, saying goodbye to every map's peers,
+/// when the OS asks the app to stop: SIGTERM (such as at logout) or Ctrl+C
+/// in a terminal.
+fn quit_on_signal(handle: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            let Ok(mut terminate) = signal(SignalKind::terminate()) else {
+                return;
+            };
+            tokio::select! {
+                _ = terminate.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        }
+        #[cfg(not(unix))]
+        if tokio::signal::ctrl_c().await.is_err() {
+            return;
+        }
+        handle.exit(0);
+    });
+}
+
 /// Runs the app until the user quits.
 pub fn run() {
     let builder = specta_builder();
@@ -178,6 +202,7 @@ pub fn run() {
             if let Some(tor) = tor {
                 tauri::async_runtime::block_on(async move { tor.bootstrap() });
             }
+            quit_on_signal(app.handle().clone());
             // Watch the clipboard for scanner pastes. Find out which logins
             // still work, without holding up the window, then start polling
             // ESI for the characters' locations.

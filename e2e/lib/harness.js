@@ -213,6 +213,45 @@ export class Harness {
     return this.open();
   }
 
+  /**
+   * Quits the app cleanly, as the OS asks it to at logout (SIGTERM), so it
+   * says goodbye to its peers. (Closing the window through WebDriver kills
+   * it instead.) Start it again with `open()`.
+   */
+  async quit() {
+    await this.#signal("-TERM");
+  }
+
+  /**
+   * Kills the app outright, so it can't say goodbye to its peers: their
+   * connection to it just drops. Start it again with `open()`.
+   */
+  async kill() {
+    await this.#signal("-KILL");
+  }
+
+  async #signal(signal) {
+    await new Promise((done) => execFile("pkill", [signal, "-f", this.#appPattern()], () => done()));
+    await this.#waitForAppExit();
+    await this.browser.deleteSession().catch(() => {});
+    this.browser = null;
+  }
+
+  /** Matches this harness's app process on its command line. */
+  #appPattern() {
+    return `^${APP} .*--e2e-data-dir ${this.dataDir}( |$)`;
+  }
+
+  async #waitForAppExit() {
+    const running = () =>
+      new Promise((done) => execFile("pgrep", ["-f", this.#appPattern()], (error) => done(!error)));
+    const deadline = Date.now() + 10000;
+    while (await running()) {
+      if (Date.now() > deadline) throw new Error(`${this.name}'s app didn't exit`);
+      await sleep(100);
+    }
+  }
+
   /** Saves a screenshot named after the test and `step`. */
   async shot(step) {
     if (this.browser === null) return;

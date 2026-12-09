@@ -37,7 +37,7 @@ specta-typescript = "=0.0.15"
 # Tauri CLI refuses to build when they differ.
 tauri = { version = "~2.12", features = [] }
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
-tokio = { version = "1", features = ["rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "signal", "sync", "time"] }
 url = { version = "2.5", optional = true }
 
 [dev-dependencies]
