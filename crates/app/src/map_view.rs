@@ -41,12 +41,6 @@ pub(crate) fn build(
             .keys()
             .any(|c| c.low() == id || c.high() == id)
     };
-    let removed = |id: SystemId| {
-        state
-            .systems
-            .get(&id)
-            .is_some_and(|s| s.removed_at.is_some())
-    };
     let systems = state
         .systems
         .values()
@@ -85,7 +79,7 @@ pub(crate) fn build(
     let connections = state
         .connections
         .values()
-        .filter(|c| c.removed_at.is_none() && !removed(c.id.low()) && !removed(c.id.high()))
+        .filter(|c| is_shown(state, c))
         .map(|c| connection_line(c, eol_threshold))
         .collect();
     MapView {
@@ -98,8 +92,21 @@ pub(crate) fn build(
     }
 }
 
-/// Where signature `sig_id` in `system` leads, if a connection's wormhole in
-/// `system` claims it.
+/// Whether connection `c` is shown: it isn't removed and neither end is
+/// (ADR 0011).
+fn is_shown(state: &MapState, c: &Connection) -> bool {
+    let removed = |id: SystemId| {
+        state
+            .systems
+            .get(&id)
+            .is_some_and(|s| s.removed_at.is_some())
+    };
+    c.removed_at.is_none() && !removed(c.id.low()) && !removed(c.id.high())
+}
+
+/// Where signature `sig_id` in `system` leads, if a shown connection's
+/// wormhole in `system` claims it. A hidden connection still claims its
+/// signatures but leads nowhere on the view.
 fn far_end(
     state: &MapState,
     homes: &[SystemId],
@@ -107,8 +114,9 @@ fn far_end(
     sig_id: &SigId,
 ) -> Option<FarEnd> {
     let c = state.connections.values().find(|c| {
-        c.wormhole_in(system)
-            .is_some_and(|w| w.sig_id.as_ref() == Some(sig_id))
+        is_shown(state, c)
+            && c.wormhole_in(system)
+                .is_some_and(|w| w.sig_id.as_ref() == Some(sig_id))
     })?;
     let far = if c.id.low() == system {
         c.id.high()
@@ -408,6 +416,49 @@ mod tests {
         let v = view(&doc, None);
         assert_eq!(shown(&v), [C.0, A.0, B.0, HOME.0]);
         assert_eq!(links(&v), [(A.0, B.0), (A.0, HOME.0)]);
+    }
+
+    #[test]
+    fn a_signature_leads_nowhere_through_a_hidden_connection() {
+        use polarized_core::{ScanGroup, Signature, SignatureGroup};
+
+        let mut doc = chain();
+        for (system, sig) in [(A, "ABC-123"), (B, "DEF-456")] {
+            doc.upsert_signature(&Signature {
+                system_id: system,
+                sig_id: SigId::parse(sig).unwrap(),
+                scan_group: ScanGroup::CosmicSignature,
+                group: SignatureGroup::Wormhole,
+                name: None,
+                signal_strength: 100.0,
+                created_at: T,
+                updated_at: T,
+            })
+            .unwrap();
+        }
+        let claim = |sig: &str| Wormhole {
+            sig_id: Some(SigId::parse(sig).unwrap()),
+            hole_type: None,
+        };
+        doc.set_wormhole(id(A, B), A, &claim("ABC-123")).unwrap();
+        doc.set_wormhole(id(B, C), B, &claim("DEF-456")).unwrap();
+        let leads = |v: &MapView, system: SystemId| {
+            card_of(v, system).signatures[0]
+                .far_end
+                .as_ref()
+                .map(|f| f.system.id)
+        };
+        let v = view(&doc, None);
+        assert_eq!(leads(&v, A), Some(B.0));
+        assert_eq!(leads(&v, B), Some(C.0));
+
+        // A removed connection, and one whose far end is removed, lead
+        // nowhere, though they still claim their signatures.
+        doc.mark_connection_removed(id(A, B), T).unwrap();
+        doc.mark_system_removed(C, T).unwrap();
+        let v = view(&doc, None);
+        assert_eq!(leads(&v, A), None);
+        assert_eq!(leads(&v, B), None);
     }
 
     fn card_of(view: &MapView, id: SystemId) -> &SystemCard {
