@@ -113,11 +113,17 @@ export const commands = {
 	/**  Confirms the map's previewed removal, in one commit. */
 	confirmRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId }, options),
 	/**
-	 *  Undoes the confirmed removal whose `Removed` notice carried `token`, in
-	 *  one commit. Refused once the token has stopped working: after a newer
-	 *  removal, a switch of the active map, or a new epoch.
+	 *  Undoes the confirmed removal whose `Removed` notice carried `map_id` and
+	 *  `token`, in one commit. Refused once the token has stopped working:
+	 *  after its toast closed, a newer removal, a switch of the active map, or
+	 *  a new epoch.
 	 */
-	undoRemoval: (token: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("undo_removal", { token }, options),
+	undoRemoval: (mapId: MapId, token: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("undo_removal", { mapId, token }, options),
+	/**
+	 *  The undo toast for `map_id` and `token` closed without Undo: the token
+	 *  stops working.
+	 */
+	forgetUndo: (mapId: MapId, token: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("forget_undo", { mapId, token }, options),
 	/**  Sets the installation's EOL threshold, in minutes (1 to 1440). */
 	setEolThreshold: (minutes: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eol_threshold", { minutes }, options),
 	/**  The `active_map_peers` topic's current value. */
@@ -477,8 +483,9 @@ missing: string[] } |
 /**
  *  This installation confirmed a cascade removal that wrote marks
  *  (#84 §7). The UI shows the undo toast; its Undo calls
- *  `undo_removal(token)`. The token stops working after a newer
- *  removal, a switch of the active map, or a new epoch.
+ *  `undo_removal(map_id, token)`, and closing it without Undo calls
+ *  `forget_undo(map_id, token)`. The token stops working then, or after
+ *  a newer removal, a switch of the active map, or a new epoch.
  */
 { kind: "Removed"; map_id: MapId; token: number; 
 /**

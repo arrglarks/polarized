@@ -97,6 +97,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::cancel_removal,
             commands::confirm_removal,
             commands::undo_removal,
+            commands::forget_undo,
             commands::set_eol_threshold,
             commands::get_active_map_peers,
             commands::copy_invite,

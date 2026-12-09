@@ -216,8 +216,9 @@ pub enum Notice {
     PasteIgnored { reason: String },
     /// This installation confirmed a cascade removal that wrote marks
     /// (#84 §7). The UI shows the undo toast; its Undo calls
-    /// `undo_removal(token)`. The token stops working after a newer
-    /// removal, a switch of the active map, or a new epoch.
+    /// `undo_removal(map_id, token)`, and closing it without Undo calls
+    /// `forget_undo(map_id, token)`. The token stops working then, or after
+    /// a newer removal, a switch of the active map, or a new epoch.
     Removed {
         map_id: UiMapId,
         token: u32,

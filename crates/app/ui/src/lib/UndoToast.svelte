@@ -2,7 +2,8 @@
   // The undo toast after a cascade removal this installation confirmed
   // (#84 §7). Shows for about 15 s, held while the pointer is over it. Only
   // the latest removal can be undone, so a newer one replaces the toast, and
-  // switching maps closes it (Rust drops the record then too).
+  // switching maps closes it (Rust drops the record then too). Closing it
+  // without Undo, by timing out or its ×, tells Rust to drop the record.
   import { onMount } from "svelte";
   import { commands, events, type MapId, type Notice } from "./bindings";
   import { errorMessage } from "./errors";
@@ -19,7 +20,7 @@
   function open(notice: Removed) {
     timer?.stop();
     shown = notice;
-    timer = holdTimer(UNDO_MS, close);
+    timer = holdTimer(UNDO_MS, dismiss);
   }
 
   function close() {
@@ -28,16 +29,20 @@
     shown = null;
   }
 
-  async function undo() {
-    const token = shown?.token;
+  /** Closes the toast and runs `command` with the removal it showed. */
+  async function closeWith(command: (mapId: MapId, token: number) => Promise<null>) {
+    const removed = shown;
     close();
-    if (token === undefined) return;
+    if (removed === null) return;
     try {
-      await commands.undoRemoval(token);
+      await command(removed.map_id, removed.token);
     } catch (e) {
       onError(errorMessage(e));
     }
   }
+
+  const undo = () => closeWith(commands.undoRemoval);
+  const dismiss = () => closeWith(commands.forgetUndo);
 
   $effect(() => {
     if (shown && shown.map_id !== activeMap) close();
@@ -69,7 +74,7 @@
   >
     <span>{removedText(shown)}</span>
     <button onclick={undo}>Undo</button>
-    <button class="close" onclick={close} aria-label="Dismiss">×</button>
+    <button class="close" onclick={dismiss} aria-label="Dismiss">×</button>
   </div>
 {/if}
 
