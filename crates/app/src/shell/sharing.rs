@@ -1,14 +1,19 @@
 //! Sharing maps: Tor status, invites, joining and leaving, and how each map
 //! stands with its peers (the `maps` and `active_map_peers` topics).
 
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::Duration;
+
 use polarized_net_arti::TorStatus;
 use polarized_runtime::{
-    Invite, InviteError, JoinError, LeaveError, Offline, PeerState, Transport,
+    Invite, InviteError, JoinError, LeaveError, MapId, Member, Offline, PeerState, Transport,
 };
 use tokio::sync::watch;
 
-use super::*;
-use crate::topic::{PeerEntry, PeerLine};
+use super::{Model, Shared, Shell, Sink};
+use crate::error::{CommandError, ErrorKind};
+use crate::topic::{self, MapEntry, Notice, PeerEntry, PeerLine, TorState, UiMapId};
 
 /// How long [`Shell::copy_invite`] waits for the map's onion service to come
 /// up, since the invite starts with its address. Tor creates the address
