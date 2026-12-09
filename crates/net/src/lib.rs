@@ -9,6 +9,7 @@
 //! dials anything real.
 
 mod framing;
+mod handshake;
 mod invite;
 mod onion;
 mod secret;
@@ -17,6 +18,11 @@ mod transport;
 pub use framing::{
     CharacterPresence, FrameError, FrameReader, Location, MAX_PRESENCE_FRAME, MAX_SYNC_BYTES,
     PeerMsg, PresenceSnapshot, write_msg,
+};
+pub use handshake::{
+    Accepted, FAILURES_BEFORE_BACKOFF, FIRST_BACKOFF, Gatekeeper, HANDSHAKE_TIMEOUT,
+    HandshakeError, MAX_BACKOFF, MAX_HANDSHAKE_FRAME, MAX_PENDING_HANDSHAKES, Membership,
+    PROTO_VERSION, Refusal, dial,
 };
 pub use invite::{Invite, InviteError, MAX_INVITE_ADDRESSES};
 pub use onion::{InvalidOnionAddr, OnionAddr};

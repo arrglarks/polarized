@@ -68,15 +68,25 @@ pub enum InviteError {
 impl fmt::Display for InviteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            InviteError::MissingPrefix => f.write_str("not an invite (it should start with \"polarized:\")"),
-            InviteError::NotBase32 => f.write_str("the invite contains characters an invite can't have"),
+            InviteError::MissingPrefix => {
+                f.write_str("not an invite (it should start with \"polarized:\")")
+            }
+            InviteError::NotBase32 => {
+                f.write_str("the invite contains characters an invite can't have")
+            }
             InviteError::Truncated => f.write_str("the invite is cut off"),
             InviteError::BadChecksum => f.write_str("the invite is cut off or mistyped"),
             InviteError::UnknownVersion(v) => {
-                write!(f, "the invite is version {v}, which this version of Polarized can't read")
+                write!(
+                    f,
+                    "the invite is version {v}, which this version of Polarized can't read"
+                )
             }
             InviteError::TooManyAddresses => {
-                write!(f, "an invite holds at most {MAX_INVITE_ADDRESSES} addresses")
+                write!(
+                    f,
+                    "an invite holds at most {MAX_INVITE_ADDRESSES} addresses"
+                )
             }
             InviteError::NameTooLong => f.write_str("the map name is longer than 64 bytes"),
             InviteError::InvalidName => f.write_str("the map name is empty or not valid text"),

@@ -23,7 +23,9 @@ fn encode_raw(payload: &[u8]) -> String {
     bytes.extend_from_slice(&Sha256::digest(payload)[..4]);
     format!(
         "polarized:{}",
-        data_encoding::BASE32_NOPAD.encode(&bytes).to_ascii_lowercase()
+        data_encoding::BASE32_NOPAD
+            .encode(&bytes)
+            .to_ascii_lowercase()
     )
 }
 
@@ -138,7 +140,12 @@ fn rejects_more_than_eight_addresses() {
     );
     let nine = (1..=9).map(addr).collect();
     assert_eq!(
-        Invite::new(MapId([7; 16]), MapSecret([9; 32]), MapName::new("x".into()).unwrap(), nine),
+        Invite::new(
+            MapId([7; 16]),
+            MapSecret([9; 32]),
+            MapName::new("x".into()).unwrap(),
+            nine
+        ),
         Err(InviteError::TooManyAddresses)
     );
     assert!(encode_raw(&payload(1, b"x", 8)).parse::<Invite>().is_ok());
@@ -146,7 +153,11 @@ fn rejects_more_than_eight_addresses() {
 
 #[test]
 fn rejects_an_over_long_or_invalid_name() {
-    assert!(encode_raw(&payload(1, &[b'a'; 64], 1)).parse::<Invite>().is_ok());
+    assert!(
+        encode_raw(&payload(1, &[b'a'; 64], 1))
+            .parse::<Invite>()
+            .is_ok()
+    );
     assert_eq!(
         encode_raw(&payload(1, &[b'a'; 65], 1)).parse::<Invite>(),
         Err(InviteError::NameTooLong)
@@ -165,9 +176,15 @@ fn rejects_an_over_long_or_invalid_name() {
 fn rejects_trailing_bytes_and_other_text() {
     let mut p = payload(1, b"x", 1);
     p.push(0);
-    assert_eq!(encode_raw(&p).parse::<Invite>(), Err(InviteError::TrailingBytes));
+    assert_eq!(
+        encode_raw(&p).parse::<Invite>(),
+        Err(InviteError::TrailingBytes)
+    );
     assert_eq!("hello".parse::<Invite>(), Err(InviteError::MissingPrefix));
-    assert_eq!("polarized:abcdefg1".parse::<Invite>(), Err(InviteError::NotBase32));
+    assert_eq!(
+        "polarized:abcdefg1".parse::<Invite>(),
+        Err(InviteError::NotBase32)
+    );
 }
 
 #[test]

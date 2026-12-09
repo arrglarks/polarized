@@ -127,7 +127,10 @@ pub struct MemoryTransport {
 }
 
 fn refused() -> io::Error {
-    io::Error::new(io::ErrorKind::ConnectionRefused, "onion service unreachable")
+    io::Error::new(
+        io::ErrorKind::ConnectionRefused,
+        "onion service unreachable",
+    )
 }
 
 impl Transport for MemoryTransport {
@@ -147,7 +150,11 @@ impl Transport for MemoryTransport {
         })
     }
 
-    fn dial<'a>(&'a self, _map: MapId, to: &'a OnionAddr) -> BoxFuture<'a, io::Result<BoxedStream>> {
+    fn dial<'a>(
+        &'a self,
+        _map: MapId,
+        to: &'a OnionAddr,
+    ) -> BoxFuture<'a, io::Result<BoxedStream>> {
         Box::pin(async move {
             let mut services = self.network.services();
             let tx = services.get(to).ok_or_else(refused)?;

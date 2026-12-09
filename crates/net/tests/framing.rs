@@ -88,7 +88,10 @@ async fn an_oversized_frame_header_is_refused_before_its_body_arrives() {
     let header = (MAX_SYNC_BYTES as u32 + 1024).to_be_bytes().to_vec();
     let mut bytes = header;
     bytes.push(0); // Sync tag, then nothing more
-    assert!(matches!(read_raw(bytes).await, Err(FrameError::TooLarge { .. })));
+    assert!(matches!(
+        read_raw(bytes).await,
+        Err(FrameError::TooLarge { .. })
+    ));
     assert!(matches!(
         read_raw(u32::MAX.to_be_bytes().to_vec()).await,
         Err(FrameError::TooLarge { .. })
@@ -101,7 +104,10 @@ async fn presence_over_4_kib_is_refused() {
     big.characters[0].name = "x".repeat(MAX_PRESENCE_FRAME);
     let mut body = vec![1u8]; // Presence tag
     body.extend_from_slice(&postcard::to_allocvec(&big).unwrap());
-    assert!(matches!(read_raw(frame(&body)).await, Err(FrameError::TooLarge { .. })));
+    assert!(matches!(
+        read_raw(frame(&body)).await,
+        Err(FrameError::TooLarge { .. })
+    ));
 
     let (mut a, _b) = duplex(1 << 16);
     assert!(matches!(
@@ -114,7 +120,10 @@ async fn presence_over_4_kib_is_refused() {
 async fn an_unknown_message_type_is_refused() {
     for tag in [2u8, 9, 0x7f, 0x80] {
         assert!(
-            matches!(read_raw(frame(&[tag, 0, 0])).await, Err(FrameError::UnknownType)),
+            matches!(
+                read_raw(frame(&[tag, 0, 0])).await,
+                Err(FrameError::UnknownType)
+            ),
             "tag {tag}"
         );
     }
@@ -129,10 +138,7 @@ async fn garbage_is_an_error_never_a_panic() {
     let mut trailing = valid_presence.clone();
     trailing.push(0);
     let mut bad_utf8 = valid_presence.clone();
-    let name_at = valid_presence
-        .windows(3)
-        .position(|w| w == b"Ann")
-        .unwrap();
+    let name_at = valid_presence.windows(3).position(|w| w == b"Ann").unwrap();
     bad_utf8[name_at] = 0xff;
     for body in [
         vec![],
@@ -177,7 +183,9 @@ async fn reading_is_cancel_safe() {
     let (mut tx, rx) = duplex(1 << 16);
     let mut r = FrameReader::new(rx);
     let mut bytes = Vec::new();
-    write_msg(&mut bytes, &PeerMsg::Sync(vec![5; 100])).await.unwrap();
+    write_msg(&mut bytes, &PeerMsg::Sync(vec![5; 100]))
+        .await
+        .unwrap();
     tx.write_all(&bytes[..50]).await.unwrap();
     // A read cancelled half-way through a frame loses nothing.
     assert!(
