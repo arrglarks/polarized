@@ -401,6 +401,49 @@ pub struct MapView {
     /// The selected system: where a scanner paste goes. Only ever one of
     /// [`MapView::systems`], or `null`.
     pub selected: Option<u32>,
+    /// The cascade removal waiting for the user to confirm it, as the map
+    /// previews it (#84 §6). `null` when none is. Nothing is written until
+    /// the user confirms.
+    pub removal: Option<RemovalPreview>,
+}
+
+/// What a cascade removal would take, worked out from the map as it is now.
+/// It is re-worked on every push, so it stays true to the map until the
+/// user confirms or cancels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RemovalPreview {
+    /// The starting connection, as in [`ConnectionLine::id`].
+    pub connection: String,
+    /// The end of the connection that stays: the one the removal is read
+    /// from ("Removing ABC-123 (to `to`)"). In a loop, where both ends
+    /// stay, the connection's first end.
+    pub from: u32,
+    /// The other end.
+    pub to: u32,
+    /// The sig ID of the connection's wormhole in `from`, if known.
+    pub sig_id: Option<String>,
+    /// The systems taken, ordered by ID. Empty when only the connection
+    /// goes.
+    pub systems: Vec<u32>,
+    /// The connections taken, ordered by ID: the starting one and every
+    /// connection with an end among `systems`.
+    pub connections: Vec<String>,
+    /// Pinned systems the removal leaves with no connection, ordered by ID.
+    pub lone_pins: Vec<u32>,
+    /// Set when neither end reaches a home: the user keeps one of `ends`
+    /// (Keep ‹A› / Keep ‹B› in place of Remove).
+    pub keep: Option<KeepChoice>,
+}
+
+/// The ends to choose from when neither end of the connection reaches a
+/// home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KeepChoice {
+    /// The connection's two ends.
+    pub ends: Vec<u32>,
+    /// The end being previewed, or `null` before one is chosen. Until then
+    /// the preview takes nothing.
+    pub kept: Option<u32>,
 }
 
 /// What a system's card shows.

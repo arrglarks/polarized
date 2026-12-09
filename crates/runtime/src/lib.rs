@@ -113,10 +113,11 @@ pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Stat
 pub use network::REDIAL_INTERVAL;
 pub use offline::Offline;
 pub use polarized_core::{
-    Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Epoch, Estimate, GateGraph,
-    HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType, InvalidMapId,
-    InvalidMapName, InvalidSigId, LastHome, MapId, MapName, MapState, MassState, ScanGroup, SigId,
-    Signature, SignatureGroup, SkippedLine, SystemId, TargetClass, Timestamp, Wormhole, estimate,
+    Cascade, CascadeError, Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Epoch,
+    Estimate, GateGraph, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType,
+    InvalidMapId, InvalidMapName, InvalidSigId, LastHome, MapId, MapName, MapState, Mark, MarkOp,
+    Marked, MassState, Removal, Removed, ScanGroup, SigId, Signature, SignatureGroup, SkippedLine,
+    SystemId, TargetClass, Timestamp, Wormhole, cascade_removal, estimate, is_shown,
     looks_like_scanner_paste, pair_info,
 };
 pub use polarized_net::{

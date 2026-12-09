@@ -26,12 +26,15 @@
 //! messages per [`PeerSyncState`]. It knows nothing about transports.
 
 pub use actor::ActorId;
+pub use cascade::{
+    Cascade, CascadeError, Mark, Marked, Removal, Removed, cascade_removal, is_shown,
+};
 pub use connection::{
     Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,
     SelfConnection, Wormhole,
 };
 pub use document::{
-    EditError, Heads, LoadError, MapDocument, MapState, PeerSyncState, ReadError, SyncError,
+    EditError, Heads, LoadError, MapDocument, MapState, MarkOp, PeerSyncState, ReadError, SyncError,
 };
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use scan::{
@@ -46,6 +49,7 @@ pub use wormhole::{
 };
 
 pub mod actor;
+pub mod cascade;
 pub mod connection;
 pub mod document;
 pub mod map;

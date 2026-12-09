@@ -303,6 +303,36 @@ pub async fn mark_collapsed(
     shell.mark_collapsed(map_id, connection).await
 }
 
+/// Previews removing a connection (`"low:high"`) by hand: the view's
+/// `removal` shows what it takes. `keep` is the end to keep when neither end
+/// reaches a home. Nothing is written until `confirm_removal`.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_connection_removal(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    keep: Option<u32>,
+) -> Result<(), CommandError> {
+    shell
+        .preview_connection_removal(map_id, connection, keep)
+        .await
+}
+
+/// Drops the map's removal preview, writing nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_removal(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
+    shell.cancel_removal(map_id).await
+}
+
+/// Confirms the map's previewed removal, in one commit.
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_removal(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
+    shell.confirm_removal(map_id).await
+}
+
 /// Overrides when a connection was first seen.
 #[tauri::command]
 #[specta::specta]

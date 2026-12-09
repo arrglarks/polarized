@@ -3,8 +3,8 @@
 
 use polarized_core::{
     ActorId, Connection, ConnectionId, EditError, Heads, HoleType, Homes, LoadError, MapDocument,
-    MapId, MapName, MassState, PeerSyncState, ReadError, Report, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole,
+    MapId, MapName, Marked, MassState, PeerSyncState, ReadError, Removal, Report, ScanGroup, SigId,
+    Signature, SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -698,4 +698,75 @@ fn an_edit_made_without_seeing_the_mark_stays_behind_it() {
     assert_eq!(state.systems[&OUT].removed_at, Some(t(5_000)));
     assert!(state.connections[&conn].eol.is_some());
     assert_eq!(state.connections[&conn].removed_at, Some(t(5_000)));
+}
+
+// ----- Writing a cascade removal (#84 §3) -----
+
+#[test]
+fn a_removal_marks_everything_it_takes_and_deletes_its_signatures() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    for s in [HOME, OUT, THIRD] {
+        doc.add_system(s, t(1_000)).unwrap();
+    }
+    let start = doc.add_connection(HOME, OUT, t(1_000)).unwrap();
+    let beyond = doc.add_connection(OUT, THIRD, t(1_000)).unwrap();
+    let home_sig = sig(HOME, "ABC-123", SignatureGroup::Wormhole, 1_000);
+    let kept_sig = sig(OUT, "DEF-456", SignatureGroup::Wormhole, 1_000);
+    doc.upsert_signature(&home_sig).unwrap();
+    doc.upsert_signature(&kept_sig).unwrap();
+    let before = doc.heads();
+
+    let removal = Removal {
+        systems: [OUT, THIRD].into(),
+        connections: [start, beyond].into(),
+        signatures: [home_sig.key()].into(),
+    };
+    let removed = doc.remove(&removal, t(9_000)).unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.systems[&OUT].removed_at, Some(t(9_000)));
+    assert_eq!(state.systems[&THIRD].removed_at, Some(t(9_000)));
+    assert_eq!(state.systems[&HOME].removed_at, None);
+    assert_eq!(state.connections[&start].removed_at, Some(t(9_000)));
+    assert_eq!(state.connections[&beyond].removed_at, Some(t(9_000)));
+    assert!(!state.signatures.contains_key(&home_sig.key()));
+    assert!(state.signatures.contains_key(&kept_sig.key()));
+
+    // What undo needs: one op per mark, and a copy of each deleted signature.
+    let mut marked: Vec<Marked> = removed.marks.iter().map(|m| m.target).collect();
+    marked.sort();
+    assert_eq!(
+        marked,
+        vec![
+            Marked::System(OUT),
+            Marked::System(THIRD),
+            Marked::Connection(start),
+            Marked::Connection(beyond),
+        ]
+    );
+    assert_eq!(removed.signatures, vec![home_sig]);
+    // One commit on top of what was there.
+    let after = doc.heads();
+    assert_eq!(after.0.len(), 1);
+    assert_ne!(after, before);
+}
+
+#[test]
+fn a_removal_naming_something_not_on_the_map_writes_nothing() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    doc.add_system(HOME, t(1_000)).unwrap();
+    doc.add_system(OUT, t(1_000)).unwrap();
+    let start = doc.add_connection(HOME, OUT, t(1_000)).unwrap();
+    let before = doc.state().unwrap();
+
+    let removal = Removal {
+        systems: [OUT, THIRD].into(),
+        connections: [start].into(),
+        signatures: Default::default(),
+    };
+    assert_eq!(
+        doc.remove(&removal, t(9_000)),
+        Err(EditError::UnknownSystem(THIRD))
+    );
+    assert_eq!(doc.state().unwrap(), before);
 }

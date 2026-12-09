@@ -3,7 +3,8 @@
 //!
 //! This module holds the shell itself, the maps and the active map view.
 //! The rest is split by concern: map edits (`edits`), the selected system,
-//! scanner pastes and the clipboard (`paste`), characters, their logins and
+//! scanner pastes and the clipboard (`paste`), cascade removals and their
+//! preview (`removal`), characters, their logins and
 //! switches (`characters`), ESI polling and the `presence` topic
 //! (`presence`), and sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`).
@@ -12,6 +13,7 @@ mod characters;
 mod edits;
 mod paste;
 mod presence;
+mod removal;
 mod sharing;
 
 pub use sharing::{INVITE_TIMEOUT, Network};
@@ -189,6 +191,9 @@ struct Model {
     /// Signatures a paste didn't contain, offered for removal, by map and
     /// system.
     offers: BTreeMap<(MapId, SystemId), Offer>,
+    /// The cascade removal each map previews, waiting for the user to
+    /// confirm or cancel it.
+    removals: BTreeMap<MapId, removal::PendingRemoval>,
 }
 
 /// A selection picked by hand. It lasts until a character switched on for
@@ -591,15 +596,17 @@ impl<S: Sink> Shared<S> {
             .collect();
         let selected = self.selected(&model, &member);
         let eol_threshold = Duration::from_secs(u64::from(model.eol_threshold_minutes) * 60);
-        Ok(topic::ActiveMapView {
-            map: Some(map_view::build(
-                id,
-                &state,
-                selected,
-                &offers,
-                eol_threshold,
-            )),
-        })
+        let mut view = map_view::build(id, &state, selected, &offers, eol_threshold);
+        if let Some(pending) = model.removals.get(&id) {
+            match pending.preview(&state) {
+                Ok(preview) => view.removal = Some(preview),
+                // Its connection is gone, such as removed by another member.
+                Err(_) => {
+                    model.removals.remove(&id);
+                }
+            }
+        }
+        Ok(topic::ActiveMapView { map: Some(view) })
     }
 
     /// Pushes the active map's view, unless the active map changed while it

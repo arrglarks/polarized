@@ -5,10 +5,10 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
-    ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, Homes, LastHome, MapDocument,
-    MapId, MapName, MapState, MassState, PeerSyncState, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, SkippedLine, System, SystemId, Timestamp, Wormhole, merge,
-    parse_scan, should_map_jump,
+    CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, Homes, LastHome,
+    MapDocument, MapId, MapName, MapState, MassState, PeerSyncState, Removal, Removed, ScanGroup,
+    SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemId, Timestamp,
+    Wormhole, cascade_removal, merge, parse_scan, should_map_jump,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -559,6 +559,45 @@ impl Member {
     ) -> Result<(), MemberError> {
         self.edit(move |doc| doc.mark_connection_removed(id, at))
             .await
+    }
+
+    /// Removes connection `id` by hand (the Connection panel's Remove, #84
+    /// §3): a cascade removal that takes everything beyond it no home
+    /// reaches, and deletes the signatures it claims in the systems that
+    /// survive. `keep` is the end to keep when neither end reaches a home
+    /// (see [`cascade_removal`]); without it that case is refused with
+    /// [`CascadeError::NoHomeReached`] and nothing is written.
+    ///
+    /// The set is worked out from the map as it is when the edit runs, and
+    /// written in one commit. Returns what was written, for undo.
+    pub async fn remove_connection(
+        &self,
+        id: ConnectionId,
+        keep: Option<SystemId>,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.cascade(at, move |state| {
+            Ok(cascade_removal(state, id, keep)?.removing_connection(state))
+        })
+        .await
+    }
+
+    /// Writes the [`Removal`] that `plan` works out from the current map, in
+    /// one commit. Every cascade removal trigger goes through here; a
+    /// `plan` that refuses writes nothing.
+    async fn cascade(
+        &self,
+        at: Timestamp,
+        plan: impl FnOnce(&MapState) -> Result<Removal, CascadeError> + Send + 'static,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.edit(move |doc| {
+            let removal = match plan(&read(doc)?) {
+                Ok(removal) => removal,
+                Err(refused) => return Ok(Err(refused)),
+            };
+            doc.remove(&removal, at).map(Ok)
+        })
+        .await
     }
 
     pub async fn upsert_signature(&self, signature: Signature) -> Result<(), MemberError> {

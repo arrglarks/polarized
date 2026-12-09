@@ -85,6 +85,16 @@ export const commands = {
 	markCollapsed: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("mark_collapsed", { mapId, connection }, options),
 	/**  Overrides when a connection was first seen. */
 	setFirstSeen: (mapId: MapId, connection: string, at: UtcMillis, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_first_seen", { mapId, connection, at }, options),
+	/**
+	 *  Previews removing a connection (`"low:high"`) by hand: the view's
+	 *  `removal` shows what it takes. `keep` is the end to keep when neither end
+	 *  reaches a home. Nothing is written until `confirm_removal`.
+	 */
+	previewConnectionRemoval: (mapId: MapId, connection: string, keep: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_connection_removal", { mapId, connection, keep }, options),
+	/**  Drops the map's removal preview, writing nothing. */
+	cancelRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_removal", { mapId }, options),
+	/**  Confirms the map's previewed removal, in one commit. */
+	confirmRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId }, options),
 	/**  Sets the installation's EOL threshold, in minutes (1 to 1440). */
 	setEolThreshold: (minutes: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eol_threshold", { minutes }, options),
 	/**  The `active_map_peers` topic's current value. */
@@ -310,6 +320,20 @@ export type Installation = {
 	tor: TorState,
 };
 
+/**
+ *  The ends to choose from when neither end of the connection reaches a
+ *  home.
+ */
+export type KeepChoice = {
+	/**  The connection's two ends. */
+	ends: number[],
+	/**
+	 *  The end being previewed, or `null` before one is chosen. Until then
+	 *  the preview takes nothing.
+	 */
+	kept: number | null,
+};
+
 /**  A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`]. */
 export type Kilograms = number;
 
@@ -379,6 +403,12 @@ export type MapView = {
 	 *  [`MapView::systems`], or `null`.
 	 */
 	selected: number | null,
+	/**
+	 *  The cascade removal waiting for the user to confirm it, as the map
+	 *  previews it (#84 §6). `null` when none is. Nothing is written until
+	 *  the user confirms.
+	 */
+	removal: RemovalPreview | null,
 };
 
 /**
@@ -512,6 +542,43 @@ export type PresenceEntry = {
 	 *  snapshot.
 	 */
 	stale: boolean,
+};
+
+/**
+ *  What a cascade removal would take, worked out from the map as it is now.
+ *  It is re-worked on every push, so it stays true to the map until the
+ *  user confirms or cancels.
+ */
+export type RemovalPreview = {
+	/**  The starting connection, as in [`ConnectionLine::id`]. */
+	connection: string,
+	/**
+	 *  The end of the connection that stays: the one the removal is read
+	 *  from ("Removing ABC-123 (to `to`)"). In a loop, where both ends
+	 *  stay, the connection's first end.
+	 */
+	from: number,
+	/**  The other end. */
+	to: number,
+	/**  The sig ID of the connection's wormhole in `from`, if known. */
+	sig_id: string | null,
+	/**
+	 *  The systems taken, ordered by ID. Empty when only the connection
+	 *  goes.
+	 */
+	systems: number[],
+	/**
+	 *  The connections taken, ordered by ID: the starting one and every
+	 *  connection with an end among `systems`.
+	 */
+	connections: string[],
+	/**  Pinned systems the removal leaves with no connection, ordered by ID. */
+	lone_pins: number[],
+	/**
+	 *  Set when neither end reaches a home: the user keeps one of `ends`
+	 *  (Keep ‹A› / Keep ‹B› in place of Remove).
+	 */
+	keep: KeepChoice | null,
 };
 
 /**  A connection's reported state. */

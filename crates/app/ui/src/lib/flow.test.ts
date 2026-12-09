@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ConnectionLine, MapView, PresenceEntry, SystemCard } from "./bindings";
-import { flowGraph, withCharacters, withOutline } from "./flow";
+import { flowGraph, withCharacters, withOutline, withRemoval } from "./flow";
 
 const HOME = 31000709;
 const NEXT = 31000007;
@@ -54,6 +54,7 @@ const view: MapView = {
     link(NEXT, HOME, false),
   ],
   selected: null,
+  removal: null,
 };
 
 describe("flowGraph", () => {
@@ -143,6 +144,63 @@ describe("withOutline", () => {
 
     expect(nodes.some((n) => n.class === "outlined")).toBe(false);
     expect(edges.map((e) => e.class)).toEqual(graph.edges.map((e) => e.class));
+  });
+});
+
+describe("withRemoval", () => {
+  const classes = (c: unknown) => String(c ?? "").split(" ").filter(Boolean);
+
+  test("strikes out what a removal takes and marks a pin left alone", () => {
+    const graph = flowGraph(view, null);
+    const { nodes, edges } = withRemoval(graph.nodes, graph.edges, {
+      connection: `${NEXT}:${HOME}`,
+      from: HOME,
+      to: NEXT,
+      sig_id: null,
+      systems: [NEXT],
+      connections: [`${JITA}:${NEXT}`, `${NEXT}:${HOME}`],
+      lone_pins: [JITA],
+      keep: null,
+    });
+
+    const node = (id: number) => classes(nodes.find((n) => n.id === String(id))!.class);
+    expect(node(NEXT)).toEqual(["removing"]);
+    expect(node(JITA)).toEqual(["lone-pin"]);
+    expect(node(HOME)).toEqual([]);
+    const collapsed = edges.find((e) => e.id === `${JITA}:${NEXT}`)!;
+    expect(classes(collapsed.class)).toEqual(["collapsed", "removing"]);
+  });
+
+  test("keeps an outline, and clears the marks when the preview ends", () => {
+    const graph = flowGraph(view, null);
+    const outlined = withOutline(graph.nodes, graph.edges, {
+      connection: `${NEXT}:${HOME}`,
+      system: NEXT,
+    });
+    const removing = withRemoval(outlined.nodes, outlined.edges, {
+      connection: `${NEXT}:${HOME}`,
+      from: HOME,
+      to: NEXT,
+      sig_id: null,
+      systems: [NEXT],
+      connections: [`${NEXT}:${HOME}`],
+      lone_pins: [],
+      keep: null,
+    });
+    const next = removing.nodes.find((n) => n.id === String(NEXT))!;
+    expect(classes(next.class)).toEqual(["outlined", "removing"]);
+
+    const ended = withRemoval(removing.nodes, removing.edges, null);
+    expect(classes(ended.nodes.find((n) => n.id === String(NEXT))!.class)).toEqual([
+      "outlined",
+    ]);
+    expect(ended.edges.map((e) => e.class)).toEqual(outlined.edges.map((e) => e.class));
+
+    // An outline that moves keeps the removal's marks.
+    const moved = withOutline(removing.nodes, removing.edges, null);
+    expect(classes(moved.nodes.find((n) => n.id === String(NEXT))!.class)).toEqual([
+      "removing",
+    ]);
   });
 });
 

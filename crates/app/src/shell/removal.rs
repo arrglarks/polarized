@@ -1,0 +1,126 @@
+//! Cascade removals (ADR 0011, #84): the preview the map shows while the
+//! user decides, and the write when they confirm.
+//!
+//! Each map holds at most one [`PendingRemoval`]. The view works its
+//! preview out again on every push, so it always matches the map; nothing
+//! is written until [`Shell::confirm_removal`].
+
+use polarized_runtime::{CascadeError, ConnectionId, Marked, Removed};
+
+use super::*;
+
+/// A cascade removal waiting for the user to confirm or cancel it. Each
+/// trigger is one variant: its preview and its write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PendingRemoval {
+    /// Remove in the Connection panel: removing `start` by hand, keeping
+    /// `keep` if neither end reaches a home.
+    Connection {
+        start: ConnectionId,
+        keep: Option<SystemId>,
+    },
+}
+
+impl PendingRemoval {
+    /// What the map previews for this removal in `state`.
+    pub(super) fn preview(&self, state: &MapState) -> Result<topic::RemovalPreview, CascadeError> {
+        match *self {
+            Self::Connection { start, keep } => map_view::removal_preview(state, start, keep),
+        }
+    }
+
+    /// Writes the removal to `member`'s map, worked out from the map as it
+    /// is then, in one commit.
+    async fn confirm(&self, member: &Member) -> Result<Result<Removed, CascadeError>, MemberError> {
+        match *self {
+            Self::Connection { start, keep } => member.remove_connection(start, keep, now()).await,
+        }
+    }
+}
+
+impl<S: Sink> Shell<S> {
+    /// Previews removing `connection` (`"low:high"`) from map `map_id`, as
+    /// the Connection panel's Remove does. `keep` is the end to keep when
+    /// neither end reaches a home; without it the preview asks which. The
+    /// preview replaces any other in the map and shows in the view's
+    /// `removal`. Nothing is written.
+    pub async fn preview_connection_removal(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+        keep: Option<u32>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let start = args::connection_id(&connection)?;
+        let keep = keep.map(args::known_system).transpose()?;
+        let pending = PendingRemoval::Connection { start, keep };
+        pending
+            .preview(&member.state().await?)
+            .map_err(cannot_remove)?;
+        self.set_pending(&member, Some(pending));
+        Ok(())
+    }
+
+    /// Drops map `map_id`'s preview, writing nothing.
+    pub async fn cancel_removal(&self, map_id: UiMapId) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        self.set_pending(&member, None);
+        Ok(())
+    }
+
+    /// Confirms map `map_id`'s previewed removal: one commit marks
+    /// everything it takes removed and deletes the signatures it deletes.
+    /// If the selected system is removed, the selection is cleared.
+    pub async fn confirm_removal(&self, map_id: UiMapId) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let id = member.map_id();
+        let pending = self.model().removals.get(&id).copied().ok_or_else(|| {
+            CommandError::new(ErrorKind::InvalidArgument, "there is no removal to confirm")
+        })?;
+        let removed = pending.confirm(&member).await?.map_err(cannot_remove)?;
+        let mut model = self.model();
+        if model.removals.get(&id) == Some(&pending) {
+            model.removals.remove(&id);
+        }
+        if let Some(selected) = self.shared.selected(&model, &member)
+            && removed
+                .marks
+                .iter()
+                .any(|m| m.target == Marked::System(selected))
+        {
+            model.selected.insert(id, Selection::Cleared);
+        }
+        if model.active == Some(id) {
+            self.shared.view_changed.notify_one();
+        }
+        Ok(())
+    }
+
+    fn set_pending(&self, member: &Member, pending: Option<PendingRemoval>) {
+        let id = member.map_id();
+        let mut model = self.model();
+        match pending {
+            Some(p) => model.removals.insert(id, p),
+            None => model.removals.remove(&id),
+        };
+        if model.active == Some(id) {
+            self.shared.view_changed.notify_one();
+        }
+    }
+}
+
+fn cannot_remove(e: CascadeError) -> CommandError {
+    let message = match e {
+        CascadeError::NotShown(id) => format!("connection {id} isn't on the map"),
+        CascadeError::NoHomeReached { ends: [a, b] } => format!(
+            "neither {} nor {} reaches a home: choose which to keep",
+            map_view::system_name(a),
+            map_view::system_name(b)
+        ),
+        CascadeError::NotAnEnd { system, .. } => format!(
+            "{} isn't an end of the connection",
+            map_view::system_name(system)
+        ),
+    };
+    CommandError::new(ErrorKind::InvalidArgument, message)
+}

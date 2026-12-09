@@ -43,6 +43,7 @@ use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarVal
 use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
+use crate::cascade::{Mark, Marked, Removal, Removed};
 use crate::connection::{
     Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
 };
@@ -74,6 +75,12 @@ pub struct MapState {
     pub connections: BTreeMap<ConnectionId, Connection>,
     pub signatures: BTreeMap<SignatureKey, Signature>,
 }
+
+/// The Automerge op that wrote a `removed_at` mark (see
+/// [`MapDocument::remove`]). Opaque: only the document can compare it with
+/// what a key holds now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkOp(ObjId);
 
 /// A point in the document's history: the hashes of its latest changes.
 ///
@@ -540,6 +547,61 @@ impl MapDocument {
         let connections = self.require_connection(id)?;
         self.put_if_changed(&connections, &format!("{id}/{REMOVED_AT}"), at.0);
         Ok(())
+    }
+
+    /// Writes a cascade removal (ADR 0011, #84 §3): marks each system and
+    /// connection in `removal` removed at `at`, and deletes each of its
+    /// signatures the map has. Checks every system and connection first,
+    /// so a removal naming one that isn't on the map writes nothing.
+    ///
+    /// Returns what it wrote, for undo: the op of each mark and a copy of
+    /// each deleted signature.
+    pub fn remove(&mut self, removal: &Removal, at: Timestamp) -> Result<Removed, EditError> {
+        let mut systems = None;
+        for &id in &removal.systems {
+            systems = Some(self.require_system(id)?);
+        }
+        let mut connections = None;
+        for &id in &removal.connections {
+            connections = Some(self.require_connection(id)?);
+        }
+        let mut current = self.state().map_err(|_| EditError::NotInitialised)?;
+
+        let mut marks = Vec::new();
+        let mut mark = |this: &mut Self, obj: &ObjId, key: String, target: Marked| {
+            this.put(obj, &key, at.0);
+            let (_, op) = this
+                .reader()
+                .get(obj, &key)
+                .expect("a value just written can be read");
+            marks.push(Mark {
+                target,
+                op: MarkOp(op),
+            });
+        };
+        if let Some(obj) = &systems {
+            for &id in &removal.systems {
+                mark(self, obj, format!("{id}/{REMOVED_AT}"), Marked::System(id));
+            }
+        }
+        if let Some(obj) = &connections {
+            for &id in &removal.connections {
+                mark(
+                    self,
+                    obj,
+                    format!("{id}/{REMOVED_AT}"),
+                    Marked::Connection(id),
+                );
+            }
+        }
+        let mut signatures = Vec::new();
+        for key in &removal.signatures {
+            if let Some(signature) = current.signatures.remove(key) {
+                self.remove_signature(key)?;
+                signatures.push(signature);
+            }
+        }
+        Ok(Removed { marks, signatures })
     }
 
     /// Adds a signature to a system on the map, or replaces it.

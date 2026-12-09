@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use polarized_runtime::{
-    Connection, HoleType, HoleTypes, MapId, MapState, SigId, SystemId, Timestamp, Wormhole,
+    CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState, SigId, SystemId,
+    Timestamp, Wormhole, cascade_removal, is_shown,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
-    ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, Kilograms, MapView,
-    MassReport, Reported, SignatureLine, Static, SystemCard, SystemHit, WormholeLine,
+    ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice, Kilograms,
+    MapView, MassReport, RemovalPreview, Reported, SignatureLine, Static, SystemCard, SystemHit,
+    WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -89,19 +91,76 @@ pub(crate) fn build(
         systems,
         connections,
         selected,
+        removal: None,
     }
 }
 
-/// Whether connection `c` is shown: it isn't removed and neither end is
-/// (ADR 0011).
-fn is_shown(state: &MapState, c: &Connection) -> bool {
-    let removed = |id: SystemId| {
-        state
-            .systems
-            .get(&id)
-            .is_some_and(|s| s.removed_at.is_some())
+/// The preview of removing connection `start` by hand, keeping `keep` if
+/// neither end reaches a home (#84 §2, §6). Before an end is kept, that
+/// case previews only the connection, with the choice to make.
+pub(crate) fn removal_preview(
+    state: &MapState,
+    start: ConnectionId,
+    keep: Option<SystemId>,
+) -> Result<RemovalPreview, CascadeError> {
+    let ends = [start.low(), start.high()];
+    let (cascade, choice) = match cascade_removal(state, start, keep) {
+        Ok(cascade) => {
+            let asked = keep.is_some() && cascade_removal(state, start, None).is_err();
+            let choice = asked.then(|| KeepChoice {
+                ends: ends.iter().map(|s| s.0).collect(),
+                kept: keep.map(|s| s.0),
+            });
+            (Some(cascade), choice)
+        }
+        Err(CascadeError::NoHomeReached { .. }) => (
+            None,
+            Some(KeepChoice {
+                ends: ends.iter().map(|s| s.0).collect(),
+                kept: None,
+            }),
+        ),
+        Err(e) => return Err(e),
     };
-    c.removed_at.is_none() && !removed(c.id.low()) && !removed(c.id.high())
+    let from = cascade
+        .as_ref()
+        .and_then(|c| {
+            c.surviving_ends
+                .iter()
+                .copied()
+                .find(|_| c.surviving_ends.len() == 1)
+        })
+        .unwrap_or(start.low());
+    let to = if from == start.low() {
+        start.high()
+    } else {
+        start.low()
+    };
+    let sig_id = state
+        .connections
+        .get(&start)
+        .and_then(|c| c.wormhole_in(from)?.sig_id.as_ref())
+        .map(SigId::to_string);
+    let ids = |set: &std::collections::BTreeSet<SystemId>| set.iter().map(|s| s.0).collect();
+    Ok(RemovalPreview {
+        connection: start.to_string(),
+        from: from.0,
+        to: to.0,
+        sig_id,
+        systems: cascade
+            .as_ref()
+            .map(|c| ids(&c.systems))
+            .unwrap_or_default(),
+        connections: cascade.as_ref().map_or_else(
+            || vec![start.to_string()],
+            |c| c.connections.iter().map(ConnectionId::to_string).collect(),
+        ),
+        lone_pins: cascade
+            .as_ref()
+            .map(|c| ids(&c.lone_pins))
+            .unwrap_or_default(),
+        keep: choice,
+    })
 }
 
 /// Where signature `sig_id` in `system` leads, if a shown connection's
