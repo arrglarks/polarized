@@ -411,6 +411,10 @@ pub struct MapView {
     pub systems: Vec<SystemCard>,
     /// Every connection, ordered by ID, collapsed ones included.
     pub connections: Vec<ConnectionLine>,
+    /// The unknown systems shown, ordered by system then sig ID: one per
+    /// Wormhole-group signature of a shown system that no connection has
+    /// claimed (ADR 0009). Worked out here, never stored.
+    pub unknowns: Vec<UnknownSystem>,
     /// The selected system: where a scanner paste goes. Only ever one of
     /// [`MapView::systems`], or `null`.
     pub selected: Option<u32>,
@@ -565,6 +569,17 @@ pub struct FarEnd {
     pub collapsed: bool,
     /// The sig ID of the wormhole on the far side, if known.
     pub far_sig_id: Option<String>,
+}
+
+/// An unknown system: the far side of an unclaimed wormhole signature,
+/// identified by that signature's key. It is a leaf of its system on the
+/// map and can't be selected as a paste target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct UnknownSystem {
+    /// The system the signature is in, one of [`MapView::systems`].
+    pub system: u32,
+    /// The signature's sig ID, `ABC-123`.
+    pub sig_id: String,
 }
 
 /// The system at a claimed signature's far end.

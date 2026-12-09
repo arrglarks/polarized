@@ -428,6 +428,12 @@ export type MapView = {
 	/**  Every connection, ordered by ID, collapsed ones included. */
 	connections: ConnectionLine[],
 	/**
+	 *  The unknown systems shown, ordered by system then sig ID: one per
+	 *  Wormhole-group signature of a shown system that no connection has
+	 *  claimed (ADR 0009). Worked out here, never stored.
+	 */
+	unknowns: UnknownSystem[],
+	/**
 	 *  The selected system: where a scanner paste goes. Only ever one of
 	 *  [`MapView::systems`], or `null`.
 	 */
@@ -760,6 +766,18 @@ export type TorState =
 { kind: "Ready" } | 
 /**  The last attempt failed; the next one starts at `retrying_at`. */
 { kind: "Failed"; retrying_at: UtcMillis };
+
+/**
+ *  An unknown system: the far side of an unclaimed wormhole signature,
+ *  identified by that signature's key. It is a leaf of its system on the
+ *  map and can't be selected as a paste target.
+ */
+export type UnknownSystem = {
+	/**  The system the signature is in, one of [`MapView::systems`]. */
+	system: number,
+	/**  The signature's sig ID, `ABC-123`. */
+	sig_id: string,
+};
 
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */
 export type UtcMillis = number;
