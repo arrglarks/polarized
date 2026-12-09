@@ -326,6 +326,31 @@ pub struct Removed {
     pub signatures: Vec<Signature>,
 }
 
+impl Removed {
+    /// How many systems it marked removed.
+    pub fn systems_marked(&self) -> usize {
+        self.marks
+            .iter()
+            .filter(|m| matches!(m.target, Marked::System(_)))
+            .count()
+    }
+
+    /// How many connections it marked removed.
+    pub fn connections_marked(&self) -> usize {
+        self.marks
+            .iter()
+            .filter(|m| matches!(m.target, Marked::Connection(_)))
+            .count()
+    }
+
+    /// Whether it marked `system` removed.
+    pub fn marked_system(&self, system: SystemId) -> bool {
+        self.marks
+            .iter()
+            .any(|m| m.target == Marked::System(system))
+    }
+}
+
 /// One `removed_at` written by a removal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mark {

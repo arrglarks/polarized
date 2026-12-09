@@ -9,7 +9,7 @@
 //! something, a switch of the active map ([`Model::set_active`]), a new
 //! epoch (found when undoing), or quitting.
 
-use polarized_runtime::{EditError, Marked, Removed};
+use polarized_runtime::{EditError, Removed};
 
 use super::*;
 
@@ -40,19 +40,12 @@ impl Model {
         }
         self.undo_tokens = self.undo_tokens.wrapping_add(1);
         let token = self.undo_tokens;
-        let count = |system: bool| {
-            let n = removed
-                .marks
-                .iter()
-                .filter(|m| matches!(m.target, Marked::System(_)) == system)
-                .count();
-            u32::try_from(n).unwrap_or(u32::MAX)
-        };
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         sink.emit(&Notice::Removed {
             map_id: map.into(),
             token,
-            systems: count(true),
-            connections: count(false),
+            systems: count(removed.systems_marked()),
+            connections: count(removed.connections_marked()),
         });
         self.undo = Some(UndoRecord {
             token,

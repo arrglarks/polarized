@@ -413,7 +413,7 @@ impl MapDocument {
     pub fn add_system(&mut self, system: SystemId, at: Timestamp) -> Result<(), EditError> {
         let systems = self.collection(SYSTEMS)?;
         self.put_once(&systems, &format!("{system}/added_at"), at.0);
-        self.put_opt(&systems, &format!("{system}/{REMOVED_AT}"), None);
+        self.put_opt(&systems, &removed_at_key(system), None);
         Ok(())
     }
 
@@ -447,7 +447,7 @@ impl MapDocument {
         let key = |field: &str| format!("{id}/{field}");
         if self
             .reader()
-            .scalar(&connections, &key(REMOVED_AT))
+            .scalar(&connections, &removed_at_key(id))
             .is_some()
         {
             self.put_if_changed(&connections, &key("first_seen"), first_seen.0);
@@ -537,7 +537,7 @@ impl MapDocument {
     /// document, hidden, until it is added again.
     pub fn mark_system_removed(&mut self, id: SystemId, at: Timestamp) -> Result<(), EditError> {
         let systems = self.require_system(id)?;
-        self.put_if_changed(&systems, &format!("{id}/{REMOVED_AT}"), at.0);
+        self.put_if_changed(&systems, &removed_at_key(id), at.0);
         Ok(())
     }
 
@@ -549,7 +549,7 @@ impl MapDocument {
         at: Timestamp,
     ) -> Result<(), EditError> {
         let connections = self.require_connection(id)?;
-        self.put_if_changed(&connections, &format!("{id}/{REMOVED_AT}"), at.0);
+        self.put_if_changed(&connections, &removed_at_key(id), at.0);
         Ok(())
     }
 
@@ -585,17 +585,12 @@ impl MapDocument {
         };
         if let Some(obj) = &systems {
             for &id in &removal.systems {
-                mark(self, obj, format!("{id}/{REMOVED_AT}"), Marked::System(id));
+                mark(self, obj, removed_at_key(id), Marked::System(id));
             }
         }
         if let Some(obj) = &connections {
             for &id in &removal.connections {
-                mark(
-                    self,
-                    obj,
-                    format!("{id}/{REMOVED_AT}"),
-                    Marked::Connection(id),
-                );
+                mark(self, obj, removed_at_key(id), Marked::Connection(id));
             }
         }
         let mut signatures = Vec::new();
@@ -631,8 +626,8 @@ impl MapDocument {
         let connections = self.collection(CONNECTIONS)?;
         for mark in &removed.marks {
             let (obj, key) = match mark.target {
-                Marked::System(id) => (&systems, format!("{id}/{REMOVED_AT}")),
-                Marked::Connection(id) => (&connections, format!("{id}/{REMOVED_AT}")),
+                Marked::System(id) => (&systems, removed_at_key(id)),
+                Marked::Connection(id) => (&connections, removed_at_key(id)),
             };
             let held = self
                 .doc
@@ -992,6 +987,11 @@ fn read_signature(entity: &str, fields: &Fields) -> Option<Signature> {
         created_at: Timestamp(int(fields, "created_at")?),
         updated_at: Timestamp(int(fields, "updated_at")?),
     })
+}
+
+/// The key of the `removed_at` mark of system or connection `id`.
+fn removed_at_key(id: impl fmt::Display) -> String {
+    format!("{id}/{REMOVED_AT}")
 }
 
 fn signature_entity(key: &SignatureKey) -> String {

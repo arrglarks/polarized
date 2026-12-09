@@ -5,7 +5,7 @@
 //! preview out again on every push, so it always matches the map; nothing
 //! is written until [`Shell::confirm_removal`].
 
-use polarized_runtime::{CascadeError, ConnectionId, Marked, Removed, SignatureKey};
+use polarized_runtime::{CascadeError, ConnectionId, Removed, SignatureKey};
 
 use super::*;
 
@@ -202,10 +202,7 @@ impl<S: Sink> Shell<S> {
             model.removals.remove(&id);
         }
         if let Some(selected) = self.shared.selected(&model, &member)
-            && removed
-                .marks
-                .iter()
-                .any(|m| m.target == Marked::System(selected))
+            && removed.marked_system(selected)
         {
             model.selected.insert(id, Selection::Cleared);
         }
