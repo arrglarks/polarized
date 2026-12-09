@@ -239,7 +239,7 @@ fn far_end(
 ) -> Option<FarEnd> {
     let key = SignatureKey {
         system_id: system,
-        sig_id: sig_id.clone(),
+        sig_id: *sig_id,
     };
     let c = state.connections.get(&claimed_by(state, &key)?)?;
     let far = other_end(c.id, system);
@@ -657,6 +657,21 @@ mod tests {
     }
 
     #[test]
+    fn a_founding_signature_has_no_unknown_system() {
+        let mut doc = chain();
+        add_sig(&mut doc, C, "ABC-123", SignatureGroup::Wormhole);
+        let founding = SignatureKey {
+            system_id: C,
+            sig_id: SigId::parse("ABC-123").unwrap(),
+        };
+        doc.add_connection_by_id(ConnectionId::founded(C, HOME, founding).unwrap(), T)
+            .unwrap();
+
+        let v = view(&doc, None);
+        assert!(unknowns(&v).is_empty());
+    }
+
+    #[test]
     fn a_hidden_system_shows_no_unknown_systems() {
         let mut doc = chain();
         add_sig(&mut doc, C, "ABC-123", SignatureGroup::Wormhole);
@@ -678,6 +693,31 @@ mod tests {
 
         let v = view(&doc, None);
         assert!(unknowns(&v).is_empty());
+    }
+
+    #[test]
+    fn a_signature_keyed_connection_is_sent_with_its_full_id_and_comes_back_in_commands() {
+        let mut doc = chain();
+        let founding = polarized_core::SignatureKey {
+            system_id: C,
+            sig_id: SigId::parse("ABC-123").unwrap(),
+        };
+        let founded = polarized_runtime::ConnectionId::founded(C, HOME, founding).unwrap();
+        doc.add_connection_by_id(founded, T).unwrap();
+
+        let v = view(&doc, None);
+        let line = v
+            .connections
+            .iter()
+            .find(|c| c.id == "30000142:31000709@30000142/ABC-123")
+            .expect("the signature-keyed connection is sent");
+        assert_eq!((line.a, line.b), (C.0, HOME.0));
+
+        // The ID the UI got back names the same connection in a command.
+        let parsed = crate::args::connection_id(&line.id).unwrap();
+        assert_eq!(parsed, founded);
+        doc.report_eol(parsed, Timestamp(2_000)).unwrap();
+        assert!(doc.state().unwrap().connections[&founded].eol.is_some());
     }
 
     fn card_of(view: &MapView, id: SystemId) -> &SystemCard {

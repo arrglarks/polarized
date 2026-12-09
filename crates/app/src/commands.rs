@@ -272,7 +272,8 @@ pub async fn preview_missing_removal(
 }
 
 /// Sets the sig ID and hole type of the wormhole in `system_id` at one end
-/// of `connection` (`"low:high"`). Blank values clear them.
+/// of `connection` (its ID, as in `ConnectionLine::id`). Blank values clear
+/// them.
 #[tauri::command]
 #[specta::specta]
 pub async fn set_wormhole(
@@ -322,9 +323,10 @@ pub async fn mark_collapsed(
     shell.mark_collapsed(map_id, connection).await
 }
 
-/// Previews removing a connection (`"low:high"`) by hand: the view's
-/// `removal` shows what it takes. `keep` is the end to keep when neither end
-/// reaches a home. Nothing is written until `confirm_removal`.
+/// Previews removing a connection (its ID, as in `ConnectionLine::id`) by
+/// hand: the view's `removal` shows what it takes. `keep` is the end to keep
+/// when neither end reaches a home. Nothing is written until
+/// `confirm_removal`.
 #[tauri::command]
 #[specta::specta]
 pub async fn preview_connection_removal(

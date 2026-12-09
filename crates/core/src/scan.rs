@@ -38,7 +38,7 @@ pub fn merge(existing: &[Signature], pasted: &[ParsedSig]) -> SigDiff {
             None => diff.added.push(sig),
             Some(known) => {
                 let known = ParsedSig {
-                    sig_id: known.sig_id.clone(),
+                    sig_id: known.sig_id,
                     scan_group: known.scan_group,
                     group: known.group,
                     name: known.name.clone(),
@@ -54,7 +54,7 @@ pub fn merge(existing: &[Signature], pasted: &[ParsedSig]) -> SigDiff {
     diff.missing = existing
         .iter()
         .filter(|e| !pasted.iter().any(|p| p.sig_id == e.sig_id))
-        .map(|e| e.sig_id.clone())
+        .map(|e| e.sig_id)
         .collect();
     diff
 }
@@ -63,7 +63,7 @@ pub fn merge(existing: &[Signature], pasted: &[ParsedSig]) -> SigDiff {
 /// replaced by an empty one, and signal strength never goes down.
 fn improve(known: &ParsedSig, pasted: &ParsedSig) -> ParsedSig {
     ParsedSig {
-        sig_id: known.sig_id.clone(),
+        sig_id: known.sig_id,
         scan_group: known.scan_group,
         group: match pasted.group {
             SignatureGroup::Unknown => known.group,

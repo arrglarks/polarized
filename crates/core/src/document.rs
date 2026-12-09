@@ -13,7 +13,8 @@
 //! homes        List<Int>  replaced whole by set_homes
 //! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool,
 //!                         "/removed_at" Int
-//! connections  Map        "<low:high>/first_seen" Int,
+//! connections  Map        "<id>/first_seen" Int, <id> as in ConnectionId:
+//!                         "low:high" or "low:high@<system>/<sig>",
 //!                         "/low_sig" "/low_hole" "/high_sig" "/high_hole" Str,
 //!                         "/eol" "/mass" "/collapsed" Bytes (an encoded report),
 //!                         "/removed_at" Int
@@ -441,8 +442,21 @@ impl MapDocument {
         first_seen: Timestamp,
     ) -> Result<ConnectionId, EditError> {
         let id = ConnectionId::new(a, b).map_err(EditError::SelfConnection)?;
-        self.require_system(a)?;
-        self.require_system(b)?;
+        self.add_connection_by_id(id, first_seen)
+    }
+
+    /// Adds the connection `id` to the map, bare or signature-keyed (ADR
+    /// 0010), as [`MapDocument::add_connection`] does. Both its systems must
+    /// already be on the map. A signature-keyed connection is its own
+    /// connection: it never merges with its pair's bare one or with one
+    /// founded on a different signature.
+    pub fn add_connection_by_id(
+        &mut self,
+        id: ConnectionId,
+        first_seen: Timestamp,
+    ) -> Result<ConnectionId, EditError> {
+        self.require_system(id.low())?;
+        self.require_system(id.high())?;
         let connections = self.collection(CONNECTIONS)?;
         let key = |field: &str| format!("{id}/{field}");
         if self

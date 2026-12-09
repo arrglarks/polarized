@@ -84,7 +84,8 @@ export const commands = {
 	previewMissingRemoval: (mapId: MapId, systemId: number, sigIds: string[], scope: PasteScope, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_missing_removal", { mapId, systemId, sigIds, scope }, options),
 	/**
 	 *  Sets the sig ID and hole type of the wormhole in `system_id` at one end
-	 *  of `connection` (`"low:high"`). Blank values clear them.
+	 *  of `connection` (its ID, as in `ConnectionLine::id`). Blank values clear
+	 *  them.
 	 */
 	setWormhole: (mapId: MapId, connection: string, systemId: number, sigId: string | null, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_wormhole", { mapId, connection, systemId, sigId, holeType }, options),
 	/**  Records that a connection was seen at end of life just now. */
@@ -96,9 +97,10 @@ export const commands = {
 	/**  Overrides when a connection was first seen. */
 	setFirstSeen: (mapId: MapId, connection: string, at: UtcMillis, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_first_seen", { mapId, connection, at }, options),
 	/**
-	 *  Previews removing a connection (`"low:high"`) by hand: the view's
-	 *  `removal` shows what it takes. `keep` is the end to keep when neither end
-	 *  reaches a home. Nothing is written until `confirm_removal`.
+	 *  Previews removing a connection (its ID, as in `ConnectionLine::id`) by
+	 *  hand: the view's `removal` shows what it takes. `keep` is the end to keep
+	 *  when neither end reaches a home. Nothing is written until
+	 *  `confirm_removal`.
 	 */
 	previewConnectionRemoval: (mapId: MapId, connection: string, keep: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_connection_removal", { mapId, connection, keep }, options),
 	/**
@@ -229,7 +231,12 @@ export type CommandError = {
 
 /**  A connection between two systems on the map. */
 export type ConnectionLine = {
-	/**  `"<low>:<high>"`, the same whichever way it was jumped. */
+	/**
+	 *  `"<low>:<high>"`, the same whichever way it was jumped, or
+	 *  `"<low>:<high>@<system>/<sig ID>"` for a connection created from a
+	 *  signature (its founding signature). Opaque to the UI: pass it back
+	 *  as is in commands.
+	 */
 	id: string,
 	/**  The lower system ID. */
 	a: number,

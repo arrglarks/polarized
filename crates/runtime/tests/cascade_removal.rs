@@ -36,7 +36,7 @@ async fn claim(member: &Member, connection: ConnectionId, system: SystemId, sig:
     member
         .set_signature(
             system,
-            sig_id.clone(),
+            sig_id,
             ScanGroup::CosmicSignature,
             SignatureGroup::Wormhole,
             None,

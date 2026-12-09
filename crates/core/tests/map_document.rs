@@ -394,6 +394,45 @@ fn save_and_load_keep_all_state() {
 }
 
 #[test]
+fn a_signature_keyed_connection_is_its_own_connection_and_survives_save_and_sync() {
+    let (mut a, mut b) = two_members();
+    let bare = a.add_connection(HOME, OUT, t(2_000)).unwrap();
+    let founded = ConnectionId::founded(HOME, OUT, key(HOME, "ABC-123")).unwrap();
+    assert_eq!(a.add_connection_by_id(founded, t(2_100)), Ok(founded));
+    a.set_wormhole(founded, HOME, &wormhole("ABC-123", "H296"))
+        .unwrap();
+    a.report_eol(founded, t(2_200)).unwrap();
+
+    let state = a.state().unwrap();
+    assert_eq!(state.connections.len(), 2);
+    let read = &state.connections[&founded];
+    assert_eq!(read.id.to_string(), "30000142:31000005@31000005/ABC-123");
+    assert_eq!(read.first_seen, t(2_100));
+    assert_eq!(read.wormhole_in(HOME), Some(&wormhole("ABC-123", "H296")));
+    assert!(read.eol.is_some());
+    let untouched = &state.connections[&bare];
+    assert_eq!(untouched.first_seen, t(2_000));
+    assert_eq!(untouched.wormhole_in(HOME), Some(&Wormhole::default()));
+    assert_eq!(untouched.eol, None);
+
+    let loaded = MapDocument::load(a.id(), actor(1), &a.save()).unwrap();
+    assert_eq!(loaded.state().unwrap(), state);
+    sync(&mut a, &mut b);
+    assert_eq!(b.state().unwrap(), state);
+}
+
+#[test]
+fn a_signature_keyed_connection_needs_both_systems_on_the_map() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    doc.put_system(&System::new(HOME, t(1_000))).unwrap();
+    let founded = ConnectionId::founded(HOME, OUT, key(HOME, "ABC-123")).unwrap();
+    assert_eq!(
+        doc.add_connection_by_id(founded, t(2_000)),
+        Err(EditError::UnknownSystem(OUT))
+    );
+}
+
+#[test]
 fn load_refuses_another_map_or_epoch() {
     let mut doc = busy_map();
     let bytes = doc.save();
