@@ -555,7 +555,7 @@ impl Member {
         keep: Option<SystemId>,
         at: Timestamp,
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
-        self.cascade(at, move |state| {
+        self.write_removal(at, move |state| {
             Ok(cascade_removal(state, id, keep)?.removing_connection(state))
         })
         .await
@@ -575,7 +575,7 @@ impl Member {
         key: SignatureKey,
         at: Timestamp,
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
-        self.cascade(at, move |state| {
+        self.write_removal(at, move |state| {
             Ok(signature_cascade(state, &key)?.removing_signature(key))
         })
         .await
@@ -596,7 +596,7 @@ impl Member {
         only_sparing: bool,
         at: Timestamp,
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
-        self.cascade(at, move |state| {
+        self.write_removal(at, move |state| {
             let mut sig_ids = sig_ids.into_iter().collect();
             if only_sparing {
                 sig_ids = sparing_signatures(state, system, &sig_ids);
@@ -609,7 +609,7 @@ impl Member {
     /// Writes the [`Removal`] that `plan` works out from the current map, in
     /// one commit. Every cascade removal trigger goes through here; a
     /// `plan` that refuses writes nothing.
-    async fn cascade(
+    async fn write_removal(
         &self,
         at: Timestamp,
         plan: impl FnOnce(&MapState) -> Result<Removal, CascadeError> + Send + 'static,
