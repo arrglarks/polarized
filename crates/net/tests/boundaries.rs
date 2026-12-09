@@ -1,6 +1,7 @@
 //! `net` never touches the file system and depends on nothing that dials
-//! anything (security invariant 1). The Arti transport (#53) will be the one
-//! deliberate exception and must extend these lists knowingly.
+//! anything (security invariant 1). The Arti transport (#53) lives in its
+//! own crate, `crates/net-arti`, so these lists stay as they are; that
+//! crate has its own boundaries test.
 
 use std::path::Path;
 

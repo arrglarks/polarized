@@ -1,0 +1,41 @@
+[package]
+name = "polarized-net-arti"
+description = "Polarized's real transport: one onion service per map over one embedded Arti Tor client (ADR 0003)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Pinned exactly: Arti breaks lower-level APIs between monthly releases.
+# No native-tls (OpenSSL) and no `static` (vendored OpenSSL); SQLite is
+# bundled. See docs/research/arti-onion-services.md.
+arti-client = { version = "=0.49.0", default-features = false, features = [
+    "tokio",
+    "rustls",
+    "static-sqlite",
+    "compression",
+    "onion-service-client",
+    "onion-service-service",
+] }
+futures = "0.3"
+polarized-core = { path = "../core" }
+polarized-net = { path = "../net" }
+# ring, not aws-lc-rs: aws-lc-rs wants CMake (and NASM on some Windows
+# setups) in CI; ring needs only the C compiler Arti's compression and
+# bundled SQLite need anyway.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+# Arti's own sub-crates, for what `arti-client` doesn't re-export without
+# `experimental-api`: answering stream requests on our services and
+# creating a service's key before bootstrap. Same exact pin as arti-client.
+tor-cell = "=0.49.0"
+tor-hsservice = "=0.49.0"
+tor-keymgr = { version = "=0.49.0", default-features = false, features = ["keymgr"] }
+tor-proto = { version = "=0.49.0", default-features = false, features = ["hs-service"] }
+tor-rtcompat = { version = "=0.49.0", default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
