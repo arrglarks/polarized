@@ -10,6 +10,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Full debug info for the Arti dependency tree fills the Linux runner's
+  # disk (the linker dies with a bus error). Line tables keep backtraces.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   check:
