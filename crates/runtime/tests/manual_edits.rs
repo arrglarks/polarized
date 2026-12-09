@@ -2,14 +2,14 @@
 //! pins and connections, plus labels and notes.
 
 use polarized_core::{ConnectionId, EditError, LastHome, MapName, SystemId, Timestamp};
-use polarized_runtime::{Installation, Member, MemberError};
+use polarized_runtime::{Installation, Member, MemberError, Offline};
 
 const A: SystemId = SystemId(31000001);
 const B: SystemId = SystemId(31000002);
 const C: SystemId = SystemId(31000003);
 
 async fn member(dir: &std::path::Path) -> (Installation, Member) {
-    let installation = Installation::open(dir).await.unwrap();
+    let installation = Installation::open(dir, Offline).await.unwrap();
     let member = installation
         .create_map(MapName::new("Home".into()).unwrap())
         .await

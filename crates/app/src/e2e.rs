@@ -1,21 +1,31 @@
 //! The end-to-end tests' seam (feature `e2e`, debug builds only): command
-//! line options that point the app at a throwaway data directory and at a
+//! line options that point the app at a throwaway data directory, at a
 //! fake EVE SSO and ESI (`polarized_esi::fake::FakeSso`, run by
-//! `examples/fake_eve.rs`) instead of CCP.
+//! `examples/fake_eve.rs`) instead of CCP, and at a local test network
+//! instead of Tor.
 //!
 //! - `--e2e-data-dir <path>`: the data directory, instead of the OS one.
 //! - `--e2e-fake-eve <url>`: the fake's URL. Logins go to its SSO, which
 //!   logs in at once through a plain HTTP "browser", refresh tokens stay in
 //!   memory, and characters are polled from its ESI.
+//! - `--e2e-network <dir>`: share maps over [`transport::LocalTransport`]
+//!   (TCP on 127.0.0.1, services found through files in `<dir>`) instead
+//!   of Tor, with Tor shown as ready. App instances given the same `<dir>`
+//!   reach each other. Without it the app uses Tor as usual.
 //!
-//! The release build never has this module, so it only ever talks to CCP.
+//! The release build never has this module, so it only ever talks to CCP,
+//! and to peers only over Tor.
+
+mod transport;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use polarized_net_arti::TorStatus;
+
 use polarized_esi::fake::{HttpBrowser, MemoryKeychain, esi_config_at, sso_config_at};
 
-use crate::Login;
+use crate::{Login, Network};
 
 #[cfg(not(debug_assertions))]
 compile_error!("the `e2e` feature is for end-to-end tests of debug builds only");
@@ -25,6 +35,7 @@ compile_error!("the `e2e` feature is for end-to-end tests of debug builds only")
 pub struct Overrides {
     pub data_dir: Option<PathBuf>,
     pub fake_eve: Option<url::Url>,
+    pub network: Option<PathBuf>,
 }
 
 impl Overrides {
@@ -36,6 +47,7 @@ impl Overrides {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--e2e-data-dir" => overrides.data_dir = args.next().map(PathBuf::from),
+                "--e2e-network" => overrides.network = args.next().map(PathBuf::from),
                 "--e2e-fake-eve" => {
                     let value = args.next().unwrap_or_default();
                     let url = url::Url::parse(&value)
@@ -57,5 +69,17 @@ impl Overrides {
             keychain: Arc::new(MemoryKeychain::default()),
             browser: Arc::new(HttpBrowser),
         })
+    }
+
+    /// The local test network, if one was given, with Tor shown as ready.
+    pub fn network(&self) -> Option<std::io::Result<Network>> {
+        let dir = self.network.clone()?;
+        Some(transport::LocalTransport::new(dir).map(|transport| {
+            let (_, tor) = tokio::sync::watch::channel(TorStatus::Ready);
+            Network {
+                transport: Arc::new(transport),
+                tor,
+            }
+        }))
     }
 }

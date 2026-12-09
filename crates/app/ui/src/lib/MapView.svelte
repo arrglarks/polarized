@@ -59,8 +59,8 @@
   let nodes = $state.raw<SystemNode[]>([]);
   let edges = $state.raw<ConnectionPath[]>([]);
 
-  // Where your characters are. Peers' staleness (M2) is worked out from
-  // `last_heard_at` on the clock's tick, so time alone never needs a push.
+  // Where your characters and your peers' are. Rust says which are stale;
+  // a stale peer's age counts up on the clock's tick.
   let presence = $state.raw<Presence | null>(null);
   onMount(() =>
     subscribe(events.presence, commands.getPresence, (v) => (presence = v), onError),

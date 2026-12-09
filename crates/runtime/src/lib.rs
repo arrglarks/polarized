@@ -8,9 +8,9 @@
 //! ```no_run
 //! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
 //! use polarized_core::{MapName, System, SystemId, Timestamp};
-//! use polarized_runtime::{Installation, Status};
+//! use polarized_runtime::{Installation, Offline, Status};
 //!
-//! let installation = Installation::open("/path/to/data").await?;
+//! let installation = Installation::open("/path/to/data", Offline).await?;
 //! let member = installation.create_map(MapName::new("Home".into())?).await?;
 //! let mut status = member.status();
 //! member.put_system(System::new(SystemId(31000001), Timestamp(0))).await?; // on disk now
@@ -20,12 +20,14 @@
 //! # Ok(()) }
 //! ```
 //!
-//! - [`Installation::open`] takes a data directory (see `polarized-store`),
-//!   loads every map in it and returns with each one editable. There's no
-//!   transport in M1, so the installation is a single-player mapper.
+//! - [`Installation::open`] takes a data directory (see `polarized-store`)
+//!   and a [`Transport`], loads every map in it and returns with each one
+//!   editable (offline first). With [`Offline`], which never connects, the
+//!   installation is a single-player mapper.
 //! - Each map is a [`Member`]: a cheap, cloneable handle to **one actor task**
-//!   that exclusively owns the map's document and files. Edits and reads reach
-//!   it over a channel, never through a shared lock.
+//!   that exclusively owns the map's document and files. Edits, reads and
+//!   peers' sync messages reach it over a channel, never through a shared
+//!   lock.
 //! - Edits return once persisted and send one [`Status::Changed`] each.
 //! - Auto-mapping: [`Member::record_jump`] adds a character's jump when it
 //!   went through a wormhole (`core`'s `should_map_jump`, given gate data
@@ -45,33 +47,87 @@
 //! and on clean shutdown, the actor folds them into a new snapshot. On open,
 //! change files left by a crash are applied again.
 //!
-//! # Not here yet
+//! # Sharing a map
 //!
-//! M2 adds the transport: `open` gains a transport argument, and per-peer sync
-//! sessions send their work to the same actor queue edits use. `join(invite)`,
-//! `leave` and the Tor bootstrap stream come in later tickets.
+//! - [`Member::invite`] gives an [`Invite`] listing this member's onion
+//!   address first, then its known peers, the most recently connected
+//!   first (kept in that order in `map.json`, so it survives restarts).
+//! - [`Installation::join`] writes the map's directory (secret, onion
+//!   nickname, actor ID, the invite's addresses as known peers) at once and
+//!   starts a member with no document. Characters start switched off. The
+//!   epoch of the first peer to accept it is adopted; nothing from a peer
+//!   reaches disk before that `Accept`.
+//! - Every map listens on the transport and dials its known peers once its
+//!   service is up, then every [`REDIAL_INTERVAL`] while disconnected. Known
+//!   peers are the invite's addresses plus every address that completed a
+//!   handshake (`map.json`). There is one session per peer; when both sides
+//!   dial at once, the connection dialed by the smaller onion address is
+//!   kept.
+//! - After `Accept`, Automerge sync messages go both ways until neither side
+//!   has anything left to send, and again after every change. Incoming
+//!   changes are persisted once per message; each peer's sync state is kept
+//!   in `epochs/<seq>-<id>/sync/<onion address>.bin`, so the next session
+//!   carries on where the last one stopped.
+//! - The status stream reports each peer's [`PeerState`] and
+//!   [`Status::Synced`]; [`Member::peers`] has the current picture. A peer
+//!   on another epoch is only reported as refused.
+//! - [`Installation::leave`] stops the map, takes its onion service down,
+//!   asks the transport to forget it and deletes `maps/<map_id>/`. Nothing is
+//!   announced to the other members, apart from an empty presence snapshot.
+//!
+//! # Presence
+//!
+//! Members show each other their characters (Decide: presence, #30), in
+//! memory only: presence never reaches the map or the disk.
+//!
+//! - [`Member::set_presence`] sets this member's own characters switched on
+//!   for the map. Each peer gets them right after `Accept` (before any sync
+//!   message), on change (at most once per [`PRESENCE_INTERVAL`]), every
+//!   [`PRESENCE_HEARTBEAT`], and as an empty snapshot when the map stops
+//!   (quit, leave).
+//! - [`Member::presence`] is a watch stream of the peers' characters
+//!   ([`PeerCharacter`]), each once, from the newest snapshot that has it.
+//!   A peer's characters go stale [`PRESENCE_STALE_AFTER`] its last
+//!   snapshot or as soon as its connection drops, and are removed
+//!   [`PRESENCE_EXPIRES_AFTER`] it.
+//! - Snapshots from a peer that come faster than one per
+//!   [`PRESENCE_INTERVAL`], after a burst of [`PRESENCE_BURST`], or out of
+//!   order are dropped. An oversized one closes the session.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, ReadError};
 use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecret};
 use tokio::task::JoinHandle;
 
 mod member;
+mod network;
+mod offline;
+mod presence;
 
-pub use member::{Member, ScanApplied, Status, UnusableScan};
+pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
+pub use network::REDIAL_INTERVAL;
+pub use offline::Offline;
 pub use polarized_core::{
-    Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Estimate, GateGraph, HoleType,
-    HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName,
-    InvalidSigId, LastHome, MapId, MapName, MapState, MassState, ScanGroup, SigId, Signature,
-    SignatureGroup, SkippedLine, SystemId, TargetClass, Timestamp, Wormhole, estimate,
+    Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Epoch, Estimate, GateGraph,
+    HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType, InvalidMapId,
+    InvalidMapName, InvalidSigId, LastHome, MapId, MapName, MapState, MassState, ScanGroup, SigId,
+    Signature, SignatureGroup, SkippedLine, SystemId, TargetClass, Timestamp, Wormhole, estimate,
     looks_like_scanner_paste, pair_info,
 };
+pub use polarized_net::{
+    BoxFuture, BoxedStream, CharacterPresence, Invite, InviteError, Listener, Location,
+    MemoryNetwork, MemoryTransport, OnionAddr, Transport,
+};
 pub use polarized_store::{Character, Settings, StoreError};
+pub use presence::{
+    MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
+    PRESENCE_STALE_AFTER, PeerCharacter,
+};
 
 /// How long [`Installation::shutdown`] waits for every map to stop.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -82,9 +138,17 @@ pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Methods take `&self`, so it can sit in shared app state. Holds the data
 /// directory's `LOCK` until [`Installation::shutdown`] (or until it and every
 /// [`Member`] are dropped).
-#[derive(Debug)]
 pub struct Installation {
     state: Mutex<State>,
+    transport: Arc<dyn Transport>,
+}
+
+impl fmt::Debug for Installation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Installation")
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -96,21 +160,56 @@ struct State {
     members: BTreeMap<MapId, Running>,
 }
 
+/// A running map: its actor and its network task.
 #[derive(Debug)]
 struct Running {
     member: Member,
     task: JoinHandle<Result<(), StoreError>>,
+    network: JoinHandle<()>,
+    /// Tells the network side to stop.
+    closing: tokio::sync::watch::Sender<bool>,
+    nickname: String,
+}
+
+impl Running {
+    /// Asks the network side to stop: each session sends its peer an empty
+    /// presence snapshot, then closes.
+    fn begin_stop_network(&self) {
+        self.closing.send_replace(true);
+    }
+
+    /// Stops the network side: the listener goes down and every session
+    /// closes, after saying goodbye if that is done by `deadline`.
+    async fn stop_network(&mut self, deadline: tokio::time::Instant) {
+        self.begin_stop_network();
+        if tokio::time::timeout_at(deadline, &mut self.network)
+            .await
+            .is_err()
+        {
+            self.network.abort();
+            let _ = (&mut self.network).await;
+        }
+    }
+}
+
+/// When a network side asked to stop now gives up saying goodbye.
+fn goodbye_deadline() -> tokio::time::Instant {
+    tokio::time::Instant::now() + network::GOODBYE_TIMEOUT
 }
 
 impl Installation {
     /// Opens the installation in `data_dir`, creating it if needed, and starts
-    /// every map in it.
+    /// every map in it, each listening and dialing on `transport`.
     ///
-    /// Works fully offline: it returns once the maps are loaded from disk.
-    /// Fails if another installation has the directory open
-    /// ([`OpenError::Locked`]) or it was written by a newer version
-    /// ([`OpenError::NewerFormat`]).
-    pub async fn open(data_dir: impl Into<PathBuf>) -> Result<Self, OpenError> {
+    /// Works fully offline: it returns once the maps are loaded from disk,
+    /// without waiting for the transport. Fails if another installation has
+    /// the directory open ([`OpenError::Locked`]) or it was written by a newer
+    /// version ([`OpenError::NewerFormat`]).
+    pub async fn open(
+        data_dir: impl Into<PathBuf>,
+        transport: impl Transport,
+    ) -> Result<Self, OpenError> {
+        let transport: Arc<dyn Transport> = Arc::new(transport);
         let root = data_dir.into();
         let (dir, maps) = tokio::task::spawn_blocking(move || {
             let dir = DataDir::open(root)?;
@@ -127,8 +226,8 @@ impl Installation {
         let members = maps
             .into_iter()
             .map(|(doc, files)| {
-                let (member, task) = member::spawn(doc, files);
-                (member.map_id(), Running { member, task })
+                let running = start(doc, files, &transport);
+                (running.member.map_id(), running)
             })
             .collect();
         Ok(Self {
@@ -137,6 +236,7 @@ impl Installation {
                 record_at_shutdown: InstallationRecord::default(),
                 members,
             }),
+            transport,
         })
     }
 
@@ -234,7 +334,7 @@ impl Installation {
         let mut doc = MapDocument::create(map_id, name, actor_id.clone());
         let record = MapRecord {
             map_id,
-            epoch: doc.id().epoch,
+            epoch: Some(doc.id().epoch),
             onion_nickname: onion_nickname(),
             actor_id,
             secret: MapSecret(random()),
@@ -242,44 +342,120 @@ impl Installation {
             // The app decides who starts switched on, so a character is
             // never switched on in a second map unasked.
             switch_default: false,
+            known_peers: Vec::new(),
         };
         let snapshot = doc.save();
         let files = tokio::task::spawn_blocking(move || dir.create_map(&record, &snapshot))
             .await
             .expect("creating a map panicked")?;
+        self.register(doc, files)
+            .await
+            .ok_or(CreateMapError::ShutDown)
+    }
 
-        let (member, task) = member::spawn(doc, files);
-        let running = Running {
-            member: member.clone(),
-            task,
+    /// Joins the map `invite` is for: writes the map's directory (its secret,
+    /// a new onion nickname and actor ID, and the invite's addresses as known
+    /// peers) before returning, and starts its member, which dials those
+    /// addresses.
+    ///
+    /// The member has no document until a peer accepts it: until then reads
+    /// fail with [`MemberError::Read`] and edits with
+    /// [`EditError::NotInitialised`]. Characters start switched off.
+    pub async fn join(&self, invite: Invite) -> Result<Member, JoinError> {
+        let map_id = invite.map_id();
+        let dir = {
+            let state = self.lock();
+            if state.members.contains_key(&map_id) {
+                return Err(JoinError::AlreadyMember);
+            }
+            state.data_dir.clone().ok_or(JoinError::ShutDown)?
         };
+        let record = MapRecord {
+            map_id,
+            epoch: None,
+            onion_nickname: onion_nickname(),
+            actor_id: ActorId(random::<16>().to_vec()),
+            secret: MapSecret(invite.secret().0),
+            switches: BTreeMap::new(),
+            switch_default: false,
+            known_peers: invite
+                .addresses()
+                .iter()
+                .map(|a| a.as_str().to_owned())
+                .collect(),
+        };
+        let doc = member::not_yet_arrived(&record);
+        let files = tokio::task::spawn_blocking(move || dir.join_map(&record))
+            .await
+            .expect("joining a map panicked")?;
+        self.register(doc, files).await.ok_or(JoinError::ShutDown)
+    }
+
+    /// Starts a new map's member and network and adds it to the running
+    /// maps. `None` if the installation shut down meanwhile; the map is on
+    /// disk and starts with the next open.
+    async fn register(&self, doc: MapDocument, files: MapFiles) -> Option<Member> {
+        let running = start(doc, files, &self.transport);
+        let member = running.member.clone();
         let shut_down = {
             let mut state = self.lock();
             if state.data_dir.is_some() {
-                state.members.insert(map_id, running);
+                state.members.insert(member.map_id(), running);
                 None
             } else {
                 Some(running)
             }
         };
-        if let Some(running) = shut_down {
-            // Shut down while the map was being written. It's on disk and
-            // starts with the next open.
+        if let Some(mut running) = shut_down {
+            running.stop_network(goodbye_deadline()).await;
             running.member.stop().await;
             let _ = running.task.await;
-            return Err(CreateMapError::ShutDown);
+            return None;
         }
-        Ok(member)
+        Some(member)
     }
 
-    /// Compacts every map and stops its actor, waiting at most
+    /// Leaves the map `map_id`: stops its member (later calls on it fail with
+    /// [`MemberError::Stopped`]), takes its onion service down, asks the
+    /// transport to forget it, and deletes `maps/<map_id>/` with everything
+    /// in it. Nothing is announced to the other members; they find this
+    /// member unreachable.
+    pub async fn leave(&self, map_id: MapId) -> Result<(), LeaveError> {
+        let mut running = {
+            let mut state = self.lock();
+            if state.data_dir.is_none() {
+                return Err(LeaveError::ShutDown);
+            }
+            state
+                .members
+                .remove(&map_id)
+                .ok_or(LeaveError::UnknownMap)?
+        };
+        running.stop_network(goodbye_deadline()).await;
+        let files = running.member.leave().await;
+        let _ = (&mut running.task).await;
+        self.transport
+            .forget(map_id, &running.nickname)
+            .await
+            .map_err(LeaveError::Transport)?;
+        let Some(files) = files else {
+            // The actor had already stopped (it can't without shutdown).
+            return Err(LeaveError::ShutDown);
+        };
+        tokio::task::spawn_blocking(move || files.remove())
+            .await
+            .expect("deleting a map panicked")?;
+        Ok(())
+    }
+
+    /// Compacts every map and stops its actor and network, waiting at most
     /// [`SHUTDOWN_TIMEOUT`]. Edits already sent are finished first; later
     /// calls on any [`Member`] fail with [`MemberError::Stopped`].
     ///
     /// Releases the data directory's `LOCK` once every actor has stopped.
     /// Calling it again does nothing.
     pub async fn shutdown(&self) -> Result<(), ShutdownError> {
-        let (members, dir) = {
+        let (mut members, dir) = {
             let mut state = self.lock();
             if let Some(dir) = &state.data_dir {
                 state.record_at_shutdown = dir.installation();
@@ -290,6 +466,11 @@ impl Installation {
 
         let deadline = tokio::time::Instant::now() + SHUTDOWN_TIMEOUT;
         for running in members.values() {
+            running.begin_stop_network();
+        }
+        let goodbye = goodbye_deadline().min(deadline);
+        for running in members.values_mut() {
+            running.stop_network(goodbye).await;
             let _ = tokio::time::timeout_at(deadline, running.member.stop()).await;
         }
         let mut unfinished = Vec::new();
@@ -316,17 +497,46 @@ impl Installation {
     }
 }
 
-/// Loads a map's snapshot and applies every change file left after it.
+/// Starts a map's actor and its network task.
+fn start(doc: MapDocument, files: MapFiles, transport: &Arc<dyn Transport>) -> Running {
+    let record = files.record();
+    let nickname = record.onion_nickname.clone();
+    let map_id = record.map_id;
+    let secret = polarized_net::MapSecret(record.secret.0);
+    let (member, task) = member::spawn(doc, files);
+    let (closing, closing_rx) = tokio::sync::watch::channel(false);
+    let network = network::Network {
+        map_id,
+        nickname: nickname.clone(),
+        secret,
+        transport: transport.clone(),
+        member: member.clone(),
+        closing: closing_rx,
+    };
+    let network = tokio::spawn(network.run());
+    Running {
+        member,
+        task,
+        network,
+        closing,
+        nickname,
+    }
+}
+
+/// Loads a map's snapshot and applies every change file left after it. A
+/// joined map whose document hasn't arrived gets an empty one.
 fn load_document(files: &MapFiles) -> Result<MapDocument, OpenError> {
     let record = files.record();
     let corrupt = |error| OpenError::CorruptMap {
         map_id: record.map_id,
         error,
     };
-    let stored = files.load()?;
+    let (Some(epoch), Some(stored)) = (record.epoch, files.load()?) else {
+        return Ok(member::not_yet_arrived(record));
+    };
     let id = DocumentId {
         map_id: record.map_id,
-        epoch: record.epoch,
+        epoch,
     };
     let mut doc =
         MapDocument::load(id, record.actor_id.clone(), &stored.snapshot).map_err(corrupt)?;
@@ -336,6 +546,14 @@ fn load_document(files: &MapFiles) -> Result<MapDocument, OpenError> {
     // Everything loaded is already on disk; start counting new changes here.
     let _ = doc.save_incremental();
     Ok(doc)
+}
+
+/// The current time, as the map stores it.
+pub(crate) fn now() -> Timestamp {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    Timestamp(i64::try_from(millis).unwrap_or(i64::MAX))
 }
 
 fn random<const N: usize>() -> [u8; N] {
@@ -533,3 +751,79 @@ impl fmt::Display for ShutdownError {
 }
 
 impl std::error::Error for ShutdownError {}
+
+/// Error returned by [`Installation::join`].
+#[derive(Debug)]
+pub enum JoinError {
+    /// This installation is already in the map.
+    AlreadyMember,
+    /// The installation has been shut down.
+    ShutDown,
+    Store(StoreError),
+}
+
+impl From<StoreError> for JoinError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+impl fmt::Display for JoinError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AlreadyMember => f.write_str("you are already in this map"),
+            Self::ShutDown => f.write_str("the installation has been shut down"),
+            Self::Store(e) => write!(f, "the map couldn't be written: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for JoinError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Store(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+/// Error returned by [`Installation::leave`].
+#[derive(Debug)]
+pub enum LeaveError {
+    /// This installation isn't in the map.
+    UnknownMap,
+    /// The installation has been shut down.
+    ShutDown,
+    /// The transport couldn't forget the map's onion service. The map has
+    /// stopped but its directory is still there.
+    Transport(std::io::Error),
+    /// The map's directory couldn't be deleted.
+    Store(StoreError),
+}
+
+impl From<StoreError> for LeaveError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+impl fmt::Display for LeaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownMap => f.write_str("you aren't in this map"),
+            Self::ShutDown => f.write_str("the installation has been shut down"),
+            Self::Transport(e) => write!(f, "the map's onion service couldn't be removed: {e}"),
+            Self::Store(e) => write!(f, "the map's files couldn't be deleted: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for LeaveError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Transport(e) => Some(e),
+            Self::Store(e) => Some(e),
+            _ => None,
+        }
+    }
+}

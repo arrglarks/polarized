@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polarized_app::topic::{self, ActiveMapView, MapView, SystemCard, UiMapId};
-use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
+use polarized_app::{ErrorKind, Login, OpenOptions, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
 
@@ -375,11 +375,14 @@ async fn an_edit_is_pushed_at_once() {
 #[tokio::test]
 async fn a_burst_of_edits_is_combined_into_at_most_two_pushes() {
     let tmp = tempfile::tempdir().unwrap();
-    let shell = Shell::open_with_window(
+    let shell = Shell::open_with(
         tmp.path(),
         Recorder::default(),
         offline_login(),
-        Duration::from_secs(1),
+        OpenOptions {
+            combine_window: Duration::from_secs(1),
+            ..OpenOptions::default()
+        },
     )
     .await
     .unwrap();

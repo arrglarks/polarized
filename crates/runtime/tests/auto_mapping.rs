@@ -2,7 +2,7 @@
 //! character's switch for a map.
 
 use polarized_core::{ConnectionId, GateGraph, MapName, SystemId, Timestamp};
-use polarized_runtime::{Installation, Member};
+use polarized_runtime::{Installation, Member, Offline};
 
 /// Two k-space systems joined by a stargate.
 const JITA: SystemId = SystemId(30000142);
@@ -25,7 +25,7 @@ impl GateGraph for Gates {
 
 /// A new map "Home" with both test characters switched on.
 async fn member(dir: &std::path::Path) -> (Installation, Member) {
-    let installation = Installation::open(dir).await.unwrap();
+    let installation = Installation::open(dir, Offline).await.unwrap();
     let member = installation
         .create_map_for(MapName::new("Home".into()).unwrap(), &[CHARACTER, OTHER])
         .await
@@ -133,7 +133,7 @@ const OTHER: u64 = 90000001;
 #[tokio::test]
 async fn a_map_created_here_has_only_the_given_characters_switched_on() {
     let tmp = tempfile::tempdir().unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     let name = MapName::new("Home".into()).unwrap();
 
     let member = installation
@@ -145,7 +145,7 @@ async fn a_map_created_here_has_only_the_given_characters_switched_on() {
     assert!(!member.is_switched_on(OTHER), "nor one logged in later");
     let map_id = member.map_id();
     installation.shutdown().await.unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     let member = installation.member(map_id).unwrap();
     assert!(member.is_switched_on(CHARACTER));
     assert!(!member.is_switched_on(OTHER));
@@ -163,14 +163,14 @@ async fn a_switch_turned_off_stays_off_after_a_restart() {
     assert!(member.is_switched_on(OTHER), "only that character");
     installation.shutdown().await.unwrap();
 
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     let member = installation.member(map_id).unwrap();
     assert!(!member.is_switched_on(CHARACTER));
     assert!(member.is_switched_on(OTHER));
     member.set_switch(CHARACTER, true).await.unwrap();
     installation.shutdown().await.unwrap();
 
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     assert!(
         installation
             .member(map_id)

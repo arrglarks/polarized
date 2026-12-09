@@ -38,6 +38,11 @@ pub enum ErrorKind {
     Login,
     /// The OS keychain, where refresh tokens are kept, couldn't be used.
     Keychain,
+    /// The network (Tor, or the map's onion service) isn't ready for this
+    /// yet. Trying again later may work.
+    Network,
+    /// The system clipboard couldn't be used.
+    Clipboard,
 }
 
 impl CommandError {

@@ -3,6 +3,8 @@
 
 use super::*;
 
+use polarized_runtime::{CharacterPresence, Location};
+
 impl<S: Sink> Shell<S> {
     /// The `presence` topic's current value.
     pub fn get_presence(&self) -> topic::Presence {
@@ -99,12 +101,35 @@ impl<S: Sink> Shared<S> {
         if moved {
             self.view_changed.notify_one();
         }
-        // The pusher compares with what it last pushed.
+        self.presence_may_have_changed();
+    }
+
+    /// Our characters or their switches may have changed: shares each
+    /// map's switched-on characters with its peers (the member sends only
+    /// changes) and wakes the `presence` pusher, which compares with what it
+    /// last pushed.
+    pub(super) fn presence_may_have_changed(&self) {
+        {
+            let model = self.model();
+            let list = self.characters.list();
+            for member in self.installation.members() {
+                let ours = list
+                    .iter()
+                    .filter(|c| member.is_switched_on(c.id))
+                    .filter_map(|c| {
+                        let Heard { presence, .. } = model.heard.get(&c.id)?;
+                        Some(shared_presence(c.id, &c.name, presence))
+                    })
+                    .collect();
+                member.set_presence(ours);
+            }
+        }
         self.presence_changed.notify_one();
     }
 
     /// The `presence` topic for `model`'s active map: our characters that
-    /// are switched on for it and have been polled.
+    /// are switched on for it and have been polled, and the characters its
+    /// peers share, by name.
     pub(super) fn presence_topic(&self, model: &Model) -> topic::Presence {
         let Some(member) = model.active.and_then(|id| self.installation.member(id)) else {
             return topic::Presence {
@@ -112,7 +137,7 @@ impl<S: Sink> Shared<S> {
                 characters: Vec::new(),
             };
         };
-        let characters = self
+        let mut characters: Vec<PresenceEntry> = self
             .characters
             .list()
             .into_iter()
@@ -138,6 +163,34 @@ impl<S: Sink> Shared<S> {
                 })
             })
             .collect();
+        for peer in member.presence().borrow().iter() {
+            let c = &peer.character;
+            // One of ours, also logged in elsewhere: ours is shown.
+            if characters
+                .iter()
+                .any(|e| e.character_id == CharacterId(c.character_id))
+            {
+                continue;
+            }
+            let location = c.location.as_ref().filter(|_| c.online);
+            characters.push(PresenceEntry {
+                character_id: CharacterId(c.character_id),
+                name: c.name.clone(),
+                ours: false,
+                online: c.online,
+                system_id: location.map(|l| l.system_id.0),
+                system_name: location.map(|l| map_view::system_name(l.system_id)),
+                ship_type_name: location
+                    .and_then(|l| Sde::embedded().ship_type_name(l.ship_type_id))
+                    .map(str::to_owned),
+                ship_name: location
+                    .map(|l| l.ship_name.clone())
+                    .filter(|n| !n.is_empty()),
+                last_heard_at: UtcMillis(peer.last_heard_at.0),
+                stale: peer.stale,
+            });
+        }
+        characters.sort_by_cached_key(|e| (e.name.to_lowercase(), e.character_id.0));
         topic::Presence {
             map_id: Some(member.map_id().into()),
             characters,
@@ -191,5 +244,32 @@ pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
             // `notified()` returns at once.
             tokio::time::sleep(PRESENCE_INTERVAL).await;
         }
+    }
+}
+
+/// What a map's peers are told about one of our characters: where it is
+/// only while it is online and its system and ship are known.
+fn shared_presence(
+    character_id: u64,
+    name: &str,
+    presence: &polarized_esi::Presence,
+) -> CharacterPresence {
+    let location = match (
+        presence.online,
+        presence.solar_system_id,
+        presence.ship_type_id,
+    ) {
+        (true, Some(system_id), Some(ship_type_id)) => Some(Location {
+            system_id: SystemId(system_id),
+            ship_type_id,
+            ship_name: presence.ship_name.clone().unwrap_or_default(),
+        }),
+        _ => None,
+    };
+    CharacterPresence {
+        character_id,
+        name: name.to_owned(),
+        online: presence.online,
+        location,
     }
 }

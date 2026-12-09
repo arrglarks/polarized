@@ -1,0 +1,481 @@
+//! The membership handshake (ADR 0006), over the in-memory transport.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use polarized_core::{Epoch, MapId};
+use polarized_net::{
+    Accepted, BoxedStream, FrameError, FrameReader, Gatekeeper, HANDSHAKE_TIMEOUT, HandshakeError,
+    MAX_PENDING_HANDSHAKES, MapSecret, Membership, MemoryNetwork, PeerMsg, Refusal, Transport,
+    dial,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::Instant;
+
+const MAP: MapId = MapId([1; 16]);
+const SECRET: MapSecret = MapSecret([2; 32]);
+
+fn epoch(seq: u32, id: u8) -> Epoch {
+    Epoch { seq, id: [id; 16] }
+}
+
+/// A member listening for `MAP` under `nickname`, on its own transport.
+struct Member {
+    network: MemoryNetwork,
+    membership: Membership,
+    gatekeeper: Arc<Gatekeeper>,
+    listener: polarized_net::Listener,
+}
+
+async fn member(network: &MemoryNetwork, nickname: &str, map: MapId, secret: MapSecret) -> Member {
+    let listener = network.transport().listen(map, nickname).await.unwrap();
+    let membership = Membership::new(map, &secret, listener.onion_addr().clone());
+    Member {
+        network: network.clone(),
+        gatekeeper: Arc::new(Gatekeeper::new(membership.clone())),
+        membership,
+        listener,
+    }
+}
+
+type Outcome = Result<Accepted<BoxedStream>, HandshakeError>;
+
+/// `dialer` dials `listener`'s address; both run their side of the
+/// handshake. Returns (dialer's outcome, listener's outcome).
+async fn handshake(
+    dialer: &Member,
+    dialer_epoch: Option<Epoch>,
+    listener: &mut Member,
+    listener_epoch: Option<Epoch>,
+) -> (Outcome, Outcome) {
+    let to = listener.membership.onion_addr().clone();
+    let stream = dialer.network.transport().dial(MAP, &to).await.unwrap();
+    let incoming = listener.listener.accept().await.unwrap();
+    tokio::join!(
+        dial(stream, &dialer.membership, &to, dialer_epoch),
+        listener.gatekeeper.accept(incoming, listener_epoch),
+    )
+}
+
+async fn pair() -> (Member, Member) {
+    let network = MemoryNetwork::new();
+    (
+        member(&network, "dialer", MAP, SECRET).await,
+        member(&network, "listener", MAP, SECRET).await,
+    )
+}
+
+#[tokio::test]
+async fn members_on_the_same_epoch_are_accepted_and_can_talk() {
+    let (d, mut l) = pair().await;
+    let e = epoch(1, 5);
+    let (dialed, accepted) = handshake(&d, Some(e), &mut l, Some(e)).await;
+    let mut dialed = dialed.unwrap();
+    let accepted = accepted.unwrap();
+
+    assert_eq!(dialed.epoch, e);
+    assert_eq!(accepted.epoch, e);
+    assert_eq!(&dialed.peer, l.membership.onion_addr());
+    assert_eq!(&accepted.peer, d.membership.onion_addr());
+
+    // The same stream carries peer messages afterwards.
+    polarized_net::write_msg(&mut dialed.stream, &PeerMsg::Sync(vec![1, 2]))
+        .await
+        .unwrap();
+    let mut reader = FrameReader::new(accepted.stream);
+    assert_eq!(reader.read().await.unwrap(), PeerMsg::Sync(vec![1, 2]));
+}
+
+#[tokio::test]
+async fn a_wrong_secret_is_closed_without_a_reason() {
+    let network = MemoryNetwork::new();
+    let d = member(&network, "dialer", MAP, MapSecret([9; 32])).await;
+    let mut l = member(&network, "listener", MAP, SECRET).await;
+    let e = epoch(1, 5);
+    let (dialed, accepted) = handshake(&d, Some(e), &mut l, Some(e)).await;
+    // The listener proves first; the dialer sees the proof is wrong and hangs
+    // up. Neither side accepts, and the listener never learns more.
+    assert!(
+        matches!(dialed, Err(HandshakeError::BadProof)),
+        "{dialed:?}"
+    );
+    assert!(
+        matches!(accepted, Err(HandshakeError::Frame(FrameError::Closed))),
+        "{accepted:?}"
+    );
+
+    // The other way round: a listener with the wrong secret.
+    let d = member(&network, "dialer2", MAP, SECRET).await;
+    let mut l = member(&network, "listener2", MAP, MapSecret([9; 32])).await;
+    let (dialed, accepted) = handshake(&d, Some(e), &mut l, Some(e)).await;
+    assert!(
+        matches!(dialed, Err(HandshakeError::BadProof)),
+        "{dialed:?}"
+    );
+    assert!(accepted.is_err());
+}
+
+#[tokio::test]
+async fn a_map_id_mismatch_is_closed_without_a_reason() {
+    let network = MemoryNetwork::new();
+    let d = member(&network, "dialer", MapId([7; 16]), SECRET).await;
+    let mut l = member(&network, "listener", MAP, SECRET).await;
+    let (dialed, accepted) = handshake(&d, None, &mut l, Some(epoch(1, 1))).await;
+    assert!(
+        matches!(accepted, Err(HandshakeError::WrongMap)),
+        "{accepted:?}"
+    );
+    // No bytes at all came back: the stream just closed.
+    assert!(
+        matches!(dialed, Err(HandshakeError::Frame(FrameError::Closed))),
+        "{dialed:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_relay_between_two_members_fails_on_the_dialed_address() {
+    let network = MemoryNetwork::new();
+    let a = member(&network, "a", MAP, SECRET).await;
+    let mut b = member(&network, "b", MAP, SECRET).await;
+    // M is not a member but its address got into A's peer list. It accepts
+    // A's stream, dials B and copies bytes both ways.
+    let mut m_listener = network.transport().listen(MAP, "mallory").await.unwrap();
+    let m_addr = m_listener.onion_addr().clone();
+    let relay_net = network.clone();
+    let b_addr = b.membership.onion_addr().clone();
+    tokio::spawn(async move {
+        let mut from_a = m_listener.accept().await.unwrap();
+        let mut to_b = relay_net.transport().dial(MAP, &b_addr).await.unwrap();
+        let _ = tokio::io::copy_bidirectional(&mut from_a, &mut to_b).await;
+    });
+
+    let e = epoch(1, 5);
+    let stream = network.transport().dial(MAP, &m_addr).await.unwrap();
+    let incoming_at_b = async { b.listener.accept().await.unwrap() };
+    let (dialed, accepted) = tokio::join!(dial(stream, &a.membership, &m_addr, Some(e)), async {
+        let s = incoming_at_b.await;
+        b.gatekeeper.accept(s, Some(e)).await
+    });
+    assert!(
+        matches!(accepted, Err(HandshakeError::WrongAddress)),
+        "{accepted:?}"
+    );
+    assert!(dialed.is_err(), "{dialed:?}");
+}
+
+#[tokio::test]
+async fn an_unknown_protocol_version_gets_unsupported_before_auth() {
+    let (_, mut l) = pair().await;
+    let to = l.membership.onion_addr().clone();
+    let mut stream = l.network.transport().dial(MAP, &to).await.unwrap();
+    let incoming = l.listener.accept().await.unwrap();
+    let gatekeeper = l.gatekeeper.clone();
+    let listener = tokio::spawn(async move { gatekeeper.accept(incoming, None).await });
+
+    // A Hello from a future version: only its first field, the version (a
+    // postcard varint), is readable to us. 2 is followed by junk.
+    let body = [2u8, 0xde, 0xad, 0xbe, 0xef];
+    stream
+        .write_all(&(body.len() as u32).to_be_bytes())
+        .await
+        .unwrap();
+    stream.write_all(&body).await.unwrap();
+
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply).await.unwrap();
+    // Frame: length, then ListenerMsg::Unsupported { min: 1, max: 1 }.
+    let len = u32::from_be_bytes(reply[..4].try_into().unwrap()) as usize;
+    assert_eq!(reply.len(), 4 + len);
+    let body = &reply[4..];
+    assert_eq!(
+        body,
+        &[1, 1, 1],
+        "Unsupported is variant 1, then min and max"
+    );
+    assert!(matches!(
+        listener.await.unwrap(),
+        Err(HandshakeError::UnsupportedVersion(2))
+    ));
+}
+
+#[tokio::test]
+async fn a_dialer_reports_unsupported() {
+    // A listener from the future answers our Hello with Unsupported 2..=3.
+    let (d, l) = pair().await;
+    let to = l.membership.onion_addr().clone();
+    let stream = d.network.transport().dial(MAP, &to).await.unwrap();
+    let mut listener = l.listener;
+    tokio::spawn(async move {
+        let mut s = listener.accept().await.unwrap();
+        let mut len = [0; 4];
+        s.read_exact(&mut len).await.unwrap();
+        let mut hello = vec![0; u32::from_be_bytes(len) as usize];
+        s.read_exact(&mut hello).await.unwrap();
+        s.write_all(&[0, 0, 0, 3, 1, 2, 3]).await.unwrap();
+        let _ = s.read(&mut [0]).await;
+    });
+    let dialed = dial(stream, &d.membership, &to, None).await;
+    assert!(
+        matches!(dialed, Err(HandshakeError::Unsupported { min: 2, max: 3 })),
+        "{dialed:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_handshake_times_out_after_30_seconds() {
+    let (d, mut l) = pair().await;
+    let to = l.membership.onion_addr().clone();
+
+    // A dialer that says nothing.
+    let _silent = d.network.transport().dial(MAP, &to).await.unwrap();
+    let incoming = l.listener.accept().await.unwrap();
+    let start = Instant::now();
+    let accepted = l.gatekeeper.accept(incoming, None).await;
+    assert!(
+        matches!(accepted, Err(HandshakeError::TimedOut)),
+        "{accepted:?}"
+    );
+    assert_eq!(start.elapsed(), HANDSHAKE_TIMEOUT);
+    assert_eq!(HANDSHAKE_TIMEOUT, Duration::from_secs(30));
+
+    // A listener that says nothing.
+    let stream = d.network.transport().dial(MAP, &to).await.unwrap();
+    let _silent = l.listener.accept().await.unwrap();
+    let start = Instant::now();
+    let dialed = dial(stream, &d.membership, &to, None).await;
+    assert!(
+        matches!(dialed, Err(HandshakeError::TimedOut)),
+        "{dialed:?}"
+    );
+    assert_eq!(start.elapsed(), HANDSHAKE_TIMEOUT);
+}
+
+#[tokio::test]
+async fn an_oversized_pre_auth_frame_closes_the_stream() {
+    let (_, mut l) = pair().await;
+    let to = l.membership.onion_addr().clone();
+    let mut stream = l.network.transport().dial(MAP, &to).await.unwrap();
+    let incoming = l.listener.accept().await.unwrap();
+    stream.write_all(&513u32.to_be_bytes()).await.unwrap();
+    stream.write_all(&[0; 513]).await.unwrap();
+    let accepted = l.gatekeeper.accept(incoming, None).await;
+    assert!(
+        matches!(
+            accepted,
+            Err(HandshakeError::Frame(FrameError::TooLarge {
+                len: 513,
+                max: 512
+            }))
+        ),
+        "{accepted:?}"
+    );
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).await.unwrap();
+    assert!(rest.is_empty(), "closed without a reply");
+}
+
+// --- Epochs (ADR 0002) ---
+
+#[tokio::test]
+async fn a_joiner_adopts_the_listeners_epoch() {
+    let (d, mut l) = pair().await;
+    let e = epoch(4, 8);
+    let (dialed, accepted) = handshake(&d, None, &mut l, Some(e)).await;
+    assert_eq!(dialed.unwrap().epoch, e);
+    assert_eq!(accepted.unwrap().epoch, e);
+}
+
+#[tokio::test]
+async fn an_empty_listener_adopts_the_dialers_epoch() {
+    let (d, mut l) = pair().await;
+    let e = epoch(4, 8);
+    let (dialed, accepted) = handshake(&d, Some(e), &mut l, None).await;
+    assert_eq!(dialed.unwrap().epoch, e);
+    assert_eq!(accepted.unwrap().epoch, e);
+}
+
+#[tokio::test]
+async fn two_empty_members_refuse_each_other() {
+    let (d, mut l) = pair().await;
+    let (dialed, accepted) = handshake(&d, None, &mut l, None).await;
+    let refused = |r: Outcome| match r {
+        Err(HandshakeError::Refused { refusal, .. }) => refusal,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refused(dialed), Refusal::NoDocument);
+    assert_eq!(refused(accepted), Refusal::NoDocument);
+}
+
+#[tokio::test]
+async fn the_peer_with_the_lower_seq_is_the_stale_one() {
+    let (d, mut l) = pair().await;
+    let (old, new) = (epoch(1, 1), epoch(2, 2));
+
+    // Stale dialer.
+    let (dialed, accepted) = handshake(&d, Some(old), &mut l, Some(new)).await;
+    match dialed {
+        Err(HandshakeError::Refused {
+            peer,
+            refusal: refusal @ Refusal::EpochMismatch { ours, theirs },
+        }) => {
+            assert_eq!(&peer, l.membership.onion_addr());
+            assert_eq!((ours, theirs), (old, new));
+            assert!(refusal.we_are_stale());
+        }
+        other => panic!("{other:?}"),
+    }
+    match accepted {
+        Err(HandshakeError::Refused {
+            peer,
+            refusal: refusal @ Refusal::EpochMismatch { ours, theirs },
+        }) => {
+            assert_eq!(&peer, d.membership.onion_addr());
+            assert_eq!((ours, theirs), (new, old));
+            assert!(!refusal.we_are_stale());
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // Stale listener.
+    let (dialed, accepted) = handshake(&d, Some(new), &mut l, Some(old)).await;
+    assert!(matches!(
+        dialed,
+        Err(HandshakeError::Refused { refusal: Refusal::EpochMismatch { ours, theirs }, .. })
+            if ours == new && theirs == old
+    ));
+    assert!(matches!(
+        accepted,
+        Err(HandshakeError::Refused { refusal, .. }) if refusal.we_are_stale()
+    ));
+}
+
+#[tokio::test]
+async fn equal_seq_with_a_different_id_is_refused() {
+    let (d, mut l) = pair().await;
+    let (a, b) = (epoch(3, 1), epoch(3, 2));
+    let (dialed, accepted) = handshake(&d, Some(a), &mut l, Some(b)).await;
+    for (outcome, ours, theirs) in [(dialed, a, b), (accepted, b, a)] {
+        match outcome {
+            Err(HandshakeError::Refused {
+                refusal: refusal @ Refusal::EpochMismatch { ours: o, theirs: t },
+                ..
+            }) => {
+                assert_eq!((o, t), (ours, theirs));
+                assert!(!refusal.we_are_stale());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+// --- Listener limits ---
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_unauthenticated_handshakes_are_limited() {
+    let (d, mut l) = pair().await;
+    let to = l.membership.onion_addr().clone();
+    let mut silent = Vec::new();
+    let mut pending = Vec::new();
+    for _ in 0..MAX_PENDING_HANDSHAKES {
+        silent.push(d.network.transport().dial(MAP, &to).await.unwrap());
+        let incoming = l.listener.accept().await.unwrap();
+        let gatekeeper = l.gatekeeper.clone();
+        pending.push(tokio::spawn(async move {
+            gatekeeper.accept(incoming, None).await
+        }));
+    }
+    tokio::task::yield_now().await;
+
+    // One more is turned away at once, without a reply.
+    let mut extra = d.network.transport().dial(MAP, &to).await.unwrap();
+    let incoming = l.listener.accept().await.unwrap();
+    let start = Instant::now();
+    let refused = l.gatekeeper.accept(incoming, None).await;
+    assert!(matches!(refused, Err(HandshakeError::Busy)), "{refused:?}");
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    let mut rest = Vec::new();
+    extra.read_to_end(&mut rest).await.unwrap();
+    assert!(rest.is_empty());
+
+    // Once the stalled ones time out, a real member gets through.
+    for p in pending {
+        assert!(matches!(p.await.unwrap(), Err(HandshakeError::TimedOut)));
+    }
+    let e = epoch(1, 1);
+    let (dialed, accepted) = handshake(&d, Some(e), &mut l, Some(e)).await;
+    assert!(dialed.is_ok() && accepted.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn repeated_failures_make_the_listener_back_off() {
+    let network = MemoryNetwork::new();
+    let stranger = member(&network, "stranger", MAP, MapSecret([9; 32])).await;
+    let friend = member(&network, "friend", MAP, SECRET).await;
+    let mut l = member(&network, "listener", MAP, SECRET).await;
+    let e = epoch(1, 1);
+
+    // A stranger keeps failing. At some point the listener stops even
+    // trying: further handshakes are turned away as busy.
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries <= 20, "never backed off");
+        let (_, accepted) = handshake(&stranger, Some(e), &mut l, Some(e)).await;
+        match accepted {
+            Err(HandshakeError::Busy) => break,
+            Err(_) => {}
+            Ok(_) => panic!("a stranger was accepted"),
+        }
+    }
+    // While backing off, even a member is turned away...
+    let (_, accepted) = handshake(&friend, Some(e), &mut l, Some(e)).await;
+    assert!(matches!(accepted, Err(HandshakeError::Busy)));
+
+    // ...but not for long, and a success resets the backoff.
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    let (dialed, accepted) = handshake(&friend, Some(e), &mut l, Some(e)).await;
+    assert!(dialed.is_ok() && accepted.is_ok(), "{accepted:?}");
+    let (_, accepted) = handshake(&stranger, Some(e), &mut l, Some(e)).await;
+    assert!(
+        !matches!(accepted, Err(HandshakeError::Busy)),
+        "fresh start after a success"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn repeated_hellos_with_an_unknown_version_make_the_listener_back_off() {
+    let (d, mut l) = pair().await;
+    let to = l.membership.onion_addr().clone();
+
+    // Someone keeps sending Hellos from a version we don't speak. Each one
+    // is answered, but counts as a failure, so at some point the listener
+    // stops even answering.
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries <= 20, "never backed off");
+        let mut stream = d.network.transport().dial(MAP, &to).await.unwrap();
+        let incoming = l.listener.accept().await.unwrap();
+        let gatekeeper = l.gatekeeper.clone();
+        let listener = tokio::spawn(async move { gatekeeper.accept(incoming, None).await });
+        let body = [2u8, 0xde, 0xad];
+        stream
+            .write_all(&(body.len() as u32).to_be_bytes())
+            .await
+            .unwrap();
+        stream.write_all(&body).await.unwrap();
+        match listener.await.unwrap() {
+            Err(HandshakeError::Busy) => break,
+            Err(HandshakeError::UnsupportedVersion(2)) => {}
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+    }
+
+    // While backing off, even a member is turned away.
+    let e = epoch(1, 1);
+    let (_, accepted) = handshake(&d, Some(e), &mut l, Some(e)).await;
+    assert!(
+        matches!(accepted, Err(HandshakeError::Busy)),
+        "{accepted:?}"
+    );
+}

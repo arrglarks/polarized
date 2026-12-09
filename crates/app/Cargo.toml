@@ -14,9 +14,10 @@ path = "src/main.rs"
 
 [features]
 # For the end-to-end tests (`/e2e`) only: command line options that point
-# a debug build at a temporary data directory and a fake EVE SSO and ESI
-# (see `src/e2e.rs`). Refuses to compile into a release build.
-e2e = ["polarized-esi/fake", "dep:url"]
+# a debug build at a temporary data directory, a fake EVE SSO and ESI, and
+# a local test network instead of Tor (see `src/e2e.rs`). Refuses to
+# compile into a release build, which has no network but Tor.
+e2e = ["polarized-esi/fake", "dep:url", "tokio/net", "tokio/macros"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -26,6 +27,7 @@ tauri-build = { version = "2", features = [] }
 # where the compositor allows it; elsewhere arboard falls back to X11 (#13).
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 polarized-esi = { path = "../esi" }
+polarized-net-arti = { path = "../net-arti" }
 polarized-runtime = { path = "../runtime" }
 polarized-sde = { path = "../sde" }
 serde = { version = "1", features = ["derive"] }
@@ -35,10 +37,11 @@ specta-typescript = "=0.0.15"
 # Tauri CLI refuses to build when they differ.
 tauri = { version = "~2.12", features = [] }
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
-tokio = { version = "1", features = ["rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "signal", "sync", "time"] }
 url = { version = "2.5", optional = true }
 
 [dev-dependencies]
 polarized-esi = { path = "../esi", features = ["fake"] }
+polarized-net = { path = "../net" }
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }

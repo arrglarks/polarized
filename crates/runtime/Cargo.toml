@@ -10,9 +10,10 @@ publish.workspace = true
 [dependencies]
 getrandom = "0.4.4"
 polarized-core = { path = "../core" }
+polarized-net = { path = "../net" }
 polarized-store = { path = "../store" }
-tokio = { version = "1", features = ["rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["io-util", "macros", "rt", "test-util"] }

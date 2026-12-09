@@ -50,7 +50,7 @@ impl From<polarized_runtime::MapId> for UiMapId {
     }
 }
 
-/// Topic `installation`: installation-wide state. Tor status joins it in M2.
+/// Topic `installation`: installation-wide state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
 pub struct Installation {
     /// The map shown in the main view, or `null` when there are no maps.
@@ -58,10 +58,45 @@ pub struct Installation {
     /// How long before a wormhole's estimated expiry it counts as end of
     /// life, in minutes. An installation setting, 240 (4 h) by default.
     pub eol_threshold_minutes: u32,
+    /// How far Tor has got. Maps work offline whatever it says; peers are
+    /// only reached once it is `Ready`.
+    pub tor: TorState,
+}
+
+/// Tor's progress, in the [`Installation`] topic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum TorState {
+    /// Connecting to the Tor network; `percent` is an estimate.
+    Bootstrapping { percent: u8 },
+    /// Connected: maps' onion services are up and peers are dialed.
+    Ready,
+    /// The last attempt failed; the next one starts at `retrying_at`.
+    Failed { retrying_at: UtcMillis },
+}
+
+/// Not started yet.
+impl Default for TorState {
+    fn default() -> Self {
+        Self::Bootstrapping { percent: 0 }
+    }
+}
+
+impl From<polarized_net_arti::TorStatus> for TorState {
+    fn from(status: polarized_net_arti::TorStatus) -> Self {
+        use polarized_net_arti::TorStatus;
+        match status {
+            TorStatus::Bootstrapping { percent } => Self::Bootstrapping { percent },
+            TorStatus::Ready => Self::Ready,
+            TorStatus::Failed { retrying_at } => Self::Failed {
+                retrying_at: UtcMillis::from(retrying_at),
+            },
+        }
+    }
 }
 
 /// Topic `maps`: every map this installation is in, ordered by name
-/// (ignoring case). Peer and sync fields join it in M2.
+/// (ignoring case), with how it stands with its peers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
 pub struct Maps {
     pub maps: Vec<MapEntry>,
@@ -75,6 +110,86 @@ pub struct MapEntry {
     /// Whether this is the active map. Exactly one entry is active when there
     /// are any maps.
     pub active: bool,
+    /// Whether the map's document is here. A joined map has none until its
+    /// first sync with a peer; until then it can't be shown or edited, and
+    /// `name` is the one from the invite.
+    pub arrived: bool,
+    /// Peers with a sync session running now.
+    pub reachable_peers: u32,
+    /// Peers this member tries to reach (see `GLOSSARY.md`, known peer).
+    pub known_peers: u32,
+    /// When this member last held the same map as some peer, since the app
+    /// started.
+    pub last_synced_at: Option<UtcMillis>,
+    /// Why some peer won't sync with this member, such as being on another
+    /// epoch of the map.
+    pub refusal: Option<PeerRefusal>,
+}
+
+/// Topic `active_map_peers`: every peer of the active map, by address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct ActiveMapPeers {
+    /// The active map, or `null` when there are no maps.
+    pub map_id: Option<UiMapId>,
+    pub peers: Vec<PeerEntry>,
+}
+
+/// One peer in the [`ActiveMapPeers`] topic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PeerEntry {
+    /// The peer's onion address in this map.
+    pub address: String,
+    /// The start of the address, for showing: `abcdefgh…onion`.
+    pub short_address: String,
+    pub state: PeerLine,
+    /// When the two last held the same map, since the app started.
+    pub synced_at: Option<UtcMillis>,
+}
+
+/// How this member stands with one peer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum PeerLine {
+    /// Being dialed, or waiting to be (such as while Tor starts).
+    Connecting,
+    /// A sync session is running.
+    Connected,
+    /// Couldn't be reached, or the connection dropped, at `since`. It is
+    /// dialed again every minute.
+    Unreachable { since: UtcMillis },
+    /// Reachable, but the two won't sync; `reason` says why.
+    Refused { reason: PeerRefusal },
+}
+
+/// Why a peer and this member won't sync. The UI words it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum PeerRefusal {
+    /// The peer couldn't prove it holds the map's secret: a wrong invite, or
+    /// a relay in between.
+    NotAMember,
+    /// Neither side has the map yet (two members who joined and haven't met
+    /// anyone with it).
+    NoDocument,
+    /// The peer is on a newer epoch of the map than this member.
+    NewerEpoch,
+    /// The two are on different epochs, and neither is newer.
+    OtherEpoch,
+    /// The peer speaks a protocol version this member doesn't.
+    UnsupportedVersion,
+}
+
+impl From<polarized_runtime::RefusalReason> for PeerRefusal {
+    fn from(reason: polarized_runtime::RefusalReason) -> Self {
+        use polarized_runtime::RefusalReason;
+        match reason {
+            RefusalReason::NotAMember => Self::NotAMember,
+            RefusalReason::NoDocument => Self::NoDocument,
+            RefusalReason::EpochMismatch { .. } if reason.we_are_stale() => Self::NewerEpoch,
+            RefusalReason::EpochMismatch { .. } => Self::OtherEpoch,
+            RefusalReason::UnsupportedVersion => Self::UnsupportedVersion,
+        }
+    }
 }
 
 /// A one-off message for the user, not state: shown once and forgotten.
@@ -145,6 +260,15 @@ impl From<polarized_runtime::Timestamp> for UtcMillis {
     }
 }
 
+impl From<std::time::SystemTime> for UtcMillis {
+    fn from(t: std::time::SystemTime) -> Self {
+        let millis = t
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        Self(i64::try_from(millis).unwrap_or(i64::MAX))
+    }
+}
+
 /// A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Type)]
 #[serde(transparent)]
@@ -206,13 +330,12 @@ impl From<polarized_esi::CharacterStatus> for CharacterStatus {
     }
 }
 
-/// Topic `presence`: who is where in the active map. In M1 these are only
-/// our own characters switched on for it, from ESI polling; peers'
-/// characters join in M2. Pushed only when it changes, at most once a
-/// second. Nothing here is ever written to the map.
+/// Topic `presence`: who is where in the active map. Our own characters
+/// switched on for it, from ESI polling, and the characters its peers share
+/// with us, from the member's presence stream. Pushed only when it changes,
+/// at most once a second. Nothing here is ever written to the map.
 ///
-/// Time passing alone never changes it: the UI works out staleness from
-/// `last_heard_at`.
+/// The UI never works out staleness itself: each entry's `stale` says it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
 pub struct Presence {
     /// The map this is for (the active map), or `null` when there is none.
@@ -237,15 +360,17 @@ pub struct PresenceEntry {
     /// Such as `Heron`, `null` if not known yet.
     pub ship_type_name: Option<String>,
     pub ship_name: Option<String>,
-    /// When this entry last changed. Rust pushes presence only when it
-    /// changes (ADR 0008), so for our own characters this is not a sign of
-    /// life: a character sitting still keeps its old time. Peers' entries
-    /// (M2) are refreshed by their heartbeat, and the UI ages those.
+    /// For our own characters, when this entry last changed. Rust pushes
+    /// presence only when it changes (ADR 0008), so this is not a sign of
+    /// life: a character sitting still keeps its old time. For a peer's
+    /// character, when its last snapshot arrived (peers send one at least
+    /// every minute); the UI shows a stale one's age from it.
     pub last_heard_at: UtcMillis,
-    /// Polling this character isn't working, so the entry may be out of
-    /// date: its status is `TokenExpired`, `EsiError` or `Offline`. Always
-    /// `false` for a peer's entry, whose staleness the UI works out from
-    /// `last_heard_at`.
+    /// The entry may be out of date. Ours: polling this character isn't
+    /// working (its status is `TokenExpired`, `EsiError` or `Offline`). A
+    /// peer's: nothing heard from the peer for 150 s, or its connection
+    /// dropped. A peer's characters are removed 10 min after its last
+    /// snapshot.
     pub stale: bool,
 }
 

@@ -321,3 +321,35 @@ pub async fn set_first_seen(
 pub async fn set_eol_threshold(shell: AppShell<'_>, minutes: u32) -> Result<(), CommandError> {
     shell.set_eol_threshold(minutes).await
 }
+
+/// The `active_map_peers` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_active_map_peers(shell: AppShell<'_>) -> topic::ActiveMapPeers {
+    shell.get_active_map_peers()
+}
+
+/// Puts an invite to `map_id` on the clipboard. Fails with `Network` if the
+/// map's onion service doesn't come up in time, and with `Map` while a
+/// joined map hasn't arrived.
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_invite(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
+    shell.copy_invite(map_id).await
+}
+
+/// Joins the map an invite (as pasted) is for and makes it active. Fails
+/// with `InvalidArgument`, saying why, if the invite can't be used.
+#[tauri::command]
+#[specta::specta]
+pub async fn join_map(shell: AppShell<'_>, invite: String) -> Result<UiMapId, CommandError> {
+    shell.join_map(invite).await
+}
+
+/// Leaves `map_id` and deletes it here; another map becomes active. The UI
+/// asks the user first.
+#[tauri::command]
+#[specta::specta]
+pub async fn leave_map(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
+    shell.leave_map(map_id).await
+}

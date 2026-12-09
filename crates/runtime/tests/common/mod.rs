@@ -1,0 +1,185 @@
+//! Helpers shared by the networked runtime tests.
+
+#![allow(dead_code)]
+
+mod transport;
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use polarized_core::{MapName, System, SystemId, Timestamp};
+use polarized_runtime::{Installation, Member, MemberError, MemoryNetwork, PeerState, Status};
+use tokio::sync::broadcast;
+
+pub use transport::TestTransport;
+
+/// One installation on the test network.
+pub struct Node {
+    pub installation: Installation,
+    pub transport: TestTransport,
+}
+
+impl Node {
+    pub async fn open(network: &MemoryNetwork, dirs: &Dirs, name: &str) -> Self {
+        let transport = TestTransport::new(network);
+        let installation = Installation::open(dirs.path(name), transport.clone())
+            .await
+            .unwrap();
+        Self {
+            installation,
+            transport,
+        }
+    }
+}
+
+/// A creates a map with one system; B joins it with A's invite. Returns
+/// once both hold the map.
+pub async fn shared_map(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member, Node, Member) {
+    let a = Node::open(network, dirs, "a").await;
+    let map_a = a.installation.create_map(name("Chain")).await.unwrap();
+    add_system(&map_a, 31000001).await;
+    let b = Node::open(network, dirs, "b").await;
+    let map_b = b
+        .installation
+        .join(map_a.invite().await.unwrap())
+        .await
+        .unwrap();
+    converge(&[&map_a, &map_b]).await;
+    (a, map_a, b, map_b)
+}
+
+/// This member's own onion address.
+pub async fn address(member: &Member) -> polarized_runtime::OnionAddr {
+    member.invite().await.unwrap().addresses()[0].clone()
+}
+
+/// Waits until `member` sees `peer` in a state of `kind`.
+pub async fn wait_for_peer(member: &Member, peer: &polarized_runtime::OnionAddr, kind: Kind) {
+    eventually(&format!("{peer} to be {kind:?}"), || async {
+        peer_is(member, peer, kind)
+    })
+    .await;
+}
+
+/// How long a test waits for something that should happen promptly. The
+/// in-memory network makes it near instant; this only bounds a failure.
+pub const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Temporary data directories, removed when dropped.
+pub struct Dirs(tempfile::TempDir);
+
+impl Dirs {
+    pub fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+}
+
+pub fn name(s: &str) -> MapName {
+    MapName::new(s.to_owned()).unwrap()
+}
+
+pub async fn add_system(member: &Member, id: u32) {
+    member
+        .put_system(System::new(SystemId(id), Timestamp(1)))
+        .await
+        .unwrap();
+}
+
+/// The IDs of the systems on the map, in order.
+pub async fn systems(member: &Member) -> Vec<u32> {
+    member
+        .state()
+        .await
+        .unwrap()
+        .systems
+        .keys()
+        .map(|s| s.0)
+        .collect()
+}
+
+/// Polls `check` until it is true, failing the test after [`PATIENCE`]
+/// (real time; under paused time it still makes progress, because each
+/// sleep lets the clock jump).
+pub async fn eventually<F, Fut>(what: &str, mut check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let start = std::time::Instant::now();
+    loop {
+        if check().await {
+            return;
+        }
+        assert!(start.elapsed() < PATIENCE, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Waits until every member has the same, readable map.
+pub async fn converge(members: &[&Member]) {
+    eventually("the members to converge", || async {
+        let mut states = Vec::new();
+        for m in members {
+            match m.state().await {
+                Ok(state) => states.push(state),
+                Err(MemberError::Read(_)) => return false,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        states.windows(2).all(|w| w[0] == w[1])
+    })
+    .await;
+}
+
+/// Waits for the next status event matching `wanted`, skipping others.
+pub async fn next_matching(
+    status: &mut broadcast::Receiver<Status>,
+    what: &str,
+    wanted: impl Fn(&Status) -> bool,
+) -> Status {
+    let wait = async {
+        loop {
+            match status.recv().await {
+                Ok(s) if wanted(&s) => return s,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => panic!("status closed"),
+            }
+        }
+    };
+    tokio::time::timeout(PATIENCE, wait)
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+}
+
+/// Whether `member` currently sees `peer` in `state` (compared by kind).
+pub fn peer_is(member: &Member, peer: &polarized_runtime::OnionAddr, kind: Kind) -> bool {
+    member
+        .peers()
+        .get(peer)
+        .is_some_and(|p| kind.matches(&p.state))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Kind {
+    Connecting,
+    Connected,
+    Unreachable,
+    Refused,
+}
+
+impl Kind {
+    pub fn matches(self, state: &PeerState) -> bool {
+        matches!(
+            (self, state),
+            (Kind::Connecting, PeerState::Connecting)
+                | (Kind::Connected, PeerState::Connected)
+                | (Kind::Unreachable, PeerState::Unreachable { .. })
+                | (Kind::Refused, PeerState::Refused(_))
+        )
+    }
+}

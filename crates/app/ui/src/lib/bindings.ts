@@ -87,10 +87,29 @@ export const commands = {
 	setFirstSeen: (mapId: MapId, connection: string, at: UtcMillis, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_first_seen", { mapId, connection, at }, options),
 	/**  Sets the installation's EOL threshold, in minutes (1 to 1440). */
 	setEolThreshold: (minutes: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eol_threshold", { minutes }, options),
+	/**  The `active_map_peers` topic's current value. */
+	getActiveMapPeers: (options?: InvokeOptions) => __TAURI_INVOKE<ActiveMapPeers>("get_active_map_peers", undefined, options),
+	/**
+	 *  Puts an invite to `map_id` on the clipboard. Fails with `Network` if the
+	 *  map's onion service doesn't come up in time, and with `Map` while a
+	 *  joined map hasn't arrived.
+	 */
+	copyInvite: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("copy_invite", { mapId }, options),
+	/**
+	 *  Joins the map an invite (as pasted) is for and makes it active. Fails
+	 *  with `InvalidArgument`, saying why, if the invite can't be used.
+	 */
+	joinMap: (invite: string, options?: InvokeOptions) => __TAURI_INVOKE<MapId>("join_map", { invite }, options),
+	/**
+	 *  Leaves `map_id` and deletes it here; another map becomes active. The UI
+	 *  asks the user first.
+	 */
+	leaveMap: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("leave_map", { mapId }, options),
 };
 
 /** Events */
 export const events = {
+	activeMapPeers: makeEvent<ActiveMapPeers, ActiveMapPeers>("active-map-peers"),
 	activeMapView: makeEvent<ActiveMapView, ActiveMapView>("active-map-view"),
 	characters: makeEvent<Characters, Characters>("characters"),
 	installation: makeEvent<Installation, Installation>("installation"),
@@ -100,6 +119,13 @@ export const events = {
 };
 
 /* Types */
+/**  Topic `active_map_peers`: every peer of the active map, by address. */
+export type ActiveMapPeers = {
+	/**  The active map, or `null` when there are no maps. */
+	map_id: MapId | null,
+	peers: PeerEntry[],
+};
+
 /**
  *  Topic `active_map_view`: the active map's whole view model, rebuilt from
  *  the map on every change. Everything shown is already resolved through
@@ -212,7 +238,14 @@ export type ErrorKind =
  */
 "Login" | 
 /**  The OS keychain, where refresh tokens are kept, couldn't be used. */
-"Keychain";
+"Keychain" | 
+/**
+ *  The network (Tor, or the map's onion service) isn't ready for this
+ *  yet. Trying again later may work.
+ */
+"Network" | 
+/**  The system clipboard couldn't be used. */
+"Clipboard";
 
 /**
  *  A connection's estimate as absolute times. Before `eol_at` it is fresh,
@@ -236,7 +269,7 @@ export type HoleTypeDetails = {
 	leads_to: string | null,
 };
 
-/**  Topic `installation`: installation-wide state. Tor status joins it in M2. */
+/**  Topic `installation`: installation-wide state. */
 export type Installation = {
 	/**  The map shown in the main view, or `null` when there are no maps. */
 	active_map: MapId | null,
@@ -245,6 +278,11 @@ export type Installation = {
 	 *  life, in minutes. An installation setting, 240 (4 h) by default.
 	 */
 	eol_threshold_minutes: number,
+	/**
+	 *  How far Tor has got. Maps work offline whatever it says; peers are
+	 *  only reached once it is `Ready`.
+	 */
+	tor: TorState,
 };
 
 /**  A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`]. */
@@ -259,6 +297,26 @@ export type MapEntry = {
 	 *  are any maps.
 	 */
 	active: boolean,
+	/**
+	 *  Whether the map's document is here. A joined map has none until its
+	 *  first sync with a peer; until then it can't be shown or edited, and
+	 *  `name` is the one from the invite.
+	 */
+	arrived: boolean,
+	/**  Peers with a sync session running now. */
+	reachable_peers: number,
+	/**  Peers this member tries to reach (see `GLOSSARY.md`, known peer). */
+	known_peers: number,
+	/**
+	 *  When this member last held the same map as some peer, since the app
+	 *  started.
+	 */
+	last_synced_at: UtcMillis | null,
+	/**
+	 *  Why some peer won't sync with this member, such as being on another
+	 *  epoch of the map.
+	 */
+	refusal: PeerRefusal | null,
 };
 
 /**
@@ -300,7 +358,7 @@ export type MapView = {
 
 /**
  *  Topic `maps`: every map this installation is in, ordered by name
- *  (ignoring case). Peer and sync fields join it in M2.
+ *  (ignoring case), with how it stands with its peers.
  */
 export type Maps = {
 	maps: MapEntry[],
@@ -339,14 +397,57 @@ missing: string[] } |
  */
 { kind: "PasteIgnored"; reason: string };
 
+/**  One peer in the [`ActiveMapPeers`] topic. */
+export type PeerEntry = {
+	/**  The peer's onion address in this map. */
+	address: string,
+	/**  The start of the address, for showing: `abcdefgh…onion`. */
+	short_address: string,
+	state: PeerLine,
+	/**  When the two last held the same map, since the app started. */
+	synced_at: UtcMillis | null,
+};
+
+/**  How this member stands with one peer. */
+export type PeerLine = 
+/**  Being dialed, or waiting to be (such as while Tor starts). */
+{ kind: "Connecting" } | 
+/**  A sync session is running. */
+{ kind: "Connected" } | 
 /**
- *  Topic `presence`: who is where in the active map. In M1 these are only
- *  our own characters switched on for it, from ESI polling; peers'
- *  characters join in M2. Pushed only when it changes, at most once a
- *  second. Nothing here is ever written to the map.
+ *  Couldn't be reached, or the connection dropped, at `since`. It is
+ *  dialed again every minute.
+ */
+{ kind: "Unreachable"; since: UtcMillis } | 
+/**  Reachable, but the two won't sync; `reason` says why. */
+{ kind: "Refused"; reason: PeerRefusal };
+
+/**  Why a peer and this member won't sync. The UI words it. */
+export type PeerRefusal = 
+/**
+ *  The peer couldn't prove it holds the map's secret: a wrong invite, or
+ *  a relay in between.
+ */
+{ kind: "NotAMember" } | 
+/**
+ *  Neither side has the map yet (two members who joined and haven't met
+ *  anyone with it).
+ */
+{ kind: "NoDocument" } | 
+/**  The peer is on a newer epoch of the map than this member. */
+{ kind: "NewerEpoch" } | 
+/**  The two are on different epochs, and neither is newer. */
+{ kind: "OtherEpoch" } | 
+/**  The peer speaks a protocol version this member doesn't. */
+{ kind: "UnsupportedVersion" };
+
+/**
+ *  Topic `presence`: who is where in the active map. Our own characters
+ *  switched on for it, from ESI polling, and the characters its peers share
+ *  with us, from the member's presence stream. Pushed only when it changes,
+ *  at most once a second. Nothing here is ever written to the map.
  * 
- *  Time passing alone never changes it: the UI works out staleness from
- *  `last_heard_at`.
+ *  The UI never works out staleness itself: each entry's `stale` says it.
  */
 export type Presence = {
 	/**  The map this is for (the active map), or `null` when there is none. */
@@ -371,17 +472,19 @@ export type PresenceEntry = {
 	ship_type_name: string | null,
 	ship_name: string | null,
 	/**
-	 *  When this entry last changed. Rust pushes presence only when it
-	 *  changes (ADR 0008), so for our own characters this is not a sign of
-	 *  life: a character sitting still keeps its old time. Peers' entries
-	 *  (M2) are refreshed by their heartbeat, and the UI ages those.
+	 *  For our own characters, when this entry last changed. Rust pushes
+	 *  presence only when it changes (ADR 0008), so this is not a sign of
+	 *  life: a character sitting still keeps its old time. For a peer's
+	 *  character, when its last snapshot arrived (peers send one at least
+	 *  every minute); the UI shows a stale one's age from it.
 	 */
 	last_heard_at: UtcMillis,
 	/**
-	 *  Polling this character isn't working, so the entry may be out of
-	 *  date: its status is `TokenExpired`, `EsiError` or `Offline`. Always
-	 *  `false` for a peer's entry, whose staleness the UI works out from
-	 *  `last_heard_at`.
+	 *  The entry may be out of date. Ours: polling this character isn't
+	 *  working (its status is `TokenExpired`, `EsiError` or `Offline`). A
+	 *  peer's: nothing heard from the peer for 150 s, or its connection
+	 *  dropped. A peer's characters are removed 10 min after its last
+	 *  snapshot.
 	 */
 	stale: boolean,
 };
@@ -473,6 +576,15 @@ export type SystemHit = {
 	class: string | null,
 	region: string | null,
 };
+
+/**  Tor's progress, in the [`Installation`] topic. */
+export type TorState = 
+/**  Connecting to the Tor network; `percent` is an estimate. */
+{ kind: "Bootstrapping"; percent: number } | 
+/**  Connected: maps' onion services are up and peers are dialed. */
+{ kind: "Ready" } | 
+/**  The last attempt failed; the next one starts at `retrying_at`. */
+{ kind: "Failed"; retrying_at: UtcMillis };
 
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */
 export type UtcMillis = number;

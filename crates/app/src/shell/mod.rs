@@ -4,16 +4,40 @@
 //! This module holds the shell itself, the maps and the active map view.
 //! The rest is split by concern: map edits (`edits`), the selected system,
 //! scanner pastes and the clipboard (`paste`), characters, their logins and
-//! switches (`characters`), and ESI polling and the `presence` topic
-//! (`presence`).
+//! switches (`characters`), ESI polling and the `presence` topic
+//! (`presence`), and sharing maps: Tor status, invites, joining, leaving and
+//! peers (`sharing`).
 
 mod characters;
 mod edits;
 mod paste;
 mod presence;
+mod sharing;
+
+pub use sharing::{INVITE_TIMEOUT, Network};
+
+/// What [`Shell::open_with`] can change from [`Shell::open`].
+pub struct OpenOptions {
+    /// How the maps reach peers. Offline unless given: maps never reach a
+    /// peer.
+    pub network: Network,
+    /// How long after an `active_map_view` push further changes are
+    /// combined. [`COMBINE_WINDOW`] unless given; tests that can't rely on
+    /// timing lengthen it.
+    pub combine_window: Duration,
+}
+
+impl Default for OpenOptions {
+    fn default() -> Self {
+        Self {
+            network: Network::offline(),
+            combine_window: COMBINE_WINDOW,
+        }
+    }
+}
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -39,7 +63,7 @@ use crate::error::{CommandError, ErrorKind};
 use crate::map_view;
 use crate::topic::{
     self, CharacterEntry, CharacterId, MapEntry, MapSwitch, Notice, PresenceEntry, SwitchOutcome,
-    SystemHit, UiMapId, UtcMillis,
+    SystemHit, TorState, UiMapId, UtcMillis,
 };
 
 /// How often [`Shell::start_polling`] polls ESI. Each poll asks only what
@@ -111,10 +135,13 @@ pub struct Shell<S> {
     /// Held while the active map is being changed, so the order settings are
     /// written in is the order the model changes in.
     switching: tokio::sync::Mutex<()>,
-    /// The view pusher and one status watcher per map.
+    /// The view, presence and Tor status pushers.
     tasks: Mutex<Vec<JoinHandle<()>>>,
-    /// Wakes the clipboard thread to read now; dropping it stops the thread.
-    clipboard: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    /// One status watcher per map, stopped when the map is left.
+    watchers: Mutex<BTreeMap<MapId, JoinHandle<()>>>,
+    /// Asks the clipboard thread to read or write now; dropping it stops the
+    /// thread.
+    clipboard: Mutex<Option<std::sync::mpsc::Sender<paste::ClipboardRequest>>>,
 }
 
 /// What the background tasks share with the commands.
@@ -140,7 +167,10 @@ struct Shared<S> {
 #[derive(Debug, Default)]
 struct Model {
     names: BTreeMap<MapId, String>,
+    /// Joined maps whose document hasn't arrived yet.
+    waiting: BTreeSet<MapId>,
     active: Option<MapId>,
+    tor: TorState,
     /// The installation's EOL threshold, in minutes.
     eol_threshold_minutes: u32,
     /// Each map's selected system, where it was picked by hand: where
@@ -191,20 +221,8 @@ impl Model {
         topic::Installation {
             active_map: self.active.map(UiMapId::from),
             eol_threshold_minutes: self.eol_threshold_minutes,
+            tor: self.tor,
         }
-    }
-
-    fn maps(&self) -> topic::Maps {
-        let maps = self
-            .in_order()
-            .into_iter()
-            .map(|(id, name)| MapEntry {
-                map_id: id.into(),
-                name: name.to_owned(),
-                active: self.active == Some(id),
-            })
-            .collect();
-        topic::Maps { maps }
     }
 
     /// Every map's ID and name, in the map switcher's order: by name,
@@ -225,23 +243,29 @@ impl<S: Sink> Shell<S> {
     /// one remembered in the settings if it still exists, otherwise the first
     /// in the switcher. Characters are listed as `Ok` until
     /// [`check_characters`](Self::check_characters) runs.
+    ///
+    /// The maps never reach a peer: see [`open_with`](Self::open_with).
     pub async fn open(
         data_dir: impl Into<PathBuf>,
         sink: S,
         login: Login,
     ) -> Result<Self, OpenError> {
-        Self::open_with_window(data_dir, sink, login, COMBINE_WINDOW).await
+        Self::open_with(data_dir, sink, login, OpenOptions::default()).await
     }
 
-    /// [`Shell::open`] with `active_map_view` changes combined over `window`
-    /// instead of [`COMBINE_WINDOW`], for tests that can't rely on timing.
-    pub async fn open_with_window(
+    /// [`Shell::open`] with `options`, such as the maps shared over Tor in
+    /// the app.
+    pub async fn open_with(
         data_dir: impl Into<PathBuf>,
         sink: S,
         login: Login,
-        window: Duration,
+        options: OpenOptions,
     ) -> Result<Self, OpenError> {
-        let installation = Installation::open(data_dir).await?;
+        let OpenOptions {
+            network,
+            combine_window,
+        } = options;
+        let installation = Installation::open(data_dir, network.transport).await?;
         let characters = Characters::new(
             login.config,
             login.keychain,
@@ -256,6 +280,7 @@ impl<S: Sink> Shell<S> {
                 .settings()
                 .eol_threshold_minutes
                 .unwrap_or(DEFAULT_EOL_THRESHOLD_MINUTES),
+            tor: TorState::from(*network.tor.borrow()),
             ..Model::default()
         };
         let members = installation.members();
@@ -265,6 +290,14 @@ impl<S: Sink> Shell<S> {
                     model
                         .names
                         .insert(member.map_id(), state.meta.name.to_string());
+                }
+                // A joined map that hasn't arrived. Its invite's name isn't
+                // kept, so it is shown under its ID until it arrives.
+                Err(MemberError::Read(_)) => {
+                    model
+                        .names
+                        .insert(member.map_id(), sharing::unnamed(member.map_id()));
+                    model.waiting.insert(member.map_id());
                 }
                 Err(e) => sink.emit(&Notice::BackgroundFailure {
                     message: format!("map {} can't be read: {e}", member.map_id()),
@@ -293,15 +326,20 @@ impl<S: Sink> Shell<S> {
             let mut model = shared.model();
             model.pushed_presence = Some(shared.presence_topic(&model));
         }
-        let mut tasks = vec![
-            tokio::spawn(push_views(shared.clone(), window)),
+        let tasks = vec![
+            tokio::spawn(push_views(shared.clone(), combine_window)),
             tokio::spawn(presence::push_presence(shared.clone())),
+            tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
         ];
-        tasks.extend(members.into_iter().map(|m| watch(shared.clone(), m)));
+        let watchers = members
+            .into_iter()
+            .map(|m| (m.map_id(), watch(shared.clone(), m)))
+            .collect();
         Ok(Self {
             shared,
             switching: tokio::sync::Mutex::new(()),
             tasks: Mutex::new(tasks),
+            watchers: Mutex::new(watchers),
             clipboard: Mutex::default(),
         })
     }
@@ -317,7 +355,7 @@ impl<S: Sink> Shell<S> {
 
     /// The `maps` topic's current value.
     pub fn get_maps(&self) -> topic::Maps {
-        self.model().maps()
+        self.shared.maps_topic(&self.model())
     }
 
     /// Every map, as in the `maps` topic.
@@ -352,8 +390,7 @@ impl<S: Sink> Shell<S> {
             .create_map_for(name.clone(), &switched_on)
             .await?;
         let id = member.map_id();
-        self.tasks()
-            .push(watch(self.shared.clone(), member.clone()));
+        self.watch(&member);
         if let Err(e) = self.remember_active(id).await {
             // The map exists and is shown; only remembering it failed.
             self.sink().emit(&Notice::BackgroundFailure {
@@ -369,7 +406,7 @@ impl<S: Sink> Shell<S> {
             self.shared.push_characters(&model);
         }
         self.shared.view_changed.notify_one();
-        self.shared.presence_changed.notify_one();
+        self.shared.presence_may_have_changed();
         Ok(id.into())
     }
 
@@ -386,6 +423,7 @@ impl<S: Sink> Shell<S> {
         self.push_installation(&model);
         self.push_maps(&model);
         self.shared.view_changed.notify_one();
+        // What is shared with peers doesn't change, only what is shown.
         self.shared.presence_changed.notify_one();
         Ok(())
     }
@@ -469,8 +507,24 @@ impl<S: Sink> Shell<S> {
         self.sink().emit(&model.installation());
     }
 
+    /// Pushes the `maps` topic, and with it the active map's peers, since
+    /// both change with the active map.
     fn push_maps(&self, model: &Model) {
-        self.sink().emit(&model.maps());
+        self.sink().emit(&self.shared.maps_topic(model));
+        self.sink().emit(&self.shared.peers_topic(model));
+    }
+
+    /// Follows `member`'s status stream until the map is left or the shell
+    /// stops.
+    fn watch(&self, member: &Member) {
+        let task = watch(self.shared.clone(), member.clone());
+        if let Some(old) = self.watchers().insert(member.map_id(), task) {
+            old.abort();
+        }
+    }
+
+    fn watchers(&self) -> MutexGuard<'_, BTreeMap<MapId, JoinHandle<()>>> {
+        self.watchers.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn model(&self) -> MutexGuard<'_, Model> {
@@ -486,6 +540,9 @@ impl<S: Sink> Shell<S> {
         for task in self.tasks().drain(..) {
             task.abort();
         }
+        for (_, task) in std::mem::take(&mut *self.watchers()) {
+            task.abort();
+        }
     }
 }
 
@@ -493,6 +550,10 @@ impl<S> Drop for Shell<S> {
     fn drop(&mut self) {
         let tasks = self.tasks.get_mut().unwrap_or_else(|e| e.into_inner());
         for task in tasks.drain(..) {
+            task.abort();
+        }
+        let watchers = self.watchers.get_mut().unwrap_or_else(|e| e.into_inner());
+        for (_, task) in std::mem::take(watchers) {
             task.abort();
         }
     }
@@ -511,6 +572,10 @@ impl<S: Sink> Shared<S> {
         let Some(member) = active.and_then(|id| self.installation.member(id)) else {
             return Ok(topic::ActiveMapView { map: None });
         };
+        if self.model().waiting.contains(&member.map_id()) {
+            // Nothing to show or edit until the document arrives.
+            return Ok(topic::ActiveMapView { map: None });
+        }
         let id = member.map_id();
         let state = member.state().await?;
         let mut model = self.model();
@@ -559,9 +624,14 @@ impl<S: Sink> Shared<S> {
         let id = member.map_id();
         let mut model = self.model();
         let name = state.meta.name.to_string();
-        if model.names.get(&id) != Some(&name) {
+        let arrived = model.waiting.remove(&id);
+        if arrived || model.names.get(&id) != Some(&name) {
             model.names.insert(id, name);
-            self.sink.emit(&model.maps());
+            self.sink.emit(&self.maps_topic(&model));
+            if arrived {
+                // Its characters' switches are listed under its name.
+                self.push_characters(&model);
+            }
         }
         if model.active == Some(id) {
             self.view_changed.notify_one();
@@ -582,16 +652,32 @@ async fn push_views<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
     }
 }
 
-/// Follows `member`'s status stream until it closes.
+/// Follows `member`'s status stream until it closes, and its peers'
+/// presence for the `presence` topic.
 fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
     let mut status = member.status();
+    let mut presence = member.presence();
     tokio::spawn(async move {
+        let mut presence_open = true;
         loop {
-            match status.recv().await {
-                Ok(Status::Changed { .. }) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                    shared.map_changed(&member).await
+            let received = tokio::select! {
+                received = status.recv() => received,
+                changed = presence.changed(), if presence_open => {
+                    match changed {
+                        // The pusher compares with what it last pushed.
+                        Ok(()) => shared.presence_changed.notify_one(),
+                        Err(_) => presence_open = false,
+                    }
+                    continue;
                 }
-                Ok(_) => {}
+            };
+            match received {
+                Ok(Status::Changed { .. }) => shared.map_changed(&member).await,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    shared.map_changed(&member).await;
+                    shared.peers_changed(&member);
+                }
+                Ok(_) => shared.peers_changed(&member),
                 Err(broadcast::error::RecvError::Closed) => break,
             }
         }

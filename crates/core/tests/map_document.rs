@@ -488,3 +488,31 @@ fn peer_sync_state_survives_encoding() {
     assert_eq!(restored.encode(), a_to_b.encode());
     assert!(PeerSyncState::decode(b"garbage").is_err());
 }
+
+#[test]
+fn each_side_knows_when_the_peer_has_exactly_its_changes() {
+    let (mut a, mut b) = two_members();
+    a.put_system(&System::new(THIRD, t(5_000))).unwrap();
+    let mut a_to_b = PeerSyncState::new();
+    let mut b_to_a = PeerSyncState::new();
+    assert!(!a.is_in_sync(&a_to_b));
+    for _ in 0..100 {
+        let from_a = a.generate_sync_message(&mut a_to_b);
+        if let Some(msg) = &from_a {
+            b.receive_sync_message(&mut b_to_a, msg).unwrap();
+        }
+        let from_b = b.generate_sync_message(&mut b_to_a);
+        if let Some(msg) = &from_b {
+            a.receive_sync_message(&mut a_to_b, msg).unwrap();
+        }
+        if from_a.is_none() && from_b.is_none() {
+            break;
+        }
+    }
+    assert!(a.is_in_sync(&a_to_b));
+    assert!(b.is_in_sync(&b_to_a));
+
+    a.put_system(&System::new(SystemId(31000099), t(6_000)))
+        .unwrap();
+    assert!(!a.is_in_sync(&a_to_b));
+}

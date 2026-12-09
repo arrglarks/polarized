@@ -49,7 +49,11 @@ pub mod topic;
 
 pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
-pub use shell::{COMBINE_WINDOW, Login, POLL_TICK, PRESENCE_INTERVAL, Shell, Sink, UiEvent};
+pub use polarized_net_arti::TorStatus;
+pub use shell::{
+    COMBINE_WINDOW, INVITE_TIMEOUT, Login, Network, OpenOptions, POLL_TICK, PRESENCE_INTERVAL,
+    Shell, Sink, UiEvent,
+};
 
 /// Every command and event the UI can use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
@@ -88,6 +92,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::mark_collapsed,
             commands::set_first_seen,
             commands::set_eol_threshold,
+            commands::get_active_map_peers,
+            commands::copy_invite,
+            commands::join_map,
+            commands::leave_map,
         ])
         .events(tauri_specta::collect_events![
             topic::Installation,
@@ -96,6 +104,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             topic::Notice,
             topic::ActiveMapView,
             topic::Presence,
+            topic::ActiveMapPeers,
         ])
 }
 
@@ -106,18 +115,85 @@ pub fn export_bindings(path: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// The OS data directory, the real EVE SSO and ESI.
+/// What the app runs with: where its data is, how characters log in, and
+/// how maps reach peers.
+struct Setup {
+    data_dir: PathBuf,
+    login: Login,
+    network: Network,
+    /// The Tor client, to bootstrap once the maps are open.
+    tor: Tor,
+}
+
+/// The OS data directory, the real EVE SSO and ESI, and Tor.
 #[cfg(not(feature = "e2e"))]
-fn data_dir_and_login(os_data_dir: PathBuf) -> (PathBuf, Login) {
-    (os_data_dir, Login::system())
+async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
+    let (network, tor) = tor(&os_data_dir);
+    Ok(Setup {
+        data_dir: os_data_dir,
+        login: Login::system(),
+        network,
+        tor,
+    })
 }
 
 /// As without the `e2e` feature, unless the command line overrides them.
 #[cfg(feature = "e2e")]
-fn data_dir_and_login(os_data_dir: PathBuf) -> (PathBuf, Login) {
+async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
     let overrides = e2e::Overrides::from_args();
     let login = overrides.login().unwrap_or_else(Login::system);
-    (overrides.data_dir.unwrap_or(os_data_dir), login)
+    let data_dir = overrides.data_dir.clone().unwrap_or(os_data_dir);
+    let (network, tor) = match overrides.network() {
+        Some(network) => (network?, None),
+        None => tor(&data_dir),
+    };
+    Ok(Setup {
+        data_dir,
+        login,
+        network,
+        tor,
+    })
+}
+
+/// The Tor client, if the app uses Tor.
+type Tor = Option<std::sync::Arc<polarized_net_arti::ArtiTransport>>;
+
+/// The Tor client in `<data_dir>/tor`, not started yet. This can't fail: if
+/// Tor can't start, the maps work offline and the `installation` topic says
+/// Tor failed while it retries.
+fn tor(data_dir: &Path) -> (Network, Tor) {
+    let arti = std::sync::Arc::new(polarized_net_arti::ArtiTransport::open(
+        &data_dir.join("tor"),
+    ));
+    let network = Network {
+        transport: arti.clone(),
+        tor: arti.status(),
+    };
+    (network, Some(arti))
+}
+
+/// Quits as closing the window does, saying goodbye to every map's peers,
+/// when the OS asks the app to stop: SIGTERM (such as at logout) or Ctrl+C
+/// in a terminal.
+fn quit_on_signal(handle: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            let Ok(mut terminate) = signal(SignalKind::terminate()) else {
+                return;
+            };
+            tokio::select! {
+                _ = terminate.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        }
+        #[cfg(not(unix))]
+        if tokio::signal::ctrl_c().await.is_err() {
+            return;
+        }
+        handle.exit(0);
+    });
 }
 
 /// Runs the app until the user quits.
@@ -136,10 +212,29 @@ pub fn run() {
         })
         .setup(move |app| {
             builder.mount_events(app);
-            let (data_dir, login) = data_dir_and_login(app.path().app_data_dir()?);
-            let shell =
-                tauri::async_runtime::block_on(Shell::open(data_dir, app.handle().clone(), login))?;
+            let os_data_dir = app.path().app_data_dir()?;
+            let handle = app.handle().clone();
+            let (shell, tor) = tauri::async_runtime::block_on(async move {
+                let Setup {
+                    data_dir,
+                    login,
+                    network,
+                    tor,
+                } = setup(os_data_dir).await?;
+                let options = OpenOptions {
+                    network,
+                    ..OpenOptions::default()
+                };
+                let shell = Shell::open_with(data_dir, handle, login, options).await?;
+                Ok::<_, Box<dyn std::error::Error>>((shell, tor))
+            })?;
             app.manage(shell);
+            // Every map works offline at once; Tor connects in the
+            // background, retrying until it can.
+            if let Some(tor) = tor {
+                tauri::async_runtime::block_on(async move { tor.bootstrap() });
+            }
+            quit_on_signal(app.handle().clone());
             // Watch the clipboard for scanner pastes. Find out which logins
             // still work, without holding up the window, then start polling
             // ESI for the characters' locations.

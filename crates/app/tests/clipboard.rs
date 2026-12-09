@@ -89,6 +89,11 @@ impl Clipboard for FakeClipboard {
         self.reads.fetch_add(1, Ordering::SeqCst);
         self.contents.lock().unwrap().clone()
     }
+
+    fn write_text(&mut self, text: &str) -> Result<(), String> {
+        self.copy(text);
+        Ok(())
+    }
 }
 
 fn offline_login() -> Login {

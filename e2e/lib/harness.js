@@ -1,8 +1,10 @@
 // Runs the real app for one test: a fresh data directory, a fake EVE SSO
-// and ESI (`examples/fake_eve.rs`), and a tauri-driver in front of
-// WebKitWebDriver. Build first with `npm run build`.
+// and ESI (`examples/fake_eve.rs`), a local test network instead of Tor
+// (`--e2e-network`, never the real Tor network), and a tauri-driver in front
+// of WebKitWebDriver. Build first with `npm run build`. `sharedTest` runs two
+// apps on one test network, each with its own data directory and driver.
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -20,12 +22,13 @@ const target = process.env.CARGO_TARGET_DIR ?? join(repo, "target");
 export const APP = join(target, "debug", "polarized");
 const FAKE_EVE = join(target, "debug", "examples", "fake_eve");
 const SET_CLIPBOARD = join(target, "debug", "examples", "set_clipboard");
+const GET_CLIPBOARD = join(target, "debug", "examples", "get_clipboard");
 const TAURI_DRIVER = process.env.TAURI_DRIVER ?? "tauri-driver";
 
 /** Where screenshots go. */
 export const SHOTS = resolve(process.env.E2E_SCREENSHOTS ?? join(here, "..", "screenshots"));
 
-for (const binary of [APP, FAKE_EVE, SET_CLIPBOARD]) {
+for (const binary of [APP, FAKE_EVE, SET_CLIPBOARD, GET_CLIPBOARD]) {
   if (!existsSync(binary)) {
     throw new Error(`${binary} is missing: run \`npm run build\` in e2e/ first`);
   }
@@ -140,9 +143,14 @@ export class FakeEve {
  * again on the same data directory.
  */
 export class Harness {
-  /** Starts the fake EVE and tauri-driver; call `open()` next. */
-  static async start(name) {
+  /**
+   * Starts the fake EVE and tauri-driver; call `open()` next. Apps given the
+   * same `network` directory can share maps; by default each has its own.
+   */
+  static async start(name, network = null) {
     const dataDir = mkdtempSync(join(tmpdir(), "polarized-e2e-"));
+    const ownNetwork = network === null;
+    network ??= mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
     const eve = await FakeEve.start();
     const port = await freePort();
     const nativePort = await freePort();
@@ -156,12 +164,14 @@ export class Harness {
       await Promise.all([stop(driver), stop(eve.child)]);
       throw e;
     }
-    return new Harness(name, dataDir, eve, driver, port);
+    return new Harness(name, dataDir, eve, driver, port, network, ownNetwork);
   }
 
-  constructor(name, dataDir, eve, driver, port) {
+  constructor(name, dataDir, eve, driver, port, network, ownNetwork) {
     this.name = name;
     this.dataDir = dataDir;
+    this.network = network;
+    this.ownNetwork = ownNetwork;
     this.eve = eve;
     this.driver = driver;
     this.port = port;
@@ -181,7 +191,14 @@ export class Harness {
       capabilities: {
         "tauri:options": {
           application: APP,
-          args: ["--e2e-data-dir", this.dataDir, "--e2e-fake-eve", this.eve.url],
+          args: [
+            "--e2e-data-dir",
+            this.dataDir,
+            "--e2e-fake-eve",
+            this.eve.url,
+            "--e2e-network",
+            this.network,
+          ],
         },
       },
     });
@@ -194,6 +211,45 @@ export class Harness {
     await this.browser.deleteSession();
     this.browser = null;
     return this.open();
+  }
+
+  /**
+   * Quits the app cleanly, as the OS asks it to at logout (SIGTERM), so it
+   * says goodbye to its peers. (Closing the window through WebDriver kills
+   * it instead.) Start it again with `open()`.
+   */
+  async quit() {
+    await this.#signal("-TERM");
+  }
+
+  /**
+   * Kills the app outright, so it can't say goodbye to its peers: their
+   * connection to it just drops. Start it again with `open()`.
+   */
+  async kill() {
+    await this.#signal("-KILL");
+  }
+
+  async #signal(signal) {
+    await new Promise((done) => execFile("pkill", [signal, "-f", this.#appPattern()], () => done()));
+    await this.#waitForAppExit();
+    await this.browser.deleteSession().catch(() => {});
+    this.browser = null;
+  }
+
+  /** Matches this harness's app process on its command line. */
+  #appPattern() {
+    return `^${APP} .*--e2e-data-dir ${this.dataDir}( |$)`;
+  }
+
+  async #waitForAppExit() {
+    const running = () =>
+      new Promise((done) => execFile("pgrep", ["-f", this.#appPattern()], (error) => done(!error)));
+    const deadline = Date.now() + 10000;
+    while (await running()) {
+      if (Date.now() > deadline) throw new Error(`${this.name}'s app didn't exit`);
+      await sleep(100);
+    }
   }
 
   /** Saves a screenshot named after the test and `step`. */
@@ -215,6 +271,13 @@ export class Harness {
     if (line !== "ready") throw new Error(`set_clipboard printed ${line}`);
   }
 
+  /** The system clipboard's text (the Xvfb display's, shared by all apps). */
+  async clipboardText() {
+    return new Promise((done, fail) =>
+      execFile(GET_CLIPBOARD, [], (error, stdout) => (error ? fail(error) : done(stdout))),
+    );
+  }
+
   /** Stops everything and removes the data directory. */
   async stop() {
     if (this.browser !== null) {
@@ -224,6 +287,7 @@ export class Harness {
     await stop(this.driver);
     await this.eve.stop();
     rmSync(this.dataDir, { recursive: true, force: true });
+    if (this.ownNetwork) rmSync(this.network, { recursive: true, force: true });
   }
 }
 
@@ -242,6 +306,30 @@ export function appTest(title, name, body) {
       throw e;
     } finally {
       await harness.stop();
+    }
+  });
+}
+
+/**
+ * A test with two fresh apps, A and B, on one test network: `body` gets both
+ * opened harnesses. Everything is stopped afterwards; a failure leaves a
+ * screenshot of each.
+ */
+export function sharedTest(title, name, body) {
+  test(title, async () => {
+    const network = mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
+    const started = [];
+    try {
+      started.push(await Harness.start(`${name}-a`, network));
+      started.push(await Harness.start(`${name}-b`, network));
+      for (const harness of started) await harness.open();
+      await body(started[0], started[1]);
+    } catch (e) {
+      for (const harness of started) await harness.shot("failed").catch(() => {});
+      throw e;
+    } finally {
+      for (const harness of started) await harness.stop();
+      rmSync(network, { recursive: true, force: true });
     }
   });
 }

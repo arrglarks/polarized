@@ -17,16 +17,22 @@ const EPOCHS_DIR: &str = "epochs";
 const SNAPSHOT_FILE: &str = "snapshot.am";
 const CHANGES_DIR: &str = "changes";
 const CHANGE_EXT: &str = "am";
+const SYNC_DIR: &str = "sync";
+const SYNC_EXT: &str = "bin";
 
 /// `map.json`: what this member keeps about one map outside its document.
 ///
 /// The map's name is shared, so it lives in the document, not here. Fields
-/// added later (known peers in M2) are optional, so older files still load.
+/// added later (such as known peers in M2) are optional, so older files
+/// still load.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapRecord {
     pub map_id: MapId,
-    /// The epoch this member's document is in.
-    pub epoch: Epoch,
+    /// The epoch this member's document is in. `None` for a map joined from
+    /// an invite whose document hasn't arrived yet: the first peer's epoch is
+    /// adopted with [`MapFiles::adopt_epoch`].
+    #[serde(default)]
+    pub epoch: Option<Epoch>,
     /// The Arti nickname of this member's onion service for the map. Random,
     /// so it can't link one installation's maps (ADR 0003).
     pub onion_nickname: String,
@@ -42,6 +48,11 @@ pub struct MapRecord {
     /// this field existed default to `true`, as maps created then did.
     #[serde(default = "switched_on")]
     pub switch_default: bool,
+    /// The onion addresses this member tries to reach for the map: the
+    /// invite's, plus every peer that completed a handshake (ADR 0007). The
+    /// most recently connected come first, so invites can list them first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_peers: Vec<String>,
 }
 
 impl MapRecord {
@@ -85,8 +96,8 @@ pub struct StoredDocument {
 #[derive(Debug)]
 pub struct MapFiles {
     dir: PathBuf,
-    epoch_dir: PathBuf,
-    changes_dir: PathBuf,
+    /// `None` until the map has a document (see [`MapRecord::epoch`]).
+    epoch_dir: Option<PathBuf>,
     record: MapRecord,
     /// Sequence number of the next change file.
     next_change: u64,
@@ -97,9 +108,31 @@ pub struct MapFiles {
 impl DataDir {
     /// Writes a new map's directory: its `map.json` and its first snapshot.
     ///
+    /// `record` must name the epoch `snapshot` is in.
+    ///
     /// The directory is built under a temp name and renamed into place, so a
     /// crash leaves either the whole map or nothing.
     pub fn create_map(&self, record: &MapRecord, snapshot: &[u8]) -> Result<MapFiles, StoreError> {
+        let epoch = record
+            .epoch
+            .expect("a created map's record names its snapshot's epoch");
+        self.write_new_map(record, Some((epoch, snapshot)))
+    }
+
+    /// Writes the directory of a map joined from an invite: only its
+    /// `map.json`, with no epoch. The document comes later, with
+    /// [`MapFiles::adopt_epoch`].
+    pub fn join_map(&self, record: &MapRecord) -> Result<MapFiles, StoreError> {
+        let mut record = record.clone();
+        record.epoch = None;
+        self.write_new_map(&record, None)
+    }
+
+    fn write_new_map(
+        &self,
+        record: &MapRecord,
+        document: Option<(Epoch, &[u8])>,
+    ) -> Result<MapFiles, StoreError> {
         let dir = self.maps_dir().join(record.map_id.to_string());
         if dir.exists() {
             return Err(StoreError::io(
@@ -110,16 +143,11 @@ impl DataDir {
         let staging = fsutil::tmp_path(&dir);
         remove_dir_if_exists(&staging)?;
 
-        let epoch_dir = staging.join(EPOCHS_DIR).join(epoch_dir_name(record.epoch));
-        let changes_dir = epoch_dir.join(CHANGES_DIR);
-        fs::create_dir_all(&changes_dir).map_err(|e| StoreError::io(&changes_dir, e))?;
-        write_json(&staging.join(MAP_FILE), record, Access::Private)?;
-        let snapshot_path = epoch_dir.join(SNAPSHOT_FILE);
-        fsutil::write_atomic(&snapshot_path, snapshot, Access::Normal)
-            .map_err(|e| StoreError::io(&snapshot_path, e))?;
-        for d in [&epoch_dir, &staging.join(EPOCHS_DIR)] {
-            fsutil::sync_dir(d).map_err(|e| StoreError::io(d, e))?;
+        fs::create_dir_all(&staging).map_err(|e| StoreError::io(&staging, e))?;
+        if let Some((epoch, snapshot)) = document {
+            write_epoch(&staging, epoch, snapshot)?;
         }
+        write_json(&staging.join(MAP_FILE), record, Access::Private)?;
 
         fs::rename(&staging, &dir).map_err(|e| StoreError::io(&dir, e))?;
         let maps_dir = self.maps_dir();
@@ -130,8 +158,8 @@ impl DataDir {
     /// Every map in the data directory.
     ///
     /// Removes what a crash left half-made: map directories that were never
-    /// renamed into place, and change files that were never renamed into
-    /// place.
+    /// renamed into place (or were being removed), and change files that were
+    /// never renamed into place.
     pub fn maps(&self) -> Result<Vec<MapFiles>, StoreError> {
         let maps_dir = self.maps_dir();
         let entries = fs::read_dir(&maps_dir).map_err(|e| StoreError::io(&maps_dir, e))?;
@@ -152,14 +180,30 @@ impl DataDir {
     }
 }
 
+/// Writes an epoch's directory inside the map directory `map_dir`, holding
+/// `snapshot` and no changes.
+fn write_epoch(map_dir: &Path, epoch: Epoch, snapshot: &[u8]) -> Result<(), StoreError> {
+    let epochs_dir = map_dir.join(EPOCHS_DIR);
+    let epoch_dir = epochs_dir.join(epoch_dir_name(epoch));
+    let changes_dir = epoch_dir.join(CHANGES_DIR);
+    fs::create_dir_all(&changes_dir).map_err(|e| StoreError::io(&changes_dir, e))?;
+    let snapshot_path = epoch_dir.join(SNAPSHOT_FILE);
+    fsutil::write_atomic(&snapshot_path, snapshot, Access::Normal)
+        .map_err(|e| StoreError::io(&snapshot_path, e))?;
+    for d in [&epoch_dir, &epochs_dir, map_dir] {
+        fsutil::sync_dir(d).map_err(|e| StoreError::io(d, e))?;
+    }
+    Ok(())
+}
+
 impl MapFiles {
     fn open(dir: PathBuf, record: MapRecord, lock: Arc<Lock>) -> Result<Self, StoreError> {
-        let epoch_dir = dir.join(EPOCHS_DIR).join(epoch_dir_name(record.epoch));
-        let changes_dir = epoch_dir.join(CHANGES_DIR);
+        let epoch_dir = record
+            .epoch
+            .map(|epoch| dir.join(EPOCHS_DIR).join(epoch_dir_name(epoch)));
         let mut this = Self {
             dir,
             epoch_dir,
-            changes_dir,
             record,
             next_change: 0,
             change_files: 0,
@@ -194,9 +238,9 @@ impl MapFiles {
         &self.dir
     }
 
-    /// The current epoch's change directory.
-    pub fn changes_dir(&self) -> &Path {
-        &self.changes_dir
+    /// The current epoch's change directory, once the map has a document.
+    pub fn changes_dir(&self) -> Option<PathBuf> {
+        self.epoch_dir.as_ref().map(|d| d.join(CHANGES_DIR))
     }
 
     /// How many change files are waiting to be compacted.
@@ -210,22 +254,102 @@ impl MapFiles {
         self.change_files > MAX_CHANGE_FILES
     }
 
-    /// Reads the snapshot and every change file, oldest first.
-    pub fn load(&self) -> Result<StoredDocument, StoreError> {
-        let snapshot_path = self.epoch_dir.join(SNAPSHOT_FILE);
+    /// Gives a joined map its first document: the epoch adopted from its
+    /// first peer, and `snapshot`, a document in that epoch. The epoch's
+    /// directory is complete before `map.json` names it, so a crash leaves
+    /// either no epoch or a whole one.
+    ///
+    /// Fails if the map already has an epoch.
+    pub fn adopt_epoch(&mut self, epoch: Epoch, snapshot: &[u8]) -> Result<(), StoreError> {
+        if self.record.epoch.is_some() {
+            return Err(StoreError::corrupt(
+                &self.dir.join(MAP_FILE),
+                "the map already has an epoch",
+            ));
+        }
+        let epoch_dir = self.dir.join(EPOCHS_DIR).join(epoch_dir_name(epoch));
+        // Left over from a crash between this and the record update below.
+        remove_dir_if_exists(&epoch_dir)?;
+        write_epoch(&self.dir, epoch, snapshot)?;
+        self.update_record(|r| r.epoch = Some(epoch))?;
+        self.epoch_dir = Some(epoch_dir);
+        self.next_change = 0;
+        self.change_files = 0;
+        Ok(())
+    }
+
+    /// The sync state last saved for `peer` (an onion address) in the
+    /// current epoch, if any.
+    pub fn read_sync_state(&self, peer: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let path = self.sync_path(peer)?;
+        fsutil::read_optional(&path).map_err(|e| StoreError::io(&path, e))
+    }
+
+    /// Saves the sync state for `peer` (an onion address) in the current
+    /// epoch, replacing what was there.
+    pub fn write_sync_state(&mut self, peer: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        let path = self.sync_path(peer)?;
+        let dir = path.parent().expect("a sync file is in a directory");
+        fs::create_dir_all(dir).map_err(|e| StoreError::io(dir, e))?;
+        fsutil::write_atomic(&path, bytes, Access::Normal).map_err(|e| StoreError::io(&path, e))
+    }
+
+    /// `epochs/<seq>-<id>/sync/<peer>.bin`. `peer` came from the network, so
+    /// only an onion address's characters get into the path.
+    fn sync_path(&self, peer: &str) -> Result<PathBuf, StoreError> {
+        let sync_dir = self.epoch_dir()?.join(SYNC_DIR);
+        let host = peer.strip_suffix(".onion").unwrap_or_default();
+        let is_onion_host = !host.is_empty()
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        if !is_onion_host {
+            return Err(StoreError::corrupt(&sync_dir, "not an onion address"));
+        }
+        Ok(sync_dir.join(format!("{peer}.{SYNC_EXT}")))
+    }
+
+    fn epoch_dir(&self) -> Result<&Path, StoreError> {
+        self.epoch_dir.as_deref().ok_or_else(|| {
+            StoreError::corrupt(&self.dir.join(MAP_FILE), "the map has no document yet")
+        })
+    }
+
+    /// Deletes the map's whole directory (leaving the map). It is renamed to
+    /// a temp name first, so a crash part way leaves something
+    /// [`DataDir::maps`] removes, never half a map.
+    pub fn remove(self) -> Result<(), StoreError> {
+        let staging = fsutil::tmp_path(&self.dir);
+        remove_dir_if_exists(&staging)?;
+        fs::rename(&self.dir, &staging).map_err(|e| StoreError::io(&self.dir, e))?;
+        if let Some(parent) = self.dir.parent() {
+            fsutil::sync_dir(parent).map_err(|e| StoreError::io(parent, e))?;
+        }
+        remove_dir_if_exists(&staging)
+    }
+
+    /// Reads the snapshot and every change file, oldest first. `None` if the
+    /// map has no document yet (a joined map before its first sync).
+    pub fn load(&self) -> Result<Option<StoredDocument>, StoreError> {
+        let Some(epoch_dir) = &self.epoch_dir else {
+            return Ok(None);
+        };
+        let snapshot_path = epoch_dir.join(SNAPSHOT_FILE);
         let snapshot = fs::read(&snapshot_path).map_err(|e| StoreError::io(&snapshot_path, e))?;
         let changes = self
             .list_changes()?
             .into_iter()
             .map(|(_, path)| fs::read(&path).map_err(|e| StoreError::io(&path, e)))
             .collect::<Result<_, _>>()?;
-        Ok(StoredDocument { snapshot, changes })
+        Ok(Some(StoredDocument { snapshot, changes }))
     }
 
     /// Writes one change to its own file. It is durable when this returns.
+    /// Fails if the map has no document yet.
     pub fn append_change(&mut self, bytes: &[u8]) -> Result<(), StoreError> {
         let path = self
-            .changes_dir
+            .epoch_dir()?
+            .join(CHANGES_DIR)
             .join(format!("{:020}.{CHANGE_EXT}", self.next_change));
         fsutil::write_atomic(&path, bytes, Access::Normal).map_err(|e| StoreError::io(&path, e))?;
         self.next_change += 1;
@@ -234,25 +358,31 @@ impl MapFiles {
     }
 
     /// Replaces the snapshot with `snapshot`, which must include every change
-    /// appended so far, then removes the change files.
+    /// appended so far, then removes the change files. Fails if the map has
+    /// no document yet.
     ///
     /// A crash in between leaves the new snapshot plus change files it already
     /// includes; applying those again on load is harmless.
     pub fn compact(&mut self, snapshot: &[u8]) -> Result<(), StoreError> {
-        let snapshot_path = self.epoch_dir.join(SNAPSHOT_FILE);
+        let epoch_dir = self.epoch_dir()?;
+        let changes_dir = epoch_dir.join(CHANGES_DIR);
+        let snapshot_path = epoch_dir.join(SNAPSHOT_FILE);
         fsutil::write_atomic(&snapshot_path, snapshot, Access::Normal)
             .map_err(|e| StoreError::io(&snapshot_path, e))?;
         for (_, path) in self.list_changes()? {
             fs::remove_file(&path).map_err(|e| StoreError::io(&path, e))?;
         }
-        fsutil::sync_dir(&self.changes_dir).map_err(|e| StoreError::io(&self.changes_dir, e))?;
+        fsutil::sync_dir(&changes_dir).map_err(|e| StoreError::io(&changes_dir, e))?;
         self.change_files = 0;
         Ok(())
     }
 
     /// The change files, oldest first. Removes leftover temp files.
     fn list_changes(&self) -> Result<Vec<(u64, PathBuf)>, StoreError> {
-        let dir = &self.changes_dir;
+        let Some(epoch_dir) = &self.epoch_dir else {
+            return Ok(Vec::new());
+        };
+        let dir = &epoch_dir.join(CHANGES_DIR);
         let entries = fs::read_dir(dir).map_err(|e| StoreError::io(dir, e))?;
         let mut changes = Vec::new();
         for entry in entries {

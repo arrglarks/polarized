@@ -318,6 +318,19 @@ impl MapDocument {
             .map(|m| m.encode())
     }
 
+    /// Whether the peer is known to hold exactly this document's changes:
+    /// the heads it last reported are this document's heads.
+    pub fn is_in_sync(&mut self, peer: &PeerSyncState) -> bool {
+        let Some(theirs) = &peer.0.their_heads else {
+            return false;
+        };
+        let mut theirs: Vec<[u8; 32]> = theirs.iter().map(|h| h.0).collect();
+        let mut ours = self.heads().0;
+        theirs.sort_unstable();
+        ours.sort_unstable();
+        theirs == ours && peer.0.their_need.as_ref().is_none_or(Vec::is_empty)
+    }
+
     /// Applies a message received from the peer. The bytes are untrusted:
     /// anything malformed is an error, never a panic.
     pub fn receive_sync_message(
