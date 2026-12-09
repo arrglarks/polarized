@@ -72,12 +72,26 @@
 //!   on another epoch is only reported as refused.
 //! - [`Installation::leave`] stops the map, takes its onion service down,
 //!   asks the transport to forget it and deletes `maps/<map_id>/`. Nothing is
-//!   announced to the other members.
+//!   announced to the other members, apart from an empty presence snapshot.
 //!
-//! # Not here yet
+//! # Presence
 //!
-//! Peers' presence, the Tor bootstrap stream and the Arti transport come in
-//! later tickets.
+//! Members show each other their characters (Decide: presence, #30), in
+//! memory only: presence never reaches the map or the disk.
+//!
+//! - [`Member::set_presence`] sets this member's own characters switched on
+//!   for the map. Each peer gets them right after `Accept` (before any sync
+//!   message), on change (at most once per [`PRESENCE_INTERVAL`]), every
+//!   [`PRESENCE_HEARTBEAT`], and as an empty snapshot when the map stops
+//!   (quit, leave).
+//! - [`Member::presence`] is a watch stream of the peers' characters
+//!   ([`PeerCharacter`]), each once, from the newest snapshot that has it.
+//!   A peer's characters go stale [`PRESENCE_STALE_AFTER`] its last
+//!   snapshot or as soon as its connection drops, and are removed
+//!   [`PRESENCE_EXPIRES_AFTER`] it.
+//! - Snapshots from a peer that come faster than one per
+//!   [`PRESENCE_INTERVAL`], after a burst of [`PRESENCE_BURST`], or out of
+//!   order are dropped. An oversized one closes the session.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -92,6 +106,7 @@ use tokio::task::JoinHandle;
 mod member;
 mod network;
 mod offline;
+mod presence;
 
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::REDIAL_INTERVAL;
@@ -104,10 +119,14 @@ pub use polarized_core::{
     looks_like_scanner_paste, pair_info,
 };
 pub use polarized_net::{
-    BoxFuture, BoxedStream, Invite, InviteError, Listener, MemoryNetwork, MemoryTransport,
-    OnionAddr, Transport,
+    BoxFuture, BoxedStream, CharacterPresence, Invite, InviteError, Listener, Location,
+    MemoryNetwork, MemoryTransport, OnionAddr, Transport,
 };
 pub use polarized_store::{Character, Settings, StoreError};
+pub use presence::{
+    MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
+    PRESENCE_STALE_AFTER, PeerCharacter,
+};
 
 /// How long [`Installation::shutdown`] waits for every map to stop.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -146,16 +165,35 @@ struct Running {
     member: Member,
     task: JoinHandle<Result<(), StoreError>>,
     network: JoinHandle<()>,
+    /// Tells the network side to stop.
+    closing: tokio::sync::watch::Sender<bool>,
     nickname: String,
 }
 
 impl Running {
-    /// Stops the network side: the listener goes down and every session
-    /// closes.
-    async fn stop_network(&mut self) {
-        self.network.abort();
-        let _ = (&mut self.network).await;
+    /// Asks the network side to stop: each session sends its peer an empty
+    /// presence snapshot, then closes.
+    fn begin_stop_network(&self) {
+        self.closing.send_replace(true);
     }
+
+    /// Stops the network side: the listener goes down and every session
+    /// closes, after saying goodbye if that is done by `deadline`.
+    async fn stop_network(&mut self, deadline: tokio::time::Instant) {
+        self.begin_stop_network();
+        if tokio::time::timeout_at(deadline, &mut self.network)
+            .await
+            .is_err()
+        {
+            self.network.abort();
+            let _ = (&mut self.network).await;
+        }
+    }
+}
+
+/// When a network side asked to stop now gives up saying goodbye.
+fn goodbye_deadline() -> tokio::time::Instant {
+    tokio::time::Instant::now() + network::GOODBYE_TIMEOUT
 }
 
 impl Installation {
@@ -368,7 +406,7 @@ impl Installation {
             }
         };
         if let Some(mut running) = shut_down {
-            running.stop_network().await;
+            running.stop_network(goodbye_deadline()).await;
             running.member.stop().await;
             let _ = running.task.await;
             return None;
@@ -392,9 +430,9 @@ impl Installation {
                 .remove(&map_id)
                 .ok_or(LeaveError::UnknownMap)?
         };
+        running.stop_network(goodbye_deadline()).await;
         let files = running.member.leave().await;
         let _ = (&mut running.task).await;
-        running.stop_network().await;
         self.transport
             .forget(map_id, &running.nickname)
             .await
@@ -426,8 +464,12 @@ impl Installation {
         drop(dir);
 
         let deadline = tokio::time::Instant::now() + SHUTDOWN_TIMEOUT;
+        for running in members.values() {
+            running.begin_stop_network();
+        }
+        let goodbye = goodbye_deadline().min(deadline);
         for running in members.values_mut() {
-            running.stop_network().await;
+            running.stop_network(goodbye).await;
             let _ = tokio::time::timeout_at(deadline, running.member.stop()).await;
         }
         let mut unfinished = Vec::new();
@@ -461,18 +503,21 @@ fn start(doc: MapDocument, files: MapFiles, transport: &Arc<dyn Transport>) -> R
     let map_id = record.map_id;
     let secret = polarized_net::MapSecret(record.secret.0);
     let (member, task) = member::spawn(doc, files);
+    let (closing, closing_rx) = tokio::sync::watch::channel(false);
     let network = network::Network {
         map_id,
         nickname: nickname.clone(),
         secret,
         transport: transport.clone(),
         member: member.clone(),
+        closing: closing_rx,
     };
     let network = tokio::spawn(network.run());
     Running {
         member,
         task,
         network,
+        closing,
         nickname,
     }
 }

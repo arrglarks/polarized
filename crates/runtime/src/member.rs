@@ -10,10 +10,13 @@ use polarized_core::{
     SignatureGroup, SignatureKey, SkippedLine, System, SystemId, Timestamp, Wormhole, merge,
     parse_scan, should_map_jump,
 };
-use polarized_net::{Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal};
+use polarized_net::{
+    CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
+};
 use polarized_store::{MapFiles, MapRecord, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
+use crate::presence::{PeerCharacter, tidy};
 use crate::{MemberError, now};
 
 /// How many commands may wait for a member's actor before senders wait.
@@ -107,6 +110,10 @@ struct NetShared {
     known: Mutex<Vec<OnionAddr>>,
     /// Peers connected to since the map started, most recent first.
     recent: Mutex<Vec<OnionAddr>>,
+    /// This member's own presence, sent to every peer.
+    own_presence: watch::Sender<Vec<CharacterPresence>>,
+    /// The peers' presence, kept by the network task.
+    peer_presence: watch::Sender<Vec<PeerCharacter>>,
 }
 
 /// The outcome of handing the actor a connection that passed the handshake.
@@ -265,6 +272,39 @@ impl Member {
             Invite::new(self.map_id, self.net.secret.clone(), name, addresses)
                 .expect("at most MAX_INVITE_ADDRESSES addresses"),
         )
+    }
+
+    /// Sets this member's own presence: its characters switched on for this
+    /// map, with where they are while online. Peers get it within
+    /// [`PRESENCE_INTERVAL`](crate::PRESENCE_INTERVAL) (changes in between
+    /// are combined), and again every
+    /// [`PRESENCE_HEARTBEAT`](crate::PRESENCE_HEARTBEAT) while it doesn't
+    /// change. An empty list tells peers there is nobody to show.
+    ///
+    /// Presence lives in memory only: it never reaches the map or the disk.
+    /// Ship names are cut to [`MAX_SHIP_NAME`](crate::MAX_SHIP_NAME) bytes,
+    /// and characters that don't fit in one presence frame are left off.
+    /// Setting the same presence again does nothing.
+    pub fn set_presence(&self, characters: Vec<CharacterPresence>) {
+        let characters = tidy(characters);
+        self.net.own_presence.send_if_modified(|own| {
+            if *own == characters {
+                return false;
+            }
+            *own = characters;
+            true
+        });
+    }
+
+    /// The peers' presence: each character a peer reported, once, by
+    /// character ID, from the newest snapshot that has it. Updated when a
+    /// snapshot arrives, when a peer goes stale (no snapshot for
+    /// [`PRESENCE_STALE_AFTER`](crate::PRESENCE_STALE_AFTER), or its
+    /// connection dropped) and when one is removed (no snapshot for
+    /// [`PRESENCE_EXPIRES_AFTER`](crate::PRESENCE_EXPIRES_AFTER)). Separate
+    /// from the status stream; never written anywhere.
+    pub fn presence(&self) -> watch::Receiver<Vec<PeerCharacter>> {
+        self.net.peer_presence.subscribe()
     }
 
     /// Whether `character_id`'s jumps are auto-mapped into this map (and, in
@@ -665,6 +705,20 @@ impl Member {
         *self.net.epoch.borrow()
     }
 
+    pub(crate) fn own_presence(&self) -> watch::Receiver<Vec<CharacterPresence>> {
+        self.net.own_presence.subscribe()
+    }
+
+    pub(crate) fn publish_presence(&self, view: Vec<PeerCharacter>) {
+        self.net.peer_presence.send_if_modified(|current| {
+            if *current == view {
+                return false;
+            }
+            *current = view;
+            true
+        });
+    }
+
     pub(crate) fn set_own_addr(&self, addr: OnionAddr) {
         self.net.own_addr.send_replace(Some(addr));
     }
@@ -854,6 +908,8 @@ pub(crate) fn spawn(
                 .collect(),
         ),
         recent: Mutex::default(),
+        own_presence: watch::Sender::new(Vec::new()),
+        peer_presence: watch::Sender::new(Vec::new()),
     });
     let member = Member {
         map_id: record.map_id,

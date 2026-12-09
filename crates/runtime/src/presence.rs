@@ -1,0 +1,212 @@
+//! Presence between the members of a map (Decide: presence, #30).
+//!
+//! Display only and in memory only: nothing here ever touches the map's
+//! document or its files.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use polarized_core::Timestamp;
+use polarized_net::{
+    CharacterPresence, FrameError, OnionAddr, PeerMsg, PresenceSnapshot, write_msg,
+};
+use tokio::io::AsyncWrite;
+use tokio::time::Instant;
+
+use crate::now;
+
+/// The shortest time between two snapshots sent to a peer: changes within
+/// it are combined. Peers drop snapshots that come faster than this, after
+/// a burst of [`PRESENCE_BURST`].
+pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(1);
+/// How many snapshots a peer may send back to back before the rest that
+/// come faster than one per [`PRESENCE_INTERVAL`] are dropped.
+pub const PRESENCE_BURST: u32 = 3;
+/// Unchanged presence is sent again this long after the last snapshot.
+pub const PRESENCE_HEARTBEAT: Duration = Duration::from_secs(60);
+/// A peer's characters are stale this long after its last snapshot (or as
+/// soon as its connection drops).
+pub const PRESENCE_STALE_AFTER: Duration = Duration::from_secs(150);
+/// A peer's characters are removed this long after its last snapshot.
+pub const PRESENCE_EXPIRES_AFTER: Duration = Duration::from_secs(600);
+/// Ship names are cut to this many bytes before they are sent.
+pub const MAX_SHIP_NAME: usize = 64;
+
+/// One of a peer's characters, as seen on [`Member::presence`].
+///
+/// [`Member::presence`]: crate::Member::presence
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerCharacter {
+    /// The peer whose snapshot this came from (the newest snapshot that has
+    /// the character, if several peers report it).
+    pub peer: OnionAddr,
+    pub character: CharacterPresence,
+    /// When that snapshot arrived, by this machine's clock.
+    pub last_heard_at: Timestamp,
+    /// Nothing heard from the peer for [`PRESENCE_STALE_AFTER`], or its
+    /// connection dropped. Stale characters are still listed until
+    /// [`PRESENCE_EXPIRES_AFTER`].
+    pub stale: bool,
+}
+
+/// Cuts ship names to [`MAX_SHIP_NAME`] bytes.
+pub(crate) fn tidy(mut characters: Vec<CharacterPresence>) -> Vec<CharacterPresence> {
+    for character in &mut characters {
+        if let Some(location) = &mut character.location {
+            let name = &mut location.ship_name;
+            if name.len() > MAX_SHIP_NAME {
+                let mut end = MAX_SHIP_NAME;
+                while !name.is_char_boundary(end) {
+                    end -= 1;
+                }
+                name.truncate(end);
+            }
+        }
+    }
+    characters
+}
+
+/// Writes one snapshot. If it is too big for a presence frame, characters
+/// are left off the end until it fits.
+pub(crate) async fn send_snapshot<W>(
+    w: &mut W,
+    seq: u64,
+    characters: Vec<CharacterPresence>,
+) -> Result<(), FrameError>
+where
+    W: AsyncWrite + Unpin + ?Sized,
+{
+    let mut msg = PeerMsg::Presence(PresenceSnapshot { seq, characters });
+    loop {
+        match write_msg(w, &msg).await {
+            Err(FrameError::TooLarge { .. }) => match &mut msg {
+                PeerMsg::Presence(s) if !s.characters.is_empty() => {
+                    s.characters.pop();
+                }
+                _ => return Err(FrameError::Malformed),
+            },
+            result => return result,
+        }
+    }
+}
+
+/// Which of one session's incoming snapshots are taken: in order, and no
+/// faster than one per [`PRESENCE_INTERVAL`] after a burst of
+/// [`PRESENCE_BURST`].
+#[derive(Debug, Default)]
+pub(crate) struct Admission {
+    last_seq: Option<u64>,
+    /// Each taken snapshot moves this one interval on (never from before
+    /// now); a snapshot is dropped while it is a whole burst ahead.
+    busy_until: Option<Instant>,
+}
+
+impl Admission {
+    pub fn admit(&mut self, snapshot: &PresenceSnapshot) -> bool {
+        if self.last_seq.is_some_and(|last| snapshot.seq <= last) {
+            return false;
+        }
+        let now = Instant::now();
+        let busy_until = self.busy_until.map_or(now, |t| t.max(now));
+        if busy_until - now >= PRESENCE_INTERVAL * PRESENCE_BURST {
+            return false;
+        }
+        self.busy_until = Some(busy_until + PRESENCE_INTERVAL);
+        self.last_seq = Some(snapshot.seq);
+        true
+    }
+}
+
+/// Each peer's latest snapshot, as the map's network task keeps it.
+#[derive(Debug, Default)]
+pub(crate) struct PresenceBook {
+    peers: BTreeMap<OnionAddr, Heard>,
+}
+
+#[derive(Debug)]
+struct Heard {
+    characters: Vec<CharacterPresence>,
+    at: Instant,
+    at_wall: Timestamp,
+    disconnected: bool,
+}
+
+impl Heard {
+    fn is_stale(&self, now: Instant) -> bool {
+        self.disconnected || now >= self.at + PRESENCE_STALE_AFTER
+    }
+}
+
+impl PresenceBook {
+    /// A snapshot from `peer` arrived: it replaces the peer's last one.
+    pub fn heard(&mut self, peer: OnionAddr, snapshot: PresenceSnapshot) {
+        self.peers.insert(
+            peer,
+            Heard {
+                characters: snapshot.characters,
+                at: Instant::now(),
+                at_wall: now(),
+                disconnected: false,
+            },
+        );
+    }
+
+    /// `peer`'s connection dropped: its characters are stale from now on.
+    pub fn disconnected(&mut self, peer: &OnionAddr) {
+        if let Some(heard) = self.peers.get_mut(peer) {
+            heard.disconnected = true;
+        }
+    }
+
+    /// When the view next changes by itself (a peer going stale or expiring).
+    pub fn next_deadline(&self) -> Option<Instant> {
+        let now = Instant::now();
+        self.peers
+            .values()
+            .map(|h| {
+                if h.is_stale(now) {
+                    h.at + PRESENCE_EXPIRES_AFTER
+                } else {
+                    h.at + PRESENCE_STALE_AFTER
+                }
+            })
+            .min()
+    }
+
+    /// Forgets peers not heard from for [`PRESENCE_EXPIRES_AFTER`].
+    pub fn expire(&mut self) {
+        let now = Instant::now();
+        self.peers
+            .retain(|_, h| now < h.at + PRESENCE_EXPIRES_AFTER);
+    }
+
+    /// Every peer's characters, each character once (from the newest
+    /// snapshot that has it), by character ID.
+    pub fn view(&self) -> Vec<PeerCharacter> {
+        let now = Instant::now();
+        let mut newest: BTreeMap<u64, (Instant, PeerCharacter)> = BTreeMap::new();
+        for (peer, heard) in &self.peers {
+            for character in &heard.characters {
+                if newest
+                    .get(&character.character_id)
+                    .is_some_and(|(at, _)| *at >= heard.at)
+                {
+                    continue;
+                }
+                newest.insert(
+                    character.character_id,
+                    (
+                        heard.at,
+                        PeerCharacter {
+                            peer: peer.clone(),
+                            character: character.clone(),
+                            last_heard_at: heard.at_wall,
+                            stale: heard.is_stale(now),
+                        },
+                    ),
+                );
+            }
+        }
+        newest.into_values().map(|(_, c)| c).collect()
+    }
+}
