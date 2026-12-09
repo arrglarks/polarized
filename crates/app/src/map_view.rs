@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use polarized_runtime::{
-    Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState, SigId,
-    SignatureKey, SystemId, Timestamp, Wormhole, cascade_removal, claimed_by, is_shown,
-    missing_cascade, signature_cascade, sparing_signatures,
+    Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
+    PasteScope, SigId, SignatureKey, SystemId, Timestamp, Wormhole, cascade_removal, claimed_by,
+    is_shown, missing_cascade, signature_cascade, sparing_signatures,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -156,15 +156,15 @@ pub(crate) fn signature_removal_preview(
 }
 
 /// The preview of a paste's Remove of the missing signatures `sig_ids` of
-/// `system` (#84 §6): what the claimed ones take together, or with
-/// `only_sparing` what those that take no systems take. Read from `system`;
+/// `system` (#84 §6): what those `scope` takes take together: all of them,
+/// or only those that take no systems. Read from `system`;
 /// [`CascadeError::NotClaimed`] if none of them is claimed, as that Remove
 /// is a plain delete.
 pub(crate) fn missing_removal_preview(
     state: &MapState,
     system: SystemId,
     sig_ids: &BTreeSet<SigId>,
-    only_sparing: bool,
+    scope: PasteScope,
 ) -> Result<RemovalPreview, CascadeError> {
     let all = missing_cascade(state, system, sig_ids)?;
     let Some(&first) = all.cascade.starts.first() else {
@@ -172,10 +172,9 @@ pub(crate) fn missing_removal_preview(
     };
     let sparing = sparing_signatures(state, system, sig_ids);
     let split = !sparing.is_empty() && sparing.len() < all.signatures.len();
-    let shown = if only_sparing {
-        missing_cascade(state, system, &sparing)?
-    } else {
-        all.clone()
+    let shown = match scope {
+        PasteScope::All => all.clone(),
+        PasteScope::OnlySparing => missing_cascade(state, system, &sparing)?,
     };
     let start = shown.cascade.starts.first().copied().unwrap_or(first);
     // Named only when the one signature going is the one claimed by
@@ -188,7 +187,8 @@ pub(crate) fn missing_removal_preview(
     removal.paste = Some(PastePreview {
         missing: all.signatures.keys().map(SigId::to_string).collect(),
         sparing: split.then(|| sparing.iter().map(SigId::to_string).collect()),
-        only_sparing,
+        going: shown.signatures.keys().map(SigId::to_string).collect(),
+        scope: scope.into(),
     });
     Ok(removal)
 }

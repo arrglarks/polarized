@@ -235,6 +235,32 @@ pub fn missing_cascade(
     })
 }
 
+/// Which of a paste's missing signatures its Remove takes (#84 §6).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PasteScope {
+    /// Every one of them.
+    #[default]
+    All,
+    /// Only those that take no systems (see [`sparing_signatures`]).
+    OnlySparing,
+}
+
+impl PasteScope {
+    /// Those of the missing signatures `sig_ids` of `system` this scope
+    /// takes.
+    pub fn signatures(
+        self,
+        state: &MapState,
+        system: SystemId,
+        sig_ids: &BTreeSet<SigId>,
+    ) -> BTreeSet<SigId> {
+        match self {
+            Self::All => sig_ids.clone(),
+            Self::OnlySparing => sparing_signatures(state, system, sig_ids),
+        }
+    }
+}
+
 /// Those of the missing signatures `sig_ids` of `system` that take no
 /// systems: the unclaimed ones, and claimed ones whose far end is reached
 /// another way. Removed together they still take none: claimed signatures

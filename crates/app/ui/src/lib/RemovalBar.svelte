@@ -5,7 +5,7 @@
   // When no home is reached, Keep ‹A› / Keep ‹B› replace Remove: each
   // previews its end on hover or focus, and a click confirms it. Rust holds
   // the preview; this only asks.
-  import { commands, type MapId, type PresenceEntry, type RemovalPreview } from "./bindings";
+  import { commands, type MapId, type PasteScope, type PresenceEntry, type RemovalPreview } from "./bindings";
   import { removalHeadline, removalNotes, sparingLabel } from "./removal";
 
   let {
@@ -53,15 +53,15 @@
   // hover or focus, and a click confirms it.
   const sparing = $derived(sparingLabel(removal.paste));
 
-  function previewPaste(onlySparing: boolean) {
+  function previewPaste(scope: PasteScope) {
     const paste = removal.paste;
-    if (!paste || paste.only_sparing === onlySparing) return Promise.resolve();
-    return commands.previewMissingRemoval(mapId, removal.from, paste.missing, onlySparing);
+    if (!paste || paste.scope === scope) return Promise.resolve();
+    return commands.previewMissingRemoval(mapId, removal.from, paste.missing, scope);
   }
 
-  function removePaste(onlySparing: boolean) {
+  function removePaste(scope: PasteScope) {
     run(async () => {
-      await previewPaste(onlySparing);
+      await previewPaste(scope);
       await commands.confirmRemoval(mapId);
     });
   }
@@ -92,19 +92,19 @@
   {:else if removal.paste && sparing}
     <button
       class="danger"
-      class:chosen={!removal.paste.only_sparing}
-      onmouseenter={() => run(() => previewPaste(false))}
-      onfocus={() => run(() => previewPaste(false))}
-      onclick={() => removePaste(false)}
+      class:chosen={removal.paste.scope === "All"}
+      onmouseenter={() => run(() => previewPaste("All"))}
+      onfocus={() => run(() => previewPaste("All"))}
+      onclick={() => removePaste("All")}
     >
       Remove
     </button>
     <button
       class="danger"
-      class:chosen={removal.paste.only_sparing}
-      onmouseenter={() => run(() => previewPaste(true))}
-      onfocus={() => run(() => previewPaste(true))}
-      onclick={() => removePaste(true)}
+      class:chosen={removal.paste.scope === "OnlySparing"}
+      onmouseenter={() => run(() => previewPaste("OnlySparing"))}
+      onfocus={() => run(() => previewPaste("OnlySparing"))}
+      onclick={() => removePaste("OnlySparing")}
     >
       {sparing}
     </button>

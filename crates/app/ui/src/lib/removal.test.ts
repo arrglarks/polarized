@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { PresenceEntry, RemovalPreview } from "./bindings";
+import type { PastePreview, PresenceEntry, RemovalPreview } from "./bindings";
 import { removalHeadline, removalNotes, sparingLabel } from "./removal";
 
 const A = 1;
@@ -83,10 +83,11 @@ describe("removalHeadline", () => {
 });
 
 describe("a paste's Remove", () => {
-  const paste = {
+  const paste: PastePreview = {
     missing: ["AAA-111", "BBB-222", "CCC-333"],
     sparing: ["AAA-111", "CCC-333"],
-    only_sparing: false,
+    going: ["AAA-111", "BBB-222", "CCC-333"],
+    scope: "All",
   };
 
   test("counts the missing signatures going and what they take together", () => {
@@ -100,7 +101,7 @@ describe("a paste's Remove", () => {
       sig_id: null,
       systems: [],
       connections: [`${A}:${B}`],
-      paste: { ...paste, only_sparing: true },
+      paste: { ...paste, going: ["AAA-111", "CCC-333"], scope: "OnlySparing" },
     });
     expect(removalHeadline(only, nameOf)).toBe(
       "Removing 2 missing signatures in J123555 takes no systems, only 1 connection",
@@ -108,7 +109,9 @@ describe("a paste's Remove", () => {
   });
 
   test("one claimed signature reads as its ×", () => {
-    const one = preview({ paste: { missing: ["ABC-123"], sparing: null, only_sparing: false } });
+    const one = preview({
+      paste: { missing: ["ABC-123"], sparing: null, going: ["ABC-123"], scope: "All" },
+    });
     expect(removalHeadline(one, nameOf)).toBe(
       "Removing ABC-123 (to J150401) hides 2 systems and 2 connections",
     );

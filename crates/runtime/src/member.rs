@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
     CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, Homes, LastHome,
-    MapDocument, MapId, MapName, MapState, MassState, PeerSyncState, Removal, Removed, ScanGroup,
-    SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemId, Timestamp,
-    Wormhole, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
-    signature_cascade, sparing_signatures,
+    MapDocument, MapId, MapName, MapState, MassState, PasteScope, PeerSyncState, Removal, Removed,
+    ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemId,
+    Timestamp, Wormhole, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
+    signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -584,8 +584,7 @@ impl Member {
     /// Removes the missing signatures `sig_ids` of `system`, as a paste's
     /// offer does (#84 §3, §6): one cascade removal of what the claimed ones
     /// take together (see [`missing_cascade`]), deleting every one of them.
-    /// With `only_sparing`, only those that take no systems (see
-    /// [`sparing_signatures`]). IDs the system doesn't have are skipped.
+    /// `scope` says which of them: all, or only those that take no systems. IDs the system doesn't have are skipped.
     ///
     /// The set is worked out from the map as it is when the edit runs, and
     /// written in one commit. Returns what was written, for undo.
@@ -593,14 +592,11 @@ impl Member {
         &self,
         system: SystemId,
         sig_ids: Vec<SigId>,
-        only_sparing: bool,
+        scope: PasteScope,
         at: Timestamp,
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
         self.write_removal(at, move |state| {
-            let mut sig_ids = sig_ids.into_iter().collect();
-            if only_sparing {
-                sig_ids = sparing_signatures(state, system, &sig_ids);
-            }
+            let sig_ids = scope.signatures(state, system, &sig_ids.into_iter().collect());
             Ok(missing_cascade(state, system, &sig_ids)?.removal())
         })
         .await

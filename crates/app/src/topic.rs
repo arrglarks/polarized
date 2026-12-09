@@ -462,8 +462,38 @@ pub struct PastePreview {
     /// take none, ordered, for a second button removing only those.
     /// Otherwise `null`.
     pub sparing: Option<Vec<String>>,
-    /// Whether the preview is of removing only `sparing`.
-    pub only_sparing: bool,
+    /// The missing signatures the preview removes, ordered: all of
+    /// `missing`, or only those that take no systems.
+    pub going: Vec<String>,
+    /// Which of `missing` the preview removes.
+    pub scope: PasteScope,
+}
+
+/// Which of a paste's missing signatures its Remove takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum PasteScope {
+    /// Every one of them (Remove).
+    All,
+    /// Only those that take no systems (the second button).
+    OnlySparing,
+}
+
+impl From<polarized_runtime::PasteScope> for PasteScope {
+    fn from(s: polarized_runtime::PasteScope) -> Self {
+        match s {
+            polarized_runtime::PasteScope::All => Self::All,
+            polarized_runtime::PasteScope::OnlySparing => Self::OnlySparing,
+        }
+    }
+}
+
+impl From<PasteScope> for polarized_runtime::PasteScope {
+    fn from(s: PasteScope) -> Self {
+        match s {
+            PasteScope::All => Self::All,
+            PasteScope::OnlySparing => Self::OnlySparing,
+        }
+    }
 }
 
 /// The ends to choose from when neither end of the connection reaches a

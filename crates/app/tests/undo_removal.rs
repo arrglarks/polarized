@@ -6,7 +6,7 @@ use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use polarized_app::topic::{MapView, Notice, ScanGroup, SignatureGroup, UiMapId};
+use polarized_app::topic::{MapView, Notice, PasteScope, ScanGroup, SignatureGroup, UiMapId};
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -227,7 +227,7 @@ async fn a_pastes_remove_only_those_that_take_no_systems_gets_the_toast_too() {
     let before = view(&shell).await;
 
     shell
-        .preview_missing_removal(id.clone(), A, missing, true)
+        .preview_missing_removal(id.clone(), A, missing, PasteScope::OnlySparing)
         .await
         .unwrap();
     shell.confirm_removal(id.clone()).await.unwrap();
@@ -329,7 +329,7 @@ async fn a_removal_that_writes_no_mark_keeps_the_undo_record() {
     let missing = ["BBB-222", "CCC-333"].map(String::from).to_vec();
 
     shell
-        .preview_missing_removal(id.clone(), A, missing, true)
+        .preview_missing_removal(id.clone(), A, missing, PasteScope::OnlySparing)
         .await
         .unwrap();
     shell.confirm_removal(id.clone()).await.unwrap();

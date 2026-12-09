@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    MapView, PastePreview, RemovalPreview, ScanGroup, SignatureGroup, UiMapId,
+    MapView, PastePreview, PasteScope, RemovalPreview, ScanGroup, SignatureGroup, UiMapId,
 };
 use polarized_app::{Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -140,7 +140,8 @@ async fn remove_previews_what_the_missing_signatures_take_together_and_cancel_wr
                 missing: ids(&["AAA-111", "BBB-222", "CCC-333"]),
                 // AAA-111 alone takes nothing; BBB-222 then would take both.
                 sparing: Some(ids(&["AAA-111", "CCC-333"])),
-                only_sparing: false,
+                going: ids(&["AAA-111", "BBB-222", "CCC-333"]),
+                scope: PasteScope::All,
             }),
         })
     );
@@ -210,7 +211,7 @@ async fn the_second_choice_removes_only_the_missing_signatures_that_take_no_syst
     );
 
     shell
-        .preview_missing_removal(id.clone(), A, missing.clone(), true)
+        .preview_missing_removal(id.clone(), A, missing.clone(), PasteScope::OnlySparing)
         .await
         .unwrap();
 
@@ -223,7 +224,8 @@ async fn the_second_choice_removes_only_the_missing_signatures_that_take_no_syst
         Some(PastePreview {
             missing,
             sparing: Some(ids(&["AAA-111", "CCC-333"])),
-            only_sparing: true,
+            going: ids(&["AAA-111", "CCC-333"]),
+            scope: PasteScope::OnlySparing,
         })
     );
 

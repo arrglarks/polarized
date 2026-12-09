@@ -2,7 +2,9 @@
 //! text become the domain types the shell works with, or an
 //! `InvalidArgument` error.
 
-use polarized_runtime::{ConnectionId, HoleType, SystemId};
+use std::collections::BTreeSet;
+
+use polarized_runtime::{ConnectionId, HoleType, SigId, SystemId};
 use polarized_sde::Sde;
 
 use crate::error::{CommandError, ErrorKind};
@@ -36,6 +38,11 @@ pub(crate) fn blank_to_none(text: Option<String>) -> Option<String> {
 }
 
 /// `text` (`"low:high"`) as a connection ID.
+/// Parses the sig IDs `ids`, such as `ABC-123`.
+pub(crate) fn sig_ids(ids: &[String]) -> Result<BTreeSet<SigId>, CommandError> {
+    ids.iter().map(|id| Ok(SigId::parse(id)?)).collect()
+}
+
 pub(crate) fn connection_id(text: &str) -> Result<ConnectionId, CommandError> {
     text.parse()
         .map_err(|e| CommandError::new(ErrorKind::InvalidArgument, e))

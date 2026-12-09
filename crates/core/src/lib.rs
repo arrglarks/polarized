@@ -27,9 +27,9 @@
 
 pub use actor::ActorId;
 pub use cascade::{
-    Cascade, CascadeError, Mark, Marked, MissingCascade, Removal, Removed, cascade_removal,
-    cascade_removal_from, claimed_by, is_shown, missing_cascade, signature_cascade,
-    sparing_signatures,
+    Cascade, CascadeError, Mark, Marked, MissingCascade, PasteScope, Removal, Removed,
+    cascade_removal, cascade_removal_from, claimed_by, is_shown, missing_cascade,
+    signature_cascade, sparing_signatures,
 };
 pub use connection::{
     Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,

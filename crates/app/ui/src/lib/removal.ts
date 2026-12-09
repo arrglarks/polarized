@@ -23,7 +23,7 @@ export function removalHeadline(
   }
   const to = nameOf(p.to);
   if (p.paste && !p.sig_id) {
-    const what = `${plural(goingSignatures(p.paste).length, "missing signature")} in ${nameOf(p.from)}`;
+    const what = `${plural(p.paste.going.length, "missing signature")} in ${nameOf(p.from)}`;
     if (p.systems.length > 0) {
       return `Removing ${what} hides ${plural(p.systems.length, "system")} and ${plural(p.connections.length, "connection")}`;
     }
@@ -35,11 +35,6 @@ export function removalHeadline(
     return `Removing ${what} takes only the connection to ${to}`;
   }
   return `Removing ${what} hides ${plural(p.systems.length, "system")} and ${plural(p.connections.length, "connection")}`;
-}
-
-/** The missing signatures a paste's Remove previews removing. */
-function goingSignatures(paste: PastePreview): string[] {
-  return paste.only_sparing ? (paste.sparing ?? []) : paste.missing;
 }
 
 /**

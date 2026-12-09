@@ -5,7 +5,9 @@
 //! preview out again on every push, so it always matches the map; nothing
 //! is written until [`Shell::confirm_removal`].
 
-use polarized_runtime::{CascadeError, ConnectionId, Removed, SignatureKey};
+use std::future::Future;
+
+use polarized_runtime::{CascadeError, ConnectionId, PasteScope, Removed, SignatureKey};
 
 use super::*;
 
@@ -22,13 +24,12 @@ pub(super) enum PendingRemoval {
     /// The × on claimed signature `key`'s row: removing the connection
     /// that claims it, anchored on its system if no home is reached.
     Signature { key: SignatureKey },
-    /// Remove in a paste's offer: removing the missing signatures `sig_ids`
-    /// of `system` together, or with `only_sparing` only those that take
-    /// no systems.
+    /// Remove in a paste's offer: removing those of the missing signatures
+    /// `sig_ids` of `system` that `scope` takes, together.
     Paste {
         system: SystemId,
         sig_ids: BTreeSet<SigId>,
-        only_sparing: bool,
+        scope: PasteScope,
     },
 }
 
@@ -41,8 +42,8 @@ impl PendingRemoval {
             Self::Paste {
                 system,
                 sig_ids,
-                only_sparing,
-            } => map_view::missing_removal_preview(state, *system, sig_ids, *only_sparing),
+                scope,
+            } => map_view::missing_removal_preview(state, *system, sig_ids, *scope),
         }
     }
 
@@ -57,11 +58,11 @@ impl PendingRemoval {
             Self::Paste {
                 system,
                 sig_ids,
-                only_sparing,
+                scope,
             } => {
                 let sig_ids = sig_ids.iter().cloned().collect();
                 member
-                    .remove_missing_signatures(*system, sig_ids, *only_sparing, now())
+                    .remove_missing_signatures(*system, sig_ids, *scope, now())
                     .await
             }
         }
@@ -83,12 +84,9 @@ impl<S: Sink> Shell<S> {
         let member = self.member(&map_id)?;
         let start = args::connection_id(&connection)?;
         let keep = keep.map(args::known_system).transpose()?;
-        let pending = PendingRemoval::Connection { start, keep };
-        pending
-            .preview(&member.state().await?)
-            .map_err(cannot_remove)?;
-        self.set_pending(&member, Some(pending));
-        Ok(())
+        self.show_preview(&member, PendingRemoval::Connection { start, keep })
+            .await?
+            .map_err(cannot_remove)
     }
 
     /// The × on signature `sig_id`'s row in `system`, map `map_id`. A
@@ -107,14 +105,11 @@ impl<S: Sink> Shell<S> {
             system_id: args::known_system(system)?,
             sig_id: SigId::parse(&sig_id)?,
         };
-        match map_view::signature_removal_preview(&member.state().await?, &key) {
-            Ok(_) => self.set_pending(&member, Some(PendingRemoval::Signature { key })),
-            Err(CascadeError::NotClaimed { .. }) => {
-                member.remove_signature(key).await?;
-            }
-            Err(e) => return Err(cannot_remove(e)),
-        }
-        Ok(())
+        let delete = member.remove_signature(key.clone());
+        self.preview_or_delete(&member, PendingRemoval::Signature { key }, async {
+            delete.await.map(drop)
+        })
+        .await
     }
 
     /// Remove in a paste's offer to remove the missing signatures `sig_ids`
@@ -130,52 +125,37 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
-        let sig_ids = sig_ids
-            .iter()
-            .map(|id| SigId::parse(id))
-            .collect::<Result<BTreeSet<_>, _>>()?;
+        let sig_ids = args::sig_ids(&sig_ids)?;
+        let delete = member.remove_signatures(system, sig_ids.iter().cloned().collect());
         let pending = PendingRemoval::Paste {
             system,
-            sig_ids: sig_ids.clone(),
-            only_sparing: false,
+            sig_ids,
+            scope: PasteScope::All,
         };
-        match pending.preview(&member.state().await?) {
-            Ok(_) => self.set_pending(&member, Some(pending)),
-            Err(CascadeError::NotClaimed { .. }) => {
-                member
-                    .remove_signatures(system, sig_ids.into_iter().collect())
-                    .await?;
-            }
-            Err(e) => return Err(cannot_remove(e)),
-        }
-        Ok(())
+        self.preview_or_delete(&member, pending, async { delete.await.map(drop) })
+            .await
     }
 
     /// Previews a paste's Remove of the missing signatures `sig_ids` of
-    /// `system`, map `map_id`: all of them, or with `only_sparing` only
-    /// those that take no systems (the bar's second button). The preview
+    /// `system`, map `map_id`: all of them, or only those that take no
+    /// systems (the bar's second button), as `scope` says. The preview
     /// replaces any other in the map. Nothing is written.
     pub async fn preview_missing_removal(
         &self,
         map_id: UiMapId,
         system: u32,
         sig_ids: Vec<String>,
-        only_sparing: bool,
+        scope: topic::PasteScope,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let pending = PendingRemoval::Paste {
             system: args::known_system(system)?,
-            sig_ids: sig_ids
-                .iter()
-                .map(|id| SigId::parse(id))
-                .collect::<Result<_, _>>()?,
-            only_sparing,
+            sig_ids: args::sig_ids(&sig_ids)?,
+            scope: scope.into(),
         };
-        pending
-            .preview(&member.state().await?)
-            .map_err(cannot_remove)?;
-        self.set_pending(&member, Some(pending));
-        Ok(())
+        self.show_preview(&member, pending)
+            .await?
+            .map_err(cannot_remove)
     }
 
     /// Drops map `map_id`'s preview, writing nothing.
@@ -211,6 +191,35 @@ impl<S: Sink> Shell<S> {
             self.shared.view_changed.notify_one();
         }
         Ok(())
+    }
+
+    /// Shows `pending` as the map's preview, replacing any other, unless
+    /// the map refuses it.
+    async fn show_preview(
+        &self,
+        member: &Member,
+        pending: PendingRemoval,
+    ) -> Result<Result<(), CascadeError>, CommandError> {
+        let shown = pending.preview(&member.state().await?).map(drop);
+        if shown.is_ok() {
+            self.set_pending(member, Some(pending));
+        }
+        Ok(shown)
+    }
+
+    /// Shows `pending` as the map's preview, or, if no connection claims
+    /// the signatures it names, runs `delete` at once instead: an
+    /// unclaimed signature never cascades.
+    async fn preview_or_delete(
+        &self,
+        member: &Member,
+        pending: PendingRemoval,
+        delete: impl Future<Output = Result<(), MemberError>>,
+    ) -> Result<(), CommandError> {
+        match self.show_preview(member, pending).await? {
+            Err(CascadeError::NotClaimed { .. }) => Ok(delete.await?),
+            shown => shown.map_err(cannot_remove),
+        }
     }
 
     fn set_pending(&self, member: &Member, pending: Option<PendingRemoval>) {

@@ -79,9 +79,9 @@ export const commands = {
 	removeSignatures: (mapId: MapId, systemId: number, sigIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signatures", { mapId, systemId, sigIds }, options),
 	/**
 	 *  Previews a paste's Remove of these missing signatures: all of them, or
-	 *  with `only_sparing` only those that take no systems. Nothing is written.
+	 *  only those that take no systems, as `scope` says. Nothing is written.
 	 */
-	previewMissingRemoval: (mapId: MapId, systemId: number, sigIds: string[], onlySparing: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_missing_removal", { mapId, systemId, sigIds, onlySparing }, options),
+	previewMissingRemoval: (mapId: MapId, systemId: number, sigIds: string[], scope: PasteScope, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_missing_removal", { mapId, systemId, sigIds, scope }, options),
 	/**
 	 *  Sets the sig ID and hole type of the wormhole in `system_id` at one end
 	 *  of `connection` (`"low:high"`). Blank values clear them.
@@ -507,9 +507,21 @@ export type PastePreview = {
 	 *  Otherwise `null`.
 	 */
 	sparing: string[] | null,
-	/**  Whether the preview is of removing only `sparing`. */
-	only_sparing: boolean,
+	/**
+	 *  The missing signatures the preview removes, ordered: all of
+	 *  `missing`, or only those that take no systems.
+	 */
+	going: string[],
+	/**  Which of `missing` the preview removes. */
+	scope: PasteScope,
 };
+
+/**  Which of a paste's missing signatures its Remove takes. */
+export type PasteScope = 
+/**  Every one of them (Remove). */
+"All" | 
+/**  Only those that take no systems (the second button). */
+"OnlySparing";
 
 /**  One peer in the [`ActiveMapPeers`] topic. */
 export type PeerEntry = {

@@ -5,7 +5,7 @@ use polarized_core::{
     CascadeError, ConnectionId, MapName, ScanGroup, SigId, SignatureGroup, SignatureKey, SystemId,
     Timestamp, Wormhole,
 };
-use polarized_runtime::{Installation, Member, Offline};
+use polarized_runtime::{Installation, Member, Offline, PasteScope};
 
 const H: SystemId = SystemId(31000001);
 const A: SystemId = SystemId(31000002);
@@ -308,7 +308,7 @@ async fn removing_missing_signatures_takes_what_they_take_together_in_one_commit
         .remove_missing_signatures(
             A,
             sigs(&["AAA-111", "BBB-222", "CCC-333"]),
-            false,
+            PasteScope::All,
             Timestamp(9),
         )
         .await
@@ -355,7 +355,7 @@ async fn only_the_missing_signatures_that_take_no_systems_can_be_removed() {
     let mut status = member.status();
 
     let removed = member
-        .remove_missing_signatures(A, missing, true, Timestamp(9))
+        .remove_missing_signatures(A, missing, PasteScope::OnlySparing, Timestamp(9))
         .await
         .unwrap()
         .unwrap();
@@ -390,7 +390,12 @@ async fn signatures_that_take_systems_only_together_are_not_all_spared() {
     claim(&member, to_c, A, "BBB-222").await;
 
     member
-        .remove_missing_signatures(A, sigs(&["AAA-111", "BBB-222"]), true, Timestamp(9))
+        .remove_missing_signatures(
+            A,
+            sigs(&["AAA-111", "BBB-222"]),
+            PasteScope::OnlySparing,
+            Timestamp(9),
+        )
         .await
         .unwrap()
         .unwrap();

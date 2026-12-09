@@ -256,7 +256,7 @@ pub async fn remove_signatures(
 }
 
 /// Previews a paste's Remove of these missing signatures: all of them, or
-/// with `only_sparing` only those that take no systems. Nothing is written.
+/// only those that take no systems, as `scope` says. Nothing is written.
 #[tauri::command]
 #[specta::specta]
 pub async fn preview_missing_removal(
@@ -264,10 +264,10 @@ pub async fn preview_missing_removal(
     map_id: UiMapId,
     system_id: u32,
     sig_ids: Vec<String>,
-    only_sparing: bool,
+    scope: topic::PasteScope,
 ) -> Result<(), CommandError> {
     shell
-        .preview_missing_removal(map_id, system_id, sig_ids, only_sparing)
+        .preview_missing_removal(map_id, system_id, sig_ids, scope)
         .await
 }
 

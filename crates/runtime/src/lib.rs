@@ -116,7 +116,7 @@ pub use polarized_core::{
     Cascade, CascadeError, Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Epoch,
     Estimate, GateGraph, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType,
     InvalidMapId, InvalidMapName, InvalidSigId, LastHome, MapId, MapName, MapState, Mark, MarkOp,
-    Marked, MassState, MissingCascade, Removal, Removed, ScanGroup, SigId, Signature,
+    Marked, MassState, MissingCascade, PasteScope, Removal, Removed, ScanGroup, SigId, Signature,
     SignatureGroup, SignatureKey, SkippedLine, SystemId, TargetClass, Timestamp, Wormhole,
     cascade_removal, cascade_removal_from, claimed_by, estimate, is_shown,
     looks_like_scanner_paste, missing_cascade, pair_info, signature_cascade, sparing_signatures,
