@@ -10,7 +10,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use polarized_app::topic::{self, MapEntry, PeerLine, PeerRefusal, TorState, UiMapId, UtcMillis};
 use polarized_app::{
-    Clipboard, ErrorKind, INVITE_TIMEOUT, Login, Network, Shell, Sink, TorStatus, UiEvent,
+    Clipboard, ErrorKind, INVITE_TIMEOUT, Login, Network, OpenOptions, Shell, Sink, TorStatus,
+    UiEvent,
 };
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -66,7 +67,11 @@ async fn open(dir: &Path, network: &MemoryNetwork) -> (Shell<Recorder>, watch::S
         transport: Arc::new(network.transport()),
         tor: status,
     };
-    let shell = Shell::open_with_network(dir, Recorder::default(), offline_login(), network)
+    let options = OpenOptions {
+        network,
+        ..OpenOptions::default()
+    };
+    let shell = Shell::open_with(dir, Recorder::default(), offline_login(), options)
         .await
         .unwrap();
     (shell, tor)

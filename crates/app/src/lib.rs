@@ -51,8 +51,8 @@ pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
 pub use polarized_net_arti::TorStatus;
 pub use shell::{
-    COMBINE_WINDOW, INVITE_TIMEOUT, Login, Network, POLL_TICK, PRESENCE_INTERVAL, Shell, Sink,
-    UiEvent,
+    COMBINE_WINDOW, INVITE_TIMEOUT, Login, Network, OpenOptions, POLL_TICK, PRESENCE_INTERVAL,
+    Shell, Sink, UiEvent,
 };
 
 /// Every command and event the UI can use.
@@ -115,27 +115,47 @@ pub fn export_bindings(path: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// What the app runs with: where its data is, how characters log in, and
+/// how maps reach peers.
+struct Setup {
+    data_dir: PathBuf,
+    login: Login,
+    network: Network,
+    /// The Tor client, to bootstrap once the maps are open.
+    tor: Tor,
+}
+
 /// The OS data directory, the real EVE SSO and ESI, and Tor.
 #[cfg(not(feature = "e2e"))]
-async fn setup(os_data_dir: PathBuf) -> std::io::Result<(PathBuf, Login, Network, Tor)> {
+async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
     let (network, tor) = tor(&os_data_dir);
-    Ok((os_data_dir, Login::system(), network, tor))
+    Ok(Setup {
+        data_dir: os_data_dir,
+        login: Login::system(),
+        network,
+        tor,
+    })
 }
 
 /// As without the `e2e` feature, unless the command line overrides them.
 #[cfg(feature = "e2e")]
-async fn setup(os_data_dir: PathBuf) -> std::io::Result<(PathBuf, Login, Network, Tor)> {
+async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
     let overrides = e2e::Overrides::from_args();
     let login = overrides.login().unwrap_or_else(Login::system);
     let data_dir = overrides.data_dir.clone().unwrap_or(os_data_dir);
-    if let Some(network) = overrides.network() {
-        return Ok((data_dir, login, network?, None));
-    }
-    let (network, tor) = tor(&data_dir);
-    Ok((data_dir, login, network, tor))
+    let (network, tor) = match overrides.network() {
+        Some(network) => (network?, None),
+        None => tor(&data_dir),
+    };
+    Ok(Setup {
+        data_dir,
+        login,
+        network,
+        tor,
+    })
 }
 
-/// The Tor client, to bootstrap once the maps are open.
+/// The Tor client, if the app uses Tor.
 type Tor = Option<std::sync::Arc<polarized_net_arti::ArtiTransport>>;
 
 /// The Tor client in `<data_dir>/tor`, not started yet. This can't fail: if
@@ -195,8 +215,17 @@ pub fn run() {
             let os_data_dir = app.path().app_data_dir()?;
             let handle = app.handle().clone();
             let (shell, tor) = tauri::async_runtime::block_on(async move {
-                let (data_dir, login, network, tor) = setup(os_data_dir).await?;
-                let shell = Shell::open_with_network(data_dir, handle, login, network).await?;
+                let Setup {
+                    data_dir,
+                    login,
+                    network,
+                    tor,
+                } = setup(os_data_dir).await?;
+                let options = OpenOptions {
+                    network,
+                    ..OpenOptions::default()
+                };
+                let shell = Shell::open_with(data_dir, handle, login, options).await?;
                 Ok::<_, Box<dyn std::error::Error>>((shell, tor))
             })?;
             app.manage(shell);

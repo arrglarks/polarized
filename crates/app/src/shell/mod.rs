@@ -16,6 +16,26 @@ mod sharing;
 
 pub use sharing::{INVITE_TIMEOUT, Network};
 
+/// What [`Shell::open_with`] can change from [`Shell::open`].
+pub struct OpenOptions {
+    /// How the maps reach peers. Offline unless given: maps never reach a
+    /// peer.
+    pub network: Network,
+    /// How long after an `active_map_view` push further changes are
+    /// combined. [`COMBINE_WINDOW`] unless given; tests that can't rely on
+    /// timing lengthen it.
+    pub combine_window: Duration,
+}
+
+impl Default for OpenOptions {
+    fn default() -> Self {
+        Self {
+            network: Network::offline(),
+            combine_window: COMBINE_WINDOW,
+        }
+    }
+}
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -224,44 +244,27 @@ impl<S: Sink> Shell<S> {
     /// in the switcher. Characters are listed as `Ok` until
     /// [`check_characters`](Self::check_characters) runs.
     ///
-    /// The maps never reach a peer: see
-    /// [`open_with_network`](Self::open_with_network).
+    /// The maps never reach a peer: see [`open_with`](Self::open_with).
     pub async fn open(
         data_dir: impl Into<PathBuf>,
         sink: S,
         login: Login,
     ) -> Result<Self, OpenError> {
-        Self::open_with(data_dir, sink, login, Network::offline(), COMBINE_WINDOW).await
+        Self::open_with(data_dir, sink, login, OpenOptions::default()).await
     }
 
-    /// [`Shell::open`] with `active_map_view` changes combined over `window`
-    /// instead of [`COMBINE_WINDOW`], for tests that can't rely on timing.
-    pub async fn open_with_window(
+    /// [`Shell::open`] with `options`, such as the maps shared over Tor in
+    /// the app.
+    pub async fn open_with(
         data_dir: impl Into<PathBuf>,
         sink: S,
         login: Login,
-        window: Duration,
+        options: OpenOptions,
     ) -> Result<Self, OpenError> {
-        Self::open_with(data_dir, sink, login, Network::offline(), window).await
-    }
-
-    /// [`Shell::open`] with the maps shared over `network`: Tor in the app.
-    pub async fn open_with_network(
-        data_dir: impl Into<PathBuf>,
-        sink: S,
-        login: Login,
-        network: Network,
-    ) -> Result<Self, OpenError> {
-        Self::open_with(data_dir, sink, login, network, COMBINE_WINDOW).await
-    }
-
-    async fn open_with(
-        data_dir: impl Into<PathBuf>,
-        sink: S,
-        login: Login,
-        network: Network,
-        window: Duration,
-    ) -> Result<Self, OpenError> {
+        let OpenOptions {
+            network,
+            combine_window,
+        } = options;
         let installation = Installation::open(data_dir, network.transport).await?;
         let characters = Characters::new(
             login.config,
@@ -324,7 +327,7 @@ impl<S: Sink> Shell<S> {
             model.pushed_presence = Some(shared.presence_topic(&model));
         }
         let tasks = vec![
-            tokio::spawn(push_views(shared.clone(), window)),
+            tokio::spawn(push_views(shared.clone(), combine_window)),
             tokio::spawn(presence::push_presence(shared.clone())),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
         ];

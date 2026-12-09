@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use polarized_app::topic::{CharacterId, PresenceEntry, UiMapId};
-use polarized_app::{Clipboard, Login, Network, Shell, Sink, TorStatus, UiEvent};
+use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
 use polarized_runtime::MemoryNetwork;
@@ -56,7 +56,11 @@ async fn open(dir: &Path, network: &MemoryNetwork, login: Login) -> Shell<Record
         transport: Arc::new(network.transport()),
         tor: status,
     };
-    Shell::open_with_network(dir, Recorder::default(), login, network)
+    let options = OpenOptions {
+        network,
+        ..OpenOptions::default()
+    };
+    Shell::open_with(dir, Recorder::default(), login, options)
         .await
         .unwrap()
 }
