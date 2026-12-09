@@ -22,6 +22,14 @@ pub(super) enum PendingRemoval {
     /// The × on claimed signature `key`'s row: removing the connection
     /// that claims it, anchored on its system if no home is reached.
     Signature { key: SignatureKey },
+    /// Remove in a paste's offer: removing the missing signatures `sig_ids`
+    /// of `system` together, or with `only_sparing` only those that take
+    /// no systems.
+    Paste {
+        system: SystemId,
+        sig_ids: BTreeSet<SigId>,
+        only_sparing: bool,
+    },
 }
 
 impl PendingRemoval {
@@ -30,6 +38,11 @@ impl PendingRemoval {
         match self {
             Self::Connection { start, keep } => map_view::removal_preview(state, *start, *keep),
             Self::Signature { key } => map_view::signature_removal_preview(state, key),
+            Self::Paste {
+                system,
+                sig_ids,
+                only_sparing,
+            } => map_view::missing_removal_preview(state, *system, sig_ids, *only_sparing),
         }
     }
 
@@ -41,6 +54,16 @@ impl PendingRemoval {
                 member.remove_connection(*start, *keep, now()).await
             }
             Self::Signature { key } => member.remove_claimed_signature(key.clone(), now()).await,
+            Self::Paste {
+                system,
+                sig_ids,
+                only_sparing,
+            } => {
+                let sig_ids = sig_ids.iter().cloned().collect();
+                member
+                    .remove_missing_signatures(*system, sig_ids, *only_sparing, now())
+                    .await
+            }
         }
     }
 }
@@ -91,6 +114,67 @@ impl<S: Sink> Shell<S> {
             }
             Err(e) => return Err(cannot_remove(e)),
         }
+        Ok(())
+    }
+
+    /// Remove in a paste's offer to remove the missing signatures `sig_ids`
+    /// of `system`, map `map_id`. If any of them is claimed, it previews the
+    /// one cascade removal of what they take together (in the view's
+    /// `removal`, replacing any other), writing nothing. If none is, they
+    /// are removed at once. IDs the system doesn't have are skipped.
+    pub async fn remove_signatures(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_ids: Vec<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = args::known_system(system)?;
+        let sig_ids = sig_ids
+            .iter()
+            .map(|id| SigId::parse(id))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        let pending = PendingRemoval::Paste {
+            system,
+            sig_ids: sig_ids.clone(),
+            only_sparing: false,
+        };
+        match pending.preview(&member.state().await?) {
+            Ok(_) => self.set_pending(&member, Some(pending)),
+            Err(CascadeError::NotClaimed { .. }) => {
+                member
+                    .remove_signatures(system, sig_ids.into_iter().collect())
+                    .await?;
+            }
+            Err(e) => return Err(cannot_remove(e)),
+        }
+        Ok(())
+    }
+
+    /// Previews a paste's Remove of the missing signatures `sig_ids` of
+    /// `system`, map `map_id`: all of them, or with `only_sparing` only
+    /// those that take no systems (the bar's second button). The preview
+    /// replaces any other in the map. Nothing is written.
+    pub async fn preview_missing_removal(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_ids: Vec<String>,
+        only_sparing: bool,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let pending = PendingRemoval::Paste {
+            system: args::known_system(system)?,
+            sig_ids: sig_ids
+                .iter()
+                .map(|id| SigId::parse(id))
+                .collect::<Result<_, _>>()?,
+            only_sparing,
+        };
+        pending
+            .preview(&member.state().await?)
+            .map_err(cannot_remove)?;
+        self.set_pending(&member, Some(pending));
         Ok(())
     }
 

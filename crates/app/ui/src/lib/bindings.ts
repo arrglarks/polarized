@@ -70,8 +70,18 @@ export const commands = {
 	 *  existing one. A blank name clears it.
 	 */
 	setSignature: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, group: SignatureGroup, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature", { mapId, systemId, sigId, scanGroup, group, name }, options),
-	/**  Removes these signatures from a system. */
+	/**
+	 *  Remove in a paste's offer to remove these missing signatures from a
+	 *  system. If any is claimed, it previews the cascade removal of what they
+	 *  take together, shown in the view's `removal` until `confirm_removal` or
+	 *  `cancel_removal`. If none is, they are removed at once.
+	 */
 	removeSignatures: (mapId: MapId, systemId: number, sigIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signatures", { mapId, systemId, sigIds }, options),
+	/**
+	 *  Previews a paste's Remove of these missing signatures: all of them, or
+	 *  with `only_sparing` only those that take no systems. Nothing is written.
+	 */
+	previewMissingRemoval: (mapId: MapId, systemId: number, sigIds: string[], onlySparing: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_missing_removal", { mapId, systemId, sigIds, onlySparing }, options),
 	/**
 	 *  Sets the sig ID and hole type of the wormhole in `system_id` at one end
 	 *  of `connection` (`"low:high"`). Blank values clear them.
@@ -459,6 +469,23 @@ missing: string[] } |
  */
 { kind: "PasteIgnored"; reason: string };
 
+/**  The missing signatures a paste's Remove removes (#84 §6). */
+export type PastePreview = {
+	/**
+	 *  The missing signatures given to Remove that the system still has,
+	 *  ordered.
+	 */
+	missing: string[],
+	/**
+	 *  When some of `missing` take no systems and others do: the ones that
+	 *  take none, ordered, for a second button removing only those.
+	 *  Otherwise `null`.
+	 */
+	sparing: string[] | null,
+	/**  Whether the preview is of removing only `sparing`. */
+	only_sparing: boolean,
+};
+
 /**  One peer in the [`ActiveMapPeers`] topic. */
 export type PeerEntry = {
 	/**  The peer's onion address in this map. */
@@ -586,6 +613,12 @@ export type RemovalPreview = {
 	 *  (Keep ‹A› / Keep ‹B› in place of Remove).
 	 */
 	keep: KeepChoice | null,
+	/**
+	 *  Set when the removal is a paste's offer to remove missing signatures:
+	 *  the starting connections are those claiming them, `connection` is the
+	 *  first, and `sig_id` is set only when one signature goes.
+	 */
+	paste: PastePreview | null,
 };
 
 /**  A connection's reported state. */

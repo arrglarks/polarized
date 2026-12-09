@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { PresenceEntry, RemovalPreview } from "./bindings";
-import { removalHeadline, removalNotes } from "./removal";
+import { removalHeadline, removalNotes, sparingLabel } from "./removal";
 
 const A = 1;
 const B = 2;
@@ -24,6 +24,7 @@ function preview(extra: Partial<RemovalPreview> = {}): RemovalPreview {
     connections: [`${A}:${B}`, `${B}:${C}`],
     lone_pins: [],
     keep: null,
+    paste: null,
     ...extra,
   };
 }
@@ -78,6 +79,48 @@ describe("removalHeadline", () => {
     expect(removalHeadline(keepingA, nameOf)).toBe(
       "Removing ABC-123 (to J150401) hides 2 systems and 2 connections",
     );
+  });
+});
+
+describe("a paste's Remove", () => {
+  const paste = {
+    missing: ["AAA-111", "BBB-222", "CCC-333"],
+    sparing: ["AAA-111", "CCC-333"],
+    only_sparing: false,
+  };
+
+  test("counts the missing signatures going and what they take together", () => {
+    expect(removalHeadline(preview({ sig_id: null, paste }), nameOf)).toBe(
+      "Removing 3 missing signatures in J123555 hides 2 systems and 2 connections",
+    );
+  });
+
+  test("removing only those that take no systems takes no systems", () => {
+    const only = preview({
+      sig_id: null,
+      systems: [],
+      connections: [`${A}:${B}`],
+      paste: { ...paste, only_sparing: true },
+    });
+    expect(removalHeadline(only, nameOf)).toBe(
+      "Removing 2 missing signatures in J123555 takes no systems, only 1 connection",
+    );
+  });
+
+  test("one claimed signature reads as its ×", () => {
+    const one = preview({ paste: { missing: ["ABC-123"], sparing: null, only_sparing: false } });
+    expect(removalHeadline(one, nameOf)).toBe(
+      "Removing ABC-123 (to J150401) hides 2 systems and 2 connections",
+    );
+  });
+
+  test("the second button names those that take no systems, if any", () => {
+    expect(sparingLabel(paste)).toBe("Only the 2 taking no systems");
+    expect(sparingLabel({ ...paste, sparing: ["AAA-111"] })).toBe(
+      "Only AAA-111, taking no systems",
+    );
+    expect(sparingLabel({ ...paste, sparing: null })).toBeNull();
+    expect(sparingLabel(null)).toBeNull();
   });
 });
 

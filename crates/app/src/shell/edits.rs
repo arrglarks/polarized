@@ -102,25 +102,6 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Removes the signatures `sig_ids` from `system`, such as the ones a
-    /// paste offered for removal. IDs the system doesn't have are skipped.
-    pub async fn remove_signatures(
-        &self,
-        map_id: UiMapId,
-        system: u32,
-        sig_ids: Vec<String>,
-    ) -> Result<(), CommandError> {
-        let member = self.member(&map_id)?;
-        let sig_ids = sig_ids
-            .iter()
-            .map(|id| SigId::parse(id))
-            .collect::<Result<Vec<_>, _>>()?;
-        member
-            .remove_signatures(args::known_system(system)?, sig_ids)
-            .await?;
-        Ok(())
-    }
-
     /// Sets the sig ID and hole type of the wormhole in `system` at one end of
     /// `connection` (`"low:high"`). Blank values clear them. The hole type
     /// must be one static data knows.

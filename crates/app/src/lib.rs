@@ -86,6 +86,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::paste_scan,
             commands::set_signature,
             commands::remove_signatures,
+            commands::preview_missing_removal,
             commands::set_wormhole,
             commands::report_eol,
             commands::report_mass,

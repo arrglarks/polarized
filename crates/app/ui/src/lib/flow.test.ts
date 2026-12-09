@@ -161,6 +161,7 @@ describe("withRemoval", () => {
       connections: [`${JITA}:${NEXT}`, `${NEXT}:${HOME}`],
       lone_pins: [JITA],
       keep: null,
+      paste: null,
     });
 
     const node = (id: number) => classes(nodes.find((n) => n.id === String(id))!.class);
@@ -186,6 +187,7 @@ describe("withRemoval", () => {
       connections: [`${NEXT}:${HOME}`],
       lone_pins: [],
       keep: null,
+      paste: null,
     });
     const next = removing.nodes.find((n) => n.id === String(NEXT))!;
     expect(classes(next.class)).toEqual(["outlined", "removing"]);

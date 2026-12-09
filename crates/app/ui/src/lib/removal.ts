@@ -2,7 +2,7 @@
  * The words of the bar over the map while a cascade removal is previewed
  * (#84 §6). Rust works out what goes; this only says it.
  */
-import type { PresenceEntry, RemovalPreview } from "./bindings";
+import type { PastePreview, PresenceEntry, RemovalPreview } from "./bindings";
 
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -22,11 +22,36 @@ export function removalHeadline(
     return `Neither ${a} nor ${b} reaches a home: keep which end?`;
   }
   const to = nameOf(p.to);
+  if (p.paste && !p.sig_id) {
+    const what = `${plural(goingSignatures(p.paste).length, "missing signature")} in ${nameOf(p.from)}`;
+    if (p.systems.length > 0) {
+      return `Removing ${what} hides ${plural(p.systems.length, "system")} and ${plural(p.connections.length, "connection")}`;
+    }
+    const only = p.connections.length > 0 ? `, only ${plural(p.connections.length, "connection")}` : "";
+    return `Removing ${what} takes no systems${only}`;
+  }
   const what = p.sig_id ? `${p.sig_id} (to ${to})` : `${nameOf(p.from)} ↔ ${to}`;
   if (p.systems.length === 0) {
     return `Removing ${what} takes only the connection to ${to}`;
   }
   return `Removing ${what} hides ${plural(p.systems.length, "system")} and ${plural(p.connections.length, "connection")}`;
+}
+
+/** The missing signatures a paste's Remove previews removing. */
+function goingSignatures(paste: PastePreview): string[] {
+  return paste.only_sparing ? (paste.sparing ?? []) : paste.missing;
+}
+
+/**
+ * The paste offer's second button, when some missing signatures take no
+ * systems and others do: "Only ABC-123, taking no systems" or "Only the 2
+ * taking no systems". `null` when there is no such choice.
+ */
+export function sparingLabel(paste: PastePreview | null): string | null {
+  const sparing = paste?.sparing;
+  if (!sparing || sparing.length === 0) return null;
+  const which = sparing.length === 1 ? `${sparing[0]},` : `the ${sparing.length}`;
+  return `Only ${which} taking no systems`;
 }
 
 /** Pins the removal leaves alone, then characters inside what goes. */
