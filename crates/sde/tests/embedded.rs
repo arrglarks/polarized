@@ -131,6 +131,7 @@ fn estimates_use_the_real_hole_types() {
         eol: None,
         mass: None,
         collapsed: None,
+        removed_at: None,
     };
 
     let e = estimate(&connection, sde(), DEFAULT_EOL_THRESHOLD, at(1)).unwrap();

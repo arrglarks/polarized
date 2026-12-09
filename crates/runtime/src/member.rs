@@ -399,6 +399,11 @@ impl Member {
     /// Connects two systems, first adding either one that isn't on the map
     /// yet (with `at` as its `added_at`). `at` is also the connection's
     /// `first_seen` if it is new. One edit: a single [`Status::Changed`].
+    ///
+    /// Add or restore (ADR 0011): a removed system or connection is brought
+    /// back, the connection as a new hole (see
+    /// [`MapDocument::add_connection`]). A jump over a connection that
+    /// exists and isn't removed writes nothing.
     pub async fn connect(
         &self,
         a: SystemId,
@@ -407,8 +412,8 @@ impl Member {
     ) -> Result<ConnectionId, MemberError> {
         self.edit(move |doc| {
             ConnectionId::new(a, b).map_err(EditError::SelfConnection)?;
-            add_if_missing(doc, a, at)?;
-            add_if_missing(doc, b, at)?;
+            doc.add_system(a, at)?;
+            doc.add_system(b, at)?;
             doc.add_connection(a, b, at)
         })
         .await
@@ -437,10 +442,11 @@ impl Member {
     }
 
     /// Adds `system` to the end of the home list, first adding it to the map
-    /// if it isn't there. Does nothing if it is already a home.
+    /// if it isn't there (or restoring it if removed). Does nothing if it
+    /// is already a home.
     pub async fn add_home(&self, system: SystemId, at: Timestamp) -> Result<(), MemberError> {
         self.edit(move |doc| {
-            add_if_missing(doc, system, at)?;
+            doc.add_system(system, at)?;
             let homes = match read(doc)?.homes {
                 Some(mut homes) => {
                     homes.add(system);
@@ -468,10 +474,11 @@ impl Member {
         .await
     }
 
-    /// Pins `system`, first adding it to the map if it isn't there.
+    /// Pins `system`, first adding it to the map if it isn't there
+    /// (or restoring it if removed).
     pub async fn pin_system(&self, system: SystemId, at: Timestamp) -> Result<(), MemberError> {
         self.edit(move |doc| {
-            add_if_missing(doc, system, at)?;
+            doc.add_system(system, at)?;
             doc.set_pinned(system, true)
         })
         .await
@@ -530,6 +537,28 @@ impl Member {
 
     pub async fn mark_collapsed(&self, id: ConnectionId, at: Timestamp) -> Result<(), MemberError> {
         self.edit(move |doc| doc.mark_collapsed(id, at)).await
+    }
+
+    /// Marks one system removed (see [`MapDocument::mark_system_removed`]).
+    /// A cascade removal writes its marks together; this writes just one.
+    pub async fn mark_system_removed(
+        &self,
+        system: SystemId,
+        at: Timestamp,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.mark_system_removed(system, at))
+            .await
+    }
+
+    /// Marks one connection removed (see
+    /// [`MapDocument::mark_connection_removed`]).
+    pub async fn mark_connection_removed(
+        &self,
+        id: ConnectionId,
+        at: Timestamp,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.mark_connection_removed(id, at))
+            .await
     }
 
     pub async fn upsert_signature(&self, signature: Signature) -> Result<(), MemberError> {
@@ -870,15 +899,6 @@ impl std::error::Error for UnusableScan {}
 /// document can't be read, and that can't be edited either.
 fn read(doc: &MapDocument) -> Result<MapState, EditError> {
     doc.state().map_err(|_| EditError::NotInitialised)
-}
-
-/// Adds `system` to the map unless it is already there, leaving an existing
-/// system's label, notes, pin and `added_at` alone.
-fn add_if_missing(doc: &mut MapDocument, system: SystemId, at: Timestamp) -> Result<(), EditError> {
-    if read(doc)?.systems.contains_key(&system) {
-        return Ok(());
-    }
-    doc.put_system(&System::new(system, at))
 }
 
 /// A joined map's document before its first peer: empty, in a stand-in

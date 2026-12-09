@@ -14,8 +14,9 @@
 //! - [`DocumentId`] (map ID plus [`Epoch`]) identifies a map document and is
 //!   held outside it.
 //!
-//! Systems and connections have no delete or removal state: connections are
-//! marked collapsed, and pruning happens only in a re-base (ADR 0002).
+//! Systems and connections are never deleted: connections are marked
+//! collapsed, a cascade removal marks what it takes `removed_at` (hidden on
+//! read, ADR 0011), and pruning happens only in a re-base (ADR 0002).
 //! Presence, layout and roles are never part of the map.
 //!
 //! # Map document

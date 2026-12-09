@@ -37,6 +37,11 @@ pub struct System {
     pub pinned: bool,
     /// When the system first appeared on the map. Written once, never changed.
     pub added_at: Timestamp,
+    /// When a cascade removal took the system off the map, if it is
+    /// removed (ADR 0011). A removed system is hidden, not deleted, and
+    /// adding it again clears the mark. Last writer wins; no author.
+    #[serde(default)]
+    pub removed_at: Option<Timestamp>,
 }
 
 impl System {
@@ -48,6 +53,7 @@ impl System {
             notes: None,
             pinned: false,
             added_at,
+            removed_at: None,
         }
     }
 }

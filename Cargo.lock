@@ -4727,6 +4727,7 @@ name = "polarized-app"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "polarized-core",
  "polarized-esi",
  "polarized-net",
  "polarized-net-arti",

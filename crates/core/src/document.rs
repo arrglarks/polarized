@@ -11,10 +11,12 @@
 //! ```text
 //! name         Str        the map name
 //! homes        List<Int>  replaced whole by set_homes
-//! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool
+//! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool,
+//!                         "/removed_at" Int
 //! connections  Map        "<low:high>/first_seen" Int,
 //!                         "/low_sig" "/low_hole" "/high_sig" "/high_hole" Str,
-//!                         "/eol" "/mass" "/collapsed" Bytes (an encoded report)
+//!                         "/eol" "/mass" "/collapsed" Bytes (an encoded report),
+//!                         "/removed_at" Int
 //! signatures   Map        "<system>:<sig>/<field>", one scalar per field
 //! ```
 //!
@@ -23,6 +25,10 @@
 //! connection end up with one. A record missing a required field (for example
 //! a signature removed by one member while another updated it) is skipped on
 //! read.
+//!
+//! A system or connection with a `removed_at` is **removed** (ADR 0011): it
+//! stays in the document and is hidden by the view. Adding it again deletes
+//! the key, so a concurrent re-mark its author hadn't seen wins.
 //!
 //! Nothing outside the map's facts and reported state is written: estimates,
 //! presence and view state stay out (ADR 0002), and an edit that changes
@@ -50,6 +56,8 @@ const HOMES: &str = "homes";
 const SYSTEMS: &str = "systems";
 const CONNECTIONS: &str = "connections";
 const SIGNATURES: &str = "signatures";
+/// The field marking a system or connection removed (ADR 0011).
+const REMOVED_AT: &str = "removed_at";
 
 /// Marks the bytes from [`MapDocument::save`], ahead of the document ID.
 const SAVE_MAGIC: &[u8; 4] = b"PZMD";
@@ -386,6 +394,18 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Adds `system` to the map with `at` as its `added_at`, or restores it
+    /// if it is removed (ADR 0011): the mark is cleared and the system comes
+    /// back with its label, notes, pin and signatures. Its removed
+    /// connections stay removed. A system already on the map and not
+    /// removed is left alone, and nothing is written.
+    pub fn add_system(&mut self, system: SystemId, at: Timestamp) -> Result<(), EditError> {
+        let systems = self.collection(SYSTEMS)?;
+        self.put_once(&systems, &format!("{system}/added_at"), at.0);
+        self.put_opt(&systems, &format!("{system}/{REMOVED_AT}"), None);
+        Ok(())
+    }
+
     /// Pins or unpins a system that's on the map.
     pub fn set_pinned(&mut self, system: SystemId, pinned: bool) -> Result<(), EditError> {
         let systems = self.require_system(system)?;
@@ -399,6 +419,10 @@ impl MapDocument {
     /// from either end or by another member concurrently, gives one connection.
     /// If it already exists nothing changes: `first_seen` is written once (see
     /// [`MapDocument::set_first_seen`] to override it).
+    ///
+    /// If it is removed (ADR 0011) it is restored as a new hole: the mark is
+    /// cleared, `first_seen` is set, and its wormholes and its EOL, mass and
+    /// collapsed reports are cleared. Its ends' marks are left alone.
     pub fn add_connection(
         &mut self,
         a: SystemId,
@@ -409,7 +433,28 @@ impl MapDocument {
         self.require_system(a)?;
         self.require_system(b)?;
         let connections = self.collection(CONNECTIONS)?;
-        self.put_once(&connections, &format!("{id}/first_seen"), first_seen.0);
+        let key = |field: &str| format!("{id}/{field}");
+        if self
+            .reader()
+            .scalar(&connections, &key(REMOVED_AT))
+            .is_some()
+        {
+            self.put_if_changed(&connections, &key("first_seen"), first_seen.0);
+            for field in [
+                REMOVED_AT,
+                "low_sig",
+                "low_hole",
+                "high_sig",
+                "high_hole",
+                "eol",
+                "mass",
+                "collapsed",
+            ] {
+                self.put_opt(&connections, &key(field), None);
+            }
+        } else {
+            self.put_once(&connections, &key("first_seen"), first_seen.0);
+        }
         Ok(id)
     }
 
@@ -474,6 +519,26 @@ impl MapDocument {
         let connections = self.require_connection(id)?;
         let report = encode_report(None, at, &self.actor_id());
         self.put_once(&connections, &format!("{id}/collapsed"), report);
+        Ok(())
+    }
+
+    /// Marks a system on the map removed at `at` (ADR 0011). It stays in the
+    /// document, hidden, until it is added again.
+    pub fn mark_system_removed(&mut self, id: SystemId, at: Timestamp) -> Result<(), EditError> {
+        let systems = self.require_system(id)?;
+        self.put_if_changed(&systems, &format!("{id}/{REMOVED_AT}"), at.0);
+        Ok(())
+    }
+
+    /// Marks a connection on the map removed at `at` (ADR 0011). It keeps
+    /// its fields, so it still claims its signatures.
+    pub fn mark_connection_removed(
+        &mut self,
+        id: ConnectionId,
+        at: Timestamp,
+    ) -> Result<(), EditError> {
+        let connections = self.require_connection(id)?;
+        self.put_if_changed(&connections, &format!("{id}/{REMOVED_AT}"), at.0);
         Ok(())
     }
 
@@ -765,6 +830,7 @@ fn read_system(entity: &str, fields: &Fields) -> Option<System> {
         .get("pinned")
         .and_then(ScalarValue::as_bool)
         .unwrap_or(false);
+    system.removed_at = int(fields, REMOVED_AT).map(Timestamp);
     Some(system)
 }
 
@@ -797,6 +863,7 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
         eol: report("eol"),
         mass,
         collapsed: report("collapsed"),
+        removed_at: int(fields, REMOVED_AT).map(Timestamp),
     })
 }
 

@@ -2,8 +2,8 @@
 //! persistence and transport-agnostic sync.
 
 use polarized_core::{
-    ActorId, ConnectionId, EditError, Heads, HoleType, Homes, LoadError, MapDocument, MapId,
-    MapName, MassState, PeerSyncState, ReadError, Report, ScanGroup, SigId, Signature,
+    ActorId, Connection, ConnectionId, EditError, Heads, HoleType, Homes, LoadError, MapDocument,
+    MapId, MapName, MassState, PeerSyncState, ReadError, Report, ScanGroup, SigId, Signature,
     SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole,
 };
 
@@ -515,4 +515,187 @@ fn each_side_knows_when_the_peer_has_exactly_its_changes() {
     a.put_system(&System::new(SystemId(31000099), t(6_000)))
         .unwrap();
     assert!(!a.is_in_sync(&a_to_b));
+}
+
+// ----- Removed systems and connections (ADR 0011) -----
+
+#[test]
+fn a_system_or_connection_can_be_marked_removed_and_read_back() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    doc.put_system(&System::new(HOME, t(1_000))).unwrap();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    let conn = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.systems[&OUT].removed_at, None);
+    assert_eq!(state.connections[&conn].removed_at, None);
+
+    doc.mark_system_removed(OUT, t(5_000)).unwrap();
+    doc.mark_connection_removed(conn, t(5_000)).unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.systems[&OUT].removed_at, Some(t(5_000)));
+    assert_eq!(state.systems[&HOME].removed_at, None);
+    assert_eq!(state.connections[&conn].removed_at, Some(t(5_000)));
+    // Nothing is deleted: both are still in the map, with their facts.
+    assert_eq!(state.systems[&OUT].added_at, t(1_000));
+    assert_eq!(state.connections[&conn].first_seen, t(2_000));
+
+    assert_eq!(
+        doc.mark_system_removed(THIRD, t(5_000)),
+        Err(EditError::UnknownSystem(THIRD))
+    );
+    let missing = ConnectionId::new(HOME, THIRD).unwrap();
+    assert_eq!(
+        doc.mark_connection_removed(missing, t(5_000)),
+        Err(EditError::UnknownConnection(missing))
+    );
+}
+
+#[test]
+fn adding_a_system_puts_it_on_the_map_once() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    doc.add_system(OUT, t(1_000)).unwrap();
+    doc.add_system(OUT, t(2_000)).unwrap();
+    assert_eq!(
+        doc.state().unwrap().systems[&OUT],
+        System::new(OUT, t(1_000))
+    );
+}
+
+#[test]
+fn adding_a_removed_system_again_brings_it_back_as_it_was() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    let mut out = System::new(OUT, t(1_000));
+    out.label = Some("Staging".into());
+    out.notes = Some("Ask first".into());
+    out.pinned = true;
+    doc.put_system(&out).unwrap();
+    doc.put_system(&System::new(HOME, t(1_000))).unwrap();
+    doc.put_system(&System::new(THIRD, t(1_000))).unwrap();
+    doc.upsert_signature(&sig(OUT, "ABC-123", SignatureGroup::Data, 1_500))
+        .unwrap();
+    let to_home = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
+    let to_third = doc.add_connection(OUT, THIRD, t(2_000)).unwrap();
+    doc.mark_system_removed(OUT, t(5_000)).unwrap();
+    doc.mark_connection_removed(to_home, t(5_000)).unwrap();
+    doc.mark_connection_removed(to_third, t(5_000)).unwrap();
+    let heads = doc.heads();
+
+    doc.add_system(OUT, t(9_000)).unwrap();
+    assert_ne!(doc.heads(), heads, "clearing the mark is an edit");
+
+    let state = doc.state().unwrap();
+    assert_eq!(
+        state.systems[&OUT], out,
+        "label, notes, pin and added_at kept"
+    );
+    assert!(state.signatures.contains_key(&key(OUT, "ABC-123")));
+    // Its removed connections stay removed.
+    assert_eq!(state.connections[&to_home].removed_at, Some(t(5_000)));
+    assert_eq!(state.connections[&to_third].removed_at, Some(t(5_000)));
+
+    // Adding it again now writes nothing.
+    let heads = doc.heads();
+    doc.add_system(OUT, t(9_500)).unwrap();
+    assert_eq!(doc.heads(), heads);
+}
+
+#[test]
+fn adding_a_removed_connection_again_writes_it_as_a_new_hole() {
+    let (mut doc, _) = two_members();
+    let conn = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
+    doc.set_wormhole(conn, HOME, &wormhole("ABC-123", "H296"))
+        .unwrap();
+    doc.set_wormhole(conn, OUT, &wormhole("XYZ-987", "K162"))
+        .unwrap();
+    doc.report_eol(conn, t(3_000)).unwrap();
+    doc.report_mass(conn, MassState::Critical, t(3_000))
+        .unwrap();
+    doc.mark_collapsed(conn, t(4_000)).unwrap();
+    doc.mark_connection_removed(conn, t(5_000)).unwrap();
+
+    // While removed it keeps its fields, so it still claims its signatures.
+    let removed = doc.state().unwrap().connections[&conn].clone();
+    assert_eq!(
+        removed.wormhole_in(HOME),
+        Some(&wormhole("ABC-123", "H296"))
+    );
+    assert!(removed.collapsed.is_some());
+
+    assert_eq!(doc.add_connection(OUT, HOME, t(9_000)).unwrap(), conn);
+
+    // Fresh first_seen; wormholes, EOL, mass and collapsed cleared.
+    let fresh = Connection::new(HOME, OUT, t(9_000)).unwrap();
+    assert_eq!(doc.state().unwrap().connections[&conn], fresh);
+
+    // Adding it again now changes nothing.
+    let heads = doc.heads();
+    doc.add_connection(HOME, OUT, t(9_500)).unwrap();
+    assert_eq!(doc.heads(), heads);
+}
+
+#[test]
+fn overlapping_concurrent_removals_leave_the_union_marked() {
+    let (mut a, mut b) = two_members();
+    a.put_system(&System::new(THIRD, t(1_000))).unwrap();
+    let to_out = a.add_connection(HOME, OUT, t(2_000)).unwrap();
+    let to_third = a.add_connection(OUT, THIRD, t(2_000)).unwrap();
+    sync(&mut a, &mut b);
+
+    // A removes OUT and its connection to HOME; B removes OUT and THIRD.
+    a.mark_system_removed(OUT, t(5_000)).unwrap();
+    a.mark_connection_removed(to_out, t(5_000)).unwrap();
+    b.mark_system_removed(OUT, t(5_100)).unwrap();
+    b.mark_system_removed(THIRD, t(5_100)).unwrap();
+    b.mark_connection_removed(to_third, t(5_100)).unwrap();
+    sync(&mut a, &mut b);
+
+    let (sa, sb) = (a.state().unwrap(), b.state().unwrap());
+    assert_eq!(sa, sb);
+    assert!(sa.systems[&OUT].removed_at.is_some());
+    assert!(sa.systems[&THIRD].removed_at.is_some());
+    assert!(sa.connections[&to_out].removed_at.is_some());
+    assert!(sa.connections[&to_third].removed_at.is_some());
+    assert_eq!(sa.systems[&HOME].removed_at, None);
+}
+
+#[test]
+fn a_concurrent_re_mark_wins_over_a_clear_its_author_had_not_seen() {
+    let (mut a, mut b) = two_members();
+    let conn = a.add_connection(HOME, OUT, t(2_000)).unwrap();
+    a.mark_system_removed(OUT, t(5_000)).unwrap();
+    a.mark_connection_removed(conn, t(5_000)).unwrap();
+    sync(&mut a, &mut b);
+
+    // A adds both back; B, not having seen that, removes them again.
+    a.add_system(OUT, t(6_000)).unwrap();
+    a.add_connection(HOME, OUT, t(6_000)).unwrap();
+    b.mark_system_removed(OUT, t(6_100)).unwrap();
+    b.mark_connection_removed(conn, t(6_100)).unwrap();
+    sync(&mut a, &mut b);
+
+    let (sa, sb) = (a.state().unwrap(), b.state().unwrap());
+    assert_eq!(sa, sb);
+    assert_eq!(sa.systems[&OUT].removed_at, Some(t(6_100)));
+    assert_eq!(sa.connections[&conn].removed_at, Some(t(6_100)));
+}
+
+#[test]
+fn an_edit_made_without_seeing_the_mark_stays_behind_it() {
+    let (mut a, mut b) = two_members();
+    let conn = a.add_connection(HOME, OUT, t(2_000)).unwrap();
+    sync(&mut a, &mut b);
+
+    a.mark_system_removed(OUT, t(5_000)).unwrap();
+    a.mark_connection_removed(conn, t(5_000)).unwrap();
+    b.set_pinned(OUT, true).unwrap();
+    b.report_eol(conn, t(5_100)).unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    assert!(state.systems[&OUT].pinned);
+    assert_eq!(state.systems[&OUT].removed_at, Some(t(5_000)));
+    assert!(state.connections[&conn].eol.is_some());
+    assert_eq!(state.connections[&conn].removed_at, Some(t(5_000)));
 }

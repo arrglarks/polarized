@@ -32,16 +32,27 @@ pub(crate) fn build(
         .as_ref()
         .map(|h| h.as_slice().to_vec())
         .unwrap_or_default();
+    // Removed systems and connections are hidden (ADR 0011). A connection
+    // counts towards keeping its ends on the view even when it is hidden,
+    // so an unmarked system left without visible connections is an island.
     let connected = |id: SystemId| {
         state
             .connections
             .keys()
             .any(|c| c.low() == id || c.high() == id)
     };
+    let removed = |id: SystemId| {
+        state
+            .systems
+            .get(&id)
+            .is_some_and(|s| s.removed_at.is_some())
+    };
     let systems = state
         .systems
         .values()
-        .filter(|s| s.pinned || homes.contains(&s.id) || connected(s.id))
+        .filter(|s| {
+            homes.contains(&s.id) || (s.removed_at.is_none() && (s.pinned || connected(s.id)))
+        })
         .map(|s| {
             let mut card = card(s.id);
             card.label = s.label.clone();
@@ -73,6 +84,7 @@ pub(crate) fn build(
     let connections = state
         .connections
         .values()
+        .filter(|c| c.removed_at.is_none() && !removed(c.id.low()) && !removed(c.id.high()))
         .map(|c| connection_line(c, eol_threshold))
         .collect();
     MapView {
@@ -236,5 +248,133 @@ fn effect_name(kind: EffectKind) -> &'static str {
         EffectKind::Pulsar => "Pulsar",
         EffectKind::RedGiant => "Red Giant",
         EffectKind::WolfRayet => "Wolf-Rayet",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! What the view shows of removed systems and connections (ADR 0011).
+
+    use polarized_core::{ActorId, Homes, MapDocument, MapName, System};
+
+    use super::*;
+
+    const HOME: SystemId = SystemId(31000709);
+    const A: SystemId = SystemId(31000007);
+    const B: SystemId = SystemId(31000023);
+    const C: SystemId = SystemId(30000142);
+    const T: Timestamp = Timestamp(1_000);
+
+    /// A map with HOME as its home and the chain HOME - A - B - C.
+    fn chain() -> MapDocument {
+        let mut doc = MapDocument::create(
+            MapId([1; 16]),
+            MapName::new("Home".into()).unwrap(),
+            ActorId(vec![1; 16]),
+        );
+        for s in [HOME, A, B, C] {
+            doc.put_system(&System::new(s, T)).unwrap();
+        }
+        doc.set_homes(&Homes::new(HOME)).unwrap();
+        doc.add_connection(HOME, A, T).unwrap();
+        doc.add_connection(A, B, T).unwrap();
+        doc.add_connection(B, C, T).unwrap();
+        doc
+    }
+
+    fn view(doc: &MapDocument, selected: Option<SystemId>) -> MapView {
+        let state = doc.state().unwrap();
+        build(
+            state.meta.id,
+            &state,
+            selected,
+            &BTreeMap::new(),
+            Duration::from_secs(4 * 3600),
+        )
+    }
+
+    fn shown(view: &MapView) -> Vec<u32> {
+        let mut ids: Vec<u32> = view.systems.iter().map(|s| s.id).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    fn links(view: &MapView) -> Vec<(u32, u32)> {
+        view.connections.iter().map(|c| (c.a, c.b)).collect()
+    }
+
+    fn id(a: SystemId, b: SystemId) -> polarized_runtime::ConnectionId {
+        polarized_runtime::ConnectionId::new(a, b).unwrap()
+    }
+
+    #[test]
+    fn removed_systems_and_connections_are_hidden() {
+        let mut doc = chain();
+        doc.mark_connection_removed(id(A, B), T).unwrap();
+        doc.mark_system_removed(B, T).unwrap();
+        doc.mark_system_removed(C, T).unwrap();
+        doc.mark_connection_removed(id(B, C), T).unwrap();
+
+        let v = view(&doc, Some(B));
+        assert_eq!(shown(&v), [A.0, HOME.0]);
+        assert_eq!(links(&v), [(A.0, HOME.0)]);
+        assert_eq!(v.selected, None, "a removed system can't be selected");
+    }
+
+    #[test]
+    fn a_connection_with_a_removed_end_is_hidden() {
+        let mut doc = chain();
+        // Only C is marked: its connection to B isn't, but still goes.
+        doc.mark_system_removed(C, T).unwrap();
+
+        let v = view(&doc, None);
+        assert_eq!(shown(&v), [A.0, B.0, HOME.0]);
+        assert_eq!(links(&v), [(A.0, B.0), (A.0, HOME.0)]);
+    }
+
+    #[test]
+    fn an_unmarked_system_left_without_visible_connections_is_an_island() {
+        let mut doc = chain();
+        doc.mark_system_removed(A, T).unwrap();
+
+        let v = view(&doc, None);
+        // B keeps its connection to C; HOME stands alone.
+        assert_eq!(shown(&v), [C.0, B.0, HOME.0]);
+        assert_eq!(links(&v), [(C.0, B.0)]);
+
+        doc.mark_connection_removed(id(B, C), T).unwrap();
+        let v = view(&doc, None);
+        assert_eq!(shown(&v), [C.0, B.0, HOME.0], "B and C are islands");
+        assert!(links(&v).is_empty());
+    }
+
+    #[test]
+    fn a_home_always_shows_even_if_marked() {
+        let mut doc = chain();
+        doc.mark_system_removed(HOME, T).unwrap();
+
+        let v = view(&doc, None);
+        assert!(shown(&v).contains(&HOME.0));
+        assert!(card_of(&v, HOME).home);
+        assert!(!links(&v).contains(&(A.0, HOME.0)), "as an island");
+    }
+
+    #[test]
+    fn a_restored_system_shows_without_its_other_removed_connections() {
+        let mut doc = chain();
+        doc.mark_system_removed(B, T).unwrap();
+        doc.mark_connection_removed(id(A, B), T).unwrap();
+        doc.mark_connection_removed(id(B, C), T).unwrap();
+
+        doc.add_system(B, Timestamp(2_000)).unwrap();
+        doc.add_connection(A, B, Timestamp(2_000)).unwrap();
+
+        let v = view(&doc, None);
+        assert_eq!(shown(&v), [C.0, A.0, B.0, HOME.0]);
+        assert_eq!(links(&v), [(A.0, B.0), (A.0, HOME.0)]);
+    }
+
+    fn card_of(view: &MapView, id: SystemId) -> &SystemCard {
+        view.systems.iter().find(|s| s.id == id.0).unwrap()
     }
 }
