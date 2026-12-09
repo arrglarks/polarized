@@ -84,6 +84,15 @@
   :global(.svelte-flow__node.cascade-doomed .name) {
     text-decoration: line-through;
   }
+  :global(.svelte-flow__node.cascade-hover) {
+    outline: 3px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 8px;
+  }
+  :global(.svelte-flow__edge.cascade-hover path.svelte-flow__edge-path) {
+    stroke: var(--accent) !important;
+    stroke-width: 4 !important;
+  }
   :global(.svelte-flow__node.cascade-lonely) {
     outline: 2px dotted var(--muted);
     outline-offset: 3px;

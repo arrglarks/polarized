@@ -30,7 +30,7 @@
   import { FIT_VIEW, viewports } from "./viewports";
   // PROTOTYPE (#67): B and C highlight the subtree on the map.
   import CascadeHost from "../prototype/cascade/Host.svelte";
-  import { proto } from "../prototype/cascade/state.svelte";
+  import { proto, where } from "../prototype/cascade/state.svelte";
 
   let { view, onError }: { view: MapView; onError: (e: unknown) => void } =
     $props();
@@ -83,6 +83,18 @@
   // writes `nodes` and `edges`, so the writes are untracked.
   $effect(() => {
     const graph = flowGraph(view, selected);
+    where.view = view;
+    const hover = where.hover;
+    if (hover) {
+      const line = view.connections.find((c) => c.id === hover);
+      const far = line && (line.a === selected ? line.b : line.a);
+      graph.edges = graph.edges.map((e) =>
+        e.id === hover ? { ...e, class: `${e.class ?? ""} cascade-hover` } : e,
+      );
+      graph.nodes = graph.nodes.map((n) =>
+        n.id === String(far) ? { ...n, class: "cascade-hover" } : n,
+      );
+    }
     const pending = proto.variant === "A" ? null : proto.pending?.preview;
     if (pending) {
       const gone = new Set(pending.systems.map((s) => String(s.id)));

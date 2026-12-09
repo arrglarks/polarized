@@ -11,7 +11,7 @@
   } from "./bindings";
   import { offerText } from "./paste";
   // PROTOTYPE (#67): every removal goes through the cascade preview.
-  import { proto, requestRemoval } from "../prototype/cascade/state.svelte";
+  import { leadsTo, proto, requestRemoval, where } from "../prototype/cascade/state.svelte";
   import InlineA from "../prototype/cascade/InlineA.svelte";
   import OfferA from "../prototype/cascade/OfferA.svelte";
 
@@ -136,7 +136,13 @@
 
   <ul>
     {#each card.signatures as sig (sig.sig_id)}
-      <li class:missing={card.offered_for_removal.includes(sig.sig_id)}>
+      {@const to = leadsTo(card.id, sig.sig_id)}
+      <li
+        class:missing={card.offered_for_removal.includes(sig.sig_id)}
+        class:hovered={to !== null && where.hover === to.line.id}
+        onmouseenter={() => (where.hover = to?.line.id ?? null)}
+        onmouseleave={() => (where.hover = null)}
+      >
         {#if editing === sig.sig_id}
           <strong>{sig.sig_id}</strong>
           {@render form()}
@@ -158,7 +164,16 @@
               aria-label="Remove {sig.sig_id}">×</button
             >
           </div>
-          {#if sig.name}<div class="name">{sig.name}</div>{/if}
+          {#if to}
+            <div class="leads">
+              {sig.name ?? "?"} → <b>{to.far?.name ?? "?"}</b>
+              {#if to.far?.class}<span class="cls">{to.far.class}</span>{/if}
+              {#if to.far?.label}“{to.far.label}”{/if}
+              {#if to.far?.home}⌂{/if}
+              {#if to.line.collapsed}<span class="cls">collapsed</span>{/if}
+              {#if to.farHole.sig_id}<span class="cls">· {to.farHole.sig_id} there</span>{/if}
+            </div>
+          {:else if sig.name}<div class="name">{sig.name}</div>{/if}
         {/if}
       </li>
     {/each}
@@ -237,6 +252,18 @@
 
   li.missing strong {
     text-decoration: line-through;
+    color: var(--muted);
+  }
+
+  li.hovered {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  .leads {
+    font-size: 0.85rem;
+  }
+
+  .leads .cls {
     color: var(--muted);
   }
 

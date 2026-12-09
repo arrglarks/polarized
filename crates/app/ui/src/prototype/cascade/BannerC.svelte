@@ -17,7 +17,7 @@
   const headline = $derived.by(() => {
     const what =
       pending.sigIds.length === 1
-        ? pending.sigIds[0]
+        ? `${pending.sigIds[0]} (to ${p.roots[0]?.far})`
         : plural(pending.sigIds.length, "signature");
     if (p.systems.length === 0)
       return `Removing ${what} takes only the connection to ${p.roots.map((r) => r.far).join(", ")}`;

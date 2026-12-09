@@ -8,8 +8,34 @@
  * how the user sees and confirms the cascade.
  */
 import { invoke } from "@tauri-apps/api/core";
-import { commands, type MapId } from "../../lib/bindings";
+import { commands, type MapId, type MapView } from "../../lib/bindings";
 import type { Preview } from "./mock";
+
+/**
+ * The map as last pushed, and the connection whose signature row the mouse
+ * is over: the panel names where each wormhole leads, and the map lights
+ * that connection up.
+ */
+export const where = $state({
+  view: null as MapView | null,
+  hover: null as string | null,
+});
+
+/** The connection claiming `sigId` in `system`, and the system at its far end. */
+export function leadsTo(system: number, sigId: string) {
+  const v = where.view;
+  if (!v) return null;
+  const line = v.connections.find(
+    (c) =>
+      (c.a === system && c.a_wormhole.sig_id === sigId) ||
+      (c.b === system && c.b_wormhole.sig_id === sigId),
+  );
+  if (!line) return null;
+  const farId = line.a === system ? line.b : line.a;
+  const far = v.systems.find((s) => s.id === farId);
+  const farHole = line.a === system ? line.b_wormhole : line.a_wormhole;
+  return { line, far, farHole };
+}
 
 export type Variant = "A" | "B" | "C";
 
@@ -21,7 +47,7 @@ export const VARIANTS: { key: Variant; name: string }[] = [
 
 function initialVariant(): Variant {
   const v = new URLSearchParams(location.search).get("variant");
-  return v === "B" || v === "C" ? v : "A";
+  return v === "A" || v === "B" ? v : "C";
 }
 
 export type Pending = {
