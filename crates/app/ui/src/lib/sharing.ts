@@ -3,18 +3,8 @@
  * and each peer's state. Rust sends state and timestamps; ages are worked
  * out here against the 1 s clock.
  */
+import { agoText } from "./ago";
 import type { MapEntry, PeerLine, TorState } from "./bindings";
-
-/** How long ago `at` was, at `now` (both UTC ms), such as "3 min ago". */
-export function agoText(at: number, now: number): string {
-  const seconds = Math.max(0, Math.round((now - at) / 1000));
-  if (seconds < 60) return "just now";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 120) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours} h ago`;
-  return `${Math.round(hours / 24)} days ago`;
-}
 
 /** Tor's progress for the header, such as "Tor 40 %". */
 export function torText(tor: TorState, now: number): string {

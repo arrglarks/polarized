@@ -3,7 +3,7 @@
   // in a system the map doesn't show. A stale peer's shows its age.
   import type { PresenceEntry } from "./bindings";
   import { clock } from "./clock.svelte";
-  import { staleText, isStale, shipText } from "./presence";
+  import { staleText, shipText } from "./presence";
 
   let { entries }: { entries: PresenceEntry[] } = $props();
   const now = $derived(clock.now);
@@ -12,7 +12,7 @@
 {#if entries.length > 0}
   <ul class="presence-list" aria-label="Characters not on the map">
     {#each entries as e (e.character_id)}
-      {@const stale = isStale(e)}
+      {@const stale = e.stale}
       <li class:stale class:offline={!e.online} title={stale ? staleText(e, now) : undefined}>
         <span class="name">{e.name}</span>
         {#if !e.online}

@@ -4,6 +4,7 @@
  * after its last snapshot or as soon as its connection drops (#30). A stale
  * peer's entry shows its age from `last_heard_at`.
  */
+import { agoText } from "./ago";
 import type { PresenceEntry } from "./bindings";
 
 /**
@@ -30,22 +31,10 @@ export function placePresence(
   return { onCards, list };
 }
 
-/** Whether `entry` may be out of date, as Rust says. */
-export function isStale(entry: PresenceEntry): boolean {
-  return entry.stale;
-}
-
 /** Why a stale entry is shown greyed out, such as "last heard 3 min ago". */
 export function staleText(entry: PresenceEntry, now: number): string {
   if (entry.ours) return "may be out of date";
-  return `last heard ${staleAge(entry, now)}`;
-}
-
-/** How long ago a peer's entry was last heard from, such as "3 min ago". */
-export function staleAge(entry: PresenceEntry, now: number): string {
-  const minutes = Math.max(0, Math.round((now - entry.last_heard_at) / 60_000));
-  if (minutes === 0) return "just now";
-  return minutes < 120 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
+  return `last heard ${agoText(entry.last_heard_at, now)}`;
 }
 
 /** The ship type and the ship's name, such as `Heron “Scout”`. */
