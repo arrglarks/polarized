@@ -657,7 +657,10 @@ pub struct Static {
 /// A connection between two systems on the map.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct ConnectionLine {
-    /// `"<low>:<high>"`, the same whichever way it was jumped.
+    /// `"<low>:<high>"`, the same whichever way it was jumped, or
+    /// `"<low>:<high>@<system>/<sig ID>"` for a connection created from a
+    /// signature (its founding signature). Opaque to the UI: pass it back
+    /// as is in commands.
     pub id: String,
     /// The lower system ID.
     pub a: u32,

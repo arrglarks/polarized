@@ -218,7 +218,7 @@ pub fn missing_cascade(
         .iter()
         .map(|sig_id| SignatureKey {
             system_id: system,
-            sig_id: sig_id.clone(),
+            sig_id: *sig_id,
         })
         .filter(|key| state.signatures.contains_key(key))
         .map(|key| {
@@ -323,7 +323,7 @@ impl MissingCascade {
                 .keys()
                 .map(|sig_id| SignatureKey {
                     system_id: self.system,
-                    sig_id: sig_id.clone(),
+                    sig_id: *sig_id,
                 })
                 .collect(),
         }
@@ -404,7 +404,7 @@ impl Cascade {
             .filter_map(|start| state.connections.get(start))
             .flat_map(|c| {
                 self.surviving_ends.iter().filter_map(move |&end| {
-                    let sig_id = c.wormhole_in(end)?.sig_id.clone()?;
+                    let sig_id = c.wormhole_in(end)?.sig_id?;
                     Some(SignatureKey {
                         system_id: end,
                         sig_id,

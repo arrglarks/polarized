@@ -103,8 +103,8 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Sets the sig ID and hole type of the wormhole in `system` at one end of
-    /// `connection` (`"low:high"`). Blank values clear them. The hole type
-    /// must be one static data knows.
+    /// `connection` (its ID, as in `ConnectionLine::id`). Blank values clear
+    /// them. The hole type must be one static data knows.
     pub async fn set_wormhole(
         &self,
         map_id: UiMapId,
