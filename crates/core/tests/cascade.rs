@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use polarized_core::{
     ActorId, CascadeError, ConnectionId, Homes, MapDocument, MapId, MapName, MapState, SystemId,
-    Timestamp, cascade_removal,
+    Timestamp, cascade_removal, cascade_removal_from,
 };
 
 const H: SystemId = SystemId(1);
@@ -96,7 +96,7 @@ fn it_takes_everything_beyond_the_connection_that_no_home_reaches() {
 
     let cascade = cascade_removal(&map.state(), id(A, B), None).unwrap();
 
-    assert_eq!(cascade.start, id(A, B));
+    assert_eq!(cascade.starts, connections(&[(A, B)]));
     assert_eq!(cascade.systems, systems(&[B, C, D]));
     assert_eq!(cascade.connections, connections(&[(A, B), (B, C), (B, D)]));
     assert!(cascade.lone_pins.is_empty());
@@ -229,5 +229,59 @@ fn connections_already_removed_are_ignored() {
     assert_eq!(
         cascade_removal(&state, id(H, C), None),
         Err(CascadeError::NotShown(id(H, C)))
+    );
+}
+
+#[test]
+fn several_starting_connections_take_together_what_none_takes_alone() {
+    // H - A, A - B, A - C and B - C. Removing A-B alone leaves B reached
+    // through C, and A-C alone leaves C reached through B; together they cut
+    // both off.
+    let map = Map::new()
+        .homes(&[H])
+        .link(H, A)
+        .link(A, B)
+        .link(A, C)
+        .link(B, C);
+    let state = map.state();
+    for start in [id(A, B), id(A, C)] {
+        assert!(
+            cascade_removal(&state, start, Some(A))
+                .unwrap()
+                .systems
+                .is_empty()
+        );
+    }
+
+    let cascade = cascade_removal_from(&state, &connections(&[(A, B), (A, C)]), Some(A)).unwrap();
+
+    assert_eq!(cascade.starts, connections(&[(A, B), (A, C)]));
+    assert_eq!(cascade.systems, systems(&[B, C]));
+    assert_eq!(cascade.connections, connections(&[(A, B), (A, C), (B, C)]));
+    assert_eq!(cascade.surviving_ends, systems(&[A]));
+}
+
+#[test]
+fn with_no_starting_connection_nothing_is_taken() {
+    let map = Map::new().homes(&[H]).link(H, A);
+
+    let cascade = cascade_removal_from(&map.state(), &BTreeSet::new(), Some(A)).unwrap();
+
+    assert!(cascade.systems.is_empty());
+    assert!(cascade.connections.is_empty());
+}
+
+#[test]
+fn the_kept_end_must_be_an_end_of_every_starting_connection() {
+    let map = Map::new().homes(&[H]).link(H, A).link(A, B).link(B, C);
+
+    let refused = cascade_removal_from(&map.state(), &connections(&[(A, B), (B, C)]), Some(A));
+
+    assert_eq!(
+        refused,
+        Err(CascadeError::NotAnEnd {
+            connection: id(B, C),
+            system: A
+        })
     );
 }

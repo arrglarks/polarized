@@ -1,20 +1,20 @@
 //! Builds the `active_map_view` topic from a map's state, resolving what each
 //! card shows through static data (`polarized-sde`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState, SigId,
     SignatureKey, SystemId, Timestamp, Wormhole, cascade_removal, claimed_by, is_shown,
-    signature_cascade,
+    missing_cascade, signature_cascade, sparing_signatures,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
     ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice, Kilograms,
-    MapView, MassReport, RemovalPreview, Reported, SignatureLine, Static, SystemCard, SystemHit,
-    WormholeLine,
+    MapView, MassReport, PastePreview, RemovalPreview, Reported, SignatureLine, Static, SystemCard,
+    SystemHit, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -149,13 +149,55 @@ pub(crate) fn signature_removal_preview(
     key: &SignatureKey,
 ) -> Result<RemovalPreview, CascadeError> {
     let cascade = signature_cascade(state, key)?;
+    let start = *cascade
+        .starts
+        .first()
+        .expect("a signature cascade starts from its connection");
     Ok(preview(
-        cascade.start,
+        start,
         key.system_id,
         Some(key.sig_id.to_string()),
         Some(&cascade),
         None,
     ))
+}
+
+/// The preview of a paste's Remove of the missing signatures `sig_ids` of
+/// `system` (#84 §6): what the claimed ones take together, or with
+/// `only_sparing` what those that take no systems take. Read from `system`;
+/// [`CascadeError::NotClaimed`] if none of them is claimed, as that Remove
+/// is a plain delete.
+pub(crate) fn missing_removal_preview(
+    state: &MapState,
+    system: SystemId,
+    sig_ids: &BTreeSet<SigId>,
+    only_sparing: bool,
+) -> Result<RemovalPreview, CascadeError> {
+    let all = missing_cascade(state, system, sig_ids)?;
+    let Some(&first) = all.cascade.starts.first() else {
+        return Err(CascadeError::NotClaimed { system });
+    };
+    let sparing = sparing_signatures(state, system, sig_ids);
+    let split = !sparing.is_empty() && sparing.len() < all.signatures.len();
+    let shown = if only_sparing {
+        missing_cascade(state, system, &sparing)?
+    } else {
+        all.clone()
+    };
+    let start = shown.cascade.starts.first().copied().unwrap_or(first);
+    // Named only when the one signature going is the one claimed by
+    // `start`, so "ABC-123 (to `to`)" reads true.
+    let sig_id = match shown.signatures.iter().collect::<Vec<_>>()[..] {
+        [(one, Some(claimed))] if *claimed == start => Some(one.to_string()),
+        _ => None,
+    };
+    let mut removal = preview(start, system, sig_id, Some(&shown.cascade), None);
+    removal.paste = Some(PastePreview {
+        missing: all.signatures.keys().map(SigId::to_string).collect(),
+        sparing: split.then(|| sparing.iter().map(SigId::to_string).collect()),
+        only_sparing,
+    });
+    Ok(removal)
 }
 
 /// A [`RemovalPreview`] of `cascade` (or of only `start`, before an end is
@@ -172,7 +214,7 @@ fn preview(
     } else {
         start.low()
     };
-    let ids = |set: &std::collections::BTreeSet<SystemId>| set.iter().map(|s| s.0).collect();
+    let ids = |set: &BTreeSet<SystemId>| set.iter().map(|s| s.0).collect();
     RemovalPreview {
         connection: start.to_string(),
         from: from.0,
@@ -185,6 +227,7 @@ fn preview(
         ),
         lone_pins: cascade.map(|c| ids(&c.lone_pins)).unwrap_or_default(),
         keep: choice,
+        paste: None,
     }
 }
 

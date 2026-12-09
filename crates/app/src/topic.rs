@@ -445,6 +445,24 @@ pub struct RemovalPreview {
     /// Set when neither end reaches a home: the user keeps one of `ends`
     /// (Keep ‹A› / Keep ‹B› in place of Remove).
     pub keep: Option<KeepChoice>,
+    /// Set when the removal is a paste's offer to remove missing signatures:
+    /// the starting connections are those claiming them, `connection` is the
+    /// first, and `sig_id` is set only when one signature goes.
+    pub paste: Option<PastePreview>,
+}
+
+/// The missing signatures a paste's Remove removes (#84 §6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PastePreview {
+    /// The missing signatures given to Remove that the system still has,
+    /// ordered.
+    pub missing: Vec<String>,
+    /// When some of `missing` take no systems and others do: the ones that
+    /// take none, ordered, for a second button removing only those.
+    /// Otherwise `null`.
+    pub sparing: Option<Vec<String>>,
+    /// Whether the preview is of removing only `sparing`.
+    pub only_sparing: bool,
 }
 
 /// The ends to choose from when neither end of the connection reaches a

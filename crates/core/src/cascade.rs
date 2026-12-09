@@ -3,7 +3,9 @@
 //! A cascade removal starts from one connection, R, and takes everything
 //! beyond it that no anchor still reaches. [`cascade_removal`] works out that
 //! set from a [`MapState`]; every trigger (a claimed signature's ×, the
-//! Connection panel's Remove, a paste's offer) uses it. What a trigger then
+//! Connection panel's Remove) uses it. A paste's offer removes several
+//! claimed signatures at once, so it starts from all their connections
+//! together ([`cascade_removal_from`], [`missing_cascade`]). What a trigger then
 //! writes is a [`Removal`], applied in one commit by
 //! [`MapDocument::remove`](crate::MapDocument::remove).
 
@@ -13,22 +15,24 @@ use std::fmt;
 use crate::connection::{Connection, ConnectionId};
 use crate::document::{MapState, MarkOp};
 use crate::map::Epoch;
-use crate::signature::{Signature, SignatureKey};
+use crate::signature::{SigId, Signature, SignatureKey};
 use crate::system::SystemId;
 
-/// What a cascade removal starting from [`Cascade::start`] takes.
+/// What a cascade removal starting from [`Cascade::starts`] takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cascade {
-    /// The starting connection, R.
-    pub start: ConnectionId,
+    /// The starting connection, R: one for every trigger but a paste, which
+    /// starts from the connection of each missing claimed signature.
+    pub starts: BTreeSet<ConnectionId>,
     /// The systems taken. Empty when only R goes.
     pub systems: BTreeSet<SystemId>,
-    /// The connections taken: R, plus every connection with an end among
-    /// [`Cascade::systems`].
+    /// The connections taken: the starting ones, plus every connection with
+    /// an end among [`Cascade::systems`].
     pub connections: BTreeSet<ConnectionId>,
     /// Pinned systems the removal leaves with no connection on the map.
     pub lone_pins: BTreeSet<SystemId>,
-    /// The ends of R that survive (one, or both in a loop).
+    /// The ends of the starting connections that survive (for one
+    /// connection, one end, or both in a loop).
     pub surviving_ends: BTreeSet<SystemId>,
 }
 
@@ -90,16 +94,33 @@ pub fn cascade_removal(
     start: ConnectionId,
     keep: Option<SystemId>,
 ) -> Result<Cascade, CascadeError> {
-    let graph = Graph::new(state, start)?;
-    let ends = [start.low(), start.high()];
+    cascade_removal_from(state, &BTreeSet::from([start]), keep)
+}
+
+/// What one cascade removal from several starting connections at once
+/// takes in `state`: the rules of [`cascade_removal`], with all of `starts`
+/// left out of the walks and the walk going from all their ends. Removing
+/// them together can take more than removing each alone: two connections
+/// whose far ends are linked each leave the other as a way round, but not
+/// both.
+///
+/// `keep` must be an end of every starting connection. It is an anchor too
+/// when no end of any of them reaches a home. No starting connection takes
+/// nothing.
+pub fn cascade_removal_from(
+    state: &MapState,
+    starts: &BTreeSet<ConnectionId>,
+    keep: Option<SystemId>,
+) -> Result<Cascade, CascadeError> {
+    let graph = Graph::new(state, starts)?;
     if let Some(system) = keep
-        && !ends.contains(&system)
+        && let Some(&connection) = starts
+            .iter()
+            .find(|c| c.low() != system && c.high() != system)
     {
-        return Err(CascadeError::NotAnEnd {
-            connection: start,
-            system,
-        });
+        return Err(CascadeError::NotAnEnd { connection, system });
     }
+    let ends: BTreeSet<SystemId> = starts.iter().flat_map(|c| [c.low(), c.high()]).collect();
     let homes: Vec<SystemId> = state
         .homes
         .as_ref()
@@ -107,20 +128,24 @@ pub fn cascade_removal(
         .unwrap_or_default();
 
     let mut anchored = graph.reach(homes.iter().copied(), Walk::Open, |_| false);
-    if !ends.iter().any(|e| anchored.contains(e)) {
-        let kept = keep.ok_or(CascadeError::NoHomeReached { ends })?;
+    if let Some(first) = starts.first()
+        && !ends.iter().any(|e| anchored.contains(e))
+    {
+        let kept = keep.ok_or(CascadeError::NoHomeReached {
+            ends: [first.low(), first.high()],
+        })?;
         anchored.extend(graph.reach([kept], Walk::Open, |_| false));
     }
     let pinned = |s: SystemId| state.systems.get(&s).is_some_and(|s| s.pinned);
 
-    let reached = graph.reach(ends, Walk::Any, |s| anchored.contains(&s));
+    let reached = graph.reach(ends.iter().copied(), Walk::Any, |s| anchored.contains(&s));
     let systems: BTreeSet<SystemId> = reached
         .iter()
         .copied()
         .filter(|s| !anchored.contains(s) && !pinned(*s))
         .collect();
 
-    let mut connections = BTreeSet::from([start]);
+    let mut connections = starts.clone();
     connections.extend(
         graph
             .edges
@@ -144,7 +169,7 @@ pub fn cascade_removal(
 
     let surviving_ends = ends.into_iter().filter(|e| !systems.contains(e)).collect();
     Ok(Cascade {
-        start,
+        starts: starts.clone(),
         systems,
         connections,
         lone_pins,
@@ -177,6 +202,106 @@ pub fn signature_cascade(state: &MapState, key: &SignatureKey) -> Result<Cascade
         system: key.system_id,
     })?;
     cascade_removal(state, start, Some(key.system_id))
+}
+
+/// What removing the missing signatures `sig_ids` of `system` together
+/// takes, as a paste's Remove does (#84 §3, §6): one cascade removal from
+/// every connection that claims one of them, with `system` as the anchor if
+/// no home is reached. IDs the system doesn't have are left out; with none
+/// claimed it takes nothing.
+pub fn missing_cascade(
+    state: &MapState,
+    system: SystemId,
+    sig_ids: &BTreeSet<SigId>,
+) -> Result<MissingCascade, CascadeError> {
+    let signatures: BTreeMap<SigId, Option<ConnectionId>> = sig_ids
+        .iter()
+        .map(|sig_id| SignatureKey {
+            system_id: system,
+            sig_id: sig_id.clone(),
+        })
+        .filter(|key| state.signatures.contains_key(key))
+        .map(|key| {
+            let claimed = claimed_by(state, &key);
+            (key.sig_id, claimed)
+        })
+        .collect();
+    let starts = signatures.values().flatten().copied().collect();
+    let cascade = cascade_removal_from(state, &starts, Some(system))?;
+    Ok(MissingCascade {
+        system,
+        signatures,
+        cascade,
+    })
+}
+
+/// Those of the missing signatures `sig_ids` of `system` that take no
+/// systems: the unclaimed ones, and claimed ones whose far end is reached
+/// another way. Removed together they still take none: claimed signatures
+/// are added in sig ID order while the set taken stays empty, so of two
+/// that each leave the other as the way round, only the first is in.
+pub fn sparing_signatures(
+    state: &MapState,
+    system: SystemId,
+    sig_ids: &BTreeSet<SigId>,
+) -> BTreeSet<SigId> {
+    let Ok(all) = missing_cascade(state, system, sig_ids) else {
+        return BTreeSet::new();
+    };
+    let mut spared: BTreeSet<SigId> = BTreeSet::new();
+    let mut starts: BTreeSet<ConnectionId> = BTreeSet::new();
+    for (sig_id, claimed) in all.signatures {
+        let Some(start) = claimed else {
+            spared.insert(sig_id);
+            continue;
+        };
+        let mut tried = starts.clone();
+        tried.insert(start);
+        if cascade_removal_from(state, &tried, Some(system)).is_ok_and(|c| c.systems.is_empty()) {
+            starts = tried;
+            spared.insert(sig_id);
+        }
+    }
+    spared
+}
+
+/// What removing a paste's missing signatures takes: see
+/// [`missing_cascade`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingCascade {
+    /// The system pasted into.
+    pub system: SystemId,
+    /// The missing signatures the system has, each with the connection on
+    /// the map that claims it, if one does.
+    pub signatures: BTreeMap<SigId, Option<ConnectionId>>,
+    /// What they take together, starting from every claiming connection.
+    pub cascade: Cascade,
+}
+
+impl MissingCascade {
+    /// Whether any of the signatures is claimed, so removing them is a
+    /// cascade removal and not a plain delete.
+    pub fn claims_any(&self) -> bool {
+        !self.cascade.starts.is_empty()
+    }
+
+    /// What removing them writes (#84 §3): marks on everything taken, and
+    /// the deletion of every one of the signatures, claimed or not. In a
+    /// loop, the signatures at the far ends are kept, as with the ×.
+    pub fn removal(&self) -> Removal {
+        Removal {
+            systems: self.cascade.systems.clone(),
+            connections: self.cascade.connections.clone(),
+            signatures: self
+                .signatures
+                .keys()
+                .map(|sig_id| SignatureKey {
+                    system_id: self.system,
+                    sig_id: sig_id.clone(),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// What a cascade removal writes, in one commit: a `removed_at` mark on
@@ -222,10 +347,10 @@ impl Cascade {
     /// Remove, #84 §3): marks on everything taken, `start` included, and the
     /// deletion of every signature `start` claims in a surviving end.
     pub fn removing_connection(&self, state: &MapState) -> Removal {
-        let claimed = state
-            .connections
-            .get(&self.start)
-            .into_iter()
+        let claimed = self
+            .starts
+            .iter()
+            .filter_map(|start| state.connections.get(start))
             .flat_map(|c| {
                 self.surviving_ends.iter().filter_map(move |&end| {
                     let sig_id = c.wormhole_in(end)?.sig_id.clone()?;
@@ -277,25 +402,26 @@ enum Walk {
     Any,
 }
 
-/// The shown connections other than the starting one.
+/// The shown connections other than the starting ones.
 struct Graph<'a> {
     edges: Vec<&'a Connection>,
     neighbours: BTreeMap<SystemId, Vec<(SystemId, bool)>>,
 }
 
 impl<'a> Graph<'a> {
-    fn new(state: &'a MapState, start: ConnectionId) -> Result<Self, CascadeError> {
-        if !state
-            .connections
-            .get(&start)
-            .is_some_and(|c| is_shown(state, c))
-        {
-            return Err(CascadeError::NotShown(start));
+    fn new(state: &'a MapState, starts: &BTreeSet<ConnectionId>) -> Result<Self, CascadeError> {
+        if let Some(&hidden) = starts.iter().find(|start| {
+            !state
+                .connections
+                .get(start)
+                .is_some_and(|c| is_shown(state, c))
+        }) {
+            return Err(CascadeError::NotShown(hidden));
         }
         let edges: Vec<&Connection> = state
             .connections
             .values()
-            .filter(|c| c.id != start && is_shown(state, c))
+            .filter(|c| !starts.contains(&c.id) && is_shown(state, c))
             .collect();
         let mut neighbours: BTreeMap<SystemId, Vec<(SystemId, bool)>> = BTreeMap::new();
         for c in &edges {

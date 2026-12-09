@@ -126,6 +126,7 @@ async fn the_x_on_a_claimed_signature_previews_and_cancel_leaves_the_map_untouch
             connections: vec![link(B, C), link(A, B)],
             lone_pins: vec![],
             keep: None,
+            paste: None,
         })
     );
     assert_eq!(

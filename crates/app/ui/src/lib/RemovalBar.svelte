@@ -1,10 +1,12 @@
 <script lang="ts">
   // The slim bar over the map while a cascade removal is previewed (#84
-  // §6): what goes, then Remove or Cancel (Esc). When no home is reached,
-  // Keep ‹A› / Keep ‹B› replace Remove: each previews its end on hover or
-  // focus, and a click confirms it. Rust holds the preview; this only asks.
+  // §6): what goes, then Remove or Cancel (Esc). From a paste, a second
+  // button may remove only the missing signatures that take no systems.
+  // When no home is reached, Keep ‹A› / Keep ‹B› replace Remove: each
+  // previews its end on hover or focus, and a click confirms it. Rust holds
+  // the preview; this only asks.
   import { commands, type MapId, type PresenceEntry, type RemovalPreview } from "./bindings";
-  import { removalHeadline, removalNotes } from "./removal";
+  import { removalHeadline, removalNotes, sparingLabel } from "./removal";
 
   let {
     mapId,
@@ -45,6 +47,24 @@
       await commands.confirmRemoval(mapId);
     });
   }
+
+  // A paste's Remove: Remove takes every missing signature, the second
+  // button only those that take no systems. Each previews its set on
+  // hover or focus, and a click confirms it.
+  const sparing = $derived(sparingLabel(removal.paste));
+
+  function previewPaste(onlySparing: boolean) {
+    const paste = removal.paste;
+    if (!paste || paste.only_sparing === onlySparing) return Promise.resolve();
+    return commands.previewMissingRemoval(mapId, removal.from, paste.missing, onlySparing);
+  }
+
+  function removePaste(onlySparing: boolean) {
+    run(async () => {
+      await previewPaste(onlySparing);
+      await commands.confirmRemoval(mapId);
+    });
+  }
 </script>
 
 <svelte:window onkeydown={(e) => e.key === "Escape" && cancel()} />
@@ -69,6 +89,25 @@
         Keep {nameOf(end)}
       </button>
     {/each}
+  {:else if removal.paste && sparing}
+    <button
+      class="danger"
+      class:chosen={!removal.paste.only_sparing}
+      onmouseenter={() => run(() => previewPaste(false))}
+      onfocus={() => run(() => previewPaste(false))}
+      onclick={() => removePaste(false)}
+    >
+      Remove
+    </button>
+    <button
+      class="danger"
+      class:chosen={removal.paste.only_sparing}
+      onmouseenter={() => run(() => previewPaste(true))}
+      onfocus={() => run(() => previewPaste(true))}
+      onclick={() => removePaste(true)}
+    >
+      {sparing}
+    </button>
   {:else}
     <button class="danger" onclick={confirm}>Remove</button>
   {/if}

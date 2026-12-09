@@ -49,17 +49,60 @@ fn offline_login() -> Login {
     }
 }
 
-/// A map with HOME - A - B - C.
-async fn chain(dir: &Path) -> (Shell<Recorder>, UiMapId) {
+/// A map with HOME as its home and the connections `links`.
+async fn map(dir: &Path, links: &[(u32, u32)]) -> (Shell<Recorder>, UiMapId) {
     let shell = Shell::open(dir, Recorder::default(), offline_login())
         .await
         .unwrap();
     let id = shell.create_map("Home".into()).await.unwrap();
     shell.add_home(id.clone(), HOME).await.unwrap();
-    for (a, b) in [(HOME, A), (A, B), (B, C)] {
+    for &(a, b) in links {
         shell.connect(id.clone(), a, b).await.unwrap();
     }
     (shell, id)
+}
+
+/// A map with HOME - A - B - C.
+async fn chain(dir: &Path) -> (Shell<Recorder>, UiMapId) {
+    map(dir, &[(HOME, A), (A, B), (B, C)]).await
+}
+
+async fn add_signature(shell: &Shell<Recorder>, id: &UiMapId, system: u32, sig: &str) {
+    shell
+        .set_signature(
+            id.clone(),
+            system,
+            sig.into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+/// Claims `sig` in `system` for `system`'s wormhole of connection
+/// `system`-`other`.
+async fn claim(shell: &Shell<Recorder>, id: &UiMapId, system: u32, other: u32, sig: &str) {
+    add_signature(shell, id, system, sig).await;
+    shell
+        .set_wormhole(
+            id.clone(),
+            link(system, other),
+            system,
+            Some(sig.into()),
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+/// The undo token of the last notice, which must be a `Removed`.
+fn last_token(shell: &Shell<Recorder>) -> u32 {
+    match shell.sink().all::<Notice>().last() {
+        Some(Notice::Removed { token, .. }) => *token,
+        other => panic!("expected a Removed notice, got {other:?}"),
+    }
 }
 
 fn link(a: u32, b: u32) -> String {
@@ -82,10 +125,7 @@ async fn remove(shell: &Shell<Recorder>, id: &UiMapId, a: u32, b: u32) -> u32 {
         .await
         .unwrap();
     shell.confirm_removal(id.clone()).await.unwrap();
-    match shell.sink().all::<Notice>().last() {
-        Some(Notice::Removed { token, .. }) => *token,
-        other => panic!("expected a Removed notice, got {other:?}"),
-    }
+    last_token(shell)
 }
 
 #[tokio::test]
@@ -131,21 +171,7 @@ async fn undo_brings_back_everything_the_removal_took() {
 async fn the_x_on_a_claimed_signature_gets_the_toast_and_undo_writes_the_signature_back() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = chain(tmp.path()).await;
-    shell
-        .set_signature(
-            id.clone(),
-            A,
-            "ABC-123".into(),
-            ScanGroup::Signature,
-            SignatureGroup::Wormhole,
-            None,
-        )
-        .await
-        .unwrap();
-    shell
-        .set_wormhole(id.clone(), link(A, B), A, Some("ABC-123".into()), None)
-        .await
-        .unwrap();
+    claim(&shell, &id, A, B, "ABC-123").await;
     let before = view(&shell).await;
 
     shell
@@ -153,14 +179,72 @@ async fn the_x_on_a_claimed_signature_gets_the_toast_and_undo_writes_the_signatu
         .await
         .unwrap();
     shell.confirm_removal(id.clone()).await.unwrap();
-    let Some(Notice::Removed { token, .. }) = shell.sink().all::<Notice>().last().cloned() else {
-        panic!("no Removed notice");
-    };
+    let token = last_token(&shell);
     assert_eq!(shown(&view(&shell).await), [A, HOME]);
 
     shell.undo_removal(token).await.unwrap();
 
     // The signature is back and leads to B again, with no other work.
+    assert_eq!(view(&shell).await, before);
+    shell.shutdown().await;
+}
+
+/// HOME - A, HOME - B, A - B, A - C. In A, AAA-111 leads to B (which HOME
+/// reaches another way), BBB-222 to C (a dead end); CCC-333 is unclaimed.
+async fn pasted(dir: &Path) -> (Shell<Recorder>, UiMapId, Vec<String>) {
+    let (shell, id) = map(dir, &[(HOME, A), (HOME, B), (A, B), (A, C)]).await;
+    claim(&shell, &id, A, B, "AAA-111").await;
+    claim(&shell, &id, A, C, "BBB-222").await;
+    add_signature(&shell, &id, A, "CCC-333").await;
+    let missing = ["AAA-111", "BBB-222", "CCC-333"].map(String::from).to_vec();
+    (shell, id, missing)
+}
+
+#[tokio::test]
+async fn a_pastes_remove_gets_the_toast_and_undo_brings_back_all_it_took() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id, missing) = pasted(tmp.path()).await;
+    let before = view(&shell).await;
+
+    shell
+        .remove_signatures(id.clone(), A, missing)
+        .await
+        .unwrap();
+    shell.confirm_removal(id.clone()).await.unwrap();
+    let token = last_token(&shell);
+    assert!(!shown(&view(&shell).await).contains(&C));
+
+    shell.undo_removal(token).await.unwrap();
+
+    assert_eq!(view(&shell).await, before);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_pastes_remove_only_those_that_take_no_systems_gets_the_toast_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id, missing) = pasted(tmp.path()).await;
+    let before = view(&shell).await;
+
+    shell
+        .preview_missing_removal(id.clone(), A, missing, true)
+        .await
+        .unwrap();
+    shell.confirm_removal(id.clone()).await.unwrap();
+    let notices = shell.sink().all::<Notice>();
+    let Some(Notice::Removed {
+        token,
+        systems,
+        connections,
+        ..
+    }) = notices.last().cloned()
+    else {
+        panic!("no Removed notice in {notices:?}");
+    };
+    assert_eq!((systems, connections), (0, 1));
+
+    shell.undo_removal(token).await.unwrap();
+
     assert_eq!(view(&shell).await, before);
     shell.shutdown().await;
 }

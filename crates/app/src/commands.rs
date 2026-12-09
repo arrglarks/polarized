@@ -240,7 +240,10 @@ pub async fn set_signature(
         .await
 }
 
-/// Removes these signatures from a system.
+/// Remove in a paste's offer to remove these missing signatures from a
+/// system. If any is claimed, it previews the cascade removal of what they
+/// take together, shown in the view's `removal` until `confirm_removal` or
+/// `cancel_removal`. If none is, they are removed at once.
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_signatures(
@@ -250,6 +253,22 @@ pub async fn remove_signatures(
     sig_ids: Vec<String>,
 ) -> Result<(), CommandError> {
     shell.remove_signatures(map_id, system_id, sig_ids).await
+}
+
+/// Previews a paste's Remove of these missing signatures: all of them, or
+/// with `only_sparing` only those that take no systems. Nothing is written.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_missing_removal(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_ids: Vec<String>,
+    only_sparing: bool,
+) -> Result<(), CommandError> {
+    shell
+        .preview_missing_removal(map_id, system_id, sig_ids, only_sparing)
+        .await
 }
 
 /// Sets the sig ID and hole type of the wormhole in `system_id` at one end

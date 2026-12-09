@@ -263,3 +263,145 @@ async fn an_unclaimed_signature_starts_no_cascade_removal() {
     assert_eq!(member.heads().await.unwrap(), before, "nothing written");
     installation.shutdown().await.unwrap();
 }
+
+// ----- Removing missing signatures from a paste (#92) -----
+
+const D: SystemId = SystemId(31000005);
+
+/// Adds unclaimed signature `sig` in `system`.
+async fn unclaimed(member: &Member, system: SystemId, sig: &str) {
+    member
+        .set_signature(
+            system,
+            SigId::parse(sig).unwrap(),
+            ScanGroup::CosmicSignature,
+            SignatureGroup::Wormhole,
+            None,
+            Timestamp(1),
+        )
+        .await
+        .unwrap();
+}
+
+fn sigs(ids: &[&str]) -> Vec<SigId> {
+    ids.iter().map(|id| SigId::parse(id).unwrap()).collect()
+}
+
+#[tokio::test]
+async fn removing_missing_signatures_takes_what_they_take_together_in_one_commit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    // H - A, A - B and A - C, with B - C: each of A's signatures alone
+    // leaves its far end reached through the other; together they take
+    // both.
+    member.connect(H, A, Timestamp(1)).await.unwrap();
+    let to_b = member.connect(A, B, Timestamp(1)).await.unwrap();
+    let to_c = member.connect(A, C, Timestamp(1)).await.unwrap();
+    let across = member.connect(B, C, Timestamp(1)).await.unwrap();
+    claim(&member, to_b, A, "AAA-111").await;
+    claim(&member, to_c, A, "BBB-222").await;
+    claim(&member, to_b, B, "XYZ-987").await;
+    unclaimed(&member, A, "CCC-333").await;
+    let mut status = member.status();
+
+    let removed = member
+        .remove_missing_signatures(
+            A,
+            sigs(&["AAA-111", "BBB-222", "CCC-333"]),
+            false,
+            Timestamp(9),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(status.try_recv().is_ok());
+    assert!(status.try_recv().is_err(), "one commit, one Changed");
+    let state = member.state().await.unwrap();
+    for s in [B, C] {
+        assert_eq!(state.systems[&s].removed_at, Some(Timestamp(9)), "{s}");
+    }
+    assert_eq!(state.systems[&A].removed_at, None);
+    for c in [to_b, to_c, across] {
+        assert_eq!(state.connections[&c].removed_at, Some(Timestamp(9)), "{c}");
+    }
+    for sig in ["AAA-111", "BBB-222", "CCC-333"] {
+        assert!(!state.signatures.contains_key(&key(A, sig)), "{sig}");
+    }
+    assert!(
+        state.signatures.contains_key(&key(B, "XYZ-987")),
+        "kept, hidden with its system"
+    );
+    assert_eq!(removed.marks.len(), 5);
+    assert_eq!(removed.signatures.len(), 3);
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn only_the_missing_signatures_that_take_no_systems_can_be_removed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    // A's AAA-111 leads to B, which H reaches another way: it takes no
+    // system. BBB-222 leads to C, a dead end: it takes C. CCC-333 is
+    // unclaimed.
+    member.connect(H, A, Timestamp(1)).await.unwrap();
+    member.connect(H, B, Timestamp(1)).await.unwrap();
+    let to_b = member.connect(A, B, Timestamp(1)).await.unwrap();
+    let to_c = member.connect(A, C, Timestamp(1)).await.unwrap();
+    claim(&member, to_b, A, "AAA-111").await;
+    claim(&member, to_c, A, "BBB-222").await;
+    unclaimed(&member, A, "CCC-333").await;
+    let missing = sigs(&["AAA-111", "BBB-222", "CCC-333"]);
+    let mut status = member.status();
+
+    let removed = member
+        .remove_missing_signatures(A, missing, true, Timestamp(9))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(status.try_recv().is_ok());
+    assert!(status.try_recv().is_err(), "one commit, one Changed");
+    let state = member.state().await.unwrap();
+    assert_eq!(state.connections[&to_b].removed_at, Some(Timestamp(9)));
+    assert_eq!(state.connections[&to_c].removed_at, None);
+    assert_eq!(state.systems[&B].removed_at, None);
+    assert_eq!(state.systems[&C].removed_at, None);
+    assert!(!state.signatures.contains_key(&key(A, "AAA-111")));
+    assert!(!state.signatures.contains_key(&key(A, "CCC-333")));
+    assert!(state.signatures.contains_key(&key(A, "BBB-222")));
+    assert_eq!(removed.marks.len(), 1, "still a cascade removal, for undo");
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn signatures_that_take_systems_only_together_are_not_all_spared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    // H - A, A - B, A - C, B - C, C - D. Each of AAA-111 (to B) and
+    // BBB-222 (to C) takes nothing alone, but not both: the first by sig ID
+    // is removed, the other stays.
+    member.connect(H, A, Timestamp(1)).await.unwrap();
+    let to_b = member.connect(A, B, Timestamp(1)).await.unwrap();
+    let to_c = member.connect(A, C, Timestamp(1)).await.unwrap();
+    member.connect(B, C, Timestamp(1)).await.unwrap();
+    member.connect(C, D, Timestamp(1)).await.unwrap();
+    claim(&member, to_b, A, "AAA-111").await;
+    claim(&member, to_c, A, "BBB-222").await;
+
+    member
+        .remove_missing_signatures(A, sigs(&["AAA-111", "BBB-222"]), true, Timestamp(9))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let state = member.state().await.unwrap();
+    assert_eq!(state.connections[&to_b].removed_at, Some(Timestamp(9)));
+    assert_eq!(state.connections[&to_c].removed_at, None);
+    for s in [B, C, D] {
+        assert_eq!(state.systems[&s].removed_at, None, "{s}");
+    }
+    assert!(!state.signatures.contains_key(&key(A, "AAA-111")));
+    assert!(state.signatures.contains_key(&key(A, "BBB-222")));
+    installation.shutdown().await.unwrap();
+}

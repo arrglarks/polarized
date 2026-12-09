@@ -8,7 +8,8 @@ use polarized_core::{
     CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, Homes, LastHome,
     MapDocument, MapId, MapName, MapState, MassState, PeerSyncState, Removal, Removed, ScanGroup,
     SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemId, Timestamp,
-    Wormhole, cascade_removal, merge, parse_scan, should_map_jump, signature_cascade,
+    Wormhole, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
+    signature_cascade, sparing_signatures,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -598,6 +599,31 @@ impl Member {
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
         self.cascade(at, move |state| {
             Ok(signature_cascade(state, &key)?.removing_signature(key))
+        })
+        .await
+    }
+
+    /// Removes the missing signatures `sig_ids` of `system`, as a paste's
+    /// offer does (#84 §3, §6): one cascade removal of what the claimed ones
+    /// take together (see [`missing_cascade`]), deleting every one of them.
+    /// With `only_sparing`, only those that take no systems (see
+    /// [`sparing_signatures`]). IDs the system doesn't have are skipped.
+    ///
+    /// The set is worked out from the map as it is when the edit runs, and
+    /// written in one commit. Returns what was written, for undo.
+    pub async fn remove_missing_signatures(
+        &self,
+        system: SystemId,
+        sig_ids: Vec<SigId>,
+        only_sparing: bool,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.cascade(at, move |state| {
+            let mut sig_ids = sig_ids.into_iter().collect();
+            if only_sparing {
+                sig_ids = sparing_signatures(state, system, &sig_ids);
+            }
+            Ok(missing_cascade(state, system, &sig_ids)?.removal())
         })
         .await
     }
