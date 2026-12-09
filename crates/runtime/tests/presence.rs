@@ -80,10 +80,22 @@ async fn a_peer_sees_a_members_characters_on_connecting_and_within_a_second_of_a
     assert!(!heard.stale);
 
     for system in [31000002, 31000003] {
+        let mut view = map_b.presence();
         let changed = Instant::now();
         map_a.set_presence(vec![pilot(1, "Alpha", Some(system))]);
-        wait_seen(&map_b, 1, Some(Some(system))).await;
-        assert!(changed.elapsed() <= Duration::from_secs(1));
+        // The second change comes right after the first, so it waits out
+        // the full second; a millisecond covers timer ordering.
+        let at_new_system = view.wait_for(|v| {
+            v.iter()
+                .any(|p| p.character.location.as_ref().map(|l| l.system_id) == Some(system))
+        });
+        tokio::time::timeout_at(
+            changed + Duration::from_secs(1) + Duration::from_millis(1),
+            at_new_system,
+        )
+        .await
+        .expect("seen within a second")
+        .unwrap();
     }
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
