@@ -46,6 +46,22 @@ pub trait Transport: Send + Sync + 'static {
     fn forget<'a>(&'a self, map: MapId, nickname: &'a str) -> BoxFuture<'a, io::Result<()>>;
 }
 
+/// A shared transport, so its owner can keep a handle (say, for Tor status)
+/// while an installation uses it.
+impl<T: Transport + ?Sized> Transport for Arc<T> {
+    fn listen<'a>(&'a self, map: MapId, nickname: &'a str) -> BoxFuture<'a, io::Result<Listener>> {
+        (**self).listen(map, nickname)
+    }
+
+    fn dial<'a>(&'a self, map: MapId, to: &'a OnionAddr) -> BoxFuture<'a, io::Result<BoxedStream>> {
+        (**self).dial(map, to)
+    }
+
+    fn forget<'a>(&'a self, map: MapId, nickname: &'a str) -> BoxFuture<'a, io::Result<()>> {
+        (**self).forget(map, nickname)
+    }
+}
+
 /// A map's running onion service: its address and its incoming streams.
 #[derive(Debug)]
 pub struct Listener {
