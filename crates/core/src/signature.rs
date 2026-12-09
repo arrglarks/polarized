@@ -12,9 +12,12 @@ use crate::time::Timestamp;
 /// Always three ASCII letters, a dash and three ASCII digits, stored in upper
 /// case. Construct one with [`SigId::parse`]; deserialising validates and
 /// normalises in the same way.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+///
+/// Held as its seven ASCII bytes, so it is `Copy`. That keeps a
+/// [`ConnectionId`](crate::ConnectionId), which can carry one, `Copy` too.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct SigId(String);
+pub struct SigId([u8; 7]);
 
 /// Error returned for text that isn't a sig ID in the `AAA-000` format.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +42,10 @@ impl SigId {
             && b[3] == b'-'
             && b[4..].iter().all(u8::is_ascii_digit);
         if valid {
-            Ok(Self(text.to_ascii_uppercase()))
+            let mut id = [0; 7];
+            id.copy_from_slice(b);
+            id.make_ascii_uppercase();
+            Ok(Self(id))
         } else {
             Err(InvalidSigId(text.to_owned()))
         }
@@ -47,13 +53,19 @@ impl SigId {
 
     /// The normalised ID, e.g. `"ABC-123"`.
     pub fn as_str(&self) -> &str {
-        &self.0
+        std::str::from_utf8(&self.0).expect("a sig ID is ASCII")
+    }
+}
+
+impl fmt::Debug for SigId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("SigId").field(&self.as_str()).finish()
     }
 }
 
 impl fmt::Display for SigId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.as_str())
     }
 }
 
@@ -67,12 +79,12 @@ impl TryFrom<String> for SigId {
 
 impl From<SigId> for String {
     fn from(id: SigId) -> Self {
-        id.0
+        id.as_str().to_owned()
     }
 }
 
 /// Identifies a [`Signature`]: its system plus its sig ID there.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SignatureKey {
     pub system_id: SystemId,
     pub sig_id: SigId,
@@ -124,7 +136,7 @@ impl Signature {
     pub fn key(&self) -> SignatureKey {
         SignatureKey {
             system_id: self.system_id,
-            sig_id: self.sig_id.clone(),
+            sig_id: self.sig_id,
         }
     }
 }

@@ -54,7 +54,7 @@ impl PendingRemoval {
             Self::Connection { start, keep } => {
                 member.remove_connection(*start, *keep, now()).await
             }
-            Self::Signature { key } => member.remove_claimed_signature(key.clone(), now()).await,
+            Self::Signature { key } => member.remove_claimed_signature(*key, now()).await,
             Self::Paste {
                 system,
                 sig_ids,
@@ -70,11 +70,11 @@ impl PendingRemoval {
 }
 
 impl<S: Sink> Shell<S> {
-    /// Previews removing `connection` (`"low:high"`) from map `map_id`, as
-    /// the Connection panel's Remove does. `keep` is the end to keep when
-    /// neither end reaches a home; without it the preview asks which. The
-    /// preview replaces any other in the map and shows in the view's
-    /// `removal`. Nothing is written.
+    /// Previews removing `connection` (its ID, as in `ConnectionLine::id`)
+    /// from map `map_id`, as the Connection panel's Remove does. `keep` is
+    /// the end to keep when neither end reaches a home; without it the
+    /// preview asks which. The preview replaces any other in the map and
+    /// shows in the view's `removal`. Nothing is written.
     pub async fn preview_connection_removal(
         &self,
         map_id: UiMapId,
@@ -105,7 +105,7 @@ impl<S: Sink> Shell<S> {
             system_id: args::known_system(system)?,
             sig_id: SigId::parse(&sig_id)?,
         };
-        let delete = member.remove_signature(key.clone());
+        let delete = member.remove_signature(key);
         self.preview_or_delete(&member, PendingRemoval::Signature { key }, async {
             delete.await.map(drop)
         })

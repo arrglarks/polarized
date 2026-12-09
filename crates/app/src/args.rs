@@ -37,12 +37,13 @@ pub(crate) fn blank_to_none(text: Option<String>) -> Option<String> {
     text.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
-/// `text` (`"low:high"`) as a connection ID.
 /// Parses the sig IDs `ids`, such as `ABC-123`.
 pub(crate) fn sig_ids(ids: &[String]) -> Result<BTreeSet<SigId>, CommandError> {
     ids.iter().map(|id| Ok(SigId::parse(id)?)).collect()
 }
 
+/// `text` (`"low:high"` or `"low:high@<system>/<sig ID>"`, as the map view
+/// sends it) as a connection ID.
 pub(crate) fn connection_id(text: &str) -> Result<ConnectionId, CommandError> {
     text.parse()
         .map_err(|e| CommandError::new(ErrorKind::InvalidArgument, e))

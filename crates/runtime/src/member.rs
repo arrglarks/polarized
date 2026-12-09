@@ -727,7 +727,7 @@ impl Member {
             for sig in diff.added.iter().chain(&diff.updated) {
                 doc.upsert_signature(&Signature {
                     system_id: system,
-                    sig_id: sig.sig_id.clone(),
+                    sig_id: sig.sig_id,
                     scan_group: sig.scan_group,
                     group: sig.group,
                     name: sig.name.clone(),
