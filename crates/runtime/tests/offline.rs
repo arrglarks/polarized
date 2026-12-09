@@ -6,7 +6,8 @@ use std::path::Path;
 
 use polarized_core::{EditError, MapName, System, SystemId, Timestamp};
 use polarized_runtime::{
-    Character, Installation, Member, MemberError, OpenError, Settings, SettingsError, Status,
+    Character, Installation, Member, MemberError, Offline, OpenError, Settings, SettingsError,
+    Status,
 };
 
 fn name(s: &str) -> MapName {
@@ -65,7 +66,7 @@ fn change_files(dir: &Path) -> usize {
 /// `member`'s current state.
 async fn assert_state_survives_a_crash_now(data: &Path, crashed: &Path, member: &Member) {
     copy_dir(data, crashed);
-    let recovered = Installation::open(crashed).await.unwrap();
+    let recovered = Installation::open(crashed, Offline).await.unwrap();
     assert_eq!(
         recovered
             .member(member.map_id())
@@ -82,7 +83,7 @@ async fn assert_state_survives_a_crash_now(data: &Path, crashed: &Path, member: 
 async fn two_maps_are_found_intact_after_shutdown_and_reopen() {
     let tmp = tempfile::tempdir().unwrap();
 
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     let home = installation.create_map(name("Home chain")).await.unwrap();
     let scratch = installation.create_map(name("Scratch")).await.unwrap();
     add_two_connected_systems(&home, 31000001, 31000002).await;
@@ -91,7 +92,7 @@ async fn two_maps_are_found_intact_after_shutdown_and_reopen() {
     let before = [home.state().await.unwrap(), scratch.state().await.unwrap()];
     installation.shutdown().await.unwrap();
 
-    let reopened = Installation::open(tmp.path()).await.unwrap();
+    let reopened = Installation::open(tmp.path(), Offline).await.unwrap();
     let members = reopened.members();
     assert_eq!(members.len(), 2);
     for expected in before {
@@ -118,7 +119,7 @@ async fn two_maps_are_found_intact_after_shutdown_and_reopen() {
 async fn every_edit_is_on_disk_before_it_returns() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
-    let installation = Installation::open(&data).await.unwrap();
+    let installation = Installation::open(&data, Offline).await.unwrap();
     let member = installation.create_map(name("Map")).await.unwrap();
 
     member
@@ -141,7 +142,7 @@ async fn leftover_change_files_from_a_crash_are_applied_on_reopen() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
     let crashed = tmp.path().join("crashed");
-    let installation = Installation::open(&data).await.unwrap();
+    let installation = Installation::open(&data, Offline).await.unwrap();
     let member = installation.create_map(name("Map")).await.unwrap();
     add_two_connected_systems(&member, 31000001, 31000002).await;
     let expected = member.state().await.unwrap();
@@ -150,7 +151,7 @@ async fn leftover_change_files_from_a_crash_are_applied_on_reopen() {
     copy_dir(&data, &crashed);
     assert_eq!(change_files(&crashed), 3);
 
-    let recovered = Installation::open(&crashed).await.unwrap();
+    let recovered = Installation::open(&crashed, Offline).await.unwrap();
     let state = recovered
         .member(member.map_id())
         .unwrap()
@@ -167,7 +168,7 @@ async fn leftover_change_files_from_a_crash_are_applied_on_reopen() {
 #[tokio::test]
 async fn more_than_ten_change_files_are_compacted_without_changing_the_map() {
     let tmp = tempfile::tempdir().unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     let member = installation.create_map(name("Map")).await.unwrap();
 
     for i in 0..10 {
@@ -187,7 +188,7 @@ async fn more_than_ten_change_files_are_compacted_without_changing_the_map() {
     assert_eq!(expected.systems.len(), 11);
     installation.shutdown().await.unwrap();
 
-    let reopened = Installation::open(tmp.path()).await.unwrap();
+    let reopened = Installation::open(tmp.path(), Offline).await.unwrap();
     assert_eq!(
         reopened
             .member(member.map_id())
@@ -203,7 +204,7 @@ async fn more_than_ten_change_files_are_compacted_without_changing_the_map() {
 #[tokio::test]
 async fn a_clean_shutdown_compacts_without_changing_the_map() {
     let tmp = tempfile::tempdir().unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     let member = installation.create_map(name("Map")).await.unwrap();
     add_two_connected_systems(&member, 31000001, 31000002).await;
     let expected = member.state().await.unwrap();
@@ -212,7 +213,7 @@ async fn a_clean_shutdown_compacts_without_changing_the_map() {
     installation.shutdown().await.unwrap();
     assert_eq!(change_files(tmp.path()), 0);
 
-    let reopened = Installation::open(tmp.path()).await.unwrap();
+    let reopened = Installation::open(tmp.path(), Offline).await.unwrap();
     assert_eq!(
         reopened
             .member(member.map_id())
@@ -228,16 +229,16 @@ async fn a_clean_shutdown_compacts_without_changing_the_map() {
 #[tokio::test]
 async fn a_second_open_of_the_same_data_directory_fails_until_shutdown() {
     let tmp = tempfile::tempdir().unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     installation.create_map(name("Map")).await.unwrap();
 
     assert!(matches!(
-        Installation::open(tmp.path()).await,
+        Installation::open(tmp.path(), Offline).await,
         Err(OpenError::Locked)
     ));
 
     installation.shutdown().await.unwrap();
-    Installation::open(tmp.path()).await.unwrap();
+    Installation::open(tmp.path(), Offline).await.unwrap();
 }
 
 #[tokio::test]
@@ -250,7 +251,7 @@ async fn data_with_a_newer_format_version_is_refused() {
     .unwrap();
 
     assert!(matches!(
-        Installation::open(tmp.path()).await,
+        Installation::open(tmp.path(), Offline).await,
         Err(OpenError::NewerFormat { found: 2, .. })
     ));
 }
@@ -258,7 +259,7 @@ async fn data_with_a_newer_format_version_is_refused() {
 #[tokio::test]
 async fn each_edit_sends_one_changed_with_the_new_heads() {
     let tmp = tempfile::tempdir().unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     let member = installation.create_map(name("Map")).await.unwrap();
     let mut status = member.status();
 
@@ -283,7 +284,7 @@ async fn each_edit_sends_one_changed_with_the_new_heads() {
 #[tokio::test]
 async fn an_edit_that_changes_nothing_or_fails_writes_and_sends_nothing() {
     let tmp = tempfile::tempdir().unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     let member = installation.create_map(name("Map")).await.unwrap();
     member.rename(name("Same")).await.unwrap();
     let mut status = member.status();
@@ -304,7 +305,7 @@ async fn an_edit_that_changes_nothing_or_fails_writes_and_sends_nothing() {
 #[tokio::test]
 async fn members_stop_after_shutdown() {
     let tmp = tempfile::tempdir().unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     let member = installation.create_map(name("Map")).await.unwrap();
     installation.shutdown().await.unwrap();
 
@@ -316,7 +317,7 @@ async fn members_stop_after_shutdown() {
 #[tokio::test]
 async fn settings_survive_shutdown_and_reopen() {
     let tmp = tempfile::tempdir().unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     assert_eq!(installation.settings(), Settings::default());
     let map_id = installation
         .create_map(name("Home"))
@@ -332,7 +333,7 @@ async fn settings_survive_shutdown_and_reopen() {
     installation.shutdown().await.unwrap();
     assert_eq!(installation.settings().active_map, Some(map_id));
 
-    let reopened = Installation::open(tmp.path()).await.unwrap();
+    let reopened = Installation::open(tmp.path(), Offline).await.unwrap();
     assert_eq!(reopened.settings().active_map, Some(map_id));
     reopened.shutdown().await.unwrap();
 }
@@ -340,7 +341,7 @@ async fn settings_survive_shutdown_and_reopen() {
 #[tokio::test]
 async fn characters_survive_shutdown_and_reopen() {
     let tmp = tempfile::tempdir().unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     assert!(installation.characters().is_empty());
 
     installation
@@ -364,7 +365,7 @@ async fn characters_survive_shutdown_and_reopen() {
         Err(SettingsError::ShutDown)
     ));
 
-    let reopened = Installation::open(tmp.path()).await.unwrap();
+    let reopened = Installation::open(tmp.path(), Offline).await.unwrap();
     assert_eq!(reopened.characters(), expected);
     reopened.shutdown().await.unwrap();
 }
@@ -372,7 +373,7 @@ async fn characters_survive_shutdown_and_reopen() {
 #[tokio::test]
 async fn settings_cant_be_changed_after_shutdown() {
     let tmp = tempfile::tempdir().unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     installation.shutdown().await.unwrap();
 
     assert!(matches!(
@@ -387,7 +388,7 @@ async fn a_new_maps_map_json_is_readable_only_by_its_owner() {
     use std::os::unix::fs::PermissionsExt;
 
     let tmp = tempfile::tempdir().unwrap();
-    let installation = Installation::open(tmp.path()).await.unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
     let member = installation.create_map(name("Map")).await.unwrap();
 
     let map_json = tmp

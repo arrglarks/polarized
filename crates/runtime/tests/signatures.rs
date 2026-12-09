@@ -5,7 +5,7 @@ use polarized_core::{
     EditError, MapName, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId,
     Timestamp,
 };
-use polarized_runtime::{Installation, Member, MemberError};
+use polarized_runtime::{Installation, Member, MemberError, Offline};
 
 const A: SystemId = SystemId(31000001);
 const B: SystemId = SystemId(31000002);
@@ -16,7 +16,7 @@ DEF-456\tCosmic Signature\t\t\t12.5%\t18.04 AU\n\
 GHI-789\tCosmic Anomaly\tCombat Site\tSerpentis Hideaway\t100.0%\t2.1 AU\n";
 
 async fn member(dir: &std::path::Path) -> (Installation, Member) {
-    let installation = Installation::open(dir).await.unwrap();
+    let installation = Installation::open(dir, Offline).await.unwrap();
     let member = installation
         .create_map(MapName::new("Home".into()).unwrap())
         .await

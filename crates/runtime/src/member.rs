@@ -1,17 +1,20 @@
 //! A [`Member`]: one installation's place in one map, run by one actor task.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
-    ConnectionId, EditError, GateGraph, Heads, Homes, LastHome, MapDocument, MapId, MapName,
-    MapState, MassState, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine,
-    System, SystemId, Timestamp, Wormhole, merge, parse_scan, should_map_jump,
+    ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, Homes, LastHome, MapDocument,
+    MapId, MapName, MapState, MassState, PeerSyncState, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, SkippedLine, System, SystemId, Timestamp, Wormhole, merge,
+    parse_scan, should_map_jump,
 };
+use polarized_net::{Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal};
 use polarized_store::{MapFiles, MapRecord, StoreError};
-use std::sync::{Arc, Mutex, MutexGuard};
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
-use crate::MemberError;
+use crate::{MemberError, now};
 
 /// How many commands may wait for a member's actor before senders wait.
 const COMMAND_QUEUE: usize = 64;
@@ -22,29 +25,118 @@ const STATUS_QUEUE: usize = 256;
 
 /// What a member reports on its status stream ([`Member::status`]).
 ///
-/// M2 adds each peer's state, `Synced { at }` and refusals such as
-/// `EpochMismatch`, so match with a wildcard arm.
+/// More kinds may be added, so match with a wildcard arm.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Status {
-    /// The map changed and the change is on disk. Carries no diff: read
-    /// [`Member::state`] for the new state.
+    /// The map changed and the change is on disk, whether it was made here
+    /// or received from a peer. Carries no diff: read [`Member::state`] for
+    /// the new state.
     Changed { heads: Heads },
+    /// How this member stands with `peer` changed.
+    Peer { peer: OnionAddr, state: PeerState },
+    /// This member and `peer` held exactly the same map at `at`. Sent each
+    /// time a session with the peer settles after a change.
+    Synced { peer: OnionAddr, at: Timestamp },
+}
+
+/// How a member stands with one peer of its map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PeerState {
+    /// Being dialed for the first time since the map started.
+    Connecting,
+    /// A sync session is running.
+    Connected,
+    /// Couldn't be reached, or the connection dropped, since `since`. Known
+    /// peers are dialed again every [`REDIAL_INTERVAL`](crate::REDIAL_INTERVAL).
+    Unreachable { since: Timestamp },
+    /// Reachable, but the two won't sync.
+    Refused(RefusalReason),
+}
+
+/// Why a peer and this member won't sync.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RefusalReason {
+    /// The peer couldn't prove it holds the map's secret: a wrong invite, or
+    /// a relay in between.
+    NotAMember,
+    /// Neither side has the map's document yet (two joiners).
+    NoDocument,
+    /// The two are on different epochs of the map (ADR 0002). Nothing is
+    /// exchanged with such a peer.
+    EpochMismatch { ours: Epoch, theirs: Epoch },
+    /// The peer speaks a protocol version this one doesn't.
+    UnsupportedVersion,
+}
+
+impl fmt::Display for RefusalReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAMember => f.write_str("it couldn't prove it is a member of the map"),
+            Self::NoDocument => f.write_str("neither side has the map yet"),
+            Self::EpochMismatch { ours, theirs } if ours.seq < theirs.seq => {
+                f.write_str("it is on a newer epoch of the map")
+            }
+            Self::EpochMismatch { .. } => f.write_str("it is on another epoch of the map"),
+            Self::UnsupportedVersion => f.write_str("it runs an incompatible version"),
+        }
+    }
+}
+
+/// One peer as this member sees it ([`Member::peers`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerStatus {
+    pub state: PeerState,
+    /// When the two last held the same map, since the map started.
+    pub synced_at: Option<Timestamp>,
+}
+
+/// What every handle of a member shares with its network task and actor.
+#[derive(Debug)]
+struct NetShared {
+    secret: MapSecret,
+    /// This member's onion address, once its service is up.
+    own_addr: watch::Sender<Option<OnionAddr>>,
+    /// The epoch of the member's document: `None` until a joiner's first
+    /// peer is accepted. Written by the actor only.
+    epoch: watch::Sender<Option<Epoch>>,
+    peers: Mutex<BTreeMap<OnionAddr, PeerStatus>>,
+    /// The known peers, as in `map.json`.
+    known: Mutex<Vec<OnionAddr>>,
+    /// Peers connected to since the map started, most recent first.
+    recent: Mutex<Vec<OnionAddr>>,
+}
+
+/// The outcome of handing the actor a connection that passed the handshake.
+#[derive(Debug)]
+pub(crate) enum SessionOutcome {
+    Opened,
+    /// Another connection with the peer is kept instead (one session per
+    /// peer).
+    Duplicate,
+    /// The peer is on another epoch than the one this member adopted.
+    Refused(Refusal),
+    /// Adopting the peer's epoch couldn't be written.
+    Failed,
+    Stopped,
 }
 
 /// One installation's place in one map (see `GLOSSARY.md`).
 ///
 /// A cheap handle: clones talk to the same actor, which exclusively owns the
 /// map's document and files. Every call is a message to that actor, handled
-/// one at a time in the order sent.
+/// one at a time in the order sent. Sync sessions with peers reach the
+/// actor through the same queue.
 ///
 /// Edits mirror [`MapDocument`]'s typed operations. Each returns once the
 /// change is on disk, and a change that alters the map sends exactly one
 /// [`Status::Changed`] before the call returns. An edit that changes nothing
 /// writes nothing and sends nothing.
 ///
-/// After [`crate::Installation::shutdown`] every call fails with
-/// [`MemberError::Stopped`].
+/// After [`crate::Installation::shutdown`] or [`crate::Installation::leave`]
+/// every call fails with [`MemberError::Stopped`].
 #[derive(Debug, Clone)]
 pub struct Member {
     map_id: MapId,
@@ -53,6 +145,7 @@ pub struct Member {
     /// The switches as last written to `map.json`, readable without the
     /// actor.
     switches: Arc<Mutex<Switches>>,
+    net: Arc<NetShared>,
 }
 
 /// Which characters are switched on for one map (from its `map.json`).
@@ -71,16 +164,47 @@ impl Switches {
     }
 }
 
-/// Work for the actor. Sync sessions (M2) will reach the actor through this
-/// same queue, so nothing else ever touches the document.
+/// Work for the actor. Nothing else ever touches the document.
 enum Command {
     /// Applies an edit and returns how to report its outcome once persisted.
     Edit(Box<dyn FnOnce(&mut MapDocument) -> Reply + Send>),
     Read(Box<dyn FnOnce(&mut MapDocument) + Send>),
     /// Works on the map's files (such as `map.json`) off the async workers.
     Files(Box<dyn FnOnce(&mut MapFiles) + Send>),
+    /// A connection with `peer` passed the handshake on `epoch`.
+    OpenSession {
+        session: SessionStart,
+        reply: oneshot::Sender<SessionOutcome>,
+    },
+    /// A sync message from a peer's session.
+    Receive {
+        peer: OnionAddr,
+        id: u64,
+        bytes: Vec<u8>,
+    },
+    /// A session ended.
+    CloseSession {
+        peer: OnionAddr,
+        id: u64,
+        done: oneshot::Sender<()>,
+    },
     /// Compact, then stop.
     Shutdown,
+    /// Stop without compacting and hand the files over, to be deleted.
+    Leave(oneshot::Sender<MapFiles>),
+}
+
+/// A connection that passed the handshake, offered to the actor.
+pub(crate) struct SessionStart {
+    pub peer: OnionAddr,
+    /// This member's own address.
+    pub me: OnionAddr,
+    /// Who dialed this connection: `me` or `peer`.
+    pub dialer: OnionAddr,
+    pub epoch: Epoch,
+    pub id: u64,
+    /// Where the actor puts sync messages for the peer.
+    pub out: mpsc::UnboundedSender<Vec<u8>>,
 }
 
 /// Sends an edit's result to its caller, given whether persisting worked.
@@ -94,9 +218,53 @@ impl Member {
 
     /// Subscribes to this member's status stream. Only events sent after the
     /// call are received. A subscriber that falls far behind gets `Lagged`
-    /// and should read [`Member::state`] again.
+    /// and should read [`Member::state`] and [`Member::peers`] again.
     pub fn status(&self) -> broadcast::Receiver<Status> {
         self.status.subscribe()
+    }
+
+    /// Every peer this member has dealt with since the map started, with how
+    /// it stands with each. Kept up to date with the [`Status::Peer`] and
+    /// [`Status::Synced`] events.
+    pub fn peers(&self) -> BTreeMap<OnionAddr, PeerStatus> {
+        lock(&self.net.peers).clone()
+    }
+
+    /// The peers this member tries to reach: the addresses in the invite it
+    /// joined with, plus every peer that completed a handshake.
+    pub fn known_peers(&self) -> Vec<OnionAddr> {
+        lock(&self.net.known).clone()
+    }
+
+    /// An invite to this map: anyone who has it can join (ADR 0006). It
+    /// lists this member's own address first, then the members it was most
+    /// recently connected to, up to [`MAX_INVITE_ADDRESSES`] in all.
+    ///
+    /// Waits until this member's onion service is up, since its address is
+    /// only known then. Fails with [`MemberError::Read`] while a joined map
+    /// hasn't arrived yet.
+    pub async fn invite(&self) -> Result<Invite, MemberError> {
+        let mut own = self.net.own_addr.subscribe();
+        let own = tokio::select! {
+            own = own.wait_for(Option::is_some) => own
+                .map_err(|_| MemberError::Stopped)?
+                .clone()
+                .expect("waited for an address"),
+            () = self.commands.closed() => return Err(MemberError::Stopped),
+        };
+        let name = self.state().await?.meta.name;
+        let mut addresses = vec![own.clone()];
+        addresses.extend(
+            lock(&self.net.recent)
+                .iter()
+                .filter(|a| **a != own)
+                .take(MAX_INVITE_ADDRESSES - 1)
+                .cloned(),
+        );
+        Ok(
+            Invite::new(self.map_id, self.net.secret.clone(), name, addresses)
+                .expect("at most MAX_INVITE_ADDRESSES addresses"),
+        )
     }
 
     /// Whether `character_id`'s jumps are auto-mapped into this map (and, in
@@ -115,19 +283,17 @@ impl Member {
     /// Switches `character_id` on or off for this map. The switch is in
     /// `map.json` when this returns, so it survives a restart.
     pub async fn set_switch(&self, character_id: u64, on: bool) -> Result<(), MemberError> {
-        let (tx, rx) = oneshot::channel();
         let switches = self.switches.clone();
-        let job = move |files: &mut MapFiles| {
+        self.with_files(move |files| {
             let result = files.update_record(|r| {
                 r.switches.insert(character_id, on);
             });
             if result.is_ok() {
                 *switches.lock().unwrap_or_else(|e| e.into_inner()) = Switches::of(files.record());
             }
-            let _ = tx.send(result.map_err(MemberError::Store));
-        };
-        self.send(Command::Files(Box::new(job))).await?;
-        rx.await.map_err(|_| MemberError::Stopped)?
+            result.map_err(MemberError::Store)
+        })
+        .await?
     }
 
     fn lock_switches(&self) -> MutexGuard<'_, Switches> {
@@ -459,6 +625,18 @@ impl Member {
         rx.await.map_err(|_| MemberError::Stopped)
     }
 
+    async fn with_files<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut MapFiles) -> T + Send + 'static,
+    ) -> Result<T, MemberError> {
+        let (tx, rx) = oneshot::channel();
+        let job = move |files: &mut MapFiles| {
+            let _ = tx.send(f(files));
+        };
+        self.send(Command::Files(Box::new(job))).await?;
+        rx.await.map_err(|_| MemberError::Stopped)
+    }
+
     async fn send(&self, command: Command) -> Result<(), MemberError> {
         self.commands
             .send(command)
@@ -471,6 +649,123 @@ impl Member {
     pub(crate) async fn stop(&self) {
         let _ = self.commands.send(Command::Shutdown).await;
     }
+
+    /// Asks the actor to stop without compacting and hand over its files.
+    pub(crate) async fn leave(&self) -> Option<MapFiles> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Command::Leave(tx)).await.ok()?;
+        rx.await.ok()
+    }
+
+    // ----- For the network task -----
+
+    /// The epoch of the member's document (ADR 0002). `None` for a joined
+    /// map until its first peer accepts it.
+    pub fn epoch(&self) -> Option<Epoch> {
+        *self.net.epoch.borrow()
+    }
+
+    pub(crate) fn set_own_addr(&self, addr: OnionAddr) {
+        self.net.own_addr.send_replace(Some(addr));
+    }
+
+    pub(crate) fn peer_state(&self, peer: &OnionAddr) -> Option<PeerState> {
+        lock(&self.net.peers).get(peer).map(|p| p.state)
+    }
+
+    /// Records how this member stands with `peer`, and reports it if that
+    /// changed.
+    pub(crate) fn set_peer_state(&self, peer: &OnionAddr, state: PeerState) {
+        {
+            let mut peers = lock(&self.net.peers);
+            match peers.get_mut(peer) {
+                Some(known) if known.state == state => return,
+                Some(known) => known.state = state,
+                None => {
+                    peers.insert(
+                        peer.clone(),
+                        PeerStatus {
+                            state,
+                            synced_at: None,
+                        },
+                    );
+                }
+            }
+        }
+        let _ = self.status.send(Status::Peer {
+            peer: peer.clone(),
+            state,
+        });
+    }
+
+    /// A session with `peer` started: it is now the most recently connected
+    /// peer, and a known peer (saved in `map.json`).
+    pub(crate) async fn connected_to(&self, peer: &OnionAddr) {
+        {
+            let mut recent = lock(&self.net.recent);
+            recent.retain(|a| a != peer);
+            recent.insert(0, peer.clone());
+        }
+        let is_new = {
+            let mut known = lock(&self.net.known);
+            let is_new = !known.contains(peer);
+            if is_new {
+                known.push(peer.clone());
+            }
+            is_new
+        };
+        if is_new {
+            let addr = peer.as_str().to_owned();
+            // Best effort: a peer missing from `map.json` is learned again
+            // the next time it connects.
+            let _ = self
+                .with_files(move |files| {
+                    files.update_record(|r| {
+                        if !r.known_peers.contains(&addr) {
+                            r.known_peers.push(addr);
+                        }
+                    })
+                })
+                .await;
+        }
+    }
+
+    pub(crate) async fn open_session(&self, session: SessionStart) -> SessionOutcome {
+        let (reply, rx) = oneshot::channel();
+        if self
+            .send(Command::OpenSession { session, reply })
+            .await
+            .is_err()
+        {
+            return SessionOutcome::Stopped;
+        }
+        rx.await.unwrap_or(SessionOutcome::Stopped)
+    }
+
+    /// Hands a sync message from a session to the actor. `false` once the
+    /// actor has stopped.
+    pub(crate) async fn receive(&self, peer: OnionAddr, id: u64, bytes: Vec<u8>) -> bool {
+        self.send(Command::Receive { peer, id, bytes })
+            .await
+            .is_ok()
+    }
+
+    /// Tells the actor a session ended, and waits until its sync state is
+    /// saved.
+    pub(crate) async fn close_session(&self, peer: OnionAddr, id: u64) {
+        let (done, rx) = oneshot::channel();
+        if self
+            .send(Command::CloseSession { peer, id, done })
+            .await
+            .is_ok()
+        {
+            let _ = rx.await;
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// What [`Member::apply_scan`] did with a paste.
@@ -522,26 +817,58 @@ fn add_if_missing(doc: &mut MapDocument, system: SystemId, at: Timestamp) -> Res
     doc.put_system(&System::new(system, at))
 }
 
+/// A joined map's document before its first peer: empty, in a stand-in
+/// epoch that is never saved (the member's real epoch is `None`).
+pub(crate) fn not_yet_arrived(record: &MapRecord) -> MapDocument {
+    let id = DocumentId {
+        map_id: record.map_id,
+        epoch: Epoch {
+            seq: 0,
+            id: [0; 16],
+        },
+    };
+    MapDocument::empty(id, record.actor_id.clone())
+}
+
 /// Starts the actor for one map and returns its handle and task.
 ///
-/// `doc` must hold everything in `files`.
+/// `doc` must hold everything in `files` (or be [`not_yet_arrived`] if the
+/// map has no epoch yet).
 pub(crate) fn spawn(
     doc: MapDocument,
     files: MapFiles,
 ) -> (Member, tokio::task::JoinHandle<Result<(), StoreError>>) {
     let (commands, rx) = mpsc::channel(COMMAND_QUEUE);
     let (status, _) = broadcast::channel(STATUS_QUEUE);
+    let record = files.record();
+    let net = Arc::new(NetShared {
+        secret: MapSecret(record.secret.0),
+        own_addr: watch::Sender::new(None),
+        epoch: watch::Sender::new(record.epoch),
+        peers: Mutex::default(),
+        known: Mutex::new(
+            record
+                .known_peers
+                .iter()
+                .filter_map(|a| a.parse().ok())
+                .collect(),
+        ),
+        recent: Mutex::default(),
+    });
     let member = Member {
-        map_id: doc.id().map_id,
+        map_id: record.map_id,
         commands,
         status: status.clone(),
-        switches: Arc::new(Mutex::new(Switches::of(files.record()))),
+        switches: Arc::new(Mutex::new(Switches::of(record))),
+        net: net.clone(),
     };
     let actor = Actor {
         doc,
         files: Some(files),
         status,
         unsaved: false,
+        net,
+        sessions: HashMap::new(),
     };
     (member, tokio::spawn(actor.run(rx)))
 }
@@ -553,6 +880,20 @@ struct Actor {
     status: broadcast::Sender<Status>,
     /// A change failed to reach disk, so only a full snapshot will do.
     unsaved: bool,
+    net: Arc<NetShared>,
+    sessions: HashMap<OnionAddr, Session>,
+}
+
+/// A running sync session with one peer, as the actor sees it.
+struct Session {
+    id: u64,
+    dialer: OnionAddr,
+    out: mpsc::UnboundedSender<Vec<u8>>,
+    state: PeerSyncState,
+    /// The sync state as last written to disk.
+    saved: Vec<u8>,
+    /// The heads [`Status::Synced`] was last sent for.
+    synced: Option<Heads>,
 }
 
 impl Actor {
@@ -578,18 +919,195 @@ impl Actor {
                         }
                         Err(e) => reply(Err(MemberError::Store(e))),
                     }
+                    self.send_sync_messages();
                 }
                 Command::Read(job) => job(&mut self.doc),
                 Command::Files(job) => self.with_files(job).await,
+                Command::OpenSession { session, reply } => {
+                    let opened = self.open_session(session).await;
+                    let _ = reply.send(opened);
+                    self.send_sync_messages();
+                }
+                Command::Receive { peer, id, bytes } => self.receive(peer, id, bytes).await,
+                Command::CloseSession { peer, id, done } => {
+                    if self.sessions.get(&peer).is_some_and(|s| s.id == id) {
+                        self.save_sync_state(&peer).await;
+                        self.sessions.remove(&peer);
+                    }
+                    let _ = done.send(());
+                }
                 Command::Shutdown => break,
+                Command::Leave(reply) => {
+                    let _ = reply.send(self.files.take().expect("files are back after each use"));
+                    return Ok(());
+                }
             }
         }
-        // Clean shutdown (or every handle dropped): fold the changes into one
-        // snapshot.
+        // Clean shutdown (or every handle dropped): save where each session
+        // got to, and fold the changes into one snapshot.
+        let peers: Vec<OnionAddr> = self.sessions.keys().cloned().collect();
+        for peer in peers {
+            self.save_sync_state(&peer).await;
+        }
         if self.unsaved || self.files().change_files() > 0 {
             self.compact().await?;
         }
         Ok(())
+    }
+
+    fn epoch(&self) -> Option<Epoch> {
+        *self.net.epoch.borrow()
+    }
+
+    async fn open_session(&mut self, start: SessionStart) -> SessionOutcome {
+        match self.epoch() {
+            Some(ours) if ours != start.epoch => {
+                return SessionOutcome::Refused(Refusal::EpochMismatch {
+                    ours,
+                    theirs: start.epoch,
+                });
+            }
+            Some(_) => {}
+            None => {
+                if self.adopt_epoch(start.epoch).await.is_err() {
+                    return SessionOutcome::Failed;
+                }
+            }
+        }
+
+        // One session per peer. Of two connections dialed by different
+        // sides, both sides keep the one dialed by the smaller address
+        // (ADR 0006); a new connection dialed by the same side replaces the
+        // old one, which is probably dead.
+        let state = match self.sessions.remove(&start.peer) {
+            Some(existing) => {
+                let keeper = std::cmp::min(&start.me, &start.peer);
+                if existing.dialer != start.dialer && existing.dialer == *keeper {
+                    self.sessions.insert(start.peer, existing);
+                    return SessionOutcome::Duplicate;
+                }
+                // Dropping `existing` closes its connection. Only the
+                // persistent part of its state carries over.
+                PeerSyncState::decode(&existing.state.encode()).unwrap_or_default()
+            }
+            None => {
+                let peer = start.peer.as_str().to_owned();
+                match self
+                    .with_files(move |f| f.read_sync_state(&peer))
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|bytes| PeerSyncState::decode(&bytes).ok())
+                {
+                    Some(state) => state,
+                    None => PeerSyncState::new(),
+                }
+            }
+        };
+        let saved = state.encode();
+        self.sessions.insert(
+            start.peer,
+            Session {
+                id: start.id,
+                dialer: start.dialer,
+                out: start.out,
+                state,
+                saved,
+                synced: None,
+            },
+        );
+        SessionOutcome::Opened
+    }
+
+    /// A joined map's first peer was accepted: take on its epoch, with an
+    /// empty document until the sync brings the map.
+    async fn adopt_epoch(&mut self, epoch: Epoch) -> Result<(), StoreError> {
+        let record = self.files().record();
+        let id = DocumentId {
+            map_id: record.map_id,
+            epoch,
+        };
+        let mut doc = MapDocument::empty(id, record.actor_id.clone());
+        let snapshot = doc.save();
+        self.with_files(move |f| f.adopt_epoch(epoch, &snapshot))
+            .await?;
+        let _ = doc.save_incremental();
+        self.doc = doc;
+        self.net.epoch.send_replace(Some(epoch));
+        Ok(())
+    }
+
+    async fn receive(&mut self, peer: OnionAddr, id: u64, bytes: Vec<u8>) {
+        let Some(session) = self.sessions.get_mut(&peer).filter(|s| s.id == id) else {
+            return;
+        };
+        let before = self.doc.heads();
+        if self
+            .doc
+            .receive_sync_message(&mut session.state, &bytes)
+            .is_err()
+        {
+            // Garbage from the peer: drop the session, which closes it.
+            self.sessions.remove(&peer);
+            return;
+        }
+        let heads = self.doc.heads();
+        if heads != before {
+            // One batch: everything this message brought, persisted at once.
+            if self.persist().await.is_ok() {
+                let _ = self.status.send(Status::Changed { heads });
+            }
+        }
+        self.send_sync_messages();
+        self.save_sync_state(&peer).await;
+    }
+
+    /// Sends each peer what it lacks, and reports peers that now hold
+    /// exactly this map.
+    fn send_sync_messages(&mut self) {
+        let mut synced = Vec::new();
+        let heads = self.doc.heads();
+        for (peer, session) in &mut self.sessions {
+            if let Some(message) = self.doc.generate_sync_message(&mut session.state) {
+                let _ = session.out.send(message);
+            }
+            if self.doc.is_in_sync(&session.state) && session.synced.as_ref() != Some(&heads) {
+                session.synced = Some(heads.clone());
+                synced.push(peer.clone());
+            }
+        }
+        let at = now();
+        for peer in synced {
+            {
+                let mut peers = lock(&self.net.peers);
+                if let Some(status) = peers.get_mut(&peer) {
+                    status.synced_at = Some(at);
+                }
+            }
+            let _ = self.status.send(Status::Synced { peer, at });
+        }
+    }
+
+    /// Writes `peer`'s sync state if it changed since it was last written.
+    /// Best effort: without it the next session only starts further back.
+    async fn save_sync_state(&mut self, peer: &OnionAddr) {
+        let Some(session) = self.sessions.get(peer) else {
+            return;
+        };
+        let bytes = session.state.encode();
+        if bytes == session.saved || self.epoch().is_none() {
+            return;
+        }
+        let name = peer.as_str().to_owned();
+        let written = bytes.clone();
+        if self
+            .with_files(move |f| f.write_sync_state(&name, &written))
+            .await
+            .is_ok()
+            && let Some(session) = self.sessions.get_mut(peer)
+        {
+            session.saved = bytes;
+        }
     }
 
     /// Puts the latest change on disk, compacting when due.

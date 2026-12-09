@@ -9,11 +9,11 @@
 //!   tor/                     Arti state (M2, not written here yet)
 //!   maps/<map_id>/
 //!     map.json               map ID, current epoch, onion nickname, actor ID,
-//!                            map secret, switches (0600 on Unix)
+//!                            map secret, switches, known peers (0600 on Unix)
 //!     epochs/<seq>-<id>/
 //!       snapshot.am          a saved MapDocument
 //!       changes/             one file per change since the snapshot
-//!       sync/                per-peer sync state (M2, not written here yet)
+//!       sync/<peer>.bin      per-peer sync state, by onion address
 //! ```
 //!
 //! # Use

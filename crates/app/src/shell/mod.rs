@@ -25,7 +25,7 @@ use polarized_esi::{
 };
 use polarized_runtime::{
     Character, DEFAULT_EOL_THRESHOLD, EditError, Installation, MapId, MapName, MapState, Member,
-    MemberError, OpenError, SigId, Signature, Status, SystemId, Timestamp, Wormhole,
+    MemberError, Offline, OpenError, SigId, Signature, Status, SystemId, Timestamp, Wormhole,
     looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
@@ -241,7 +241,7 @@ impl<S: Sink> Shell<S> {
         login: Login,
         window: Duration,
     ) -> Result<Self, OpenError> {
-        let installation = Installation::open(data_dir).await?;
+        let installation = Installation::open(data_dir, Offline).await?;
         let characters = Characters::new(
             login.config,
             login.keychain,
