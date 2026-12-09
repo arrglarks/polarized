@@ -441,3 +441,41 @@ async fn repeated_failures_make_the_listener_back_off() {
         "fresh start after a success"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn repeated_hellos_with_an_unknown_version_make_the_listener_back_off() {
+    let (d, mut l) = pair().await;
+    let to = l.membership.onion_addr().clone();
+
+    // Someone keeps sending Hellos from a version we don't speak. Each one
+    // is answered, but counts as a failure, so at some point the listener
+    // stops even answering.
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries <= 20, "never backed off");
+        let mut stream = d.network.transport().dial(MAP, &to).await.unwrap();
+        let incoming = l.listener.accept().await.unwrap();
+        let gatekeeper = l.gatekeeper.clone();
+        let listener = tokio::spawn(async move { gatekeeper.accept(incoming, None).await });
+        let body = [2u8, 0xde, 0xad];
+        stream
+            .write_all(&(body.len() as u32).to_be_bytes())
+            .await
+            .unwrap();
+        stream.write_all(&body).await.unwrap();
+        match listener.await.unwrap() {
+            Err(HandshakeError::Busy) => break,
+            Err(HandshakeError::UnsupportedVersion(2)) => {}
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+    }
+
+    // While backing off, even a member is turned away.
+    let e = epoch(1, 1);
+    let (_, accepted) = handshake(&d, Some(e), &mut l, Some(e)).await;
+    assert!(
+        matches!(accepted, Err(HandshakeError::Busy)),
+        "{accepted:?}"
+    );
+}

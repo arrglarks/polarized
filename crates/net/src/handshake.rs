@@ -401,8 +401,10 @@ fn transcript<'a>(me: &Membership, hello: &'a Hello, nonce_l: &'a Nonce) -> Tran
 /// one succeeds.
 ///
 /// Failures are anything that shows the dialer isn't a member (bad proof,
-/// wrong map or address, garbage, hanging up). Timeouts aren't counted: the
-/// concurrency limit already bounds stalled handshakes.
+/// wrong map or address, garbage, hanging up), and Hellos with a protocol
+/// version we don't speak: they are answered before auth, so they are
+/// rate limited like the rest. Timeouts aren't counted: the concurrency
+/// limit already bounds stalled handshakes.
 #[derive(Debug)]
 pub struct Gatekeeper {
     me: Membership,
@@ -427,7 +429,7 @@ impl Admission {
                 state.failures = 0;
                 state.closed_until = None;
             }
-            Err(HandshakeError::TimedOut | HandshakeError::UnsupportedVersion(_)) => {}
+            Err(HandshakeError::TimedOut) => {}
             Err(_) => {
                 state.failures = state.failures.saturating_add(1);
                 if let Some(extra) = state.failures.checked_sub(FAILURES_BEFORE_BACKOFF) {
