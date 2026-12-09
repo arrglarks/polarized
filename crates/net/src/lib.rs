@@ -11,7 +11,11 @@
 mod invite;
 mod onion;
 mod secret;
+mod transport;
 
 pub use invite::{Invite, InviteError, MAX_INVITE_ADDRESSES};
 pub use onion::{InvalidOnionAddr, OnionAddr};
 pub use secret::MapSecret;
+pub use transport::{
+    BoxFuture, BoxedStream, Listener, MemoryNetwork, MemoryTransport, PeerStream, Transport,
+};
