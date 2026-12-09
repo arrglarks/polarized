@@ -2,9 +2,10 @@
 //! persistence and transport-agnostic sync.
 
 use polarized_core::{
-    ActorId, Connection, ConnectionId, EditError, Heads, HoleType, Homes, LoadError, MapDocument,
-    MapId, MapName, Marked, MassState, PeerSyncState, ReadError, Removal, Report, ScanGroup, SigId,
-    Signature, SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole,
+    ActorId, Connection, ConnectionId, DocumentId, EditError, Epoch, Heads, HoleType, Homes,
+    LoadError, MapDocument, MapId, MapName, Marked, MassState, PeerSyncState, ReadError, Removal,
+    Removed, Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, System, SystemId,
+    Timestamp, Wormhole,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -769,4 +770,152 @@ fn a_removal_naming_something_not_on_the_map_writes_nothing() {
         Err(EditError::UnknownSystem(THIRD))
     );
     assert_eq!(doc.state().unwrap(), before);
+}
+
+// ----- Undoing a cascade removal (#84 §7) -----
+
+/// HOME - OUT - THIRD, HOME's signature claimed for the wormhole to OUT,
+/// and a removal of OUT and THIRD that deleted that signature.
+struct RemovedChain {
+    start: ConnectionId,
+    beyond: ConnectionId,
+    home_sig: Signature,
+    removed: Removed,
+}
+
+fn removed_chain(doc: &mut MapDocument) -> RemovedChain {
+    for s in [HOME, OUT, THIRD] {
+        doc.add_system(s, t(1_000)).unwrap();
+    }
+    let start = doc.add_connection(HOME, OUT, t(1_000)).unwrap();
+    let beyond = doc.add_connection(OUT, THIRD, t(1_000)).unwrap();
+    let home_sig = sig(HOME, "ABC-123", SignatureGroup::Wormhole, 1_000);
+    doc.upsert_signature(&home_sig).unwrap();
+    doc.set_wormhole(start, HOME, &wormhole("ABC-123", "N062"))
+        .unwrap();
+    let removal = Removal {
+        systems: [OUT, THIRD].into(),
+        connections: [start, beyond].into(),
+        signatures: [home_sig.key()].into(),
+    };
+    let removed = doc.remove(&removal, t(9_000)).unwrap();
+    RemovedChain {
+        start,
+        beyond,
+        home_sig,
+        removed,
+    }
+}
+
+#[test]
+fn undo_clears_the_marks_and_writes_back_the_signatures_in_one_commit() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    let chain = removed_chain(&mut doc);
+    let before = doc.heads();
+
+    doc.undo_removal(&chain.removed).unwrap();
+
+    let state = doc.state().unwrap();
+    for s in [OUT, THIRD] {
+        assert_eq!(state.systems[&s].removed_at, None);
+    }
+    for c in [chain.start, chain.beyond] {
+        assert_eq!(state.connections[&c].removed_at, None);
+    }
+    assert_eq!(state.signatures[&chain.home_sig.key()], chain.home_sig);
+    // The written-back signature is claimed again with no other work.
+    let claimed = state.connections[&chain.start].wormhole_in(HOME).unwrap();
+    assert_eq!(claimed.sig_id, Some(SigId::parse("ABC-123").unwrap()));
+    let after = doc.heads();
+    assert_eq!(after.0.len(), 1);
+    assert_ne!(after, before);
+}
+
+#[test]
+fn undo_leaves_a_mark_another_member_wrote_since() {
+    let mut a = MapDocument::create(MAP, name("Home chain"), actor(1));
+    let chain = removed_chain(&mut a);
+    let mut b = MapDocument::empty(a.id(), actor(2));
+    sync(&mut a, &mut b);
+
+    // B adds OUT back, then removes it again in a removal of its own.
+    b.add_system(OUT, t(10_000)).unwrap();
+    b.mark_system_removed(OUT, t(11_000)).unwrap();
+    sync(&mut a, &mut b);
+    a.undo_removal(&chain.removed).unwrap();
+
+    let state = a.state().unwrap();
+    assert_eq!(state.systems[&OUT].removed_at, Some(t(11_000)));
+    assert_eq!(state.systems[&THIRD].removed_at, None);
+    assert_eq!(state.connections[&chain.start].removed_at, None);
+}
+
+#[test]
+fn undo_leaves_a_mark_that_holds_a_conflict() {
+    let mut a = MapDocument::create(MAP, name("Home chain"), actor(1));
+    for s in [HOME, OUT, THIRD] {
+        a.add_system(s, t(1_000)).unwrap();
+    }
+    let mut b = MapDocument::empty(a.id(), actor(2));
+    sync(&mut a, &mut b);
+    let chain = removed_chain(&mut a);
+
+    // B removes OUT without having seen A's removal.
+    b.mark_system_removed(OUT, t(9_500)).unwrap();
+    sync(&mut a, &mut b);
+    a.undo_removal(&chain.removed).unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    assert!(state.systems[&OUT].removed_at.is_some());
+    assert_eq!(state.systems[&THIRD].removed_at, None);
+    assert_eq!(b.state().unwrap(), state);
+}
+
+#[test]
+fn undo_is_refused_in_another_epoch() {
+    let mut a = MapDocument::create(MAP, name("Home chain"), actor(1));
+    let chain = removed_chain(&mut a);
+    // The same history, carried into a new epoch.
+    let next = DocumentId {
+        map_id: MAP,
+        epoch: Epoch {
+            seq: a.id().epoch.seq + 1,
+            id: [9; 16],
+        },
+    };
+    let mut rebased = MapDocument::empty(next, actor(1));
+    sync(&mut a, &mut rebased);
+    let before = rebased.heads();
+
+    assert_eq!(
+        rebased.undo_removal(&chain.removed),
+        Err(EditError::OtherEpoch)
+    );
+    assert_eq!(rebased.heads(), before);
+    assert!(rebased.state().unwrap().systems[&OUT].removed_at.is_some());
+}
+
+#[test]
+fn undo_writes_nothing_for_what_was_added_back_since() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    let chain = removed_chain(&mut doc);
+    // A jump over both connections, and the signature scanned again.
+    doc.add_system(OUT, t(10_000)).unwrap();
+    doc.add_system(THIRD, t(10_000)).unwrap();
+    doc.add_connection(HOME, OUT, t(10_000)).unwrap();
+    doc.add_connection(OUT, THIRD, t(10_000)).unwrap();
+    let rescanned = Signature {
+        signal_strength: 50.0,
+        updated_at: t(10_000),
+        ..sig(HOME, "ABC-123", SignatureGroup::Wormhole, 10_000)
+    };
+    doc.upsert_signature(&rescanned).unwrap();
+    let before = doc.heads();
+    let state_before = doc.state().unwrap();
+
+    doc.undo_removal(&chain.removed).unwrap();
+
+    assert_eq!(doc.state().unwrap(), state_before);
+    assert_eq!(doc.heads(), before);
 }

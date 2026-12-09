@@ -70,7 +70,9 @@ impl<S: Sink> Shell<S> {
 
     /// Confirms map `map_id`'s previewed removal: one commit marks
     /// everything it takes removed and deletes the signatures it deletes.
-    /// If the selected system is removed, the selection is cleared.
+    /// If the selected system is removed, the selection is cleared. What
+    /// was written is kept for undo, and a [`Notice::Removed`] carries its
+    /// token (see [`Shell::undo_removal`]).
     pub async fn confirm_removal(&self, map_id: UiMapId) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let id = member.map_id();
@@ -90,6 +92,7 @@ impl<S: Sink> Shell<S> {
         {
             model.selected.insert(id, Selection::Cleared);
         }
+        model.keep_for_undo(self.sink(), id, removed);
         if model.active == Some(id) {
             self.shared.view_changed.notify_one();
         }

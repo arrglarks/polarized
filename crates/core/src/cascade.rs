@@ -12,6 +12,7 @@ use std::fmt;
 
 use crate::connection::{Connection, ConnectionId};
 use crate::document::{MapState, MarkOp};
+use crate::map::Epoch;
 use crate::signature::{Signature, SignatureKey};
 use crate::system::SystemId;
 
@@ -158,6 +159,9 @@ pub struct Removal {
 /// to undo it (ADR 0011) without adding anything to the document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Removed {
+    /// The epoch it was written in. Its ops mean nothing in another, so
+    /// undo is refused there.
+    pub epoch: Epoch,
     /// Each `removed_at` written, with the op that wrote it.
     pub marks: Vec<Mark>,
     /// A full copy of each signature deleted.

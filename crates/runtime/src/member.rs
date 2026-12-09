@@ -600,6 +600,14 @@ impl Member {
         .await
     }
 
+    /// Undoes a cascade removal this member wrote, from the record a
+    /// trigger returned (see [`MapDocument::undo_removal`] for what is
+    /// skipped), in one commit. Refused with [`EditError::OtherEpoch`]
+    /// once the map has started a new epoch.
+    pub async fn undo_removal(&self, removed: Removed) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.undo_removal(&removed)).await
+    }
+
     pub async fn upsert_signature(&self, signature: Signature) -> Result<(), MemberError> {
         self.edit(move |doc| doc.upsert_signature(&signature)).await
     }

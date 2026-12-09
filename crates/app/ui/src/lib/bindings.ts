@@ -95,6 +95,12 @@ export const commands = {
 	cancelRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_removal", { mapId }, options),
 	/**  Confirms the map's previewed removal, in one commit. */
 	confirmRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId }, options),
+	/**
+	 *  Undoes the confirmed removal whose `Removed` notice carried `token`, in
+	 *  one commit. Refused once the token has stopped working: after a newer
+	 *  removal, a switch of the active map, or a new epoch.
+	 */
+	undoRemoval: (token: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("undo_removal", { token }, options),
 	/**  Sets the installation's EOL threshold, in minutes (1 to 1440). */
 	setEolThreshold: (minutes: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eol_threshold", { minutes }, options),
 	/**  The `active_map_peers` topic's current value. */
@@ -450,7 +456,19 @@ missing: string[] } |
  *  Text that looked like a scanner paste couldn't be used. Nothing
  *  changed. Text that doesn't look like a scan is ignored without one.
  */
-{ kind: "PasteIgnored"; reason: string };
+{ kind: "PasteIgnored"; reason: string } | 
+/**
+ *  This installation confirmed a cascade removal that wrote marks
+ *  (#84 §7). The UI shows the undo toast; its Undo calls
+ *  `undo_removal(token)`. The token stops working after a newer
+ *  removal, a switch of the active map, or a new epoch.
+ */
+{ kind: "Removed"; map_id: MapId; token: number; 
+/**
+ *  How many systems and connections were marked removed, the
+ *  starting connection included.
+ */
+systems: number; connections: number };
 
 /**  One peer in the [`ActiveMapPeers`] topic. */
 export type PeerEntry = {

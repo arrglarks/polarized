@@ -102,6 +102,9 @@ pub enum EditError {
         connection: ConnectionId,
         system: SystemId,
     },
+    /// An undo record written in another epoch of the map: the document
+    /// has been re-based since (ADR 0002).
+    OtherEpoch,
 }
 
 impl fmt::Display for EditError {
@@ -116,6 +119,7 @@ impl fmt::Display for EditError {
             Self::NotAnEnd { connection, system } => {
                 write!(f, "system {system} isn't an end of connection {connection}")
             }
+            Self::OtherEpoch => f.write_str("the map has started a new epoch since"),
         }
     }
 }
@@ -601,7 +605,54 @@ impl MapDocument {
                 signatures.push(signature);
             }
         }
-        Ok(Removed { marks, signatures })
+        Ok(Removed {
+            epoch: self.id.epoch,
+            marks,
+            signatures,
+        })
+    }
+
+    /// Undoes what [`MapDocument::remove`] wrote (#84 §7), as far as nothing
+    /// written since stands in the way:
+    ///
+    /// - a mark is cleared only if its key holds exactly the op that wrote
+    ///   it, and nothing else. Op IDs are compared, not times, so a re-add,
+    ///   a jump or another member's removal since stands, and so does a key
+    ///   holding a conflict;
+    /// - a deleted signature is written back only if it is still absent.
+    ///
+    /// What is skipped is skipped silently. A record from another epoch is
+    /// refused with [`EditError::OtherEpoch`] and nothing is written.
+    pub fn undo_removal(&mut self, removed: &Removed) -> Result<(), EditError> {
+        if removed.epoch != self.id.epoch {
+            return Err(EditError::OtherEpoch);
+        }
+        let systems = self.collection(SYSTEMS)?;
+        let connections = self.collection(CONNECTIONS)?;
+        for mark in &removed.marks {
+            let (obj, key) = match mark.target {
+                Marked::System(id) => (&systems, format!("{id}/{REMOVED_AT}")),
+                Marked::Connection(id) => (&connections, format!("{id}/{REMOVED_AT}")),
+            };
+            let held = self
+                .doc
+                .get_all(obj, key.as_str())
+                .expect("reading an existing map can't fail");
+            if let [(_, op)] = held.as_slice()
+                && *op == mark.op.0
+            {
+                self.doc
+                    .delete(obj, key.as_str())
+                    .expect("deleting from an existing map can't fail");
+            }
+        }
+        let present = self.state().map_err(|_| EditError::NotInitialised)?;
+        for signature in &removed.signatures {
+            if !present.signatures.contains_key(&signature.key()) {
+                self.upsert_signature(signature)?;
+            }
+        }
+        Ok(())
     }
 
     /// Adds a signature to a system on the map, or replaces it.

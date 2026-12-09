@@ -94,6 +94,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::preview_connection_removal,
             commands::cancel_removal,
             commands::confirm_removal,
+            commands::undo_removal,
             commands::set_eol_threshold,
             commands::get_active_map_peers,
             commands::copy_invite,

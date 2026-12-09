@@ -101,7 +101,7 @@ impl<S: Sink> Shell<S> {
             let mut model = self.model();
             model.names.insert(id, name);
             model.waiting.insert(id);
-            model.active = Some(id);
+            model.set_active(Some(id));
             self.push_installation(&model);
             self.push_maps(&model);
             self.shared.push_characters(&model);
@@ -136,7 +136,8 @@ impl<S: Sink> Shell<S> {
             model.selected.remove(&id);
             model.offers.retain(|(map, _), _| *map != id);
             if model.active == Some(id) {
-                model.active = model.first_map();
+                let first = model.first_map();
+                model.set_active(first);
             }
             model.active
         };

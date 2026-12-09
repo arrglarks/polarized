@@ -214,6 +214,18 @@ pub enum Notice {
     /// Text that looked like a scanner paste couldn't be used. Nothing
     /// changed. Text that doesn't look like a scan is ignored without one.
     PasteIgnored { reason: String },
+    /// This installation confirmed a cascade removal that wrote marks
+    /// (#84 §7). The UI shows the undo toast; its Undo calls
+    /// `undo_removal(token)`. The token stops working after a newer
+    /// removal, a switch of the active map, or a new epoch.
+    Removed {
+        map_id: UiMapId,
+        token: u32,
+        /// How many systems and connections were marked removed, the
+        /// starting connection included.
+        systems: u32,
+        connections: u32,
+    },
 }
 
 /// What [`set_character_switch`](crate::Shell::set_character_switch) did.

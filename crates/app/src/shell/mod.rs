@@ -15,6 +15,7 @@ mod paste;
 mod presence;
 mod removal;
 mod sharing;
+mod undo;
 
 pub use sharing::{INVITE_TIMEOUT, Network};
 
@@ -194,6 +195,11 @@ struct Model {
     /// The cascade removal each map previews, waiting for the user to
     /// confirm or cancel it.
     removals: BTreeMap<MapId, removal::PendingRemoval>,
+    /// What the latest confirmed cascade removal wrote, for its undo
+    /// toast. In memory only; see [`undo`].
+    undo: Option<undo::UndoRecord>,
+    /// The last undo token handed out.
+    undo_tokens: u32,
 }
 
 /// A selection picked by hand. It lasts until a character switched on for
@@ -309,11 +315,12 @@ impl<S: Sink> Shell<S> {
                 }),
             }
         }
-        model.active = installation
+        let active = installation
             .settings()
             .active_map
             .filter(|id| model.names.contains_key(id))
             .or_else(|| model.first_map());
+        model.set_active(active);
         let sharing_confirmed =
             AtomicBool::new(installation.settings().shared_characters_confirmed);
         let shared = Arc::new(Shared {
@@ -405,7 +412,7 @@ impl<S: Sink> Shell<S> {
         {
             let mut model = self.model();
             model.names.insert(id, name.to_string());
-            model.active = Some(id);
+            model.set_active(Some(id));
             self.push_installation(&model);
             self.push_maps(&model);
             self.shared.push_characters(&model);
@@ -424,7 +431,7 @@ impl<S: Sink> Shell<S> {
         if !model.names.contains_key(&id) {
             return Err(unknown_map(&map_id));
         }
-        model.active = Some(id);
+        model.set_active(Some(id));
         self.push_installation(&model);
         self.push_maps(&model);
         self.shared.view_changed.notify_one();
