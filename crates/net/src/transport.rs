@@ -26,8 +26,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// How an installation reaches peers: one onion service per map (ADR 0003).
 ///
-/// Implemented by [`MemoryTransport`] for tests and, later, by the Arti
-/// transport. Object safe: `runtime` holds an `Arc<dyn Transport>`.
+/// Implemented by [`MemoryTransport`] for tests and by `ArtiTransport` (in
+/// `polarized-net-arti`) over Tor. Object safe: `runtime` holds an `Arc<dyn Transport>`.
 ///
 /// A map is named by its map ID and the random **nickname** its onion service
 /// runs under (stored in `map.json`), so its address stays the same across
