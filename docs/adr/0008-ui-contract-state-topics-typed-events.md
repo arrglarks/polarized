@@ -32,8 +32,8 @@ M1–M2 have **only the main window**. Settings, invites and joining are dialogs
 - We depend on a release-candidate crate with exact pins, and upgrades are deliberate. That risk is limited to `app`.
 - An M4 overlay window listens to the same events and needs no new transport.
 - Rust has to keep pushing `presence` only when it changes. Our own characters go stale through `stale`, which changes with their status, so time alone never pushes them. A peer's characters change when a snapshot arrives (at least every 60 s, the heartbeat) and when the member's presence stream marks them stale or removes them, so those pushes follow the stream rather than a timer in `app`.
+- A command can return "ask the user first" as an ordinary outcome, as `set_character_switch` does, rather than an error. The UI asks, and Rust stays the one place that decides when to ask.
 
 ## Amendment: peers' staleness (#55)
 
 This ADR first had `stale` always false for a peer's characters, with the UI ageing them from `last_heard_at`. But Decide: presence (#30) also makes them stale as soon as the peer's connection drops, which the UI can't see from a timestamp. So a peer's `stale` now comes from the member's presence stream, which covers both the 150 s silence and the dropped connection, and the UI takes `stale` as given for every entry. The 150 s rule lives only in `runtime`.
-- A command can return "ask the user first" as an ordinary outcome, as `set_character_switch` does, rather than an error. The UI asks, and Rust stays the one place that decides when to ask.
