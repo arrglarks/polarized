@@ -314,9 +314,9 @@ export type MapEntry = {
 	last_synced_at: UtcMillis | null,
 	/**
 	 *  Why some peer won't sync with this member, such as being on another
-	 *  epoch of the map, as a sentence for the user.
+	 *  epoch of the map.
 	 */
-	refusal: string | null,
+	refusal: PeerRefusal | null,
 };
 
 /**
@@ -420,7 +420,26 @@ export type PeerLine =
  */
 { kind: "Unreachable"; since: UtcMillis } | 
 /**  Reachable, but the two won't sync; `reason` says why. */
-{ kind: "Refused"; reason: string };
+{ kind: "Refused"; reason: PeerRefusal };
+
+/**  Why a peer and this member won't sync. The UI words it. */
+export type PeerRefusal = 
+/**
+ *  The peer couldn't prove it holds the map's secret: a wrong invite, or
+ *  a relay in between.
+ */
+{ kind: "NotAMember" } | 
+/**
+ *  Neither side has the map yet (two members who joined and haven't met
+ *  anyone with it).
+ */
+{ kind: "NoDocument" } | 
+/**  The peer is on a newer epoch of the map than this member. */
+{ kind: "NewerEpoch" } | 
+/**  The two are on different epochs, and neither is newer. */
+{ kind: "OtherEpoch" } | 
+/**  The peer speaks a protocol version this member doesn't. */
+{ kind: "UnsupportedVersion" };
 
 /**
  *  Topic `presence`: who is where in the active map. Our own characters

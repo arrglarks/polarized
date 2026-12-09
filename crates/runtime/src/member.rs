@@ -59,8 +59,9 @@ pub enum PeerState {
 }
 
 /// Why a peer and this member won't sync.
+///
+/// Not `non_exhaustive`: a new reason should make `app` say what it means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum RefusalReason {
     /// The peer couldn't prove it holds the map's secret: a wrong invite, or
     /// a relay in between.
@@ -74,12 +75,25 @@ pub enum RefusalReason {
     UnsupportedVersion,
 }
 
+impl RefusalReason {
+    /// True if this member is the one on the older epoch, as
+    /// [`Refusal::we_are_stale`] decides.
+    pub fn we_are_stale(&self) -> bool {
+        match *self {
+            Self::EpochMismatch { ours, theirs } => {
+                Refusal::EpochMismatch { ours, theirs }.we_are_stale()
+            }
+            _ => false,
+        }
+    }
+}
+
 impl fmt::Display for RefusalReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotAMember => f.write_str("it couldn't prove it is a member of the map"),
             Self::NoDocument => f.write_str("neither side has the map yet"),
-            Self::EpochMismatch { ours, theirs } if ours.seq < theirs.seq => {
+            Self::EpochMismatch { .. } if self.we_are_stale() => {
                 f.write_str("it is on a newer epoch of the map")
             }
             Self::EpochMismatch { .. } => f.write_str("it is on another epoch of the map"),

@@ -186,7 +186,7 @@ impl<S: Sink> Shared<S> {
                         .max()
                         .map(Into::into);
                     entry.refusal = peers.values().find_map(|p| match p.state {
-                        PeerState::Refused(reason) => Some(format!("A peer refused: {reason}.")),
+                        PeerState::Refused(reason) => Some(reason.into()),
                         _ => None,
                     });
                 }
@@ -218,7 +218,7 @@ impl<S: Sink> Shared<S> {
                         since: since.into(),
                     },
                     Some(PeerState::Refused(reason)) => PeerLine::Refused {
-                        reason: reason.to_string(),
+                        reason: reason.into(),
                     },
                     _ => PeerLine::Connecting,
                 };

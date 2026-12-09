@@ -19,7 +19,7 @@
   import Notices from "./lib/Notices.svelte";
   import PeersMenu from "./lib/PeersMenu.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
-  import { torHelp, torText } from "./lib/sharing";
+  import { mapRefusalText, torHelp, torText } from "./lib/sharing";
   import { subscribe } from "./lib/topic";
 
   let installation = $state.raw<Installation | null>(null);
@@ -121,7 +121,7 @@
             then.
           </p>
           {#if activeMap.refusal}
-            <p class="refusal">{activeMap.refusal}</p>
+            <p class="refusal">{mapRefusalText(activeMap.refusal)}</p>
           {/if}
         </div>
       {:else if mapView?.map}

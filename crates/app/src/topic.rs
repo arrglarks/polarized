@@ -122,8 +122,8 @@ pub struct MapEntry {
     /// started.
     pub last_synced_at: Option<UtcMillis>,
     /// Why some peer won't sync with this member, such as being on another
-    /// epoch of the map, as a sentence for the user.
-    pub refusal: Option<String>,
+    /// epoch of the map.
+    pub refusal: Option<PeerRefusal>,
 }
 
 /// Topic `active_map_peers`: every peer of the active map, by address.
@@ -158,7 +158,38 @@ pub enum PeerLine {
     /// dialed again every minute.
     Unreachable { since: UtcMillis },
     /// Reachable, but the two won't sync; `reason` says why.
-    Refused { reason: String },
+    Refused { reason: PeerRefusal },
+}
+
+/// Why a peer and this member won't sync. The UI words it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum PeerRefusal {
+    /// The peer couldn't prove it holds the map's secret: a wrong invite, or
+    /// a relay in between.
+    NotAMember,
+    /// Neither side has the map yet (two members who joined and haven't met
+    /// anyone with it).
+    NoDocument,
+    /// The peer is on a newer epoch of the map than this member.
+    NewerEpoch,
+    /// The two are on different epochs, and neither is newer.
+    OtherEpoch,
+    /// The peer speaks a protocol version this member doesn't.
+    UnsupportedVersion,
+}
+
+impl From<polarized_runtime::RefusalReason> for PeerRefusal {
+    fn from(reason: polarized_runtime::RefusalReason) -> Self {
+        use polarized_runtime::RefusalReason;
+        match reason {
+            RefusalReason::NotAMember => Self::NotAMember,
+            RefusalReason::NoDocument => Self::NoDocument,
+            RefusalReason::EpochMismatch { .. } if reason.we_are_stale() => Self::NewerEpoch,
+            RefusalReason::EpochMismatch { .. } => Self::OtherEpoch,
+            RefusalReason::UnsupportedVersion => Self::UnsupportedVersion,
+        }
+    }
 }
 
 /// A one-off message for the user, not state: shown once and forgotten.

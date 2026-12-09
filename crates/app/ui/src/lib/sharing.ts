@@ -4,7 +4,7 @@
  * out here against the 1 s clock.
  */
 import { agoText } from "./ago";
-import type { MapEntry, PeerLine, TorState } from "./bindings";
+import type { MapEntry, PeerLine, PeerRefusal, TorState } from "./bindings";
 
 /** Tor's progress for the header, such as "Tor 40 %". */
 export function torText(tor: TorState, now: number): string {
@@ -39,8 +39,29 @@ export function peerStateText(state: PeerLine, now: number): string {
     case "Unreachable":
       return `unreachable since ${agoText(state.since, now)}`;
     case "Refused":
-      return `refused: ${state.reason}`;
+      return `refused: ${refusalText(state.reason)}`;
   }
+}
+
+/** Why a peer won't sync, such as "it is on another epoch of the map". */
+export function refusalText(refusal: PeerRefusal): string {
+  switch (refusal.kind) {
+    case "NotAMember":
+      return "it couldn't prove it is a member of the map";
+    case "NoDocument":
+      return "neither side has the map yet";
+    case "NewerEpoch":
+      return "it is on a newer epoch of the map";
+    case "OtherEpoch":
+      return "it is on another epoch of the map";
+    case "UnsupportedVersion":
+      return "it runs an incompatible version";
+  }
+}
+
+/** Why some peer of a map won't sync, as a sentence for the map. */
+export function mapRefusalText(refusal: PeerRefusal): string {
+  return `A peer refused: ${refusalText(refusal)}.`;
 }
 
 /** When a peer last synced, such as "synced 2 min ago" or "not synced yet". */

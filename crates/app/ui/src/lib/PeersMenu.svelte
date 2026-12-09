@@ -9,7 +9,7 @@
     type MapEntry,
   } from "./bindings";
   import { clock, useClock } from "./clock.svelte";
-  import { peerCountText, peerStateText, syncedText } from "./sharing";
+  import { mapRefusalText, peerCountText, peerStateText, syncedText } from "./sharing";
   import { subscribe } from "./topic";
 
   let {
@@ -67,14 +67,14 @@
     onclick={() => (open = !open)}
     aria-expanded={open}
     class:trouble={map.refusal !== null}
-    title={map.refusal ?? "Who this map syncs with"}
+    title={map.refusal ? mapRefusalText(map.refusal) : "Who this map syncs with"}
   >
     Peers: {peerCountText(map)}
   </button>
   {#if open}
     <div class="peers-panel" role="region" aria-label="Peers of {map.name}">
       {#if map.refusal}
-        <p class="trouble">{map.refusal}</p>
+        <p class="trouble">{mapRefusalText(map.refusal)}</p>
       {/if}
       {#if list.length === 0}
         <p class="muted">

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
-use polarized_app::topic::{self, MapEntry, PeerLine, TorState, UiMapId, UtcMillis};
+use polarized_app::topic::{self, MapEntry, PeerLine, PeerRefusal, TorState, UiMapId, UtcMillis};
 use polarized_app::{
     Clipboard, ErrorKind, INVITE_TIMEOUT, Login, Network, Shell, Sink, TorStatus, UiEvent,
 };
@@ -395,9 +395,11 @@ async fn a_peer_that_refuses_shows_why_in_both_topics() {
         entry(&b, &map)?.refusal
     })
     .await;
-    assert!(refusal.contains("member"), "{refusal}");
-    match &b.get_active_map_peers().peers[0].state {
-        PeerLine::Refused { reason } => assert!(reason.contains("member"), "{reason}"),
-        other => panic!("{other:?}"),
-    }
+    assert_eq!(refusal, PeerRefusal::NotAMember);
+    assert_eq!(
+        b.get_active_map_peers().peers[0].state,
+        PeerLine::Refused {
+            reason: PeerRefusal::NotAMember
+        }
+    );
 }

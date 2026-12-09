@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { MapEntry } from "./bindings";
 import {
   canJoin,
+  mapRefusalText,
   peerCountText,
   peerStateText,
+  refusalText,
   syncedText,
   torText,
 } from "./sharing";
@@ -50,10 +52,25 @@ describe("peerStateText", () => {
     ).toBe("unreachable since 10 min ago");
     expect(
       peerStateText(
-        { kind: "Refused", reason: "it is on another epoch of the map" },
+        { kind: "Refused", reason: { kind: "OtherEpoch" } },
         NOW,
       ),
     ).toBe("refused: it is on another epoch of the map");
+  });
+});
+
+describe("refusalText", () => {
+  it("says why a peer won't sync", () => {
+    expect(refusalText({ kind: "NotAMember" })).toBe(
+      "it couldn't prove it is a member of the map",
+    );
+    expect(refusalText({ kind: "NewerEpoch" })).toBe("it is on a newer epoch of the map");
+  });
+
+  it("makes a sentence for the map", () => {
+    expect(mapRefusalText({ kind: "UnsupportedVersion" })).toBe(
+      "A peer refused: it runs an incompatible version.",
+    );
   });
 });
 
