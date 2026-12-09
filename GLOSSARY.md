@@ -36,6 +36,14 @@ _Avoid_: Home
 The link between two systems through a wormhole pair. It joins the two systems regardless of direction, and two systems can be joined by more than one connection, each with its own wormholes. It is marked collapsed rather than deleted when the hole dies.
 _Avoid_: Edge, link, jump
 
+**Cascade removal**:
+Taking a connection off the map together with everything beyond it that no home still reaches, as one confirmed action. It starts when a member removes a claimed signature or the connection itself.
+_Avoid_: Cascade delete, prune, subtree (what it takes need not be a tree)
+
+**Removed**:
+The state of a system or connection that a cascade removal took off the map. It is hidden from view, comes back if it is added again, and is left out at the next re-base.
+_Avoid_: Deleted, hidden, pruned (pruning is what the re-base does to it)
+
 **Wormhole**:
 One end of a connection: the in-game object in one system, with its own signature and hole type (e.g. `H296` on one side, `K162` on the other).
 _Avoid_: Hole when it is ambiguous with Connection (otherwise "hole" is an accepted short form)
@@ -47,6 +55,10 @@ _Avoid_: Empty system, placeholder node
 **Signature**:
 A scannable site in a system, identified there by its sig ID (e.g. `ABC-123`); it may turn out to be a wormhole, data, relic, gas, combat or ore site.
 _Avoid_: Sig ID when meaning the whole site, anomaly (that is a different scan group)
+
+**Claimed signature**:
+A wormhole signature that a connection's wormhole has been matched to. An unclaimed wormhole signature stands for an unknown system instead.
+_Avoid_: Root signature, linked signature
 
 ## Wormhole state
 
