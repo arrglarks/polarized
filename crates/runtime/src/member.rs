@@ -540,28 +540,6 @@ impl Member {
         self.edit(move |doc| doc.mark_collapsed(id, at)).await
     }
 
-    /// Marks one system removed (see [`MapDocument::mark_system_removed`]).
-    /// A cascade removal writes its marks together; this writes just one.
-    pub async fn mark_system_removed(
-        &self,
-        system: SystemId,
-        at: Timestamp,
-    ) -> Result<(), MemberError> {
-        self.edit(move |doc| doc.mark_system_removed(system, at))
-            .await
-    }
-
-    /// Marks one connection removed (see
-    /// [`MapDocument::mark_connection_removed`]).
-    pub async fn mark_connection_removed(
-        &self,
-        id: ConnectionId,
-        at: Timestamp,
-    ) -> Result<(), MemberError> {
-        self.edit(move |doc| doc.mark_connection_removed(id, at))
-            .await
-    }
-
     /// Removes connection `id` by hand (the Connection panel's Remove, #84
     /// §3): a cascade removal that takes everything beyond it no home
     /// reaches, and deletes the signatures it claims in the systems that

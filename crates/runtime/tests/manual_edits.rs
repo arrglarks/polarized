@@ -59,12 +59,17 @@ async fn a_jump_restores_both_ends_and_their_connection() {
         .set_label_and_notes(C, Some("Staging".into()), None)
         .await
         .unwrap();
-    member.mark_system_removed(B, Timestamp(2)).await.unwrap();
-    member.mark_system_removed(C, Timestamp(2)).await.unwrap();
+    // Takes B, C and both connections.
     member
-        .mark_connection_removed(id, Timestamp(2))
+        .remove_connection(ConnectionId::new(A, B).unwrap(), Some(A), Timestamp(2))
         .await
+        .unwrap()
         .unwrap();
+    assert!(
+        member.state().await.unwrap().systems[&C]
+            .removed_at
+            .is_some()
+    );
 
     member.connect(C, B, Timestamp(9)).await.unwrap();
 
@@ -99,8 +104,18 @@ async fn pinning_or_homing_a_removed_system_brings_it_back() {
     let tmp = tempfile::tempdir().unwrap();
     let (installation, member) = member(tmp.path()).await;
     member.connect(A, B, Timestamp(1)).await.unwrap();
-    member.mark_system_removed(A, Timestamp(2)).await.unwrap();
-    member.mark_system_removed(B, Timestamp(2)).await.unwrap();
+    let bc = member.connect(B, C, Timestamp(1)).await.unwrap();
+    // Takes A, B and both connections.
+    member
+        .remove_connection(bc, Some(C), Timestamp(2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        member.state().await.unwrap().systems[&A]
+            .removed_at
+            .is_some()
+    );
 
     member.pin_system(A, Timestamp(9)).await.unwrap();
     member.add_home(B, Timestamp(9)).await.unwrap();
