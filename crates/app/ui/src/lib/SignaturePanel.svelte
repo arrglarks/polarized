@@ -9,17 +9,28 @@
     type SignatureLine,
     type SystemCard,
   } from "./bindings";
+  import { farEndText } from "./farEnd";
+  import type { Outline } from "./flow";
   import { offerText } from "./paste";
 
   let {
     mapId,
     card,
     run,
+    onOutline,
   }: {
     mapId: MapId;
     card: SystemCard;
     run: (edit: () => Promise<unknown>) => Promise<void>;
+    /** Outlines a claimed signature's connection and far system on the map
+     * while its row is hovered; `null` clears it. */
+    onOutline: (outline: Outline | null) => void;
   } = $props();
+
+  function outline(sig: SignatureLine) {
+    const far = sig.far_end;
+    onOutline(far && { connection: far.connection_id, system: far.system.id });
+  }
 
   const GROUPS: SignatureGroup[] = [
     "Unknown",
@@ -119,7 +130,11 @@
 
   <ul>
     {#each card.signatures as sig (sig.sig_id)}
-      <li class:missing={card.offered_for_removal.includes(sig.sig_id)}>
+      <li
+        class:missing={card.offered_for_removal.includes(sig.sig_id)}
+        onmouseenter={() => outline(sig)}
+        onmouseleave={() => onOutline(null)}
+      >
         {#if editing === sig.sig_id}
           <strong>{sig.sig_id}</strong>
           {@render form()}
@@ -142,6 +157,9 @@
             >
           </div>
           {#if sig.name}<div class="name">{sig.name}</div>{/if}
+          {#if sig.far_end}
+            <div class="leads-to">{farEndText(sig.far_end)}</div>
+          {/if}
         {/if}
       </li>
     {/each}
@@ -225,6 +243,7 @@
 
   .signal,
   .name,
+  .leads-to,
   .hint {
     color: var(--muted);
   }

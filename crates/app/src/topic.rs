@@ -442,6 +442,37 @@ pub struct SignatureLine {
     /// would add `| null` for NaN); `u32` only picks that TS type.
     #[specta(type = u32)]
     pub signal: f32,
+    /// Where the wormhole leads, for a claimed signature: one a connection's
+    /// wormhole in this system has been matched to. `null` for an unclaimed
+    /// signature.
+    pub far_end: Option<FarEnd>,
+}
+
+/// The far end of a claimed signature's connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct FarEnd {
+    /// The connection, as in [`ConnectionLine::id`].
+    pub connection_id: String,
+    /// The hole type of this signature's wormhole, such as `N062`, if known.
+    pub hole_type: Option<String>,
+    /// The system the connection leads to.
+    pub system: FarSystem,
+    /// The connection is marked collapsed.
+    pub collapsed: bool,
+    /// The sig ID of the wormhole on the far side, if known.
+    pub far_sig_id: Option<String>,
+}
+
+/// The system at a claimed signature's far end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct FarSystem {
+    pub id: u32,
+    /// As in [`SystemCard::name`].
+    pub name: String,
+    /// As in [`SystemCard::class`].
+    pub class: Option<String>,
+    pub label: Option<String>,
+    pub home: bool,
 }
 
 /// The probe scanner's top-level category.

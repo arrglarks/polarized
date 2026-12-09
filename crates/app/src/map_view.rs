@@ -10,8 +10,8 @@ use polarized_runtime::{
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
-    ConnectionLine, EstimateTimes, HoleTypeDetails, Kilograms, MapView, MassReport, Reported,
-    SignatureLine, Static, SystemCard, SystemHit, WormholeLine,
+    ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, Kilograms, MapView,
+    MassReport, Reported, SignatureLine, Static, SystemCard, SystemHit, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -69,6 +69,7 @@ pub(crate) fn build(
                     group: sig.group.into(),
                     name: sig.name.clone(),
                     signal: sig.signal_strength,
+                    far_end: far_end(state, &homes, s.id, &sig.sig_id),
                 })
                 .collect();
             card.offered_for_removal = offers
@@ -95,6 +96,41 @@ pub(crate) fn build(
         connections,
         selected,
     }
+}
+
+/// Where signature `sig_id` in `system` leads, if a connection's wormhole in
+/// `system` claims it.
+fn far_end(
+    state: &MapState,
+    homes: &[SystemId],
+    system: SystemId,
+    sig_id: &SigId,
+) -> Option<FarEnd> {
+    let c = state.connections.values().find(|c| {
+        c.wormhole_in(system)
+            .is_some_and(|w| w.sig_id.as_ref() == Some(sig_id))
+    })?;
+    let far = if c.id.low() == system {
+        c.id.high()
+    } else {
+        c.id.low()
+    };
+    let near_wormhole = c.wormhole_in(system)?;
+    let far_wormhole = c.wormhole_in(far)?;
+    let card = card(far);
+    Some(FarEnd {
+        connection_id: c.id.to_string(),
+        hole_type: near_wormhole.hole_type.as_ref().map(HoleType::to_string),
+        system: FarSystem {
+            id: far.0,
+            name: card.name,
+            class: card.class,
+            label: state.systems.get(&far).and_then(|s| s.label.clone()),
+            home: homes.contains(&far),
+        },
+        collapsed: c.collapsed.is_some(),
+        far_sig_id: far_wormhole.sig_id.as_ref().map(SigId::to_string),
+    })
 }
 
 fn connection_line(c: &Connection, eol_threshold: Duration) -> ConnectionLine {

@@ -257,6 +257,31 @@ export type EstimateTimes = {
 	expires_at: UtcMillis,
 };
 
+/**  The far end of a claimed signature's connection. */
+export type FarEnd = {
+	/**  The connection, as in [`ConnectionLine::id`]. */
+	connection_id: string,
+	/**  The hole type of this signature's wormhole, such as `N062`, if known. */
+	hole_type: string | null,
+	/**  The system the connection leads to. */
+	system: FarSystem,
+	/**  The connection is marked collapsed. */
+	collapsed: boolean,
+	/**  The sig ID of the wormhole on the far side, if known. */
+	far_sig_id: string | null,
+};
+
+/**  The system at a claimed signature's far end. */
+export type FarSystem = {
+	id: number,
+	/**  As in [`SystemCard::name`]. */
+	name: string,
+	/**  As in [`SystemCard::class`]. */
+	class: string | null,
+	label: string | null,
+	home: boolean,
+};
+
 /**  A hole type's static data. */
 export type HoleTypeDetails = {
 	/**  How long the wormhole lives after it spawns. */
@@ -517,6 +542,12 @@ export type SignatureLine = {
 	 *  would add `| null` for NaN); `u32` only picks that TS type.
 	 */
 	signal: number,
+	/**
+	 *  Where the wormhole leads, for a claimed signature: one a connection's
+	 *  wormhole in this system has been matched to. `null` for an unclaimed
+	 *  signature.
+	 */
+	far_end: FarEnd | null,
 };
 
 /**  A static wormhole of a system. */

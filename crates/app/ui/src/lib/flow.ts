@@ -55,6 +55,34 @@ export function flowGraph(
   return { nodes, edges };
 }
 
+/** A connection and the system at its far end, outlined on the map. */
+export type Outline = { connection: string; system: number };
+
+/**
+ * `nodes` and `edges` with `outline`'s connection and system outlined, and
+ * nothing else. Leaves the layout alone.
+ */
+export function withOutline(
+  nodes: SystemNode[],
+  edges: ConnectionPath[],
+  outline: Outline | null,
+): { nodes: SystemNode[]; edges: ConnectionPath[] } {
+  return {
+    nodes: nodes.map((n) => ({
+      ...n,
+      class: n.data.card.id === outline?.system ? "outlined" : undefined,
+    })),
+    edges: edges.map((e) => {
+      // `flowGraph` gives every edge its classes as one string.
+      const own = String(e.class ?? "")
+        .split(" ")
+        .filter((c) => c !== "" && c !== "outlined");
+      if (e.id === outline?.connection) own.push("outlined");
+      return { ...e, class: own.join(" ") };
+    }),
+  };
+}
+
 /**
  * `nodes` with the characters in each system on its card. Leaves the layout
  * alone.

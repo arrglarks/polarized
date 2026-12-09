@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ConnectionLine, MapView, PresenceEntry, SystemCard } from "./bindings";
-import { flowGraph, withCharacters } from "./flow";
+import { flowGraph, withCharacters, withOutline } from "./flow";
 
 const HOME = 31000709;
 const NEXT = 31000007;
@@ -106,6 +106,43 @@ describe("flowGraph", () => {
     expect(nodes.filter((n) => n.selected).map((n) => n.id)).toEqual([
       String(NEXT),
     ]);
+  });
+});
+
+describe("withOutline", () => {
+  test("outlines just the hovered connection and its far system", () => {
+    const graph = flowGraph(view, null);
+    const { nodes, edges } = withOutline(graph.nodes, graph.edges, {
+      connection: `${NEXT}:${HOME}`,
+      system: NEXT,
+    });
+
+    expect(nodes.filter((n) => n.class === "outlined").map((n) => n.id)).toEqual([
+      String(NEXT),
+    ]);
+    const outlined = edges.filter((e) => String(e.class).split(" ").includes("outlined"));
+    expect(outlined.map((e) => e.id)).toEqual([`${NEXT}:${HOME}`]);
+    expect(nodes.find((n) => n.id === String(NEXT))!.position).toEqual(
+      graph.nodes.find((n) => n.id === String(NEXT))!.position,
+    );
+  });
+
+  test("keeps a collapsed connection's own class", () => {
+    const graph = flowGraph(view, null);
+    const { edges } = withOutline(graph.nodes, graph.edges, {
+      connection: `${JITA}:${NEXT}`,
+      system: JITA,
+    });
+
+    expect(edges[0].class).toBe("collapsed outlined");
+  });
+
+  test("outlines nothing when nothing is hovered", () => {
+    const graph = flowGraph(view, null);
+    const { nodes, edges } = withOutline(graph.nodes, graph.edges, null);
+
+    expect(nodes.some((n) => n.class === "outlined")).toBe(false);
+    expect(edges.map((e) => e.class)).toEqual(graph.edges.map((e) => e.class));
   });
 });
 
