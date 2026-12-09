@@ -57,12 +57,16 @@ A scannable site in a system, identified there by its sig ID (e.g. `ABC-123`); i
 _Avoid_: Sig ID when meaning the whole site, anomaly (that is a different scan group)
 
 **Claimed signature**:
-A wormhole signature that a connection's wormhole has been matched to, by a jump that resolves its unknown system, by naming where it leads, or by hand for a connection already on the map. A signature is claimed by at most one connection. An unclaimed wormhole signature stands for an unknown system instead.
+A wormhole signature that a connection's wormhole has been matched to, by a jump that resolves its unknown system, by naming where it leads, or by hand for a connection already on the map. A signature is claimed by at most one connection; when members' edits claim it for more, that is a conflicting claim. An unclaimed wormhole signature stands for an unknown system instead.
 _Avoid_: Root signature, linked signature
 
 **Founding signature**:
 The claimed signature a connection was created from, which is part of that connection's identity. It can't be un-claimed, only pointed at a different system. A connection mapped from a jump has none.
 _Avoid_: Root signature, origin signature
+
+**Conflicting claim**:
+A wormhole signature that members, without seeing each other's edits, have claimed for more than one connection still on the map. The map shows it to every member until one of them keeps one claim or none.
+_Avoid_: Duplicate claim, double claim
 
 ## Wormhole state
 
