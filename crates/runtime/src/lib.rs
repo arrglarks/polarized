@@ -50,7 +50,8 @@
 //! # Sharing a map
 //!
 //! - [`Member::invite`] gives an [`Invite`] listing this member's onion
-//!   address first, then the peers it was most recently connected to.
+//!   address first, then its known peers, the most recently connected
+//!   first (kept in that order in `map.json`, so it survives restarts).
 //! - [`Installation::join`] writes the map's directory (secret, onion
 //!   nickname, actor ID, the invite's addresses as known peers) at once and
 //!   starts a member with no document. Characters start switched off. The

@@ -218,6 +218,35 @@ async fn a_third_member_joins_from_the_second_ones_invite_and_converges_with_bot
 }
 
 #[tokio::test]
+async fn after_a_restart_an_invite_still_lists_the_members_seen_most_recently_first() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = shared_map(&network, &dirs).await;
+    let (addr_a, addr_b) = (address(&map_a).await, address(&map_b).await);
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = c
+        .installation
+        .join(map_a.invite().await.unwrap())
+        .await
+        .unwrap();
+    converge(&[&map_a, &map_c]).await;
+    let addr_c = address(&map_c).await;
+    wait_for_peer(&map_a, &addr_c, Kind::Connected).await;
+    let map_id = map_a.map_id();
+    for node in [a, b, c] {
+        node.installation.shutdown().await.unwrap();
+    }
+
+    // A restarts alone: nobody is reachable, but it remembers whom it saw.
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a.installation.member(map_id).unwrap();
+    let invite = map_a.invite().await.unwrap();
+    assert_eq!(invite.addresses(), [addr_a, addr_c, addr_b]);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn simultaneous_dials_leave_exactly_one_session() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();

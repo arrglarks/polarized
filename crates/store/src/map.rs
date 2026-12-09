@@ -49,7 +49,8 @@ pub struct MapRecord {
     #[serde(default = "switched_on")]
     pub switch_default: bool,
     /// The onion addresses this member tries to reach for the map: the
-    /// invite's, plus every peer that completed a handshake (ADR 0007).
+    /// invite's, plus every peer that completed a handshake (ADR 0007). The
+    /// most recently connected come first, so invites can list them first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_peers: Vec<String>,
 }

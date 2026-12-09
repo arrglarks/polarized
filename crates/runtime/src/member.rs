@@ -106,10 +106,9 @@ struct NetShared {
     /// peer is accepted. Written by the actor only.
     epoch: watch::Sender<Option<Epoch>>,
     peers: Mutex<BTreeMap<OnionAddr, PeerStatus>>,
-    /// The known peers, as in `map.json`.
+    /// The known peers, as in `map.json`: the most recently connected
+    /// first, then those never connected to, in invite order.
     known: Mutex<Vec<OnionAddr>>,
-    /// Peers connected to since the map started, most recent first.
-    recent: Mutex<Vec<OnionAddr>>,
     /// This member's own presence, sent to every peer.
     own_presence: watch::Sender<Vec<CharacterPresence>>,
     /// The peers' presence, kept by the network task.
@@ -238,14 +237,16 @@ impl Member {
     }
 
     /// The peers this member tries to reach: the addresses in the invite it
-    /// joined with, plus every peer that completed a handshake.
+    /// joined with, plus every peer that completed a handshake. The most
+    /// recently connected come first, across restarts too.
     pub fn known_peers(&self) -> Vec<OnionAddr> {
         lock(&self.net.known).clone()
     }
 
     /// An invite to this map: anyone who has it can join (ADR 0006). It
-    /// lists this member's own address first, then the members it was most
-    /// recently connected to, up to [`MAX_INVITE_ADDRESSES`] in all.
+    /// lists this member's own address first, then its known peers, the
+    /// most recently connected first (remembered across restarts), up to
+    /// [`MAX_INVITE_ADDRESSES`] in all.
     ///
     /// Waits until this member's onion service is up, since its address is
     /// only known then. Fails with [`MemberError::Read`] while a joined map
@@ -262,7 +263,7 @@ impl Member {
         let name = self.state().await?.meta.name;
         let mut addresses = vec![own.clone()];
         addresses.extend(
-            lock(&self.net.recent)
+            lock(&self.net.known)
                 .iter()
                 .filter(|a| **a != own)
                 .take(MAX_INVITE_ADDRESSES - 1)
@@ -752,32 +753,27 @@ impl Member {
         });
     }
 
-    /// A session with `peer` started: it is now the most recently connected
-    /// peer, and a known peer (saved in `map.json`).
+    /// A session with `peer` started: it is now a known peer, and the most
+    /// recently connected one (both saved in `map.json`).
     pub(crate) async fn connected_to(&self, peer: &OnionAddr) {
-        {
-            let mut recent = lock(&self.net.recent);
-            recent.retain(|a| a != peer);
-            recent.insert(0, peer.clone());
-        }
-        let is_new = {
+        let moved = {
             let mut known = lock(&self.net.known);
-            let is_new = !known.contains(peer);
-            if is_new {
-                known.push(peer.clone());
+            let moved = known.first() != Some(peer);
+            if moved {
+                known.retain(|a| a != peer);
+                known.insert(0, peer.clone());
             }
-            is_new
+            moved
         };
-        if is_new {
+        if moved {
             let addr = peer.as_str().to_owned();
-            // Best effort: a peer missing from `map.json` is learned again
-            // the next time it connects.
+            // Best effort: a peer missing from `map.json`, or out of order
+            // there, is put right the next time it connects.
             let _ = self
                 .with_files(move |files| {
                     files.update_record(|r| {
-                        if !r.known_peers.contains(&addr) {
-                            r.known_peers.push(addr);
-                        }
+                        r.known_peers.retain(|a| *a != addr);
+                        r.known_peers.insert(0, addr);
                     })
                 })
                 .await;
@@ -907,7 +903,6 @@ pub(crate) fn spawn(
                 .filter_map(|a| a.parse().ok())
                 .collect(),
         ),
-        recent: Mutex::default(),
         own_presence: watch::Sender::new(Vec::new()),
         peer_presence: watch::Sender::new(Vec::new()),
     });
