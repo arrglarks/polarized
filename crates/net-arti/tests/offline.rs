@@ -1,7 +1,9 @@
 //! The Arti transport before Tor is bootstrapped: everything here runs
-//! offline, since nothing calls `bootstrap`.
+//! offline. Only one test calls `bootstrap`, on a Tor directory Arti can't
+//! use, so it fails before reaching the network.
 
 use std::io::ErrorKind;
+use std::time::{Duration, SystemTime};
 
 use polarized_core::MapId;
 use polarized_net::{MemoryNetwork, Transport};
@@ -13,7 +15,7 @@ fn map(n: u8) -> MapId {
 
 async fn transport() -> (tempfile::TempDir, ArtiTransport) {
     let data = tempfile::tempdir().unwrap();
-    let transport = ArtiTransport::open(&data.path().join("tor")).await.unwrap();
+    let transport = ArtiTransport::open(&data.path().join("tor"));
     (data, transport)
 }
 
@@ -65,6 +67,36 @@ async fn a_nickname_that_could_escape_the_key_directory_is_refused() {
         assert_eq!(err.kind(), ErrorKind::InvalidInput, "{nickname:?}");
     }
     assert!(!data.path().join("escape").exists());
+}
+
+/// Opening never fails, so the app always starts and its maps work
+/// offline. A Tor directory Arti can't use only shows up once bootstrapping
+/// starts: as a failure with a retry, before any network is touched.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tor_directory_that_cant_be_used_fails_bootstrap_with_a_retry() {
+    let data = tempfile::tempdir().unwrap();
+    let tor_dir = data.path().join("tor");
+    std::fs::write(&tor_dir, "not a directory").unwrap();
+    let transport = ArtiTransport::open(&tor_dir);
+
+    transport.bootstrap();
+
+    let mut status = transport.status();
+    let failed = tokio::time::timeout(
+        Duration::from_secs(10),
+        status.wait_for(|s| matches!(s, TorStatus::Failed { .. })),
+    )
+    .await
+    .expect("bootstrap never failed")
+    .map(|s| *s)
+    .unwrap();
+    let TorStatus::Failed { retrying_at } = failed else {
+        unreachable!()
+    };
+    assert!(retrying_at > SystemTime::now());
+    // A map's service can't come up, but asking fails rather than hangs, so
+    // the runtime retries it.
+    assert!(transport.listen(map(1), "pz-aaaa").await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

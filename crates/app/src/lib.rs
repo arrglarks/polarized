@@ -118,7 +118,7 @@ pub fn export_bindings(path: &Path) -> Result<(), String> {
 /// The OS data directory, the real EVE SSO and ESI, and Tor.
 #[cfg(not(feature = "e2e"))]
 async fn setup(os_data_dir: PathBuf) -> std::io::Result<(PathBuf, Login, Network, Tor)> {
-    let (network, tor) = tor(&os_data_dir).await?;
+    let (network, tor) = tor(&os_data_dir);
     Ok((os_data_dir, Login::system(), network, tor))
 }
 
@@ -131,22 +131,25 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<(PathBuf, Login, Network
     if let Some(network) = overrides.network() {
         return Ok((data_dir, login, network?, None));
     }
-    let (network, tor) = tor(&data_dir).await?;
+    let (network, tor) = tor(&data_dir);
     Ok((data_dir, login, network, tor))
 }
 
 /// The Tor client, to bootstrap once the maps are open.
 type Tor = Option<std::sync::Arc<polarized_net_arti::ArtiTransport>>;
 
-/// Opens the Tor client in `<data_dir>/tor` without connecting yet.
-async fn tor(data_dir: &Path) -> std::io::Result<(Network, Tor)> {
-    let arti =
-        std::sync::Arc::new(polarized_net_arti::ArtiTransport::open(&data_dir.join("tor")).await?);
+/// The Tor client in `<data_dir>/tor`, not started yet. This can't fail: if
+/// Tor can't start, the maps work offline and the `installation` topic says
+/// Tor failed while it retries.
+fn tor(data_dir: &Path) -> (Network, Tor) {
+    let arti = std::sync::Arc::new(polarized_net_arti::ArtiTransport::open(
+        &data_dir.join("tor"),
+    ));
     let network = Network {
         transport: arti.clone(),
         tor: arti.status(),
     };
-    Ok((network, Some(arti)))
+    (network, Some(arti))
 }
 
 /// Quits as closing the window does, saying goodbye to every map's peers,

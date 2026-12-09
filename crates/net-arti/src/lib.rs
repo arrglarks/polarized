@@ -6,9 +6,12 @@
 //! map's nickname) in `tor/state/` and its directory cache in `tor/cache/`,
 //! so each map's address survives restarts (security invariant 4).
 //!
-//! Opening the transport touches no network. Tor starts only when
-//! [`ArtiTransport::bootstrap`] is called; it retries with backoff and
-//! nothing waits on it (offline first). Until then, [`Transport::listen`]
+//! Opening the transport touches neither the network nor the disk, and
+//! can't fail. Tor starts only when [`ArtiTransport::bootstrap`] is called:
+//! it creates the Tor client and connects, retrying both with backoff, and
+//! nothing waits on it (offline first). So a Tor directory Arti refuses
+//! (say, for its permissions) shows up as [`TorStatus::Failed`], not as an
+//! app that won't start. Until then, [`Transport::listen`]
 //! already returns the map's address (its key is created or loaded at once)
 //! and the service goes up as soon as Tor is ready; dials fail with
 //! [`io::ErrorKind::NotConnected`].
@@ -19,7 +22,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use arti_client::config::onion_service::{OnionServiceConfig, OnionServiceConfigBuilder};
@@ -63,8 +66,9 @@ pub enum TorStatus {
 /// The Arti transport: one Tor client for the installation, one onion
 /// service per map. Cheap to share behind an `Arc<dyn Transport>`.
 pub struct ArtiTransport {
-    client: Arc<TorClient<PreferredRuntime>>,
-    config: TorClientConfig,
+    /// Created by the first bootstrap attempt that manages to.
+    client: Arc<OnceLock<Arc<TorClient<PreferredRuntime>>>>,
+    tor_dir: PathBuf,
     state_dir: PathBuf,
     status: watch::Sender<TorStatus>,
     services: Mutex<HashMap<String, Service>>,
@@ -81,13 +85,13 @@ struct Service {
 }
 
 impl ArtiTransport {
-    /// Opens the Tor client on `tor_dir` (`<data_dir>/tor`), creating it if
-    /// needed. Touches no network: call [`bootstrap`](Self::bootstrap) for
-    /// that. Must run inside a Tokio runtime.
+    /// The transport for the Tor directory `tor_dir` (`<data_dir>/tor`).
+    /// Touches nothing yet: [`bootstrap`](Self::bootstrap) creates the Tor
+    /// client there and connects.
     ///
     /// Installs ring as rustls' process-wide crypto provider unless one is
     /// already installed.
-    pub async fn open(tor_dir: &Path) -> io::Result<Self> {
+    pub fn open(tor_dir: &Path) -> Self {
         // Err means another provider is already installed, which is fine.
         // ring, not aws-lc-rs: no CMake or NASM needed in CI. rustls flags
         // it for lacking post-quantum key exchange; that only affects Tor's
@@ -95,26 +99,16 @@ impl ArtiTransport {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
 
-        let state_dir = tor_dir.join("state");
-        let config = TorClientConfigBuilder::from_directories(&state_dir, tor_dir.join("cache"))
-            .build()
-            .map_err(io::Error::other)?;
-        let client = TorClient::builder()
-            .config(config.clone())
-            .bootstrap_behavior(BootstrapBehavior::Manual)
-            .create_unbootstrapped_async()
-            .await
-            .map_err(io::Error::other)?;
         let (status, _) = watch::channel(TorStatus::Bootstrapping { percent: 0 });
-        Ok(ArtiTransport {
-            client,
-            config,
-            state_dir,
+        ArtiTransport {
+            client: Arc::default(),
+            tor_dir: tor_dir.to_owned(),
+            state_dir: tor_dir.join("state"),
             status,
             services: Mutex::default(),
             isolation: Mutex::default(),
             bootstrap_task: Mutex::default(),
-        })
+        }
     }
 
     /// The Tor client's progress; [`TorStatus::Ready`] once bootstrapped.
@@ -122,16 +116,23 @@ impl ArtiTransport {
         self.status.subscribe()
     }
 
-    /// Starts bootstrapping Tor in the background, retrying with backoff
-    /// until it succeeds. Returns at once; calling it again does nothing.
+    /// Starts bootstrapping Tor in the background: creates the Tor client
+    /// and connects, retrying with backoff until both succeed. Returns at
+    /// once; calling it again does nothing. Must run inside a Tokio runtime.
     pub fn bootstrap(&self) {
         let mut task = lock(&self.bootstrap_task);
         if task.is_none() {
             *task = Some(tokio::spawn(bootstrap_until_ready(
+                self.tor_dir.clone(),
                 self.client.clone(),
                 self.status.clone(),
             )));
         }
+    }
+
+    /// The Tor client's configuration: its state and cache directories.
+    fn config(&self) -> io::Result<TorClientConfig> {
+        config(&self.tor_dir)
     }
 
     fn running(&self) -> bool {
@@ -148,22 +149,39 @@ impl Drop for ArtiTransport {
     }
 }
 
+fn config(tor_dir: &Path) -> io::Result<TorClientConfig> {
+    TorClientConfigBuilder::from_directories(tor_dir.join("state"), tor_dir.join("cache"))
+        .build()
+        .map_err(io::Error::other)
+}
+
+/// Creates the Tor client in `tor_dir` without connecting it. Fails if Arti
+/// can't use the directory, say because of its permissions.
+async fn create_client(tor_dir: &Path) -> io::Result<Arc<TorClient<PreferredRuntime>>> {
+    TorClient::builder()
+        .config(config(tor_dir)?)
+        .bootstrap_behavior(BootstrapBehavior::Manual)
+        .create_unbootstrapped_async()
+        .await
+        .map_err(io::Error::other)
+}
+
 async fn bootstrap_until_ready(
-    client: Arc<TorClient<PreferredRuntime>>,
+    tor_dir: PathBuf,
+    client: Arc<OnceLock<Arc<TorClient<PreferredRuntime>>>>,
     status: watch::Sender<TorStatus>,
 ) {
     let mut delay = FIRST_RETRY;
     loop {
-        let mut events = client.bootstrap_events();
-        let attempt = client.bootstrap();
-        tokio::pin!(attempt);
-        let result = loop {
-            tokio::select! {
-                result = &mut attempt => break result,
-                Some(event) = events.next() => {
-                    status.send_replace(progress(&event));
+        let result = match client.get() {
+            Some(client) => bootstrap_once(client, &status).await,
+            None => match create_client(&tor_dir).await {
+                Ok(created) => {
+                    let created = client.get_or_init(|| created);
+                    bootstrap_once(created, &status).await
                 }
-            }
+                Err(e) => Err(e),
+            },
         };
         match result {
             Ok(()) => {
@@ -176,6 +194,24 @@ async fn bootstrap_until_ready(
                 });
                 tokio::time::sleep(delay).await;
                 delay = (delay * 2).min(MAX_RETRY);
+            }
+        }
+    }
+}
+
+/// One attempt to connect `client`, reporting progress to `status`.
+async fn bootstrap_once(
+    client: &TorClient<PreferredRuntime>,
+    status: &watch::Sender<TorStatus>,
+) -> io::Result<()> {
+    let mut events = client.bootstrap_events();
+    let attempt = client.bootstrap();
+    tokio::pin!(attempt);
+    loop {
+        tokio::select! {
+            result = &mut attempt => return result.map_err(io::Error::other),
+            Some(event) = events.next() => {
+                status.send_replace(progress(&event));
             }
         }
     }
@@ -218,7 +254,7 @@ impl Transport for ArtiTransport {
             // Loads the service's identity key, or creates it on first use,
             // without touching the network.
             let service = TorClient::<PreferredRuntime>::create_onion_service(
-                &self.config,
+                &self.config()?,
                 svc_config.clone(),
             )
             .map_err(io::Error::other)?;
@@ -257,6 +293,12 @@ impl Transport for ArtiTransport {
                     "Tor isn't bootstrapped yet",
                 ));
             }
+            let Some(client) = self.client.get() else {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "Tor isn't bootstrapped yet",
+                ));
+            };
             let token = *lock(&self.isolation)
                 .entry(map)
                 .or_insert_with(IsolationToken::new);
@@ -264,8 +306,7 @@ impl Transport for ArtiTransport {
             prefs
                 .connect_to_onion_services(BoolOrAuto::Explicit(true))
                 .set_isolation(token);
-            let stream = self
-                .client
+            let stream = client
                 .connect_with_prefs((to.as_str(), SERVICE_PORT), &prefs)
                 .await
                 .map_err(|e| io::Error::new(io::ErrorKind::ConnectionRefused, e))?;
@@ -310,7 +351,7 @@ fn service_dirs(state_dir: &Path, nick: &str) -> [PathBuf; 2] {
 /// Brings the service up once Tor is ready and hands its streams to the
 /// [`Listener`], until the listener is dropped or the map is forgotten.
 async fn run_service(
-    client: Arc<TorClient<PreferredRuntime>>,
+    client: Arc<OnceLock<Arc<TorClient<PreferredRuntime>>>>,
     mut status: watch::Receiver<TorStatus>,
     config: OnionServiceConfig,
     incoming: mpsc::Sender<BoxedStream>,
@@ -318,7 +359,8 @@ async fn run_service(
 ) {
     let launch = async {
         status.wait_for(|s| *s == TorStatus::Ready).await.ok()?;
-        client.launch_onion_service(config).ok().flatten()
+        // Ready means the client exists.
+        client.get()?.launch_onion_service(config).ok().flatten()
     };
     let (_running, requests) = tokio::select! {
         launched = launch => match launched {

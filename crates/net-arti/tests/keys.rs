@@ -35,7 +35,7 @@ fn files_under(dir: &Path) -> Vec<String> {
 async fn a_maps_keys_live_under_the_tor_directory_under_its_nickname() {
     let data = tempfile::tempdir().unwrap();
     let tor_dir = data.path().join("tor");
-    let transport = ArtiTransport::open(&tor_dir).await.unwrap();
+    let transport = ArtiTransport::open(&tor_dir);
 
     let _listener = transport.listen(map(1), "pz-aaaa").await.unwrap();
 
@@ -54,7 +54,7 @@ async fn key_files_are_private_to_their_owner() {
 
     let data = tempfile::tempdir().unwrap();
     let tor_dir = data.path().join("tor");
-    let transport = ArtiTransport::open(&tor_dir).await.unwrap();
+    let transport = ArtiTransport::open(&tor_dir);
     let _listener = transport.listen(map(1), "pz-aaaa").await.unwrap();
 
     let keys: Vec<String> = files_under(&tor_dir)
@@ -74,7 +74,7 @@ async fn key_files_are_private_to_their_owner() {
 #[tokio::test(flavor = "multi_thread")]
 async fn two_maps_get_different_addresses() {
     let data = tempfile::tempdir().unwrap();
-    let transport = ArtiTransport::open(&data.path().join("tor")).await.unwrap();
+    let transport = ArtiTransport::open(&data.path().join("tor"));
 
     let a = transport.listen(map(1), "pz-aaaa").await.unwrap();
     let b = transport.listen(map(2), "pz-bbbb").await.unwrap();
@@ -87,12 +87,12 @@ async fn a_map_keeps_its_address_across_restarts() {
     let data = tempfile::tempdir().unwrap();
     let tor_dir = data.path().join("tor");
     let first = {
-        let transport = ArtiTransport::open(&tor_dir).await.unwrap();
+        let transport = ArtiTransport::open(&tor_dir);
         let listener = transport.listen(map(1), "pz-aaaa").await.unwrap();
         listener.onion_addr().clone()
     };
 
-    let transport = ArtiTransport::open(&tor_dir).await.unwrap();
+    let transport = ArtiTransport::open(&tor_dir);
     let again = transport.listen(map(1), "pz-aaaa").await.unwrap();
 
     assert_eq!(again.onion_addr(), &first);
@@ -102,7 +102,7 @@ async fn a_map_keeps_its_address_across_restarts() {
 async fn forgetting_a_map_deletes_its_keys_and_only_its_keys() {
     let data = tempfile::tempdir().unwrap();
     let tor_dir = data.path().join("tor");
-    let transport = ArtiTransport::open(&tor_dir).await.unwrap();
+    let transport = ArtiTransport::open(&tor_dir);
     let gone = transport.listen(map(1), "pz-aaaa").await.unwrap();
     let kept = transport.listen(map(2), "pz-bbbb").await.unwrap();
     let kept_files: Vec<String> = files_under(&tor_dir)

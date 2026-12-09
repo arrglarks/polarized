@@ -36,7 +36,7 @@ struct Installation {
 }
 
 async fn bootstrapped(tor_dir: &Path, name: &str) -> Arc<ArtiTransport> {
-    let transport = Arc::new(ArtiTransport::open(tor_dir).await.unwrap());
+    let transport = Arc::new(ArtiTransport::open(tor_dir));
     let started = Instant::now();
     transport.bootstrap();
     let mut status = transport.status();
