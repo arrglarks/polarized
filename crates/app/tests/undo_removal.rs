@@ -6,7 +6,7 @@ use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use polarized_app::topic::{MapView, Notice, UiMapId};
+use polarized_app::topic::{MapView, Notice, ScanGroup, SignatureGroup, UiMapId};
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -124,6 +124,44 @@ async fn undo_brings_back_everything_the_removal_took() {
     // A token works once.
     let again = shell.undo_removal(token).await.unwrap_err();
     assert_eq!(again.kind, ErrorKind::InvalidArgument);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_x_on_a_claimed_signature_gets_the_toast_and_undo_writes_the_signature_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+    shell
+        .set_signature(
+            id.clone(),
+            A,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    shell
+        .set_wormhole(id.clone(), link(A, B), A, Some("ABC-123".into()), None)
+        .await
+        .unwrap();
+    let before = view(&shell).await;
+
+    shell
+        .remove_signature(id.clone(), A, "ABC-123".into())
+        .await
+        .unwrap();
+    shell.confirm_removal(id.clone()).await.unwrap();
+    let Some(Notice::Removed { token, .. }) = shell.sink().all::<Notice>().last().cloned() else {
+        panic!("no Removed notice");
+    };
+    assert_eq!(shown(&view(&shell).await), [A, HOME]);
+
+    shell.undo_removal(token).await.unwrap();
+
+    // The signature is back and leads to B again, with no other work.
+    assert_eq!(view(&shell).await, before);
     shell.shutdown().await;
 }
 
