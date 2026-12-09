@@ -104,25 +104,18 @@ pub(crate) fn removal_preview(
     start: ConnectionId,
     keep: Option<SystemId>,
 ) -> Result<RemovalPreview, CascadeError> {
-    let ends = [start.low(), start.high()];
-    let (cascade, choice) = match cascade_removal(state, start, keep) {
+    let (cascade, asked) = match cascade_removal(state, start, keep) {
         Ok(cascade) => {
             let asked = keep.is_some() && cascade_removal(state, start, None).is_err();
-            let choice = asked.then(|| KeepChoice {
-                ends: ends.iter().map(|s| s.0).collect(),
-                kept: keep.map(|s| s.0),
-            });
-            (Some(cascade), choice)
+            (Some(cascade), asked)
         }
-        Err(CascadeError::NoHomeReached { .. }) => (
-            None,
-            Some(KeepChoice {
-                ends: ends.iter().map(|s| s.0).collect(),
-                kept: None,
-            }),
-        ),
+        Err(CascadeError::NoHomeReached { .. }) => (None, true),
         Err(e) => return Err(e),
     };
+    let choice = asked.then(|| KeepChoice {
+        ends: [start.low().0, start.high().0],
+        kept: cascade.as_ref().and(keep).map(|s| s.0),
+    });
     let from = cascade
         .as_ref()
         .and_then(|c| {
@@ -209,11 +202,7 @@ fn preview(
     cascade: Option<&Cascade>,
     choice: Option<KeepChoice>,
 ) -> RemovalPreview {
-    let to = if from == start.low() {
-        start.high()
-    } else {
-        start.low()
-    };
+    let to = other_end(start, from);
     let ids = |set: &BTreeSet<SystemId>| set.iter().map(|s| s.0).collect();
     RemovalPreview {
         connection: start.to_string(),
@@ -245,11 +234,7 @@ fn far_end(
         sig_id: sig_id.clone(),
     };
     let c = state.connections.get(&claimed_by(state, &key)?)?;
-    let far = if c.id.low() == system {
-        c.id.high()
-    } else {
-        c.id.low()
-    };
+    let far = other_end(c.id, system);
     let near_wormhole = c.wormhole_in(system)?;
     let far_wormhole = c.wormhole_in(far)?;
     let card = card(far);
@@ -266,6 +251,11 @@ fn far_end(
         collapsed: c.collapsed.is_some(),
         far_sig_id: far_wormhole.sig_id.as_ref().map(SigId::to_string),
     })
+}
+
+/// The end of connection `id` that isn't `end`.
+fn other_end(id: ConnectionId, end: SystemId) -> SystemId {
+    if end == id.low() { id.high() } else { id.low() }
 }
 
 fn connection_line(c: &Connection, eol_threshold: Duration) -> ConnectionLine {

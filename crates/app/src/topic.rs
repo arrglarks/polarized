@@ -471,7 +471,7 @@ pub struct PastePreview {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct KeepChoice {
     /// The connection's two ends.
-    pub ends: Vec<u32>,
+    pub ends: [u32; 2],
     /// The end being previewed, or `null` before one is chosen. Until then
     /// the preview takes nothing.
     pub kept: Option<u32>,

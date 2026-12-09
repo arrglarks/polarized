@@ -204,7 +204,7 @@ async fn with_no_home_reached_each_keep_choice_previews_and_confirms() {
     assert_eq!(
         asking.keep,
         Some(KeepChoice {
-            ends: vec![e, f],
+            ends: [e, f],
             kept: None
         })
     );
@@ -218,7 +218,7 @@ async fn with_no_home_reached_each_keep_choice_previews_and_confirms() {
     assert_eq!(
         keep_f.keep,
         Some(KeepChoice {
-            ends: vec![e, f],
+            ends: [e, f],
             kept: Some(f)
         })
     );

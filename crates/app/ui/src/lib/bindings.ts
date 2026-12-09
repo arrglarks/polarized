@@ -355,7 +355,7 @@ export type Installation = {
  */
 export type KeepChoice = {
 	/**  The connection's two ends. */
-	ends: number[],
+	ends: [number, number],
 	/**
 	 *  The end being previewed, or `null` before one is chosen. Until then
 	 *  the preview takes nothing.
