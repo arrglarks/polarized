@@ -1,5 +1,6 @@
 <script lang="ts">
   import { commands, type MapId, type SystemCard } from "./bindings";
+  import type { Outline } from "./flow";
   import SignaturePanel from "./SignaturePanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
 
@@ -8,11 +9,13 @@
     card,
     onClose,
     onError,
+    onOutline,
   }: {
     mapId: MapId;
     card: SystemCard;
     onClose: () => void;
     onError: (e: unknown) => void;
+    onOutline: (outline: Outline | null) => void;
   } = $props();
 
   // The panel is keyed by system, so these start from the card once.
@@ -75,7 +78,7 @@
     {/if}
   </div>
 
-  <SignaturePanel {mapId} {card} {run} />
+  <SignaturePanel {mapId} {card} {run} {onOutline} />
 
   <form onsubmit={save}>
     <label>

@@ -17,7 +17,9 @@
   import {
     flowGraph,
     withCharacters,
+    withOutline,
     type ConnectionPath,
+    type Outline,
     type SystemNode,
   } from "./flow";
   import { isTextEntry } from "./paste";
@@ -72,6 +74,9 @@
     ),
   );
 
+  // The connection and far system a hovered signature row outlines.
+  let outline = $state<Outline | null>(null);
+
   const selectedCard = $derived(
     view.systems.find((s) => s.id === selected) ?? null,
   );
@@ -81,8 +86,19 @@
   $effect(() => {
     const graph = flowGraph(view, selected);
     untrack(() => {
-      nodes = withCharacters(graph.nodes, placed.onCards);
-      edges = graph.edges;
+      const outlined = withOutline(graph.nodes, graph.edges, outline);
+      nodes = withCharacters(outlined.nodes, placed.onCards);
+      edges = outlined.edges;
+    });
+  });
+
+  // Hovering a signature row outlines without laying the map out again.
+  $effect(() => {
+    const o = outline;
+    untrack(() => {
+      const outlined = withOutline(nodes, edges, o);
+      nodes = outlined.nodes;
+      edges = outlined.edges;
     });
   });
 
@@ -217,6 +233,7 @@
         card={selectedCard}
         onClose={() => select(null)}
         {onError}
+        onOutline={(o) => (outline = o)}
       />
     {/key}
   {/if}
@@ -299,6 +316,18 @@
 
   .canvas :global(.svelte-flow__edge) {
     cursor: pointer;
+  }
+
+  /* A hovered signature row's connection and far system. */
+  .canvas :global(.svelte-flow__edge.outlined .svelte-flow__edge-path) {
+    stroke: var(--accent);
+    stroke-width: 4;
+  }
+
+  .canvas :global(.svelte-flow__node.outlined) {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 8px;
   }
 
   .canvas :global(.svelte-flow__edge.cross-link path) {
