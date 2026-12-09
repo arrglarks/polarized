@@ -214,6 +214,19 @@ pub enum Notice {
     /// Text that looked like a scanner paste couldn't be used. Nothing
     /// changed. Text that doesn't look like a scan is ignored without one.
     PasteIgnored { reason: String },
+    /// This installation confirmed a cascade removal that wrote marks
+    /// (#84 §7). The UI shows the undo toast; its Undo calls
+    /// `undo_removal(map_id, token)`, and closing it without Undo calls
+    /// `forget_undo(map_id, token)`. The token stops working then, or after
+    /// a newer removal, a switch of the active map, or a new epoch.
+    Removed {
+        map_id: UiMapId,
+        token: u32,
+        /// How many systems and connections were marked removed, the
+        /// starting connection included.
+        systems: u32,
+        connections: u32,
+    },
 }
 
 /// What [`set_character_switch`](crate::Shell::set_character_switch) did.
@@ -401,6 +414,97 @@ pub struct MapView {
     /// The selected system: where a scanner paste goes. Only ever one of
     /// [`MapView::systems`], or `null`.
     pub selected: Option<u32>,
+    /// The cascade removal waiting for the user to confirm it, as the map
+    /// previews it (#84 §6). `null` when none is. Nothing is written until
+    /// the user confirms.
+    pub removal: Option<RemovalPreview>,
+}
+
+/// What a cascade removal would take, worked out from the map as it is now.
+/// It is re-worked on every push, so it stays true to the map until the
+/// user confirms or cancels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RemovalPreview {
+    /// The starting connection, as in [`ConnectionLine::id`].
+    pub connection: String,
+    /// The end of the connection that stays: the one the removal is read
+    /// from ("Removing ABC-123 (to `to`)"). In a loop, where both ends
+    /// stay, the connection's first end.
+    pub from: u32,
+    /// The other end.
+    pub to: u32,
+    /// The sig ID of the connection's wormhole in `from`, if known.
+    pub sig_id: Option<String>,
+    /// The systems taken, ordered by ID. Empty when only the connection
+    /// goes.
+    pub systems: Vec<u32>,
+    /// The connections taken, ordered by ID: the starting one and every
+    /// connection with an end among `systems`.
+    pub connections: Vec<String>,
+    /// Pinned systems the removal leaves with no connection, ordered by ID.
+    pub lone_pins: Vec<u32>,
+    /// Set when neither end reaches a home: the user keeps one of `ends`
+    /// (Keep ‹A› / Keep ‹B› in place of Remove).
+    pub keep: Option<KeepChoice>,
+    /// Set when the removal is a paste's offer to remove missing signatures:
+    /// the starting connections are those claiming them, `connection` is the
+    /// first, and `sig_id` is set only when one signature goes.
+    pub paste: Option<PastePreview>,
+}
+
+/// The missing signatures a paste's Remove removes (#84 §6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PastePreview {
+    /// The missing signatures given to Remove that the system still has,
+    /// ordered.
+    pub missing: Vec<String>,
+    /// When some of `missing` take no systems and others do: the ones that
+    /// take none, ordered, for a second button removing only those.
+    /// Otherwise `null`.
+    pub sparing: Option<Vec<String>>,
+    /// The missing signatures the preview removes, ordered: all of
+    /// `missing`, or only those that take no systems.
+    pub going: Vec<String>,
+    /// Which of `missing` the preview removes.
+    pub scope: PasteScope,
+}
+
+/// Which of a paste's missing signatures its Remove takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum PasteScope {
+    /// Every one of them (Remove).
+    All,
+    /// Only those that take no systems (the second button).
+    OnlySparing,
+}
+
+impl From<polarized_runtime::PasteScope> for PasteScope {
+    fn from(s: polarized_runtime::PasteScope) -> Self {
+        match s {
+            polarized_runtime::PasteScope::All => Self::All,
+            polarized_runtime::PasteScope::OnlySparing => Self::OnlySparing,
+        }
+    }
+}
+
+impl From<PasteScope> for polarized_runtime::PasteScope {
+    fn from(s: PasteScope) -> Self {
+        match s {
+            PasteScope::All => Self::All,
+            PasteScope::OnlySparing => Self::OnlySparing,
+        }
+    }
+}
+
+/// The ends to choose from when neither end of the connection reaches a
+/// home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KeepChoice {
+    /// The connection's two ends.
+    pub ends: [u32; 2],
+    /// The end being previewed, or `null` before one is chosen. Until then
+    /// the preview takes nothing.
+    pub kept: Option<u32>,
 }
 
 /// What a system's card shows.
@@ -442,6 +546,37 @@ pub struct SignatureLine {
     /// would add `| null` for NaN); `u32` only picks that TS type.
     #[specta(type = u32)]
     pub signal: f32,
+    /// Where the wormhole leads, for a claimed signature: one a connection's
+    /// wormhole in this system has been matched to. `null` for an unclaimed
+    /// signature.
+    pub far_end: Option<FarEnd>,
+}
+
+/// The far end of a claimed signature's connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct FarEnd {
+    /// The connection, as in [`ConnectionLine::id`].
+    pub connection_id: String,
+    /// The hole type of this signature's wormhole, such as `N062`, if known.
+    pub hole_type: Option<String>,
+    /// The system the connection leads to.
+    pub system: FarSystem,
+    /// The connection is marked collapsed.
+    pub collapsed: bool,
+    /// The sig ID of the wormhole on the far side, if known.
+    pub far_sig_id: Option<String>,
+}
+
+/// The system at a claimed signature's far end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct FarSystem {
+    pub id: u32,
+    /// As in [`SystemCard::name`].
+    pub name: String,
+    /// As in [`SystemCard::class`].
+    pub class: Option<String>,
+    pub label: Option<String>,
+    pub home: bool,
 }
 
 /// The probe scanner's top-level category.

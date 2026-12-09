@@ -158,6 +158,17 @@
       <li>Collapsed {when(line.reported.collapsed)}</li>
     {/if}
   </ul>
+
+  <section class="remove">
+    <button
+      class="danger"
+      onclick={() =>
+        run(() => commands.previewConnectionRemoval(mapId, line.id, null))}
+    >
+      Remove
+    </button>
+    <p class="hint">Shows on the map what goes with it before anything is removed.</p>
+  </section>
 </aside>
 
 <style>
@@ -255,6 +266,17 @@
 
   .danger {
     color: var(--danger);
+  }
+
+  .remove {
+    border-top: 1px solid var(--border);
+    padding-top: 0.75rem;
+  }
+
+  .hint {
+    margin: 0.25rem 0 0;
+    color: var(--muted);
+    font-size: 0.8rem;
   }
 
   .reports {

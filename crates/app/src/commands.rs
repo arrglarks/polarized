@@ -240,7 +240,10 @@ pub async fn set_signature(
         .await
 }
 
-/// Removes these signatures from a system.
+/// Remove in a paste's offer to remove these missing signatures from a
+/// system. If any is claimed, it previews the cascade removal of what they
+/// take together, shown in the view's `removal` until `confirm_removal` or
+/// `cancel_removal`. If none is, they are removed at once.
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_signatures(
@@ -250,6 +253,22 @@ pub async fn remove_signatures(
     sig_ids: Vec<String>,
 ) -> Result<(), CommandError> {
     shell.remove_signatures(map_id, system_id, sig_ids).await
+}
+
+/// Previews a paste's Remove of these missing signatures: all of them, or
+/// only those that take no systems, as `scope` says. Nothing is written.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_missing_removal(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_ids: Vec<String>,
+    scope: topic::PasteScope,
+) -> Result<(), CommandError> {
+    shell
+        .preview_missing_removal(map_id, system_id, sig_ids, scope)
+        .await
 }
 
 /// Sets the sig ID and hole type of the wormhole in `system_id` at one end
@@ -301,6 +320,77 @@ pub async fn mark_collapsed(
     connection: String,
 ) -> Result<(), CommandError> {
     shell.mark_collapsed(map_id, connection).await
+}
+
+/// Previews removing a connection (`"low:high"`) by hand: the view's
+/// `removal` shows what it takes. `keep` is the end to keep when neither end
+/// reaches a home. Nothing is written until `confirm_removal`.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_connection_removal(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    keep: Option<u32>,
+) -> Result<(), CommandError> {
+    shell
+        .preview_connection_removal(map_id, connection, keep)
+        .await
+}
+
+/// The × on signature `sig_id`'s row in `system`. A claimed signature
+/// previews the cascade removal from the connection that claims it, shown
+/// in the view's `removal` until `confirm_removal` or `cancel_removal`. An
+/// unclaimed one is removed at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_signature(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+) -> Result<(), CommandError> {
+    shell.remove_signature(map_id, system_id, sig_id).await
+}
+
+/// Drops the map's removal preview, writing nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_removal(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
+    shell.cancel_removal(map_id).await
+}
+
+/// Confirms the map's previewed removal, in one commit.
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_removal(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
+    shell.confirm_removal(map_id).await
+}
+
+/// Undoes the confirmed removal whose `Removed` notice carried `map_id` and
+/// `token`, in one commit. Refused once the token has stopped working:
+/// after its toast closed, a newer removal, a switch of the active map, or
+/// a new epoch.
+#[tauri::command]
+#[specta::specta]
+pub async fn undo_removal(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    token: u32,
+) -> Result<(), CommandError> {
+    shell.undo_removal(map_id, token).await
+}
+
+/// The undo toast for `map_id` and `token` closed without Undo: the token
+/// stops working.
+#[tauri::command]
+#[specta::specta]
+pub async fn forget_undo(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    token: u32,
+) -> Result<(), CommandError> {
+    shell.forget_undo(map_id, token).await
 }
 
 /// Overrides when a connection was first seen.

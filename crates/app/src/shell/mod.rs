@@ -3,7 +3,8 @@
 //!
 //! This module holds the shell itself, the maps and the active map view.
 //! The rest is split by concern: map edits (`edits`), the selected system,
-//! scanner pastes and the clipboard (`paste`), characters, their logins and
+//! scanner pastes and the clipboard (`paste`), cascade removals and their
+//! preview (`removal`), characters, their logins and
 //! switches (`characters`), ESI polling and the `presence` topic
 //! (`presence`), and sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`).
@@ -12,7 +13,9 @@ mod characters;
 mod edits;
 mod paste;
 mod presence;
+mod removal;
 mod sharing;
+mod undo;
 
 pub use sharing::{INVITE_TIMEOUT, Network};
 
@@ -189,6 +192,14 @@ struct Model {
     /// Signatures a paste didn't contain, offered for removal, by map and
     /// system.
     offers: BTreeMap<(MapId, SystemId), Offer>,
+    /// The cascade removal each map previews, waiting for the user to
+    /// confirm or cancel it.
+    removals: BTreeMap<MapId, removal::PendingRemoval>,
+    /// What the latest confirmed cascade removal wrote, for its undo
+    /// toast. In memory only; see [`undo`].
+    undo: Option<undo::UndoRecord>,
+    /// The last undo token handed out.
+    undo_tokens: u32,
 }
 
 /// A selection picked by hand. It lasts until a character switched on for
@@ -304,11 +315,12 @@ impl<S: Sink> Shell<S> {
                 }),
             }
         }
-        model.active = installation
+        let active = installation
             .settings()
             .active_map
             .filter(|id| model.names.contains_key(id))
             .or_else(|| model.first_map());
+        model.set_active(active);
         let sharing_confirmed =
             AtomicBool::new(installation.settings().shared_characters_confirmed);
         let shared = Arc::new(Shared {
@@ -400,7 +412,7 @@ impl<S: Sink> Shell<S> {
         {
             let mut model = self.model();
             model.names.insert(id, name.to_string());
-            model.active = Some(id);
+            model.set_active(Some(id));
             self.push_installation(&model);
             self.push_maps(&model);
             self.shared.push_characters(&model);
@@ -419,7 +431,7 @@ impl<S: Sink> Shell<S> {
         if !model.names.contains_key(&id) {
             return Err(unknown_map(&map_id));
         }
-        model.active = Some(id);
+        model.set_active(Some(id));
         self.push_installation(&model);
         self.push_maps(&model);
         self.shared.view_changed.notify_one();
@@ -591,15 +603,17 @@ impl<S: Sink> Shared<S> {
             .collect();
         let selected = self.selected(&model, &member);
         let eol_threshold = Duration::from_secs(u64::from(model.eol_threshold_minutes) * 60);
-        Ok(topic::ActiveMapView {
-            map: Some(map_view::build(
-                id,
-                &state,
-                selected,
-                &offers,
-                eol_threshold,
-            )),
-        })
+        let mut view = map_view::build(id, &state, selected, &offers, eol_threshold);
+        if let Some(pending) = model.removals.get(&id) {
+            match pending.preview(&state) {
+                Ok(preview) => view.removal = Some(preview),
+                // Its connection is gone, such as removed by another member.
+                Err(_) => {
+                    model.removals.remove(&id);
+                }
+            }
+        }
+        Ok(topic::ActiveMapView { map: Some(view) })
     }
 
     /// Pushes the active map's view, unless the active map changed while it

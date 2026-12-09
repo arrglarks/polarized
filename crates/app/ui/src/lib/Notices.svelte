@@ -22,6 +22,8 @@
   }
 
   function received(notice: Notice) {
+    // The undo toast shows these.
+    if (notice.kind === "Removed") return;
     show(noticeText(notice), notice.kind === "PasteAccepted");
   }
 

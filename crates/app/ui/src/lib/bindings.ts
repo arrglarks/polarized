@@ -70,8 +70,18 @@ export const commands = {
 	 *  existing one. A blank name clears it.
 	 */
 	setSignature: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, group: SignatureGroup, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature", { mapId, systemId, sigId, scanGroup, group, name }, options),
-	/**  Removes these signatures from a system. */
+	/**
+	 *  Remove in a paste's offer to remove these missing signatures from a
+	 *  system. If any is claimed, it previews the cascade removal of what they
+	 *  take together, shown in the view's `removal` until `confirm_removal` or
+	 *  `cancel_removal`. If none is, they are removed at once.
+	 */
 	removeSignatures: (mapId: MapId, systemId: number, sigIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signatures", { mapId, systemId, sigIds }, options),
+	/**
+	 *  Previews a paste's Remove of these missing signatures: all of them, or
+	 *  only those that take no systems, as `scope` says. Nothing is written.
+	 */
+	previewMissingRemoval: (mapId: MapId, systemId: number, sigIds: string[], scope: PasteScope, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_missing_removal", { mapId, systemId, sigIds, scope }, options),
 	/**
 	 *  Sets the sig ID and hole type of the wormhole in `system_id` at one end
 	 *  of `connection` (`"low:high"`). Blank values clear them.
@@ -85,6 +95,35 @@ export const commands = {
 	markCollapsed: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("mark_collapsed", { mapId, connection }, options),
 	/**  Overrides when a connection was first seen. */
 	setFirstSeen: (mapId: MapId, connection: string, at: UtcMillis, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_first_seen", { mapId, connection, at }, options),
+	/**
+	 *  Previews removing a connection (`"low:high"`) by hand: the view's
+	 *  `removal` shows what it takes. `keep` is the end to keep when neither end
+	 *  reaches a home. Nothing is written until `confirm_removal`.
+	 */
+	previewConnectionRemoval: (mapId: MapId, connection: string, keep: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_connection_removal", { mapId, connection, keep }, options),
+	/**
+	 *  The × on signature `sig_id`'s row in `system`. A claimed signature
+	 *  previews the cascade removal from the connection that claims it, shown
+	 *  in the view's `removal` until `confirm_removal` or `cancel_removal`. An
+	 *  unclaimed one is removed at once.
+	 */
+	removeSignature: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signature", { mapId, systemId, sigId }, options),
+	/**  Drops the map's removal preview, writing nothing. */
+	cancelRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_removal", { mapId }, options),
+	/**  Confirms the map's previewed removal, in one commit. */
+	confirmRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId }, options),
+	/**
+	 *  Undoes the confirmed removal whose `Removed` notice carried `map_id` and
+	 *  `token`, in one commit. Refused once the token has stopped working:
+	 *  after its toast closed, a newer removal, a switch of the active map, or
+	 *  a new epoch.
+	 */
+	undoRemoval: (mapId: MapId, token: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("undo_removal", { mapId, token }, options),
+	/**
+	 *  The undo toast for `map_id` and `token` closed without Undo: the token
+	 *  stops working.
+	 */
+	forgetUndo: (mapId: MapId, token: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("forget_undo", { mapId, token }, options),
 	/**  Sets the installation's EOL threshold, in minutes (1 to 1440). */
 	setEolThreshold: (minutes: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eol_threshold", { minutes }, options),
 	/**  The `active_map_peers` topic's current value. */
@@ -257,6 +296,31 @@ export type EstimateTimes = {
 	expires_at: UtcMillis,
 };
 
+/**  The far end of a claimed signature's connection. */
+export type FarEnd = {
+	/**  The connection, as in [`ConnectionLine::id`]. */
+	connection_id: string,
+	/**  The hole type of this signature's wormhole, such as `N062`, if known. */
+	hole_type: string | null,
+	/**  The system the connection leads to. */
+	system: FarSystem,
+	/**  The connection is marked collapsed. */
+	collapsed: boolean,
+	/**  The sig ID of the wormhole on the far side, if known. */
+	far_sig_id: string | null,
+};
+
+/**  The system at a claimed signature's far end. */
+export type FarSystem = {
+	id: number,
+	/**  As in [`SystemCard::name`]. */
+	name: string,
+	/**  As in [`SystemCard::class`]. */
+	class: string | null,
+	label: string | null,
+	home: boolean,
+};
+
 /**  A hole type's static data. */
 export type HoleTypeDetails = {
 	/**  How long the wormhole lives after it spawns. */
@@ -283,6 +347,20 @@ export type Installation = {
 	 *  only reached once it is `Ready`.
 	 */
 	tor: TorState,
+};
+
+/**
+ *  The ends to choose from when neither end of the connection reaches a
+ *  home.
+ */
+export type KeepChoice = {
+	/**  The connection's two ends. */
+	ends: [number, number],
+	/**
+	 *  The end being previewed, or `null` before one is chosen. Until then
+	 *  the preview takes nothing.
+	 */
+	kept: number | null,
 };
 
 /**  A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`]. */
@@ -354,6 +432,12 @@ export type MapView = {
 	 *  [`MapView::systems`], or `null`.
 	 */
 	selected: number | null,
+	/**
+	 *  The cascade removal waiting for the user to confirm it, as the map
+	 *  previews it (#84 §6). `null` when none is. Nothing is written until
+	 *  the user confirms.
+	 */
+	removal: RemovalPreview | null,
 };
 
 /**
@@ -395,7 +479,49 @@ missing: string[] } |
  *  Text that looked like a scanner paste couldn't be used. Nothing
  *  changed. Text that doesn't look like a scan is ignored without one.
  */
-{ kind: "PasteIgnored"; reason: string };
+{ kind: "PasteIgnored"; reason: string } | 
+/**
+ *  This installation confirmed a cascade removal that wrote marks
+ *  (#84 §7). The UI shows the undo toast; its Undo calls
+ *  `undo_removal(map_id, token)`, and closing it without Undo calls
+ *  `forget_undo(map_id, token)`. The token stops working then, or after
+ *  a newer removal, a switch of the active map, or a new epoch.
+ */
+{ kind: "Removed"; map_id: MapId; token: number; 
+/**
+ *  How many systems and connections were marked removed, the
+ *  starting connection included.
+ */
+systems: number; connections: number };
+
+/**  The missing signatures a paste's Remove removes (#84 §6). */
+export type PastePreview = {
+	/**
+	 *  The missing signatures given to Remove that the system still has,
+	 *  ordered.
+	 */
+	missing: string[],
+	/**
+	 *  When some of `missing` take no systems and others do: the ones that
+	 *  take none, ordered, for a second button removing only those.
+	 *  Otherwise `null`.
+	 */
+	sparing: string[] | null,
+	/**
+	 *  The missing signatures the preview removes, ordered: all of
+	 *  `missing`, or only those that take no systems.
+	 */
+	going: string[],
+	/**  Which of `missing` the preview removes. */
+	scope: PasteScope,
+};
+
+/**  Which of a paste's missing signatures its Remove takes. */
+export type PasteScope = 
+/**  Every one of them (Remove). */
+"All" | 
+/**  Only those that take no systems (the second button). */
+"OnlySparing";
 
 /**  One peer in the [`ActiveMapPeers`] topic. */
 export type PeerEntry = {
@@ -489,6 +615,49 @@ export type PresenceEntry = {
 	stale: boolean,
 };
 
+/**
+ *  What a cascade removal would take, worked out from the map as it is now.
+ *  It is re-worked on every push, so it stays true to the map until the
+ *  user confirms or cancels.
+ */
+export type RemovalPreview = {
+	/**  The starting connection, as in [`ConnectionLine::id`]. */
+	connection: string,
+	/**
+	 *  The end of the connection that stays: the one the removal is read
+	 *  from ("Removing ABC-123 (to `to`)"). In a loop, where both ends
+	 *  stay, the connection's first end.
+	 */
+	from: number,
+	/**  The other end. */
+	to: number,
+	/**  The sig ID of the connection's wormhole in `from`, if known. */
+	sig_id: string | null,
+	/**
+	 *  The systems taken, ordered by ID. Empty when only the connection
+	 *  goes.
+	 */
+	systems: number[],
+	/**
+	 *  The connections taken, ordered by ID: the starting one and every
+	 *  connection with an end among `systems`.
+	 */
+	connections: string[],
+	/**  Pinned systems the removal leaves with no connection, ordered by ID. */
+	lone_pins: number[],
+	/**
+	 *  Set when neither end reaches a home: the user keeps one of `ends`
+	 *  (Keep ‹A› / Keep ‹B› in place of Remove).
+	 */
+	keep: KeepChoice | null,
+	/**
+	 *  Set when the removal is a paste's offer to remove missing signatures:
+	 *  the starting connections are those claiming them, `connection` is the
+	 *  first, and `sig_id` is set only when one signature goes.
+	 */
+	paste: PastePreview | null,
+};
+
 /**  A connection's reported state. */
 export type Reported = {
 	/**  When end of life was reported. */
@@ -517,6 +686,12 @@ export type SignatureLine = {
 	 *  would add `| null` for NaN); `u32` only picks that TS type.
 	 */
 	signal: number,
+	/**
+	 *  Where the wormhole leads, for a claimed signature: one a connection's
+	 *  wormhole in this system has been matched to. `null` for an unclaimed
+	 *  signature.
+	 */
+	far_end: FarEnd | null,
 };
 
 /**  A static wormhole of a system. */

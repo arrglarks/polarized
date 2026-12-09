@@ -50,6 +50,84 @@ async fn connecting_adds_missing_systems_and_keeps_existing_ones() {
 }
 
 #[tokio::test]
+async fn a_jump_restores_both_ends_and_their_connection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    member.connect(A, B, Timestamp(1)).await.unwrap();
+    let id = member.connect(B, C, Timestamp(1)).await.unwrap();
+    member
+        .set_label_and_notes(C, Some("Staging".into()), None)
+        .await
+        .unwrap();
+    // Takes B, C and both connections.
+    member
+        .remove_connection(ConnectionId::new(A, B).unwrap(), Some(A), Timestamp(2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        member.state().await.unwrap().systems[&C]
+            .removed_at
+            .is_some()
+    );
+
+    member.connect(C, B, Timestamp(9)).await.unwrap();
+
+    let state = member.state().await.unwrap();
+    assert_eq!(state.systems[&B].removed_at, None);
+    assert_eq!(state.systems[&C].removed_at, None);
+    assert_eq!(state.systems[&C].label.as_deref(), Some("Staging"));
+    assert_eq!(state.connections[&id].removed_at, None);
+    assert_eq!(
+        state.connections[&id].first_seen,
+        Timestamp(9),
+        "a new hole"
+    );
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_jump_over_an_existing_unmarked_connection_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    member.connect(A, B, Timestamp(1)).await.unwrap();
+    let heads = member.heads().await.unwrap();
+
+    member.connect(B, A, Timestamp(9)).await.unwrap();
+
+    assert_eq!(member.heads().await.unwrap(), heads);
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn pinning_or_homing_a_removed_system_brings_it_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    member.connect(A, B, Timestamp(1)).await.unwrap();
+    let bc = member.connect(B, C, Timestamp(1)).await.unwrap();
+    // Takes A, B and both connections.
+    member
+        .remove_connection(bc, Some(C), Timestamp(2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        member.state().await.unwrap().systems[&A]
+            .removed_at
+            .is_some()
+    );
+
+    member.pin_system(A, Timestamp(9)).await.unwrap();
+    member.add_home(B, Timestamp(9)).await.unwrap();
+
+    let state = member.state().await.unwrap();
+    assert_eq!(state.systems[&A].removed_at, None);
+    assert_eq!(state.systems[&B].removed_at, None);
+    assert_eq!(state.systems[&A].added_at, Timestamp(1));
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn homes_are_added_in_order_and_the_last_one_stays() {
     let tmp = tempfile::tempdir().unwrap();
     let (installation, member) = member(tmp.path()).await;

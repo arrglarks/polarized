@@ -11,10 +11,12 @@
 //! ```text
 //! name         Str        the map name
 //! homes        List<Int>  replaced whole by set_homes
-//! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool
+//! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool,
+//!                         "/removed_at" Int
 //! connections  Map        "<low:high>/first_seen" Int,
 //!                         "/low_sig" "/low_hole" "/high_sig" "/high_hole" Str,
-//!                         "/eol" "/mass" "/collapsed" Bytes (an encoded report)
+//!                         "/eol" "/mass" "/collapsed" Bytes (an encoded report),
+//!                         "/removed_at" Int
 //! signatures   Map        "<system>:<sig>/<field>", one scalar per field
 //! ```
 //!
@@ -23,6 +25,10 @@
 //! connection end up with one. A record missing a required field (for example
 //! a signature removed by one member while another updated it) is skipped on
 //! read.
+//!
+//! A system or connection with a `removed_at` is **removed** (ADR 0011): it
+//! stays in the document and is hidden by the view. Adding it again deletes
+//! the key, so a concurrent re-mark its author hadn't seen wins.
 //!
 //! Nothing outside the map's facts and reported state is written: estimates,
 //! presence and view state stay out (ADR 0002), and an edit that changes
@@ -37,6 +43,7 @@ use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarVal
 use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
+use crate::cascade::{Mark, Marked, Removal, Removed};
 use crate::connection::{
     Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
 };
@@ -50,6 +57,8 @@ const HOMES: &str = "homes";
 const SYSTEMS: &str = "systems";
 const CONNECTIONS: &str = "connections";
 const SIGNATURES: &str = "signatures";
+/// The field marking a system or connection removed (ADR 0011).
+const REMOVED_AT: &str = "removed_at";
 
 /// Marks the bytes from [`MapDocument::save`], ahead of the document ID.
 const SAVE_MAGIC: &[u8; 4] = b"PZMD";
@@ -66,6 +75,12 @@ pub struct MapState {
     pub connections: BTreeMap<ConnectionId, Connection>,
     pub signatures: BTreeMap<SignatureKey, Signature>,
 }
+
+/// The Automerge op that wrote a `removed_at` mark (see
+/// [`MapDocument::remove`]). Opaque: only the document can compare it with
+/// what a key holds now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkOp(ObjId);
 
 /// A point in the document's history: the hashes of its latest changes.
 ///
@@ -87,6 +102,9 @@ pub enum EditError {
         connection: ConnectionId,
         system: SystemId,
     },
+    /// An undo record written in another epoch of the map: the document
+    /// has been re-based since (ADR 0002).
+    OtherEpoch,
 }
 
 impl fmt::Display for EditError {
@@ -101,6 +119,7 @@ impl fmt::Display for EditError {
             Self::NotAnEnd { connection, system } => {
                 write!(f, "system {system} isn't an end of connection {connection}")
             }
+            Self::OtherEpoch => f.write_str("the map has started a new epoch since"),
         }
     }
 }
@@ -386,6 +405,18 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Adds `system` to the map with `at` as its `added_at`, or restores it
+    /// if it is removed (ADR 0011): the mark is cleared and the system comes
+    /// back with its label, notes, pin and signatures. Its removed
+    /// connections stay removed. A system already on the map and not
+    /// removed is left alone, and nothing is written.
+    pub fn add_system(&mut self, system: SystemId, at: Timestamp) -> Result<(), EditError> {
+        let systems = self.collection(SYSTEMS)?;
+        self.put_once(&systems, &format!("{system}/added_at"), at.0);
+        self.put_opt(&systems, &removed_at_key(system), None);
+        Ok(())
+    }
+
     /// Pins or unpins a system that's on the map.
     pub fn set_pinned(&mut self, system: SystemId, pinned: bool) -> Result<(), EditError> {
         let systems = self.require_system(system)?;
@@ -399,6 +430,10 @@ impl MapDocument {
     /// from either end or by another member concurrently, gives one connection.
     /// If it already exists nothing changes: `first_seen` is written once (see
     /// [`MapDocument::set_first_seen`] to override it).
+    ///
+    /// If it is removed (ADR 0011) it is restored as a new hole: the mark is
+    /// cleared, `first_seen` is set, and its wormholes and its EOL, mass and
+    /// collapsed reports are cleared. Its ends' marks are left alone.
     pub fn add_connection(
         &mut self,
         a: SystemId,
@@ -409,7 +444,28 @@ impl MapDocument {
         self.require_system(a)?;
         self.require_system(b)?;
         let connections = self.collection(CONNECTIONS)?;
-        self.put_once(&connections, &format!("{id}/first_seen"), first_seen.0);
+        let key = |field: &str| format!("{id}/{field}");
+        if self
+            .reader()
+            .scalar(&connections, &removed_at_key(id))
+            .is_some()
+        {
+            self.put_if_changed(&connections, &key("first_seen"), first_seen.0);
+            for field in [
+                REMOVED_AT,
+                "low_sig",
+                "low_hole",
+                "high_sig",
+                "high_hole",
+                "eol",
+                "mass",
+                "collapsed",
+            ] {
+                self.put_opt(&connections, &key(field), None);
+            }
+        } else {
+            self.put_once(&connections, &key("first_seen"), first_seen.0);
+        }
         Ok(id)
     }
 
@@ -474,6 +530,123 @@ impl MapDocument {
         let connections = self.require_connection(id)?;
         let report = encode_report(None, at, &self.actor_id());
         self.put_once(&connections, &format!("{id}/collapsed"), report);
+        Ok(())
+    }
+
+    /// Marks a system on the map removed at `at` (ADR 0011). It stays in the
+    /// document, hidden, until it is added again.
+    pub fn mark_system_removed(&mut self, id: SystemId, at: Timestamp) -> Result<(), EditError> {
+        let systems = self.require_system(id)?;
+        self.put_if_changed(&systems, &removed_at_key(id), at.0);
+        Ok(())
+    }
+
+    /// Marks a connection on the map removed at `at` (ADR 0011). It keeps
+    /// its fields, so it still claims its signatures.
+    pub fn mark_connection_removed(
+        &mut self,
+        id: ConnectionId,
+        at: Timestamp,
+    ) -> Result<(), EditError> {
+        let connections = self.require_connection(id)?;
+        self.put_if_changed(&connections, &removed_at_key(id), at.0);
+        Ok(())
+    }
+
+    /// Writes a cascade removal (ADR 0011, #84 §3): marks each system and
+    /// connection in `removal` removed at `at`, and deletes each of its
+    /// signatures the map has. Checks every system and connection first,
+    /// so a removal naming one that isn't on the map writes nothing.
+    ///
+    /// Returns what it wrote, for undo: the op of each mark and a copy of
+    /// each deleted signature.
+    pub fn remove(&mut self, removal: &Removal, at: Timestamp) -> Result<Removed, EditError> {
+        let mut systems = None;
+        for &id in &removal.systems {
+            systems = Some(self.require_system(id)?);
+        }
+        let mut connections = None;
+        for &id in &removal.connections {
+            connections = Some(self.require_connection(id)?);
+        }
+        let mut current = self.state().map_err(|_| EditError::NotInitialised)?;
+
+        let mut marks = Vec::new();
+        let mut mark = |this: &mut Self, obj: &ObjId, key: String, target: Marked| {
+            this.put(obj, &key, at.0);
+            let (_, op) = this
+                .reader()
+                .get(obj, &key)
+                .expect("a value just written can be read");
+            marks.push(Mark {
+                target,
+                op: MarkOp(op),
+            });
+        };
+        if let Some(obj) = &systems {
+            for &id in &removal.systems {
+                mark(self, obj, removed_at_key(id), Marked::System(id));
+            }
+        }
+        if let Some(obj) = &connections {
+            for &id in &removal.connections {
+                mark(self, obj, removed_at_key(id), Marked::Connection(id));
+            }
+        }
+        let mut signatures = Vec::new();
+        for key in &removal.signatures {
+            if let Some(signature) = current.signatures.remove(key) {
+                self.remove_signature(key)?;
+                signatures.push(signature);
+            }
+        }
+        Ok(Removed {
+            epoch: self.id.epoch,
+            marks,
+            signatures,
+        })
+    }
+
+    /// Undoes what [`MapDocument::remove`] wrote (#84 §7), as far as nothing
+    /// written since stands in the way:
+    ///
+    /// - a mark is cleared only if its key holds exactly the op that wrote
+    ///   it, and nothing else. Op IDs are compared, not times, so a re-add,
+    ///   a jump or another member's removal since stands, and so does a key
+    ///   holding a conflict;
+    /// - a deleted signature is written back only if it is still absent.
+    ///
+    /// What is skipped is skipped silently. A record from another epoch is
+    /// refused with [`EditError::OtherEpoch`] and nothing is written.
+    pub fn undo_removal(&mut self, removed: &Removed) -> Result<(), EditError> {
+        if removed.epoch != self.id.epoch {
+            return Err(EditError::OtherEpoch);
+        }
+        let systems = self.collection(SYSTEMS)?;
+        let connections = self.collection(CONNECTIONS)?;
+        for mark in &removed.marks {
+            let (obj, key) = match mark.target {
+                Marked::System(id) => (&systems, removed_at_key(id)),
+                Marked::Connection(id) => (&connections, removed_at_key(id)),
+            };
+            let held = self
+                .doc
+                .get_all(obj, key.as_str())
+                .expect("reading an existing map can't fail");
+            if let [(_, op)] = held.as_slice()
+                && *op == mark.op.0
+            {
+                self.doc
+                    .delete(obj, key.as_str())
+                    .expect("deleting from an existing map can't fail");
+            }
+        }
+        let present = self.state().map_err(|_| EditError::NotInitialised)?;
+        for signature in &removed.signatures {
+            if !present.signatures.contains_key(&signature.key()) {
+                self.upsert_signature(signature)?;
+            }
+        }
         Ok(())
     }
 
@@ -765,6 +938,7 @@ fn read_system(entity: &str, fields: &Fields) -> Option<System> {
         .get("pinned")
         .and_then(ScalarValue::as_bool)
         .unwrap_or(false);
+    system.removed_at = int(fields, REMOVED_AT).map(Timestamp);
     Some(system)
 }
 
@@ -797,6 +971,7 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
         eol: report("eol"),
         mass,
         collapsed: report("collapsed"),
+        removed_at: int(fields, REMOVED_AT).map(Timestamp),
     })
 }
 
@@ -812,6 +987,11 @@ fn read_signature(entity: &str, fields: &Fields) -> Option<Signature> {
         created_at: Timestamp(int(fields, "created_at")?),
         updated_at: Timestamp(int(fields, "updated_at")?),
     })
+}
+
+/// The key of the `removed_at` mark of system or connection `id`.
+fn removed_at_key(id: impl fmt::Display) -> String {
+    format!("{id}/{REMOVED_AT}")
 }
 
 fn signature_entity(key: &SignatureKey) -> String {

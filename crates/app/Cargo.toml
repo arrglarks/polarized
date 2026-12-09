@@ -41,6 +41,7 @@ tokio = { version = "1", features = ["macros", "rt", "signal", "sync", "time"] }
 url = { version = "2.5", optional = true }
 
 [dev-dependencies]
+polarized-core = { path = "../core" }
 polarized-esi = { path = "../esi", features = ["fake"] }
 polarized-net = { path = "../net" }
 tempfile = "3"

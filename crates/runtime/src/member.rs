@@ -5,10 +5,11 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
-    ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, Homes, LastHome, MapDocument,
-    MapId, MapName, MapState, MassState, PeerSyncState, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, SkippedLine, System, SystemId, Timestamp, Wormhole, merge,
-    parse_scan, should_map_jump,
+    CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, Homes, LastHome,
+    MapDocument, MapId, MapName, MapState, MassState, PasteScope, PeerSyncState, Removal, Removed,
+    ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemId,
+    Timestamp, Wormhole, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
+    signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -399,6 +400,11 @@ impl Member {
     /// Connects two systems, first adding either one that isn't on the map
     /// yet (with `at` as its `added_at`). `at` is also the connection's
     /// `first_seen` if it is new. One edit: a single [`Status::Changed`].
+    ///
+    /// Add or restore (ADR 0011): a removed system or connection is brought
+    /// back, the connection as a new hole (see
+    /// [`MapDocument::add_connection`]). A jump over a connection that
+    /// exists and isn't removed writes nothing.
     pub async fn connect(
         &self,
         a: SystemId,
@@ -407,8 +413,8 @@ impl Member {
     ) -> Result<ConnectionId, MemberError> {
         self.edit(move |doc| {
             ConnectionId::new(a, b).map_err(EditError::SelfConnection)?;
-            add_if_missing(doc, a, at)?;
-            add_if_missing(doc, b, at)?;
+            doc.add_system(a, at)?;
+            doc.add_system(b, at)?;
             doc.add_connection(a, b, at)
         })
         .await
@@ -437,10 +443,11 @@ impl Member {
     }
 
     /// Adds `system` to the end of the home list, first adding it to the map
-    /// if it isn't there. Does nothing if it is already a home.
+    /// if it isn't there (or restoring it if removed). Does nothing if it
+    /// is already a home.
     pub async fn add_home(&self, system: SystemId, at: Timestamp) -> Result<(), MemberError> {
         self.edit(move |doc| {
-            add_if_missing(doc, system, at)?;
+            doc.add_system(system, at)?;
             let homes = match read(doc)?.homes {
                 Some(mut homes) => {
                     homes.add(system);
@@ -468,10 +475,11 @@ impl Member {
         .await
     }
 
-    /// Pins `system`, first adding it to the map if it isn't there.
+    /// Pins `system`, first adding it to the map if it isn't there
+    /// (or restoring it if removed).
     pub async fn pin_system(&self, system: SystemId, at: Timestamp) -> Result<(), MemberError> {
         self.edit(move |doc| {
-            add_if_missing(doc, system, at)?;
+            doc.add_system(system, at)?;
             doc.set_pinned(system, true)
         })
         .await
@@ -530,6 +538,94 @@ impl Member {
 
     pub async fn mark_collapsed(&self, id: ConnectionId, at: Timestamp) -> Result<(), MemberError> {
         self.edit(move |doc| doc.mark_collapsed(id, at)).await
+    }
+
+    /// Removes connection `id` by hand (the Connection panel's Remove, #84
+    /// §3): a cascade removal that takes everything beyond it no home
+    /// reaches, and deletes the signatures it claims in the systems that
+    /// survive. `keep` is the end to keep when neither end reaches a home
+    /// (see [`cascade_removal`]); without it that case is refused with
+    /// [`CascadeError::NoHomeReached`] and nothing is written.
+    ///
+    /// The set is worked out from the map as it is when the edit runs, and
+    /// written in one commit. Returns what was written, for undo.
+    pub async fn remove_connection(
+        &self,
+        id: ConnectionId,
+        keep: Option<SystemId>,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.write_removal(at, move |state| {
+            Ok(cascade_removal(state, id, keep)?.removing_connection(state))
+        })
+        .await
+    }
+
+    /// Removes claimed signature `key` (the × on its row, #84 §3): a
+    /// cascade removal from the connection that claims it, on either end
+    /// (see [`signature_cascade`]). Only that signature is deleted; in a
+    /// loop the one at the other end is kept. Refused with
+    /// [`CascadeError::NotClaimed`], writing nothing, if no connection on
+    /// the map claims it.
+    ///
+    /// The set is worked out from the map as it is when the edit runs, and
+    /// written in one commit. Returns what was written, for undo.
+    pub async fn remove_claimed_signature(
+        &self,
+        key: SignatureKey,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.write_removal(at, move |state| {
+            Ok(signature_cascade(state, &key)?.removing_signature(key))
+        })
+        .await
+    }
+
+    /// Removes the missing signatures `sig_ids` of `system`, as a paste's
+    /// offer does (#84 §3, §6): one cascade removal of what the claimed ones
+    /// take together (see [`missing_cascade`]), deleting every one of them.
+    /// `scope` says which of them: all, or only those that take no systems. IDs the system doesn't have are skipped.
+    ///
+    /// The set is worked out from the map as it is when the edit runs, and
+    /// written in one commit. Returns what was written, for undo.
+    pub async fn remove_missing_signatures(
+        &self,
+        system: SystemId,
+        sig_ids: Vec<SigId>,
+        scope: PasteScope,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.write_removal(at, move |state| {
+            let sig_ids = scope.signatures(state, system, &sig_ids.into_iter().collect());
+            Ok(missing_cascade(state, system, &sig_ids)?.removal())
+        })
+        .await
+    }
+
+    /// Writes the [`Removal`] that `plan` works out from the current map, in
+    /// one commit. Every cascade removal trigger goes through here; a
+    /// `plan` that refuses writes nothing.
+    async fn write_removal(
+        &self,
+        at: Timestamp,
+        plan: impl FnOnce(&MapState) -> Result<Removal, CascadeError> + Send + 'static,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.edit(move |doc| {
+            let removal = match plan(&read(doc)?) {
+                Ok(removal) => removal,
+                Err(refused) => return Ok(Err(refused)),
+            };
+            doc.remove(&removal, at).map(Ok)
+        })
+        .await
+    }
+
+    /// Undoes a cascade removal this member wrote, from the record a
+    /// trigger returned (see [`MapDocument::undo_removal`] for what is
+    /// skipped), in one commit. Refused with [`EditError::OtherEpoch`]
+    /// once the map has started a new epoch.
+    pub async fn undo_removal(&self, removed: Removed) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.undo_removal(&removed)).await
     }
 
     pub async fn upsert_signature(&self, signature: Signature) -> Result<(), MemberError> {
@@ -870,15 +966,6 @@ impl std::error::Error for UnusableScan {}
 /// document can't be read, and that can't be edited either.
 fn read(doc: &MapDocument) -> Result<MapState, EditError> {
     doc.state().map_err(|_| EditError::NotInitialised)
-}
-
-/// Adds `system` to the map unless it is already there, leaving an existing
-/// system's label, notes, pin and `added_at` alone.
-fn add_if_missing(doc: &mut MapDocument, system: SystemId, at: Timestamp) -> Result<(), EditError> {
-    if read(doc)?.systems.contains_key(&system) {
-        return Ok(());
-    }
-    doc.put_system(&System::new(system, at))
 }
 
 /// A joined map's document before its first peer: empty, in a stand-in

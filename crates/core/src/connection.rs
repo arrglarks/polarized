@@ -233,6 +233,11 @@ pub struct Connection {
     pub mass: Option<Report<MassState>>,
     /// When and by whom the connection was reported collapsed. Written once.
     pub collapsed: Option<Report>,
+    /// When a cascade removal took the connection off the map, if it is
+    /// removed (ADR 0011). A removed connection is hidden, not deleted, and
+    /// still claims its signatures. Last writer wins; no author.
+    #[serde(default)]
+    pub removed_at: Option<Timestamp>,
 }
 
 impl Connection {
@@ -247,6 +252,7 @@ impl Connection {
             eol: None,
             mass: None,
             collapsed: None,
+            removed_at: None,
         })
     }
 

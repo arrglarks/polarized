@@ -1,17 +1,20 @@
 //! Builds the `active_map_view` topic from a map's state, resolving what each
 //! card shows through static data (`polarized-sde`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use polarized_runtime::{
-    Connection, HoleType, HoleTypes, MapId, MapState, SigId, SystemId, Timestamp, Wormhole,
+    Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
+    PasteScope, SigId, SignatureKey, SystemId, Timestamp, Wormhole, cascade_removal, claimed_by,
+    is_shown, missing_cascade, signature_cascade, sparing_signatures,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
-    ConnectionLine, EstimateTimes, HoleTypeDetails, Kilograms, MapView, MassReport, Reported,
-    SignatureLine, Static, SystemCard, SystemHit, WormholeLine,
+    ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice, Kilograms,
+    MapView, MassReport, PastePreview, RemovalPreview, Reported, SignatureLine, Static, SystemCard,
+    SystemHit, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -32,6 +35,9 @@ pub(crate) fn build(
         .as_ref()
         .map(|h| h.as_slice().to_vec())
         .unwrap_or_default();
+    // Removed systems and connections are hidden (ADR 0011). A connection
+    // counts towards keeping its ends on the view even when it is hidden,
+    // so an unmarked system left without visible connections is an island.
     let connected = |id: SystemId| {
         state
             .connections
@@ -41,7 +47,9 @@ pub(crate) fn build(
     let systems = state
         .systems
         .values()
-        .filter(|s| s.pinned || homes.contains(&s.id) || connected(s.id))
+        .filter(|s| {
+            homes.contains(&s.id) || (s.removed_at.is_none() && (s.pinned || connected(s.id)))
+        })
         .map(|s| {
             let mut card = card(s.id);
             card.label = s.label.clone();
@@ -58,6 +66,7 @@ pub(crate) fn build(
                     group: sig.group.into(),
                     name: sig.name.clone(),
                     signal: sig.signal_strength,
+                    far_end: far_end(state, &homes, s.id, &sig.sig_id),
                 })
                 .collect();
             card.offered_for_removal = offers
@@ -73,6 +82,7 @@ pub(crate) fn build(
     let connections = state
         .connections
         .values()
+        .filter(|c| is_shown(state, c))
         .map(|c| connection_line(c, eol_threshold))
         .collect();
     MapView {
@@ -82,7 +92,170 @@ pub(crate) fn build(
         systems,
         connections,
         selected,
+        removal: None,
     }
+}
+
+/// The preview of removing connection `start` by hand, keeping `keep` if
+/// neither end reaches a home (#84 §2, §6). Before an end is kept, that
+/// case previews only the connection, with the choice to make.
+pub(crate) fn removal_preview(
+    state: &MapState,
+    start: ConnectionId,
+    keep: Option<SystemId>,
+) -> Result<RemovalPreview, CascadeError> {
+    let (cascade, asked) = match cascade_removal(state, start, keep) {
+        Ok(cascade) => {
+            let asked = keep.is_some() && cascade_removal(state, start, None).is_err();
+            (Some(cascade), asked)
+        }
+        Err(CascadeError::NoHomeReached { .. }) => (None, true),
+        Err(e) => return Err(e),
+    };
+    let choice = asked.then(|| KeepChoice {
+        ends: [start.low().0, start.high().0],
+        kept: cascade.as_ref().and(keep).map(|s| s.0),
+    });
+    let from = cascade
+        .as_ref()
+        .and_then(|c| {
+            c.surviving_ends
+                .iter()
+                .copied()
+                .find(|_| c.surviving_ends.len() == 1)
+        })
+        .unwrap_or(start.low());
+    let sig_id = state
+        .connections
+        .get(&start)
+        .and_then(|c| c.wormhole_in(from)?.sig_id.as_ref())
+        .map(SigId::to_string);
+    Ok(preview(start, from, sig_id, cascade.as_ref(), choice))
+}
+
+/// The preview of removing claimed signature `key` with the × on its row
+/// (#84 §6): the cascade removal from the connection that claims it, read
+/// from the signature's system ("Removing ABC-123 (to J150401)"). There is
+/// never a Keep choice: with no home reached, that system is the anchor.
+pub(crate) fn signature_removal_preview(
+    state: &MapState,
+    key: &SignatureKey,
+) -> Result<RemovalPreview, CascadeError> {
+    let cascade = signature_cascade(state, key)?;
+    let start = *cascade
+        .starts
+        .first()
+        .expect("a signature cascade starts from its connection");
+    Ok(preview(
+        start,
+        key.system_id,
+        Some(key.sig_id.to_string()),
+        Some(&cascade),
+        None,
+    ))
+}
+
+/// The preview of a paste's Remove of the missing signatures `sig_ids` of
+/// `system` (#84 §6): what those `scope` takes take together: all of them,
+/// or only those that take no systems. Read from `system`;
+/// [`CascadeError::NotClaimed`] if none of them is claimed, as that Remove
+/// is a plain delete.
+pub(crate) fn missing_removal_preview(
+    state: &MapState,
+    system: SystemId,
+    sig_ids: &BTreeSet<SigId>,
+    scope: PasteScope,
+) -> Result<RemovalPreview, CascadeError> {
+    let all = missing_cascade(state, system, sig_ids)?;
+    let Some(&first) = all.cascade.starts.first() else {
+        return Err(CascadeError::NotClaimed { system });
+    };
+    let sparing = sparing_signatures(state, system, sig_ids);
+    let split = !sparing.is_empty() && sparing.len() < all.signatures.len();
+    let shown = match scope {
+        PasteScope::All => all.clone(),
+        PasteScope::OnlySparing => missing_cascade(state, system, &sparing)?,
+    };
+    let start = shown.cascade.starts.first().copied().unwrap_or(first);
+    // Named only when the one signature going is the one claimed by
+    // `start`, so "ABC-123 (to `to`)" reads true.
+    let sig_id = match shown.signatures.iter().collect::<Vec<_>>()[..] {
+        [(one, Some(claimed))] if *claimed == start => Some(one.to_string()),
+        _ => None,
+    };
+    let mut removal = preview(start, system, sig_id, Some(&shown.cascade), None);
+    removal.paste = Some(PastePreview {
+        missing: all.signatures.keys().map(SigId::to_string).collect(),
+        sparing: split.then(|| sparing.iter().map(SigId::to_string).collect()),
+        going: shown.signatures.keys().map(SigId::to_string).collect(),
+        scope: scope.into(),
+    });
+    Ok(removal)
+}
+
+/// A [`RemovalPreview`] of `cascade` (or of only `start`, before an end is
+/// kept), read from end `from`.
+fn preview(
+    start: ConnectionId,
+    from: SystemId,
+    sig_id: Option<String>,
+    cascade: Option<&Cascade>,
+    choice: Option<KeepChoice>,
+) -> RemovalPreview {
+    let to = other_end(start, from);
+    let ids = |set: &BTreeSet<SystemId>| set.iter().map(|s| s.0).collect();
+    RemovalPreview {
+        connection: start.to_string(),
+        from: from.0,
+        to: to.0,
+        sig_id,
+        systems: cascade.map(|c| ids(&c.systems)).unwrap_or_default(),
+        connections: cascade.map_or_else(
+            || vec![start.to_string()],
+            |c| c.connections.iter().map(ConnectionId::to_string).collect(),
+        ),
+        lone_pins: cascade.map(|c| ids(&c.lone_pins)).unwrap_or_default(),
+        keep: choice,
+        paste: None,
+    }
+}
+
+/// Where signature `sig_id` in `system` leads, if a shown connection's
+/// wormhole in `system` claims it. A hidden connection still claims its
+/// signatures but leads nowhere on the view.
+fn far_end(
+    state: &MapState,
+    homes: &[SystemId],
+    system: SystemId,
+    sig_id: &SigId,
+) -> Option<FarEnd> {
+    let key = SignatureKey {
+        system_id: system,
+        sig_id: sig_id.clone(),
+    };
+    let c = state.connections.get(&claimed_by(state, &key)?)?;
+    let far = other_end(c.id, system);
+    let near_wormhole = c.wormhole_in(system)?;
+    let far_wormhole = c.wormhole_in(far)?;
+    let card = card(far);
+    Some(FarEnd {
+        connection_id: c.id.to_string(),
+        hole_type: near_wormhole.hole_type.as_ref().map(HoleType::to_string),
+        system: FarSystem {
+            id: far.0,
+            name: card.name,
+            class: card.class,
+            label: state.systems.get(&far).and_then(|s| s.label.clone()),
+            home: homes.contains(&far),
+        },
+        collapsed: c.collapsed.is_some(),
+        far_sig_id: far_wormhole.sig_id.as_ref().map(SigId::to_string),
+    })
+}
+
+/// The end of connection `id` that isn't `end`.
+fn other_end(id: ConnectionId, end: SystemId) -> SystemId {
+    if end == id.low() { id.high() } else { id.low() }
 }
 
 fn connection_line(c: &Connection, eol_threshold: Duration) -> ConnectionLine {
@@ -236,5 +409,176 @@ fn effect_name(kind: EffectKind) -> &'static str {
         EffectKind::Pulsar => "Pulsar",
         EffectKind::RedGiant => "Red Giant",
         EffectKind::WolfRayet => "Wolf-Rayet",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! What the view shows of removed systems and connections (ADR 0011).
+
+    use polarized_core::{ActorId, Homes, MapDocument, MapName, System};
+
+    use super::*;
+
+    const HOME: SystemId = SystemId(31000709);
+    const A: SystemId = SystemId(31000007);
+    const B: SystemId = SystemId(31000023);
+    const C: SystemId = SystemId(30000142);
+    const T: Timestamp = Timestamp(1_000);
+
+    /// A map with HOME as its home and the chain HOME - A - B - C.
+    fn chain() -> MapDocument {
+        let mut doc = MapDocument::create(
+            MapId([1; 16]),
+            MapName::new("Home".into()).unwrap(),
+            ActorId(vec![1; 16]),
+        );
+        for s in [HOME, A, B, C] {
+            doc.put_system(&System::new(s, T)).unwrap();
+        }
+        doc.set_homes(&Homes::new(HOME)).unwrap();
+        doc.add_connection(HOME, A, T).unwrap();
+        doc.add_connection(A, B, T).unwrap();
+        doc.add_connection(B, C, T).unwrap();
+        doc
+    }
+
+    fn view(doc: &MapDocument, selected: Option<SystemId>) -> MapView {
+        let state = doc.state().unwrap();
+        build(
+            state.meta.id,
+            &state,
+            selected,
+            &BTreeMap::new(),
+            Duration::from_secs(4 * 3600),
+        )
+    }
+
+    fn shown(view: &MapView) -> Vec<u32> {
+        let mut ids: Vec<u32> = view.systems.iter().map(|s| s.id).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    fn links(view: &MapView) -> Vec<(u32, u32)> {
+        view.connections.iter().map(|c| (c.a, c.b)).collect()
+    }
+
+    fn id(a: SystemId, b: SystemId) -> polarized_runtime::ConnectionId {
+        polarized_runtime::ConnectionId::new(a, b).unwrap()
+    }
+
+    #[test]
+    fn removed_systems_and_connections_are_hidden() {
+        let mut doc = chain();
+        doc.mark_connection_removed(id(A, B), T).unwrap();
+        doc.mark_system_removed(B, T).unwrap();
+        doc.mark_system_removed(C, T).unwrap();
+        doc.mark_connection_removed(id(B, C), T).unwrap();
+
+        let v = view(&doc, Some(B));
+        assert_eq!(shown(&v), [A.0, HOME.0]);
+        assert_eq!(links(&v), [(A.0, HOME.0)]);
+        assert_eq!(v.selected, None, "a removed system can't be selected");
+    }
+
+    #[test]
+    fn a_connection_with_a_removed_end_is_hidden() {
+        let mut doc = chain();
+        // Only C is marked: its connection to B isn't, but still goes.
+        doc.mark_system_removed(C, T).unwrap();
+
+        let v = view(&doc, None);
+        assert_eq!(shown(&v), [A.0, B.0, HOME.0]);
+        assert_eq!(links(&v), [(A.0, B.0), (A.0, HOME.0)]);
+    }
+
+    #[test]
+    fn an_unmarked_system_left_without_visible_connections_is_an_island() {
+        let mut doc = chain();
+        doc.mark_system_removed(A, T).unwrap();
+
+        let v = view(&doc, None);
+        // B keeps its connection to C; HOME stands alone.
+        assert_eq!(shown(&v), [C.0, B.0, HOME.0]);
+        assert_eq!(links(&v), [(C.0, B.0)]);
+
+        doc.mark_connection_removed(id(B, C), T).unwrap();
+        let v = view(&doc, None);
+        assert_eq!(shown(&v), [C.0, B.0, HOME.0], "B and C are islands");
+        assert!(links(&v).is_empty());
+    }
+
+    #[test]
+    fn a_home_always_shows_even_if_marked() {
+        let mut doc = chain();
+        doc.mark_system_removed(HOME, T).unwrap();
+
+        let v = view(&doc, None);
+        assert!(shown(&v).contains(&HOME.0));
+        assert!(card_of(&v, HOME).home);
+        assert!(!links(&v).contains(&(A.0, HOME.0)), "as an island");
+    }
+
+    #[test]
+    fn a_restored_system_shows_without_its_other_removed_connections() {
+        let mut doc = chain();
+        doc.mark_system_removed(B, T).unwrap();
+        doc.mark_connection_removed(id(A, B), T).unwrap();
+        doc.mark_connection_removed(id(B, C), T).unwrap();
+
+        doc.add_system(B, Timestamp(2_000)).unwrap();
+        doc.add_connection(A, B, Timestamp(2_000)).unwrap();
+
+        let v = view(&doc, None);
+        assert_eq!(shown(&v), [C.0, A.0, B.0, HOME.0]);
+        assert_eq!(links(&v), [(A.0, B.0), (A.0, HOME.0)]);
+    }
+
+    #[test]
+    fn a_signature_leads_nowhere_through_a_hidden_connection() {
+        use polarized_core::{ScanGroup, Signature, SignatureGroup};
+
+        let mut doc = chain();
+        for (system, sig) in [(A, "ABC-123"), (B, "DEF-456")] {
+            doc.upsert_signature(&Signature {
+                system_id: system,
+                sig_id: SigId::parse(sig).unwrap(),
+                scan_group: ScanGroup::CosmicSignature,
+                group: SignatureGroup::Wormhole,
+                name: None,
+                signal_strength: 100.0,
+                created_at: T,
+                updated_at: T,
+            })
+            .unwrap();
+        }
+        let claim = |sig: &str| Wormhole {
+            sig_id: Some(SigId::parse(sig).unwrap()),
+            hole_type: None,
+        };
+        doc.set_wormhole(id(A, B), A, &claim("ABC-123")).unwrap();
+        doc.set_wormhole(id(B, C), B, &claim("DEF-456")).unwrap();
+        let leads = |v: &MapView, system: SystemId| {
+            card_of(v, system).signatures[0]
+                .far_end
+                .as_ref()
+                .map(|f| f.system.id)
+        };
+        let v = view(&doc, None);
+        assert_eq!(leads(&v, A), Some(B.0));
+        assert_eq!(leads(&v, B), Some(C.0));
+
+        // A removed connection, and one whose far end is removed, lead
+        // nowhere, though they still claim their signatures.
+        doc.mark_connection_removed(id(A, B), T).unwrap();
+        doc.mark_system_removed(C, T).unwrap();
+        let v = view(&doc, None);
+        assert_eq!(leads(&v, A), None);
+        assert_eq!(leads(&v, B), None);
+    }
+
+    fn card_of(view: &MapView, id: SystemId) -> &SystemCard {
+        view.systems.iter().find(|s| s.id == id.0).unwrap()
     }
 }

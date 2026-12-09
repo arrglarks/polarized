@@ -17,12 +17,16 @@
   import {
     flowGraph,
     withCharacters,
+    withOutline,
+    withRemoval,
     type ConnectionPath,
+    type Outline,
     type SystemNode,
   } from "./flow";
   import { isTextEntry } from "./paste";
   import { placePresence } from "./presence";
   import PresenceList from "./PresenceList.svelte";
+  import RemovalBar from "./RemovalBar.svelte";
   import { subscribe } from "./topic";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
@@ -72,6 +76,9 @@
     ),
   );
 
+  // The connection and far system a hovered signature row outlines.
+  let outline = $state<Outline | null>(null);
+
   const selectedCard = $derived(
     view.systems.find((s) => s.id === selected) ?? null,
   );
@@ -81,8 +88,20 @@
   $effect(() => {
     const graph = flowGraph(view, selected);
     untrack(() => {
-      nodes = withCharacters(graph.nodes, placed.onCards);
-      edges = graph.edges;
+      const outlined = withOutline(graph.nodes, graph.edges, outline);
+      const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
+      nodes = withCharacters(marked.nodes, placed.onCards);
+      edges = marked.edges;
+    });
+  });
+
+  // Hovering a signature row outlines without laying the map out again.
+  $effect(() => {
+    const o = outline;
+    untrack(() => {
+      const outlined = withOutline(nodes, edges, o);
+      nodes = outlined.nodes;
+      edges = outlined.edges;
     });
   });
 
@@ -165,6 +184,15 @@
   </div>
 
   <div class="canvas">
+    {#if view.removal}
+      <RemovalBar
+        mapId={view.map_id}
+        removal={view.removal}
+        {nameOf}
+        characters={presence?.map_id === view.map_id ? presence.characters : []}
+        {onError}
+      />
+    {/if}
     {#if view.systems.length === 0}
       <p class="hint">
         Add a home to start the map, then select a system to connect it to
@@ -217,6 +245,7 @@
         card={selectedCard}
         onClose={() => select(null)}
         {onError}
+        onOutline={(o) => (outline = o)}
       />
     {/key}
   {/if}
@@ -299,6 +328,42 @@
 
   .canvas :global(.svelte-flow__edge) {
     cursor: pointer;
+  }
+
+  /* A hovered signature row's connection and far system. */
+  .canvas :global(.svelte-flow__edge.outlined .svelte-flow__edge-path) {
+    stroke: var(--accent);
+    stroke-width: 4;
+  }
+
+  .canvas :global(.svelte-flow__node.outlined) {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 8px;
+  }
+
+  /* A previewed cascade removal: what it takes is struck out in red, and
+     a pin it leaves alone gets a dotted outline (#84 §6). */
+  .canvas :global(.svelte-flow__node.removing) {
+    opacity: 0.55;
+    outline: 2px dashed var(--danger);
+    outline-offset: 3px;
+    border-radius: 8px;
+  }
+
+  .canvas :global(.svelte-flow__node.removing .name) {
+    text-decoration: line-through;
+  }
+
+  .canvas :global(.svelte-flow__node.lone-pin) {
+    outline: 2px dotted var(--muted);
+    outline-offset: 3px;
+    border-radius: 8px;
+  }
+
+  .canvas :global(.svelte-flow__edge.removing .svelte-flow__edge-path) {
+    stroke: var(--danger);
+    stroke-dasharray: 6 4;
   }
 
   .canvas :global(.svelte-flow__edge.cross-link path) {

@@ -1,12 +1,14 @@
 //! The selected system, the scanner paste into it, the offer to remove
-//! signatures a scan didn't contain, and signatures edited by hand (#43).
+//! signatures a scan didn't contain, signatures edited by hand (#43), and
+//! where each claimed signature's wormhole leads (#88).
 
 use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    MapView, Notice, ScanGroup, SignatureGroup, SignatureLine, SystemCard, UiMapId,
+    FarEnd, FarSystem, MapView, Notice, ScanGroup, SignatureGroup, SignatureLine, SystemCard,
+    UiMapId,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -159,6 +161,7 @@ async fn pasting_a_scan_adds_its_signatures_and_names_the_system() {
             group: SignatureGroup::Wormhole,
             name: Some("Unstable Wormhole".into()),
             signal: 100.0,
+            far_end: None,
         }
     );
     assert_eq!(sig_ids(&card), ["ABC-123", "DEF-456", "GHI-789"]);
@@ -375,6 +378,7 @@ async fn signatures_edited_by_hand_survive_a_restart() {
             group: SignatureGroup::Gas,
             name: Some("Bountiful Frontier Reservoir".into()),
             signal: 0.0,
+            far_end: None,
         }]
     );
     shell.shutdown().await;
@@ -382,4 +386,134 @@ async fn signatures_edited_by_hand_survive_a_restart() {
     let reopened = open(tmp.path()).await;
     assert_eq!(card(&reopened, J123555).await.signatures, before.signatures);
     reopened.shutdown().await;
+}
+
+/// A shell with an active map whose only home is J123555, connected to
+/// J105443, with the full scan pasted into J123555.
+async fn with_connection(dir: &Path) -> (Shell<Recorder>, UiMapId, String) {
+    let shell = open(dir).await;
+    let id = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(id.clone(), J123555).await.unwrap();
+    shell.connect(id.clone(), J123555, J105443).await.unwrap();
+    shell
+        .paste_scan(id.clone(), Some(J123555), FULL_SCAN.into())
+        .await
+        .unwrap();
+    (shell, id, format!("{J105443}:{J123555}"))
+}
+
+fn far_end<'a>(card: &'a SystemCard, sig_id: &str) -> Option<&'a FarEnd> {
+    card.signatures
+        .iter()
+        .find(|s| s.sig_id == sig_id)
+        .unwrap()
+        .far_end
+        .as_ref()
+}
+
+#[tokio::test]
+async fn a_claimed_signature_carries_where_its_wormhole_leads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id, conn) = with_connection(tmp.path()).await;
+    shell
+        .set_wormhole(
+            id.clone(),
+            conn.clone(),
+            J123555,
+            Some("ABC-123".into()),
+            Some("N062".into()),
+        )
+        .await
+        .unwrap();
+    shell
+        .set_wormhole(
+            id.clone(),
+            conn.clone(),
+            J105443,
+            Some("XYZ-987".into()),
+            Some("K162".into()),
+        )
+        .await
+        .unwrap();
+    shell
+        .set_label_and_notes(id.clone(), J105443, Some("Farm".into()), None)
+        .await
+        .unwrap();
+
+    let home = card(&shell, J123555).await;
+    assert_eq!(
+        far_end(&home, "ABC-123"),
+        Some(&FarEnd {
+            connection_id: conn.clone(),
+            hole_type: Some("N062".into()),
+            system: FarSystem {
+                id: J105443,
+                name: "J105443".into(),
+                class: Some("C1".into()),
+                label: Some("Farm".into()),
+                home: false,
+            },
+            collapsed: false,
+            far_sig_id: Some("XYZ-987".into()),
+        })
+    );
+    assert_eq!(far_end(&home, "DEF-456"), None, "unclaimed");
+    assert_eq!(far_end(&home, "GHI-789"), None, "an anomaly");
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_far_end_shows_a_collapsed_connection_and_a_home() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id, conn) = with_connection(tmp.path()).await;
+    shell
+        .set_signature(
+            id.clone(),
+            J105443,
+            "XYZ-987".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    // Only the far side is known: the home's end has no sig ID or type.
+    shell
+        .set_wormhole(
+            id.clone(),
+            conn.clone(),
+            J105443,
+            Some("XYZ-987".into()),
+            None,
+        )
+        .await
+        .unwrap();
+    shell
+        .mark_collapsed(id.clone(), conn.clone())
+        .await
+        .unwrap();
+
+    let far = card(&shell, J105443).await;
+    assert_eq!(
+        far_end(&far, "XYZ-987"),
+        Some(&FarEnd {
+            connection_id: conn.clone(),
+            hole_type: None,
+            system: FarSystem {
+                id: J123555,
+                name: "J123555".into(),
+                class: Some("C2".into()),
+                label: None,
+                home: true,
+            },
+            collapsed: true,
+            far_sig_id: None,
+        })
+    );
+    assert_eq!(
+        far_end(&card(&shell, J123555).await, "ABC-123"),
+        None,
+        "the home's ABC-123 isn't the connection's wormhole"
+    );
+    shell.shutdown().await;
 }

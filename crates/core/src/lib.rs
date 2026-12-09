@@ -14,8 +14,9 @@
 //! - [`DocumentId`] (map ID plus [`Epoch`]) identifies a map document and is
 //!   held outside it.
 //!
-//! Systems and connections have no delete or removal state: connections are
-//! marked collapsed, and pruning happens only in a re-base (ADR 0002).
+//! Systems and connections are never deleted: connections are marked
+//! collapsed, a cascade removal marks what it takes `removed_at` (hidden on
+//! read, ADR 0011), and pruning happens only in a re-base (ADR 0002).
 //! Presence, layout and roles are never part of the map.
 //!
 //! # Map document
@@ -25,12 +26,17 @@
 //! messages per [`PeerSyncState`]. It knows nothing about transports.
 
 pub use actor::ActorId;
+pub use cascade::{
+    Cascade, CascadeError, Mark, Marked, MissingCascade, PasteScope, Removal, Removed,
+    cascade_removal, cascade_removal_from, claimed_by, is_shown, missing_cascade,
+    signature_cascade, sparing_signatures,
+};
 pub use connection::{
     Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,
     SelfConnection, Wormhole,
 };
 pub use document::{
-    EditError, Heads, LoadError, MapDocument, MapState, PeerSyncState, ReadError, SyncError,
+    EditError, Heads, LoadError, MapDocument, MapState, MarkOp, PeerSyncState, ReadError, SyncError,
 };
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use scan::{
@@ -45,6 +51,7 @@ pub use wormhole::{
 };
 
 pub mod actor;
+pub mod cascade;
 pub mod connection;
 pub mod document;
 pub mod map;
