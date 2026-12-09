@@ -61,7 +61,7 @@ impl<S: Sink> Shell<S> {
         member.set_switch(id, on).await?;
         self.push_characters();
         self.shared.view_changed.notify_one();
-        self.shared.presence_changed.notify_one();
+        self.shared.presence_may_have_changed();
         Ok(SwitchOutcome::Switched)
     }
 
@@ -121,7 +121,7 @@ impl<S: Sink> Shell<S> {
             self.shared.entry(&model, logged_in)
         };
         self.shared.view_changed.notify_one();
-        self.shared.presence_changed.notify_one();
+        self.shared.presence_may_have_changed();
         Ok(entry)
     }
 
@@ -144,7 +144,7 @@ impl<S: Sink> Shell<S> {
             self.shared.push_characters(&model);
         }
         self.shared.view_changed.notify_one();
-        self.shared.presence_changed.notify_one();
+        self.shared.presence_may_have_changed();
         saved?;
         Ok(())
     }

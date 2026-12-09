@@ -3,60 +3,21 @@
 
 import { appTest, sharedTest } from "../lib/harness.js";
 import {
+  addHome,
   assert,
+  closePeers,
   createMap,
-  fitView,
-  searchAndPick,
-  waitForCard,
+  openJoin,
+  openPeers,
   waitForNotice,
   waitForSwitcher,
+  waitForSyncedCard,
   waitForText,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
 const AMARR = 30002187;
 const J214534 = 31000100;
-
-/** Opens the active map's peers menu if it is closed, and returns its panel. */
-async function openPeers(browser) {
-  const button = await browser.$("//button[starts-with(normalize-space(.), 'Peers:')]");
-  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
-  const panel = await browser.$(".peers-panel");
-  await panel.waitForDisplayed();
-  return panel;
-}
-
-async function closePeers(browser) {
-  const button = await browser.$("//button[starts-with(normalize-space(.), 'Peers:')]");
-  if ((await button.getAttribute("aria-expanded")) === "true") await button.click();
-}
-
-/** Opens the join dialog from the empty state or the header. */
-async function openJoin(browser) {
-  const empty = await browser.$("button=Join a map");
-  const button = (await empty.isExisting()) ? empty : await browser.$("button=Join map");
-  await button.click();
-  const dialog = await browser.$("dialog[open]");
-  await dialog.waitForDisplayed();
-  return dialog;
-}
-
-async function addHome(browser, name, id) {
-  await searchAndPick(browser, "Add a home", name);
-  await fitView(browser);
-  await waitForCard(browser, id);
-}
-
-/** Waits for a card that arrives by sync, fitting the view as it may land off screen. */
-async function waitForSyncedCard(browser, id) {
-  await browser.waitUntil(
-    async () => {
-      await fitView(browser);
-      return (await browser.$(`.svelte-flow__node[data-id="${id}"]`)).isDisplayed();
-    },
-    { timeout: 30000, timeoutMsg: `system ${id} never arrived by sync` },
-  );
-}
 
 sharedTest("a map is shared by invite, edited on both sides, and left", "sharing", async (a, b) => {
   const ba = a.browser;

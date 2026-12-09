@@ -104,7 +104,7 @@ impl<S: Sink> Shell<S> {
         // In case it arrived before its status was watched.
         self.shared.map_changed(&member).await;
         self.shared.view_changed.notify_one();
-        self.shared.presence_changed.notify_one();
+        self.shared.presence_may_have_changed();
         Ok(id.into())
     }
 
@@ -147,7 +147,7 @@ impl<S: Sink> Shell<S> {
             self.shared.push_characters(&model);
         }
         self.shared.view_changed.notify_one();
-        self.shared.presence_changed.notify_one();
+        self.shared.presence_may_have_changed();
         left.map_err(leave_error)?;
         remembered?;
         Ok(())

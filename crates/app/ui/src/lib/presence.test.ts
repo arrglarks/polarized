@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { PresenceEntry } from "./bindings";
-import { isStale, placePresence, shipText, staleText } from "./presence";
+import { isStale, placePresence, shipText, staleAge, staleText } from "./presence";
 
 const now = 1_800_000_000_000;
 
@@ -52,14 +52,15 @@ describe("placePresence", () => {
 
 describe("isStale", () => {
   test("our own character is stale only when Rust says polling it fails", () => {
-    expect(isStale(entry({ last_heard_at: now - 3_600_000 }), now)).toBe(false);
-    expect(isStale(entry({ stale: true }), now)).toBe(true);
+    expect(isStale(entry({ last_heard_at: now - 3_600_000 }))).toBe(false);
+    expect(isStale(entry({ stale: true }))).toBe(true);
   });
 
-  test("a peer's character is stale 150 s after it was last heard", () => {
-    const peer = (last_heard_at: number) => entry({ ours: false, last_heard_at });
-    expect(isStale(peer(now - 149_999), now)).toBe(false);
-    expect(isStale(peer(now - 150_000), now)).toBe(true);
+  test("a peer's character is stale only when Rust says so, however old", () => {
+    // Rust marks it stale 150 s after its last snapshot or as soon as its
+    // connection drops (ADR 0008).
+    expect(isStale(entry({ ours: false, last_heard_at: now - 3_600_000 }))).toBe(false);
+    expect(isStale(entry({ ours: false, last_heard_at: now, stale: true }))).toBe(true);
   });
 });
 
@@ -70,8 +71,17 @@ describe("staleText", () => {
 
   test("says how long ago a peer's character was last heard from", () => {
     const peer = (last_heard_at: number) => entry({ ours: false, last_heard_at });
+    expect(staleText(peer(now - 20_000), now)).toBe("last heard just now");
     expect(staleText(peer(now - 150_000), now)).toBe("last heard 3 min ago");
     expect(staleText(peer(now - 3 * 3_600_000), now)).toBe("last heard 3 h ago");
+  });
+});
+
+describe("staleAge", () => {
+  test("says briefly how long ago a peer's character was last heard from", () => {
+    const peer = (last_heard_at: number) => entry({ ours: false, last_heard_at });
+    expect(staleAge(peer(now - 20_000), now)).toBe("just now");
+    expect(staleAge(peer(now - 150_000), now)).toBe("3 min ago");
   });
 });
 

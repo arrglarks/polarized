@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Characters that aren't on a system card: offline, or in a system the
-  // map doesn't show. Peers' characters join this list in M2.
+  // Characters that aren't on a system card, ours and peers': offline, or
+  // in a system the map doesn't show. A stale peer's shows its age.
   import type { PresenceEntry } from "./bindings";
   import { clock } from "./clock.svelte";
   import { staleText, isStale, shipText } from "./presence";
@@ -12,7 +12,7 @@
 {#if entries.length > 0}
   <ul class="presence-list" aria-label="Characters not on the map">
     {#each entries as e (e.character_id)}
-      {@const stale = isStale(e, now)}
+      {@const stale = isStale(e)}
       <li class:stale class:offline={!e.online} title={stale ? staleText(e, now) : undefined}>
         <span class="name">{e.name}</span>
         {#if !e.online}
@@ -21,6 +21,7 @@
           <span class="where">{e.system_name}</span>
         {/if}
         {#if shipText(e) !== ""}<span class="ship">{shipText(e)}</span>{/if}
+        {#if stale && !e.ours}<span class="age">{staleText(e, now)}</span>{/if}
       </li>
     {/each}
   </ul>
@@ -57,7 +58,8 @@
     font-weight: 600;
   }
 
-  .ship {
+  .ship,
+  .age {
     color: var(--muted);
   }
 </style>

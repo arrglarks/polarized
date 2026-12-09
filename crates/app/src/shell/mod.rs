@@ -403,7 +403,7 @@ impl<S: Sink> Shell<S> {
             self.shared.push_characters(&model);
         }
         self.shared.view_changed.notify_one();
-        self.shared.presence_changed.notify_one();
+        self.shared.presence_may_have_changed();
         Ok(id.into())
     }
 
@@ -420,6 +420,7 @@ impl<S: Sink> Shell<S> {
         self.push_installation(&model);
         self.push_maps(&model);
         self.shared.view_changed.notify_one();
+        // What is shared with peers doesn't change, only what is shown.
         self.shared.presence_changed.notify_one();
         Ok(())
     }
@@ -648,12 +649,26 @@ async fn push_views<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
     }
 }
 
-/// Follows `member`'s status stream until it closes.
+/// Follows `member`'s status stream until it closes, and its peers'
+/// presence for the `presence` topic.
 fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
     let mut status = member.status();
+    let mut presence = member.presence();
     tokio::spawn(async move {
+        let mut presence_open = true;
         loop {
-            match status.recv().await {
+            let received = tokio::select! {
+                received = status.recv() => received,
+                changed = presence.changed(), if presence_open => {
+                    match changed {
+                        // The pusher compares with what it last pushed.
+                        Ok(()) => shared.presence_changed.notify_one(),
+                        Err(_) => presence_open = false,
+                    }
+                    continue;
+                }
+            };
+            match received {
                 Ok(Status::Changed { .. }) => shared.map_changed(&member).await,
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     shared.map_changed(&member).await;

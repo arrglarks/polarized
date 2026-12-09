@@ -1,0 +1,276 @@
+//! Peers' characters on the map (#55): each installation shares its
+//! switched-on characters with the map's peers, and the `presence` topic
+//! merges them with our own. Installations share an in-memory network
+//! instead of Tor.
+
+use std::any::Any;
+use std::future::Future;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use polarized_app::topic::{CharacterId, PresenceEntry, UiMapId};
+use polarized_app::{Clipboard, Login, Network, Shell, Sink, TorStatus, UiEvent};
+use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, NoBrowser};
+use polarized_esi::{EsiConfig, SsoConfig};
+use polarized_runtime::MemoryNetwork;
+use tokio::sync::watch;
+
+const ARR: u64 = 2112625428;
+const BEE: u64 = 2112625429;
+const J123555: u32 = 31000709;
+const J105443: u32 = 31000007;
+
+/// Records every push, in order.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
+
+impl Sink for Recorder {
+    fn emit<E: UiEvent>(&self, event: &E) {
+        self.0
+            .lock()
+            .unwrap()
+            .push((E::NAME, Box::new(event.clone())));
+    }
+}
+
+/// A clipboard shared between the test and the shell's clipboard thread.
+#[derive(Clone, Default)]
+struct FakeClipboard(Arc<Mutex<Option<String>>>);
+
+impl Clipboard for FakeClipboard {
+    fn read_text(&mut self) -> Result<Option<String>, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn write_text(&mut self, text: &str) -> Result<(), String> {
+        *self.0.lock().unwrap() = Some(text.to_owned());
+        Ok(())
+    }
+}
+
+/// One installation on the test network.
+async fn open(dir: &Path, network: &MemoryNetwork, login: Login) -> Shell<Recorder> {
+    let (_tor, status) = watch::channel(TorStatus::Ready);
+    let network = Network {
+        transport: Arc::new(network.transport()),
+        tor: status,
+    };
+    Shell::open_with_network(dir, Recorder::default(), login, network)
+        .await
+        .unwrap()
+}
+
+fn offline_login() -> Login {
+    Login {
+        config: SsoConfig::eve("unused"),
+        esi: EsiConfig::eve(),
+        keychain: Arc::new(MemoryKeychain::default()),
+        browser: Arc::new(NoBrowser),
+    }
+}
+
+fn sso_login(sso: &FakeSso) -> Login {
+    Login {
+        config: sso.config(),
+        esi: sso.esi_config(),
+        keychain: Arc::new(MemoryKeychain::default()),
+        browser: Arc::new(sso.browser()),
+    }
+}
+
+/// How long a test waits for something the in-memory network makes near
+/// instant.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Polls `check` until it returns `Some`.
+async fn eventually<T, F: Future<Output = Option<T>>>(
+    what: &str,
+    mut check: impl FnMut() -> F,
+) -> T {
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    loop {
+        if let Some(value) = check().await {
+            return value;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "gave up waiting for {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A (with the fake EVE) creates a map with homes J123555 and J105443, and
+/// B joins it.
+struct Pair {
+    sso: FakeSso,
+    a: Shell<Recorder>,
+    b: Shell<Recorder>,
+    map: UiMapId,
+    /// The time A's next poll pretends it is: each one 5 s on.
+    clock: Mutex<SystemTime>,
+    _dir: tempfile::TempDir,
+}
+
+impl Pair {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let network = MemoryNetwork::new();
+        let sso = FakeSso::start().await;
+        let a = open(&dir.path().join("a"), &network, sso_login(&sso)).await;
+        let clipboard = FakeClipboard::default();
+        a.watch_clipboard_every(clipboard.clone(), Duration::from_millis(10));
+        let map = a.create_map("Chain".into()).await.unwrap();
+        a.add_home(map.clone(), J123555).await.unwrap();
+        a.add_home(map.clone(), J105443).await.unwrap();
+        a.copy_invite(map.clone()).await.unwrap();
+        let invite = clipboard.0.lock().unwrap().clone().unwrap();
+
+        let b = open(&dir.path().join("b"), &network, offline_login()).await;
+        b.join_map(invite).await.unwrap();
+        Self {
+            sso,
+            a,
+            b,
+            map,
+            clock: Mutex::new(SystemTime::now()),
+            _dir: dir,
+        }
+    }
+
+    /// Logs a character in to A, flying in space in `system`.
+    async fn log_in(&self, id: u64, name: &str, system: u32) {
+        self.sso.set_character(id, FakeCharacter::in_space(system));
+        self.sso.will_log_in(id, name);
+        self.a.login_character().await.unwrap();
+        self.poll_a().await;
+    }
+
+    /// A polls the fake ESI, 5 s after its last poll.
+    async fn poll_a(&self) {
+        let at = {
+            let mut clock = self.clock.lock().unwrap();
+            *clock += Duration::from_secs(5);
+            *clock
+        };
+        self.a.poll_characters_at(at).await;
+    }
+
+    /// B's `presence` topic entry for `id`, once `check` holds for it.
+    async fn in_b(
+        &self,
+        id: u64,
+        what: &str,
+        check: impl Fn(&PresenceEntry) -> bool,
+    ) -> PresenceEntry {
+        eventually(what, || async {
+            let presence = self.b.get_presence();
+            assert_eq!(presence.map_id.as_ref(), Some(&self.map));
+            presence
+                .characters
+                .into_iter()
+                .find(|c| c.character_id == CharacterId(id))
+                .filter(|c| check(c))
+        })
+        .await
+    }
+
+    async fn gone_from_b(&self, id: u64, what: &str) {
+        eventually(what, || async {
+            (!self
+                .b
+                .get_presence()
+                .characters
+                .iter()
+                .any(|c| c.character_id == CharacterId(id)))
+            .then_some(())
+        })
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_character_switched_on_in_one_installation_is_present_in_its_peer_and_moves() {
+    let pair = Pair::new().await;
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+
+    let seen = pair
+        .in_b(ARR, "A's character in B", |c| c.system_id == Some(J123555))
+        .await;
+    assert_eq!(seen.name, "Arr Glarks");
+    assert!(!seen.ours, "a peer's character");
+    assert!(seen.online);
+    assert_eq!(seen.system_name.as_deref(), Some("J123555"));
+    assert_eq!(seen.ship_type_name.as_deref(), Some("Heron"));
+    assert_eq!(seen.ship_name.as_deref(), Some("Scout"));
+    assert!(!seen.stale);
+
+    pair.sso
+        .update_character(ARR, |p| p.solar_system_id = J105443);
+    pair.poll_a().await;
+    pair.in_b(ARR, "A's character to move in B", |c| {
+        c.system_id == Some(J105443)
+    })
+    .await;
+    assert!(pair.b.get_presence().characters.len() == 1, "listed once");
+    pair.a.shutdown().await;
+    pair.b.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_presence_topic_merges_our_characters_with_the_peers_by_name() {
+    let pair = Pair::new().await;
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.in_b(ARR, "A's character in B", |_| true).await;
+
+    // B now sees A's characters; A sees none of B's (B has none), but its
+    // own are still there.
+    let a_presence = pair.a.get_presence();
+    assert_eq!(a_presence.characters.len(), 1);
+    assert!(a_presence.characters[0].ours);
+
+    pair.log_in(BEE, "Aardvark", J105443).await;
+    eventually("both of A's characters in B, by name", || async {
+        let names: Vec<_> = pair
+            .b
+            .get_presence()
+            .characters
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        (names == ["Aardvark", "Arr Glarks"]).then_some(())
+    })
+    .await;
+    pair.a.shutdown().await;
+    pair.b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_character_switched_off_disappears_from_the_peer() {
+    let pair = Pair::new().await;
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.in_b(ARR, "A's character in B", |_| true).await;
+
+    pair.a
+        .set_character_switch(CharacterId(ARR), pair.map.clone(), false)
+        .await
+        .unwrap();
+    pair.gone_from_b(ARR, "the switched-off character to leave B")
+        .await;
+    pair.a.shutdown().await;
+    pair.b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_peer_that_quits_takes_its_characters_with_it_at_once() {
+    let pair = Pair::new().await;
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.in_b(ARR, "A's character in B", |_| true).await;
+
+    pair.a.shutdown().await;
+    let quit = tokio::time::Instant::now();
+    pair.gone_from_b(ARR, "A's character to leave B").await;
+    assert!(quit.elapsed() < Duration::from_secs(2));
+    pair.b.shutdown().await;
+}

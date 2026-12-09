@@ -423,13 +423,12 @@ export type PeerLine =
 { kind: "Refused"; reason: string };
 
 /**
- *  Topic `presence`: who is where in the active map. In M1 these are only
- *  our own characters switched on for it, from ESI polling; peers'
- *  characters join in M2. Pushed only when it changes, at most once a
- *  second. Nothing here is ever written to the map.
+ *  Topic `presence`: who is where in the active map. Our own characters
+ *  switched on for it, from ESI polling, and the characters its peers share
+ *  with us, from the member's presence stream. Pushed only when it changes,
+ *  at most once a second. Nothing here is ever written to the map.
  * 
- *  Time passing alone never changes it: the UI works out staleness from
- *  `last_heard_at`.
+ *  The UI never works out staleness itself: each entry's `stale` says it.
  */
 export type Presence = {
 	/**  The map this is for (the active map), or `null` when there is none. */
@@ -454,17 +453,19 @@ export type PresenceEntry = {
 	ship_type_name: string | null,
 	ship_name: string | null,
 	/**
-	 *  When this entry last changed. Rust pushes presence only when it
-	 *  changes (ADR 0008), so for our own characters this is not a sign of
-	 *  life: a character sitting still keeps its old time. Peers' entries
-	 *  (M2) are refreshed by their heartbeat, and the UI ages those.
+	 *  For our own characters, when this entry last changed. Rust pushes
+	 *  presence only when it changes (ADR 0008), so this is not a sign of
+	 *  life: a character sitting still keeps its old time. For a peer's
+	 *  character, when its last snapshot arrived (peers send one at least
+	 *  every minute); the UI shows a stale one's age from it.
 	 */
 	last_heard_at: UtcMillis,
 	/**
-	 *  Polling this character isn't working, so the entry may be out of
-	 *  date: its status is `TokenExpired`, `EsiError` or `Offline`. Always
-	 *  `false` for a peer's entry, whose staleness the UI works out from
-	 *  `last_heard_at`.
+	 *  The entry may be out of date. Ours: polling this character isn't
+	 *  working (its status is `TokenExpired`, `EsiError` or `Offline`). A
+	 *  peer's: nothing heard from the peer for 150 s, or its connection
+	 *  dropped. A peer's characters are removed 10 min after its last
+	 *  snapshot.
 	 */
 	stale: boolean,
 };

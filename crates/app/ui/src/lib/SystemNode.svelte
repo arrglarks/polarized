@@ -2,7 +2,7 @@
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
   import type { SystemNode } from "./flow";
   import { clock } from "./clock.svelte";
-  import { staleText, isStale, shipText } from "./presence";
+  import { staleAge, staleText, isStale, shipText } from "./presence";
 
   let { data, selected }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
@@ -16,7 +16,7 @@
       .map((p) => {
         const ship = shipText(p);
         const line = ship === "" ? p.name : `${p.name}: ${ship}`;
-        return isStale(p, now) ? `${line} (${staleText(p, now)})` : line;
+        return isStale(p) ? `${line} (${staleText(p, now)})` : line;
       })
       .join("\n"),
   );
@@ -57,9 +57,13 @@
       {/if}
     </div>
     {#if first}
-      <div class="characters" class:stale={isStale(first, now)} title={charactersTitle}>
+      <div class="characters" class:stale={isStale(first)} title={charactersTitle}>
         <span class="character">{first.name}</span>
-        <span class="ship">{shipText(first)}</span>
+        {#if isStale(first) && !first.ours}
+          <span class="age" title={staleText(first, now)}>{staleAge(first, now)}</span>
+        {:else}
+          <span class="ship">{shipText(first)}</span>
+        {/if}
         {#if characters.length > 1}<span class="more">+{characters.length - 1}</span>{/if}
       </div>
     {/if}
@@ -191,7 +195,8 @@
     color: var(--accent);
   }
 
-  .ship {
+  .ship,
+  .age {
     color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
