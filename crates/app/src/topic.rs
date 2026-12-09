@@ -50,7 +50,7 @@ impl From<polarized_runtime::MapId> for UiMapId {
     }
 }
 
-/// Topic `installation`: installation-wide state. Tor status joins it in M2.
+/// Topic `installation`: installation-wide state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
 pub struct Installation {
     /// The map shown in the main view, or `null` when there are no maps.
@@ -58,10 +58,45 @@ pub struct Installation {
     /// How long before a wormhole's estimated expiry it counts as end of
     /// life, in minutes. An installation setting, 240 (4 h) by default.
     pub eol_threshold_minutes: u32,
+    /// How far Tor has got. Maps work offline whatever it says; peers are
+    /// only reached once it is `Ready`.
+    pub tor: TorState,
+}
+
+/// Tor's progress, in the [`Installation`] topic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum TorState {
+    /// Connecting to the Tor network; `percent` is an estimate.
+    Bootstrapping { percent: u8 },
+    /// Connected: maps' onion services are up and peers are dialed.
+    Ready,
+    /// The last attempt failed; the next one starts at `retrying_at`.
+    Failed { retrying_at: UtcMillis },
+}
+
+/// Not started yet.
+impl Default for TorState {
+    fn default() -> Self {
+        Self::Bootstrapping { percent: 0 }
+    }
+}
+
+impl From<polarized_net_arti::TorStatus> for TorState {
+    fn from(status: polarized_net_arti::TorStatus) -> Self {
+        use polarized_net_arti::TorStatus;
+        match status {
+            TorStatus::Bootstrapping { percent } => Self::Bootstrapping { percent },
+            TorStatus::Ready => Self::Ready,
+            TorStatus::Failed { retrying_at } => Self::Failed {
+                retrying_at: UtcMillis::from(retrying_at),
+            },
+        }
+    }
 }
 
 /// Topic `maps`: every map this installation is in, ordered by name
-/// (ignoring case). Peer and sync fields join it in M2.
+/// (ignoring case), with how it stands with its peers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
 pub struct Maps {
     pub maps: Vec<MapEntry>,
@@ -75,6 +110,55 @@ pub struct MapEntry {
     /// Whether this is the active map. Exactly one entry is active when there
     /// are any maps.
     pub active: bool,
+    /// Whether the map's document is here. A joined map has none until its
+    /// first sync with a peer; until then it can't be shown or edited, and
+    /// `name` is the one from the invite.
+    pub arrived: bool,
+    /// Peers with a sync session running now.
+    pub reachable_peers: u32,
+    /// Peers this member tries to reach (see `GLOSSARY.md`, known peer).
+    pub known_peers: u32,
+    /// When this member last held the same map as some peer, since the app
+    /// started.
+    pub last_synced_at: Option<UtcMillis>,
+    /// Why some peer won't sync with this member, such as being on another
+    /// epoch of the map, as a sentence for the user.
+    pub refusal: Option<String>,
+}
+
+/// Topic `active_map_peers`: every peer of the active map, by address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct ActiveMapPeers {
+    /// The active map, or `null` when there are no maps.
+    pub map_id: Option<UiMapId>,
+    pub peers: Vec<PeerEntry>,
+}
+
+/// One peer in the [`ActiveMapPeers`] topic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PeerEntry {
+    /// The peer's onion address in this map.
+    pub address: String,
+    /// The start of the address, for showing: `abcdefgh…onion`.
+    pub short_address: String,
+    pub state: PeerLine,
+    /// When the two last held the same map, since the app started.
+    pub synced_at: Option<UtcMillis>,
+}
+
+/// How this member stands with one peer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum PeerLine {
+    /// Being dialed, or waiting to be (such as while Tor starts).
+    Connecting,
+    /// A sync session is running.
+    Connected,
+    /// Couldn't be reached, or the connection dropped, at `since`. It is
+    /// dialed again every minute.
+    Unreachable { since: UtcMillis },
+    /// Reachable, but the two won't sync; `reason` says why.
+    Refused { reason: String },
 }
 
 /// A one-off message for the user, not state: shown once and forgotten.
@@ -142,6 +226,15 @@ pub struct UtcMillis(pub i64);
 impl From<polarized_runtime::Timestamp> for UtcMillis {
     fn from(t: polarized_runtime::Timestamp) -> Self {
         Self(t.unix_millis())
+    }
+}
+
+impl From<std::time::SystemTime> for UtcMillis {
+    fn from(t: std::time::SystemTime) -> Self {
+        let millis = t
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        Self(i64::try_from(millis).unwrap_or(i64::MAX))
     }
 }
 

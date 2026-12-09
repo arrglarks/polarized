@@ -1,0 +1,291 @@
+//! Sharing maps: Tor status, invites, joining and leaving, and how each map
+//! stands with its peers (the `maps` and `active_map_peers` topics).
+
+use polarized_net_arti::TorStatus;
+use polarized_runtime::{
+    Invite, InviteError, JoinError, LeaveError, Offline, PeerState, Transport,
+};
+use tokio::sync::watch;
+
+use super::*;
+use crate::topic::{PeerEntry, PeerLine};
+
+/// How long [`Shell::copy_invite`] waits for the map's onion service to come
+/// up, since the invite starts with its address. Tor creates the address
+/// before it has bootstrapped, so this is only reached when the service
+/// can't be started at all.
+pub const INVITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How the installation reaches peers: the transport its maps listen and
+/// dial on, and how far Tor has got, for the `installation` topic.
+pub struct Network {
+    pub transport: Arc<dyn Transport>,
+    pub tor: watch::Receiver<TorStatus>,
+}
+
+impl Network {
+    /// No network: maps never reach a peer, and Tor never gets past
+    /// bootstrapping. For tests of everything but sharing.
+    pub fn offline() -> Self {
+        let (_, tor) = watch::channel(TorStatus::Bootstrapping { percent: 0 });
+        Self {
+            transport: Arc::new(Offline),
+            tor,
+        }
+    }
+}
+
+impl<S: Sink> Shell<S> {
+    /// The `active_map_peers` topic's current value.
+    pub fn get_active_map_peers(&self) -> topic::ActiveMapPeers {
+        self.shared.peers_topic(&self.model())
+    }
+
+    /// Puts an invite to map `map_id` on the clipboard: anyone who has it can
+    /// join the map, so it goes only to the people meant to.
+    ///
+    /// Fails if the map hasn't arrived yet (a joined map before its first
+    /// sync), or if its onion service hasn't come up within
+    /// [`INVITE_TIMEOUT`].
+    pub async fn copy_invite(&self, map_id: UiMapId) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        if self.model().waiting.contains(&member.map_id()) {
+            return Err(CommandError::new(
+                ErrorKind::Map,
+                "this map hasn't arrived yet; you can invite others once it has synced with a member",
+            ));
+        }
+        let invite = tokio::time::timeout(INVITE_TIMEOUT, member.invite())
+            .await
+            .map_err(|_| {
+                CommandError::new(
+                    ErrorKind::Network,
+                    "the map's onion service isn't up yet, so the invite can't name it; try again in a moment",
+                )
+            })??;
+        self.write_clipboard(invite.to_string()).await
+    }
+
+    /// Joins the map `invite` (as pasted by the user) invites to, and makes
+    /// it the active map. Its document arrives with the first sync with a
+    /// member; until then the `maps` topic shows it as not `arrived` and it
+    /// can't be edited. Characters start switched off for it.
+    pub async fn join_map(&self, invite: String) -> Result<UiMapId, CommandError> {
+        let invite: Invite = invite.parse().map_err(|e: InviteError| {
+            CommandError::new(
+                ErrorKind::InvalidArgument,
+                format!("this isn't a usable invite: {e}"),
+            )
+        })?;
+        let name = invite.name().to_string();
+        let _switching = self.switching.lock().await;
+        let member = self
+            .shared
+            .installation
+            .join(invite)
+            .await
+            .map_err(join_error)?;
+        let id = member.map_id();
+        self.watch(&member);
+        if let Err(e) = self.remember_active(id).await {
+            self.sink().emit(&Notice::BackgroundFailure {
+                message: format!("the joined map couldn't be remembered as active: {e}"),
+            });
+        }
+        {
+            let mut model = self.model();
+            model.names.insert(id, name);
+            model.waiting.insert(id);
+            model.active = Some(id);
+            self.push_installation(&model);
+            self.push_maps(&model);
+            self.shared.push_characters(&model);
+        }
+        // In case it arrived before its status was watched.
+        self.shared.map_changed(&member).await;
+        self.shared.view_changed.notify_one();
+        self.shared.presence_changed.notify_one();
+        Ok(id.into())
+    }
+
+    /// Leaves the map `map_id`: stops it, takes its onion service down and
+    /// deletes it from this installation. Nothing is announced to the other
+    /// members. Another map, if any, becomes the active map. The UI asks the
+    /// user first.
+    pub async fn leave_map(&self, map_id: UiMapId) -> Result<(), CommandError> {
+        let id = self.known_map(&map_id)?;
+        let _switching = self.switching.lock().await;
+        let left = self.shared.installation.leave(id).await;
+        if let Err(LeaveError::UnknownMap | LeaveError::ShutDown) = left {
+            return left.map_err(leave_error);
+        }
+        // Otherwise the map has stopped, even if its files couldn't all be
+        // deleted: it is gone from this run either way.
+        if let Some(watcher) = self.watchers().remove(&id) {
+            watcher.abort();
+        }
+        let active = {
+            let mut model = self.model();
+            model.names.remove(&id);
+            model.waiting.remove(&id);
+            model.selected.remove(&id);
+            model.offers.retain(|(map, _), _| *map != id);
+            if model.active == Some(id) {
+                model.active = model.first_map();
+            }
+            model.active
+        };
+        let remembered = self
+            .shared
+            .installation
+            .update_settings(move |s| s.active_map = active)
+            .await;
+        {
+            let model = self.model();
+            self.push_installation(&model);
+            self.push_maps(&model);
+            self.shared.push_characters(&model);
+        }
+        self.shared.view_changed.notify_one();
+        self.shared.presence_changed.notify_one();
+        left.map_err(leave_error)?;
+        remembered?;
+        Ok(())
+    }
+}
+
+impl<S: Sink> Shared<S> {
+    /// The `maps` topic, from `model` and each map's peers.
+    pub(super) fn maps_topic(&self, model: &Model) -> topic::Maps {
+        let maps = model
+            .in_order()
+            .into_iter()
+            .map(|(id, name)| {
+                let mut entry = MapEntry {
+                    map_id: id.into(),
+                    name: name.to_owned(),
+                    active: model.active == Some(id),
+                    arrived: !model.waiting.contains(&id),
+                    reachable_peers: 0,
+                    known_peers: 0,
+                    last_synced_at: None,
+                    refusal: None,
+                };
+                if let Some(member) = self.installation.member(id) {
+                    let peers = member.peers();
+                    entry.known_peers = count(member.known_peers().len());
+                    entry.reachable_peers = count(
+                        peers
+                            .values()
+                            .filter(|p| p.state == PeerState::Connected)
+                            .count(),
+                    );
+                    entry.last_synced_at = peers
+                        .values()
+                        .filter_map(|p| p.synced_at)
+                        .max()
+                        .map(Into::into);
+                    entry.refusal = peers.values().find_map(|p| match p.state {
+                        PeerState::Refused(reason) => Some(format!("A peer refused: {reason}.")),
+                        _ => None,
+                    });
+                }
+                entry
+            })
+            .collect();
+        topic::Maps { maps }
+    }
+
+    /// The `active_map_peers` topic: the active map's known peers and any
+    /// other peer it has dealt with, by address.
+    pub(super) fn peers_topic(&self, model: &Model) -> topic::ActiveMapPeers {
+        let Some(member) = model.active.and_then(|id| self.installation.member(id)) else {
+            return topic::ActiveMapPeers {
+                map_id: model.active.map(Into::into),
+                peers: Vec::new(),
+            };
+        };
+        let statuses = member.peers();
+        let mut addresses: BTreeSet<_> = member.known_peers().into_iter().collect();
+        addresses.extend(statuses.keys().cloned());
+        let peers = addresses
+            .into_iter()
+            .map(|address| {
+                let status = statuses.get(&address);
+                let state = match status.map(|s| s.state) {
+                    Some(PeerState::Connected) => PeerLine::Connected,
+                    Some(PeerState::Unreachable { since }) => PeerLine::Unreachable {
+                        since: since.into(),
+                    },
+                    Some(PeerState::Refused(reason)) => PeerLine::Refused {
+                        reason: reason.to_string(),
+                    },
+                    _ => PeerLine::Connecting,
+                };
+                PeerEntry {
+                    short_address: short(address.as_str()),
+                    address: address.as_str().to_owned(),
+                    state,
+                    synced_at: status.and_then(|s| s.synced_at).map(Into::into),
+                }
+            })
+            .collect();
+        topic::ActiveMapPeers {
+            map_id: Some(member.map_id().into()),
+            peers,
+        }
+    }
+
+    /// How `member`'s map stands with its peers changed.
+    pub(super) fn peers_changed(&self, member: &Member) {
+        let model = self.model();
+        self.sink.emit(&self.maps_topic(&model));
+        if model.active == Some(member.map_id()) {
+            self.sink.emit(&self.peers_topic(&model));
+        }
+    }
+}
+
+/// Pushes the `installation` topic whenever Tor's status changes.
+pub(super) async fn push_tor<S: Sink>(shared: Arc<Shared<S>>, mut tor: watch::Receiver<TorStatus>) {
+    while tor.changed().await.is_ok() {
+        let state = TorState::from(*tor.borrow_and_update());
+        let mut model = shared.model();
+        if model.tor != state {
+            model.tor = state;
+            shared.sink.emit(&model.installation());
+        }
+    }
+}
+
+/// What a joined map that hasn't arrived is called after a restart, when
+/// its invite's name is no longer known.
+pub(super) fn unnamed(id: MapId) -> String {
+    format!("Joined map {}", &id.to_string()[..8])
+}
+
+/// The start of an onion address, for showing.
+fn short(address: &str) -> String {
+    format!("{}…", address.get(..10).unwrap_or(address))
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+fn join_error(e: JoinError) -> CommandError {
+    match e {
+        JoinError::AlreadyMember => CommandError::new(ErrorKind::InvalidArgument, e),
+        JoinError::ShutDown => CommandError::new(ErrorKind::ShutDown, e),
+        JoinError::Store(e) => e.into(),
+    }
+}
+
+fn leave_error(e: LeaveError) -> CommandError {
+    match e {
+        LeaveError::UnknownMap => CommandError::new(ErrorKind::UnknownMap, e),
+        LeaveError::ShutDown => CommandError::new(ErrorKind::ShutDown, e),
+        LeaveError::Transport(_) => CommandError::new(ErrorKind::Network, e),
+        LeaveError::Store(e) => e.into(),
+    }
+}

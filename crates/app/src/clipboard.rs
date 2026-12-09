@@ -20,6 +20,9 @@ pub trait Clipboard: Send + 'static {
     /// The clipboard's text, or `None` if it holds none (such as an image,
     /// or nothing). An error is worth retrying later.
     fn read_text(&mut self) -> Result<Option<String>, String>;
+
+    /// Puts `text` on the clipboard, such as an invite.
+    fn write_text(&mut self, text: &str) -> Result<(), String>;
 }
 
 /// The system clipboard, through `arboard`. Connecting to it is retried on
@@ -29,14 +32,28 @@ pub struct SystemClipboard {
     clipboard: Option<arboard::Clipboard>,
 }
 
+impl SystemClipboard {
+    fn connected(&mut self) -> Result<&mut arboard::Clipboard, String> {
+        if self.clipboard.is_none() {
+            self.clipboard = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?);
+        }
+        Ok(self.clipboard.as_mut().expect("connected just now"))
+    }
+}
+
 impl Clipboard for SystemClipboard {
+    fn write_text(&mut self, text: &str) -> Result<(), String> {
+        // On X11 the text is served for as long as this clipboard lives,
+        // which is as long as the clipboard thread: until the app quits.
+        let written = self.connected()?.set_text(text);
+        written.map_err(|e| {
+            self.clipboard = None;
+            e.to_string()
+        })
+    }
+
     fn read_text(&mut self) -> Result<Option<String>, String> {
-        let clipboard = match &mut self.clipboard {
-            Some(clipboard) => clipboard,
-            None => self
-                .clipboard
-                .insert(arboard::Clipboard::new().map_err(|e| e.to_string())?),
-        };
+        let clipboard = self.connected()?;
         match clipboard.get_text() {
             Ok(text) => Ok(Some(text)),
             Err(arboard::Error::ContentNotAvailable) => Ok(None),

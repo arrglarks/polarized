@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import type { MapEntry } from "./bindings";
 import { needsAttention, sharedCharacterQuestion, statusText, switchRows } from "./characters";
 
 const now = 1_800_000_000_000;
@@ -41,10 +42,17 @@ describe("needsAttention", () => {
 });
 
 describe("switchRows", () => {
-  const maps = [
-    { map_id: "a", name: "Corp", active: false },
-    { map_id: "b", name: "Home", active: true },
-  ];
+  const entry = (map_id: string, name: string, active: boolean): MapEntry => ({
+    map_id,
+    name,
+    active,
+    arrived: true,
+    reachable_peers: 0,
+    known_peers: 0,
+    last_synced_at: null,
+    refusal: null,
+  });
+  const maps = [entry("a", "Corp", false), entry("b", "Home", true)];
 
   test("names each map's switch, in the switcher's order", () => {
     const switches = [

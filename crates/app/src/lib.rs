@@ -49,7 +49,11 @@ pub mod topic;
 
 pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
-pub use shell::{COMBINE_WINDOW, Login, POLL_TICK, PRESENCE_INTERVAL, Shell, Sink, UiEvent};
+pub use polarized_net_arti::TorStatus;
+pub use shell::{
+    COMBINE_WINDOW, INVITE_TIMEOUT, Login, Network, POLL_TICK, PRESENCE_INTERVAL, Shell, Sink,
+    UiEvent,
+};
 
 /// Every command and event the UI can use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
@@ -88,6 +92,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::mark_collapsed,
             commands::set_first_seen,
             commands::set_eol_threshold,
+            commands::get_active_map_peers,
+            commands::copy_invite,
+            commands::join_map,
+            commands::leave_map,
         ])
         .events(tauri_specta::collect_events![
             topic::Installation,
@@ -96,6 +104,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             topic::Notice,
             topic::ActiveMapView,
             topic::Presence,
+            topic::ActiveMapPeers,
         ])
 }
 
@@ -106,18 +115,38 @@ pub fn export_bindings(path: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// The OS data directory, the real EVE SSO and ESI.
+/// The OS data directory, the real EVE SSO and ESI, and Tor.
 #[cfg(not(feature = "e2e"))]
-fn data_dir_and_login(os_data_dir: PathBuf) -> (PathBuf, Login) {
-    (os_data_dir, Login::system())
+async fn setup(os_data_dir: PathBuf) -> std::io::Result<(PathBuf, Login, Network, Tor)> {
+    let (network, tor) = tor(&os_data_dir).await?;
+    Ok((os_data_dir, Login::system(), network, tor))
 }
 
 /// As without the `e2e` feature, unless the command line overrides them.
 #[cfg(feature = "e2e")]
-fn data_dir_and_login(os_data_dir: PathBuf) -> (PathBuf, Login) {
+async fn setup(os_data_dir: PathBuf) -> std::io::Result<(PathBuf, Login, Network, Tor)> {
     let overrides = e2e::Overrides::from_args();
     let login = overrides.login().unwrap_or_else(Login::system);
-    (overrides.data_dir.unwrap_or(os_data_dir), login)
+    let data_dir = overrides.data_dir.clone().unwrap_or(os_data_dir);
+    if let Some(network) = overrides.network() {
+        return Ok((data_dir, login, network?, None));
+    }
+    let (network, tor) = tor(&data_dir).await?;
+    Ok((data_dir, login, network, tor))
+}
+
+/// The Tor client, to bootstrap once the maps are open.
+type Tor = Option<std::sync::Arc<polarized_net_arti::ArtiTransport>>;
+
+/// Opens the Tor client in `<data_dir>/tor` without connecting yet.
+async fn tor(data_dir: &Path) -> std::io::Result<(Network, Tor)> {
+    let arti =
+        std::sync::Arc::new(polarized_net_arti::ArtiTransport::open(&data_dir.join("tor")).await?);
+    let network = Network {
+        transport: arti.clone(),
+        tor: arti.status(),
+    };
+    Ok((network, Some(arti)))
 }
 
 /// Runs the app until the user quits.
@@ -136,10 +165,19 @@ pub fn run() {
         })
         .setup(move |app| {
             builder.mount_events(app);
-            let (data_dir, login) = data_dir_and_login(app.path().app_data_dir()?);
-            let shell =
-                tauri::async_runtime::block_on(Shell::open(data_dir, app.handle().clone(), login))?;
+            let os_data_dir = app.path().app_data_dir()?;
+            let handle = app.handle().clone();
+            let (shell, tor) = tauri::async_runtime::block_on(async move {
+                let (data_dir, login, network, tor) = setup(os_data_dir).await?;
+                let shell = Shell::open_with_network(data_dir, handle, login, network).await?;
+                Ok::<_, Box<dyn std::error::Error>>((shell, tor))
+            })?;
             app.manage(shell);
+            // Every map works offline at once; Tor connects in the
+            // background, retrying until it can.
+            if let Some(tor) = tor {
+                tauri::async_runtime::block_on(async move { tor.bootstrap() });
+            }
             // Watch the clipboard for scanner pastes. Find out which logins
             // still work, without holding up the window, then start polling
             // ESI for the characters' locations.

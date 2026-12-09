@@ -86,13 +86,48 @@ impl<S: Sink> Shell<S> {
     /// Reads the clipboard now, such as when the window gains focus.
     pub fn read_clipboard(&self) {
         if let Some(wake) = &*self.clipboard_waker() {
-            let _ = wake.send(());
+            let _ = wake.send(ClipboardRequest::Read);
         }
     }
 
-    pub(super) fn clipboard_waker(&self) -> MutexGuard<'_, Option<std::sync::mpsc::Sender<()>>> {
+    /// Puts `text` on the clipboard, through the thread that watches it.
+    /// The poller counts it as already handled, so it is never taken for a
+    /// paste.
+    pub(super) async fn write_clipboard(&self, text: String) -> Result<(), CommandError> {
+        let unavailable = |reason: &str| {
+            CommandError::new(
+                ErrorKind::Clipboard,
+                format!("the clipboard can't be used: {reason}"),
+            )
+        };
+        let (reply, written) = tokio::sync::oneshot::channel();
+        let sent = self
+            .clipboard_waker()
+            .as_ref()
+            .is_some_and(|wake| wake.send(ClipboardRequest::Write(text, reply)).is_ok());
+        if !sent {
+            return Err(unavailable("it isn't being watched"));
+        }
+        match written.await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(unavailable(&e)),
+            Err(_) => Err(unavailable("it stopped being watched")),
+        }
+    }
+
+    pub(super) fn clipboard_waker(
+        &self,
+    ) -> MutexGuard<'_, Option<std::sync::mpsc::Sender<ClipboardRequest>>> {
         self.clipboard.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// What the clipboard thread is asked to do besides polling.
+pub(super) enum ClipboardRequest {
+    /// Read now.
+    Read,
+    /// Put this text on the clipboard, and say whether that worked.
+    Write(String, tokio::sync::oneshot::Sender<Result<(), String>>),
 }
 
 impl<S: Sink> Shared<S> {
@@ -201,7 +236,7 @@ pub(super) fn poll_clipboard<S: Sink>(
     runtime: &tokio::runtime::Handle,
     mut clipboard: impl Clipboard,
     interval: Duration,
-    woken: &std::sync::mpsc::Receiver<()>,
+    woken: &std::sync::mpsc::Receiver<ClipboardRequest>,
 ) {
     let mut primed = false;
     let mut last_error = None;
@@ -226,7 +261,15 @@ pub(super) fn poll_clipboard<S: Sink>(
             }
         }
         match woken.recv_timeout(interval) {
-            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(ClipboardRequest::Write(text, reply)) => {
+                let written = clipboard.write_text(&text);
+                if written.is_ok() {
+                    // Our own text (an invite), never a paste.
+                    shared.clipboard_seen().handled(&text);
+                }
+                let _ = reply.send(written);
+            }
+            Ok(ClipboardRequest::Read) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }

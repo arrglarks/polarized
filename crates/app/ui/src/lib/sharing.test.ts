@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import type { MapEntry } from "./bindings";
+import {
+  agoText,
+  canJoin,
+  peerCountText,
+  peerStateText,
+  syncedText,
+  torText,
+} from "./sharing";
+
+const NOW = 1_800_000_000_000;
+
+function map(reachable: number, known: number): MapEntry {
+  return {
+    map_id: "00".repeat(16),
+    name: "Chain",
+    active: true,
+    arrived: true,
+    reachable_peers: reachable,
+    known_peers: known,
+    last_synced_at: null,
+    refusal: null,
+  };
+}
+
+describe("agoText", () => {
+  it("rounds to the unit that reads naturally", () => {
+    expect(agoText(NOW - 20_000, NOW)).toBe("just now");
+    expect(agoText(NOW - 5 * 60_000, NOW)).toBe("5 min ago");
+    expect(agoText(NOW - 3 * 3_600_000, NOW)).toBe("3 h ago");
+    expect(agoText(NOW - 3 * 86_400_000, NOW)).toBe("3 days ago");
+  });
+
+  it("treats a time ahead of the clock as now", () => {
+    expect(agoText(NOW + 5_000, NOW)).toBe("just now");
+  });
+});
+
+describe("torText", () => {
+  it("says how far bootstrapping has got", () => {
+    expect(torText({ kind: "Bootstrapping", percent: 40 }, NOW)).toBe(
+      "Connecting to Tor… 40 %",
+    );
+    expect(torText({ kind: "Ready" }, NOW)).toBe("Tor connected");
+  });
+
+  it("counts down to the next attempt after a failure", () => {
+    expect(torText({ kind: "Failed", retrying_at: NOW + 12_400 }, NOW)).toBe(
+      "Tor couldn't connect; retrying in 13 s",
+    );
+    expect(torText({ kind: "Failed", retrying_at: NOW - 1 }, NOW)).toBe(
+      "Tor couldn't connect; retrying",
+    );
+  });
+});
+
+describe("peerStateText", () => {
+  it("describes each state", () => {
+    expect(peerStateText({ kind: "Connecting" }, NOW)).toBe("connecting");
+    expect(peerStateText({ kind: "Connected" }, NOW)).toBe("connected");
+    expect(
+      peerStateText({ kind: "Unreachable", since: NOW - 10 * 60_000 }, NOW),
+    ).toBe("unreachable since 10 min ago");
+    expect(
+      peerStateText(
+        { kind: "Refused", reason: "it is on another epoch of the map" },
+        NOW,
+      ),
+    ).toBe("refused: it is on another epoch of the map");
+  });
+});
+
+describe("syncedText", () => {
+  it("says when, or that it hasn't", () => {
+    expect(syncedText(null, NOW)).toBe("not synced yet");
+    expect(syncedText(NOW - 2 * 60_000, NOW)).toBe("synced 2 min ago");
+  });
+});
+
+describe("peerCountText", () => {
+  it("counts reachable of known peers", () => {
+    expect(peerCountText(map(0, 0))).toBe("no peers yet");
+    expect(peerCountText(map(1, 1))).toBe("1/1 peer");
+    expect(peerCountText(map(1, 3))).toBe("1/3 peers");
+  });
+});
+
+describe("canJoin", () => {
+  it("needs some text", () => {
+    expect(canJoin("  \n")).toBe(false);
+    expect(canJoin("polarized:abc")).toBe(true);
+  });
+});

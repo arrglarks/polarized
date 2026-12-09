@@ -4728,6 +4728,8 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "polarized-esi",
+ "polarized-net",
+ "polarized-net-arti",
  "polarized-runtime",
  "polarized-sde",
  "serde",

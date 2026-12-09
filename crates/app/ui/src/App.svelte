@@ -9,18 +9,23 @@
     type Maps,
   } from "./lib/bindings";
   import CharactersMenu from "./lib/CharactersMenu.svelte";
+  import { clock, useClock } from "./lib/clock.svelte";
   import { errorMessage } from "./lib/errors";
+  import JoinDialog from "./lib/JoinDialog.svelte";
+  import LeaveDialog from "./lib/LeaveDialog.svelte";
   import MapNameDialog from "./lib/MapNameDialog.svelte";
   import MapSwitcher from "./lib/MapSwitcher.svelte";
   import MapView from "./lib/MapView.svelte";
   import Notices from "./lib/Notices.svelte";
+  import PeersMenu from "./lib/PeersMenu.svelte";
   import SettingsDialog from "./lib/SettingsDialog.svelte";
+  import { torHelp, torText } from "./lib/sharing";
   import { subscribe } from "./lib/topic";
 
   let installation = $state.raw<Installation | null>(null);
   let maps = $state.raw<Maps | null>(null);
   let mapView = $state.raw<ActiveMapView | null>(null);
-  let dialog = $state<"create" | "rename" | "settings" | null>(null);
+  let dialog = $state<"create" | "rename" | "settings" | "join" | "leave" | null>(null);
   let notices: Notices;
 
   const activeMap = $derived(maps?.maps.find((m) => m.active) ?? null);
@@ -40,6 +45,8 @@
         (v) => (mapView = v),
         failed,
       ),
+      // Tor's retry countdown.
+      useClock(),
     ];
     return () => stops.forEach((stop) => stop());
   });
@@ -57,6 +64,14 @@
   }
 </script>
 
+{#snippet tor()}
+  {#if installation}
+    <span class="tor" data-kind={installation.tor.kind} title={torHelp(installation.tor)}>
+      {torText(installation.tor, clock.now)}
+    </span>
+  {/if}
+{/snippet}
+
 <div class="shell">
   {#if maps === null || installation === null}
     <main class="empty" aria-busy="true"></main>
@@ -67,23 +82,49 @@
         A map holds the systems and wormholes you and your group find. Create
         one to start mapping.
       </p>
-      <button class="primary" onclick={() => (dialog = "create")}>
-        Create a map
-      </button>
+      <div class="empty-actions">
+        <button class="primary" onclick={() => (dialog = "create")}>
+          Create a map
+        </button>
+        <button onclick={() => (dialog = "join")}>Join a map</button>
+      </div>
+      <p class="empty-tor">{@render tor()}</p>
     </main>
   {:else}
     <header>
       <MapSwitcher maps={maps.maps} onSwitch={switchTo} />
-      <button onclick={() => (dialog = "rename")} disabled={!activeMap}>
+      <button onclick={() => (dialog = "rename")} disabled={!activeMap?.arrived}>
         Rename
       </button>
+      {#if activeMap}
+        <PeersMenu
+          map={activeMap}
+          onError={failed}
+          onInfo={(message) => notices.show(message, true)}
+          onLeave={() => (dialog = "leave")}
+        />
+      {/if}
       <span class="spacer"></span>
+      {@render tor()}
       <CharactersMenu onError={failed} />
       <button onclick={() => (dialog = "settings")}>Settings</button>
+      <button onclick={() => (dialog = "join")}>Join map</button>
       <button onclick={() => (dialog = "create")}>New map</button>
     </header>
     <main class="map">
-      {#if mapView?.map}
+      {#if activeMap && !activeMap.arrived}
+        <div class="waiting" role="status">
+          <h1>Waiting for “{activeMap.name}” to arrive</h1>
+          <p>
+            The map arrives with the first sync with a member of it, as soon
+            as one is online and Tor is connected. It can't be edited until
+            then.
+          </p>
+          {#if activeMap.refusal}
+            <p class="refusal">{activeMap.refusal}</p>
+          {/if}
+        </div>
+      {:else if mapView?.map}
         {#key mapView.map.map_id}
           <MapView view={mapView.map} onError={failed} />
         {/key}
@@ -92,7 +133,11 @@
   {/if}
 </div>
 
-{#if dialog === "create"}
+{#if dialog === "join"}
+  <JoinDialog onClose={() => (dialog = null)} />
+{:else if dialog === "leave" && activeMap}
+  <LeaveDialog map={activeMap} onClose={() => (dialog = null)} />
+{:else if dialog === "create"}
   <MapNameDialog
     title="Create a map"
     submitLabel="Create"
@@ -158,6 +203,43 @@
   .empty p {
     max-width: 28rem;
     color: var(--muted);
+  }
+
+  .empty-actions {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .tor {
+    font-size: 0.85rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .tor[data-kind="Ready"] {
+    color: var(--accent);
+  }
+
+  .tor[data-kind="Failed"] {
+    color: var(--danger);
+  }
+
+  .waiting {
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    text-align: center;
+    height: 100%;
+    padding: 1rem;
+  }
+
+  .waiting p {
+    max-width: 30rem;
+    color: var(--muted);
+  }
+
+  .waiting .refusal {
+    color: var(--danger);
   }
 
 </style>
