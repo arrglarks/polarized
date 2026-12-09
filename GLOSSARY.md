@@ -33,12 +33,16 @@ A mark that keeps a system on the map regardless of whether it's connected.
 _Avoid_: Home
 
 **Connection**:
-The link between two systems through a wormhole pair. It is identified by the two systems, regardless of direction, and is marked collapsed rather than deleted when the hole dies.
+The link between two systems through a wormhole pair. It joins the two systems regardless of direction, and two systems can be joined by more than one connection, each with its own wormholes. It is marked collapsed rather than deleted when the hole dies.
 _Avoid_: Edge, link, jump
 
 **Wormhole**:
 One end of a connection: the in-game object in one system, with its own signature and hole type (e.g. `H296` on one side, `K162` on the other).
 _Avoid_: Hole when it is ambiguous with Connection (otherwise "hole" is an accepted short form)
+
+**Unknown system**:
+A stand-in on the map for the far side of a wormhole until someone learns which system it leads to. It is not an EVE system, and it is replaced by the real system once that is known.
+_Avoid_: Empty system, placeholder node
 
 **Signature**:
 A scannable site in a system, identified there by its sig ID (e.g. `ABC-123`); it may turn out to be a wormhole, data, relic, gas, combat or ore site.
