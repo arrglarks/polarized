@@ -28,6 +28,9 @@
   import SystemPanel from "./SystemPanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
   import { FIT_VIEW, viewports } from "./viewports";
+  // PROTOTYPE (#67): B and C highlight the subtree on the map.
+  import CascadeHost from "../prototype/cascade/Host.svelte";
+  import { proto } from "../prototype/cascade/state.svelte";
 
   let { view, onError }: { view: MapView; onError: (e: unknown) => void } =
     $props();
@@ -80,6 +83,24 @@
   // writes `nodes` and `edges`, so the writes are untracked.
   $effect(() => {
     const graph = flowGraph(view, selected);
+    const pending = proto.variant === "A" ? null : proto.pending?.preview;
+    if (pending) {
+      const gone = new Set(pending.systems.map((s) => String(s.id)));
+      const lonely = new Set(pending.lonely_pins);
+      graph.nodes = graph.nodes.map((n) => ({
+        ...n,
+        class: gone.has(n.id)
+          ? "cascade-doomed"
+          : lonely.has(n.data.card.name)
+            ? "cascade-lonely"
+            : undefined,
+      }));
+      graph.edges = graph.edges.map((e) =>
+        pending.connections.includes(e.id)
+          ? { ...e, class: `${e.class ?? ""} cascade-doomed` }
+          : e,
+      );
+    }
     untrack(() => {
       nodes = withCharacters(graph.nodes, placed.onCards);
       edges = graph.edges;
@@ -165,6 +186,7 @@
   </div>
 
   <div class="canvas">
+    <CascadeHost />
     {#if view.systems.length === 0}
       <p class="hint">
         Add a home to start the map, then select a system to connect it to

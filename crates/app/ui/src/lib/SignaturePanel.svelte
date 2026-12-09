@@ -10,6 +10,10 @@
     type SystemCard,
   } from "./bindings";
   import { offerText } from "./paste";
+  // PROTOTYPE (#67): every removal goes through the cascade preview.
+  import { proto, requestRemoval } from "../prototype/cascade/state.svelte";
+  import InlineA from "../prototype/cascade/InlineA.svelte";
+  import OfferA from "../prototype/cascade/OfferA.svelte";
 
   let {
     mapId,
@@ -62,8 +66,8 @@
     editing = null;
   }
 
-  function remove(ids: string[]) {
-    run(() => commands.removeSignatures(mapId, card.id, ids));
+  function remove(ids: string[], from: "hand" | "paste" = "hand") {
+    run(() => requestRemoval(mapId, card.id, ids, from));
   }
 </script>
 
@@ -73,11 +77,24 @@
     <button onclick={startAdd} disabled={editing === "new"}>Add</button>
   </header>
 
-  {#if card.offered_for_removal.length > 0}
+  {#if proto.variant === "A" && proto.pending && proto.pending.systemId === card.id}
+    <InlineA pending={proto.pending} />
+  {/if}
+  {#if proto.variant === "A" && proto.after}
+    <p class="after" role="status">
+      {proto.after}. Changed your mind? Jump into a system again to bring it
+      back, or add the signature by hand.
+      <button onclick={() => (proto.after = null)} aria-label="Dismiss">×</button>
+    </p>
+  {/if}
+
+  {#if card.offered_for_removal.length > 0 && proto.variant === "A"}
+    <OfferA {mapId} {card} />
+  {:else if card.offered_for_removal.length > 0}
     <div class="offer" role="alert">
       <p>{offerText(card.offered_for_removal.length)}</p>
       <p class="ids">{card.offered_for_removal.join(", ")}</p>
-      <button class="primary" onclick={() => remove(card.offered_for_removal)}>
+      <button class="primary" onclick={() => remove(card.offered_for_removal, "paste")}>
         Remove
       </button>
     </div>
@@ -174,6 +191,21 @@
     border-radius: 6px;
     background: var(--bg);
     font-size: 0.9rem;
+  }
+
+  .after {
+    margin: 0;
+    padding: 0.4rem 0.6rem;
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  .after button {
+    border: none;
+    padding: 0 0.25rem;
+    background: none;
   }
 
   .offer p {
