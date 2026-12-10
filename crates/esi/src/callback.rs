@@ -20,6 +20,8 @@ const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Polarized</ti
 <p>Logged in. You can close this tab and go back to Polarized.</p>";
 const FAILED_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Polarized</title>\
 <p>The login didn't complete. Go back to Polarized and try again.</p>";
+const OLDER_LOGIN_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Polarized</title>\
+<p>This tab is from an older login. You can close it.</p>";
 
 /// Bound to `localhost:<port>` (IPv4, and IPv6 where available) until
 /// dropped.
@@ -55,15 +57,36 @@ impl Listener {
         format!("http://localhost:{}/callback", self.port)
     }
 
-    /// Waits for the browser to arrive at `/callback` and returns the
-    /// authorization code, after checking `state` matches.
-    pub async fn wait_for_code(self, state: &str) -> Result<String, LoginError> {
+    /// Waits up to `timeout` for the browser to arrive at `/callback` with
+    /// this login's `state`, and returns the authorization code.
+    ///
+    /// A callback with another (or no) `state` is from an older login (a
+    /// leftover tab, say): it gets a page saying so and the wait goes on. If the wait
+    /// times out after one, the error is [`LoginError::StateMismatch`]
+    /// rather than [`LoginError::TimedOut`], as a clue.
+    pub async fn wait_for_code(self, state: &str, timeout: Duration) -> Result<String, LoginError> {
         let state: Arc<str> = state.into();
         let (tx, mut rx) = mpsc::channel(4);
+        let deadline = tokio::time::sleep(timeout);
+        tokio::pin!(deadline);
+        let mut saw_older_login = false;
         loop {
             let accepted = tokio::select! {
+                () = &mut deadline => {
+                    return Err(if saw_older_login {
+                        LoginError::StateMismatch
+                    } else {
+                        LoginError::TimedOut
+                    });
+                }
                 outcome = rx.recv() => {
-                    return outcome.expect("this loop holds a sender");
+                    match outcome.expect("this loop holds a sender") {
+                        Err(LoginError::StateMismatch) => {
+                            saw_older_login = true;
+                            continue;
+                        }
+                        outcome => return outcome,
+                    }
                 }
                 accepted = self.v4.accept() => accepted,
                 accepted = accept(&self.v6) => accepted,
@@ -88,7 +111,8 @@ async fn accept(listener: &Option<TcpListener>) -> io::Result<(TcpStream, Socket
     }
 }
 
-/// Serves one connection. `None` if it wasn't the callback.
+/// Serves one connection. `None` if it wasn't the callback; a callback with
+/// the wrong `state` is [`LoginError::StateMismatch`].
 async fn serve(mut stream: TcpStream, state: &str) -> Option<Result<String, LoginError>> {
     let request = http::read_request(&mut stream).await.ok()?;
     if request.method != "GET" || request.path() != "/callback" {
@@ -117,6 +141,7 @@ async fn serve(mut stream: TcpStream, state: &str) -> Option<Result<String, Logi
     };
     let (status, page) = match outcome {
         Ok(_) => ("200 OK", DONE_PAGE),
+        Err(LoginError::StateMismatch) => ("400 Bad Request", OLDER_LOGIN_PAGE),
         Err(_) => ("400 Bad Request", FAILED_PAGE),
     };
     let _ = http::respond(&mut stream, status, "text/html; charset=utf-8", page).await;

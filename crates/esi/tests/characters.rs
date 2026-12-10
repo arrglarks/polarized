@@ -221,12 +221,35 @@ async fn an_access_token_is_handed_out_for_a_logged_in_character() {
 }
 
 #[tokio::test]
-async fn a_callback_with_the_wrong_state_fails_the_login() {
+async fn an_older_login_s_callback_gets_an_error_page_and_the_login_carries_on() {
     let setup = Setup::new().await;
     let characters = Characters::new(
         setup.sso.config(),
         setup.keychain.clone(),
-        Arc::new(setup.sso.browser_with_wrong_state()),
+        Arc::new(setup.sso.browser_with_an_older_login_tab()),
+        vec![],
+    );
+    setup.sso.will_log_in(7, "Seven");
+
+    let logged_in = characters.login().await.unwrap();
+
+    assert_eq!(logged_in, state(7, "Seven", CharacterStatus::Ok));
+    let responses = setup.sso.wait_for_callback_responses(2).await;
+    let (older, current) = (&responses[0], &responses[1]);
+    assert_eq!(older.status, 400);
+    assert!(older.page.contains("older login"), "{}", older.page);
+    assert_eq!(current.status, 200);
+}
+
+#[tokio::test]
+async fn a_login_that_only_gets_older_logins_callbacks_times_out_naming_them() {
+    let setup = Setup::new().await;
+    let mut config = setup.sso.config();
+    config.login_timeout = std::time::Duration::from_millis(500);
+    let characters = Characters::new(
+        config,
+        setup.keychain.clone(),
+        Arc::new(setup.sso.browser_with_only_an_older_login()),
         vec![],
     );
     setup.sso.will_log_in(7, "Seven");
@@ -234,8 +257,32 @@ async fn a_callback_with_the_wrong_state_fails_the_login() {
     let err = characters.login().await.unwrap_err();
 
     assert!(matches!(err, LoginError::StateMismatch), "{err:?}");
+    let message = err.to_string();
+    assert!(message.contains("timed out"), "{message}");
+    assert!(message.contains("older login"), "{message}");
+    assert_eq!(
+        setup.sso.wait_for_callback_responses(1).await[0].status,
+        400
+    );
     assert!(characters.list().is_empty());
     assert!(setup.keychain.load(7).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_login_the_browser_never_returns_from_times_out() {
+    let setup = Setup::new().await;
+    let mut config = setup.sso.config();
+    config.login_timeout = std::time::Duration::from_millis(200);
+    let characters = Characters::new(
+        config,
+        setup.keychain.clone(),
+        Arc::new(setup.sso.browser_that_never_returns()),
+        vec![],
+    );
+
+    let err = characters.login().await.unwrap_err();
+
+    assert!(matches!(err, LoginError::TimedOut), "{err:?}");
 }
 
 #[tokio::test]

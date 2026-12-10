@@ -34,6 +34,8 @@ struct FakeState {
     refresh: BTreeMap<String, (u64, String)>,
     issued: Vec<String>,
     opened: Vec<Url>,
+    /// The status and page a fake browser got back from each callback.
+    callback_responses: Vec<CallbackResponse>,
     down: bool,
     /// Live access token -> character.
     access: BTreeMap<String, u64>,
@@ -177,15 +179,46 @@ impl FakeSso {
         self.lock().opened.clone()
     }
 
+    /// The status and page a fake browser got back from each callback it
+    /// loaded, oldest first.
+    pub fn callback_responses(&self) -> Vec<CallbackResponse> {
+        self.lock().callback_responses.clone()
+    }
+
+    /// Waits (up to 10s) until fake browsers have got `n` callback
+    /// responses, and returns them. A login can finish before its browser
+    /// has read the page.
+    pub async fn wait_for_callback_responses(&self, n: usize) -> Vec<CallbackResponse> {
+        for _ in 0..1000 {
+            let responses = self.callback_responses();
+            if responses.len() >= n {
+                return responses;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!(
+            "only {:?} callback responses came",
+            self.callback_responses()
+        );
+    }
+
     /// A browser in which the user logs in the character from
     /// [`will_log_in`](Self::will_log_in).
     pub fn browser(&self) -> FakeBrowser {
         self.browser_doing(Act::LogIn)
     }
 
-    /// A browser that comes back with a `state` the login didn't send.
-    pub fn browser_with_wrong_state(&self) -> FakeBrowser {
-        self.browser_doing(Act::WrongState)
+    /// A browser that only loads the callback from an older login: a
+    /// `state` this login didn't send.
+    pub fn browser_with_only_an_older_login(&self) -> FakeBrowser {
+        self.browser_doing(Act::OlderLoginOnly)
+    }
+
+    /// A browser with a tab left over from an older login: it loads that
+    /// login's callback (a `state` this login didn't send), then logs in as
+    /// [`browser`](Self::browser) does.
+    pub fn browser_with_an_older_login_tab(&self) -> FakeBrowser {
+        self.browser_doing(Act::OlderLoginThenLogIn)
     }
 
     /// A browser in which the user declines the login.
@@ -306,7 +339,7 @@ fn authorize_page(
     let url = Url::parse("http://fake.invalid/")
         .and_then(|base| base.join(&request.target))
         .expect("a request target joins a base URL");
-    match authorize(&mut lock(state), &url, Act::LogIn) {
+    match authorize(&mut lock(state), &url, Act::LogIn).map(|mut c| c.pop()) {
         Ok(Some(callback)) => (
             "302 Found",
             vec![("Location".into(), callback.to_string())],
@@ -371,7 +404,8 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
 #[derive(Debug, Clone, Copy)]
 enum Act {
     LogIn,
-    WrongState,
+    OlderLoginOnly,
+    OlderLoginThenLogIn,
     Decline,
     Nothing,
 }
@@ -385,33 +419,58 @@ pub struct FakeBrowser {
 
 impl Browser for FakeBrowser {
     fn open(&self, url: &Url) -> Result<(), String> {
-        let callback = authorize(&mut lock(&self.state), url, self.act)?;
-        if let Some(callback) = callback {
-            tokio::spawn(async move {
-                let _ = reqwest::get(callback).await;
-            });
-        }
+        let callbacks = authorize(&mut lock(&self.state), url, self.act)?;
+        let state = self.state.clone();
+        tokio::spawn(async move {
+            // One after the other, so an older login's tab is served first.
+            for callback in callbacks {
+                let Ok(response) = reqwest::get(callback).await else {
+                    continue;
+                };
+                let status = response.status().as_u16();
+                let page = response.text().await.unwrap_or_default();
+                lock(&state)
+                    .callback_responses
+                    .push(CallbackResponse { status, page });
+            }
+        });
         Ok(())
     }
 }
 
-/// The user's part of a login at the authorization URL `url`: where the
-/// browser is sent back to, if anywhere.
-fn authorize(state: &mut FakeState, url: &Url, act: Act) -> Result<Option<Url>, String> {
+/// What a fake browser got back from loading the callback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallbackResponse {
+    pub status: u16,
+    pub page: String,
+}
+
+/// The user's part of a login at the authorization URL `url`: the callbacks
+/// the browser loads, in order.
+fn authorize(state: &mut FakeState, url: &Url, act: Act) -> Result<Vec<Url>, String> {
     let query: BTreeMap<String, String> = url.query_pairs().into_owned().collect();
     let param = |name: &str| query.get(name).cloned().unwrap_or_default();
     state.opened.push(url.clone());
-    let mut callback = Url::parse(&param("redirect_uri")).map_err(|e| e.to_string())?;
+    let redirect = Url::parse(&param("redirect_uri")).map_err(|e| e.to_string())?;
+    let callback = |pairs: &[(&str, &str)]| {
+        let mut callback = redirect.clone();
+        callback.query_pairs_mut().extend_pairs(pairs);
+        callback
+    };
+    let older_login = || callback(&[("code", "an-old-code"), ("state", "an-old-state")]);
+    let mut callbacks = Vec::new();
     match act {
-        Act::Nothing => return Ok(None),
-        Act::Decline => {
-            callback
-                .query_pairs_mut()
-                .append_pair("error", "access_denied")
-                .append_pair("error_description", "The user declined.")
-                .append_pair("state", &param("state"));
-        }
-        Act::LogIn | Act::WrongState => {
+        Act::Nothing => {}
+        Act::Decline => callbacks.push(callback(&[
+            ("error", "access_denied"),
+            ("error_description", "The user declined."),
+            ("state", &param("state")),
+        ])),
+        Act::OlderLoginOnly => callbacks.push(older_login()),
+        Act::LogIn | Act::OlderLoginThenLogIn => {
+            if let Act::OlderLoginThenLogIn = act {
+                callbacks.push(older_login());
+            }
             let (id, name) = state
                 .next_login
                 .take()
@@ -420,17 +479,10 @@ fn authorize(state: &mut FakeState, url: &Url, act: Act) -> Result<Option<Url>, 
             state
                 .codes
                 .insert(code.clone(), (id, name, param("code_challenge")));
-            let sent_state = match act {
-                Act::WrongState => "not-the-state-sent".to_string(),
-                _ => param("state"),
-            };
-            callback
-                .query_pairs_mut()
-                .append_pair("code", &code)
-                .append_pair("state", &sent_state);
+            callbacks.push(callback(&[("code", &code), ("state", &param("state"))]));
         }
     }
-    Ok(Some(callback))
+    Ok(callbacks)
 }
 
 /// A browser that loads the authorization URL over HTTP and follows its

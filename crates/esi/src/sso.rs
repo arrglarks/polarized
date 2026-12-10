@@ -105,7 +105,8 @@ pub enum LoginError {
     TimedOut,
     /// The login was cancelled, or a newer one replaced it.
     Cancelled,
-    /// The callback's `state` wasn't the one this login sent.
+    /// The login timed out, and the only callbacks that came were from an
+    /// older login (their `state` wasn't the one this login sent).
     StateMismatch,
     /// EVE SSO said no, for example because the user declined.
     Denied(String),
@@ -129,9 +130,10 @@ impl fmt::Display for LoginError {
             Self::Browser(e) => write!(f, "the browser couldn't be opened: {e}"),
             Self::TimedOut => f.write_str("the login timed out waiting for the browser"),
             Self::Cancelled => f.write_str("the login was cancelled"),
-            Self::StateMismatch => {
-                f.write_str("the browser came back from a different login; try again")
-            }
+            Self::StateMismatch => f.write_str(
+                "the login timed out; the browser only came back from an older login, so \
+                     close old EVE login tabs and try again",
+            ),
             Self::Denied(why) => write!(f, "EVE SSO refused the login: {why}"),
             Self::Token(why) => write!(f, "EVE SSO didn't issue tokens: {why}"),
             Self::Jwt(e) => e.fmt(f),
@@ -231,9 +233,9 @@ impl Sso {
         let state = pkce::random_token();
         let url = self.authorize_url(&listener.redirect_uri(), &pkce, &state);
         browser.open(&url).map_err(LoginError::Browser)?;
-        let code = tokio::time::timeout(self.config.login_timeout, listener.wait_for_code(&state))
-            .await
-            .map_err(|_| LoginError::TimedOut)??;
+        let code = listener
+            .wait_for_code(&state, self.config.login_timeout)
+            .await?;
 
         let tokens = self
             .token_request(&[
