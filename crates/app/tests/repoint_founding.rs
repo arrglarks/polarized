@@ -126,7 +126,13 @@ async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
     assert_eq!((preview.from, preview.to), (A, B));
     assert_eq!(preview.sig_id.as_deref(), Some("ABC-123"));
     assert_eq!(preview.systems, vec![C, B], "ordered by ID");
-    assert_eq!(preview.repoint, Some(RepointPreview { to: Some(X) }));
+    assert_eq!(
+        preview.repoint,
+        Some(RepointPreview {
+            to: Some(X),
+            to_name: Some("J160837".into())
+        })
+    );
     assert!(shown(&v).contains(&B), "nothing written yet");
 
     shell.confirm_removal(id.clone()).await.unwrap();
@@ -174,7 +180,13 @@ async fn choosing_unknown_previews_then_brings_the_unknown_system_back() {
         .unwrap();
 
     let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(preview.repoint, Some(RepointPreview { to: None }));
+    assert_eq!(
+        preview.repoint,
+        Some(RepointPreview {
+            to: None,
+            to_name: None
+        })
+    );
     assert_eq!(preview.connection, founded(B));
 
     shell.confirm_removal(id.clone()).await.unwrap();

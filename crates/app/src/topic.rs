@@ -504,6 +504,9 @@ pub struct RepointPreview {
     /// The system it will lead to, or `null` for "Unknown": its unknown
     /// system comes back.
     pub to: Option<u32>,
+    /// `to`'s name: it may not be on the map yet, so the UI can't look it
+    /// up there.
+    pub to_name: Option<String>,
 }
 
 /// The missing signatures a paste's Remove removes (#84 §6).
