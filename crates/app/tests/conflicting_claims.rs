@@ -4,7 +4,7 @@
 //! Connection panel, until someone keeps one claim or none.
 //!
 //! A single member can't claim a claimed sig, so these tests make the
-//! second claim with the `set_wormhole` test fixture, as a merge would.
+//! second claim with the `force_wormhole` test fixture, as a merge would.
 
 use std::any::Any;
 use std::path::Path;
@@ -85,7 +85,7 @@ async fn conflict(dir: &Path) -> (Shell<Recorder>, UiMapId) {
     shell.connect(id.clone(), B, C).await.unwrap();
     shell.connect(id.clone(), A, X).await.unwrap();
     shell
-        .set_wormhole(id.clone(), bare(X), A, Some("ABC-123".into()), None)
+        .force_wormhole(id.clone(), bare(X), A, Some("ABC-123".into()), None)
         .await
         .unwrap();
     (shell, id)

@@ -118,10 +118,10 @@ impl<S: Sink> Shell<S> {
     /// `system` at one end of `connection` (its ID, as in
     /// `ConnectionLine::id`) as given, skipping the claim rules, as a merge
     /// of members' edits could leave them. Blank values clear them. No
-    /// command reaches it: see `MapDocument::set_wormhole`. Built only with
+    /// command reaches it: see `MapDocument::force_wormhole`. Built only with
     /// the `fixtures` feature (#115).
     #[cfg(feature = "fixtures")]
-    pub async fn set_wormhole(
+    pub async fn force_wormhole(
         &self,
         map_id: UiMapId,
         connection: String,
@@ -138,7 +138,7 @@ impl<S: Sink> Shell<S> {
             .map(|t| args::known_hole_type(&t))
             .transpose()?;
         member
-            .set_wormhole(
+            .force_wormhole(
                 id,
                 args::known_system(system)?,
                 polarized_runtime::Wormhole { sig_id, hole_type },

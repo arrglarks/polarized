@@ -620,7 +620,7 @@ impl MapDocument {
     /// [`MapDocument::set_hole_type`]. Built only with the `fixtures`
     /// feature (#115).
     #[cfg(feature = "fixtures")]
-    pub fn set_wormhole(
+    pub fn force_wormhole(
         &mut self,
         id: ConnectionId,
         system: SystemId,

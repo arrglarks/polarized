@@ -806,8 +806,8 @@ mod tests {
             sig_id: Some(SigId::parse(sig).unwrap()),
             hole_type: None,
         };
-        doc.set_wormhole(id(A, B), A, &claim("ABC-123")).unwrap();
-        doc.set_wormhole(id(B, C), B, &claim("DEF-456")).unwrap();
+        doc.force_wormhole(id(A, B), A, &claim("ABC-123")).unwrap();
+        doc.force_wormhole(id(B, C), B, &claim("DEF-456")).unwrap();
         let leads = |v: &MapView, system: SystemId| {
             card_of(v, system).signatures[0]
                 .far_end
@@ -849,7 +849,7 @@ mod tests {
             sig_id: Some(SigId::parse(sig).unwrap()),
             hole_type: None,
         };
-        doc.set_wormhole(connection, system, &w).unwrap();
+        doc.force_wormhole(connection, system, &w).unwrap();
     }
 
     fn unknowns(view: &MapView) -> Vec<(u32, &str)> {
@@ -1098,7 +1098,7 @@ mod tests {
     #[test]
     fn a_connection_past_its_estimate_is_still_shown() {
         let mut doc = chain();
-        doc.set_wormhole(
+        doc.force_wormhole(
             id(A, B),
             A,
             &Wormhole {

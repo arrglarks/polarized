@@ -513,16 +513,16 @@ impl Member {
         .await
     }
 
-    /// Test fixture: see [`MapDocument::set_wormhole`]. Built only with the
+    /// Test fixture: see [`MapDocument::force_wormhole`]. Built only with the
     /// `fixtures` feature (#115).
     #[cfg(feature = "fixtures")]
-    pub async fn set_wormhole(
+    pub async fn force_wormhole(
         &self,
         id: ConnectionId,
         system: SystemId,
         wormhole: polarized_core::Wormhole,
     ) -> Result<(), MemberError> {
-        self.edit(move |doc| doc.set_wormhole(id, system, &wormhole))
+        self.edit(move |doc| doc.force_wormhole(id, system, &wormhole))
             .await
     }
 
