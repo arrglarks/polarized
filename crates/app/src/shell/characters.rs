@@ -165,6 +165,8 @@ impl<S: Sink> Shell<S> {
             });
         }
         self.push_characters();
+        // A login found expired is no longer shared with peers (#61).
+        self.shared.presence_may_have_changed();
     }
 
     /// Leaves `character` switched on in exactly one map, if there are any:

@@ -278,3 +278,54 @@ async fn a_peer_that_quits_takes_its_characters_with_it_at_once() {
     assert!(quit.elapsed() < Duration::from_secs(2));
     pair.b.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_character_whose_login_expired_disappears_from_the_peer_until_it_logs_in_again() {
+    let pair = Pair::new().await;
+    // Short-lived access tokens: each poll refreshes, so a revoked login
+    // shows at the next one.
+    pair.sso.set_access_token_lifetime(30);
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.in_b(ARR, "A's character in B", |_| true).await;
+
+    pair.sso.revoke(ARR);
+    pair.poll_a().await;
+    pair.gone_from_b(ARR, "the character whose login expired to leave B")
+        .await;
+    // A still lists it, as stale (#61).
+    let ours = pair.a.get_presence().characters;
+    assert_eq!(ours.len(), 1);
+    assert_eq!(ours[0].character_id, CharacterId(ARR));
+    assert!(ours[0].stale);
+
+    pair.sso.will_log_in(ARR, "Arr Glarks");
+    pair.a.login_character().await.unwrap();
+    pair.poll_a().await;
+    pair.in_b(ARR, "A's character back in B, where it is", |c| {
+        c.system_id == Some(J123555)
+    })
+    .await;
+    pair.a.shutdown().await;
+    pair.b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_character_with_an_esi_error_is_still_shared_where_it_was_last_seen() {
+    let pair = Pair::new().await;
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.in_b(ARR, "A's character in B", |_| true).await;
+
+    pair.sso.fail_next(ARR, 503, None);
+    pair.poll_a().await;
+    assert!(pair.a.get_presence().characters[0].stale, "ESI failed");
+
+    // Once B sees a character A logged in after the error, it has A's
+    // snapshot from after it too.
+    pair.log_in(BEE, "Aardvark", J105443).await;
+    pair.in_b(BEE, "A's second character in B", |_| true).await;
+    let seen = pair.in_b(ARR, "A's character still in B", |_| true).await;
+    assert_eq!(seen.system_id, Some(J123555));
+    assert_eq!(seen.ship_name.as_deref(), Some("Scout"));
+    pair.a.shutdown().await;
+    pair.b.shutdown().await;
+}

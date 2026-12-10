@@ -113,6 +113,10 @@ impl<S: Sink> Shared<S> {
     /// map's switched-on characters with its peers (the member sends only
     /// changes) and wakes the `presence` pusher, which compares with what it
     /// last pushed.
+    ///
+    /// A character whose login has expired isn't shared: it is never polled
+    /// again, so its last location would read as current for good (#61).
+    /// One with an ESI error still is, since it is polled again soon.
     pub(super) fn presence_may_have_changed(&self) {
         {
             let model = self.model();
@@ -121,6 +125,7 @@ impl<S: Sink> Shared<S> {
                 let ours = list
                     .iter()
                     .filter(|c| member.is_switched_on(c.id))
+                    .filter(|c| c.status != CharacterStatus::TokenExpired)
                     .filter_map(|c| {
                         let Heard { presence, .. } = model.heard.get(&c.id)?;
                         Some(shared_presence(c.id, &c.name, presence))

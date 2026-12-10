@@ -37,6 +37,8 @@ struct FakeState {
     /// The status and page a fake browser got back from each callback.
     callback_responses: Vec<CallbackResponse>,
     down: bool,
+    /// How long access tokens issued from now live, if not 20 minutes.
+    access_lifetime: Option<i64>,
     /// Live access token -> character.
     access: BTreeMap<String, u64>,
     esi: EsiState,
@@ -162,6 +164,12 @@ impl FakeSso {
     /// Revokes every refresh token issued for the character.
     pub fn revoke(&self, character_id: u64) {
         self.lock().refresh.retain(|_, (id, _)| *id != character_id);
+    }
+
+    /// Access tokens issued from now live `secs`. Under a minute, every use
+    /// refreshes first, so a [`revoke`](Self::revoke) shows at once.
+    pub fn set_access_token_lifetime(&self, secs: i64) {
+        self.lock().access_lifetime = Some(secs);
     }
 
     /// While down, the token endpoint answers 503.
@@ -390,11 +398,14 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
         .refresh
         .insert(refresh_token.clone(), (id, name.clone()));
     state.issued.push(refresh_token.clone());
-    let access_token = Claims::new(FakeSso::CLIENT_ID, id, &name).sign();
+    let mut claims = Claims::new(FakeSso::CLIENT_ID, id, &name);
+    let lifetime = state.access_lifetime.unwrap_or(20 * 60);
+    claims.exp = claims.iat + lifetime;
+    let access_token = claims.sign();
     state.access.insert(access_token.clone(), id);
     let body = serde_json::json!({
         "access_token": access_token,
-        "expires_in": 1199,
+        "expires_in": lifetime - 1,
         "token_type": "Bearer",
         "refresh_token": refresh_token,
     });
