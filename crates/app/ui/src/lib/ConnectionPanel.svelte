@@ -22,12 +22,16 @@
     mapId,
     line,
     nameOf,
+    onSelectSystem,
     onClose,
     onError,
   }: {
     mapId: MapId;
     line: ConnectionLine;
     nameOf: (systemId: number) => string;
+    /** Selects a system, showing its panel: where a conflicted sig's row
+     * offers the fix. */
+    onSelectSystem: (systemId: number) => void;
     onClose: () => void;
     onError: (e: unknown) => void;
   } = $props();
@@ -125,6 +129,14 @@
       </div>
       {#if w.founding}
         <p class="hint">Founding signature: change it with “Leads to” on its row.</p>
+      {/if}
+      {#if w.conflict}
+        <p class="conflict" role="alert">
+          ⚠ {w.sig_id} is claimed by another connection too.
+          <button type="button" class="link" onclick={() => onSelectSystem(w.system)}>
+            Fix it on its row in {nameOf(w.system)}
+          </button>
+        </p>
       {/if}
       {#if w.details}
         <p class="facts">
@@ -305,6 +317,22 @@
   .remove {
     border-top: 1px solid var(--border);
     padding-top: 0.75rem;
+  }
+
+  /* This side's sig is claimed by another connection too (spec #100 §9). */
+  .conflict {
+    margin: 0.3rem 0 0;
+    color: var(--danger);
+    font-size: 0.85rem;
+  }
+
+  .link {
+    border: none;
+    padding: 0;
+    background: none;
+    color: var(--accent);
+    text-decoration: underline;
+    cursor: pointer;
   }
 
   .hint {

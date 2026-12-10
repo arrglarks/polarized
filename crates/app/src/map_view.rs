@@ -7,16 +7,16 @@ use std::time::Duration;
 use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
     PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, Timestamp,
-    Wormhole, cascade_removal, claimed_by, classify, is_claimed, is_shown, merged_hole,
-    merged_twin, missing_cascade, open_holes, repoint_cascade, signature_cascade,
-    signature_expires_at, sparing_signatures, unknown_systems,
+    Wormhole, cascade_removal, claimants, claimed_by, classify, conflict_cascade, is_claimed,
+    is_conflicting, is_shown, merged_hole, merged_twin, missing_cascade, open_holes,
+    repoint_cascade, signature_cascade, signature_expires_at, sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
-    ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice, Kilograms,
-    MapView, MassReport, OpenHole, PastePreview, RemovalPreview, RepointPreview, Reported,
-    SeenReports, SignatureLine, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis,
+    Claimant, ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice,
+    Kilograms, MapView, MassReport, OpenHole, PastePreview, RemovalPreview, RepointPreview,
+    Reported, SeenReports, SignatureLine, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis,
     WormholeLine,
 };
 
@@ -75,6 +75,7 @@ pub(crate) fn build(
                         far_end: far_end(state, &homes, s.id, &sig.sig_id),
                         unknown,
                         expires_at: unknown.then(|| expires_at(sig)),
+                        conflict: conflict(state, &homes, &sig.key()),
                     }
                 })
                 .collect();
@@ -200,6 +201,42 @@ pub(crate) fn repoint_preview(
     Ok(removal)
 }
 
+/// The preview of fixing conflicting claim `key` by keeping `keep`
+/// (`None`: neither, spec #100 §9.5): the cascade removal from each losing
+/// claimant founded on it, read from the signature's system, which keeps
+/// the signature. It reads as re-pointing the signature at the kept
+/// claimant's far end, or as "Unknown". [`CascadeError::NotClaimed`] when
+/// no founding claimant loses: the fix is then plain edits, with nothing to
+/// preview.
+pub(crate) fn conflict_preview(
+    state: &MapState,
+    key: &SignatureKey,
+    keep: Option<ConnectionId>,
+) -> Result<RemovalPreview, CascadeError> {
+    let cascade = conflict_cascade(state, key, keep)?;
+    let start = *cascade
+        .starts
+        .iter()
+        .find(|s| s.founding_signature() == Some(key))
+        .unwrap_or_else(|| {
+            cascade
+                .starts
+                .first()
+                .expect("a cascade has a starting connection")
+        });
+    let mut removal = preview(
+        start,
+        key.system_id,
+        Some(key.sig_id.to_string()),
+        Some(&cascade),
+        None,
+    );
+    removal.repoint = Some(RepointPreview {
+        to: keep.map(|k| other_end(k, key.system_id).0),
+    });
+    Ok(removal)
+}
+
 /// The preview of a paste's Remove of the missing signatures `sig_ids` of
 /// `system` (#84 §6): what those `scope` takes take together: all of them,
 /// or only those that take no systems. Read from `system`;
@@ -283,21 +320,41 @@ fn far_end(
     let far = other_end(c.id, system);
     let near_wormhole = c.wormhole_in(system)?;
     let far_wormhole = c.wormhole_in(far)?;
-    let card = card(far);
     Some(FarEnd {
         connection_id: c.id.to_string(),
         hole_type: near_wormhole.hole_type.as_ref().map(HoleType::to_string),
-        system: FarSystem {
-            id: far.0,
-            name: card.name,
-            class: card.class,
-            label: state.systems.get(&far).and_then(|s| s.label.clone()),
-            home: homes.contains(&far),
-        },
+        system: far_system(state, homes, far),
         collapsed: c.collapsed.is_some(),
         far_sig_id: far_wormhole.sig_id.as_ref().map(SigId::to_string),
         founding: c.id.founding_signature() == Some(&key),
     })
+}
+
+/// System `id` as the far end of a connection.
+fn far_system(state: &MapState, homes: &[SystemId], id: SystemId) -> FarSystem {
+    let card = card(id);
+    FarSystem {
+        id: id.0,
+        name: card.name,
+        class: card.class,
+        label: state.systems.get(&id).and_then(|s| s.label.clone()),
+        home: homes.contains(&id),
+    }
+}
+
+/// The claimants of signature `key` if it is a conflicting claim (spec
+/// #100 §9), each with where it leads; empty if it isn't.
+fn conflict(state: &MapState, homes: &[SystemId], key: &SignatureKey) -> Vec<Claimant> {
+    let all = claimants(state, key);
+    if all.len() < 2 {
+        return Vec::new();
+    }
+    all.into_iter()
+        .map(|id| Claimant {
+            connection_id: id.to_string(),
+            system: far_system(state, homes, other_end(id, key.system_id)),
+        })
+        .collect()
 }
 
 /// The hole `c` is shown as: merged with its twin if the view merges them
@@ -419,6 +476,15 @@ fn wormhole_line(
             .filter(|sig| sig.system_id == system)
             .map(|sig| sig.sig_id.to_string())
             .collect(),
+        conflict: w.sig_id.is_some_and(|sig_id| {
+            is_conflicting(
+                state,
+                &SignatureKey {
+                    system_id: system,
+                    sig_id,
+                },
+            )
+        }),
     }
 }
 

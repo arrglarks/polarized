@@ -28,8 +28,8 @@
 pub use actor::ActorId;
 pub use cascade::{
     Cascade, CascadeError, Mark, Marked, MissingCascade, PasteScope, Removal, Removed,
-    cascade_removal, cascade_removal_from, claimed_by, founded_on, is_shown, missing_cascade,
-    repoint_cascade, signature_cascade, sparing_signatures,
+    cascade_removal, cascade_removal_from, claimed_by, conflict_cascade, conflict_losers,
+    founded_on, is_shown, missing_cascade, repoint_cascade, signature_cascade, sparing_signatures,
 };
 pub use connection::{
     Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,
@@ -48,7 +48,8 @@ pub use signature::{InvalidSigId, ScanGroup, SigId, Signature, SignatureGroup, S
 pub use system::{Homes, InvalidHomes, LastHome, System, SystemId};
 pub use time::Timestamp;
 pub use unknown::{
-    claim_suggestions, end_candidates, is_claimed, jump_candidates, unknown_systems,
+    claim_suggestions, claimants, end_candidates, is_claimed, is_conflicting, jump_candidates,
+    unknown_systems,
 };
 pub use wormhole::{
     DEFAULT_EOL_THRESHOLD, EOL_LIFETIME, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus,

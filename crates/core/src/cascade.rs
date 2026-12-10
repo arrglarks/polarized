@@ -201,15 +201,79 @@ pub fn claimed_by(state: &MapState, key: &SignatureKey) -> Option<ConnectionId> 
 }
 
 /// What removing claimed signature `key` takes (#84 §2, the signature
-/// trigger): the cascade removal from the connection that claims it. If
-/// neither end reaches a home, the signature's system is the anchor, so
-/// there is no end to choose. [`CascadeError::NotClaimed`] if no connection
-/// on the map claims it.
+/// trigger): the cascade removal from the connection that claims it, or,
+/// for a conflicting claim, from every visible claimant at once (spec #100
+/// §9.6). If neither end reaches a home, the signature's system is the
+/// anchor, so there is no end to choose. [`CascadeError::NotClaimed`] if no
+/// connection on the map claims it.
 pub fn signature_cascade(state: &MapState, key: &SignatureKey) -> Result<Cascade, CascadeError> {
-    let start = claimed_by(state, key).ok_or(CascadeError::NotClaimed {
-        system: key.system_id,
-    })?;
-    cascade_removal(state, start, Some(key.system_id))
+    let starts = with_twins(state, crate::unknown::claimants(state, key));
+    if starts.is_empty() {
+        return Err(CascadeError::NotClaimed {
+            system: key.system_id,
+        });
+    }
+    cascade_removal_from(state, &starts, Some(key.system_id))
+}
+
+/// The claimants of conflicting claim `key` that lose when the member keeps
+/// `keep`, or every one with `None` ("Neither (unknown)", spec #100 §9.5),
+/// as [`claimants`](crate::claimants) lists them. `keep` may name either
+/// entry of a hole the view merges. `None` if `keep` isn't a claimant.
+pub fn conflict_losers(
+    state: &MapState,
+    key: &SignatureKey,
+    keep: Option<ConnectionId>,
+) -> Option<Vec<ConnectionId>> {
+    let all = crate::unknown::claimants(state, key);
+    let Some(keep) = keep else {
+        return Some(all);
+    };
+    let kept = |id: &ConnectionId| *id == keep || crate::hole::merged_twin(state, id) == Some(keep);
+    if !all.iter().any(kept) {
+        return None;
+    }
+    Some(all.into_iter().filter(|id| !kept(id)).collect())
+}
+
+/// What fixing conflicting claim `key` by keeping `keep` (`None`: neither)
+/// takes (spec #100 §9.5): the cascade removal from every losing claimant
+/// founded on `key`, anchored on the signature's system if no home is
+/// reached, which keeps the signature, as re-pointing it would (§8). The
+/// other losers only give the sig up, as a plain edit.
+///
+/// [`CascadeError::NotClaimed`] if no loser was founded on `key`: there is
+/// nothing to preview. [`CascadeError::NotShown`] with `keep` if it isn't
+/// one of `key`'s claimants.
+pub fn conflict_cascade(
+    state: &MapState,
+    key: &SignatureKey,
+    keep: Option<ConnectionId>,
+) -> Result<Cascade, CascadeError> {
+    let losers = conflict_losers(state, key, keep)
+        .ok_or_else(|| CascadeError::NotShown(keep.expect("only a kept one can be missing")))?;
+    let founding = losers
+        .into_iter()
+        .filter(|id| id.founding_signature() == Some(key));
+    let starts = with_twins(state, founding);
+    if starts.is_empty() {
+        return Err(CascadeError::NotClaimed {
+            system: key.system_id,
+        });
+    }
+    cascade_removal_from(state, &starts, Some(key.system_id))
+}
+
+/// `holes` and the twin each is shown merged with, if any (ADR 0010): the
+/// connections a cascade removal from those holes starts from.
+pub(crate) fn with_twins(
+    state: &MapState,
+    holes: impl IntoIterator<Item = ConnectionId>,
+) -> BTreeSet<ConnectionId> {
+    holes
+        .into_iter()
+        .flat_map(|id| std::iter::once(id).chain(crate::hole::merged_twin(state, &id)))
+        .collect()
 }
 
 /// The shown connection founded on signature `key` (ADR 0010) that still

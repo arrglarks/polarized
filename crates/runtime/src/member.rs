@@ -690,6 +690,20 @@ impl Member {
             .await
     }
 
+    /// Fixes conflicting claim `key` (spec #100 §9.5), keeping the claim of
+    /// `keep`, or none of them, in one commit (see
+    /// [`MapDocument::resolve_conflict`]). Returns what was written, for
+    /// undo.
+    pub async fn resolve_conflict(
+        &self,
+        key: SignatureKey,
+        keep: Option<ConnectionId>,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.edit(move |doc| doc.resolve_conflict(&key, keep, at))
+            .await
+    }
+
     /// Writes the [`Removal`] that `plan` works out from the current map, in
     /// one commit. Every cascade removal trigger goes through here; a
     /// `plan` that refuses writes nothing.

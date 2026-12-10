@@ -82,6 +82,13 @@ export const commands = {
 	 *  un-claimed at once.
 	 */
 	leadToUnknown: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("lead_to_unknown", { mapId, systemId, sigId }, options),
+	/**
+	 *  The fix on conflicted signature `sig_id`'s row in `system_id` (spec #100
+	 *  §9.5): keeps connection `keep`'s claim, or none with `null`. Previews a
+	 *  cascade removal when a claimant founded on the signature loses;
+	 *  otherwise un-claims the losers at once.
+	 */
+	resolveConflict: (mapId: MapId, systemId: number, sigId: string, keep: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("resolve_conflict", { mapId, systemId, sigId, keep }, options),
 	/**  Selects `system_id` in the map, or clears the selection with `null`. */
 	selectSystem: (mapId: MapId, systemId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("select_system", { mapId, systemId }, options),
 	/**
@@ -268,6 +275,14 @@ export type CharacterStatus = { kind: "Ok" } |
  */
 export type Characters = {
 	characters: CharacterEntry[],
+};
+
+/**  One of the connections claiming a conflicted signature. */
+export type Claimant = {
+	/**  The connection, as in [`ConnectionLine::id`]. */
+	connection_id: string,
+	/**  The system it leads to from the signature's system. */
+	system: FarSystem,
 };
 
 /**
@@ -857,6 +872,13 @@ export type SignatureLine = {
 	 *  with its clock. `null` for any other signature.
 	 */
 	expires_at: UtcMillis | null,
+	/**
+	 *  For a conflicting claim (spec #100 §9): every visible connection
+	 *  claiming it, ordered by connection ID, a hole the view merges once.
+	 *  The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
+	 *  leads, and offers the fix (`resolve_conflict`). Empty otherwise.
+	 */
+	conflict: Claimant[],
 };
 
 /**
@@ -1021,6 +1043,12 @@ export type WormholeLine = {
 	 *  sig any connection claims, removed ones included.
 	 */
 	claimable: string[],
+	/**
+	 *  Whether `sig_id` is a conflicting claim (spec #100 §9): another
+	 *  visible connection claims it too. The line shows a warning, and the
+	 *  Connection panel this side, pointing to the fix on its row.
+	 */
+	conflict: boolean,
 };
 
 /* Tauri Specta runtime */

@@ -252,6 +252,24 @@ pub async fn lead_to_unknown(
     shell.lead_to_unknown(map_id, system_id, sig_id).await
 }
 
+/// The fix on conflicted signature `sig_id`'s row in `system_id` (spec #100
+/// §9.5): keeps connection `keep`'s claim, or none with `null`. Previews a
+/// cascade removal when a claimant founded on the signature loses;
+/// otherwise un-claims the losers at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_conflict(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    keep: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .resolve_conflict(map_id, system_id, sig_id, keep)
+        .await
+}
+
 /// Selects `system_id` in the map, or clears the selection with `null`.
 #[tauri::command]
 #[specta::specta]

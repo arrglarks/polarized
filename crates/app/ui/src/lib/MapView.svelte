@@ -284,6 +284,7 @@
         mapId={view.map_id}
         line={connectionLine}
         {nameOf}
+        onSelectSystem={(id) => select(id)}
         onClose={() => (openConnection = null)}
         {onError}
       />
@@ -468,5 +469,12 @@
 
   .canvas :global(.connection-label.life-collapsed) {
     opacity: 0.5;
+  }
+
+  /* One of the line's sigs is claimed for another connection too (spec
+     #100 §9): its label carries a warning until someone fixes it. */
+  .canvas :global(.connection-label.conflict) {
+    color: var(--danger);
+    font-weight: 600;
   }
 </style>
