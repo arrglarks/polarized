@@ -22,6 +22,35 @@ pub fn is_claimed(state: &MapState, key: &SignatureKey) -> bool {
     })
 }
 
+/// The connections on the map that claim signature `key` through their
+/// wormhole in its system (spec #100 §9.2), ordered by ID: shown ones only,
+/// collapsed included. A hole the view shows as two entries (ADR 0010)
+/// counts once, by its signature-keyed ID. Two or more is a conflicting
+/// claim; a signature claimed only by removed connections has none but is
+/// still claimed ([`is_claimed`]).
+pub fn claimants(state: &MapState, key: &SignatureKey) -> Vec<ConnectionId> {
+    let holes: std::collections::BTreeSet<ConnectionId> = state
+        .connections
+        .values()
+        .filter(|c| is_shown(state, c))
+        .filter(|c| {
+            c.wormhole_in(key.system_id)
+                .is_some_and(|w| w.sig_id == Some(key.sig_id))
+        })
+        .map(|c| match merged_twin(state, &c.id) {
+            Some(twin) if c.id.founding_signature().is_none() => twin,
+            _ => c.id,
+        })
+        .collect();
+    holes.into_iter().collect()
+}
+
+/// Whether signature `key` is a conflicting claim (spec #100 §9): two or
+/// more [`claimants`].
+pub fn is_conflicting(state: &MapState, key: &SignatureKey) -> bool {
+    claimants(state, key).len() > 1
+}
+
 /// The signatures that stand for an unknown system, ordered by key: every
 /// one in the Wormhole group that no connection has claimed.
 pub fn unknown_systems(state: &MapState) -> impl Iterator<Item = &Signature> {

@@ -49,7 +49,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
 use crate::cascade::{
-    CascadeError, Mark, Marked, Removal, Removed, founded_on, is_shown, repoint_cascade,
+    CascadeError, Mark, Marked, Removal, Removed, conflict_cascade, conflict_losers, founded_on,
+    is_shown, repoint_cascade, with_twins,
 };
 use crate::connection::{
     Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
@@ -142,6 +143,12 @@ pub enum EditError {
         connection: ConnectionId,
         system: SystemId,
     },
+    /// Fixing a conflicting claim by keeping a connection that isn't one
+    /// of the signature's visible claimants (spec #100 §9.5).
+    NotAClaimant {
+        signature: SignatureKey,
+        connection: ConnectionId,
+    },
     /// An undo record written in another epoch of the map: the document
     /// has been re-based since (ADR 0002).
     OtherEpoch,
@@ -217,6 +224,14 @@ impl fmt::Display for EditError {
             Self::NotOpen { connection, system } => write!(
                 f,
                 "connection {connection} has no open end in system {system} to claim"
+            ),
+            Self::NotAClaimant {
+                signature,
+                connection,
+            } => write!(
+                f,
+                "connection {connection} doesn't claim signature {} in system {}",
+                signature.sig_id, signature.system_id
             ),
             Self::OtherEpoch => f.write_str("the map has started a new epoch since"),
         }
@@ -812,6 +827,66 @@ impl MapDocument {
             Repoint::To { target, onto: None } => {
                 let id = self.name_unknown_system(key, target, at)?;
                 removed.added.push(id);
+            }
+        }
+        Ok(Ok(removed))
+    }
+
+    /// Fixes conflicting claim `key` (spec #100 §9.5), in this one edit,
+    /// keeping the claim of `keep` (either entry of a hole the view
+    /// merges), or with `None` none of them ("Neither (unknown)"). Every
+    /// other visible claimant gives the sig up as if re-pointed by hand: one
+    /// founded on `key` gets the cascade removal that keeps the signature
+    /// ([`conflict_cascade`]), and every loser's end, both entries of a
+    /// merged hole, has the sig cleared.
+    ///
+    /// Returns what was written, for [`MapDocument::undo_removal`]: with no
+    /// founding loser it has no marks, as there is nothing to undo but plain
+    /// edits. Refused with [`EditError::NotAClaimant`] if `keep` doesn't
+    /// claim `key`; a refused cascade writes nothing.
+    pub fn resolve_conflict(
+        &mut self,
+        key: &SignatureKey,
+        keep: Option<ConnectionId>,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, EditError> {
+        self.require_signature(key)?;
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let Some(losers) = conflict_losers(&state, key, keep) else {
+            return Err(EditError::NotAClaimant {
+                signature: *key,
+                connection: keep.expect("only a kept one can be missing"),
+            });
+        };
+        let mut removed = match conflict_cascade(&state, key, keep) {
+            Ok(cascade) => self.remove(
+                &Removal {
+                    systems: cascade.systems,
+                    connections: cascade.connections,
+                    signatures: Default::default(),
+                },
+                at,
+            )?,
+            Err(CascadeError::NotClaimed { .. }) => Removed {
+                epoch: self.id.epoch,
+                marks: Vec::new(),
+                signatures: Vec::new(),
+                at,
+                cleared_claims: Vec::new(),
+                written_claims: Vec::new(),
+                added: Vec::new(),
+            },
+            Err(refused) => return Ok(Err(refused)),
+        };
+        let connections = self.collection(CONNECTIONS)?;
+        for id in with_twins(&state, losers) {
+            let holds = state.connections[&id]
+                .wormhole_in(key.system_id)
+                .is_some_and(|w| w.sig_id == Some(key.sig_id));
+            if holds {
+                let side = side_of(id, key.system_id)?;
+                self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
+                removed.cleared_claims.push((id, *key));
             }
         }
         Ok(Ok(removed))
