@@ -314,6 +314,23 @@ pub async fn set_wormhole(
         .await
 }
 
+/// Claims wormhole signature `sig_id` in `system_id` for `connection` (its
+/// ID, as in `ConnectionLine::id`), carrying over what was seen on it.
+/// `null` or blank un-claims the sig claimed at that end.
+#[tauri::command]
+#[specta::specta]
+pub async fn claim_signature(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    system_id: u32,
+    sig_id: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .claim_signature(map_id, connection, system_id, sig_id)
+        .await
+}
+
 /// Records that a connection was seen at end of life just now.
 #[tauri::command]
 #[specta::specta]

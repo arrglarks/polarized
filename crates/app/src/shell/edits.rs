@@ -131,6 +131,35 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Claims wormhole signature `sig_id` in `system` for `connection` (its
+    /// ID, as in `ConnectionLine::id`), already on the map, carrying over
+    /// what was seen on it (spec #100 §6). `None` or blank un-claims the sig
+    /// claimed later at that end, as a plain edit. Either writes to both
+    /// entries of a hole the view merges. Refused on the founding
+    /// signature's side, and for a sig another connection claims.
+    pub async fn claim_signature(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+        system: u32,
+        sig_id: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let id = args::connection_id(&connection)?;
+        match args::blank_to_none(sig_id) {
+            Some(sig_id) => {
+                let key = args::signature_key(system, &sig_id)?;
+                member.claim_signature(id, key).await?;
+            }
+            None => {
+                member
+                    .unclaim_signature(id, args::known_system(system)?)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Records that `connection` was seen at end of life just now.
     pub async fn report_eol(
         &self,

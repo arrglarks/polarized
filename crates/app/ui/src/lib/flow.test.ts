@@ -43,6 +43,8 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     sig_id: null,
     hole_type: null,
     details: null,
+    founding: false,
+    claimable: [],
   });
   return {
     id: `${a}:${b}`,
