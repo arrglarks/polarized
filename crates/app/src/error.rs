@@ -38,6 +38,8 @@ pub enum ErrorKind {
     Login,
     /// The OS keychain, where refresh tokens are kept, couldn't be used.
     Keychain,
+    /// The user cancelled it, or a newer one replaced it. Nothing to show.
+    Cancelled,
     /// The network (Tor, or the map's onion service) isn't ready for this
     /// yet. Trying again later may work.
     Network,
@@ -108,6 +110,7 @@ impl From<polarized_esi::LoginError> for CommandError {
     fn from(e: polarized_esi::LoginError) -> Self {
         match e {
             polarized_esi::LoginError::Keychain(_) => Self::new(ErrorKind::Keychain, e),
+            polarized_esi::LoginError::Cancelled => Self::new(ErrorKind::Cancelled, e),
             _ => Self::new(ErrorKind::Login, e),
         }
     }

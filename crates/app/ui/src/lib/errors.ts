@@ -1,6 +1,7 @@
 import type { CommandError } from "./bindings";
 
-function isCommandError(e: unknown): e is CommandError {
+/** Whether `e` is a command's rejection. */
+export function isCommandError(e: unknown): e is CommandError {
   return (
     typeof e === "object" &&
     e !== null &&

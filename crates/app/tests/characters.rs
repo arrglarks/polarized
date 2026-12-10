@@ -5,10 +5,10 @@ use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use polarized_app::topic::{self, CharacterEntry, CharacterId, CharacterStatus};
+use polarized_app::topic::{self, CharacterEntry, CharacterId, CharacterStatus, LoginPhase};
 use polarized_app::{CommandError, ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::Keychain;
-use polarized_esi::fake::{FakeSso, MemoryKeychain};
+use polarized_esi::fake::{FakeSso, MemoryKeychain, PromptingKeychain};
 
 /// Records every push, in order.
 #[derive(Default)]
@@ -215,6 +215,73 @@ async fn a_failed_login_says_why_and_lists_nothing() {
 
     assert_eq!(err.kind, ErrorKind::Login);
     assert!(err.message.contains("declined"), "{}", err.message);
+    assert!(shell.get_characters().characters.is_empty());
+    shell.shutdown().await;
+}
+
+/// Waits until `done` holds, yielding to other tasks.
+async fn until(mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !done() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("timed out");
+}
+
+#[tokio::test]
+async fn a_login_waiting_on_a_keychain_prompt_says_so_and_can_be_cancelled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let keychain = Arc::new(PromptingKeychain::default());
+    let login = Login {
+        config: setup.sso.config(),
+        esi: setup.sso.esi_config(),
+        keychain: keychain.clone(),
+        browser: Arc::new(setup.sso.browser()),
+    };
+    let shell = Shell::open(tmp.path(), Recorder::default(), login)
+        .await
+        .unwrap();
+    assert_eq!(shell.get_characters().login, None);
+    setup.sso.will_log_in(7, "Seven");
+
+    let (result, ()) = tokio::join!(shell.login_character(), async {
+        until(|| keychain.waiting() == 1).await;
+        until(|| {
+            shell.sink().last::<topic::Characters>().map(|t| t.login)
+                == Some(Some(LoginPhase::SavingToKeychain))
+        })
+        .await;
+        assert_eq!(
+            shell.get_characters().login,
+            Some(LoginPhase::SavingToKeychain)
+        );
+        assert!(shell.cancel_login());
+    });
+
+    let err = result.unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Cancelled);
+    until(|| {
+        shell
+            .sink()
+            .last::<topic::Characters>()
+            .unwrap()
+            .login
+            .is_none()
+    })
+    .await;
+    let pushed = shell.sink().last::<topic::Characters>().unwrap();
+    assert!(pushed.characters.is_empty());
+    assert_eq!(shell.get_characters(), pushed);
+    keychain.answer();
+    until(|| keychain.saves() == 1).await;
+    until(|| keychain.load(7).unwrap().is_none()).await;
+    shell.shutdown().await;
+
+    // Nothing was listed in installation data either.
+    let shell = setup.open(tmp.path()).await;
     assert!(shell.get_characters().characters.is_empty());
     shell.shutdown().await;
 }

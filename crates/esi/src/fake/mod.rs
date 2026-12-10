@@ -1,11 +1,11 @@
 //! Test doubles for EVE SSO (feature `fake`): signed access tokens and a JWKS
-//! for them, a fake SSO server with fake browsers, and an in-memory keychain.
+//! for them, a fake SSO server with fake browsers, and in-memory keychains.
 //!
 //! The keys in this directory are test fixtures made for this crate. They
 //! sign nothing outside tests.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
@@ -54,6 +54,68 @@ impl Keychain for MemoryKeychain {
 impl MemoryKeychain {
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, RefreshToken>> {
         self.tokens.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// An in-memory keychain whose `save` blocks, like the OS keychain showing an
+/// unlock prompt, until [`answer`](Self::answer) is called. Loads and
+/// deletes don't block.
+#[derive(Debug, Default)]
+pub struct PromptingKeychain {
+    tokens: MemoryKeychain,
+    prompt: Mutex<Prompt>,
+    changed: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct Prompt {
+    answered: bool,
+    waiting: usize,
+    saves: usize,
+}
+
+impl PromptingKeychain {
+    /// Answers the prompt: blocked saves go ahead, and later ones don't
+    /// block.
+    pub fn answer(&self) {
+        self.lock().answered = true;
+        self.changed.notify_all();
+    }
+
+    /// How many saves are blocked on the prompt.
+    pub fn waiting(&self) -> usize {
+        self.lock().waiting
+    }
+
+    /// How many saves have finished.
+    pub fn saves(&self) -> usize {
+        self.lock().saves
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Prompt> {
+        self.prompt.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Keychain for PromptingKeychain {
+    fn load(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
+        self.tokens.load(character_id)
+    }
+
+    fn save(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError> {
+        let mut prompt = self.lock();
+        prompt.waiting += 1;
+        while !prompt.answered {
+            prompt = self.changed.wait(prompt).unwrap_or_else(|e| e.into_inner());
+        }
+        prompt.waiting -= 1;
+        let saved = self.tokens.save(character_id, token);
+        prompt.saves += 1;
+        saved
+    }
+
+    fn delete(&self, character_id: u64) -> Result<(), KeychainError> {
+        self.tokens.delete(character_id)
     }
 }
 

@@ -125,6 +125,13 @@ impl<S: Sink> Shell<S> {
         Ok(entry)
     }
 
+    /// Cancels the login in progress, whether it is waiting for the browser
+    /// or for the OS keychain: it fails with `Cancelled`, and nothing is
+    /// stored or listed. `false` if no login was running.
+    pub fn cancel_login(&self) -> bool {
+        self.shared.characters.cancel_login()
+    }
+
     /// Logs `character_id` out: removes its refresh token from the OS
     /// keychain and the character from installation data.
     pub async fn logout_character(&self, character_id: CharacterId) -> Result<(), CommandError> {
@@ -200,6 +207,7 @@ impl<S: Sink> Shared<S> {
                 .into_iter()
                 .map(|c| self.entry(model, c))
                 .collect(),
+            login: self.characters.login_phase().map(Into::into),
         }
     }
 
@@ -227,6 +235,14 @@ impl<S: Sink> Shared<S> {
     /// pushes keep their order.
     pub(super) fn push_characters(&self, model: &Model) {
         self.sink.emit(&self.characters_topic(model));
+    }
+}
+
+/// Pushes the `characters` topic whenever the login phase changes.
+pub(super) async fn push_login_phase<S: Sink>(shared: Arc<Shared<S>>) {
+    let mut phase = shared.characters.watch_login_phase();
+    while phase.changed().await.is_ok() {
+        shared.push_characters(&shared.model());
     }
 }
 
