@@ -6,13 +6,13 @@ use polarized_runtime::{ConnectionId, Repoint, SignatureKey};
 use super::removal::{PendingRemoval, cannot_remove};
 use super::*;
 
-/// "Leads to"'s answer when the member picks among the open holes `ids`.
+/// "Leads to"'s answer when the member picks among the open connections `ids`.
 fn choose(state: &MapState, key: SignatureKey, ids: Vec<ConnectionId>) -> topic::LeadsTo {
-    let holes = ids
+    let connections = ids
         .into_iter()
-        .filter_map(|id| map_view::open_hole(state, id, key.system_id))
+        .filter_map(|id| map_view::open_connection(state, id, key.system_id))
         .collect();
-    topic::LeadsTo::Choose { holes }
+    topic::LeadsTo::Choose { connections }
 }
 
 impl<S: Sink> Shell<S> {
@@ -143,6 +143,28 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Sets the hole type of the wormhole in `system` at one end of
+    /// `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
+    /// alone. Blank clears it. It must be one static data knows. Written to
+    /// both entries of a hole the view merges.
+    pub async fn set_hole_type(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+        system: u32,
+        hole_type: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let id = args::connection_id(&connection)?;
+        let hole_type = args::blank_to_none(hole_type)
+            .map(|t| args::known_hole_type(&t))
+            .transpose()?;
+        member
+            .set_hole_type(id, args::known_system(system)?, hole_type)
+            .await?;
+        Ok(())
+    }
+
     /// Claims wormhole signature `sig_id` in `system` for `connection` (its
     /// ID, as in `ConnectionLine::id`), already on the map, carrying over
     /// what was seen on it (spec #100 §6). `None` or blank un-claims the sig
@@ -224,36 +246,32 @@ impl<S: Sink> Shell<S> {
     /// claimed onto a connection to `target` whose end in `system` is open,
     /// or written as a new hole founded on it, with `target` added if it is
     /// missing and what was seen on the signature carried over. With
-    /// several open ends and [`HolePick::Decide`], nothing is written and
+    /// several open ends and [`ConnectionPick::Decide`], nothing is written and
     /// the open holes are returned to pick from. On a founding signature,
     /// nothing is written either: the map previews the cascade removal
     /// that re-points it (spec #100 §8), written by `confirm_removal`.
     /// Refuses `system` itself and Abyssal systems.
-    pub async fn name_unknown_system(
+    pub async fn lead_to(
         &self,
         map_id: UiMapId,
         system: u32,
         sig_id: String,
         target: u32,
-        pick: topic::HolePick,
+        pick: topic::ConnectionPick,
     ) -> Result<topic::LeadsTo, CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
         let target = args::known_system(target)?;
-        if polarized_runtime::classify(target) == polarized_runtime::Space::Abyssal {
-            return Err(CommandError::new(
-                ErrorKind::InvalidArgument,
-                format!("a wormhole never leads to Abyssal system {target}"),
-            ));
-        }
         let choice = match pick {
-            topic::HolePick::Decide => HoleChoice::Decide,
-            topic::HolePick::Existing { connection_id } => {
-                HoleChoice::Existing(args::connection_id(&connection_id)?)
+            topic::ConnectionPick::Decide => ConnectionChoice::Decide,
+            topic::ConnectionPick::Existing { connection_id } => {
+                ConnectionChoice::Existing(args::connection_id(&connection_id)?)
             }
-            topic::HolePick::New => HoleChoice::New,
+            topic::ConnectionPick::New => ConnectionChoice::New,
         };
         let state = member.state().await?;
+        // Refused before anything is previewed: core's rule for every path.
+        polarized_runtime::check_lead_to(&state, &key, Some(target)).map_err(MemberError::Edit)?;
         if let Some(founded) = polarized_runtime::founded_on(&state, &key) {
             return self
                 .repoint_founding(&member, &state, key, founded, target, choice)
@@ -268,7 +286,7 @@ impl<S: Sink> Shell<S> {
     /// "Leads to" on founding signature `key`, whose connection is
     /// `founded` (spec #100 §8): previews the cascade removal from it that
     /// points the signature at `target` instead, on the hole `choice` says.
-    /// With several open ends and [`HoleChoice::Decide`], nothing is
+    /// With several open ends and [`ConnectionChoice::Decide`], nothing is
     /// previewed yet and the holes come back to pick from. Pointing it where
     /// it already leads changes nothing.
     async fn repoint_founding(
@@ -278,21 +296,21 @@ impl<S: Sink> Shell<S> {
         key: SignatureKey,
         founded: ConnectionId,
         target: SystemId,
-        choice: HoleChoice,
+        choice: ConnectionChoice,
     ) -> Result<topic::LeadsTo, CommandError> {
         if founded.low() == target || founded.high() == target {
             return Ok(topic::LeadsTo::Done);
         }
         let onto = match choice {
-            HoleChoice::Decide => {
-                match polarized_runtime::open_holes(state, key.system_id, target)[..] {
+            ConnectionChoice::Decide => {
+                match polarized_runtime::open_connections(state, key.system_id, target)[..] {
                     [] => None,
                     [one] => Some(one),
                     ref several => return Ok(choose(state, key, several.to_vec())),
                 }
             }
-            HoleChoice::Existing(id) => Some(id),
-            HoleChoice::New => None,
+            ConnectionChoice::Existing(id) => Some(id),
+            ConnectionChoice::New => None,
         };
         let repoint = Repoint::To { target, onto };
         self.show_preview(member, PendingRemoval::Repoint { key, repoint })
@@ -316,6 +334,7 @@ impl<S: Sink> Shell<S> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
         let state = member.state().await?;
+        polarized_runtime::check_lead_to(&state, &key, None).map_err(MemberError::Edit)?;
         if polarized_runtime::founded_on(&state, &key).is_some() {
             let pending = PendingRemoval::Repoint {
                 key,

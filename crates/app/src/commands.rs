@@ -6,7 +6,7 @@ use tauri::{AppHandle, State};
 use crate::error::CommandError;
 use crate::shell::Shell;
 use crate::topic::{
-    self, CharacterEntry, CharacterId, HolePick, LeadsTo, MapEntry, SystemHit, UiMapId,
+    self, CharacterEntry, CharacterId, ConnectionPick, LeadsTo, MapEntry, SystemHit, UiMapId,
 };
 
 type AppShell<'a> = State<'a, Shell<AppHandle>>;
@@ -224,17 +224,15 @@ pub async fn search_leads_to(
 /// the cascade removal that re-points it, and `confirm_removal` writes it.
 #[tauri::command]
 #[specta::specta]
-pub async fn name_unknown_system(
+pub async fn lead_to(
     shell: AppShell<'_>,
     map_id: UiMapId,
     system_id: u32,
     sig_id: String,
     target: u32,
-    pick: HolePick,
+    pick: ConnectionPick,
 ) -> Result<LeadsTo, CommandError> {
-    shell
-        .name_unknown_system(map_id, system_id, sig_id, target, pick)
-        .await
+    shell.lead_to(map_id, system_id, sig_id, target, pick).await
 }
 
 /// "Unknown" on wormhole signature `sig_id`'s row in `system_id`. A
@@ -358,6 +356,23 @@ pub async fn set_wormhole(
 ) -> Result<(), CommandError> {
     shell
         .set_wormhole(map_id, connection, system_id, sig_id, hole_type)
+        .await
+}
+
+/// Sets the hole type of the wormhole in `system_id` at one end of
+/// `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
+/// alone. Blank clears it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_hole_type(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    system_id: u32,
+    hole_type: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_hole_type(map_id, connection, system_id, hole_type)
         .await
 }
 

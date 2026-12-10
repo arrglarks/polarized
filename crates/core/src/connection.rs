@@ -95,6 +95,12 @@ impl ConnectionId {
     pub fn high(self) -> SystemId {
         self.high
     }
+
+    /// Whether `other` joins the same two systems, founded on a signature
+    /// or not (ADR 0010).
+    pub fn same_pair(&self, other: &ConnectionId) -> bool {
+        (self.low, self.high) == (other.low, other.high)
+    }
 }
 
 impl fmt::Display for ConnectionId {

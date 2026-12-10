@@ -50,17 +50,18 @@ use serde::{Deserialize, Serialize};
 use crate::actor::ActorId;
 use crate::cascade::{
     CascadeError, Mark, Marked, Removal, Removed, conflict_cascade, conflict_losers, founded_on,
-    is_shown, repoint_cascade, with_twins,
+    is_shown, repoint_cascade,
 };
 use crate::connection::{
     Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
 };
+use crate::hole::{open_connections, same_connection, with_merged_twin, with_merged_twins};
 use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
 use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
 use crate::unknown::jump_candidates;
-use crate::wormhole::{HoleTypes, SystemClasses};
+use crate::wormhole::{HoleTypes, Space, SystemClasses, classify};
 
 const NAME: &str = "name";
 const HOMES: &str = "homes";
@@ -149,21 +150,27 @@ pub enum EditError {
         signature: SignatureKey,
         connection: ConnectionId,
     },
+    /// "Leads to" on a conflicting claim (spec #100 §9): only the
+    /// conflict's fix settles which claimant keeps the signature.
+    Conflicting(SignatureKey),
+    /// Naming an Abyssal system as where a wormhole leads: wormholes never
+    /// lead to Abyssal deadspace.
+    Abyssal(SystemId),
     /// An undo record written in another epoch of the map: the document
     /// has been re-based since (ADR 0002).
     OtherEpoch,
 }
 
-/// Which hole "Leads to" writes a signature onto (spec #100 §5.2).
+/// Which connection "Leads to" writes a signature onto (spec #100 §5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HoleChoice {
+pub enum ConnectionChoice {
     /// The one shown connection to the named system whose end is open, if
-    /// there is exactly one; a new hole if there is none; and if there are
+    /// there is exactly one; a new connection if there is none; and if there are
     /// several, nothing yet: the member picks with [`LedTo::Choose`].
     Decide,
     /// That connection, which must be one of those open ends.
     Existing(ConnectionId),
-    /// A new hole: the connection founded on the signature (ADR 0010).
+    /// A new connection: the one founded on the signature (ADR 0010).
     New,
 }
 
@@ -233,6 +240,15 @@ impl fmt::Display for EditError {
                 "connection {connection} doesn't claim signature {} in system {}",
                 signature.sig_id, signature.system_id
             ),
+            Self::Conflicting(key) => write!(
+                f,
+                "signature {} in system {} is claimed by more than one connection: \
+                 keep one claim or none to fix it",
+                key.sig_id, key.system_id
+            ),
+            Self::Abyssal(system) => {
+                write!(f, "a wormhole never leads to Abyssal system {system}")
+            }
             Self::OtherEpoch => f.write_str("the map has started a new epoch since"),
         }
     }
@@ -612,6 +628,28 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Sets the hole type seen on the wormhole on `system`'s side of
+    /// connection `id`; `None` clears it. The sig there is left alone: it
+    /// changes only by claiming ([`MapDocument::claim_signature`]). Written
+    /// to both entries of a hole the view merges (ADR 0010), so they keep
+    /// showing one type.
+    pub fn set_hole_type(
+        &mut self,
+        id: ConnectionId,
+        system: SystemId,
+        hole_type: Option<&HoleType>,
+    ) -> Result<(), EditError> {
+        let connections = self.require_connection(id)?;
+        side_of(id, system)?;
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let hole = hole_type.map(HoleType::as_str);
+        for id in with_merged_twin(&state, id) {
+            let side = side_of(id, system)?;
+            self.put_opt(&connections, &format!("{id}/{side}_hole"), hole);
+        }
+        Ok(())
+    }
+
     /// Overrides when a connection was first seen.
     pub fn set_first_seen(&mut self, id: ConnectionId, at: Timestamp) -> Result<(), EditError> {
         let connections = self.require_connection(id)?;
@@ -753,12 +791,10 @@ impl MapDocument {
         self.require_signature(key)?;
         let target = match repoint {
             Repoint::Unknown => None,
-            Repoint::To { target, .. } => {
-                ConnectionId::new(key.system_id, target).map_err(EditError::SelfConnection)?;
-                Some(target)
-            }
+            Repoint::To { target, .. } => Some(target),
         };
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        check_lead_to(&state, key, target)?;
         let cascade = match repoint_cascade(&state, key, target) {
             Ok(cascade) => cascade,
             Err(refused) => return Ok(Err(refused)),
@@ -785,9 +821,8 @@ impl MapDocument {
             onto: Some(id),
         } = repoint
         {
-            let listed =
-                |o: &ConnectionId| *o == id || crate::hole::merged_twin(&state, o) == Some(id);
-            if !crate::hole::open_holes(&state, key.system_id, target)
+            let listed = |o: &ConnectionId| same_connection(&state, o, &id);
+            if !open_connections(&state, key.system_id, target)
                 .iter()
                 .any(listed)
             {
@@ -837,8 +872,10 @@ impl MapDocument {
     /// merges), or with `None` none of them ("Neither (unknown)"). Every
     /// other visible claimant gives the sig up as if re-pointed by hand: one
     /// founded on `key` gets the cascade removal that keeps the signature
-    /// ([`conflict_cascade`]), and every loser's end, both entries of a
-    /// merged hole, has the sig cleared.
+    /// ([`conflict_cascade`]) and goes on claiming it, removed; every other
+    /// loser's end, both entries of a merged hole, has the sig cleared
+    /// (§6.4). With `None`, the founding losers' ends are cleared too, so
+    /// the unknown system comes back (§8.2).
     ///
     /// Returns what was written, for [`MapDocument::undo_removal`]: with no
     /// founding loser it has no marks, as there is nothing to undo but plain
@@ -878,8 +915,14 @@ impl MapDocument {
             },
             Err(refused) => return Ok(Err(refused)),
         };
+        // A founding loser keeps the sig when a claim is kept, as
+        // re-pointing it would (§8.1); with "Neither" every loser gives it
+        // up, so its unknown system comes back (§8.2).
+        let un_claimed = losers
+            .into_iter()
+            .filter(|id| keep.is_none() || id.founding_signature() != Some(key));
         let connections = self.collection(CONNECTIONS)?;
-        for id in with_twins(&state, losers) {
+        for id in with_merged_twins(&state, un_claimed) {
             let holds = state.connections[&id]
                 .wormhole_in(key.system_id)
                 .is_some_and(|w| w.sig_id == Some(key.sig_id));
@@ -1055,7 +1098,7 @@ impl MapDocument {
         at: Timestamp,
     ) -> Result<ConnectionId, EditError> {
         let signatures = self.require_signature(key)?;
-        ConnectionId::new(key.system_id, target).map_err(EditError::SelfConnection)?;
+        require_named(key, target)?;
         let id = ConnectionId::founded(key.system_id, target, *key)
             .expect("two different systems, and the founding signature is in one of them");
         let sig = |field: &str| format!("{}/{field}", signature_entity(key));
@@ -1090,54 +1133,70 @@ impl MapDocument {
     }
 
     /// "Leads to" (spec #100 §5): says wormhole signature `key` leads to
-    /// `target`. A sig claimed later by some connection is re-pointed: it is
-    /// un-claimed there first (§6.4), all in this one edit. Then, as `choice`
+    /// `target`. A sig claimed later by a visible connection is re-pointed:
+    /// it is un-claimed there first (§6.4), on both entries of a hole the
+    /// view merges, all in this one edit; a removed connection keeps its
+    /// claim (§6.3). Then, as `choice`
     /// says, it is claimed onto a shown `key`-system–`target` connection
     /// whose end in `key`'s system is still open
     /// ([`MapDocument::claim_signature`]), or written as a new hole
     /// ([`MapDocument::name_unknown_system`]). With several open ends and
-    /// [`HoleChoice::Decide`], nothing is written.
+    /// [`ConnectionChoice::Decide`], nothing is written.
     ///
     /// A founding signature is refused ([`EditError::FoundingSide`]), as is
-    /// [`HoleChoice::Existing`] with a connection that isn't one of the open
-    /// ends ([`EditError::NotOpen`]).
+    /// a conflicting claim, which only its fix settles
+    /// ([`EditError::Conflicting`]), an Abyssal `target`
+    /// ([`EditError::Abyssal`]), [`ConnectionChoice::Existing`] with a connection
+    /// that isn't one of the open ends ([`EditError::NotOpen`]), and a claim
+    /// onto an existing connection while a removed one still claims the sig
+    /// ([`EditError::AlreadyClaimed`]).
     pub fn lead_to(
         &mut self,
         key: &SignatureKey,
         target: SystemId,
-        choice: HoleChoice,
+        choice: ConnectionChoice,
         at: Timestamp,
     ) -> Result<LedTo, EditError> {
         self.require_signature(key)?;
-        ConnectionId::new(key.system_id, target).map_err(EditError::SelfConnection)?;
         let mut state = self.state().map_err(|_| EditError::NotInitialised)?;
+        check_lead_to(&state, key, Some(target))?;
         if let Some(connection) = founded_on(&state, key) {
             return Err(EditError::FoundingSide {
                 connection,
                 system: key.system_id,
             });
         }
-        // Where the sig is claimed now, cleared as it will be before the
-        // open ends are looked for.
-        let mut claimants = Vec::new();
-        for c in state.connections.values_mut() {
-            if let Some(w) = c.wormhole_in_mut(key.system_id)
-                && w.sig_id == Some(key.sig_id)
+        // Where the sig is claimed now: by at most one visible hole, which
+        // gives it up (§6.4), on both entries if the view merges them
+        // (§7.3). It is cleared here as it will be before the open ends are
+        // looked for. A removed claimant keeps its claim (§6.3).
+        let visible = crate::unknown::claimants(&state, key);
+        let claimants: Vec<ConnectionId> = with_merged_twins(&state, visible)
+            .into_iter()
+            .filter(|id| {
+                state.connections[id]
+                    .wormhole_in(key.system_id)
+                    .is_some_and(|w| w.sig_id == Some(key.sig_id))
+            })
+            .collect();
+        for id in &claimants {
+            if let Some(w) = state
+                .connections
+                .get_mut(id)
+                .and_then(|c| c.wormhole_in_mut(key.system_id))
             {
                 w.sig_id = None;
-                claimants.push(c.id);
             }
         }
-        let open = crate::hole::open_holes(&state, key.system_id, target);
+        let open = open_connections(&state, key.system_id, target);
         let onto = match choice {
-            HoleChoice::Decide => match open.as_slice() {
+            ConnectionChoice::Decide => match open.as_slice() {
                 [] => None,
                 [one] => Some(*one),
                 _ => return Ok(LedTo::Choose(open)),
             },
-            HoleChoice::Existing(id) => {
-                let listed =
-                    |o: &ConnectionId| *o == id || crate::hole::merged_twin(&state, o) == Some(id);
+            ConnectionChoice::Existing(id) => {
+                let listed = |o: &ConnectionId| same_connection(&state, o, &id);
                 if !open.iter().any(listed) {
                     return Err(EditError::NotOpen {
                         connection: id,
@@ -1146,8 +1205,24 @@ impl MapDocument {
                 }
                 Some(id)
             }
-            HoleChoice::New => None,
+            ConnectionChoice::New => None,
         };
+        if onto.is_some()
+            && let Some(by) = state
+                .connections
+                .values()
+                .find(|c| {
+                    c.wormhole_in(key.system_id)
+                        .is_some_and(|w| w.sig_id == Some(key.sig_id))
+                })
+                .map(|c| c.id)
+        {
+            // A removed connection still claims it: nothing is written.
+            return Err(EditError::AlreadyClaimed {
+                signature: *key,
+                by,
+            });
+        }
         let connections = self.collection(CONNECTIONS)?;
         for id in claimants {
             let side = side_of(id, key.system_id)?;
@@ -1192,7 +1267,7 @@ impl MapDocument {
         let shown = state
             .connections
             .values()
-            .filter(|c| (c.id.low(), c.id.high()) == (bare.low(), bare.high()))
+            .filter(|c| c.id.same_pair(&bare))
             .filter(|c| is_shown(&state, c))
             .map(|c| c.id)
             .min_by_key(|id| id.founding_signature().is_some());
@@ -1286,9 +1361,7 @@ impl MapDocument {
         self.require_connection(id)?;
         side_of(id, system)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
-        let holes: Vec<ConnectionId> = std::iter::once(id)
-            .chain(crate::hole::merged_twin(&state, &id))
-            .collect();
+        let holes = with_merged_twin(&state, id);
         if holes.iter().any(|h| {
             h.founding_signature()
                 .is_some_and(|f| f.system_id == system)
@@ -1695,6 +1768,36 @@ fn removed_at_key(id: impl fmt::Display) -> String {
 
 fn signature_entity(key: &SignatureKey) -> String {
     format!("{}:{}", key.system_id, key.sig_id)
+}
+
+/// Refuses `target` as where signature `key` leads: its own system
+/// ([`EditError::SelfConnection`]) or an Abyssal one, which no wormhole
+/// leads to ([`EditError::Abyssal`]).
+fn require_named(key: &SignatureKey, target: SystemId) -> Result<(), EditError> {
+    ConnectionId::new(key.system_id, target).map_err(EditError::SelfConnection)?;
+    if classify(target) == Space::Abyssal {
+        return Err(EditError::Abyssal(target));
+    }
+    Ok(())
+}
+
+/// Whether "Leads to" may say signature `key` leads to `target` in
+/// `state` (spec #100 §5.3, §9), or, with `None`, to anywhere at all
+/// (re-pointing it, or "Unknown"). Refused: `key`'s own system, an Abyssal
+/// system, and a conflicting claim ([`EditError::Conflicting`]), which only
+/// the conflict's fix settles.
+pub fn check_lead_to(
+    state: &MapState,
+    key: &SignatureKey,
+    target: Option<SystemId>,
+) -> Result<(), EditError> {
+    if let Some(target) = target {
+        require_named(key, target)?;
+    }
+    if crate::unknown::is_conflicting(state, key) {
+        return Err(EditError::Conflicting(*key));
+    }
+    Ok(())
 }
 
 /// The field prefix of connection `id`'s end in `system`: `"low"` or

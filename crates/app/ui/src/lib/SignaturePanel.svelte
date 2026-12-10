@@ -84,13 +84,6 @@
   /** The row whose "Leads to" search is open, by sig ID. */
   let naming = $state<string | null>(null);
 
-  /** Whether a row offers "Leads to": an unclaimed wormhole signature,
-   * or a claimed one, which it re-points. Re-pointing a founding signature
-   * previews a cascade removal on the map (spec #100 §8). */
-  function canLeadTo(sig: SignatureLine): boolean {
-    return (sig.unknown || sig.far_end !== null) && sig.conflict.length === 0;
-  }
-
   /** The fix's pick on each conflicted row, by sig ID: a claimant's
    * connection ID, or `""` for "Neither (unknown)". */
   let keeping = $state<Record<string, string>>({});
@@ -186,7 +179,7 @@
               <span class="expired-mark">expired</span>
             {/if}
             <span class="signal">{sig.signal}%</span>
-            {#if canLeadTo(sig)}
+            {#if sig.can_lead_to}
               <button
                 class="leads-to-toggle"
                 onclick={() => (naming = naming === sig.sig_id ? null : sig.sig_id)}
@@ -223,7 +216,7 @@
           {:else if sig.far_end}
             <div class="leads-to">{farEndText(sig.far_end)}</div>
           {/if}
-          {#if canLeadTo(sig) && naming === sig.sig_id}
+          {#if sig.can_lead_to && naming === sig.sig_id}
             <LeadsToSearch
               {mapId}
               system={card.id}

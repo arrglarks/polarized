@@ -74,7 +74,7 @@ export const commands = {
 	 *  from. On a founding signature nothing is written yet: the map previews
 	 *  the cascade removal that re-points it, and `confirm_removal` writes it.
 	 */
-	nameUnknownSystem: (mapId: MapId, systemId: number, sigId: string, target: number, pick: HolePick, options?: InvokeOptions) => __TAURI_INVOKE<LeadsTo>("name_unknown_system", { mapId, systemId, sigId, target, pick }, options),
+	leadTo: (mapId: MapId, systemId: number, sigId: string, target: number, pick: ConnectionPick, options?: InvokeOptions) => __TAURI_INVOKE<LeadsTo>("lead_to", { mapId, systemId, sigId, target, pick }, options),
 	/**
 	 *  "Unknown" on wormhole signature `sig_id`'s row in `system_id`. A
 	 *  founding signature previews the cascade removal from its connection that
@@ -119,6 +119,12 @@ export const commands = {
 	 *  them.
 	 */
 	setWormhole: (mapId: MapId, connection: string, systemId: number, sigId: string | null, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_wormhole", { mapId, connection, systemId, sigId, holeType }, options),
+	/**
+	 *  Sets the hole type of the wormhole in `system_id` at one end of
+	 *  `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
+	 *  alone. Blank clears it.
+	 */
+	setHoleType: (mapId: MapId, connection: string, systemId: number, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_hole_type", { mapId, connection, systemId, holeType }, options),
 	/**
 	 *  Claims wormhole signature `sig_id` in `system_id` for `connection` (its
 	 *  ID, as in `ConnectionLine::id`), carrying over what was seen on it.
@@ -326,6 +332,19 @@ export type ConnectionLine = {
 	estimate: EstimateTimes | null,
 };
 
+/**  Which connection "Leads to" writes a signature onto (spec #100 §5.2). */
+export type ConnectionPick = 
+/**
+ *  The one connection to the named system whose end is open, if there
+ *  is exactly one, or a new connection if there is none. With several,
+ *  nothing is written and the answer is [`LeadsTo::Choose`].
+ */
+{ kind: "Decide" } | 
+/**  That connection, one of a [`LeadsTo::Choose`]'s connections. */
+{ kind: "Existing"; connection_id: string } | 
+/**  A new connection, founded on the signature. */
+{ kind: "New" };
+
 /**  What sort of failure a [`CommandError`] is. */
 export type ErrorKind = 
 /**
@@ -398,19 +417,6 @@ export type FarSystem = {
 	home: boolean,
 };
 
-/**  Which hole "Leads to" writes a signature onto (spec #100 §5.2). */
-export type HolePick = 
-/**
- *  The one connection to the named system whose end is open, if there
- *  is exactly one, or a new hole if there is none. With several,
- *  nothing is written and the answer is [`LeadsTo::Choose`].
- */
-{ kind: "Decide" } | 
-/**  That connection, one of a [`LeadsTo::Choose`]'s holes. */
-{ kind: "Existing"; connection_id: string } | 
-/**  A new hole, founded on the signature. */
-{ kind: "New" };
-
 /**  A hole type's static data. */
 export type HoleTypeDetails = {
 	/**  How long the wormhole lives after it spawns. */
@@ -458,7 +464,7 @@ export type Kilograms = number;
 
 /**  What "Leads to" did. */
 export type LeadsTo = 
-/**  The signature was claimed onto a connection, or a new hole added. */
+/**  The signature was claimed onto a connection, or a new one added. */
 { kind: "Done" } | 
 /**
  *  Nothing yet: the signature founded its connection, so pointing it
@@ -468,9 +474,9 @@ export type LeadsTo =
 { kind: "Previewing" } | 
 /**
  *  Nothing yet: several connections to the named system have their end
- *  open. Ask again with one of them, or a new hole.
+ *  open. Ask again with one of them, or a new connection.
  */
-{ kind: "Choose"; holes: OpenHole[] };
+{ kind: "Choose"; connections: OpenConnection[] };
 
 /**  One map in the [`Maps`] topic. */
 export type MapEntry = {
@@ -616,7 +622,7 @@ systems: number; connections: number };
  *  A connection whose end in a signature's system is still open, offered
  *  by [`LeadsTo::Choose`].
  */
-export type OpenHole = {
+export type OpenConnection = {
 	/**  The connection, as in [`ConnectionLine::id`]. */
 	connection_id: string,
 	first_seen: UtcMillis,
@@ -865,6 +871,13 @@ export type SignatureLine = {
 	 *  or not.
 	 */
 	unknown: boolean,
+	/**
+	 *  Whether the row offers "Leads to": an unclaimed Wormhole-group
+	 *  signature (naming it), or a claimed one shown on the map
+	 *  (re-pointing it, spec #100 §6.4, §8). Never on a conflicting claim,
+	 *  which only its fix settles (§9.5).
+	 */
+	can_lead_to: boolean,
 	/**
 	 *  For an unclaimed Wormhole-group signature, when it expires: from
 	 *  then on its row is dimmed and marked "expired" and its unknown system

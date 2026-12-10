@@ -135,7 +135,9 @@ impl From<MemberError> for CommandError {
                 | EditError::FoundingSide { .. }
                 | EditError::AlreadyClaimed { .. }
                 | EditError::NotOpen { .. }
-                | EditError::NotAClaimant { .. },
+                | EditError::NotAClaimant { .. }
+                | EditError::Conflicting(_)
+                | EditError::Abyssal(_),
             ) => Self::new(ErrorKind::InvalidArgument, e),
             MemberError::Edit(_) | MemberError::Read(_) => Self::new(ErrorKind::Map, e),
         }

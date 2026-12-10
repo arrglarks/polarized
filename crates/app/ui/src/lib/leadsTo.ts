@@ -4,10 +4,10 @@
  * hole. Rust finds them (ADR 0008); this only words each one.
  */
 import { agoText } from "./ago";
-import type { OpenHole } from "./bindings";
+import type { OpenConnection } from "./bindings";
 
 /** `N062 · far side XYZ-987 · first seen 3 h ago`, leaving out the unknown. */
-export function holeText(hole: OpenHole, now: number): string {
+export function openConnectionText(hole: OpenConnection, now: number): string {
   return [
     hole.hole_type,
     hole.far_sig_id === null ? null : `far side ${hole.far_sig_id}`,

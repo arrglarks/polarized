@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { UnknownSystem } from "./bindings";
-import { ghostBadge, ghostType, isExpired } from "./unknown";
+import { expiredKeys, ghostBadge, ghostType, isExpired, sameKeys } from "./unknown";
 import { connectionLabel, lifeState } from "./wormhole";
 
 const H = 60 * 60 * 1000;
@@ -61,5 +61,31 @@ describe("an expired signature", () => {
 
   test("never expires when Rust gives it no expiry, as for a claimed signature", () => {
     expect(isExpired({ expires_at: null }, Number.MAX_SAFE_INTEGER)).toBe(false);
+  });
+});
+
+describe("the expired unknown systems", () => {
+  const a = unknown({ system: 31000007, sig_id: "ABC-123", expires_at: T0 + H });
+  const b = unknown({ system: 31000001, sig_id: "DEF-456", expires_at: T0 + 2 * H });
+  const c = unknown({ system: 31000001, sig_id: "GHI-789", expires_at: T0 + 100 * H });
+
+  test("are listed by key in sorted order, whatever order they come in", () => {
+    expect(expiredKeys([a, b, c], T0)).toEqual([]);
+    expect(expiredKeys([a, b, c], T0 + H)).toEqual(["31000007/ABC-123"]);
+    expect(expiredKeys([a, b, c], T0 + 2 * H)).toEqual([
+      "31000001/DEF-456",
+      "31000007/ABC-123",
+    ]);
+    expect(expiredKeys([b, a], T0 + 2 * H)).toEqual(expiredKeys([a, b], T0 + 2 * H));
+  });
+
+  test("are the same set when the same keys are expired", () => {
+    expect(sameKeys(["x", "y"], ["x", "y"])).toBe(true);
+    expect(sameKeys([], [])).toBe(true);
+    expect(sameKeys(["x"], ["x", "y"])).toBe(false);
+    expect(sameKeys(["x", "y"], ["x", "z"])).toBe(false);
+    // Keys hold a space-free system and sig ID, but a join would still
+    // confuse these two.
+    expect(sameKeys(["a b"], ["a", "b"])).toBe(false);
   });
 });

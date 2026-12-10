@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
-    CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, HoleChoice,
+    CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads,
     HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName, MapState, MappedJump,
     MassState, PasteScope, PeerSyncState, Removal, Removed, Repoint, ScanGroup, SigId, Signature,
     SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses, SystemId, Timestamp,
@@ -524,6 +524,18 @@ impl Member {
             .await
     }
 
+    /// Sets the hole type on `system`'s side of connection `id`, leaving
+    /// its sig alone: see [`MapDocument::set_hole_type`].
+    pub async fn set_hole_type(
+        &self,
+        id: ConnectionId,
+        system: SystemId,
+        hole_type: Option<HoleType>,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_hole_type(id, system, hole_type.as_ref()))
+            .await
+    }
+
     pub async fn set_first_seen(&self, id: ConnectionId, at: Timestamp) -> Result<(), MemberError> {
         self.edit(move |doc| doc.set_first_seen(id, at)).await
     }
@@ -560,7 +572,7 @@ impl Member {
         &self,
         key: SignatureKey,
         target: SystemId,
-        choice: HoleChoice,
+        choice: ConnectionChoice,
         at: Timestamp,
     ) -> Result<LedTo, MemberError> {
         self.edit(move |doc| doc.lead_to(&key, target, choice, at))

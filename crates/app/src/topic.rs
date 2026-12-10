@@ -608,6 +608,11 @@ pub struct SignatureLine {
     /// for an unknown system (ADR 0009): its row offers "Leads to", expired
     /// or not.
     pub unknown: bool,
+    /// Whether the row offers "Leads to": an unclaimed Wormhole-group
+    /// signature (naming it), or a claimed one shown on the map
+    /// (re-pointing it, spec #100 §6.4, §8). Never on a conflicting claim,
+    /// which only its fix settles (§9.5).
+    pub can_lead_to: bool,
     /// For an unclaimed Wormhole-group signature, when it expires: from
     /// then on its row is dimmed and marked "expired" and its unknown system
     /// is hidden (spec #100 §2). Like [`EstimateTimes`], the UI compares it
@@ -895,17 +900,17 @@ pub struct EstimateTimes {
     pub expires_at: UtcMillis,
 }
 
-/// Which hole "Leads to" writes a signature onto (spec #100 §5.2).
+/// Which connection "Leads to" writes a signature onto (spec #100 §5.2).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(tag = "kind")]
-pub enum HolePick {
+pub enum ConnectionPick {
     /// The one connection to the named system whose end is open, if there
-    /// is exactly one, or a new hole if there is none. With several,
+    /// is exactly one, or a new connection if there is none. With several,
     /// nothing is written and the answer is [`LeadsTo::Choose`].
     Decide,
-    /// That connection, one of a [`LeadsTo::Choose`]'s holes.
+    /// That connection, one of a [`LeadsTo::Choose`]'s connections.
     Existing { connection_id: String },
-    /// A new hole, founded on the signature.
+    /// A new connection, founded on the signature.
     New,
 }
 
@@ -913,21 +918,21 @@ pub enum HolePick {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum LeadsTo {
-    /// The signature was claimed onto a connection, or a new hole added.
+    /// The signature was claimed onto a connection, or a new one added.
     Done,
     /// Nothing yet: the signature founded its connection, so pointing it
     /// elsewhere removes that connection (spec #100 §8). The map previews
     /// the removal in [`MapView::removal`]; Remove writes it all.
     Previewing,
     /// Nothing yet: several connections to the named system have their end
-    /// open. Ask again with one of them, or a new hole.
-    Choose { holes: Vec<OpenHole> },
+    /// open. Ask again with one of them, or a new connection.
+    Choose { connections: Vec<OpenConnection> },
 }
 
 /// A connection whose end in a signature's system is still open, offered
 /// by [`LeadsTo::Choose`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-pub struct OpenHole {
+pub struct OpenConnection {
     /// The connection, as in [`ConnectionLine::id`].
     pub connection_id: String,
     pub first_seen: UtcMillis,

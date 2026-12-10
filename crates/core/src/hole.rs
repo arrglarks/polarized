@@ -1,14 +1,18 @@
-//! One hole recorded as two connections (ADR 0010, spec #100 §7.3): a
+//! One connection recorded as two entries (ADR 0010, spec #100 §7.3): a
 //! pair's bare connection and its only signature-keyed one are shown as one
-//! hole, unless they have different sigs claimed on the same side. This is a
-//! rule for reading only; nothing is written.
+//! connection, unless they have different sigs claimed on the same side.
+//! This is a rule for reading only; nothing is written. The helpers here
+//! are the shapes the rule takes everywhere else: the twin of an entry,
+//! both entries of a merged connection, and listing it once.
+
+use std::collections::BTreeSet;
 
 use crate::cascade::is_shown;
 use crate::connection::{Connection, ConnectionId, Report, Wormhole};
 use crate::document::MapState;
 use crate::system::SystemId;
 
-/// The connection shown as one hole with `id`, if any: for a pair's bare
+/// The entry shown as one connection with `id`, if any: for a pair's bare
 /// connection, its only shown signature-keyed one; for that signature-keyed
 /// one, the bare one. Both must be shown and not have different sigs claimed
 /// on the same side.
@@ -17,9 +21,7 @@ pub fn merged_twin(state: &MapState, id: &ConnectionId) -> Option<ConnectionId> 
     let this = shown(id)?;
     let bare = shown(&ConnectionId::new(id.low(), id.high()).ok()?)?;
     let mut keyed = state.connections.values().filter(|c| {
-        c.id.founding_signature().is_some()
-            && (c.id.low(), c.id.high()) == (id.low(), id.high())
-            && is_shown(state, c)
+        c.id.founding_signature().is_some() && c.id.same_pair(id) && is_shown(state, c)
     });
     let only = keyed.next()?;
     if keyed.next().is_some() || !agree(bare, only) {
@@ -28,41 +30,76 @@ pub fn merged_twin(state: &MapState, id: &ConnectionId) -> Option<ConnectionId> 
     Some(if this.id == bare.id { only.id } else { bare.id })
 }
 
-/// The holes between `system` and `target` that "Leads to" from a
+/// The entries of the connection `id` is shown as: `id`, then its
+/// [`merged_twin`] if it has one.
+pub fn with_merged_twin(state: &MapState, id: ConnectionId) -> Vec<ConnectionId> {
+    std::iter::once(id).chain(merged_twin(state, &id)).collect()
+}
+
+/// Every entry of the connections `ids` are shown as: each of them, with
+/// its [`merged_twin`] if it has one.
+pub fn with_merged_twins(
+    state: &MapState,
+    ids: impl IntoIterator<Item = ConnectionId>,
+) -> BTreeSet<ConnectionId> {
+    ids.into_iter()
+        .flat_map(|id| with_merged_twin(state, id))
+        .collect()
+}
+
+/// Whether `a` and `b` are shown as one connection: the same entry, or
+/// merged twins.
+pub fn same_connection(state: &MapState, a: &ConnectionId, b: &ConnectionId) -> bool {
+    a == b || merged_twin(state, a).as_ref() == Some(b)
+}
+
+/// The ID the view lists entry `id` under: its signature-keyed twin for the
+/// bare entry of a merged connection, else `id` itself.
+pub fn listed_as(state: &MapState, id: ConnectionId) -> ConnectionId {
+    match merged_twin(state, &id) {
+        Some(twin) if id.founding_signature().is_none() => twin,
+        _ => id,
+    }
+}
+
+/// Whether the view lists entry `id` itself: false only for the bare entry
+/// of a merged connection, which is listed under its twin ([`listed_as`]).
+pub fn is_listed(state: &MapState, id: &ConnectionId) -> bool {
+    listed_as(state, *id) == *id
+}
+
+/// The connections between `system` and `target` that "Leads to" from a
 /// signature in `system` can claim (spec #100 §5.2): shown connections of
 /// that pair whose end in `system` has no sig claimed and holds no founding
-/// signature. A hole the view merges is listed once, by its signature-keyed
+/// signature. A merged connection is listed once, by its signature-keyed
 /// ID. In ID order.
-pub fn open_holes(state: &MapState, system: SystemId, target: SystemId) -> Vec<ConnectionId> {
+pub fn open_connections(state: &MapState, system: SystemId, target: SystemId) -> Vec<ConnectionId> {
     let Ok(pair) = ConnectionId::new(system, target) else {
         return Vec::new();
     };
     state
         .connections
         .values()
-        .filter(|c| (c.id.low(), c.id.high()) == (pair.low(), pair.high()) && is_shown(state, c))
+        .filter(|c| c.id.same_pair(&pair) && is_shown(state, c) && is_listed(state, &c.id))
         .filter_map(|c| match merged_twin(state, &c.id) {
-            // The bare one of a merged hole: listed under its twin.
-            Some(_) if c.id.founding_signature().is_none() => None,
-            Some(twin) => Some(merged_hole(c, state.connections.get(&twin)?)),
+            Some(twin) => Some(merged_connection(c, state.connections.get(&twin)?)),
             None => Some(c.clone()),
         })
-        .filter(|hole| {
-            hole.wormhole_in(system).is_some_and(|w| w.sig_id.is_none())
-                && hole
-                    .id
+        .filter(|c| {
+            c.wormhole_in(system).is_some_and(|w| w.sig_id.is_none())
+                && c.id
                     .founding_signature()
                     .is_none_or(|f| f.system_id != system)
         })
-        .map(|hole| hole.id)
+        .map(|c| c.id)
         .collect()
 }
 
-/// The one hole that bare connection `a` and its signature-keyed twin `b`
+/// The one connection that bare entry `a` and its signature-keyed twin `b`
 /// (in either order) are shown as: the signature-keyed ID, the earliest first
 /// seen, each side's sig and hole type from whichever has one, the newest
 /// EOL and mass reports, and the earliest collapse.
-pub fn merged_hole(a: &Connection, b: &Connection) -> Connection {
+pub fn merged_connection(a: &Connection, b: &Connection) -> Connection {
     let (keyed, bare) = if a.id.founding_signature().is_some() {
         (a, b)
     } else {

@@ -14,6 +14,7 @@ use std::fmt;
 
 use crate::connection::{Connection, ConnectionId};
 use crate::document::{MapState, MarkOp};
+use crate::hole::{same_connection, with_merged_twins};
 use crate::map::Epoch;
 use crate::signature::{SigId, Signature, SignatureKey};
 use crate::system::SystemId;
@@ -97,11 +98,9 @@ pub fn cascade_removal(
     start: ConnectionId,
     keep: Option<SystemId>,
 ) -> Result<Cascade, CascadeError> {
-    // A hole recorded as a bare connection and its signature-keyed twin is
-    // one hole: both are the starting connection (ADR 0010, #84 §1).
-    let starts = std::iter::once(start)
-        .chain(crate::hole::merged_twin(state, &start))
-        .collect();
+    // A connection recorded as a bare entry and its signature-keyed twin is
+    // one connection: both are the starting connection (ADR 0010, #84 §1).
+    let starts = with_merged_twins(state, [start]);
     cascade_removal_from(state, &starts, keep)
 }
 
@@ -207,7 +206,7 @@ pub fn claimed_by(state: &MapState, key: &SignatureKey) -> Option<ConnectionId> 
 /// anchor, so there is no end to choose. [`CascadeError::NotClaimed`] if no
 /// connection on the map claims it.
 pub fn signature_cascade(state: &MapState, key: &SignatureKey) -> Result<Cascade, CascadeError> {
-    let starts = with_twins(state, crate::unknown::claimants(state, key));
+    let starts = with_merged_twins(state, crate::unknown::claimants(state, key));
     if starts.is_empty() {
         return Err(CascadeError::NotClaimed {
             system: key.system_id,
@@ -229,7 +228,7 @@ pub fn conflict_losers(
     let Some(keep) = keep else {
         return Some(all);
     };
-    let kept = |id: &ConnectionId| *id == keep || crate::hole::merged_twin(state, id) == Some(keep);
+    let kept = |id: &ConnectionId| same_connection(state, id, &keep);
     if !all.iter().any(kept) {
         return None;
     }
@@ -255,25 +254,13 @@ pub fn conflict_cascade(
     let founding = losers
         .into_iter()
         .filter(|id| id.founding_signature() == Some(key));
-    let starts = with_twins(state, founding);
+    let starts = with_merged_twins(state, founding);
     if starts.is_empty() {
         return Err(CascadeError::NotClaimed {
             system: key.system_id,
         });
     }
     cascade_removal_from(state, &starts, Some(key.system_id))
-}
-
-/// `holes` and the twin each is shown merged with, if any (ADR 0010): the
-/// connections a cascade removal from those holes starts from.
-pub(crate) fn with_twins(
-    state: &MapState,
-    holes: impl IntoIterator<Item = ConnectionId>,
-) -> BTreeSet<ConnectionId> {
-    holes
-        .into_iter()
-        .flat_map(|id| std::iter::once(id).chain(crate::hole::merged_twin(state, &id)))
-        .collect()
 }
 
 /// The shown connection founded on signature `key` (ADR 0010) that still
@@ -327,15 +314,16 @@ pub fn repoint_cascade(
 
 /// What removing the missing signatures `sig_ids` of `system` together
 /// takes, as a paste's Remove does (#84 §3, §6): one cascade removal from
-/// every connection that claims one of them, with `system` as the anchor if
-/// no home is reached. IDs the system doesn't have are left out; with none
-/// claimed it takes nothing.
+/// every connection that claims one of them (every visible claimant of a
+/// conflicting claim, spec #100 §9.6, and both entries of a hole the view
+/// merges), with `system` as the anchor if no home is reached. IDs the
+/// system doesn't have are left out; with none claimed it takes nothing.
 pub fn missing_cascade(
     state: &MapState,
     system: SystemId,
     sig_ids: &BTreeSet<SigId>,
 ) -> Result<MissingCascade, CascadeError> {
-    let signatures: BTreeMap<SigId, Option<ConnectionId>> = sig_ids
+    let signatures: BTreeMap<SigId, BTreeSet<ConnectionId>> = sig_ids
         .iter()
         .map(|sig_id| SignatureKey {
             system_id: system,
@@ -343,7 +331,7 @@ pub fn missing_cascade(
         })
         .filter(|key| state.signatures.contains_key(key))
         .map(|key| {
-            let claimed = claimed_by(state, &key);
+            let claimed = with_merged_twins(state, crate::unknown::claimants(state, &key));
             (key.sig_id, claimed)
         })
         .collect();
@@ -398,12 +386,12 @@ pub fn sparing_signatures(
     let mut spared: BTreeSet<SigId> = BTreeSet::new();
     let mut starts: BTreeSet<ConnectionId> = BTreeSet::new();
     for (sig_id, claimed) in all.signatures {
-        let Some(start) = claimed else {
+        if claimed.is_empty() {
             spared.insert(sig_id);
             continue;
-        };
+        }
         let mut tried = starts.clone();
-        tried.insert(start);
+        tried.extend(claimed);
         if cascade_removal_from(state, &tried, Some(system)).is_ok_and(|c| c.systems.is_empty()) {
             starts = tried;
             spared.insert(sig_id);
@@ -418,9 +406,10 @@ pub fn sparing_signatures(
 pub struct MissingCascade {
     /// The system pasted into.
     pub system: SystemId,
-    /// The missing signatures the system has, each with the connection on
-    /// the map that claims it, if one does.
-    pub signatures: BTreeMap<SigId, Option<ConnectionId>>,
+    /// The missing signatures the system has, each with the connections on
+    /// the map that claim it (none if it is unclaimed): every visible
+    /// claimant, with its merged twin.
+    pub signatures: BTreeMap<SigId, BTreeSet<ConnectionId>>,
     /// What they take together, starting from every claiming connection.
     pub cascade: Cascade,
 }
