@@ -9,9 +9,11 @@
     type SignatureLine,
     type SystemCard,
   } from "./bindings";
+  import { clock } from "./clock.svelte";
   import { farEndText } from "./farEnd";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
+  import { isExpired } from "./unknown";
 
   let {
     mapId,
@@ -138,6 +140,7 @@
     {#each card.signatures as sig (sig.sig_id)}
       <li
         class:missing={card.offered_for_removal.includes(sig.sig_id)}
+        class:expired={isExpired(sig, clock.now)}
         onmouseenter={() => outline(sig)}
         onmouseleave={() => onOutline(null)}
       >
@@ -153,6 +156,9 @@
                 ? " (anomaly)"
                 : ""}
             </span>
+            {#if isExpired(sig, clock.now)}
+              <span class="expired-mark">expired</span>
+            {/if}
             <span class="signal">{sig.signal}%</span>
             <button onclick={() => startEdit(sig)} aria-label="Edit {sig.sig_id}">
               ✎
@@ -230,6 +236,18 @@
   li.missing strong {
     text-decoration: line-through;
     color: var(--muted);
+  }
+
+  /* An unclaimed wormhole signature whose hole can no longer exist: kept,
+     dimmed, its unknown system hidden (spec #100 §2). */
+  li.expired .row,
+  li.expired .name {
+    opacity: 0.55;
+  }
+
+  .expired-mark {
+    color: var(--muted);
+    font-style: italic;
   }
 
   .row {

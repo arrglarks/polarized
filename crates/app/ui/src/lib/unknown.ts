@@ -14,3 +14,13 @@ export function ghostType(u: UnknownSystem): string {
   if (u.hole_type === null) return "type ?";
   return u.leads_to === null ? u.hole_type : `${u.hole_type} → ${u.leads_to}`;
 }
+
+/**
+ * Whether a signature (an unknown system, or a row in a signature list) is
+ * expired at `now`: Rust works out when (spec #100 §2) and sends it as
+ * `expires_at`, `null` for one that can't expire; the UI only compares it
+ * with its clock, so time passing never needs a push.
+ */
+export function isExpired(sig: { expires_at: number | null }, now: number): boolean {
+  return sig.expires_at !== null && now >= sig.expires_at;
+}
