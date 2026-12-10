@@ -344,6 +344,21 @@ pub async fn claim_signature(
         .await
 }
 
+/// Dismisses the signature prompt about `connection`'s end in `system_id`,
+/// claiming nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn dismiss_signature_prompt(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    system_id: u32,
+) -> Result<(), CommandError> {
+    shell
+        .dismiss_signature_prompt(map_id, connection, system_id)
+        .await
+}
+
 /// Records that a connection was seen at end of life just now.
 #[tauri::command]
 #[specta::specta]

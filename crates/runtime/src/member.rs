@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
     CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, HoleChoice,
-    HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName, MapState, MassState,
-    PasteScope, PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature, SignatureGroup,
-    SignatureKey, SkippedLine, System, SystemClasses, SystemId, Timestamp, Wormhole,
-    cascade_removal, merge, missing_cascade, parse_scan, should_map_jump, signature_cascade,
+    HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName, MapState, MappedJump,
+    MassState, PasteScope, PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses, SystemId, Timestamp,
+    Wormhole, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
+    signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -426,7 +427,8 @@ impl Member {
     /// neighbours in `data`), maps it in one edit with `at` as the time (see
     /// [`MapDocument::map_jump`]): adds both systems, and either resolves
     /// the jump's only candidate unknown system or adds the plain
-    /// connection. Returns the connection. A gate jump adds nothing and
+    /// connection. Returns the connection and whether the two were already
+    /// connected (see [`MappedJump`]). A gate jump adds nothing and
     /// returns `None`.
     ///
     /// Jumping back through a wormhole already on the map changes nothing.
@@ -436,7 +438,7 @@ impl Member {
         to: SystemId,
         at: Timestamp,
         data: &'static (impl GateGraph + HoleTypes + SystemClasses + Sync),
-    ) -> Result<Option<ConnectionId>, MemberError> {
+    ) -> Result<Option<MappedJump>, MemberError> {
         if !should_map_jump(from, to, data) {
             return Ok(None);
         }

@@ -422,6 +422,44 @@ pub struct MapView {
     /// previews it (#84 §6). `null` when none is. Nothing is written until
     /// the user confirms.
     pub removal: Option<RemovalPreview>,
+    /// The signature prompts this installation shows, oldest first (spec
+    /// #100 §4.3, §6.5). They are this installation's own, never part of
+    /// the map, and none of them blocks anything.
+    pub prompts: Vec<SignaturePrompt>,
+}
+
+/// A non-blocking question about which signature is the hole of a
+/// connection's end with no sig claimed. Choosing a candidate calls
+/// `claim_signature(map_id, connection, system_id, sig)`; dismissing calls
+/// `dismiss_signature_prompt(map_id, connection, system_id)` and claims
+/// nothing. It goes by itself once the end has a sig claimed, its
+/// connection isn't shown, or none of its candidates is left unclaimed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SignaturePrompt {
+    pub question: PromptQuestion,
+    /// The connection, as in [`ConnectionLine::id`].
+    pub connection: String,
+    /// The end the question is about: the system the candidates are in.
+    pub system_id: u32,
+    /// The connection's other end.
+    pub far_system_id: u32,
+    pub far_system_name: String,
+    /// The sig IDs to choose from, ordered: unclaimed, not expired
+    /// Wormhole-group signatures in `system_id` whose hole type leads to the
+    /// far system's class, is a K162, or is unknown. Never empty; it may
+    /// hold only one.
+    pub candidates: Vec<String>,
+}
+
+/// What a [`SignaturePrompt`] asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum PromptQuestion {
+    /// "Which signature did you jump through?": a jump just mapped the
+    /// connection and had several candidates.
+    JumpedThrough,
+    /// "Which signature is the hole to ‹far system›?": after a paste into
+    /// the system, or a jump between systems already connected.
+    HoleTo,
 }
 
 /// What a cascade removal would take, worked out from the map as it is now.

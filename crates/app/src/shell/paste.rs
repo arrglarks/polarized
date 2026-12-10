@@ -151,7 +151,8 @@ impl<S: Sink> Shared<S> {
             self.ignore_paste("select a system first");
             return Ok(());
         };
-        let applied = match member.apply_scan(system, text, now()).await {
+        let at = now();
+        let applied = match member.apply_scan(system, text, at).await {
             Ok(Ok(applied)) => applied,
             Ok(Err(unusable)) => {
                 self.ignore_paste(unusable);
@@ -166,6 +167,8 @@ impl<S: Sink> Shared<S> {
         // The offer is measured against the signatures just written; any
         // later change to them withdraws it.
         let signatures = signatures_of(&member.state().await?, system);
+        // Only this installation, the one that pasted, asks.
+        self.ask_after_paste(member, system, at).await?;
         let id = member.map_id();
         let mut model = self.model();
         if applied.missing.is_empty() {

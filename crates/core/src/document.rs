@@ -95,6 +95,16 @@ pub struct MarkOp(ObjId);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Heads(pub Vec<[u8; 32]>);
 
+/// What [`MapDocument::map_jump`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MappedJump {
+    /// The connection the jump went through.
+    pub connection: ConnectionId,
+    /// The two systems were already connected, so nothing was written
+    /// (spec #100 §4.5).
+    pub was_connected: bool,
+}
+
 /// Error returned by an edit that can't be applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditError {
@@ -946,14 +956,15 @@ impl MapDocument {
     /// at `at`) and no signature is claimed.
     ///
     /// It depends only on the map's state, so members whose maps are in the
-    /// same state make the same edit. Returns the connection.
+    /// same state make the same edit. Returns the connection, and whether
+    /// the two were already connected.
     pub fn map_jump(
         &mut self,
         from: SystemId,
         to: SystemId,
         at: Timestamp,
         data: &(impl HoleTypes + SystemClasses),
-    ) -> Result<ConnectionId, EditError> {
+    ) -> Result<MappedJump, EditError> {
         let bare = ConnectionId::new(from, to).map_err(EditError::SelfConnection)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
         let shown = state
@@ -963,15 +974,23 @@ impl MapDocument {
             .filter(|c| is_shown(&state, c))
             .map(|c| c.id)
             .min_by_key(|id| id.founding_signature().is_some());
-        if let Some(id) = shown {
-            return Ok(id);
+        if let Some(connection) = shown {
+            return Ok(MappedJump {
+                connection,
+                was_connected: true,
+            });
         }
         self.add_system(from, at)?;
-        if let [only] = jump_candidates(&state, from, to, at, data).as_slice() {
-            return self.name_unknown_system(only, to, at);
-        }
-        self.add_system(to, at)?;
-        self.add_connection(from, to, at)
+        let connection = if let [only] = jump_candidates(&state, from, to, at, data).as_slice() {
+            self.name_unknown_system(only, to, at)?
+        } else {
+            self.add_system(to, at)?;
+            self.add_connection(from, to, at)?
+        };
+        Ok(MappedJump {
+            connection,
+            was_connected: false,
+        })
     }
 
     /// Claims wormhole signature `key` for connection `id`, already on the
