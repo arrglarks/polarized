@@ -6,6 +6,7 @@
   // signature is in.
   import { commands, type MapId, type MassState, type UnknownSystem } from "./bindings";
   import { clock } from "./clock.svelte";
+  import SystemSearch from "./SystemSearch.svelte";
   import { connectionLabel, lifeState } from "./wormhole";
 
   let {
@@ -77,7 +78,7 @@
   </form>
 
   <dl>
-    <dt>Leads to</dt>
+    <dt>Class</dt>
     <dd>{unknown.leads_to ?? "not known"}</dd>
     <dt>First seen</dt>
     <dd>{when(unknown.first_seen)}</dd>
@@ -94,6 +95,19 @@
         : `${unknown.reported.mass.mass.toLowerCase()}, reported ${when(unknown.reported.mass.at)}`}
     </dd>
   </dl>
+
+  <section>
+    <h3>Leads to</h3>
+    <SystemSearch
+      placeholder="Leads to which system?"
+      actionLabel="Leads here"
+      search={(q) => commands.searchLeadsTo(unknown.system, q)}
+      onPick={(hit) =>
+        run(() =>
+          commands.nameUnknownSystem(mapId, unknown.system, unknown.sig_id, hit.id),
+        )}
+    />
+  </section>
 
   <section>
     <h3>Seen in game</h3>

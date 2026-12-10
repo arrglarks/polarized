@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use polarized_core::{
-    ActorId, CascadeError, ConnectionId, Homes, MapDocument, MapId, MapName, MapState, SystemId,
-    Timestamp, cascade_removal, cascade_removal_from,
+    ActorId, CascadeError, ConnectionId, Homes, MapDocument, MapId, MapName, MapState, SigId,
+    SignatureKey, SystemId, Timestamp, cascade_removal, cascade_removal_from,
 };
 
 const H: SystemId = SystemId(1);
@@ -284,4 +284,24 @@ fn the_kept_end_must_be_an_end_of_every_starting_connection() {
             system: A
         })
     );
+}
+
+#[test]
+fn a_hole_shown_as_one_is_removed_from_both_its_connections() {
+    // H - A - B, with A-B also founded on A's sig ABC-123: they show as one
+    // hole (ADR 0010), so removing either takes both.
+    let mut map = Map::new().homes(&[H]).link(H, A).link(A, B);
+    let sig = SignatureKey {
+        system_id: A,
+        sig_id: SigId::parse("ABC-123").unwrap(),
+    };
+    let founded = ConnectionId::founded(A, B, sig).unwrap();
+    map.0.add_connection_by_id(founded, t()).unwrap();
+
+    for start in [id(A, B), founded] {
+        let cascade = cascade_removal(&map.state(), start, None).unwrap();
+        assert_eq!(cascade.starts, BTreeSet::from([id(A, B), founded]));
+        assert_eq!(cascade.systems, systems(&[B]));
+        assert_eq!(cascade.connections, BTreeSet::from([id(A, B), founded]));
+    }
 }

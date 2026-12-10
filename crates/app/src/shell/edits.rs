@@ -177,6 +177,31 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Names `target` as the system wormhole signature `sig_id` in `system`
+    /// leads to ("Leads to", spec #100 §5): in one commit, adds `target` if
+    /// it is missing and the connection founded on the signature, carrying
+    /// over what was seen on it. Refuses `system` itself and Abyssal
+    /// systems.
+    pub async fn name_unknown_system(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        target: u32,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        let target = args::known_system(target)?;
+        if polarized_runtime::classify(target) == polarized_runtime::Space::Abyssal {
+            return Err(CommandError::new(
+                ErrorKind::InvalidArgument,
+                format!("a wormhole never leads to Abyssal system {target}"),
+            ));
+        }
+        member.name_unknown_system(key, target, now()).await?;
+        Ok(())
+    }
+
     /// Records that the wormhole of signature `sig_id` in `system` was seen
     /// at end of life just now.
     pub async fn report_signature_eol(

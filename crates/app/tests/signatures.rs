@@ -162,6 +162,7 @@ async fn pasting_a_scan_adds_its_signatures_and_names_the_system() {
             name: Some("Unstable Wormhole".into()),
             signal: 100.0,
             far_end: None,
+            unknown: true,
         }
     );
     assert_eq!(sig_ids(&card), ["ABC-123", "DEF-456", "GHI-789"]);
@@ -379,6 +380,7 @@ async fn signatures_edited_by_hand_survive_a_restart() {
             name: Some("Bountiful Frontier Reservoir".into()),
             signal: 0.0,
             far_end: None,
+            unknown: false,
         }]
     );
     shell.shutdown().await;
