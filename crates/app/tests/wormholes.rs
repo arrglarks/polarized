@@ -463,3 +463,73 @@ async fn an_unknown_system_takes_only_real_hole_types_and_real_signatures() {
     assert_eq!(unknown(&shell).await.hole_type, None);
     shell.shutdown().await;
 }
+
+// ----- Naming an unknown system's system by hand ("Leads to", #105) -----
+
+#[tokio::test]
+async fn naming_an_unknown_system_maps_its_hole_and_the_row_shows_the_far_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("h296".into()))
+        .await
+        .unwrap();
+    let first_seen = unknown(&shell).await.first_seen;
+    let before = view(&shell).await;
+    let row = &before.systems[0].signatures[0];
+    assert!(row.unknown, "an unclaimed wormhole signature can be named");
+
+    shell
+        .name_unknown_system(map.clone(), J123555, "ABC-123".into(), J105443)
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    assert!(v.unknowns.is_empty());
+    assert!(v.systems.iter().any(|s| s.id == J105443));
+    let line = &v.connections[0];
+    assert_eq!(line.id, format!("{J105443}:{J123555}@{J123555}/ABC-123"));
+    assert_eq!(line.first_seen, first_seen);
+    assert_eq!(line.b_wormhole.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(line.b_wormhole.hole_type.as_deref(), Some("H296"));
+    let home = v.systems.iter().find(|s| s.id == J123555).unwrap();
+    let row = &home.signatures[0];
+    assert!(!row.unknown);
+    let far = row.far_end.as_ref().expect("the row shows the far end");
+    assert_eq!(far.system.id, J105443);
+    assert_eq!(far.connection_id, line.id);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unknown_system_cannot_be_named_after_its_own_system_or_no_system() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    for target in [J123555, 32_000_001] {
+        let e = shell
+            .name_unknown_system(map.clone(), J123555, "ABC-123".into(), target)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    }
+    let e = shell
+        .name_unknown_system(map.clone(), J123555, "XYZ-999".into(), J105443)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    assert_eq!(view(&shell).await.unknowns.len(), 1);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_leads_to_search_leaves_out_the_signatures_own_system() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, _map) = with_unknown(tmp.path()).await;
+
+    assert_eq!(shell.search_systems("J123555".into()).len(), 1);
+    assert!(shell.search_leads_to(J123555, "J123555".into()).is_empty());
+    let hits = shell.search_leads_to(J123555, "j105443".into());
+    assert_eq!(hits.iter().map(|h| h.id).collect::<Vec<_>>(), [J105443]);
+    shell.shutdown().await;
+}

@@ -4,10 +4,13 @@
   let {
     placeholder = "Find a system",
     actionLabel,
+    search: find = commands.searchSystems,
     onPick,
   }: {
     placeholder?: string;
     actionLabel: string;
+    /** Finds the systems to offer for a query; any system by default. */
+    search?: (query: string) => Promise<SystemHit[]>;
     /** Called with the chosen system; the box clears afterwards. */
     onPick: (hit: SystemHit) => void | Promise<void>;
   } = $props();
@@ -18,7 +21,7 @@
 
   async function search() {
     const ask = ++asked;
-    const found = query.trim() === "" ? [] : await commands.searchSystems(query);
+    const found = query.trim() === "" ? [] : await find(query);
     // Only the newest search's answer counts.
     if (ask === asked) hits = found;
   }

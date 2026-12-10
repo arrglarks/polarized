@@ -82,6 +82,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_label_and_notes,
             commands::connect,
             commands::search_systems,
+            commands::search_leads_to,
+            commands::name_unknown_system,
             commands::select_system,
             commands::paste_scan,
             commands::set_signature,

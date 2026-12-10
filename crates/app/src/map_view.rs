@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
-    PasteScope, SigId, Signature, SignatureGroup, SignatureKey, SystemId, Timestamp, Wormhole,
-    cascade_removal, claimed_by, is_claimed, is_shown, missing_cascade, signature_cascade,
-    signature_expires_at, sparing_signatures, unknown_systems,
+    PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, Timestamp,
+    Wormhole, cascade_removal, claimed_by, classify, is_claimed, is_shown, merged_hole,
+    merged_twin, missing_cascade, signature_cascade, signature_expires_at, sparing_signatures,
+    unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -61,16 +62,19 @@ pub(crate) fn build(
                 .signatures
                 .values()
                 .filter(|sig| sig.system_id == s.id)
-                .map(|sig| SignatureLine {
-                    sig_id: sig.sig_id.to_string(),
-                    scan_group: sig.scan_group.into(),
-                    group: sig.group.into(),
-                    name: sig.name.clone(),
-                    signal: sig.signal_strength,
-                    far_end: far_end(state, &homes, s.id, &sig.sig_id),
-                    expires_at: (sig.group == SignatureGroup::Wormhole
-                        && !is_claimed(state, &sig.key()))
-                    .then(|| expires_at(sig)),
+                .map(|sig| {
+                    let unknown =
+                        sig.group == SignatureGroup::Wormhole && !is_claimed(state, &sig.key());
+                    SignatureLine {
+                        sig_id: sig.sig_id.to_string(),
+                        scan_group: sig.scan_group.into(),
+                        group: sig.group.into(),
+                        name: sig.name.clone(),
+                        signal: sig.signal_strength,
+                        far_end: far_end(state, &homes, s.id, &sig.sig_id),
+                        unknown,
+                        expires_at: unknown.then(|| expires_at(sig)),
+                    }
                 })
                 .collect();
             card.offered_for_removal = offers
@@ -87,7 +91,9 @@ pub(crate) fn build(
         .connections
         .values()
         .filter(|c| is_shown(state, c))
-        .map(|c| connection_line(c, eol_threshold))
+        // A bare connection merged with its twin shows as the twin (ADR 0010).
+        .filter(|c| c.id.founding_signature().is_some() || merged_twin(state, &c.id).is_none())
+        .map(|c| connection_line(&hole(state, c), eol_threshold))
         .collect();
     let unknowns = unknown_systems(state)
         .filter(|sig| systems.iter().any(|s| s.id == sig.system_id.0))
@@ -242,7 +248,7 @@ fn far_end(
         system_id: system,
         sig_id: *sig_id,
     };
-    let c = state.connections.get(&claimed_by(state, &key)?)?;
+    let c = &hole(state, state.connections.get(&claimed_by(state, &key)?)?);
     let far = other_end(c.id, system);
     let near_wormhole = c.wormhole_in(system)?;
     let far_wormhole = c.wormhole_in(far)?;
@@ -260,6 +266,15 @@ fn far_end(
         collapsed: c.collapsed.is_some(),
         far_sig_id: far_wormhole.sig_id.as_ref().map(SigId::to_string),
     })
+}
+
+/// The hole `c` is shown as: merged with its twin if the view merges them
+/// (ADR 0010), else `c` itself.
+fn hole(state: &MapState, c: &Connection) -> Connection {
+    match merged_twin(state, &c.id).and_then(|id| state.connections.get(&id)) {
+        Some(twin) => merged_hole(c, twin),
+        None => c.clone(),
+    }
 }
 
 /// The end of connection `id` that isn't `end`.
@@ -391,6 +406,16 @@ pub(crate) fn search(query: &str) -> Vec<SystemHit> {
                 region: card.region,
             }
         })
+        .collect()
+}
+
+/// Systems whose name starts with `query`, as [`search`], that a wormhole
+/// signature in `system` can lead to ("Leads to", spec #100 §5.3): never
+/// `system` itself, and never an Abyssal system.
+pub(crate) fn search_leads_to(system: SystemId, query: &str) -> Vec<SystemHit> {
+    search(query)
+        .into_iter()
+        .filter(|hit| hit.id != system.0 && classify(SystemId(hit.id)) != Space::Abyssal)
         .collect()
 }
 
@@ -937,6 +962,97 @@ mod tests {
         assert_eq!(parsed, founded);
         doc.report_eol(parsed, Timestamp(2_000)).unwrap();
         assert!(doc.state().unwrap().connections[&founded].eol.is_some());
+    }
+
+    // ----- A bare connection and its only signature-keyed twin (ADR 0010) -----
+
+    /// The chain with C's wormhole signature ABC-123 (an H296) named as
+    /// leading to HOME, then the bare C-HOME added, first seen earlier.
+    /// Returns the bare connection and the founded one.
+    fn named_twin(doc: &mut MapDocument) -> (ConnectionId, ConnectionId) {
+        add_sig(doc, C, "ABC-123", SignatureGroup::Wormhole);
+        doc.set_signature_hole(&sig_key(C, "ABC-123"), Some(&hole("H296")))
+            .unwrap();
+        let founded = doc
+            .name_unknown_system(&sig_key(C, "ABC-123"), HOME, Timestamp(5_000))
+            .unwrap();
+        let bare = doc.add_connection(C, HOME, Timestamp(500)).unwrap();
+        (bare, founded)
+    }
+
+    fn lines_between(view: &MapView, a: SystemId, b: SystemId) -> Vec<&ConnectionLine> {
+        let (low, high) = (a.0.min(b.0), a.0.max(b.0));
+        view.connections
+            .iter()
+            .filter(|c| (c.a, c.b) == (low, high))
+            .collect()
+    }
+
+    #[test]
+    fn a_bare_connection_and_its_only_signature_keyed_one_show_as_one_hole() {
+        let mut doc = chain();
+        let (bare, founded) = named_twin(&mut doc);
+        doc.report_eol(bare, Timestamp(6_000)).unwrap();
+        claim(&mut doc, bare, HOME, "XYZ-999");
+
+        let v = view(&doc, None);
+        let lines = lines_between(&v, C, HOME);
+        assert_eq!(lines.len(), 1);
+        let line = lines[0];
+        assert_eq!(line.id, founded.to_string());
+        assert_eq!(line.first_seen, Timestamp(500).into(), "the earliest");
+        assert_eq!(line.reported.eol, Some(Timestamp(6_000).into()));
+        // HOME (31000709) is the high end, C (30000142) the low one.
+        assert_eq!(line.a_wormhole.sig_id.as_deref(), Some("ABC-123"));
+        assert_eq!(line.a_wormhole.hole_type.as_deref(), Some("H296"));
+        assert_eq!(line.b_wormhole.sig_id.as_deref(), Some("XYZ-999"));
+        assert!(line.estimate.is_some());
+    }
+
+    #[test]
+    fn different_sigs_claimed_on_one_side_keep_the_two_holes_apart() {
+        let mut doc = chain();
+        let (bare, _) = named_twin(&mut doc);
+        claim(&mut doc, bare, C, "DEF-456");
+
+        assert_eq!(lines_between(&view(&doc, None), C, HOME).len(), 2);
+    }
+
+    #[test]
+    fn with_two_signature_keyed_connections_the_bare_one_stays_apart() {
+        let mut doc = chain();
+        named_twin(&mut doc);
+        add_sig(&mut doc, HOME, "GHI-789", SignatureGroup::Wormhole);
+        doc.name_unknown_system(&sig_key(HOME, "GHI-789"), C, Timestamp(5_000))
+            .unwrap();
+
+        assert_eq!(lines_between(&view(&doc, None), C, HOME).len(), 3);
+    }
+
+    #[test]
+    fn a_hidden_signature_keyed_connection_does_not_merge() {
+        let mut doc = chain();
+        let (bare, founded) = named_twin(&mut doc);
+        doc.mark_connection_removed(founded, Timestamp(7_000))
+            .unwrap();
+
+        let v = view(&doc, None);
+        let lines = lines_between(&v, C, HOME);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].id, bare.to_string());
+    }
+
+    #[test]
+    fn a_named_signature_leads_to_the_hole_it_shows_as() {
+        let mut doc = chain();
+        let (_, founded) = named_twin(&mut doc);
+
+        let v = view(&doc, None);
+        let far = card_of(&v, C).signatures[0].far_end.clone().unwrap();
+        assert_eq!(far.connection_id, founded.to_string());
+        assert_eq!(far.system.id, HOME.0);
+        assert_eq!(far.hole_type.as_deref(), Some("H296"));
+        assert!(unknowns(&v).is_empty());
     }
 
     fn card_of(view: &MapView, id: SystemId) -> &SystemCard {

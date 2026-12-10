@@ -4,8 +4,8 @@
 use polarized_core::{
     ActorId, Connection, ConnectionId, DocumentId, EditError, Epoch, Heads, HoleType, Homes,
     LoadError, MapDocument, MapId, MapName, Marked, MassState, PeerSyncState, ReadError, Removal,
-    Removed, Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, System, SystemId,
-    Timestamp, Wormhole,
+    Removed, Report, ScanGroup, SelfConnection, SigId, Signature, SignatureGroup, SignatureKey,
+    System, SystemId, Timestamp, Wormhole,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -1081,4 +1081,79 @@ fn undo_writes_a_signature_back_with_its_facts() {
     doc.undo_removal(&removed).unwrap();
 
     assert_eq!(doc.state().unwrap().signatures[&abc], kept);
+}
+
+// ----- Naming an unknown system's system by hand ("Leads to", #105) -----
+
+#[test]
+fn naming_a_signature_writes_its_connection_with_what_was_seen_on_it() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.set_signature_hole(&abc, Some(&h296())).unwrap();
+    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.report_signature_mass(&abc, MassState::Reduced, t(4_000))
+        .unwrap();
+
+    let id = doc.name_unknown_system(&abc, OUT, t(9_000)).unwrap();
+
+    assert_eq!(id.to_string(), "30000142:31000005@31000005/ABC-123");
+    let state = doc.state().unwrap();
+    assert_eq!(state.systems[&OUT].added_at, t(9_000));
+    let c = &state.connections[&id];
+    assert_eq!(c.first_seen, t(2_000), "first seen is the signature's");
+    assert_eq!(c.wormhole_in(HOME), Some(&wormhole("ABC-123", "H296")));
+    assert_eq!(c.wormhole_in(OUT), Some(&Wormhole::default()));
+    assert_eq!(c.eol, Some(Report::new(t(3_000), actor(1))));
+    assert_eq!(
+        c.mass,
+        Some(Report {
+            value: MassState::Reduced,
+            at: t(4_000),
+            by: actor(1),
+        })
+    );
+    assert_eq!(state.connections.len(), 1);
+}
+
+#[test]
+fn naming_a_signature_after_its_own_system_is_refused() {
+    let (mut doc, abc) = with_wormhole_sig();
+    let before = doc.heads();
+    assert_eq!(
+        doc.name_unknown_system(&abc, HOME, t(9_000)),
+        Err(EditError::SelfConnection(SelfConnection(HOME)))
+    );
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn naming_a_signature_that_is_not_on_the_map_is_refused() {
+    let (mut doc, _) = with_wormhole_sig();
+    let missing = key(HOME, "XYZ-999");
+    assert_eq!(
+        doc.name_unknown_system(&missing, OUT, t(9_000)),
+        Err(EditError::UnknownSignature(missing))
+    );
+    assert!(!doc.state().unwrap().systems.contains_key(&OUT));
+}
+
+#[test]
+fn naming_a_removed_system_and_connection_adds_them_again_as_a_new_hole() {
+    let (mut doc, abc) = with_wormhole_sig();
+    let id = doc.name_unknown_system(&abc, OUT, t(9_000)).unwrap();
+    doc.report_eol(id, t(9_500)).unwrap();
+    doc.set_wormhole(id, OUT, &wormhole("XYZ-999", "K162"))
+        .unwrap();
+    doc.mark_connection_removed(id, t(10_000)).unwrap();
+    doc.mark_system_removed(OUT, t(10_000)).unwrap();
+
+    assert_eq!(doc.name_unknown_system(&abc, OUT, t(11_000)), Ok(id));
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.systems[&OUT].removed_at, None);
+    let c = &state.connections[&id];
+    assert_eq!(c.removed_at, None);
+    assert_eq!(c.first_seen, t(2_000), "still the signature's first seen");
+    assert_eq!(c.eol, None, "a new hole");
+    assert_eq!(c.wormhole_in(OUT), Some(&Wormhole::default()));
+    assert_eq!(c.wormhole_in(HOME).and_then(|w| w.sig_id), Some(abc.sig_id));
 }

@@ -117,10 +117,11 @@ pub use polarized_core::{
     Estimate, GateGraph, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType,
     InvalidMapId, InvalidMapName, InvalidSigId, LastHome, MapId, MapName, MapState, Mark, MarkOp,
     Marked, MassState, MissingCascade, PasteScope, Removal, Removed, Report, ScanGroup, SigId,
-    Signature, SignatureGroup, SignatureKey, SkippedLine, SystemId, TargetClass, Timestamp,
-    Wormhole, cascade_removal, cascade_removal_from, claimed_by, estimate, is_claimed, is_shown,
-    looks_like_scanner_paste, missing_cascade, pair_info, signature_cascade, signature_estimate,
-    signature_expires_at, sparing_signatures, unknown_systems,
+    Signature, SignatureGroup, SignatureKey, SkippedLine, Space, SystemId, TargetClass, Timestamp,
+    Wormhole, cascade_removal, cascade_removal_from, claimed_by, classify, estimate, is_claimed,
+    is_shown, looks_like_scanner_paste, merged_hole, merged_twin, missing_cascade, pair_info,
+    signature_cascade, signature_estimate, signature_expires_at, sparing_signatures,
+    unknown_systems,
 };
 pub use polarized_net::{
     BoxFuture, BoxedStream, CharacterPresence, Invite, InviteError, Listener, Location,

@@ -58,6 +58,17 @@ export const commands = {
 	connect: (mapId: MapId, a: number, b: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("connect", { mapId, a, b }, options),
 	/**  Solar systems whose name starts with `query`. */
 	searchSystems: (query: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemHit[]>("search_systems", { query }, options),
+	/**
+	 *  Solar systems whose name starts with `query` that a wormhole signature
+	 *  in `system_id` can lead to: never that system, never an Abyssal one.
+	 */
+	searchLeadsTo: (systemId: number, query: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemHit[]>("search_leads_to", { systemId, query }, options),
+	/**
+	 *  Names `target` as the system that wormhole signature `sig_id` in
+	 *  `system_id` leads to ("Leads to"): adds the connection founded on it,
+	 *  and `target` if it is missing, in one edit.
+	 */
+	nameUnknownSystem: (mapId: MapId, systemId: number, sigId: string, target: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("name_unknown_system", { mapId, systemId, sigId, target }, options),
 	/**  Selects `system_id` in the map, or clears the selection with `null`. */
 	selectSystem: (mapId: MapId, systemId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("select_system", { mapId, systemId }, options),
 	/**
@@ -727,6 +738,12 @@ export type SignatureLine = {
 	 *  signature.
 	 */
 	far_end: FarEnd | null,
+	/**
+	 *  Whether this is an unclaimed Wormhole-group signature, which stands
+	 *  for an unknown system (ADR 0009): its row offers "Leads to", expired
+	 *  or not.
+	 */
+	unknown: boolean,
 	/**
 	 *  For an unclaimed Wormhole-group signature, when it expires: from
 	 *  then on its row is dimmed and marked "expired" and its unknown system
