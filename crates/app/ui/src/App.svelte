@@ -127,7 +127,11 @@
         </div>
       {:else if mapView?.map}
         {#key mapView.map.map_id}
-          <MapView view={mapView.map} onError={failed} />
+          <MapView
+            view={mapView.map}
+            eolThresholdMinutes={installation.eol_threshold_minutes}
+            onError={failed}
+          />
         {/key}
       {/if}
     </main>

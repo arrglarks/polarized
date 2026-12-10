@@ -43,15 +43,27 @@ export function countdown(ms: number): string {
 
 const MASS: Record<MassState, string> = { Reduced: "reduced", Critical: "crit" };
 
-/** The short text drawn on a connection's line at `now`. */
-export function connectionLabel(line: Lifeline, now: number): string {
+/**
+ * The short text for a connection's line at `now`. The map passes the
+ * installation's EOL threshold: while EOL is further off than that, the
+ * line leaves out its "EOL in" countdown (#93). The panels pass none and
+ * always show it.
+ */
+export function connectionLabel(
+  line: Lifeline,
+  now: number,
+  eolThresholdMinutes?: number,
+): string {
   const state = lifeState(line, now);
   if (state === "collapsed") return "collapsed";
   const parts: string[] = [];
   const e = line.estimate;
   if (e !== null) {
-    if (state === "fresh") parts.push(`EOL in ${countdown(e.eol_at - now)}`);
-    else if (state === "eol") parts.push(`EOL · ${countdown(e.expires_at - now)}`);
+    if (state === "fresh") {
+      const left = e.eol_at - now;
+      if (eolThresholdMinutes === undefined || left <= eolThresholdMinutes * 60_000)
+        parts.push(`EOL in ${countdown(left)}`);
+    } else if (state === "eol") parts.push(`EOL · ${countdown(e.expires_at - now)}`);
     else parts.push("likely expired");
   }
   const mass = line.reported.mass;
