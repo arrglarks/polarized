@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use polarized_core::{
     Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, GateGraph, HoleType, HoleTypes, LifeStatus,
-    SigId, SystemId, TargetClass, Timestamp, Wormhole, estimate, should_map_jump,
+    SigId, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, estimate, should_map_jump,
 };
 use polarized_sde::{Effect, EffectKind, Sde};
 
@@ -53,6 +53,14 @@ fn a_j_space_system_has_its_class_statics_and_effect() {
     assert_eq!(c1.class, Some(TargetClass::Wormhole(1)));
     assert_eq!(c1.statics, [hole("Z060")]);
     assert_eq!(c1.effect, None);
+}
+
+#[test]
+fn a_systems_class_is_what_wormholes_into_it_are_typed_by() {
+    assert_eq!(sde().class_of(J111613), Some(TargetClass::Wormhole(5)));
+    assert_eq!(sde().class_of(JITA), Some(TargetClass::HighSec));
+    assert_eq!(sde().class_of(THERA), Some(TargetClass::Thera));
+    assert_eq!(sde().class_of(SystemId(1)), None);
 }
 
 #[test]

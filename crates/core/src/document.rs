@@ -48,7 +48,7 @@ use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarVal
 use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
-use crate::cascade::{Mark, Marked, Removal, Removed};
+use crate::cascade::{Mark, Marked, Removal, Removed, is_shown};
 use crate::connection::{
     Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
 };
@@ -56,6 +56,8 @@ use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
 use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
+use crate::unknown::jump_candidates;
+use crate::wormhole::{HoleTypes, SystemClasses};
 
 const NAME: &str = "name";
 const HOMES: &str = "homes";
@@ -812,6 +814,48 @@ impl MapDocument {
             }
         }
         Ok(id)
+    }
+
+    /// Maps a jump through a wormhole from `from` to `to` at `at` (spec #100
+    /// §4), first adding either system that isn't on the map (or restoring
+    /// it), with `at` as its `added_at`.
+    ///
+    /// If the two are already joined by a shown connection, the jump went
+    /// through it: nothing else is written and that connection (the bare
+    /// one if it is shown) is returned. Otherwise, if exactly one unknown
+    /// system in `from` is a [`jump_candidates`] for the jump, it is
+    /// resolved: the edit is the same as [naming](MapDocument::name_unknown_system)
+    /// `to` as the system it leads to. With none or several, the plain
+    /// connection is added (see [`MapDocument::add_connection`], first seen
+    /// at `at`) and no signature is claimed.
+    ///
+    /// It depends only on the map's state, so members whose maps are in the
+    /// same state make the same edit. Returns the connection.
+    pub fn map_jump(
+        &mut self,
+        from: SystemId,
+        to: SystemId,
+        at: Timestamp,
+        data: &(impl HoleTypes + SystemClasses),
+    ) -> Result<ConnectionId, EditError> {
+        let bare = ConnectionId::new(from, to).map_err(EditError::SelfConnection)?;
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let shown = state
+            .connections
+            .values()
+            .filter(|c| (c.id.low(), c.id.high()) == (bare.low(), bare.high()))
+            .filter(|c| is_shown(&state, c))
+            .map(|c| c.id)
+            .min_by_key(|id| id.founding_signature().is_some());
+        if let Some(id) = shown {
+            return Ok(id);
+        }
+        self.add_system(from, at)?;
+        if let [only] = jump_candidates(&state, from, to, at, data).as_slice() {
+            return self.name_unknown_system(only, to, at);
+        }
+        self.add_system(to, at)?;
+        self.add_connection(from, to, at)
     }
 
     /// Claims wormhole signature `key` for connection `id`, already on the

@@ -1,8 +1,13 @@
 //! Auto-mapping: `Member::record_jump` with fixture gate data, and each
 //! character's switch for a map.
 
-use polarized_core::{ConnectionId, GateGraph, MapName, SystemId, Timestamp};
-use polarized_runtime::{Installation, Member, Offline};
+use std::time::Duration;
+
+use polarized_core::{
+    ConnectionId, GateGraph, HoleType, HoleTypeInfo, HoleTypes, MapName, ScanGroup, SigId,
+    SignatureGroup, SignatureKey, SystemClasses, SystemId, TargetClass, Timestamp,
+};
+use polarized_runtime::{Installation, Member, Offline, Status};
 
 /// Two k-space systems joined by a stargate.
 const JITA: SystemId = SystemId(30000142);
@@ -20,6 +25,24 @@ impl GateGraph for Gates {
     fn are_gate_neighbours(&self, a: SystemId, b: SystemId) -> bool {
         let pair = (a.0.min(b.0), a.0.max(b.0));
         pair == (JITA.0, PERIMETER.0)
+    }
+}
+
+/// No system has a known class, and no hole type is known: every unknown
+/// system is a candidate for every jump.
+impl SystemClasses for Gates {
+    fn class_of(&self, _: SystemId) -> Option<TargetClass> {
+        None
+    }
+}
+
+impl HoleTypes for Gates {
+    fn lookup(&self, _: &HoleType) -> Option<HoleTypeInfo> {
+        None
+    }
+
+    fn longest_lifetime(&self) -> Duration {
+        Duration::from_secs(48 * 3600)
     }
 }
 
@@ -124,6 +147,71 @@ async fn jumping_back_through_the_same_hole_leaves_one_connection() {
         "first seen is the first jump's"
     );
     assert!(status.try_recv().is_err(), "nothing changed, nothing sent");
+    installation.shutdown().await.unwrap();
+}
+
+/// Pastes wormhole signature `id` into `system` (added to the map first),
+/// first seen at 1.
+async fn wormhole_sig(member: &Member, system: SystemId, id: &str) -> SignatureKey {
+    member.pin_system(system, Timestamp(1)).await.unwrap();
+    let sig_id = SigId::parse(id).unwrap();
+    member
+        .set_signature(
+            system,
+            sig_id,
+            ScanGroup::CosmicSignature,
+            SignatureGroup::Wormhole,
+            None,
+            Timestamp(1),
+        )
+        .await
+        .unwrap();
+    SignatureKey {
+        system_id: system,
+        sig_id,
+    }
+}
+
+#[tokio::test]
+async fn a_jump_with_one_candidate_resolves_it_in_one_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    let abc = wormhole_sig(&member, J1, "ABC-123").await;
+    let mut status = member.status();
+
+    let added = member
+        .record_jump(J1, J2, Timestamp(7), &Gates)
+        .await
+        .unwrap();
+
+    let id = ConnectionId::founded(J1, J2, abc).unwrap();
+    assert_eq!(added, Some(id));
+    let state = member.state().await.unwrap();
+    assert_eq!(state.connections.len(), 1, "no bare connection");
+    assert_eq!(
+        state.connections[&id].wormhole_in(J1).unwrap().sig_id,
+        Some(abc.sig_id)
+    );
+    assert_eq!(state.connections[&id].first_seen, Timestamp(1));
+    assert!(matches!(status.try_recv(), Ok(Status::Changed { .. })));
+    assert!(status.try_recv().is_err(), "one change");
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_jump_with_several_candidates_maps_the_plain_connection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    wormhole_sig(&member, J1, "ABC-123").await;
+    wormhole_sig(&member, J1, "DEF-456").await;
+
+    let added = member
+        .record_jump(J1, J2, Timestamp(7), &Gates)
+        .await
+        .unwrap();
+
+    assert_eq!(added, Some(ConnectionId::new(J1, J2).unwrap()));
+    assert_eq!(member.state().await.unwrap().connections.len(), 1);
     installation.shutdown().await.unwrap();
 }
 
