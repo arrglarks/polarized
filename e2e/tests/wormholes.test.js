@@ -1,6 +1,7 @@
 // #42: a connection's panel. A hole type gives an estimate, an EOL report
 // starts the countdown on the line, and the EOL threshold in Settings
-// changes it.
+// changes it. The line shows "EOL in" only once EOL is within the
+// threshold (#93); the panel always does.
 
 import { appTest } from "../lib/harness.js";
 import {
@@ -37,27 +38,28 @@ appTest("hole type, EOL report and threshold drive the countdown", "wormholes", 
   await (await end.$("input[placeholder='K162']")).setValue("B274");
   await (await end.$("button=Save")).click();
   await waitForText(browser, status, /^EOL in 19h 5\dm$/);
-  const label = await browser.$(".connection-label");
-  await waitForText(browser, label, /^EOL in 19h 5\dm$/);
+  // EOL is ~20 h off, beyond the default 4 h threshold: no label on the line.
+  assert.equal(await (await browser.$(".connection-label")).isExisting(), false);
   await app.shot("hole-type");
 
+  // A 13 h threshold brings EOL to ~11 h off, within it: the line's
+  // countdown appears without a reload.
+  await setEolThreshold(browser, 13, 0);
+  await waitForText(browser, status, /^EOL in 10h 5\dm$/);
+  const label = await browser.$(".connection-label");
+  await label.waitForExist({ timeoutMsg: "the line's countdown didn't appear" });
+  await waitForText(browser, label, /^EOL in 10h 5\dm$/);
+  await app.shot("threshold-13-hours");
+
   await (await connectionPanel.$("button=EOL")).click();
-  await waitForText(browser, status, /^EOL · 3h 59m$/);
-  await waitForText(browser, label, /^EOL · 3h 59m$/);
+  await waitForText(browser, status, /^EOL · 12h 59m$/);
+  await waitForText(browser, label, /^EOL · 12h 59m$/);
   assert.match(await connectionPanel.getText(), /EOL reported/);
   await app.shot("eol-reported");
 
   // A 10 minute threshold: a reported EOL now expires 10 minutes after the
   // report, and the countdown shows seconds.
-  await (await browser.$("button=Settings")).click();
-  const dialog = await browser.$("dialog[open]");
-  const [hours, minutes] = await dialog.$$("input[type=number]");
-  await hours.clearValue();
-  await hours.setValue("0");
-  await minutes.clearValue();
-  await minutes.setValue("10");
-  await (await dialog.$("button=Save")).click();
-  await dialog.waitForExist({ reverse: true });
+  await setEolThreshold(browser, 0, 10);
 
   const first = await waitForText(browser, label, /^EOL · 9m \d\ds$/);
   await browser.waitUntil(async () => (await label.getText()) !== first, {
@@ -76,3 +78,16 @@ appTest("hole type, EOL report and threshold drive the countdown", "wormholes", 
     timeoutMsg: "clicking the countdown didn't open the connection",
   });
 });
+
+/** Sets the EOL threshold in the Settings dialog. */
+async function setEolThreshold(browser, h, m) {
+  await (await browser.$("button=Settings")).click();
+  const dialog = await browser.$("dialog[open]");
+  const [hours, minutes] = await dialog.$$("input[type=number]");
+  await hours.clearValue();
+  await hours.setValue(String(h));
+  await minutes.clearValue();
+  await minutes.setValue(String(m));
+  await (await dialog.$("button=Save")).click();
+  await dialog.waitForExist({ reverse: true });
+}

@@ -91,6 +91,36 @@ describe("connectionLabel", () => {
   });
 });
 
+describe("connectionLabel on the map, with the EOL threshold", () => {
+  const THRESHOLD = 240;
+
+  test("leaves out the countdown while EOL is more than the threshold away", () => {
+    const crit = line({
+      reported: { eol: null, mass: { mass: "Critical", at: T0 }, collapsed: null },
+    });
+    expect(connectionLabel(crit, T0 + 15 * H, THRESHOLD)).toBe("crit");
+    expect(connectionLabel(line(), T0 + 15 * H, THRESHOLD)).toBe("");
+    expect(connectionLabel(line(), T0 + 16 * H - 1, THRESHOLD)).toBe("");
+  });
+
+  test("shows the countdown once EOL is within the threshold, boundary included", () => {
+    expect(connectionLabel(line(), T0 + 16 * H, THRESHOLD)).toBe("EOL in 4h 00m");
+    expect(connectionLabel(line(), T0 + 18 * H, THRESHOLD)).toBe("EOL in 2h 00m");
+  });
+
+  test("doesn't change the EOL, likely expired or collapsed labels", () => {
+    for (const minutes of [1, THRESHOLD, 1440]) {
+      expect(connectionLabel(line(), T0 + 23 * H + 30 * 60_000, minutes)).toBe(
+        "EOL · 30m 00s",
+      );
+      expect(connectionLabel(line(), T0 + 25 * H, minutes)).toBe("likely expired");
+      expect(
+        connectionLabel(line({ collapsed: true }), T0, minutes),
+      ).toBe("collapsed");
+    }
+  });
+});
+
 describe("details", () => {
   test("lifetimes read as hours and minutes", () => {
     expect(lifetimeText(24 * 60)).toBe("24h");

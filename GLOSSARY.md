@@ -81,6 +81,9 @@ _Avoid_: Timer (when meaning the computed value)
 **End of life (EOL)**:
 The stage when a wormhole has roughly four hours or less left to live.
 
+**EOL threshold**:
+A per-installation setting for how long before expiry a hole is treated as end of life, four hours by default. It also sets how far ahead a map line starts showing its EOL countdown.
+
 **Expired**:
 The state of a wormhole whose estimate says it can no longer exist, because the hole type's lifetime has passed since it was first seen, or four hours have passed since it was reported at end of life.
 _Avoid_: Collapsed (a member reports a collapse; expiry is only estimated), dead
