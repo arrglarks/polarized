@@ -27,6 +27,9 @@ pub enum KeychainError {
     /// running on Linux. Holds the platform's own words, which the
     /// [`Display`](fmt::Display) text leaves out in favour of the fix.
     Unavailable(String),
+    /// The keychain is locked, or the user dismissed its unlock prompt.
+    /// Holds the platform's own words, like [`Unavailable`](Self::Unavailable).
+    Locked(String),
     /// The keychain is there but the call failed. Holds why.
     Failed(String),
 }
@@ -35,6 +38,10 @@ impl fmt::Display for KeychainError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unavailable(_) => f.write_str(NO_KEYCHAIN),
+            Self::Locked(_) => f.write_str(
+                "the OS keychain is locked, or its unlock prompt was dismissed; unlock it, \
+                 or accept its prompt when it shows",
+            ),
             Self::Failed(why) => write!(f, "the OS keychain failed: {why}"),
         }
     }
@@ -152,17 +159,38 @@ impl Keychain for OsKeychain {
 }
 
 fn error(e: keyring_core::Error) -> KeychainError {
-    let no_service = match &e {
+    let platform_error = match &e {
         keyring_core::Error::PlatformFailure(p) | keyring_core::Error::NoStorageAccess(p) => {
-            no_keychain_service(p.as_ref())
+            Some(p.as_ref())
         }
-        _ => false,
+        _ => None,
     };
-    if no_service {
-        KeychainError::Unavailable(e.to_string())
-    } else {
-        KeychainError::Failed(e.to_string())
+    match platform_error {
+        Some(p) if no_keychain_service(p) => KeychainError::Unavailable(e.to_string()),
+        Some(p) if keychain_locked(p) => KeychainError::Locked(e.to_string()),
+        _ => KeychainError::Failed(e.to_string()),
     }
+}
+
+/// Whether a platform error says the keychain is locked, or that its unlock
+/// prompt was dismissed.
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+fn keychain_locked(e: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(
+        e.downcast_ref::<secret_service::Error>(),
+        Some(secret_service::Error::Locked | secret_service::Error::Prompt)
+    )
+}
+
+#[cfg(not(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+)))]
+fn keychain_locked(_: &(dyn std::error::Error + 'static)) -> bool {
+    false
 }
 
 /// Whether a platform error says there is no keychain service to talk to:
@@ -321,6 +349,30 @@ mod tests {
         assert!(matches!(
             saving(&no_provider),
             KeychainError::Unavailable(_)
+        ));
+    }
+
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
+    #[test]
+    fn a_locked_keychain_or_a_dismissed_unlock_prompt_is_a_locked_keychain() {
+        let locked =
+            failing_with(|| Error::NoStorageAccess(Box::new(secret_service::Error::Locked)));
+        let dismissed =
+            failing_with(|| Error::NoStorageAccess(Box::new(secret_service::Error::Prompt)));
+
+        assert!(matches!(saving(&locked), KeychainError::Locked(_)));
+        // Saving a new login creates an item, whose dismissed prompt comes
+        // back as a platform failure rather than missing access.
+        let dismissed_on_create =
+            failing_with(|| Error::PlatformFailure(Box::new(secret_service::Error::Prompt)));
+
+        assert!(matches!(saving(&dismissed), KeychainError::Locked(_)));
+        assert!(matches!(
+            saving(&dismissed_on_create),
+            KeychainError::Locked(_)
         ));
     }
 

@@ -461,6 +461,20 @@ fn a_login_without_a_keychain_service_says_what_to_start_and_to_log_in_again() {
 }
 
 #[test]
+fn a_login_with_a_locked_keychain_says_to_unlock_it_and_log_in_again() {
+    let err = LoginError::Keychain(KeychainError::Locked(
+        "Couldn't access platform storage: SS Error: object locked".into(),
+    ));
+
+    assert_eq!(
+        err.to_string(),
+        "the character wasn't logged in, because its login couldn't be saved: the OS keychain \
+         is locked, or its unlock prompt was dismissed; unlock it, or accept its prompt when \
+         it shows, then log in again"
+    );
+}
+
+#[test]
 fn a_login_the_keychain_fails_to_save_says_to_log_in_again() {
     let err = LoginError::Keychain(KeychainError::Failed("Platform failure: disk full".into()));
 

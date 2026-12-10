@@ -137,7 +137,9 @@ impl fmt::Display for LoginError {
             Self::Jwt(e) => e.fmt(f),
             Self::Keychain(e) => {
                 let next = match e {
-                    KeychainError::Unavailable(_) => ", then log in again",
+                    KeychainError::Unavailable(_) | KeychainError::Locked(_) => {
+                        ", then log in again"
+                    }
                     KeychainError::Failed(_) => "; fix that, then log in again",
                 };
                 write!(
