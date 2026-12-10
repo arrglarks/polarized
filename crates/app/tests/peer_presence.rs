@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use polarized_app::topic::{CharacterId, PresenceEntry, UiMapId};
+use polarized_app::topic::{CharacterId, CharacterStatus, PresenceEntry, UiMapId};
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -276,5 +276,74 @@ async fn a_peer_that_quits_takes_its_characters_with_it_at_once() {
     let quit = tokio::time::Instant::now();
     pair.gone_from_b(ARR, "A's character to leave B").await;
     assert!(quit.elapsed() < Duration::from_secs(2));
+    pair.b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_character_whose_login_expired_disappears_from_the_peer_until_it_logs_in_again() {
+    let pair = Pair::new().await;
+    // Short-lived access tokens: each poll refreshes, so a revoked login
+    // shows at the next one.
+    pair.sso.set_access_token_lifetime(30);
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.in_b(ARR, "A's character in B", |_| true).await;
+
+    pair.sso.revoke(ARR);
+    pair.poll_a().await;
+    pair.gone_from_b(ARR, "the character whose login expired to leave B")
+        .await;
+    // A still lists it, as stale (#61).
+    let ours = pair.a.get_presence().characters;
+    assert_eq!(ours.len(), 1);
+    assert_eq!(ours[0].character_id, CharacterId(ARR));
+    assert!(ours[0].stale);
+
+    // It moved while its login was expired. Logged in again, it isn't
+    // shared until it is polled: where it was is out of date.
+    pair.sso
+        .update_character(ARR, |p| p.solar_system_id = J105443);
+    pair.sso.will_log_in(ARR, "Arr Glarks");
+    pair.a.login_character().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(
+        !pair
+            .b
+            .get_presence()
+            .characters
+            .iter()
+            .any(|c| c.character_id == CharacterId(ARR)),
+        "shared before it was polled"
+    );
+    pair.poll_a().await;
+    pair.in_b(ARR, "A's character back in B, where it is now", |c| {
+        c.system_id == Some(J105443)
+    })
+    .await;
+    pair.a.shutdown().await;
+    pair.b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_character_with_an_esi_error_is_still_shared_where_it_was_last_seen() {
+    let pair = Pair::new().await;
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.in_b(ARR, "A's character in B", |_| true).await;
+
+    pair.sso.fail_next(ARR, 503, None);
+    pair.poll_a().await;
+    assert!(pair.a.get_presence().characters[0].stale, "ESI failed");
+    assert!(matches!(
+        pair.a.get_characters().characters[0].status,
+        CharacterStatus::EsiError { .. }
+    ));
+
+    // Once B sees a character A logged in after the error, it has A's
+    // snapshot from after it too.
+    pair.log_in(BEE, "Aardvark", J105443).await;
+    pair.in_b(BEE, "A's second character in B", |_| true).await;
+    let seen = pair.in_b(ARR, "A's character still in B", |_| true).await;
+    assert_eq!(seen.system_id, Some(J123555));
+    assert_eq!(seen.ship_name.as_deref(), Some("Scout"));
+    pair.a.shutdown().await;
     pair.b.shutdown().await;
 }

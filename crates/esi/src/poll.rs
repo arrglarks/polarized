@@ -258,6 +258,13 @@ impl Poller {
         self.lock_presence().get(&character_id).cloned()
     }
 
+    /// Forgets what `character_id` was last seen doing, so it is asked
+    /// afresh and has no [`presence`](Self::presence) until then.
+    pub async fn forget(&self, character_id: u64) {
+        self.state.lock().await.tracks.remove(&character_id);
+        self.lock_presence().remove(&character_id);
+    }
+
     /// Asks ESI whatever is due at `now` for every character in
     /// `characters`, one character after another, and reports the jumps
     /// seen. Characters whose login has expired, or that are waiting for a

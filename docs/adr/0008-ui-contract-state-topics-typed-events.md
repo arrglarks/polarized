@@ -37,3 +37,7 @@ M1–M2 have **only the main window**. Settings, invites and joining are dialogs
 ## Amendment: peers' staleness (#55)
 
 This ADR first had `stale` always false for a peer's characters, with the UI ageing them from `last_heard_at`. But Decide: presence (#30) also makes them stale as soon as the peer's connection drops, which the UI can't see from a timestamp. So a peer's `stale` now comes from the member's presence stream, which covers both the 150 s silence and the dropped connection, and the UI takes `stale` as given for every entry. The 150 s rule lives only in `runtime`.
+
+## Amendment: expired logins aren't shared (#61)
+
+Our own characters go stale through `stale`, but the snapshot peers get has no such flag. A character whose login has expired is never polled again, so its last location would reach peers as current for good. So such a character is left out of the snapshot: peers drop it as if it were switched off, while our own `presence` still lists it as stale. Once it logs in again it is shared, and shown, only after it has been polled. A character with an ESI error is still shared with its last location, since it is polled again soon. A stale flag on the wire would need a `proto_version` bump and is left for later.

@@ -159,9 +159,12 @@ pub struct Claims {
     pub iss: String,
 }
 
+/// How long a fake access token lives, as EVE SSO's do: 20 minutes.
+pub const ACCESS_TOKEN_LIFETIME: u32 = 20 * 60;
+
 impl Claims {
     /// A valid token's claims for `character_id`, issued to `client_id` and
-    /// expiring in 20 minutes.
+    /// expiring in [`ACCESS_TOKEN_LIFETIME`].
     pub fn new(client_id: &str, character_id: u64, name: &str) -> Self {
         let now = now_secs();
         Self {
@@ -176,7 +179,7 @@ impl Claims {
             aud: vec![client_id.into(), crate::jwt::EVE_AUDIENCE.into()],
             name: name.into(),
             owner: format!("owner-{character_id}"),
-            exp: now + 20 * 60,
+            exp: now + i64::from(ACCESS_TOKEN_LIFETIME),
             iat: now,
             iss: crate::jwt::ISSUERS[0].into(),
         }
