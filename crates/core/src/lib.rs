@@ -36,8 +36,8 @@ pub use connection::{
     SelfConnection, Wormhole,
 };
 pub use document::{
-    EditError, Heads, HoleChoice, LedTo, LoadError, MapDocument, MapState, MarkOp, PeerSyncState,
-    ReadError, Repoint, SyncError,
+    EditError, Heads, HoleChoice, LedTo, LoadError, MapDocument, MapState, MappedJump, MarkOp,
+    PeerSyncState, ReadError, Repoint, SyncError,
 };
 pub use hole::{merged_hole, merged_twin, open_holes};
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
@@ -47,7 +47,9 @@ pub use scan::{
 pub use signature::{InvalidSigId, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 pub use system::{Homes, InvalidHomes, LastHome, System, SystemId};
 pub use time::Timestamp;
-pub use unknown::{is_claimed, jump_candidates, unknown_systems};
+pub use unknown::{
+    claim_suggestions, end_candidates, is_claimed, jump_candidates, unknown_systems,
+};
 pub use wormhole::{
     DEFAULT_EOL_THRESHOLD, EOL_LIFETIME, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus,
     Space, SystemClasses, TargetClass, classify, estimate, pair_info, should_map_jump,

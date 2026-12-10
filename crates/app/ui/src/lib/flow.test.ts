@@ -71,6 +71,7 @@ const view: MapView = {
   unknowns: [],
   selected: null,
   removal: null,
+  prompts: [],
 };
 
 describe("flowGraph", () => {

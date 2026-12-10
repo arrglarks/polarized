@@ -6,13 +6,14 @@
 //! scanner pastes and the clipboard (`paste`), cascade removals and their
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), ESI polling and the `presence` topic
-//! (`presence`), and sharing maps: Tor status, invites, joining, leaving and
+//! (`presence`), signature prompts (`prompts`), and sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`).
 
 mod characters;
 mod edits;
 mod paste;
 mod presence;
+mod prompts;
 mod removal;
 mod sharing;
 mod undo;
@@ -195,6 +196,9 @@ struct Model {
     /// The cascade removal each map previews, waiting for the user to
     /// confirm or cancel it.
     removals: BTreeMap<MapId, removal::PendingRemoval>,
+    /// The signature prompts each map shows on this installation, oldest
+    /// first. Never part of the map.
+    prompts: BTreeMap<MapId, Vec<prompts::Prompt>>,
     /// What the latest confirmed cascade removal wrote, for its undo
     /// toast. In memory only; see [`undo`].
     undo: Option<undo::UndoRecord>,
@@ -628,6 +632,7 @@ impl<S: Sink> Shared<S> {
                 }
             }
         }
+        view.prompts = prompts::current(&mut model, id, &state);
         Ok(topic::ActiveMapView { map: Some(view) })
     }
 

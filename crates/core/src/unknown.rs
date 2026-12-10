@@ -1,7 +1,10 @@
 //! Unknown systems: the far side of a wormhole signature no connection has
 //! claimed yet. They are worked out on read and never stored (ADR 0009).
 
+use crate::cascade::is_shown;
+use crate::connection::ConnectionId;
 use crate::document::MapState;
+use crate::hole::merged_twin;
 use crate::signature::{Signature, SignatureGroup, SignatureKey};
 use crate::system::SystemId;
 use crate::time::Timestamp;
@@ -55,5 +58,59 @@ pub fn jump_candidates(
             system_id: sig.system_id,
             sig_id: sig.sig_id,
         })
+        .collect()
+}
+
+/// The signatures that may be the hole of connection `id` at its end in
+/// `system`, for a claim suggestion (spec #100 §6.5), ordered by key: the
+/// same filter as a jump's candidates ([`jump_candidates`] from `system` to
+/// the far end) at `at`. Empty when that end of the hole the view shows
+/// (`id` with its merged twin, ADR 0010) has a sig claimed or founded, when
+/// `id` isn't shown, or when `system` isn't one of its ends.
+pub fn end_candidates(
+    state: &MapState,
+    id: &ConnectionId,
+    system: SystemId,
+    at: Timestamp,
+    data: &(impl HoleTypes + SystemClasses),
+) -> Vec<SignatureKey> {
+    let Some(connection) = state.connections.get(id).filter(|c| is_shown(state, c)) else {
+        return Vec::new();
+    };
+    let Some(far) = connection.other_end(system) else {
+        return Vec::new();
+    };
+    let claimed = std::iter::once(*id)
+        .chain(merged_twin(state, id))
+        .filter_map(|id| state.connections.get(&id))
+        .any(|c| {
+            c.id.founding_signature()
+                .is_some_and(|f| f.system_id == system)
+                || c.wormhole_in(system).is_some_and(|w| w.sig_id.is_some())
+        });
+    if claimed {
+        return Vec::new();
+    }
+    jump_candidates(state, system, far, at, data)
+}
+
+/// The claim suggestions for `system` at `at` (spec #100 §6.5), ordered by
+/// connection ID: each shown connection end in `system` with no sig claimed
+/// and at least one candidate (see [`end_candidates`]), with its
+/// candidates. A hole the view shows as two entries is suggested once,
+/// under its signature-keyed ID.
+pub fn claim_suggestions(
+    state: &MapState,
+    system: SystemId,
+    at: Timestamp,
+    data: &(impl HoleTypes + SystemClasses),
+) -> Vec<(ConnectionId, Vec<SignatureKey>)> {
+    state
+        .connections
+        .values()
+        .filter(|c| c.other_end(system).is_some())
+        .filter(|c| c.id.founding_signature().is_some() || merged_twin(state, &c.id).is_none())
+        .map(|c| (c.id, end_candidates(state, &c.id, system, at, data)))
+        .filter(|(_, candidates)| !candidates.is_empty())
         .collect()
 }
