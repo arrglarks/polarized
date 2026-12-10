@@ -37,6 +37,9 @@ windows-native-keyring-store = "1.1"
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+# To tell "no Secret Service provider is running" apart from other failures.
+secret-service = { version = "5", default-features = false }
+zbus = { version = "5", default-features = false }
 
 [dev-dependencies]
 polarized-esi = { path = ".", features = ["fake"] }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use polarized_esi::fake::{FakeSso, MemoryKeychain, PromptingKeychain};
 use polarized_esi::{
-    CharacterState, CharacterStatus, Characters, Keychain, LoginError, LoginPhase,
+    CharacterState, CharacterStatus, Characters, Keychain, KeychainError, LoginError, LoginPhase,
 };
 
 struct Setup {
@@ -439,6 +439,36 @@ async fn a_login_waiting_for_the_browser_says_so() {
         Some(LoginPhase::WaitingForBrowser)
     );
     login.abort();
+}
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+#[test]
+fn a_login_without_a_keychain_service_says_what_to_start_and_to_log_in_again() {
+    let err = LoginError::Keychain(KeychainError::Unavailable(
+        "No default store has been set, so cannot search or create entries".into(),
+    ));
+
+    assert_eq!(
+        err.to_string(),
+        "the character wasn't logged in, because its login couldn't be saved: no keychain \
+         service is running; Polarized keeps logins in a Secret Service provider such as \
+         GNOME Keyring, KWallet, or KeePassXC with Secret Service integration enabled, so \
+         start one and unlock it, then log in again"
+    );
+}
+
+#[test]
+fn a_login_the_keychain_fails_to_save_says_to_log_in_again() {
+    let err = LoginError::Keychain(KeychainError::Failed("Platform failure: disk full".into()));
+
+    assert_eq!(
+        err.to_string(),
+        "the character wasn't logged in, because its login couldn't be saved: the OS keychain \
+         failed: Platform failure: disk full; fix that, then log in again"
+    );
 }
 
 #[test]
