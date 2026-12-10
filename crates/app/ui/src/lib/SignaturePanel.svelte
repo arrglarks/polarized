@@ -13,7 +13,7 @@
   import { farEndText } from "./farEnd";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
-  import SystemSearch from "./SystemSearch.svelte";
+  import LeadsToSearch from "./LeadsToSearch.svelte";
   import { isExpired } from "./unknown";
 
   let {
@@ -83,10 +83,11 @@
   /** The row whose "Leads to" search is open, by sig ID. */
   let naming = $state<string | null>(null);
 
-  /** Names the system an unclaimed wormhole signature leads to. */
-  async function nameLeadsTo(sigId: string, target: number) {
-    naming = null;
-    await run(() => commands.nameUnknownSystem(mapId, card.id, sigId, target));
+  /** Whether a row offers "Leads to": an unclaimed wormhole signature,
+   * or one claimed later, which it re-points. A founding signature is
+   * corrected otherwise. */
+  function canLeadTo(sig: SignatureLine): boolean {
+    return sig.unknown || (sig.far_end !== null && !sig.far_end.founding);
   }
 
   /** The × on a row. A claimed signature previews its cascade removal on
@@ -170,7 +171,7 @@
               <span class="expired-mark">expired</span>
             {/if}
             <span class="signal">{sig.signal}%</span>
-            {#if sig.unknown}
+            {#if canLeadTo(sig)}
               <button
                 class="leads-to-toggle"
                 onclick={() => (naming = naming === sig.sig_id ? null : sig.sig_id)}
@@ -191,12 +192,13 @@
           {#if sig.far_end}
             <div class="leads-to">{farEndText(sig.far_end)}</div>
           {/if}
-          {#if sig.unknown && naming === sig.sig_id}
-            <SystemSearch
-              placeholder="Leads to which system?"
-              actionLabel="Leads here"
-              search={(q) => commands.searchLeadsTo(card.id, q)}
-              onPick={(hit) => nameLeadsTo(sig.sig_id, hit.id)}
+          {#if canLeadTo(sig) && naming === sig.sig_id}
+            <LeadsToSearch
+              {mapId}
+              system={card.id}
+              sigId={sig.sig_id}
+              {run}
+              onDone={() => (naming = null)}
             />
           {/if}
         {/if}

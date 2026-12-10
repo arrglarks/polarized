@@ -461,6 +461,7 @@ async fn a_claimed_signature_carries_where_its_wormhole_leads() {
             },
             collapsed: false,
             far_sig_id: Some("XYZ-987".into()),
+            founding: false,
         })
     );
     assert_eq!(far_end(&home, "DEF-456"), None, "unclaimed");
@@ -514,6 +515,7 @@ async fn the_far_end_shows_a_collapsed_connection_and_a_home() {
             },
             collapsed: true,
             far_sig_id: None,
+            founding: false,
         })
     );
     assert_eq!(

@@ -6,6 +6,7 @@
 use crate::cascade::is_shown;
 use crate::connection::{Connection, ConnectionId, Report, Wormhole};
 use crate::document::MapState;
+use crate::system::SystemId;
 
 /// The connection shown as one hole with `id`, if any: for a pair's bare
 /// connection, its only shown signature-keyed one; for that signature-keyed
@@ -25,6 +26,36 @@ pub fn merged_twin(state: &MapState, id: &ConnectionId) -> Option<ConnectionId> 
         return None;
     }
     Some(if this.id == bare.id { only.id } else { bare.id })
+}
+
+/// The holes between `system` and `target` that "Leads to" from a
+/// signature in `system` can claim (spec #100 §5.2): shown connections of
+/// that pair whose end in `system` has no sig claimed and holds no founding
+/// signature. A hole the view merges is listed once, by its signature-keyed
+/// ID. In ID order.
+pub fn open_holes(state: &MapState, system: SystemId, target: SystemId) -> Vec<ConnectionId> {
+    let Ok(pair) = ConnectionId::new(system, target) else {
+        return Vec::new();
+    };
+    state
+        .connections
+        .values()
+        .filter(|c| (c.id.low(), c.id.high()) == (pair.low(), pair.high()) && is_shown(state, c))
+        .filter_map(|c| match merged_twin(state, &c.id) {
+            // The bare one of a merged hole: listed under its twin.
+            Some(_) if c.id.founding_signature().is_none() => None,
+            Some(twin) => Some(merged_hole(c, state.connections.get(&twin)?)),
+            None => Some(c.clone()),
+        })
+        .filter(|hole| {
+            hole.wormhole_in(system).is_some_and(|w| w.sig_id.is_none())
+                && hole
+                    .id
+                    .founding_signature()
+                    .is_none_or(|f| f.system_id != system)
+        })
+        .map(|hole| hole.id)
+        .collect()
 }
 
 /// The one hole that bare connection `a` and its signature-keyed twin `b`

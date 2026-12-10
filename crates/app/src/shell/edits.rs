@@ -207,17 +207,22 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Names `target` as the system wormhole signature `sig_id` in `system`
-    /// leads to ("Leads to", spec #100 §5): in one commit, adds `target` if
-    /// it is missing and the connection founded on the signature, carrying
-    /// over what was seen on it. Refuses `system` itself and Abyssal
-    /// systems.
+    /// leads to ("Leads to", spec #100 §5), in one commit. A sig claimed
+    /// later is re-pointed: un-claimed where it is, then, as `pick` says,
+    /// claimed onto a connection to `target` whose end in `system` is open,
+    /// or written as a new hole founded on it, with `target` added if it is
+    /// missing and what was seen on the signature carried over. With
+    /// several open ends and [`HolePick::Decide`], nothing is written and
+    /// the open holes are returned to pick from. Refuses `system` itself,
+    /// Abyssal systems, and a founding signature.
     pub async fn name_unknown_system(
         &self,
         map_id: UiMapId,
         system: u32,
         sig_id: String,
         target: u32,
-    ) -> Result<(), CommandError> {
+        pick: topic::HolePick,
+    ) -> Result<topic::LeadsTo, CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
         let target = args::known_system(target)?;
@@ -227,8 +232,24 @@ impl<S: Sink> Shell<S> {
                 format!("a wormhole never leads to Abyssal system {target}"),
             ));
         }
-        member.name_unknown_system(key, target, now()).await?;
-        Ok(())
+        let choice = match pick {
+            topic::HolePick::Decide => HoleChoice::Decide,
+            topic::HolePick::Existing { connection_id } => {
+                HoleChoice::Existing(args::connection_id(&connection_id)?)
+            }
+            topic::HolePick::New => HoleChoice::New,
+        };
+        match member.lead_to(key, target, choice, now()).await? {
+            LedTo::Claimed(_) | LedTo::Founded(_) => Ok(topic::LeadsTo::Done),
+            LedTo::Choose(ids) => {
+                let state = member.state().await?;
+                let holes = ids
+                    .into_iter()
+                    .filter_map(|id| map_view::open_hole(&state, id, key.system_id))
+                    .collect();
+                Ok(topic::LeadsTo::Choose { holes })
+            }
+        }
     }
 
     /// Records that the wormhole of signature `sig_id` in `system` was seen

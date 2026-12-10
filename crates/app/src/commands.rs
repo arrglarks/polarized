@@ -5,7 +5,9 @@ use tauri::{AppHandle, State};
 
 use crate::error::CommandError;
 use crate::shell::Shell;
-use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, SystemHit, UiMapId};
+use crate::topic::{
+    self, CharacterEntry, CharacterId, HolePick, LeadsTo, MapEntry, SystemHit, UiMapId,
+};
 
 type AppShell<'a> = State<'a, Shell<AppHandle>>;
 
@@ -198,17 +200,27 @@ pub fn search_systems(shell: AppShell<'_>, query: String) -> Vec<SystemHit> {
     shell.search_systems(query)
 }
 
-/// Solar systems whose name starts with `query` that a wormhole signature
-/// in `system_id` can lead to: never that system, never an Abyssal one.
+/// Solar systems a wormhole signature in `system_id` can lead to: first
+/// the neighbours in map `map_id` whose connection's end there is still
+/// open (all of them for an empty `query`), then others whose name starts
+/// with `query`. Never that system, never an Abyssal one.
 #[tauri::command]
 #[specta::specta]
-pub fn search_leads_to(shell: AppShell<'_>, system_id: u32, query: String) -> Vec<SystemHit> {
-    shell.search_leads_to(system_id, query)
+pub async fn search_leads_to(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    query: String,
+) -> Result<Vec<SystemHit>, CommandError> {
+    shell.search_leads_to(map_id, system_id, query).await
 }
 
 /// Names `target` as the system that wormhole signature `sig_id` in
-/// `system_id` leads to ("Leads to"): adds the connection founded on it,
-/// and `target` if it is missing, in one edit.
+/// `system_id` leads to ("Leads to"), in one edit: re-points a sig claimed
+/// later, then claims it onto the connection to `target` whose end is
+/// open, or adds a new hole founded on it, as `pick` says. With several
+/// open ends and `Decide`, nothing is written and they come back to pick
+/// from.
 #[tauri::command]
 #[specta::specta]
 pub async fn name_unknown_system(
@@ -217,9 +229,10 @@ pub async fn name_unknown_system(
     system_id: u32,
     sig_id: String,
     target: u32,
-) -> Result<(), CommandError> {
+    pick: HolePick,
+) -> Result<LeadsTo, CommandError> {
     shell
-        .name_unknown_system(map_id, system_id, sig_id, target)
+        .name_unknown_system(map_id, system_id, sig_id, target, pick)
         .await
 }
 

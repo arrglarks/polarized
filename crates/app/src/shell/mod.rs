@@ -51,9 +51,9 @@ use polarized_esi::{
     SystemBrowser,
 };
 use polarized_runtime::{
-    Character, DEFAULT_EOL_THRESHOLD, EditError, Installation, MapId, MapName, MapState, Member,
-    MemberError, OpenError, SigId, Signature, Status, SystemId, Timestamp, Wormhole,
-    looks_like_scanner_paste,
+    Character, DEFAULT_EOL_THRESHOLD, EditError, HoleChoice, Installation, LedTo, MapId, MapName,
+    MapState, Member, MemberError, OpenError, SigId, Signature, Status, SystemId, Timestamp,
+    Wormhole, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
 use serde::Serialize;
@@ -481,11 +481,19 @@ impl<S: Sink> Shell<S> {
         map_view::search(&query)
     }
 
-    /// Up to 20 solar systems whose name starts with `query` that a
-    /// wormhole signature in `system` can lead to ("Leads to"): never
-    /// `system` itself, and never an Abyssal system.
-    pub fn search_leads_to(&self, system: u32, query: String) -> Vec<SystemHit> {
-        map_view::search_leads_to(SystemId(system), &query)
+    /// Solar systems that a wormhole signature in `system` can lead to
+    /// ("Leads to"), never `system` itself and never an Abyssal system:
+    /// first, as quick picks, its neighbours in map `map_id` whose
+    /// connection's end in `system` is still open (all of them for an empty
+    /// `query`), then up to 20 others whose name starts with `query`.
+    pub async fn search_leads_to(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        query: String,
+    ) -> Result<Vec<SystemHit>, CommandError> {
+        let state = self.member(&map_id)?.state().await?;
+        Ok(map_view::search_leads_to(&state, SystemId(system), &query))
     }
 
     /// Stops every map, saving each one. Commands fail with
