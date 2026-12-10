@@ -85,7 +85,21 @@ impl<S: Sink> Shell<S> {
     /// one map: the first it is on in (active map first), or else the active
     /// map. It never becomes a shared character by logging in.
     pub async fn login_character(&self) -> Result<CharacterEntry, CommandError> {
+        let expired: Vec<u64> = self
+            .shared
+            .characters
+            .list()
+            .into_iter()
+            .filter(|c| c.status == CharacterStatus::TokenExpired)
+            .map(|c| c.id)
+            .collect();
         let logged_in = self.shared.characters.login().await?;
+        if expired.contains(&logged_in.id) {
+            // Where it was before its login expired is out of date: it
+            // isn't shown or shared again until it is polled (#61).
+            self.shared.poller.forget(logged_in.id).await;
+            self.model().heard.remove(&logged_in.id);
+        }
         let listed = self
             .shared
             .installation

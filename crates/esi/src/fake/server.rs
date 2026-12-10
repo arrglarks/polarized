@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 use url::Url;
 
 use super::esi::{self, EsiRequest, EsiState, FakeCharacter, Scripted};
-use super::{Claims, JWKS};
+use super::{ACCESS_TOKEN_LIFETIME, Claims, JWKS};
 use crate::http;
 use crate::pkce::{self, Pkce};
 use crate::{Browser, EsiConfig, SsoConfig};
@@ -37,8 +37,9 @@ struct FakeState {
     /// The status and page a fake browser got back from each callback.
     callback_responses: Vec<CallbackResponse>,
     down: bool,
-    /// How long access tokens issued from now live, if not 20 minutes.
-    access_lifetime: Option<i64>,
+    /// How long access tokens issued from now live, in seconds, if not
+    /// [`ACCESS_TOKEN_LIFETIME`].
+    access_lifetime: Option<u32>,
     /// Live access token -> character.
     access: BTreeMap<String, u64>,
     esi: EsiState,
@@ -168,7 +169,7 @@ impl FakeSso {
 
     /// Access tokens issued from now live `secs`. Under a minute, every use
     /// refreshes first, so a [`revoke`](Self::revoke) shows at once.
-    pub fn set_access_token_lifetime(&self, secs: i64) {
+    pub fn set_access_token_lifetime(&self, secs: u32) {
         self.lock().access_lifetime = Some(secs);
     }
 
@@ -399,8 +400,8 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
         .insert(refresh_token.clone(), (id, name.clone()));
     state.issued.push(refresh_token.clone());
     let mut claims = Claims::new(FakeSso::CLIENT_ID, id, &name);
-    let lifetime = state.access_lifetime.unwrap_or(20 * 60);
-    claims.exp = claims.iat + lifetime;
+    let lifetime = state.access_lifetime.unwrap_or(ACCESS_TOKEN_LIFETIME);
+    claims.exp = claims.iat + i64::from(lifetime);
     let access_token = claims.sign();
     state.access.insert(access_token.clone(), id);
     let body = serde_json::json!({
