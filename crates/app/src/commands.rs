@@ -341,24 +341,6 @@ pub async fn preview_missing_removal(
         .await
 }
 
-/// Sets the sig ID and hole type of the wormhole in `system_id` at one end
-/// of `connection` (its ID, as in `ConnectionLine::id`). Blank values clear
-/// them.
-#[tauri::command]
-#[specta::specta]
-pub async fn set_wormhole(
-    shell: AppShell<'_>,
-    map_id: UiMapId,
-    connection: String,
-    system_id: u32,
-    sig_id: Option<String>,
-    hole_type: Option<String>,
-) -> Result<(), CommandError> {
-    shell
-        .set_wormhole(map_id, connection, system_id, sig_id, hole_type)
-        .await
-}
-
 /// Sets the hole type of the wormhole in `system_id` at one end of
 /// `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
 /// alone. Blank clears it.

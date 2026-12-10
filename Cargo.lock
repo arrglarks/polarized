@@ -4727,6 +4727,7 @@ name = "polarized-app"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "polarized-app",
  "polarized-core",
  "polarized-esi",
  "polarized-net",
@@ -4750,6 +4751,7 @@ version = "0.1.0"
 dependencies = [
  "automerge",
  "getrandom 0.4.4",
+ "polarized-core",
  "serde",
  "serde_json",
 ]
@@ -4814,6 +4816,7 @@ dependencies = [
  "getrandom 0.4.4",
  "polarized-core",
  "polarized-net",
+ "polarized-runtime",
  "polarized-store",
  "tempfile",
  "tokio",

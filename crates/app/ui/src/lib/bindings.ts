@@ -114,12 +114,6 @@ export const commands = {
 	 */
 	previewMissingRemoval: (mapId: MapId, systemId: number, sigIds: string[], scope: PasteScope, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_missing_removal", { mapId, systemId, sigIds, scope }, options),
 	/**
-	 *  Sets the sig ID and hole type of the wormhole in `system_id` at one end
-	 *  of `connection` (its ID, as in `ConnectionLine::id`). Blank values clear
-	 *  them.
-	 */
-	setWormhole: (mapId: MapId, connection: string, systemId: number, sigId: string | null, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_wormhole", { mapId, connection, systemId, sigId, holeType }, options),
-	/**
 	 *  Sets the hole type of the wormhole in `system_id` at one end of
 	 *  `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
 	 *  alone. Blank clears it.

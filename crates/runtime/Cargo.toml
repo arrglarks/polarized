@@ -7,6 +7,11 @@ rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# Test fixtures for this crate's tests and its dependents' (#115): editing
+# helpers that skip the document's rules. Only ever a dev-dependency feature.
+fixtures = ["polarized-core/fixtures"]
+
 [dependencies]
 getrandom = "0.4.4"
 polarized-core = { path = "../core" }
@@ -15,5 +20,6 @@ polarized-store = { path = "../store" }
 tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
+polarized-runtime = { path = ".", features = ["fixtures"] }
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "rt", "test-util"] }

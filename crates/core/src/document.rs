@@ -612,8 +612,15 @@ impl MapDocument {
         Ok(id)
     }
 
-    /// Sets what's known about the wormhole on `system`'s side of a connection.
-    pub fn set_wormhole(
+    /// Test fixture: writes the sig and hole type on `system`'s side of a
+    /// connection as given, as a merge of members' edits could leave them.
+    /// It skips the claim rules (a matching signature, conflicts, merged
+    /// twins: ADR 0010), so nothing outside tests may call it: claim with
+    /// [`MapDocument::claim_signature`] and set the type with
+    /// [`MapDocument::set_hole_type`]. Built only with the `fixtures`
+    /// feature (#115).
+    #[cfg(feature = "fixtures")]
+    pub fn force_wormhole(
         &mut self,
         id: ConnectionId,
         system: SystemId,

@@ -150,7 +150,7 @@ fn a_collapse_and_a_concurrent_edit_both_survive() {
 
     a.mark_collapsed(id, t(5_000)).unwrap();
     b.report_eol(id, t(4_000)).unwrap();
-    b.set_wormhole(id, HOME, &wormhole("ABC-123", "H296"))
+    b.force_wormhole(id, HOME, &wormhole("ABC-123", "H296"))
         .unwrap();
     sync(&mut a, &mut b);
 
@@ -259,9 +259,9 @@ fn busy_map() -> MapDocument {
     homes.add(OUT);
     doc.set_homes(&homes).unwrap();
     let id = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
-    doc.set_wormhole(id, HOME, &wormhole("ABC-123", "H296"))
+    doc.force_wormhole(id, HOME, &wormhole("ABC-123", "H296"))
         .unwrap();
-    doc.set_wormhole(id, OUT, &wormhole("XYZ-789", "K162"))
+    doc.force_wormhole(id, OUT, &wormhole("XYZ-789", "K162"))
         .unwrap();
     doc.set_first_seen(id, t(1_900)).unwrap();
     doc.report_eol(id, t(3_000)).unwrap();
@@ -345,7 +345,7 @@ fn repeating_an_edit_adds_nothing_to_the_history() {
     let mut doc = busy_map();
     let before = doc.heads();
     let id = ConnectionId::new(HOME, OUT).unwrap();
-    doc.set_wormhole(id, HOME, &wormhole("ABC-123", "H296"))
+    doc.force_wormhole(id, HOME, &wormhole("ABC-123", "H296"))
         .unwrap();
     doc.report_mass(id, MassState::Critical, t(3_100)).unwrap();
     doc.set_pinned(THIRD, true).unwrap();
@@ -402,7 +402,7 @@ fn a_signature_keyed_connection_is_its_own_connection_and_survives_save_and_sync
     let bare = a.add_connection(HOME, OUT, t(2_000)).unwrap();
     let founded = ConnectionId::founded(HOME, OUT, key(HOME, "ABC-123")).unwrap();
     assert_eq!(a.add_connection_by_id(founded, t(2_100)), Ok(founded));
-    a.set_wormhole(founded, HOME, &wormhole("ABC-123", "H296"))
+    a.force_wormhole(founded, HOME, &wormhole("ABC-123", "H296"))
         .unwrap();
     a.report_eol(founded, t(2_200)).unwrap();
 
@@ -648,9 +648,9 @@ fn adding_a_removed_system_again_brings_it_back_as_it_was() {
 fn adding_a_removed_connection_again_writes_it_as_a_new_hole() {
     let (mut doc, _) = two_members();
     let conn = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
-    doc.set_wormhole(conn, HOME, &wormhole("ABC-123", "H296"))
+    doc.force_wormhole(conn, HOME, &wormhole("ABC-123", "H296"))
         .unwrap();
-    doc.set_wormhole(conn, OUT, &wormhole("XYZ-987", "K162"))
+    doc.force_wormhole(conn, OUT, &wormhole("XYZ-987", "K162"))
         .unwrap();
     doc.report_eol(conn, t(3_000)).unwrap();
     doc.report_mass(conn, MassState::Critical, t(3_000))
@@ -833,7 +833,7 @@ fn removed_chain(doc: &mut MapDocument) -> RemovedChain {
     let beyond = doc.add_connection(OUT, THIRD, t(1_000)).unwrap();
     let home_sig = sig(HOME, "ABC-123", SignatureGroup::Wormhole, 1_000);
     doc.upsert_signature(&home_sig).unwrap();
-    doc.set_wormhole(start, HOME, &wormhole("ABC-123", "N062"))
+    doc.force_wormhole(start, HOME, &wormhole("ABC-123", "N062"))
         .unwrap();
     let removal = Removal {
         systems: [OUT, THIRD].into(),
@@ -1141,7 +1141,7 @@ fn naming_a_removed_system_and_connection_adds_them_again_as_a_new_hole() {
     let (mut doc, abc) = with_wormhole_sig();
     let id = doc.name_unknown_system(&abc, OUT, t(9_000)).unwrap();
     doc.report_eol(id, t(9_500)).unwrap();
-    doc.set_wormhole(id, OUT, &wormhole("XYZ-999", "K162"))
+    doc.force_wormhole(id, OUT, &wormhole("XYZ-999", "K162"))
         .unwrap();
     doc.mark_connection_removed(id, t(10_000)).unwrap();
     doc.mark_system_removed(OUT, t(10_000)).unwrap();
@@ -1191,7 +1191,7 @@ fn a_claim_fills_only_empty_fields_and_keeps_an_earlier_first_seen() {
     let (mut doc, abc, id) = with_sig_and_connection(1_500);
     doc.set_signature_hole(&abc, Some(&h296())).unwrap();
     doc.report_signature_eol(&abc, t(3_000)).unwrap();
-    doc.set_wormhole(
+    doc.force_wormhole(
         id,
         HOME,
         &Wormhole {
@@ -1325,7 +1325,7 @@ fn naming_claims_onto_the_one_connection_whose_end_is_open() {
 /// them apart.
 fn with_two_open_ends() -> (MapDocument, SignatureKey, ConnectionId, ConnectionId) {
     let (mut doc, abc, bare) = with_sig_and_connection(5_000);
-    doc.set_wormhole(bare, OUT, &wormhole("XYZ-999", "K162"))
+    doc.force_wormhole(bare, OUT, &wormhole("XYZ-999", "K162"))
         .unwrap();
     doc.upsert_signature(&sig(OUT, "JKL-012", SignatureGroup::Wormhole, 4_000))
         .unwrap();
@@ -1544,7 +1544,7 @@ fn re_pointing_a_later_claim_leaves_a_removed_claimant_its_claim() {
     doc.claim_signature(bare, &abc).unwrap();
     doc.put_system(&System::new(THIRD, t(1_000))).unwrap();
     let removed = doc.add_connection(HOME, THIRD, t(5_000)).unwrap();
-    doc.set_wormhole(removed, HOME, &wormhole("ABC-123", "H296"))
+    doc.force_wormhole(removed, HOME, &wormhole("ABC-123", "H296"))
         .unwrap();
     doc.mark_connection_removed(removed, t(6_000)).unwrap();
     let fourth = SystemId(31000200);
@@ -1598,7 +1598,7 @@ fn leads_to_on_a_conflicted_sig_is_refused() {
     doc.claim_signature(bare, &abc).unwrap();
     doc.put_system(&System::new(THIRD, t(1_000))).unwrap();
     let other = doc.add_connection(HOME, THIRD, t(5_000)).unwrap();
-    doc.set_wormhole(other, HOME, &wormhole("ABC-123", "H296"))
+    doc.force_wormhole(other, HOME, &wormhole("ABC-123", "H296"))
         .unwrap();
     let before = doc.heads();
 

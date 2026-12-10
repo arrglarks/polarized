@@ -45,7 +45,7 @@ async fn claim(member: &Member, connection: ConnectionId, system: SystemId, sig:
         .await
         .unwrap();
     member
-        .set_wormhole(
+        .force_wormhole(
             connection,
             system,
             Wormhole {

@@ -72,13 +72,7 @@ async fn claim(shell: &Shell<Recorder>, id: &UiMapId, system: u32, other: u32, s
         .await
         .unwrap();
     shell
-        .set_wormhole(
-            id.clone(),
-            link(system, other),
-            system,
-            Some(sig.into()),
-            None,
-        )
+        .claim_signature(id.clone(), link(system, other), system, Some(sig.into()))
         .await
         .unwrap();
 }

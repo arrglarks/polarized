@@ -7,10 +7,17 @@ rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# Test fixtures for this crate's tests and its dependents' (#115): editing
+# helpers that skip the document's rules. Only ever a dev-dependency feature;
+# it refuses to compile into a release build (see `src/lib.rs`).
+fixtures = []
+
 [dependencies]
 automerge = "0.12"
 getrandom = "0.4.4"
 serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]
+polarized-core = { path = ".", features = ["fixtures"] }
 serde_json = "1.0.157"
