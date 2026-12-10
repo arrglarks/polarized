@@ -131,7 +131,9 @@ impl From<MemberError> for CommandError {
                 | EditError::UnknownConnection(_)
                 | EditError::UnknownSignature(_)
                 | EditError::SelfConnection(_)
-                | EditError::NotAnEnd { .. },
+                | EditError::NotAnEnd { .. }
+                | EditError::FoundingSide { .. }
+                | EditError::AlreadyClaimed { .. },
             ) => Self::new(ErrorKind::InvalidArgument, e),
             MemberError::Edit(_) | MemberError::Read(_) => Self::new(ErrorKind::Map, e),
         }

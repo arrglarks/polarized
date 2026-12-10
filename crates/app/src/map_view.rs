@@ -88,7 +88,7 @@ pub(crate) fn build(
         .filter(|c| is_shown(state, c))
         // A bare connection merged with its twin shows as the twin (ADR 0010).
         .filter(|c| c.id.founding_signature().is_some() || merged_twin(state, &c.id).is_none())
-        .map(|c| connection_line(&hole(state, c), eol_threshold))
+        .map(|c| connection_line(state, &hole(state, c), eol_threshold))
         .collect();
     let unknowns = unknown_systems(state)
         .filter(|sig| systems.iter().any(|s| s.id == sig.system_id.0))
@@ -277,7 +277,7 @@ fn other_end(id: ConnectionId, end: SystemId) -> SystemId {
     if end == id.low() { id.high() } else { id.low() }
 }
 
-fn connection_line(c: &Connection, eol_threshold: Duration) -> ConnectionLine {
+fn connection_line(state: &MapState, c: &Connection, eol_threshold: Duration) -> ConnectionLine {
     let (low, high) = (c.id.low(), c.id.high());
     // The estimate's times don't depend on the time it is made for, only
     // its status does. The view carries just the times, so it never goes
@@ -289,8 +289,8 @@ fn connection_line(c: &Connection, eol_threshold: Duration) -> ConnectionLine {
         a: low.0,
         b: high.0,
         collapsed: c.collapsed.is_some(),
-        a_wormhole: wormhole_line(c, low, &c.low_wormhole, high),
-        b_wormhole: wormhole_line(c, high, &c.high_wormhole, low),
+        a_wormhole: wormhole_line(state, c, low, &c.low_wormhole, high),
+        b_wormhole: wormhole_line(state, c, high, &c.high_wormhole, low),
         first_seen: c.first_seen.into(),
         reported: Reported {
             eol: c.eol.as_ref().map(|r| r.at.into()),
@@ -343,7 +343,13 @@ fn times(e: polarized_runtime::Estimate) -> EstimateTimes {
 
 /// The wormhole `w` of connection `c` in `system`, whose other end is in
 /// `far`.
-fn wormhole_line(c: &Connection, system: SystemId, w: &Wormhole, far: SystemId) -> WormholeLine {
+fn wormhole_line(
+    state: &MapState,
+    c: &Connection,
+    system: SystemId,
+    w: &Wormhole,
+    far: SystemId,
+) -> WormholeLine {
     let sde = Sde::embedded();
     let details = w.hole_type.as_ref().and_then(|t| {
         if t.is_k162() {
@@ -360,6 +366,14 @@ fn wormhole_line(c: &Connection, system: SystemId, w: &Wormhole, far: SystemId) 
         sig_id: w.sig_id.as_ref().map(SigId::to_string),
         hole_type: w.hole_type.as_ref().map(HoleType::to_string),
         details,
+        founding: c
+            .id
+            .founding_signature()
+            .is_some_and(|f| f.system_id == system),
+        claimable: unknown_systems(state)
+            .filter(|sig| sig.system_id == system)
+            .map(|sig| sig.sig_id.to_string())
+            .collect(),
     }
 }
 
@@ -954,6 +968,42 @@ mod tests {
         assert_eq!(far.system.id, HOME.0);
         assert_eq!(far.hole_type.as_deref(), Some("H296"));
         assert!(unknowns(&v).is_empty());
+    }
+
+    // ----- Claiming a signature in the Connection panel (#107) -----
+
+    #[test]
+    fn an_end_offers_its_systems_unclaimed_wormhole_signatures() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        add_sig(&mut doc, A, "DEF-456", SignatureGroup::Data);
+        add_sig(&mut doc, A, "GHI-789", SignatureGroup::Wormhole);
+        claim(&mut doc, id(HOME, A), A, "GHI-789");
+        // Claimed by a removed connection: still claimed.
+        add_sig(&mut doc, A, "JKL-012", SignatureGroup::Wormhole);
+        doc.add_connection(A, C, T).unwrap();
+        claim(&mut doc, id(A, C), A, "JKL-012");
+        doc.mark_connection_removed(id(A, C), T).unwrap();
+
+        let v = view(&doc, None);
+        let line = lines_between(&v, A, B)[0];
+        assert_eq!(line.a, A.0);
+        assert_eq!(line.a_wormhole.claimable, ["ABC-123"]);
+        assert!(line.b_wormhole.claimable.is_empty());
+        assert!(!line.a_wormhole.founding && !line.b_wormhole.founding);
+    }
+
+    #[test]
+    fn the_founding_side_of_a_hole_is_marked() {
+        let mut doc = chain();
+        let (_, founded) = named_twin(&mut doc);
+
+        let v = view(&doc, None);
+        let line = lines_between(&v, C, HOME)[0];
+        assert_eq!(line.id, founded.to_string());
+        // C (30000142) is the low end, and holds the founding ABC-123.
+        assert!(line.a_wormhole.founding);
+        assert!(!line.b_wormhole.founding);
     }
 
     fn card_of(view: &MapView, id: SystemId) -> &SystemCard {

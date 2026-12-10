@@ -1157,3 +1157,145 @@ fn naming_a_removed_system_and_connection_adds_them_again_as_a_new_hole() {
     assert_eq!(c.wormhole_in(OUT), Some(&Wormhole::default()));
     assert_eq!(c.wormhole_in(HOME).and_then(|w| w.sig_id), Some(abc.sig_id));
 }
+
+// ----- Claiming a signature for a connection already on the map (#107) -----
+
+/// HOME with wormhole signature ABC-123 (first seen at 2 000) and the bare
+/// connection HOME-OUT, first seen at `first_seen`.
+fn with_sig_and_connection(first_seen: i64) -> (MapDocument, SignatureKey, ConnectionId) {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    let id = doc.add_connection(HOME, OUT, t(first_seen)).unwrap();
+    (doc, abc, id)
+}
+
+#[test]
+fn a_claim_writes_the_sig_and_carries_over_what_was_seen_on_it() {
+    let (mut doc, abc, id) = with_sig_and_connection(5_000);
+    doc.set_signature_hole(&abc, Some(&h296())).unwrap();
+    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.report_signature_mass(&abc, MassState::Reduced, t(4_000))
+        .unwrap();
+
+    doc.claim_signature(id, &abc).unwrap();
+
+    let c = &doc.state().unwrap().connections[&id];
+    assert_eq!(c.wormhole_in(HOME), Some(&wormhole("ABC-123", "H296")));
+    assert_eq!(c.eol, Some(Report::new(t(3_000), actor(1))));
+    assert_eq!(c.mass.as_ref().map(|r| r.value), Some(MassState::Reduced));
+    assert_eq!(c.first_seen, t(2_000), "the signature's, being earlier");
+}
+
+#[test]
+fn a_claim_fills_only_empty_fields_and_keeps_an_earlier_first_seen() {
+    let (mut doc, abc, id) = with_sig_and_connection(1_500);
+    doc.set_signature_hole(&abc, Some(&h296())).unwrap();
+    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.set_wormhole(
+        id,
+        HOME,
+        &Wormhole {
+            sig_id: None,
+            hole_type: Some(HoleType::parse("N062").unwrap()),
+        },
+    )
+    .unwrap();
+    doc.report_eol(id, t(2_500)).unwrap();
+
+    doc.claim_signature(id, &abc).unwrap();
+
+    let c = &doc.state().unwrap().connections[&id];
+    assert_eq!(c.wormhole_in(HOME), Some(&wormhole("ABC-123", "N062")));
+    assert_eq!(c.eol.as_ref().map(|r| r.at), Some(t(2_500)));
+    assert_eq!(c.first_seen, t(1_500));
+}
+
+#[test]
+fn un_claiming_clears_only_the_sig() {
+    let (mut doc, abc, id) = with_sig_and_connection(5_000);
+    doc.set_signature_hole(&abc, Some(&h296())).unwrap();
+    doc.claim_signature(id, &abc).unwrap();
+
+    doc.unclaim_signature(id, HOME).unwrap();
+
+    let state = doc.state().unwrap();
+    let c = &state.connections[&id];
+    assert_eq!(c.wormhole_in(HOME).unwrap().sig_id, None);
+    assert_eq!(c.wormhole_in(HOME).unwrap().hole_type, Some(h296()));
+    assert_eq!(c.first_seen, t(2_000), "carried-over values stay");
+    assert!(state.signatures.contains_key(&abc));
+}
+
+#[test]
+fn the_founding_side_can_be_neither_claimed_nor_un_claimed() {
+    let (mut doc, abc) = with_wormhole_sig();
+    let founded = doc.name_unknown_system(&abc, OUT, t(9_000)).unwrap();
+    doc.upsert_signature(&sig(HOME, "DEF-456", SignatureGroup::Wormhole, 3_000))
+        .unwrap();
+    let before = doc.heads();
+
+    let refused = Err(EditError::FoundingSide {
+        connection: founded,
+        system: HOME,
+    });
+    assert_eq!(doc.claim_signature(founded, &key(HOME, "DEF-456")), refused);
+    assert_eq!(doc.unclaim_signature(founded, HOME), refused);
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn a_sig_claimed_by_another_connection_is_refused_even_if_removed() {
+    let (mut doc, abc, id) = with_sig_and_connection(5_000);
+    doc.put_system(&System::new(THIRD, t(1_000))).unwrap();
+    let other = doc.add_connection(HOME, THIRD, t(5_000)).unwrap();
+    doc.claim_signature(other, &abc).unwrap();
+    doc.mark_connection_removed(other, t(6_000)).unwrap();
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.claim_signature(id, &abc),
+        Err(EditError::AlreadyClaimed {
+            signature: abc,
+            by: other,
+        })
+    );
+    assert_eq!(doc.heads(), before);
+    assert_eq!(doc.claim_signature(other, &abc), Ok(()), "its own claim");
+}
+
+#[test]
+fn a_claim_and_an_un_claim_write_to_both_entries_of_a_merged_hole() {
+    let (mut doc, abc) = with_wormhole_sig();
+    let founded = doc.name_unknown_system(&abc, OUT, t(9_000)).unwrap();
+    let bare = doc.add_connection(HOME, OUT, t(9_500)).unwrap();
+    doc.upsert_signature(&sig(OUT, "XYZ-999", SignatureGroup::Wormhole, 8_000))
+        .unwrap();
+    let xyz = key(OUT, "XYZ-999");
+
+    doc.claim_signature(bare, &xyz).unwrap();
+
+    let state = doc.state().unwrap();
+    for (id, first_seen) in [(bare, t(8_000)), (founded, t(2_000))] {
+        let c = &state.connections[&id];
+        assert_eq!(c.wormhole_in(OUT).unwrap().sig_id, Some(xyz.sig_id), "{id}");
+        assert_eq!(c.first_seen, first_seen, "{id}");
+    }
+
+    doc.unclaim_signature(founded, OUT).unwrap();
+
+    let state = doc.state().unwrap();
+    for id in [bare, founded] {
+        assert_eq!(
+            state.connections[&id].wormhole_in(OUT).unwrap().sig_id,
+            None
+        );
+    }
+    assert_eq!(
+        doc.claim_signature(bare, &key(HOME, "ABC-123")),
+        Err(EditError::FoundingSide {
+            connection: bare,
+            system: HOME,
+        }),
+        "the merged hole's founding side"
+    );
+}

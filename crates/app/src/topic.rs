@@ -738,6 +738,13 @@ pub struct WormholeLine {
     /// own, so it shows the other end's lifetime and mass once that end's
     /// type is known, leading to the other end's system.
     pub details: Option<HoleTypeDetails>,
+    /// Whether this end holds the signature the connection was founded on
+    /// (ADR 0010): its sig is read-only here, re-pointed with "Leads to".
+    pub founding: bool,
+    /// The sig IDs a claim can pick for this end, in order: the system's
+    /// unclaimed Wormhole-group signatures, expired ones included. Never a
+    /// sig any connection claims, removed ones included.
+    pub claimable: Vec<String>,
 }
 
 /// A hole type's static data.

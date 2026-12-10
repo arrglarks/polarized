@@ -99,6 +99,12 @@ export const commands = {
 	 *  them.
 	 */
 	setWormhole: (mapId: MapId, connection: string, systemId: number, sigId: string | null, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_wormhole", { mapId, connection, systemId, sigId, holeType }, options),
+	/**
+	 *  Claims wormhole signature `sig_id` in `system_id` for `connection` (its
+	 *  ID, as in `ConnectionLine::id`), carrying over what was seen on it.
+	 *  `null` or blank un-claims the sig claimed at that end.
+	 */
+	claimSignature: (mapId: MapId, connection: string, systemId: number, sigId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("claim_signature", { mapId, connection, systemId, sigId }, options),
 	/**  Records that a connection was seen at end of life just now. */
 	reportEol: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_eol", { mapId, connection }, options),
 	/**  Records that a connection's mass was seen reduced or critical just now. */
@@ -863,6 +869,17 @@ export type WormholeLine = {
 	 *  type is known, leading to the other end's system.
 	 */
 	details: HoleTypeDetails | null,
+	/**
+	 *  Whether this end holds the signature the connection was founded on
+	 *  (ADR 0010): its sig is read-only here, re-pointed with "Leads to".
+	 */
+	founding: boolean,
+	/**
+	 *  The sig IDs a claim can pick for this end, in order: the system's
+	 *  unclaimed Wormhole-group signatures, expired ones included. Never a
+	 *  sig any connection claims, removed ones included.
+	 */
+	claimable: string[],
 };
 
 /* Tauri Specta runtime */

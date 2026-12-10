@@ -560,6 +560,27 @@ impl Member {
             .await
     }
 
+    /// Claims wormhole signature `key` for connection `id`, in one commit:
+    /// see [`MapDocument::claim_signature`].
+    pub async fn claim_signature(
+        &self,
+        id: ConnectionId,
+        key: SignatureKey,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.claim_signature(id, &key)).await
+    }
+
+    /// Un-claims the sig claimed later at connection `id`'s end in
+    /// `system`: see [`MapDocument::unclaim_signature`].
+    pub async fn unclaim_signature(
+        &self,
+        id: ConnectionId,
+        system: SystemId,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.unclaim_signature(id, system))
+            .await
+    }
+
     /// Records an end-of-life report on wormhole signature `key`.
     pub async fn report_signature_eol(
         &self,

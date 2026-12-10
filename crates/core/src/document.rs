@@ -108,6 +108,19 @@ pub enum EditError {
         connection: ConnectionId,
         system: SystemId,
     },
+    /// The connection's end in the system holds the signature the
+    /// connection was founded on (ADR 0010): its sig can't be changed
+    /// there, only re-pointed with "Leads to".
+    FoundingSide {
+        connection: ConnectionId,
+        system: SystemId,
+    },
+    /// Another connection already claims the signature, perhaps a removed
+    /// one (spec #100 §6.3).
+    AlreadyClaimed {
+        signature: SignatureKey,
+        by: ConnectionId,
+    },
     /// An undo record written in another epoch of the map: the document
     /// has been re-based since (ADR 0002).
     OtherEpoch,
@@ -130,6 +143,16 @@ impl fmt::Display for EditError {
             Self::NotAnEnd { connection, system } => {
                 write!(f, "system {system} isn't an end of connection {connection}")
             }
+            Self::FoundingSide { connection, system } => write!(
+                f,
+                "connection {connection} was founded on its signature in system {system}: \
+                 use \"Leads to\" on that signature"
+            ),
+            Self::AlreadyClaimed { signature, by } => write!(
+                f,
+                "signature {} in system {} is already claimed by connection {by}",
+                signature.sig_id, signature.system_id
+            ),
             Self::OtherEpoch => f.write_str("the map has started a new epoch since"),
         }
     }
@@ -501,16 +524,7 @@ impl MapDocument {
         wormhole: &Wormhole,
     ) -> Result<(), EditError> {
         let connections = self.require_connection(id)?;
-        let side = if system == id.low() {
-            "low"
-        } else if system == id.high() {
-            "high"
-        } else {
-            return Err(EditError::NotAnEnd {
-                connection: id,
-                system,
-            });
-        };
+        let side = side_of(id, system)?;
         let sig = wormhole.sig_id.as_ref().map(SigId::as_str);
         let hole = wormhole.hole_type.as_ref().map(HoleType::as_str);
         self.put_opt(&connections, &format!("{id}/{side}_sig"), sig);
@@ -798,6 +812,132 @@ impl MapDocument {
             }
         }
         Ok(id)
+    }
+
+    /// Claims wormhole signature `key` for connection `id`, already on the
+    /// map (spec #100 §6.2, §6.6): writes its sig into the connection's end
+    /// in the signature's system, replacing any sig claimed there later.
+    /// The signature's hole type, EOL and mass reports carry over into
+    /// fields still empty, and first seen becomes the earlier of the
+    /// connection's and the signature's `created_at`.
+    ///
+    /// If the view shows `id` as one hole with a twin (ADR 0010), the claim
+    /// is written to both, so they never split. Refused on a founding
+    /// signature's side ([`EditError::FoundingSide`]), and for a sig any
+    /// other connection claims, removed ones included
+    /// ([`EditError::AlreadyClaimed`]).
+    pub fn claim_signature(
+        &mut self,
+        id: ConnectionId,
+        key: &SignatureKey,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let holes = self.claimable_side(id, key.system_id)?;
+        let by = self
+            .state()
+            .map_err(|_| EditError::NotInitialised)?
+            .connections
+            .values()
+            .find(|c| {
+                !holes.contains(&c.id)
+                    && (c.id.founding_signature() == Some(key)
+                        || c.wormhole_in(key.system_id)
+                            .is_some_and(|w| w.sig_id == Some(key.sig_id)))
+            })
+            .map(|c| c.id);
+        if let Some(by) = by {
+            return Err(EditError::AlreadyClaimed {
+                signature: *key,
+                by,
+            });
+        }
+        for id in holes {
+            self.write_claim(id, key, &signatures)?;
+        }
+        Ok(())
+    }
+
+    /// Un-claims the sig claimed later at connection `id`'s end in `system`
+    /// (spec #100 §6.4): a plain edit that clears only the sig, so its
+    /// unknown system comes back. What the claim carried over stays. Like
+    /// [`MapDocument::claim_signature`], it writes to both entries of a
+    /// hole the view merges, and is refused on a founding signature's side.
+    pub fn unclaim_signature(
+        &mut self,
+        id: ConnectionId,
+        system: SystemId,
+    ) -> Result<(), EditError> {
+        let connections = self.collection(CONNECTIONS)?;
+        for id in self.claimable_side(id, system)? {
+            let side = side_of(id, system)?;
+            self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
+        }
+        Ok(())
+    }
+
+    /// The entries of the hole connection `id` is shown as (it, and its
+    /// merged twin if any), when their end in `system` holds no founding
+    /// signature.
+    fn claimable_side(
+        &self,
+        id: ConnectionId,
+        system: SystemId,
+    ) -> Result<Vec<ConnectionId>, EditError> {
+        self.require_connection(id)?;
+        side_of(id, system)?;
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let holes: Vec<ConnectionId> = std::iter::once(id)
+            .chain(crate::hole::merged_twin(&state, &id))
+            .collect();
+        if holes.iter().any(|h| {
+            h.founding_signature()
+                .is_some_and(|f| f.system_id == system)
+        }) {
+            return Err(EditError::FoundingSide {
+                connection: id,
+                system,
+            });
+        }
+        Ok(holes)
+    }
+
+    /// Writes claim `key` into connection `id`, with what carries over.
+    fn write_claim(
+        &mut self,
+        id: ConnectionId,
+        key: &SignatureKey,
+        signatures: &ObjId,
+    ) -> Result<(), EditError> {
+        let connections = self.require_connection(id)?;
+        let side = side_of(id, key.system_id)?;
+        let sig = |field: &str| format!("{}/{field}", signature_entity(key));
+        let conn = |field: &str| format!("{id}/{field}");
+        self.put_if_changed(
+            &connections,
+            &conn(&format!("{side}_sig")),
+            key.sig_id.as_str(),
+        );
+        for (from, to) in [
+            ("hole", format!("{side}_hole")),
+            ("eol", "eol".to_owned()),
+            ("mass", "mass".to_owned()),
+        ] {
+            if let Some(value) = self.reader().scalar(signatures, &sig(from)) {
+                self.put_once(&connections, &conn(&to), value);
+            }
+        }
+        let time = |value: Option<ScalarValue>| match value {
+            Some(ScalarValue::Int(t)) => Some(t),
+            _ => None,
+        };
+        let created_at = time(self.reader().scalar(signatures, &sig("created_at")));
+        let first_seen = time(self.reader().scalar(&connections, &conn("first_seen")));
+        if let (Some(created_at), Some(first_seen)) = (created_at, first_seen)
+            && created_at < first_seen
+        {
+            self.put(&connections, &conn("first_seen"), created_at);
+        }
+        Ok(())
     }
 
     /// Removes a signature. Returns whether it was on the map.
@@ -1155,6 +1295,21 @@ fn removed_at_key(id: impl fmt::Display) -> String {
 
 fn signature_entity(key: &SignatureKey) -> String {
     format!("{}:{}", key.system_id, key.sig_id)
+}
+
+/// The field prefix of connection `id`'s end in `system`: `"low"` or
+/// `"high"`.
+fn side_of(id: ConnectionId, system: SystemId) -> Result<&'static str, EditError> {
+    if system == id.low() {
+        Ok("low")
+    } else if system == id.high() {
+        Ok("high")
+    } else {
+        Err(EditError::NotAnEnd {
+            connection: id,
+            system,
+        })
+    }
 }
 
 /// A report as one scalar, so its parts always change together: an optional
