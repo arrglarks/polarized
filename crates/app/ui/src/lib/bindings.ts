@@ -744,6 +744,13 @@ export type SignatureLine = {
 	 *  or not.
 	 */
 	unknown: boolean,
+	/**
+	 *  For an unclaimed Wormhole-group signature, when it expires: from
+	 *  then on its row is dimmed and marked "expired" and its unknown system
+	 *  is hidden (spec #100 §2). Like [`EstimateTimes`], the UI compares it
+	 *  with its clock. `null` for any other signature.
+	 */
+	expires_at: UtcMillis | null,
 };
 
 /**  A static wormhole of a system. */
@@ -836,6 +843,14 @@ export type UnknownSystem = {
 	leads_to: string | null,
 	/**  When the signature was first added: the wormhole's first seen. */
 	first_seen: UtcMillis,
+	/**
+	 *  When the signature expires: the earliest of first seen plus its hole
+	 *  type's lifetime (the longest of any type when none is known) and
+	 *  four hours after an EOL report, exactly (spec #100 §2). From then on
+	 *  the unknown system is hidden: no ghost card, no line. Like
+	 *  [`EstimateTimes`], the UI compares it with its clock.
+	 */
+	expires_at: UtcMillis,
 	/**  What members saw of the wormhole in game, on the signature. */
 	reported: SeenReports,
 	/**

@@ -91,7 +91,14 @@ pub struct HoleTypeInfo {
 pub trait HoleTypes {
     /// What's known about `hole_type`, or `None` if it isn't a known type.
     fn lookup(&self, hole_type: &HoleType) -> Option<HoleTypeInfo>;
+
+    /// The longest lifetime of any wormhole type.
+    fn longest_lifetime(&self) -> Duration;
 }
+
+/// How long after an end-of-life report a wormhole is taken to be gone,
+/// whatever the configured EOL threshold (spec #100 §2).
+pub const EOL_LIFETIME: Duration = Duration::from_secs(4 * 60 * 60);
 
 /// The default end-of-life threshold: a wormhole with this long or less left
 /// to live is at end of life.
@@ -177,6 +184,26 @@ pub fn signature_estimate(
         eol_threshold,
         now,
     )
+}
+
+/// When an unclaimed wormhole signature's hole can no longer exist, so the
+/// signature is expired and its unknown system hidden (spec #100 §2): the
+/// earliest of its first seen (`created_at`) plus its hole type's lifetime,
+/// or plus the longest lifetime of any type when no type is known (a K162
+/// counts as none), and [`EOL_LIFETIME`] after an end-of-life report. Exact,
+/// with no early margin. It is worked out on read; nothing is stored.
+pub fn signature_expires_at(signature: &Signature, hole_types: &impl HoleTypes) -> Timestamp {
+    let lifetime = signature
+        .hole_type
+        .as_ref()
+        .filter(|t| !t.is_k162())
+        .and_then(|t| hole_types.lookup(t))
+        .map_or_else(|| hole_types.longest_lifetime(), |info| info.lifetime);
+    let from_type = plus(signature.created_at, lifetime);
+    match &signature.eol {
+        Some(report) => from_type.min(plus(report.at, EOL_LIFETIME)),
+        None => from_type,
+    }
 }
 
 /// The estimate of a wormhole first seen at `first_seen` that lives
@@ -362,6 +389,11 @@ mod tests {
                 max_jump_mass_kg: 1_350_000_000,
                 target,
             })
+        }
+
+        fn longest_lifetime(&self) -> Duration {
+            // Longer than any type above, as some type in real data is.
+            Duration::from_secs(48 * 3600)
         }
     }
 
@@ -588,5 +620,39 @@ mod tests {
         let mut k162 = signature(Some("K162"));
         k162.eol = Some(report(5));
         assert_eq!(signature_estimate_at(&k162, 5).unwrap().expires_at, at(9));
+    }
+
+    fn expired_at(s: &Signature) -> Timestamp {
+        signature_expires_at(s, &Holes)
+    }
+
+    #[test]
+    fn a_signature_expires_exactly_its_hole_types_lifetime_after_first_seen() {
+        assert_eq!(expired_at(&signature(Some("C247"))), at(16));
+        assert_eq!(expired_at(&signature(Some("H296"))), at(24));
+    }
+
+    #[test]
+    fn a_signature_of_no_known_type_expires_after_the_longest_lifetime() {
+        // A K162 counts as no type: the hole at the other end decides.
+        for hole in [None, Some("K162"), Some("Q003")] {
+            assert_eq!(expired_at(&signature(hole)), at(48), "{hole:?}");
+        }
+    }
+
+    #[test]
+    fn a_signature_expires_four_hours_after_an_eol_report_if_that_is_sooner() {
+        let mut s = signature(Some("H296"));
+        s.eol = Some(report(2));
+        assert_eq!(expired_at(&s), at(6));
+
+        let mut untyped = signature(None);
+        untyped.eol = Some(report(10));
+        assert_eq!(expired_at(&untyped), at(14));
+
+        // A late report doesn't push expiry past the lifetime.
+        let mut late = signature(Some("C247"));
+        late.eol = Some(report(14));
+        assert_eq!(expired_at(&late), at(16));
     }
 }

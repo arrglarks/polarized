@@ -13,6 +13,7 @@ import type {
   UnknownSystem,
 } from "./bindings";
 import { layout, unknownKey } from "./layout";
+import { isExpired } from "./unknown";
 
 /** A system card, with the characters in it (see `withCharacters`). */
 export type SystemNode = Node<{ card: SystemCard; characters?: PresenceEntry[] }, "system">;
@@ -34,17 +35,21 @@ export function unknownNodeId(u: UnknownSystem): string {
 }
 
 /**
- * The map's nodes and edges, with `selected` the selected system and
- * `openUnknown` (by `unknownKey`) the unknown system whose panel is open.
- * Both show as selected: opening an unknown system doesn't change the
- * selected system.
+ * The map's nodes and edges at `now`, with `selected` the selected system
+ * and `openUnknown` (by `unknownKey`) the unknown system whose panel is
+ * open. Both show as selected: opening an unknown system doesn't change the
+ * selected system. Unknown systems expired at `now` are left out, card and
+ * line, and take no room in the layout; `now` defaults to before anything
+ * expires.
  */
 export function flowGraph(
   view: MapView,
   selected: number | null,
   openUnknown: string | null = null,
+  now: number = Number.NEGATIVE_INFINITY,
 ): { nodes: MapNode[]; edges: MapEdge[] } {
-  const laid = layout(view);
+  const live = view.unknowns.filter((u) => !isExpired(u, now));
+  const laid = layout({ ...view, unknowns: live });
   const fixed = { draggable: false, connectable: false, deletable: false };
   const systems = view.systems.map(
     (card): SystemNode => ({
@@ -56,7 +61,7 @@ export function flowGraph(
       selected: card.id === selected,
     }),
   );
-  const shown = view.unknowns.filter((u) => laid.unknowns[unknownKey(u)]);
+  const shown = live.filter((u) => laid.unknowns[unknownKey(u)]);
   const ghosts = shown.map(
     (unknown): UnknownNode => ({
       id: unknownNodeId(unknown),

@@ -8,14 +8,15 @@ use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
     PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, Timestamp,
     Wormhole, cascade_removal, claimed_by, classify, is_claimed, is_shown, merged_hole,
-    merged_twin, missing_cascade, signature_cascade, sparing_signatures, unknown_systems,
+    merged_twin, missing_cascade, signature_cascade, signature_expires_at, sparing_signatures,
+    unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
     ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice, Kilograms,
     MapView, MassReport, PastePreview, RemovalPreview, Reported, SeenReports, SignatureLine,
-    Static, SystemCard, SystemHit, UnknownSystem, WormholeLine,
+    Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -61,15 +62,19 @@ pub(crate) fn build(
                 .signatures
                 .values()
                 .filter(|sig| sig.system_id == s.id)
-                .map(|sig| SignatureLine {
-                    sig_id: sig.sig_id.to_string(),
-                    scan_group: sig.scan_group.into(),
-                    group: sig.group.into(),
-                    name: sig.name.clone(),
-                    signal: sig.signal_strength,
-                    far_end: far_end(state, &homes, s.id, &sig.sig_id),
-                    unknown: sig.group == SignatureGroup::Wormhole
-                        && !is_claimed(state, &sig.key()),
+                .map(|sig| {
+                    let unknown =
+                        sig.group == SignatureGroup::Wormhole && !is_claimed(state, &sig.key());
+                    SignatureLine {
+                        sig_id: sig.sig_id.to_string(),
+                        scan_group: sig.scan_group.into(),
+                        group: sig.group.into(),
+                        name: sig.name.clone(),
+                        signal: sig.signal_strength,
+                        far_end: far_end(state, &homes, s.id, &sig.sig_id),
+                        unknown,
+                        expires_at: unknown.then(|| expires_at(sig)),
+                    }
                 })
                 .collect();
             card.offered_for_removal = offers
@@ -318,12 +323,20 @@ fn unknown_system(sig: &Signature, eol_threshold: Duration) -> UnknownSystem {
             .and_then(|info| info.target)
             .map(class_name),
         first_seen: sig.created_at.into(),
+        expires_at: expires_at(sig),
         reported: SeenReports {
             eol: sig.eol.as_ref().map(|r| r.at.into()),
             mass: sig.mass.as_ref().map(mass_report),
         },
         estimate,
     }
+}
+
+/// When unclaimed wormhole signature `sig` expires (spec #100 §2). Like an
+/// estimate's times, it doesn't depend on the time the view is built; the
+/// UI hides or dims from then on as its clock passes it.
+fn expires_at(sig: &Signature) -> UtcMillis {
+    signature_expires_at(sig, Sde::embedded()).into()
 }
 
 fn mass_report(r: &polarized_runtime::Report<polarized_runtime::MassState>) -> MassReport {
@@ -838,6 +851,92 @@ mod tests {
                 expires_at: Timestamp(5_000 + 4 * HOUR).into(),
             })
         );
+    }
+
+    #[test]
+    fn an_unknown_system_is_hidden_from_when_its_signature_expires() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        add_sig(&mut doc, A, "DEF-456", SignatureGroup::Wormhole);
+        // C247 lives 16 hours; with no type known, the longest, 48 hours.
+        doc.set_signature_hole(&sig_key(A, "ABC-123"), Some(&hole("C247")))
+            .unwrap();
+
+        let v = view(&doc, None);
+        let expiry: Vec<_> = v.unknowns.iter().map(|u| u.expires_at).collect();
+        assert_eq!(
+            expiry,
+            [
+                Timestamp(T.0 + 16 * HOUR).into(),
+                Timestamp(T.0 + 48 * HOUR).into()
+            ]
+        );
+    }
+
+    #[test]
+    fn an_eol_report_expires_a_signature_four_hours_later_until_the_report_changes() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        let abc = sig_key(A, "ABC-123");
+        doc.report_signature_eol(&abc, Timestamp(T.0 + HOUR))
+            .unwrap();
+        assert_eq!(
+            view(&doc, None).unknowns[0].expires_at,
+            Timestamp(T.0 + 5 * HOUR).into()
+        );
+
+        // A newer report replaces it, and expiry is worked out again.
+        doc.report_signature_eol(&abc, Timestamp(T.0 + 10 * HOUR))
+            .unwrap();
+        assert_eq!(
+            view(&doc, None).unknowns[0].expires_at,
+            Timestamp(T.0 + 14 * HOUR).into()
+        );
+    }
+
+    fn sig_row<'a>(view: &'a MapView, system: SystemId, sig: &str) -> &'a SignatureLine {
+        card_of(view, system)
+            .signatures
+            .iter()
+            .find(|l| l.sig_id == sig)
+            .unwrap()
+    }
+
+    #[test]
+    fn only_an_unclaimed_wormhole_signatures_row_can_expire() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        add_sig(&mut doc, A, "DEF-456", SignatureGroup::Wormhole);
+        add_sig(&mut doc, A, "GHI-789", SignatureGroup::Data);
+        claim(&mut doc, id(A, B), A, "DEF-456");
+
+        let v = view(&doc, None);
+        assert_eq!(
+            sig_row(&v, A, "ABC-123").expires_at,
+            Some(Timestamp(T.0 + 48 * HOUR).into())
+        );
+        // A claimed one goes with its connection, which shows its own expiry.
+        assert_eq!(sig_row(&v, A, "DEF-456").expires_at, None);
+        assert_eq!(sig_row(&v, A, "GHI-789").expires_at, None);
+    }
+
+    #[test]
+    fn a_connection_past_its_estimate_is_still_shown() {
+        let mut doc = chain();
+        doc.set_wormhole(
+            id(A, B),
+            A,
+            &Wormhole {
+                sig_id: None,
+                hole_type: Some(hole("C247")),
+            },
+        )
+        .unwrap();
+        doc.report_eol(id(A, B), Timestamp(T.0 - 100 * HOUR))
+            .unwrap();
+
+        let v = view(&doc, None);
+        assert!(links(&v).contains(&(A.0, B.0)));
     }
 
     #[test]

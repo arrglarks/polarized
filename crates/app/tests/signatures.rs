@@ -163,8 +163,11 @@ async fn pasting_a_scan_adds_its_signatures_and_names_the_system() {
             signal: 100.0,
             far_end: None,
             unknown: true,
+            // Unclaimed and in the Wormhole group: it can expire.
+            expires_at: card.signatures[0].expires_at,
         }
     );
+    assert!(card.signatures[0].expires_at.is_some());
     assert_eq!(sig_ids(&card), ["ABC-123", "DEF-456", "GHI-789"]);
     assert!(card.offered_for_removal.is_empty());
     assert!(
@@ -381,6 +384,7 @@ async fn signatures_edited_by_hand_survive_a_restart() {
             signal: 0.0,
             far_end: None,
             unknown: false,
+            expires_at: None,
         }]
     );
     shell.shutdown().await;

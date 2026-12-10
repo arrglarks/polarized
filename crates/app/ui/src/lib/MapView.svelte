@@ -11,7 +11,7 @@
   import "@xyflow/svelte/dist/style.css";
   import { onMount, untrack } from "svelte";
   import { commands, events, type MapView, type Presence } from "./bindings";
-  import { useClock } from "./clock.svelte";
+  import { clock, useClock } from "./clock.svelte";
   import ConnectionPathLine from "./ConnectionPath.svelte";
   import ConnectionPanel from "./ConnectionPanel.svelte";
   import {
@@ -36,6 +36,7 @@
   import UnknownCard from "./UnknownCard.svelte";
   import UnknownPanel from "./UnknownPanel.svelte";
   import UnknownPathLine from "./UnknownPath.svelte";
+  import { isExpired } from "./unknown";
   import { FIT_VIEW, viewports } from "./viewports";
 
   let { view, onError }: { view: MapView; onError: (e: unknown) => void } =
@@ -65,8 +66,22 @@
   // doesn't change the selected system, so pastes still go to its parent.
   // Its panel closes by itself once the signature is claimed or removed.
   let openUnknown = $state<string | null>(null);
+
+  // The unknown systems expired by now (spec #100 §2), as one string so
+  // the map is laid out again only when one expires, not on every tick.
+  const expired = $derived(
+    view.unknowns
+      .filter((u) => isExpired(u, clock.now))
+      .map(unknownKey)
+      .join(" "),
+  );
+  // An open unknown system's panel closes once it expires.
   const unknown = $derived(
-    view.unknowns.find((u) => unknownKey(u) === openUnknown) ?? null,
+    view.unknowns.find(
+      (u) =>
+        unknownKey(u) === openUnknown &&
+        !expired.split(" ").includes(unknownKey(u)),
+    ) ?? null,
   );
 
   // The selected system lives in Rust: the paste target, which follows your
@@ -99,10 +114,13 @@
     view.systems.find((s) => s.id === selected) ?? null,
   );
 
-  // Lay the whole map out again on every push. Reads `view`, `selected` and
-  // `openUnknown`, writes `nodes` and `edges`, so the writes are untracked.
+  // Lay the whole map out again on every push, and when an unknown system
+  // expires. Reads `view`, `selected`, `openUnknown` and `expired`, writes
+  // `nodes` and `edges`, so the writes and the clock are untracked.
   $effect(() => {
-    const graph = flowGraph(view, selected, unknown ? openUnknown : null);
+    void expired;
+    const now = untrack(() => clock.now);
+    const graph = flowGraph(view, selected, unknown ? openUnknown : null, now);
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
       const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
