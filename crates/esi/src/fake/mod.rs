@@ -17,7 +17,9 @@ mod esi;
 mod server;
 
 pub use esi::{EsiRequest, FakeCharacter};
-pub use server::{FakeBrowser, FakeSso, HttpBrowser, esi_config_at, sso_config_at};
+pub use server::{
+    CallbackResponse, FakeBrowser, FakeSso, HttpBrowser, esi_config_at, sso_config_at,
+};
 
 /// A browser that refuses to open anything, for tests that never log in.
 #[derive(Debug, Default, Clone, Copy)]

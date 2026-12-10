@@ -221,12 +221,12 @@ async fn an_access_token_is_handed_out_for_a_logged_in_character() {
 }
 
 #[tokio::test]
-async fn a_stale_callback_gets_an_error_page_and_the_login_carries_on() {
+async fn an_older_login_s_callback_gets_an_error_page_and_the_login_carries_on() {
     let setup = Setup::new().await;
     let characters = Characters::new(
         setup.sso.config(),
         setup.keychain.clone(),
-        Arc::new(setup.sso.browser_with_a_stale_tab()),
+        Arc::new(setup.sso.browser_with_an_older_login_tab()),
         vec![],
     );
     setup.sso.will_log_in(7, "Seven");
@@ -234,23 +234,22 @@ async fn a_stale_callback_gets_an_error_page_and_the_login_carries_on() {
     let logged_in = characters.login().await.unwrap();
 
     assert_eq!(logged_in, state(7, "Seven", CharacterStatus::Ok));
-    let responses = setup.sso.callback_responses();
-    assert_eq!(responses.len(), 2, "{responses:?}");
-    let (stale_status, stale_page) = &responses[0];
-    assert_eq!(*stale_status, 400);
-    assert!(stale_page.contains("older login"), "{stale_page}");
-    assert_eq!(responses[1].0, 200);
+    let responses = setup.sso.wait_for_callback_responses(2).await;
+    let (older, current) = (&responses[0], &responses[1]);
+    assert_eq!(older.status, 400);
+    assert!(older.page.contains("older login"), "{}", older.page);
+    assert_eq!(current.status, 200);
 }
 
 #[tokio::test]
-async fn a_login_that_only_gets_stale_callbacks_times_out_naming_them() {
+async fn a_login_that_only_gets_older_logins_callbacks_times_out_naming_them() {
     let setup = Setup::new().await;
     let mut config = setup.sso.config();
     config.login_timeout = std::time::Duration::from_millis(500);
     let characters = Characters::new(
         config,
         setup.keychain.clone(),
-        Arc::new(setup.sso.browser_with_wrong_state()),
+        Arc::new(setup.sso.browser_with_only_an_older_login()),
         vec![],
     );
     setup.sso.will_log_in(7, "Seven");
@@ -261,7 +260,10 @@ async fn a_login_that_only_gets_stale_callbacks_times_out_naming_them() {
     let message = err.to_string();
     assert!(message.contains("timed out"), "{message}");
     assert!(message.contains("older login"), "{message}");
-    assert_eq!(setup.sso.callback_responses()[0].0, 400);
+    assert_eq!(
+        setup.sso.wait_for_callback_responses(1).await[0].status,
+        400
+    );
     assert!(characters.list().is_empty());
     assert!(setup.keychain.load(7).unwrap().is_none());
 }
