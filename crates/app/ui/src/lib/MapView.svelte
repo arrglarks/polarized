@@ -40,6 +40,14 @@
   import UnknownPathLine from "./UnknownPath.svelte";
   import { expiredKeys, sameKeys } from "./unknown";
   import { FIT_VIEW, viewports } from "./viewports";
+  import {
+    clampWidth,
+    DEFAULT_WIDTH,
+    KEY_STEP,
+    loadWidth,
+    MIN_WIDTH,
+    saveWidth,
+  } from "./panelWidth";
 
   let {
     view,
@@ -157,6 +165,52 @@
     });
   });
 
+  const hasPanel = $derived(
+    selectedCard !== null || connectionLine !== null || unknown !== null,
+  );
+
+  // The side panel's width: the user's choice, clamped so a smaller window
+  // still leaves the canvas its room.
+  let mapWidth = $state(0);
+  let chosenWidth = $state(loadWidth());
+  const panelWidth = $derived(
+    mapWidth > 0 ? clampWidth(chosenWidth, mapWidth) : chosenWidth,
+  );
+  let resizing = $state(false);
+
+  function setWidth(width: number, save: boolean) {
+    chosenWidth = clampWidth(width, mapWidth);
+    if (save) saveWidth(chosenWidth);
+  }
+
+  function startResize(event: PointerEvent) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    resizing = true;
+  }
+
+  function moveResize(event: PointerEvent) {
+    if (!resizing) return;
+    const mapView = (event.currentTarget as HTMLElement).closest(".map-view");
+    if (!mapView) return;
+    setWidth(mapView.getBoundingClientRect().right - event.clientX, false);
+  }
+
+  function endResize() {
+    if (!resizing) return;
+    resizing = false;
+    saveWidth(chosenWidth);
+  }
+
+  function resizeByKey(event: KeyboardEvent) {
+    const by =
+      event.key === "ArrowLeft" ? KEY_STEP : event.key === "ArrowRight" ? -KEY_STEP : 0;
+    if (by === 0) return;
+    event.preventDefault();
+    setWidth(panelWidth + by, true);
+  }
+
   function nameOf(systemId: number): string {
     return view.systems.find((s) => s.id === systemId)?.name ?? String(systemId);
   }
@@ -206,9 +260,9 @@
 
 <div
   class="map-view"
-  class:with-panel={selectedCard !== null ||
-    connectionLine !== null ||
-    unknown !== null}
+  class:with-panel={hasPanel}
+  bind:clientWidth={mapWidth}
+  style:--panel-width="{panelWidth}px"
 >
   <div class="toolbar">
     <div class="tool">
@@ -287,6 +341,27 @@
     {/if}
   </div>
 
+  {#if hasPanel}
+  <div class="panel">
+  <!-- A focusable separator is a widget (WAI-ARIA window splitter). -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <div
+    class="resize"
+    class:dragging={resizing}
+    role="separator"
+    aria-orientation="vertical"
+    aria-label="Resize panel"
+    aria-valuemin={MIN_WIDTH}
+    aria-valuemax={clampWidth(Infinity, mapWidth)}
+    aria-valuenow={panelWidth}
+    tabindex="0"
+    onpointerdown={startResize}
+    onpointermove={moveResize}
+    onpointerup={endResize}
+    onpointercancel={endResize}
+    onkeydown={resizeByKey}
+    ondblclick={() => setWidth(DEFAULT_WIDTH, true)}
+  ></div>
   {#if connectionLine}
     {#key connectionLine.id}
       <ConnectionPanel
@@ -320,6 +395,8 @@
       />
     {/key}
   {/if}
+  </div>
+  {/if}
 </div>
 
 <style>
@@ -332,7 +409,36 @@
   }
 
   .map-view.with-panel {
-    grid-template-columns: 1fr 18rem;
+    grid-template-columns: minmax(0, 1fr) var(--panel-width);
+  }
+
+  .panel {
+    position: relative;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  /* Straddles the panel's left border: drag it, or focus it and use the
+     arrow keys. Double-click puts the default width back. */
+  .resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -3px;
+    width: 7px;
+    z-index: 10;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .resize:hover,
+  .resize:focus-visible,
+  .resize.dragging {
+    background: var(--accent);
+    opacity: 0.5;
+    outline: none;
   }
 
   .toolbar {

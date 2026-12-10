@@ -123,3 +123,30 @@ async function viewport(browser) {
   const [, x, y, zoom] = transform.match(/translate\(([-\d.]+)px, ?([-\d.]+)px\) scale\(([-\d.]+)\)/);
   return { x: Number(x), y: Number(y), zoom: Number(zoom) };
 }
+
+// The side panel is resizable by dragging its left edge, and keeps its
+// width from one panel to the next.
+appTest("the side panel can be resized", "panel-resize", async (app, browser) => {
+  await createMap(browser, "Wide");
+  await searchAndPick(browser, "Add a home", "Jita");
+  const home = await waitForCard(browser, JITA);
+  await home.click();
+  const aside = await browser.$("aside[aria-label='System Jita']");
+  await aside.waitForDisplayed();
+  const before = (await aside.getSize()).width;
+
+  const edge = await browser.$("[role='separator'][aria-label='Resize panel']");
+  await edge.dragAndDrop({ x: -150, y: 0 });
+  await browser.pause(300);
+  const after = (await aside.getSize()).width;
+  assert.ok(Math.abs(after - (before + 150)) <= 8, `dragged ${before} -> ${after}`);
+  await app.shot("wider");
+
+  // Closing and reopening the panel keeps the width.
+  await (await aside.$("button.close")).click();
+  await aside.waitForDisplayed({ reverse: true });
+  await home.click();
+  const again = await browser.$("aside[aria-label='System Jita']");
+  await again.waitForDisplayed();
+  assert.ok(Math.abs((await again.getSize()).width - after) <= 1, "the width is kept");
+});
