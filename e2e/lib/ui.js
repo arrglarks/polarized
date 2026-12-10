@@ -90,10 +90,115 @@ export async function waitForCard(browser, systemId) {
   return found;
 }
 
-/** A connection's line on the map, by its `low:high` ID. */
-export function connection(browser, a, b) {
+/** Waits until a system's card has left the map (asking the page, as `waitForConnection` does). */
+export async function waitForCardGone(browser, systemId, timeout = 10000) {
+  await browser.waitUntil(
+    async () =>
+      browser.execute(
+        (id) => document.querySelector(`.svelte-flow__node[data-id="${id}"]`) === null,
+        String(systemId),
+      ),
+    { timeout, timeoutMsg: `system ${systemId} stayed on the map` },
+  );
+}
+
+/**
+ * A connection's ID: `low:high`, or `low:high@<system>/<sig>` for one
+ * founded on a signature (`via`: `{ system, sig }`).
+ */
+export function connectionId(a, b, via = null) {
   const [low, high] = a < b ? [a, b] : [b, a];
-  return browser.$(`.svelte-flow__edge[data-id="${low}:${high}"]`);
+  return via === null ? `${low}:${high}` : `${low}:${high}@${via.system}/${via.sig}`;
+}
+
+/** A connection's line on the map, by its ends (and founding signature). */
+export function connection(browser, a, b, via = null) {
+  return browser.$(`.svelte-flow__edge[data-id="${connectionId(a, b, via)}"]`);
+}
+
+/**
+ * Waits until a connection's line is on the map (or, with `gone`, until it
+ * isn't). It asks the page rather than WebKitWebDriver, whose element
+ * lookup can fail with a stale element while the map is being redrawn.
+ */
+export async function waitForConnection(browser, a, b, { via = null, gone = false, timeout = 10000, timeoutMsg } = {}) {
+  const id = connectionId(a, b, via);
+  await browser.waitUntil(
+    async () =>
+      (await browser.execute(
+        (id) => document.querySelector(`.svelte-flow__edge[data-id="${id}"]`) !== null,
+        id,
+      )) !== gone,
+    { timeout, timeoutMsg: timeoutMsg ?? `connection ${id} never ${gone ? "went" : "showed"}` },
+  );
+}
+
+/** The IDs of every connection line on the map between `a` and `b`. */
+export function connectionsBetween(browser, a, b) {
+  return browser.execute(
+    (pair) =>
+      [...document.querySelectorAll(".svelte-flow__edge")]
+        .map((e) => e.getAttribute("data-id"))
+        .filter((id) => id === pair || id.startsWith(`${pair}@`)),
+    connectionId(a, b),
+  );
+}
+
+/** The ghost card of the unknown system through `sig` in `systemId`. */
+export function ghost(browser, systemId, sig) {
+  return browser.$(`.svelte-flow__node[data-id="unknown:${systemId}/${sig}"]`);
+}
+
+/** The dashed line to the unknown system through `sig` in `systemId`. */
+export function ghostLine(browser, systemId, sig) {
+  return browser.$(`.svelte-flow__edge[data-id="unknown:${systemId}/${sig}"]`);
+}
+
+/** The IDs (`unknown:<system>/<sig>`) of the ghost cards on the map, sorted. */
+export function ghosts(browser) {
+  return browser.execute(() =>
+    [...document.querySelectorAll(".svelte-flow__node-unknown")]
+      .map((n) => n.getAttribute("data-id"))
+      .sort(),
+  );
+}
+
+/** Waits until the map's ghost cards are exactly `ids` (`<system>/<sig>`). */
+export async function waitForGhosts(browser, ids, timeout = 10000) {
+  const want = ids.map((id) => `unknown:${id}`).sort();
+  let last = [];
+  await browser.waitUntil(
+    async () => {
+      last = await ghosts(browser);
+      return JSON.stringify(last) === JSON.stringify(want);
+    },
+    { timeout, timeoutMsg: `ghosts never were ${want}; last: ${last}` },
+  );
+}
+
+/** The row of signature `sig` in the open system panel's list. */
+export function signatureRow(browser, sig) {
+  return browser.$(
+    `//section[@aria-label="Signatures"]//li[.//strong[normalize-space(.)="${sig}"]]`,
+  );
+}
+
+/**
+ * Opens "Leads to" on a signature's row in the open system panel, and
+ * returns the row.
+ */
+export async function openLeadsTo(browser, sig) {
+  const row = await signatureRow(browser, sig);
+  const toggle = await row.$("button=Leads to");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  return row;
+}
+
+/** Names the system a signature leads to from its row's "Leads to". */
+export async function leadToFromRow(browser, sig, system) {
+  const row = await openLeadsTo(browser, sig);
+  await searchAndPick(browser, "Leads to which system?", system, row);
+  return row;
 }
 
 /**
@@ -111,15 +216,18 @@ export async function clickMiddleOf(browser, element) {
 /**
  * Clicks a connection's line a quarter of the way along, clear of its label.
  * WebKitWebDriver won't click SVG elements, so this clicks the spot with the
- * pointer. The line must be straight (both ends in one row).
+ * pointer, on the path itself so it works on a curved line too.
  */
-export async function clickConnection(browser, a, b) {
-  const [low, high] = a < b ? [a, b] : [b, a];
+export async function clickConnection(browser, a, b, via = null) {
   const { x, y } = await browser.execute((id) => {
     const path = document.querySelector(`.svelte-flow__edge[data-id="${id}"] path`);
-    const r = path.getBoundingClientRect();
-    return { x: Math.round(r.x + r.width / 4), y: Math.round(r.y + r.height / 2) };
-  }, `${low}:${high}`);
+    const p = path.getPointAtLength(path.getTotalLength() / 4);
+    const m = path.getScreenCTM();
+    return {
+      x: Math.round(m.a * p.x + m.c * p.y + m.e),
+      y: Math.round(m.b * p.x + m.d * p.y + m.f),
+    };
+  }, connectionId(a, b, via));
   await browser
     .action("pointer")
     .move({ x, y, origin: "viewport" })
