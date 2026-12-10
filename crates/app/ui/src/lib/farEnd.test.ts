@@ -16,6 +16,7 @@ function far(extra: Partial<FarEnd> = {}, system: Partial<FarEnd["system"]> = {}
     },
     collapsed: false,
     far_sig_id: "XYZ-987",
+    founding: false,
     ...extra,
   };
 }

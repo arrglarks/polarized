@@ -2,10 +2,10 @@
 //! persistence and transport-agnostic sync.
 
 use polarized_core::{
-    ActorId, Connection, ConnectionId, DocumentId, EditError, Epoch, Heads, HoleType, Homes,
-    LoadError, MapDocument, MapId, MapName, Marked, MassState, PeerSyncState, ReadError, Removal,
-    Removed, Report, ScanGroup, SelfConnection, SigId, Signature, SignatureGroup, SignatureKey,
-    System, SystemId, Timestamp, Wormhole,
+    ActorId, Connection, ConnectionId, DocumentId, EditError, Epoch, Heads, HoleChoice, HoleType,
+    Homes, LedTo, LoadError, MapDocument, MapId, MapName, Marked, MassState, PeerSyncState,
+    ReadError, Removal, Removed, Report, ScanGroup, SelfConnection, SigId, Signature,
+    SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -1298,4 +1298,238 @@ fn a_claim_and_an_un_claim_write_to_both_entries_of_a_merged_hole() {
         }),
         "the merged hole's founding side"
     );
+}
+
+// ----- "Leads to" claims onto an existing connection (#108) -----
+
+#[test]
+fn naming_claims_onto_the_one_connection_whose_end_is_open() {
+    let (mut doc, abc, id) = with_sig_and_connection(5_000);
+    doc.set_signature_hole(&abc, Some(&h296())).unwrap();
+
+    assert_eq!(
+        doc.lead_to(&abc, OUT, HoleChoice::Decide, t(9_000)),
+        Ok(LedTo::Claimed(id))
+    );
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.connections.len(), 1, "no new connection");
+    let c = &state.connections[&id];
+    assert_eq!(c.wormhole_in(HOME), Some(&wormhole("ABC-123", "H296")));
+    assert_eq!(c.first_seen, t(2_000), "carried over as a claim");
+}
+
+/// HOME with wormhole signature ABC-123, and two holes to OUT whose ends in
+/// HOME are open: the bare connection (with XYZ-999 claimed in OUT) and one
+/// founded on JKL-012 in OUT. Their OUT sides differ, so the view keeps
+/// them apart.
+fn with_two_open_ends() -> (MapDocument, SignatureKey, ConnectionId, ConnectionId) {
+    let (mut doc, abc, bare) = with_sig_and_connection(5_000);
+    doc.set_wormhole(bare, OUT, &wormhole("XYZ-999", "K162"))
+        .unwrap();
+    doc.upsert_signature(&sig(OUT, "JKL-012", SignatureGroup::Wormhole, 4_000))
+        .unwrap();
+    let from_out = doc
+        .name_unknown_system(&key(OUT, "JKL-012"), HOME, t(9_000))
+        .unwrap();
+    (doc, abc, bare, from_out)
+}
+
+#[test]
+fn with_several_open_ends_nothing_is_written_until_the_member_picks() {
+    let (mut doc, abc, bare, from_out) = with_two_open_ends();
+    let before = doc.heads();
+
+    let led = doc
+        .lead_to(&abc, OUT, HoleChoice::Decide, t(9_500))
+        .unwrap();
+
+    let mut expected = vec![bare, from_out];
+    expected.sort();
+    assert_eq!(led, LedTo::Choose(expected));
+    assert_eq!(doc.heads(), before, "nothing written");
+
+    assert_eq!(
+        doc.lead_to(&abc, OUT, HoleChoice::Existing(from_out), t(9_500)),
+        Ok(LedTo::Claimed(from_out))
+    );
+    let state = doc.state().unwrap();
+    assert_eq!(
+        state.connections[&from_out]
+            .wormhole_in(HOME)
+            .unwrap()
+            .sig_id,
+        Some(abc.sig_id)
+    );
+    assert_eq!(
+        state.connections[&bare].wormhole_in(HOME).unwrap().sig_id,
+        None
+    );
+}
+
+#[test]
+fn a_new_hole_can_be_picked_over_open_ends() {
+    let (mut doc, abc, bare, from_out) = with_two_open_ends();
+
+    let led = doc.lead_to(&abc, OUT, HoleChoice::New, t(9_500)).unwrap();
+
+    let LedTo::Founded(id) = led else {
+        panic!("expected a new hole, got {led:?}")
+    };
+    assert_eq!(id.founding_signature(), Some(&abc));
+    let state = doc.state().unwrap();
+    assert_eq!(state.connections.len(), 3);
+    for open in [bare, from_out] {
+        assert_eq!(
+            state.connections[&open].wormhole_in(HOME).unwrap().sig_id,
+            None
+        );
+    }
+}
+
+#[test]
+fn a_connection_whose_end_is_not_open_cannot_be_picked() {
+    let (mut doc, abc, bare) = with_sig_and_connection(5_000);
+    doc.upsert_signature(&sig(HOME, "DEF-456", SignatureGroup::Wormhole, 3_000))
+        .unwrap();
+    doc.claim_signature(bare, &key(HOME, "DEF-456")).unwrap();
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.lead_to(&abc, OUT, HoleChoice::Existing(bare), t(9_000)),
+        Err(EditError::NotOpen {
+            connection: bare,
+            system: HOME,
+        })
+    );
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn with_no_open_end_naming_adds_a_new_hole_even_if_already_connected() {
+    let (mut doc, abc, bare) = with_sig_and_connection(5_000);
+    doc.upsert_signature(&sig(HOME, "DEF-456", SignatureGroup::Wormhole, 3_000))
+        .unwrap();
+    doc.claim_signature(bare, &key(HOME, "DEF-456")).unwrap();
+
+    let led = doc
+        .lead_to(&abc, OUT, HoleChoice::Decide, t(9_000))
+        .unwrap();
+
+    let LedTo::Founded(id) = led else {
+        panic!("expected a new hole, got {led:?}")
+    };
+    assert_eq!(id.to_string(), "30000142:31000005@31000005/ABC-123");
+    assert_eq!(doc.state().unwrap().connections.len(), 2);
+}
+
+#[test]
+fn a_removed_connection_is_no_open_end() {
+    let (mut doc, abc, bare) = with_sig_and_connection(5_000);
+    doc.mark_connection_removed(bare, t(6_000)).unwrap();
+
+    let led = doc
+        .lead_to(&abc, OUT, HoleChoice::Decide, t(9_000))
+        .unwrap();
+
+    assert!(matches!(led, LedTo::Founded(_)), "{led:?}");
+}
+
+#[test]
+fn naming_the_far_sides_k162_claims_it_onto_the_hole_already_named() {
+    let (mut doc, abc) = with_wormhole_sig();
+    let founded = doc.name_unknown_system(&abc, OUT, t(9_000)).unwrap();
+    doc.upsert_signature(&sig(OUT, "XYZ-999", SignatureGroup::Wormhole, 9_500))
+        .unwrap();
+    let xyz = key(OUT, "XYZ-999");
+
+    assert_eq!(
+        doc.lead_to(&xyz, HOME, HoleChoice::Decide, t(10_000)),
+        Ok(LedTo::Claimed(founded))
+    );
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.connections.len(), 1, "no second hole");
+    assert_eq!(
+        state.connections[&founded].wormhole_in(OUT).unwrap().sig_id,
+        Some(xyz.sig_id)
+    );
+}
+
+#[test]
+fn a_merged_hole_is_one_open_end_and_the_claim_goes_to_both_entries() {
+    let (mut doc, abc) = with_wormhole_sig();
+    let founded = doc.name_unknown_system(&abc, OUT, t(9_000)).unwrap();
+    let bare = doc.add_connection(HOME, OUT, t(9_500)).unwrap();
+    doc.upsert_signature(&sig(OUT, "XYZ-999", SignatureGroup::Wormhole, 9_500))
+        .unwrap();
+    let xyz = key(OUT, "XYZ-999");
+
+    assert_eq!(
+        doc.lead_to(&xyz, HOME, HoleChoice::Decide, t(10_000)),
+        Ok(LedTo::Claimed(founded))
+    );
+
+    let state = doc.state().unwrap();
+    for id in [founded, bare] {
+        assert_eq!(
+            state.connections[&id].wormhole_in(OUT).unwrap().sig_id,
+            Some(xyz.sig_id),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn leads_to_on_a_sig_claimed_later_re_points_it() {
+    let (mut doc, abc, bare) = with_sig_and_connection(5_000);
+    doc.claim_signature(bare, &abc).unwrap();
+    doc.put_system(&System::new(THIRD, t(1_000))).unwrap();
+
+    let led = doc
+        .lead_to(&abc, THIRD, HoleChoice::Decide, t(9_000))
+        .unwrap();
+
+    let LedTo::Founded(id) = led else {
+        panic!("expected a new hole, got {led:?}")
+    };
+    let state = doc.state().unwrap();
+    assert_eq!(
+        state.connections[&bare].wormhole_in(HOME).unwrap().sig_id,
+        None
+    );
+    assert_eq!(
+        state.connections[&id].wormhole_in(HOME).unwrap().sig_id,
+        Some(abc.sig_id)
+    );
+}
+
+#[test]
+fn leads_to_on_a_sig_claimed_later_can_claim_it_back_onto_the_same_hole() {
+    let (mut doc, abc, bare) = with_sig_and_connection(5_000);
+    doc.claim_signature(bare, &abc).unwrap();
+
+    assert_eq!(
+        doc.lead_to(&abc, OUT, HoleChoice::Decide, t(9_000)),
+        Ok(LedTo::Claimed(bare)),
+        "its own end is open once it is un-claimed"
+    );
+    assert_eq!(doc.state().unwrap().connections.len(), 1);
+}
+
+#[test]
+fn leads_to_on_a_founding_signature_is_refused_here() {
+    let (mut doc, abc) = with_wormhole_sig();
+    let founded = doc.name_unknown_system(&abc, OUT, t(9_000)).unwrap();
+    doc.put_system(&System::new(THIRD, t(1_000))).unwrap();
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.lead_to(&abc, THIRD, HoleChoice::Decide, t(9_500)),
+        Err(EditError::FoundingSide {
+            connection: founded,
+            system: HOME,
+        })
+    );
+    assert_eq!(doc.heads(), before);
 }

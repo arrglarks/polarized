@@ -578,6 +578,9 @@ pub struct FarEnd {
     pub collapsed: bool,
     /// The sig ID of the wormhole on the far side, if known.
     pub far_sig_id: Option<String>,
+    /// The connection was founded on this signature (ADR 0010). Otherwise
+    /// the signature was claimed later, and "Leads to" re-points it.
+    pub founding: bool,
 }
 
 /// An unknown system: the far side of an unclaimed wormhole signature,
@@ -822,6 +825,44 @@ impl From<MassState> for polarized_runtime::MassState {
 pub struct EstimateTimes {
     pub eol_at: UtcMillis,
     pub expires_at: UtcMillis,
+}
+
+/// Which hole "Leads to" writes a signature onto (spec #100 §5.2).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind")]
+pub enum HolePick {
+    /// The one connection to the named system whose end is open, if there
+    /// is exactly one, or a new hole if there is none. With several,
+    /// nothing is written and the answer is [`LeadsTo::Choose`].
+    Decide,
+    /// That connection, one of a [`LeadsTo::Choose`]'s holes.
+    Existing { connection_id: String },
+    /// A new hole, founded on the signature.
+    New,
+}
+
+/// What "Leads to" did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum LeadsTo {
+    /// The signature was claimed onto a connection, or a new hole added.
+    Done,
+    /// Nothing yet: several connections to the named system have their end
+    /// open. Ask again with one of them, or a new hole.
+    Choose { holes: Vec<OpenHole> },
+}
+
+/// A connection whose end in a signature's system is still open, offered
+/// by [`LeadsTo::Choose`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct OpenHole {
+    /// The connection, as in [`ConnectionLine::id`].
+    pub connection_id: String,
+    pub first_seen: UtcMillis,
+    /// The hole type seen on its end in the signature's system, if known.
+    pub hole_type: Option<String>,
+    /// The sig ID claimed on its far end, if any.
+    pub far_sig_id: Option<String>,
 }
 
 /// A system found by [`search_systems`](crate::Shell::search_systems).
