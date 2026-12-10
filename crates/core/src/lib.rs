@@ -36,10 +36,13 @@ pub use connection::{
     SelfConnection, Wormhole,
 };
 pub use document::{
-    EditError, Heads, HoleChoice, LedTo, LoadError, MapDocument, MapState, MappedJump, MarkOp,
-    PeerSyncState, ReadError, Repoint, SyncError, check_lead_to,
+    ConnectionChoice, EditError, Heads, LedTo, LoadError, MapDocument, MapState, MappedJump,
+    MarkOp, PeerSyncState, ReadError, Repoint, SyncError, check_lead_to,
 };
-pub use hole::{merged_hole, merged_twin, open_holes, with_merged_twin};
+pub use hole::{
+    is_listed, listed_as, merged_connection, merged_twin, open_connections, same_connection,
+    with_merged_twin, with_merged_twins,
+};
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use scan::{
     ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,

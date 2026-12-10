@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    HolePick, LeadsTo, MapView, Notice, RepointPreview, ScanGroup, SignatureGroup, UiMapId,
+    ConnectionPick, LeadsTo, MapView, Notice, RepointPreview, ScanGroup, SignatureGroup, UiMapId,
 };
 use polarized_app::{Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -81,7 +81,13 @@ async fn chain(dir: &Path) -> (Shell<Recorder>, UiMapId) {
 
 async fn lead(shell: &Shell<Recorder>, id: &UiMapId, target: u32) -> LeadsTo {
     shell
-        .name_unknown_system(id.clone(), A, "ABC-123".into(), target, HolePick::Decide)
+        .lead_to(
+            id.clone(),
+            A,
+            "ABC-123".into(),
+            target,
+            ConnectionPick::Decide,
+        )
         .await
         .unwrap()
 }

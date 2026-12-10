@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
-    ActiveMapView, ConnectionLine, HolePick, Installation, LeadsTo, MapView, MassState, ScanGroup,
-    SignatureGroup, UiMapId, UnknownSystem, UtcMillis,
+    ActiveMapView, ConnectionLine, ConnectionPick, Installation, LeadsTo, MapView, MassState,
+    ScanGroup, SignatureGroup, UiMapId, UnknownSystem, UtcMillis,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -520,12 +520,12 @@ async fn naming_an_unknown_system_maps_its_hole_and_the_row_shows_the_far_end() 
     assert!(row.unknown, "an unclaimed wormhole signature can be named");
 
     shell
-        .name_unknown_system(
+        .lead_to(
             map.clone(),
             J123555,
             "ABC-123".into(),
             J105443,
-            HolePick::Decide,
+            ConnectionPick::Decide,
         )
         .await
         .unwrap();
@@ -554,24 +554,24 @@ async fn an_unknown_system_cannot_be_named_after_its_own_system_or_no_system() {
 
     for target in [J123555, 32_000_001] {
         let e = shell
-            .name_unknown_system(
+            .lead_to(
                 map.clone(),
                 J123555,
                 "ABC-123".into(),
                 target,
-                HolePick::Decide,
+                ConnectionPick::Decide,
             )
             .await
             .unwrap_err();
         assert_eq!(e.kind, ErrorKind::InvalidArgument);
     }
     let e = shell
-        .name_unknown_system(
+        .lead_to(
             map.clone(),
             J123555,
             "XYZ-999".into(),
             J105443,
-            HolePick::Decide,
+            ConnectionPick::Decide,
         )
         .await
         .unwrap_err();
@@ -679,12 +679,12 @@ async fn naming_a_connected_system_claims_the_sig_onto_its_open_end() {
     shell.connect(map.clone(), J123555, J105443).await.unwrap();
 
     let outcome = shell
-        .name_unknown_system(
+        .lead_to(
             map.clone(),
             J123555,
             "ABC-123".into(),
             J105443,
-            HolePick::Decide,
+            ConnectionPick::Decide,
         )
         .await
         .unwrap();
@@ -715,44 +715,47 @@ async fn with_several_open_ends_the_member_picks_one_or_a_new_hole() {
         .await
         .unwrap();
     shell
-        .name_unknown_system(
+        .lead_to(
             map.clone(),
             J105443,
             "JKL-012".into(),
             J123555,
-            HolePick::New,
+            ConnectionPick::New,
         )
         .await
         .unwrap();
     let founded = format!("{J105443}:{J123555}@{J105443}/JKL-012");
 
     let outcome = shell
-        .name_unknown_system(
+        .lead_to(
             map.clone(),
             J123555,
             "ABC-123".into(),
             J105443,
-            HolePick::Decide,
+            ConnectionPick::Decide,
         )
         .await
         .unwrap();
 
-    let LeadsTo::Choose { holes } = outcome else {
+    let LeadsTo::Choose { connections } = outcome else {
         panic!("expected a choice, got {outcome:?}")
     };
-    let ids: Vec<_> = holes.iter().map(|h| h.connection_id.clone()).collect();
+    let ids: Vec<_> = connections
+        .iter()
+        .map(|h| h.connection_id.clone())
+        .collect();
     assert_eq!(ids, [bare.clone(), founded.clone()]);
-    assert_eq!(holes[0].far_sig_id.as_deref(), Some("XYZ-999"));
-    assert_eq!(holes[1].far_sig_id.as_deref(), Some("JKL-012"));
+    assert_eq!(connections[0].far_sig_id.as_deref(), Some("XYZ-999"));
+    assert_eq!(connections[1].far_sig_id.as_deref(), Some("JKL-012"));
     assert_eq!(view(&shell).await.unknowns.len(), 1, "nothing written yet");
 
     let outcome = shell
-        .name_unknown_system(
+        .lead_to(
             map.clone(),
             J123555,
             "ABC-123".into(),
             J105443,
-            HolePick::Existing {
+            ConnectionPick::Existing {
                 connection_id: founded.clone(),
             },
         )
@@ -830,12 +833,12 @@ async fn leads_to_re_points_a_sig_claimed_later_but_not_a_founding_one() {
     assert!(!far(&view(&shell).await).founding, "claimed later");
 
     shell
-        .name_unknown_system(
+        .lead_to(
             map.clone(),
             J123555,
             "ABC-123".into(),
             J160837,
-            HolePick::Decide,
+            ConnectionPick::Decide,
         )
         .await
         .unwrap();
@@ -852,12 +855,12 @@ async fn leads_to_re_points_a_sig_claimed_later_but_not_a_founding_one() {
     assert_eq!(bare.b_wormhole.sig_id, None, "un-claimed from the old hole");
 
     let outcome = shell
-        .name_unknown_system(
+        .lead_to(
             map.clone(),
             J123555,
             "ABC-123".into(),
             J105443,
-            HolePick::Decide,
+            ConnectionPick::Decide,
         )
         .await
         .unwrap();

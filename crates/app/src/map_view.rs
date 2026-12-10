@@ -8,14 +8,15 @@ use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
     PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, Timestamp,
     Wormhole, cascade_removal, check_lead_to, claimants, claimed_by, classify, conflict_cascade,
-    is_claimed, is_conflicting, is_shown, merged_hole, merged_twin, missing_cascade, open_holes,
-    repoint_cascade, signature_cascade, signature_expires_at, sparing_signatures, unknown_systems,
+    is_claimed, is_conflicting, is_listed, is_shown, merged_connection, merged_twin,
+    missing_cascade, open_connections, repoint_cascade, signature_cascade, signature_expires_at,
+    sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
     Claimant, ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice,
-    Kilograms, MapView, MassReport, OpenHole, PastePreview, RemovalPreview, RepointPreview,
+    Kilograms, MapView, MassReport, OpenConnection, PastePreview, RemovalPreview, RepointPreview,
     Reported, SeenReports, SignatureLine, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis,
     WormholeLine,
 };
@@ -98,8 +99,8 @@ pub(crate) fn build(
         .values()
         .filter(|c| is_shown(state, c))
         // A bare connection merged with its twin shows as the twin (ADR 0010).
-        .filter(|c| c.id.founding_signature().is_some() || merged_twin(state, &c.id).is_none())
-        .map(|c| connection_line(state, &hole(state, c), eol_threshold))
+        .filter(|c| is_listed(state, &c.id))
+        .map(|c| connection_line(state, &as_shown(state, c), eol_threshold))
         .collect();
     let unknowns = unknown_systems(state)
         .filter(|sig| systems.iter().any(|s| s.id == sig.system_id.0))
@@ -324,7 +325,7 @@ fn far_end(
         system_id: system,
         sig_id: *sig_id,
     };
-    let c = &hole(state, state.connections.get(&claimed_by(state, &key)?)?);
+    let c = &as_shown(state, state.connections.get(&claimed_by(state, &key)?)?);
     let far = other_end(c.id, system);
     let near_wormhole = c.wormhole_in(system)?;
     let far_wormhole = c.wormhole_in(far)?;
@@ -365,11 +366,11 @@ fn conflict(state: &MapState, homes: &[SystemId], key: &SignatureKey) -> Vec<Cla
         .collect()
 }
 
-/// The hole `c` is shown as: merged with its twin if the view merges them
+/// The connection `c` is shown as: merged with its twin if the view merges them
 /// (ADR 0010), else `c` itself.
-fn hole(state: &MapState, c: &Connection) -> Connection {
+fn as_shown(state: &MapState, c: &Connection) -> Connection {
     match merged_twin(state, &c.id).and_then(|id| state.connections.get(&id)) {
-        Some(twin) => merged_hole(c, twin),
+        Some(twin) => merged_connection(c, twin),
         None => c.clone(),
     }
 }
@@ -547,7 +548,7 @@ pub(crate) fn search_leads_to(state: &MapState, system: SystemId, query: &str) -
         .collect();
     let mut quick: Vec<SystemHit> = neighbours
         .into_iter()
-        .filter(|&t| !open_holes(state, system, t).is_empty())
+        .filter(|&t| !open_connections(state, system, t).is_empty())
         .map(hit)
         .filter(|h| h.name.to_lowercase().starts_with(&query))
         .collect();
@@ -564,11 +565,15 @@ pub(crate) fn search_leads_to(state: &MapState, system: SystemId, query: &str) -
     quick
 }
 
-/// The hole `id` offered for "Leads to" from a signature in `system`.
-pub(crate) fn open_hole(state: &MapState, id: ConnectionId, system: SystemId) -> Option<OpenHole> {
-    let c = hole(state, state.connections.get(&id)?);
+/// The connection `id` offered for "Leads to" from a signature in `system`.
+pub(crate) fn open_connection(
+    state: &MapState,
+    id: ConnectionId,
+    system: SystemId,
+) -> Option<OpenConnection> {
+    let c = as_shown(state, state.connections.get(&id)?);
     let far = c.wormhole_in(other_end(id, system))?;
-    Some(OpenHole {
+    Some(OpenConnection {
         connection_id: id.to_string(),
         first_seen: c.first_seen.into(),
         hole_type: c

@@ -113,17 +113,18 @@ pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Stat
 pub use network::REDIAL_INTERVAL;
 pub use offline::Offline;
 pub use polarized_core::{
-    Cascade, CascadeError, Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, EditError, Epoch,
-    Estimate, GateGraph, HoleChoice, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId,
+    Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, DEFAULT_EOL_THRESHOLD,
+    EditError, Epoch, Estimate, GateGraph, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId,
     InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, MapId, MapName,
     MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade, PasteScope, Removal,
     Removed, Repoint, Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
     SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal,
     cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by, classify,
     conflict_cascade, conflict_losers, end_candidates, estimate, founded_on, is_claimed,
-    is_conflicting, is_shown, jump_candidates, looks_like_scanner_paste, merged_hole, merged_twin,
-    missing_cascade, open_holes, pair_info, repoint_cascade, signature_cascade, signature_estimate,
-    signature_expires_at, sparing_signatures, unknown_systems,
+    is_conflicting, is_listed, is_shown, jump_candidates, looks_like_scanner_paste,
+    merged_connection, merged_twin, missing_cascade, open_connections, pair_info, repoint_cascade,
+    signature_cascade, signature_estimate, signature_expires_at, sparing_signatures,
+    unknown_systems,
 };
 pub use polarized_net::{
     BoxFuture, BoxedStream, CharacterPresence, Invite, InviteError, Listener, Location,

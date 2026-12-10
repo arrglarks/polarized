@@ -52,9 +52,9 @@ use polarized_esi::{
     SystemBrowser,
 };
 use polarized_runtime::{
-    Character, DEFAULT_EOL_THRESHOLD, EditError, HoleChoice, Installation, LedTo, MapId, MapName,
-    MapState, Member, MemberError, OpenError, SigId, Signature, Status, SystemId, Timestamp,
-    Wormhole, looks_like_scanner_paste,
+    Character, ConnectionChoice, DEFAULT_EOL_THRESHOLD, EditError, Installation, LedTo, MapId,
+    MapName, MapState, Member, MemberError, OpenError, SigId, Signature, Status, SystemId,
+    Timestamp, Wormhole, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
 use serde::Serialize;

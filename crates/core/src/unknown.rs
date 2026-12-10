@@ -4,7 +4,7 @@
 use crate::cascade::is_shown;
 use crate::connection::ConnectionId;
 use crate::document::MapState;
-use crate::hole::merged_twin;
+use crate::hole::{is_listed, listed_as, with_merged_twin};
 use crate::signature::{Signature, SignatureGroup, SignatureKey};
 use crate::system::SystemId;
 use crate::time::Timestamp;
@@ -29,7 +29,7 @@ pub fn is_claimed(state: &MapState, key: &SignatureKey) -> bool {
 /// claim; a signature claimed only by removed connections has none but is
 /// still claimed ([`is_claimed`]).
 pub fn claimants(state: &MapState, key: &SignatureKey) -> Vec<ConnectionId> {
-    let holes: std::collections::BTreeSet<ConnectionId> = state
+    let listed: std::collections::BTreeSet<ConnectionId> = state
         .connections
         .values()
         .filter(|c| is_shown(state, c))
@@ -37,12 +37,9 @@ pub fn claimants(state: &MapState, key: &SignatureKey) -> Vec<ConnectionId> {
             c.wormhole_in(key.system_id)
                 .is_some_and(|w| w.sig_id == Some(key.sig_id))
         })
-        .map(|c| match merged_twin(state, &c.id) {
-            Some(twin) if c.id.founding_signature().is_none() => twin,
-            _ => c.id,
-        })
+        .map(|c| listed_as(state, c.id))
         .collect();
-    holes.into_iter().collect()
+    listed.into_iter().collect()
 }
 
 /// Whether signature `key` is a conflicting claim (spec #100 §9): two or
@@ -112,8 +109,8 @@ pub fn end_candidates(
     let Some(far) = connection.other_end(system) else {
         return Vec::new();
     };
-    let claimed = std::iter::once(*id)
-        .chain(merged_twin(state, id))
+    let claimed = with_merged_twin(state, *id)
+        .into_iter()
         .filter_map(|id| state.connections.get(&id))
         .any(|c| {
             c.id.founding_signature()
@@ -141,7 +138,7 @@ pub fn claim_suggestions(
         .connections
         .values()
         .filter(|c| c.other_end(system).is_some())
-        .filter(|c| c.id.founding_signature().is_some() || merged_twin(state, &c.id).is_none())
+        .filter(|c| is_listed(state, &c.id))
         .map(|c| (c.id, end_candidates(state, &c.id, system, at, data)))
         .filter(|(_, candidates)| !candidates.is_empty())
         .collect()

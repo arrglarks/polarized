@@ -11,8 +11,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    ConnectionLine, HolePick, LeadsTo, MapView, Notice, RepointPreview, ScanGroup, SignatureGroup,
-    SignatureLine, UiMapId,
+    ConnectionLine, ConnectionPick, LeadsTo, MapView, Notice, RepointPreview, ScanGroup,
+    SignatureGroup, SignatureLine, UiMapId,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -78,7 +78,7 @@ async fn conflict(dir: &Path) -> (Shell<Recorder>, UiMapId) {
         .await
         .unwrap();
     let named = shell
-        .name_unknown_system(id.clone(), A, "ABC-123".into(), B, HolePick::Decide)
+        .lead_to(id.clone(), A, "ABC-123".into(), B, ConnectionPick::Decide)
         .await
         .unwrap();
     assert_eq!(named, LeadsTo::Done);
@@ -312,7 +312,7 @@ async fn a_conflicted_row_offers_no_leads_to_and_refuses_it() {
 
     assert!(!row(&view(&shell).await).can_lead_to);
     let refused = shell
-        .name_unknown_system(id.clone(), A, "ABC-123".into(), C, HolePick::Decide)
+        .lead_to(id.clone(), A, "ABC-123".into(), C, ConnectionPick::Decide)
         .await
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidArgument);

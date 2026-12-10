@@ -7,14 +7,14 @@
   // Remove in the bar over the map writes it.
   import {
     commands,
-    type HolePick,
+    type ConnectionPick,
     type LeadsTo,
     type MapId,
-    type OpenHole,
+    type OpenConnection,
     type SystemHit,
   } from "./bindings";
   import { clock } from "./clock.svelte";
-  import { holeText } from "./leadsTo";
+  import { openConnectionText } from "./leadsTo";
   import SystemSearch from "./SystemSearch.svelte";
 
   let {
@@ -39,13 +39,13 @@
     onDone?: () => void;
   } = $props();
 
-  /** The named system and its open holes, while the member picks. */
-  let choosing = $state<{ target: SystemHit; holes: OpenHole[] } | null>(null);
+  /** The named system and its open connections, while the member picks. */
+  let choosing = $state<{ target: SystemHit; connections: OpenConnection[] } | null>(null);
 
-  async function name(target: SystemHit, pick: HolePick) {
+  async function name(target: SystemHit, pick: ConnectionPick) {
     const answer: { outcome?: LeadsTo } = {};
     await run(async () => {
-      answer.outcome = await commands.nameUnknownSystem(
+      answer.outcome = await commands.leadTo(
         mapId,
         system,
         sigId,
@@ -56,7 +56,7 @@
     const outcome = answer.outcome;
     if (outcome === undefined) return;
     if (outcome.kind === "Choose") {
-      choosing = { target, holes: outcome.holes };
+      choosing = { target, connections: outcome.connections };
     } else {
       choosing = null;
       onDone?.();
@@ -88,12 +88,12 @@
   {@const target = choosing.target}
   <div class="choose" role="group" aria-label="Which hole to {target.name}?">
     <p>Which hole to {target.name}?</p>
-    {#each choosing.holes as hole (hole.connection_id)}
+    {#each choosing.connections as hole (hole.connection_id)}
       <button
         onclick={() =>
           name(target, { kind: "Existing", connection_id: hole.connection_id })}
       >
-        {holeText(hole, clock.now)}
+        {openConnectionText(hole, clock.now)}
       </button>
     {/each}
     <button onclick={() => name(target, { kind: "New" })}>A new hole</button>

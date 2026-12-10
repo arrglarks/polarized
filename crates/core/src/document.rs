@@ -50,11 +50,12 @@ use serde::{Deserialize, Serialize};
 use crate::actor::ActorId;
 use crate::cascade::{
     CascadeError, Mark, Marked, Removal, Removed, conflict_cascade, conflict_losers, founded_on,
-    is_shown, repoint_cascade, with_twins,
+    is_shown, repoint_cascade,
 };
 use crate::connection::{
     Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
 };
+use crate::hole::{open_connections, same_connection, with_merged_twin, with_merged_twins};
 use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
 use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 use crate::system::{Homes, System, SystemId};
@@ -160,16 +161,16 @@ pub enum EditError {
     OtherEpoch,
 }
 
-/// Which hole "Leads to" writes a signature onto (spec #100 §5.2).
+/// Which connection "Leads to" writes a signature onto (spec #100 §5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HoleChoice {
+pub enum ConnectionChoice {
     /// The one shown connection to the named system whose end is open, if
-    /// there is exactly one; a new hole if there is none; and if there are
+    /// there is exactly one; a new connection if there is none; and if there are
     /// several, nothing yet: the member picks with [`LedTo::Choose`].
     Decide,
     /// That connection, which must be one of those open ends.
     Existing(ConnectionId),
-    /// A new hole: the connection founded on the signature (ADR 0010).
+    /// A new connection: the one founded on the signature (ADR 0010).
     New,
 }
 
@@ -642,7 +643,7 @@ impl MapDocument {
         side_of(id, system)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
         let hole = hole_type.map(HoleType::as_str);
-        for id in crate::hole::with_merged_twin(&state, id) {
+        for id in with_merged_twin(&state, id) {
             let side = side_of(id, system)?;
             self.put_opt(&connections, &format!("{id}/{side}_hole"), hole);
         }
@@ -820,9 +821,8 @@ impl MapDocument {
             onto: Some(id),
         } = repoint
         {
-            let listed =
-                |o: &ConnectionId| *o == id || crate::hole::merged_twin(&state, o) == Some(id);
-            if !crate::hole::open_holes(&state, key.system_id, target)
+            let listed = |o: &ConnectionId| same_connection(&state, o, &id);
+            if !open_connections(&state, key.system_id, target)
                 .iter()
                 .any(listed)
             {
@@ -922,7 +922,7 @@ impl MapDocument {
             .into_iter()
             .filter(|id| keep.is_none() || id.founding_signature() != Some(key));
         let connections = self.collection(CONNECTIONS)?;
-        for id in with_twins(&state, un_claimed) {
+        for id in with_merged_twins(&state, un_claimed) {
             let holds = state.connections[&id]
                 .wormhole_in(key.system_id)
                 .is_some_and(|w| w.sig_id == Some(key.sig_id));
@@ -1141,12 +1141,12 @@ impl MapDocument {
     /// whose end in `key`'s system is still open
     /// ([`MapDocument::claim_signature`]), or written as a new hole
     /// ([`MapDocument::name_unknown_system`]). With several open ends and
-    /// [`HoleChoice::Decide`], nothing is written.
+    /// [`ConnectionChoice::Decide`], nothing is written.
     ///
     /// A founding signature is refused ([`EditError::FoundingSide`]), as is
     /// a conflicting claim, which only its fix settles
     /// ([`EditError::Conflicting`]), an Abyssal `target`
-    /// ([`EditError::Abyssal`]), [`HoleChoice::Existing`] with a connection
+    /// ([`EditError::Abyssal`]), [`ConnectionChoice::Existing`] with a connection
     /// that isn't one of the open ends ([`EditError::NotOpen`]), and a claim
     /// onto an existing connection while a removed one still claims the sig
     /// ([`EditError::AlreadyClaimed`]).
@@ -1154,7 +1154,7 @@ impl MapDocument {
         &mut self,
         key: &SignatureKey,
         target: SystemId,
-        choice: HoleChoice,
+        choice: ConnectionChoice,
         at: Timestamp,
     ) -> Result<LedTo, EditError> {
         self.require_signature(key)?;
@@ -1171,7 +1171,7 @@ impl MapDocument {
         // (§7.3). It is cleared here as it will be before the open ends are
         // looked for. A removed claimant keeps its claim (§6.3).
         let visible = crate::unknown::claimants(&state, key);
-        let claimants: Vec<ConnectionId> = with_twins(&state, visible)
+        let claimants: Vec<ConnectionId> = with_merged_twins(&state, visible)
             .into_iter()
             .filter(|id| {
                 state.connections[id]
@@ -1188,16 +1188,15 @@ impl MapDocument {
                 w.sig_id = None;
             }
         }
-        let open = crate::hole::open_holes(&state, key.system_id, target);
+        let open = open_connections(&state, key.system_id, target);
         let onto = match choice {
-            HoleChoice::Decide => match open.as_slice() {
+            ConnectionChoice::Decide => match open.as_slice() {
                 [] => None,
                 [one] => Some(*one),
                 _ => return Ok(LedTo::Choose(open)),
             },
-            HoleChoice::Existing(id) => {
-                let listed =
-                    |o: &ConnectionId| *o == id || crate::hole::merged_twin(&state, o) == Some(id);
+            ConnectionChoice::Existing(id) => {
+                let listed = |o: &ConnectionId| same_connection(&state, o, &id);
                 if !open.iter().any(listed) {
                     return Err(EditError::NotOpen {
                         connection: id,
@@ -1206,7 +1205,7 @@ impl MapDocument {
                 }
                 Some(id)
             }
-            HoleChoice::New => None,
+            ConnectionChoice::New => None,
         };
         if onto.is_some()
             && let Some(by) = state
@@ -1268,7 +1267,7 @@ impl MapDocument {
         let shown = state
             .connections
             .values()
-            .filter(|c| (c.id.low(), c.id.high()) == (bare.low(), bare.high()))
+            .filter(|c| c.id.same_pair(&bare))
             .filter(|c| is_shown(&state, c))
             .map(|c| c.id)
             .min_by_key(|id| id.founding_signature().is_some());
@@ -1362,9 +1361,7 @@ impl MapDocument {
         self.require_connection(id)?;
         side_of(id, system)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
-        let holes: Vec<ConnectionId> = std::iter::once(id)
-            .chain(crate::hole::merged_twin(&state, &id))
-            .collect();
+        let holes = with_merged_twin(&state, id);
         if holes.iter().any(|h| {
             h.founding_signature()
                 .is_some_and(|f| f.system_id == system)

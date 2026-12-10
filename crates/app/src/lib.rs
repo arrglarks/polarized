@@ -83,7 +83,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::connect,
             commands::search_systems,
             commands::search_leads_to,
-            commands::name_unknown_system,
+            commands::lead_to,
             commands::lead_to_unknown,
             commands::resolve_conflict,
             commands::select_system,

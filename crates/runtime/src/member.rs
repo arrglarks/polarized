@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
-    CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, HoleChoice,
+    CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads,
     HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName, MapState, MappedJump,
     MassState, PasteScope, PeerSyncState, Removal, Removed, Repoint, ScanGroup, SigId, Signature,
     SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses, SystemId, Timestamp,
@@ -572,7 +572,7 @@ impl Member {
         &self,
         key: SignatureKey,
         target: SystemId,
-        choice: HoleChoice,
+        choice: ConnectionChoice,
         at: Timestamp,
     ) -> Result<LedTo, MemberError> {
         self.edit(move |doc| doc.lead_to(&key, target, choice, at))

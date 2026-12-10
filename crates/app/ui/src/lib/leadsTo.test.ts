@@ -1,10 +1,10 @@
 import { describe, expect, test } from "vitest";
-import type { OpenHole } from "./bindings";
-import { holeText } from "./leadsTo";
+import type { OpenConnection } from "./bindings";
+import { openConnectionText } from "./leadsTo";
 
 const HOUR = 60 * 60 * 1000;
 
-function hole(extra: Partial<OpenHole> = {}): OpenHole {
+function hole(extra: Partial<OpenConnection> = {}): OpenConnection {
   return {
     connection_id: "31000007:31000709",
     first_seen: 0,
@@ -14,13 +14,13 @@ function hole(extra: Partial<OpenHole> = {}): OpenHole {
   };
 }
 
-describe("holeText", () => {
+describe("openConnectionText", () => {
   test("hole type, the sig on the far side, and when it was first seen", () => {
-    expect(holeText(hole(), 3 * HOUR)).toBe("N062 · far side XYZ-987 · first seen 3 h ago");
+    expect(openConnectionText(hole(), 3 * HOUR)).toBe("N062 · far side XYZ-987 · first seen 3 h ago");
   });
 
   test("leaves out what isn't known", () => {
-    expect(holeText(hole({ hole_type: null, far_sig_id: null }), 30 * 60 * 1000)).toBe(
+    expect(openConnectionText(hole({ hole_type: null, far_sig_id: null }), 30 * 60 * 1000)).toBe(
       "first seen 30 min ago",
     );
   });
