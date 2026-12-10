@@ -999,9 +999,20 @@ impl MapDocument {
                 self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
             }
         }
+        // A connection the removal added is removed again, and gives up its
+        // founding signature as "Unknown" would (spec #100 §8.2): removed
+        // connections keep claiming their signatures, so left claiming it,
+        // it would hold the signature claimed for good once the old hole's
+        // claim is cleared.
         for &id in &removed.added {
             if present.connections.contains_key(&id) {
                 self.put(&connections, &removed_at_key(id), removed.at.0);
+                if let Some(key) = id.founding_signature()
+                    && holds(&id, key) == Some(Some(key.sig_id))
+                {
+                    let side = side_of(id, key.system_id)?;
+                    self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
+                }
             }
         }
         Ok(())
