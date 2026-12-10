@@ -29,6 +29,7 @@
   import { placePresence } from "./presence";
   import PresenceList from "./PresenceList.svelte";
   import RemovalBar from "./RemovalBar.svelte";
+  import SignaturePrompts from "./SignaturePrompts.svelte";
   import { subscribe } from "./topic";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
@@ -230,6 +231,7 @@
         {onError}
       />
     {/if}
+    <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
     {#if view.systems.length === 0}
       <p class="hint">
         Add a home to start the map, then select a system to connect it to

@@ -105,6 +105,11 @@ export const commands = {
 	 *  `null` or blank un-claims the sig claimed at that end.
 	 */
 	claimSignature: (mapId: MapId, connection: string, systemId: number, sigId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("claim_signature", { mapId, connection, systemId, sigId }, options),
+	/**
+	 *  Dismisses the signature prompt about `connection`'s end in `system_id`,
+	 *  claiming nothing.
+	 */
+	dismissSignaturePrompt: (mapId: MapId, connection: string, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_signature_prompt", { mapId, connection, systemId }, options),
 	/**  Records that a connection was seen at end of life just now. */
 	reportEol: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_eol", { mapId, connection }, options),
 	/**  Records that a connection's mass was seen reduced or critical just now. */
@@ -483,6 +488,12 @@ export type MapView = {
 	 *  the user confirms.
 	 */
 	removal: RemovalPreview | null,
+	/**
+	 *  The signature prompts this installation shows, oldest first (spec
+	 *  #100 §4.3, §6.5). They are this installation's own, never part of
+	 *  the map, and none of them blocks anything.
+	 */
+	prompts: SignaturePrompt[],
 };
 
 /**
@@ -660,6 +671,19 @@ export type PresenceEntry = {
 	stale: boolean,
 };
 
+/**  What a [`SignaturePrompt`] asks. */
+export type PromptQuestion = 
+/**
+ *  "Which signature did you jump through?": a jump just mapped the
+ *  connection and had several candidates.
+ */
+"JumpedThrough" | 
+/**
+ *  "Which signature is the hole to ‹far system›?": after a paste into
+ *  the system, or a jump between systems already connected.
+ */
+"HoleTo";
+
 /**
  *  What a cascade removal would take, worked out from the map as it is now.
  *  It is re-worked on every push, so it stays true to the map until the
@@ -757,6 +781,32 @@ export type SignatureLine = {
 	 *  with its clock. `null` for any other signature.
 	 */
 	expires_at: UtcMillis | null,
+};
+
+/**
+ *  A non-blocking question about which signature is the hole of a
+ *  connection's end with no sig claimed. Choosing a candidate calls
+ *  `claim_signature(map_id, connection, system_id, sig)`; dismissing calls
+ *  `dismiss_signature_prompt(map_id, connection, system_id)` and claims
+ *  nothing. It goes by itself once the end has a sig claimed, its
+ *  connection isn't shown, or none of its candidates is left unclaimed.
+ */
+export type SignaturePrompt = {
+	question: PromptQuestion,
+	/**  The connection, as in [`ConnectionLine::id`]. */
+	connection: string,
+	/**  The end the question is about: the system the candidates are in. */
+	system_id: number,
+	/**  The connection's other end. */
+	far_system_id: number,
+	far_system_name: string,
+	/**
+	 *  The sig IDs to choose from, ordered: unclaimed, not expired
+	 *  Wormhole-group signatures in `system_id` whose hole type leads to the
+	 *  far system's class, is a K162, or is unknown. Never empty; it may
+	 *  hold only one.
+	 */
+	candidates: string[],
 };
 
 /**  A static wormhole of a system. */

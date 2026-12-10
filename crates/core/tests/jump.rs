@@ -6,7 +6,7 @@ use std::time::Duration;
 use polarized_core::{
     ActorId, ConnectionId, HoleType, HoleTypeInfo, HoleTypes, MapDocument, MapId, MapName,
     MassState, PeerSyncState, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, System,
-    SystemClasses, SystemId, TargetClass, Timestamp, jump_candidates,
+    SystemClasses, SystemId, TargetClass, Timestamp, claim_suggestions, jump_candidates,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -227,7 +227,7 @@ fn a_jump_with_exactly_one_candidate_names_it_the_system_jumped_to() {
     named.name_unknown_system(&abc, T, t(HOUR)).unwrap();
     let (mut doc, _) = setup();
 
-    let id = doc.map_jump(S, T, t(HOUR), &Data).unwrap();
+    let id = doc.map_jump(S, T, t(HOUR), &Data).unwrap().connection;
 
     assert_eq!(id, ConnectionId::founded(S, T, abc).unwrap());
     assert_eq!(
@@ -249,7 +249,7 @@ fn a_jump_with_no_candidate_maps_a_plain_connection() {
     let mut doc = map();
     let def = wormhole_sig(&mut doc, "DEF-456", Some("B274"));
 
-    let id = doc.map_jump(S, T, t(HOUR), &Data).unwrap();
+    let id = doc.map_jump(S, T, t(HOUR), &Data).unwrap().connection;
 
     assert_eq!(id, ConnectionId::new(S, T).unwrap());
     let state = doc.state().unwrap();
@@ -269,9 +269,10 @@ fn a_jump_with_several_candidates_maps_a_plain_connection_and_claims_nothing() {
     let abc = wormhole_sig(&mut doc, "ABC-123", None);
     let def = wormhole_sig(&mut doc, "DEF-456", Some("K162"));
 
-    let id = doc.map_jump(S, T, t(HOUR), &Data).unwrap();
+    let mapped = doc.map_jump(S, T, t(HOUR), &Data).unwrap();
 
-    assert_eq!(id, ConnectionId::new(S, T).unwrap());
+    assert_eq!(mapped.connection, ConnectionId::new(S, T).unwrap());
+    assert!(!mapped.was_connected);
     assert_eq!(doc.state().unwrap().connections.len(), 1);
     assert_eq!(candidates(&doc, S, T, t(HOUR)), vec![abc, def]);
 }
@@ -283,9 +284,10 @@ fn a_jump_between_connected_systems_resolves_nothing() {
     let bare = doc.add_connection(S, T, t(5)).unwrap();
     let abc = wormhole_sig(&mut doc, "ABC-123", None);
 
-    let id = doc.map_jump(S, T, t(HOUR), &Data).unwrap();
+    let mapped = doc.map_jump(S, T, t(HOUR), &Data).unwrap();
 
-    assert_eq!(id, bare);
+    assert_eq!(mapped.connection, bare);
+    assert!(mapped.was_connected);
     let state = doc.state().unwrap();
     assert_eq!(state.connections.len(), 1);
     assert_eq!(state.connections[&bare].first_seen, t(5));
@@ -296,12 +298,12 @@ fn a_jump_between_connected_systems_resolves_nothing() {
 fn jumping_back_through_a_resolved_hole_writes_nothing() {
     let mut doc = map();
     let abc = wormhole_sig(&mut doc, "ABC-123", None);
-    let keyed = doc.map_jump(S, T, t(HOUR), &Data).unwrap();
+    let keyed = doc.map_jump(S, T, t(HOUR), &Data).unwrap().connection;
     let far = add_sig(&mut doc, T, "XYZ-999", SignatureGroup::Wormhole, None, t(0));
 
     let before = doc.state().unwrap();
 
-    let id = doc.map_jump(T, S, t(2 * HOUR), &Data).unwrap();
+    let id = doc.map_jump(T, S, t(2 * HOUR), &Data).unwrap().connection;
 
     assert_eq!(id, keyed);
     assert_eq!(keyed.founding_signature(), Some(&abc));
@@ -320,8 +322,8 @@ fn two_members_in_the_same_state_make_identical_edits_for_the_same_jump() {
     let mut b = MapDocument::empty(a.id(), actor(2));
     sync(&mut a, &mut b);
 
-    let from_a = a.map_jump(S, T, t(HOUR), &Data).unwrap();
-    let from_b = b.map_jump(S, T, t(HOUR), &Data).unwrap();
+    let from_a = a.map_jump(S, T, t(HOUR), &Data).unwrap().connection;
+    let from_b = b.map_jump(S, T, t(HOUR), &Data).unwrap().connection;
 
     assert_eq!(from_a, from_b);
     assert_eq!(a.state().unwrap(), b.state().unwrap());
@@ -329,4 +331,99 @@ fn two_members_in_the_same_state_make_identical_edits_for_the_same_jump() {
     let state = a.state().unwrap();
     assert_eq!(state, b.state().unwrap());
     assert_eq!(state.connections.len(), 1, "one hole after they sync");
+}
+
+// ----- Claim suggestions (§6.5) -----
+
+fn suggestions(
+    doc: &MapDocument,
+    system: SystemId,
+    at: Timestamp,
+) -> Vec<(ConnectionId, Vec<SignatureKey>)> {
+    claim_suggestions(&doc.state().unwrap(), system, at, &Data)
+}
+
+#[test]
+fn an_unclaimed_end_is_suggested_the_candidates_leading_to_the_far_class() {
+    let mut doc = map();
+    doc.put_system(&System::new(T, t(0))).unwrap();
+    let bare = doc.add_connection(S, T, t(5)).unwrap();
+    let untyped = wormhole_sig(&mut doc, "AAA-001", None);
+    let k162 = wormhole_sig(&mut doc, "AAA-002", Some("K162"));
+    let to_c5 = wormhole_sig(&mut doc, "AAA-003", Some("H296"));
+    wormhole_sig(&mut doc, "AAA-004", Some("B274"));
+    add_sig(&mut doc, S, "AAA-005", SignatureGroup::Data, None, t(0));
+
+    assert_eq!(
+        suggestions(&doc, S, t(HOUR)),
+        vec![(bare, vec![untyped, k162, to_c5])]
+    );
+}
+
+#[test]
+fn an_end_with_a_sig_claimed_or_founded_gets_no_suggestion() {
+    let mut doc = map();
+    doc.put_system(&System::new(T, t(0))).unwrap();
+    doc.put_system(&System::new(HS, t(0))).unwrap();
+    let bare = doc.add_connection(S, T, t(5)).unwrap();
+    let abc = wormhole_sig(&mut doc, "ABC-123", None);
+    let def = wormhole_sig(&mut doc, "DEF-456", None);
+    doc.claim_signature(bare, &abc).unwrap();
+    doc.name_unknown_system(&def, HS, t(5)).unwrap();
+    let free = wormhole_sig(&mut doc, "GHI-789", None);
+
+    assert_eq!(doc.state().unwrap().connections.len(), 2);
+    assert_eq!(
+        suggestions(&doc, S, t(HOUR)),
+        vec![],
+        "{free:?} is a candidate, but no end in S is unclaimed"
+    );
+}
+
+#[test]
+fn a_removed_connection_gets_no_suggestion() {
+    let mut doc = map();
+    doc.put_system(&System::new(T, t(0))).unwrap();
+    let bare = doc.add_connection(S, T, t(5)).unwrap();
+    wormhole_sig(&mut doc, "ABC-123", None);
+    doc.mark_connection_removed(bare, t(10)).unwrap();
+
+    assert_eq!(suggestions(&doc, S, t(HOUR)), vec![]);
+}
+
+#[test]
+fn a_hole_the_view_merges_is_suggested_once_under_its_signature_keyed_id() {
+    let mut doc = map();
+    doc.put_system(&System::new(T, t(0))).unwrap();
+    doc.add_connection(S, T, t(5)).unwrap();
+    let far = add_sig(&mut doc, T, "XYZ-999", SignatureGroup::Wormhole, None, t(0));
+    let keyed = doc.name_unknown_system(&far, S, t(5)).unwrap();
+    let abc = wormhole_sig(&mut doc, "ABC-123", None);
+
+    assert_eq!(suggestions(&doc, S, t(HOUR)), vec![(keyed, vec![abc])]);
+    assert_eq!(
+        suggestions(&doc, T, t(HOUR)),
+        vec![],
+        "T's end holds the founding signature"
+    );
+}
+
+#[test]
+fn a_conflicted_signature_is_never_suggested() {
+    let mut a = map();
+    a.put_system(&System::new(T, t(0))).unwrap();
+    a.put_system(&System::new(HS, t(0))).unwrap();
+    let to_t = a.add_connection(S, T, t(5)).unwrap();
+    let to_hs = a.add_connection(S, HS, t(5)).unwrap();
+    let abc = wormhole_sig(&mut a, "ABC-123", None);
+    let mut b = MapDocument::empty(a.id(), actor(2));
+    sync(&mut a, &mut b);
+    a.claim_signature(to_t, &abc).unwrap();
+    b.claim_signature(to_hs, &abc).unwrap();
+    sync(&mut a, &mut b);
+    let third = SystemId(31000003);
+    a.put_system(&System::new(third, t(0))).unwrap();
+    a.add_connection(S, third, t(5)).unwrap();
+
+    assert_eq!(suggestions(&a, S, t(HOUR)), vec![]);
 }

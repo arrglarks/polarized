@@ -67,7 +67,7 @@ async fn a_jump_from_k_space_into_j_space_adds_both_systems_and_the_connection()
         .unwrap();
 
     let id = ConnectionId::new(JITA, J1).unwrap();
-    assert_eq!(added, Some(id));
+    assert_eq!(added.map(|m| m.connection), Some(id));
     let state = member.state().await.unwrap();
     assert!(state.systems.contains_key(&JITA));
     assert!(state.systems.contains_key(&J1));
@@ -85,7 +85,10 @@ async fn a_jump_between_wormhole_systems_is_mapped() {
         .await
         .unwrap();
 
-    assert_eq!(added, Some(ConnectionId::new(J1, J2).unwrap()));
+    assert_eq!(
+        added.map(|m| m.connection),
+        Some(ConnectionId::new(J1, J2).unwrap())
+    );
     assert_eq!(member.state().await.unwrap().connections.len(), 1);
     installation.shutdown().await.unwrap();
 }
@@ -101,7 +104,7 @@ async fn a_gate_jump_between_neighbouring_k_space_systems_adds_nothing() {
         .await
         .unwrap();
 
-    assert_eq!(added, None);
+    assert_eq!(added.map(|m| m.connection), None);
     let state = member.state().await.unwrap();
     assert!(state.systems.is_empty());
     assert!(state.connections.is_empty());
@@ -119,7 +122,10 @@ async fn a_jump_between_k_space_systems_without_a_gate_is_mapped() {
         .await
         .unwrap();
 
-    assert_eq!(added, Some(ConnectionId::new(JITA, AMARR).unwrap()));
+    assert_eq!(
+        added.map(|m| m.connection),
+        Some(ConnectionId::new(JITA, AMARR).unwrap())
+    );
     installation.shutdown().await.unwrap();
 }
 
@@ -185,7 +191,7 @@ async fn a_jump_with_one_candidate_resolves_it_in_one_change() {
         .unwrap();
 
     let id = ConnectionId::founded(J1, J2, abc).unwrap();
-    assert_eq!(added, Some(id));
+    assert_eq!(added.map(|m| m.connection), Some(id));
     let state = member.state().await.unwrap();
     assert_eq!(state.connections.len(), 1, "no bare connection");
     assert_eq!(
@@ -210,7 +216,10 @@ async fn a_jump_with_several_candidates_maps_the_plain_connection() {
         .await
         .unwrap();
 
-    assert_eq!(added, Some(ConnectionId::new(J1, J2).unwrap()));
+    assert_eq!(
+        added.map(|m| m.connection),
+        Some(ConnectionId::new(J1, J2).unwrap())
+    );
     assert_eq!(member.state().await.unwrap().connections.len(), 1);
     installation.shutdown().await.unwrap();
 }

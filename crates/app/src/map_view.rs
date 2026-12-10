@@ -108,6 +108,7 @@ pub(crate) fn build(
         unknowns,
         selected,
         removal: None,
+        prompts: Vec::new(),
     }
 }
 
