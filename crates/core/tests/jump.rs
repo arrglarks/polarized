@@ -39,6 +39,8 @@ impl HoleTypes for Data {
             "H296" => (24, Some(TargetClass::Wormhole(5))),
             "B274" => (24, Some(TargetClass::HighSec)),
             "K162" => (24, None),
+            // A known type whose far class the static data doesn't record.
+            "Q003" => (16, None),
             _ => return None,
         };
         Some(HoleTypeInfo {
@@ -209,6 +211,27 @@ fn a_typed_signature_is_no_candidate_when_ts_class_is_unknown() {
     let unclassed = SystemId(31999999);
 
     assert_eq!(candidates(&doc, S, unclassed, t(HOUR)), vec![untyped]);
+}
+
+#[test]
+fn a_type_the_static_data_does_not_know_counts_as_no_type() {
+    let mut doc = map();
+    let unknown_type = wormhole_sig(&mut doc, "ABC-123", Some("ZZ999"));
+
+    assert_eq!(candidates(&doc, S, T, t(HOUR)), vec![unknown_type]);
+}
+
+#[test]
+fn a_known_type_whose_far_class_is_unknown_is_no_candidate() {
+    let mut doc = map();
+    let untyped = wormhole_sig(&mut doc, "ABC-123", None);
+    wormhole_sig(&mut doc, "DEF-456", Some("Q003"));
+
+    assert_eq!(
+        candidates(&doc, S, T, t(HOUR)),
+        vec![untyped],
+        "only no type, a K162, or a type leading to T's class"
+    );
 }
 
 // ----- The jump's edit (§4.2, 4.4, 4.5) -----

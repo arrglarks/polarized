@@ -64,7 +64,9 @@ pub fn unknown_systems(state: &MapState) -> impl Iterator<Item = &Signature> {
 /// The unknown systems a jump from `from` to `to` at `at` may have gone
 /// through (spec #100 §4.1), ordered by key: those in `from` that are not
 /// expired at `at` and whose hole type leads to `to`'s class, is a K162, or
-/// is unknown.
+/// is unknown. A hole type static data doesn't know counts as unknown; a
+/// known one whose far class it doesn't record leads nowhere known, so it
+/// is no candidate.
 pub fn jump_candidates(
     state: &MapState,
     from: SystemId,
@@ -78,10 +80,11 @@ pub fn jump_candidates(
         .filter(|sig| match &sig.hole_type {
             None => true,
             Some(t) if t.is_k162() => true,
-            Some(t) => match data.lookup(t).and_then(|info| info.target) {
-                Some(target) => class == Some(target),
-                None => true,
-            },
+            // A type static data doesn't know counts as no type, as it does
+            // for expiry.
+            Some(t) => data
+                .lookup(t)
+                .is_none_or(|info| info.target.is_some_and(|target| class == Some(target))),
         })
         .map(|sig| SignatureKey {
             system_id: sig.system_id,
