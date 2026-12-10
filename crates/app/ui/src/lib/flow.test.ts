@@ -45,6 +45,7 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     details: null,
     founding: false,
     claimable: [],
+    conflict: false,
   });
   return {
     id: `${a}:${b}`,

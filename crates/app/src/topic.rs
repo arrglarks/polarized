@@ -613,6 +613,20 @@ pub struct SignatureLine {
     /// is hidden (spec #100 §2). Like [`EstimateTimes`], the UI compares it
     /// with its clock. `null` for any other signature.
     pub expires_at: Option<UtcMillis>,
+    /// For a conflicting claim (spec #100 §9): every visible connection
+    /// claiming it, ordered by connection ID, a hole the view merges once.
+    /// The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
+    /// leads, and offers the fix (`resolve_conflict`). Empty otherwise.
+    pub conflict: Vec<Claimant>,
+}
+
+/// One of the connections claiming a conflicted signature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct Claimant {
+    /// The connection, as in [`ConnectionLine::id`].
+    pub connection_id: String,
+    /// The system it leads to from the signature's system.
+    pub system: FarSystem,
 }
 
 /// The far end of a claimed signature's connection.
@@ -809,6 +823,10 @@ pub struct WormholeLine {
     /// unclaimed Wormhole-group signatures, expired ones included. Never a
     /// sig any connection claims, removed ones included.
     pub claimable: Vec<String>,
+    /// Whether `sig_id` is a conflicting claim (spec #100 §9): another
+    /// visible connection claims it too. The line shows a warning, and the
+    /// Connection panel this side, pointing to the fix on its row.
+    pub conflict: bool,
 }
 
 /// A hole type's static data.

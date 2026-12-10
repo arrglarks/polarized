@@ -35,6 +35,13 @@ pub(super) enum PendingRemoval {
     /// connection founded on it, keeping the signature, which then leads
     /// where `repoint` says (spec #100 §8).
     Repoint { key: SignatureKey, repoint: Repoint },
+    /// The fix on conflicted signature `key`'s row, keeping the claim of
+    /// `keep` or none: removing each losing claimant founded on it, keeping
+    /// the signature, and un-claiming the other losers (spec #100 §9.5).
+    Conflict {
+        key: SignatureKey,
+        keep: Option<ConnectionId>,
+    },
 }
 
 impl PendingRemoval {
@@ -55,6 +62,7 @@ impl PendingRemoval {
                 };
                 map_view::repoint_preview(state, key, target)
             }
+            Self::Conflict { key, keep } => map_view::conflict_preview(state, key, *keep),
         }
     }
 
@@ -77,6 +85,7 @@ impl PendingRemoval {
                     .await
             }
             Self::Repoint { key, repoint } => member.repoint_founding(*key, *repoint, now()).await,
+            Self::Conflict { key, keep } => member.resolve_conflict(*key, *keep, now()).await,
         }
     }
 }
@@ -168,6 +177,47 @@ impl<S: Sink> Shell<S> {
         self.show_preview(&member, pending)
             .await?
             .map_err(cannot_remove)
+    }
+
+    /// The fix on conflicted signature `sig_id`'s row in `system`, map
+    /// `map_id` (spec #100 §9.5): keeps the claim of connection `keep` (its
+    /// ID, as in `ConnectionLine::id`), or with `null` none ("Neither
+    /// (unknown)"). If a claimant founded on the signature loses, it
+    /// previews the cascade removal from it that keeps the signature (in
+    /// the view's `removal`, replacing any other), written by
+    /// `confirm_removal` with the rest of the fix. Otherwise the losers are
+    /// un-claimed at once, as plain edits, with no preview and no toast.
+    /// Refuses a `keep` that doesn't claim the signature.
+    pub async fn resolve_conflict(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        keep: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        let keep = keep.map(|k| args::connection_id(&k)).transpose()?;
+        if let Some(keep) = keep
+            && polarized_runtime::conflict_losers(&member.state().await?, &key, Some(keep))
+                .is_none()
+        {
+            return Err(CommandError::new(
+                ErrorKind::InvalidArgument,
+                format!("connection {keep} doesn't claim {sig_id}"),
+            ));
+        }
+        match self
+            .show_preview(&member, PendingRemoval::Conflict { key, keep })
+            .await?
+        {
+            Err(CascadeError::NotClaimed { .. }) => member
+                .resolve_conflict(key, keep, now())
+                .await?
+                .map(drop)
+                .map_err(cannot_remove),
+            shown => shown.map_err(cannot_remove),
+        }
     }
 
     /// Drops map `map_id`'s preview, writing nothing.

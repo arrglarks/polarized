@@ -10,6 +10,7 @@
     type SystemCard,
   } from "./bindings";
   import { clock } from "./clock.svelte";
+  import { claimantName, conflictText } from "./conflict";
   import { farEndText } from "./farEnd";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
@@ -87,7 +88,21 @@
    * or a claimed one, which it re-points. Re-pointing a founding signature
    * previews a cascade removal on the map (spec #100 §8). */
   function canLeadTo(sig: SignatureLine): boolean {
-    return sig.unknown || sig.far_end !== null;
+    return (sig.unknown || sig.far_end !== null) && sig.conflict.length === 0;
+  }
+
+  /** The fix's pick on each conflicted row, by sig ID: a claimant's
+   * connection ID, or `""` for "Neither (unknown)". */
+  let keeping = $state<Record<string, string>>({});
+
+  /** Keeps one claim of a conflicted signature, or none (spec #100 §9.5).
+   * A founding claim that loses previews its cascade removal on the map. */
+  function resolve(event: SubmitEvent, sig: SignatureLine) {
+    event.preventDefault();
+    const keep = keeping[sig.sig_id] ?? sig.conflict[0].connection_id;
+    run(() =>
+      commands.resolveConflict(mapId, card.id, sig.sig_id, keep === "" ? null : keep),
+    );
   }
 
   /** The × on a row. A claimed signature previews its cascade removal on
@@ -189,7 +204,23 @@
             >
           </div>
           {#if sig.name}<div class="name">{sig.name}</div>{/if}
-          {#if sig.far_end}
+          {#if sig.conflict.length > 0}
+            <form class="conflict" onsubmit={(e) => resolve(e, sig)}>
+              <p role="alert">⚠ {conflictText(sig.conflict)}</p>
+              <select
+                aria-label="Which hole {sig.sig_id} is"
+                value={keeping[sig.sig_id] ?? sig.conflict[0].connection_id}
+                onchange={(e) =>
+                  (keeping[sig.sig_id] = (e.currentTarget as HTMLSelectElement).value)}
+              >
+                {#each sig.conflict as c (c.connection_id)}
+                  <option value={c.connection_id}>{claimantName(c)}</option>
+                {/each}
+                <option value="">Neither (unknown)</option>
+              </select>
+              <button type="submit" class="primary">Keep</button>
+            </form>
+          {:else if sig.far_end}
             <div class="leads-to">{farEndText(sig.far_end)}</div>
           {/if}
           {#if canLeadTo(sig) && naming === sig.sig_id}
@@ -278,6 +309,21 @@
   .expired-mark {
     color: var(--muted);
     font-style: italic;
+  }
+
+  /* A sig claimed for more than one connection (spec #100 §9). */
+  .conflict {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.2rem 0 0;
+  }
+
+  .conflict p {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--danger);
   }
 
   .row {

@@ -21,6 +21,7 @@ function line(over: Partial<ConnectionLine> = {}): ConnectionLine {
     details: null,
     founding: false,
     claimable: [],
+    conflict: false,
   });
   return {
     id: "1:2",
