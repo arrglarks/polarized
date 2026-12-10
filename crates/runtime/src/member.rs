@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
     CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, HoleChoice,
-    HoleType, Homes, LastHome, LedTo, MapDocument, MapId, MapName, MapState, MassState, PasteScope,
-    PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
-    SkippedLine, System, SystemId, Timestamp, Wormhole, cascade_removal, merge, missing_cascade,
-    parse_scan, should_map_jump, signature_cascade,
+    HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName, MapState, MassState,
+    PasteScope, PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature, SignatureGroup,
+    SignatureKey, SkippedLine, System, SystemClasses, SystemId, Timestamp, Wormhole,
+    cascade_removal, merge, missing_cascade, parse_scan, should_map_jump, signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -423,23 +423,26 @@ impl Member {
     /// Auto-mapping: a character on this map moved from `from` to `to` at
     /// `at`. If `core`'s [`should_map_jump`] says the jump went through a
     /// wormhole (either end in J-space, or the systems aren't gate
-    /// neighbours in `gates`), adds both systems and their connection, with
-    /// `at` as first seen, and returns the connection. A gate jump adds
-    /// nothing and returns `None`.
+    /// neighbours in `data`), maps it in one edit with `at` as the time (see
+    /// [`MapDocument::map_jump`]): adds both systems, and either resolves
+    /// the jump's only candidate unknown system or adds the plain
+    /// connection. Returns the connection. A gate jump adds nothing and
+    /// returns `None`.
     ///
-    /// Connection IDs don't depend on direction, so jumping back through the
-    /// same wormhole changes nothing.
+    /// Jumping back through a wormhole already on the map changes nothing.
     pub async fn record_jump(
         &self,
         from: SystemId,
         to: SystemId,
         at: Timestamp,
-        gates: &impl GateGraph,
+        data: &'static (impl GateGraph + HoleTypes + SystemClasses + Sync),
     ) -> Result<Option<ConnectionId>, MemberError> {
-        if !should_map_jump(from, to, gates) {
+        if !should_map_jump(from, to, data) {
             return Ok(None);
         }
-        self.connect(from, to, at).await.map(Some)
+        self.edit(move |doc| doc.map_jump(from, to, at, data))
+            .await
+            .map(Some)
     }
 
     /// Adds `system` to the end of the home list, first adding it to the map

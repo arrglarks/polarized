@@ -96,6 +96,13 @@ pub trait HoleTypes {
     fn longest_lifetime(&self) -> Duration;
 }
 
+/// Which class each system is, from static data.
+pub trait SystemClasses {
+    /// The class wormholes into `system` are typed by, or `None` if it isn't
+    /// known.
+    fn class_of(&self, system: SystemId) -> Option<TargetClass>;
+}
+
 /// How long after an end-of-life report a wormhole is taken to be gone,
 /// whatever the configured EOL threshold (spec #100 §2).
 pub const EOL_LIFETIME: Duration = Duration::from_secs(4 * 60 * 60);

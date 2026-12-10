@@ -35,7 +35,9 @@ use std::fmt;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use polarized_core::{GateGraph, HoleType, HoleTypeInfo, HoleTypes, SystemId, TargetClass};
+use polarized_core::{
+    GateGraph, HoleType, HoleTypeInfo, HoleTypes, SystemClasses, SystemId, TargetClass,
+};
 
 /// The licence notices for the bundled data (CCP and Wanderer), to show in
 /// the app's About screen.
@@ -334,6 +336,12 @@ impl GateGraph for Sde {
     fn are_gate_neighbours(&self, a: SystemId, b: SystemId) -> bool {
         let pair = (a.0.min(b.0), a.0.max(b.0));
         self.gates.binary_search(&pair).is_ok()
+    }
+}
+
+impl SystemClasses for Sde {
+    fn class_of(&self, system: SystemId) -> Option<TargetClass> {
+        self.system(system).and_then(|s| s.class)
     }
 }
 
