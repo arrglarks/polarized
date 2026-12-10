@@ -8,15 +8,15 @@ use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
     PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, Timestamp,
     Wormhole, cascade_removal, claimed_by, classify, is_claimed, is_shown, merged_hole,
-    merged_twin, missing_cascade, signature_cascade, signature_expires_at, sparing_signatures,
-    unknown_systems,
+    merged_twin, missing_cascade, open_holes, signature_cascade, signature_expires_at,
+    sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
     ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice, Kilograms,
-    MapView, MassReport, PastePreview, RemovalPreview, Reported, SeenReports, SignatureLine,
-    Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
+    MapView, MassReport, OpenHole, PastePreview, RemovalPreview, Reported, SeenReports,
+    SignatureLine, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -266,6 +266,7 @@ fn far_end(
         },
         collapsed: c.collapsed.is_some(),
         far_sig_id: far_wormhole.sig_id.as_ref().map(SigId::to_string),
+        founding: c.id.founding_signature() == Some(&key),
     })
 }
 
@@ -412,26 +413,67 @@ pub(crate) fn search(query: &str) -> Vec<SystemHit> {
     Sde::embedded()
         .search(query)
         .take(SEARCH_LIMIT)
-        .map(|s| {
-            let card = card(s.id);
-            SystemHit {
-                id: card.id,
-                name: card.name,
-                class: card.class,
-                region: card.region,
-            }
-        })
+        .map(|s| hit(s.id))
         .collect()
 }
 
-/// Systems whose name starts with `query`, as [`search`], that a wormhole
-/// signature in `system` can lead to ("Leads to", spec #100 §5.3): never
-/// `system` itself, and never an Abyssal system.
-pub(crate) fn search_leads_to(system: SystemId, query: &str) -> Vec<SystemHit> {
-    search(query)
+fn hit(id: SystemId) -> SystemHit {
+    let card = card(id);
+    SystemHit {
+        id: card.id,
+        name: card.name,
+        class: card.class,
+        region: card.region,
+    }
+}
+
+/// Systems that a wormhole signature in `system` can lead to ("Leads to",
+/// spec #100 §5.3), never `system` itself and never an Abyssal system.
+/// First the quick picks: its neighbours on the map whose connection's end
+/// in `system` is still open, in name order, all of them for an empty
+/// `query`. Then the other systems whose name starts with `query`, as
+/// [`search`].
+pub(crate) fn search_leads_to(state: &MapState, system: SystemId, query: &str) -> Vec<SystemHit> {
+    let query = query.trim().to_lowercase();
+    let neighbours: BTreeSet<SystemId> = state
+        .connections
+        .values()
+        .filter(|c| is_shown(state, c) && c.wormhole_in(system).is_some())
+        .map(|c| other_end(c.id, system))
+        .collect();
+    let mut quick: Vec<SystemHit> = neighbours
         .into_iter()
-        .filter(|hit| hit.id != system.0 && classify(SystemId(hit.id)) != Space::Abyssal)
-        .collect()
+        .filter(|&t| !open_holes(state, system, t).is_empty())
+        .map(hit)
+        .filter(|h| h.name.to_lowercase().starts_with(&query))
+        .collect();
+    quick.sort_by(|a, b| a.name.cmp(&b.name));
+    let rest: Vec<SystemHit> = search(&query)
+        .into_iter()
+        .filter(|h| {
+            h.id != system.0
+                && classify(SystemId(h.id)) != Space::Abyssal
+                && !quick.iter().any(|q| q.id == h.id)
+        })
+        .collect();
+    quick.extend(rest);
+    quick
+}
+
+/// The hole `id` offered for "Leads to" from a signature in `system`.
+pub(crate) fn open_hole(state: &MapState, id: ConnectionId, system: SystemId) -> Option<OpenHole> {
+    let c = hole(state, state.connections.get(&id)?);
+    let far = c.wormhole_in(other_end(id, system))?;
+    Some(OpenHole {
+        connection_id: id.to_string(),
+        first_seen: c.first_seen.into(),
+        hole_type: c
+            .wormhole_in(system)?
+            .hole_type
+            .as_ref()
+            .map(HoleType::to_string),
+        far_sig_id: far.sig_id.as_ref().map(SigId::to_string),
+    })
 }
 
 /// The name of `id`, or the ID itself when static data doesn't know it.

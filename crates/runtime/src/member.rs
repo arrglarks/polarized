@@ -5,11 +5,12 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
-    CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, HoleType,
-    HoleTypes, Homes, LastHome, MapDocument, MapId, MapName, MapState, MappedJump, MassState,
-    PasteScope, PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature, SignatureGroup,
-    SignatureKey, SkippedLine, System, SystemClasses, SystemId, Timestamp, Wormhole,
-    cascade_removal, merge, missing_cascade, parse_scan, should_map_jump, signature_cascade,
+    CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, HoleChoice,
+    HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName, MapState, MappedJump,
+    MassState, PasteScope, PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses, SystemId, Timestamp,
+    Wormhole, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
+    signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -551,16 +552,18 @@ impl Member {
             .await
     }
 
-    /// Names `target` as the system wormhole signature `key` leads to
-    /// ("Leads to", spec #100 §5.1), in one commit: see
-    /// [`MapDocument::name_unknown_system`]. Returns the connection.
-    pub async fn name_unknown_system(
+    /// Says wormhole signature `key` leads to `target` ("Leads to", spec
+    /// #100 §5), in one commit: see [`MapDocument::lead_to`]. Re-points a
+    /// sig claimed later; claims onto an open end or adds a new hole as
+    /// `choice` says.
+    pub async fn lead_to(
         &self,
         key: SignatureKey,
         target: SystemId,
+        choice: HoleChoice,
         at: Timestamp,
-    ) -> Result<ConnectionId, MemberError> {
-        self.edit(move |doc| doc.name_unknown_system(&key, target, at))
+    ) -> Result<LedTo, MemberError> {
+        self.edit(move |doc| doc.lead_to(&key, target, choice, at))
             .await
     }
 

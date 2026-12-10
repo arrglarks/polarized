@@ -59,16 +59,21 @@ export const commands = {
 	/**  Solar systems whose name starts with `query`. */
 	searchSystems: (query: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemHit[]>("search_systems", { query }, options),
 	/**
-	 *  Solar systems whose name starts with `query` that a wormhole signature
-	 *  in `system_id` can lead to: never that system, never an Abyssal one.
+	 *  Solar systems a wormhole signature in `system_id` can lead to: first
+	 *  the neighbours in map `map_id` whose connection's end there is still
+	 *  open (all of them for an empty `query`), then others whose name starts
+	 *  with `query`. Never that system, never an Abyssal one.
 	 */
-	searchLeadsTo: (systemId: number, query: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemHit[]>("search_leads_to", { systemId, query }, options),
+	searchLeadsTo: (mapId: MapId, systemId: number, query: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemHit[]>("search_leads_to", { mapId, systemId, query }, options),
 	/**
 	 *  Names `target` as the system that wormhole signature `sig_id` in
-	 *  `system_id` leads to ("Leads to"): adds the connection founded on it,
-	 *  and `target` if it is missing, in one edit.
+	 *  `system_id` leads to ("Leads to"), in one edit: re-points a sig claimed
+	 *  later, then claims it onto the connection to `target` whose end is
+	 *  open, or adds a new hole founded on it, as `pick` says. With several
+	 *  open ends and `Decide`, nothing is written and they come back to pick
+	 *  from.
 	 */
-	nameUnknownSystem: (mapId: MapId, systemId: number, sigId: string, target: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("name_unknown_system", { mapId, systemId, sigId, target }, options),
+	nameUnknownSystem: (mapId: MapId, systemId: number, sigId: string, target: number, pick: HolePick, options?: InvokeOptions) => __TAURI_INVOKE<LeadsTo>("name_unknown_system", { mapId, systemId, sigId, target, pick }, options),
 	/**  Selects `system_id` in the map, or clears the selection with `null`. */
 	selectSystem: (mapId: MapId, systemId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("select_system", { mapId, systemId }, options),
 	/**
@@ -352,6 +357,11 @@ export type FarEnd = {
 	collapsed: boolean,
 	/**  The sig ID of the wormhole on the far side, if known. */
 	far_sig_id: string | null,
+	/**
+	 *  The connection was founded on this signature (ADR 0010). Otherwise
+	 *  the signature was claimed later, and "Leads to" re-points it.
+	 */
+	founding: boolean,
 };
 
 /**  The system at a claimed signature's far end. */
@@ -364,6 +374,19 @@ export type FarSystem = {
 	label: string | null,
 	home: boolean,
 };
+
+/**  Which hole "Leads to" writes a signature onto (spec #100 §5.2). */
+export type HolePick = 
+/**
+ *  The one connection to the named system whose end is open, if there
+ *  is exactly one, or a new hole if there is none. With several,
+ *  nothing is written and the answer is [`LeadsTo::Choose`].
+ */
+{ kind: "Decide" } | 
+/**  That connection, one of a [`LeadsTo::Choose`]'s holes. */
+{ kind: "Existing"; connection_id: string } | 
+/**  A new hole, founded on the signature. */
+{ kind: "New" };
 
 /**  A hole type's static data. */
 export type HoleTypeDetails = {
@@ -409,6 +432,16 @@ export type KeepChoice = {
 
 /**  A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`]. */
 export type Kilograms = number;
+
+/**  What "Leads to" did. */
+export type LeadsTo = 
+/**  The signature was claimed onto a connection, or a new hole added. */
+{ kind: "Done" } | 
+/**
+ *  Nothing yet: several connections to the named system have their end
+ *  open. Ask again with one of them, or a new hole.
+ */
+{ kind: "Choose"; holes: OpenHole[] };
 
 /**  One map in the [`Maps`] topic. */
 export type MapEntry = {
@@ -549,6 +582,20 @@ missing: string[] } |
  *  starting connection included.
  */
 systems: number; connections: number };
+
+/**
+ *  A connection whose end in a signature's system is still open, offered
+ *  by [`LeadsTo::Choose`].
+ */
+export type OpenHole = {
+	/**  The connection, as in [`ConnectionLine::id`]. */
+	connection_id: string,
+	first_seen: UtcMillis,
+	/**  The hole type seen on its end in the signature's system, if known. */
+	hole_type: string | null,
+	/**  The sig ID claimed on its far end, if any. */
+	far_sig_id: string | null,
+};
 
 /**  The missing signatures a paste's Remove removes (#84 §6). */
 export type PastePreview = {

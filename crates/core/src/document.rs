@@ -133,9 +133,42 @@ pub enum EditError {
         signature: SignatureKey,
         by: ConnectionId,
     },
+    /// The connection's end in the system isn't open for "Leads to" to
+    /// claim: it isn't shown, doesn't join the two systems named, or
+    /// already has a sig claimed there (spec #100 §5.2).
+    NotOpen {
+        connection: ConnectionId,
+        system: SystemId,
+    },
     /// An undo record written in another epoch of the map: the document
     /// has been re-based since (ADR 0002).
     OtherEpoch,
+}
+
+/// Which hole "Leads to" writes a signature onto (spec #100 §5.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoleChoice {
+    /// The one shown connection to the named system whose end is open, if
+    /// there is exactly one; a new hole if there is none; and if there are
+    /// several, nothing yet: the member picks with [`LedTo::Choose`].
+    Decide,
+    /// That connection, which must be one of those open ends.
+    Existing(ConnectionId),
+    /// A new hole: the connection founded on the signature (ADR 0010).
+    New,
+}
+
+/// What "Leads to" did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LedTo {
+    /// Claimed the signature onto this connection already on the map.
+    Claimed(ConnectionId),
+    /// Added the connection founded on the signature.
+    Founded(ConnectionId),
+    /// Nothing written: these connections' ends are all open, so the member
+    /// picks one of them or a new hole. A hole the view merges is listed
+    /// once, by its signature-keyed ID.
+    Choose(Vec<ConnectionId>),
 }
 
 impl fmt::Display for EditError {
@@ -164,6 +197,10 @@ impl fmt::Display for EditError {
                 f,
                 "signature {} in system {} is already claimed by connection {by}",
                 signature.sig_id, signature.system_id
+            ),
+            Self::NotOpen { connection, system } => write!(
+                f,
+                "connection {connection} has no open end in system {system} to claim"
             ),
             Self::OtherEpoch => f.write_str("the map has started a new epoch since"),
         }
@@ -824,6 +861,85 @@ impl MapDocument {
             }
         }
         Ok(id)
+    }
+
+    /// "Leads to" (spec #100 §5): says wormhole signature `key` leads to
+    /// `target`. A sig claimed later by some connection is re-pointed: it is
+    /// un-claimed there first (§6.4), all in this one edit. Then, as `choice`
+    /// says, it is claimed onto a shown `key`-system–`target` connection
+    /// whose end in `key`'s system is still open
+    /// ([`MapDocument::claim_signature`]), or written as a new hole
+    /// ([`MapDocument::name_unknown_system`]). With several open ends and
+    /// [`HoleChoice::Decide`], nothing is written.
+    ///
+    /// A founding signature is refused ([`EditError::FoundingSide`]), as is
+    /// [`HoleChoice::Existing`] with a connection that isn't one of the open
+    /// ends ([`EditError::NotOpen`]).
+    pub fn lead_to(
+        &mut self,
+        key: &SignatureKey,
+        target: SystemId,
+        choice: HoleChoice,
+        at: Timestamp,
+    ) -> Result<LedTo, EditError> {
+        self.require_signature(key)?;
+        ConnectionId::new(key.system_id, target).map_err(EditError::SelfConnection)?;
+        let mut state = self.state().map_err(|_| EditError::NotInitialised)?;
+        if let Some(c) = state
+            .connections
+            .values()
+            .find(|c| c.id.founding_signature() == Some(key))
+        {
+            return Err(EditError::FoundingSide {
+                connection: c.id,
+                system: key.system_id,
+            });
+        }
+        // Where the sig is claimed now, cleared as it will be before the
+        // open ends are looked for.
+        let mut claimants = Vec::new();
+        for c in state.connections.values_mut() {
+            if let Some(w) = c.wormhole_in_mut(key.system_id)
+                && w.sig_id == Some(key.sig_id)
+            {
+                w.sig_id = None;
+                claimants.push(c.id);
+            }
+        }
+        let open = crate::hole::open_holes(&state, key.system_id, target);
+        let onto = match choice {
+            HoleChoice::Decide => match open.as_slice() {
+                [] => None,
+                [one] => Some(*one),
+                _ => return Ok(LedTo::Choose(open)),
+            },
+            HoleChoice::Existing(id) => {
+                let listed =
+                    |o: &ConnectionId| *o == id || crate::hole::merged_twin(&state, o) == Some(id);
+                if !open.iter().any(listed) {
+                    return Err(EditError::NotOpen {
+                        connection: id,
+                        system: key.system_id,
+                    });
+                }
+                Some(id)
+            }
+            HoleChoice::New => None,
+        };
+        let connections = self.collection(CONNECTIONS)?;
+        for id in claimants {
+            let side = side_of(id, key.system_id)?;
+            self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
+        }
+        match onto {
+            Some(id) => {
+                self.claim_signature(id, key)?;
+                Ok(LedTo::Claimed(id))
+            }
+            None => self
+                .name_unknown_system(key, target, at)
+                .map(LedTo::Founded),
+        }
     }
 
     /// Maps a jump through a wormhole from `from` to `to` at `at` (spec #100

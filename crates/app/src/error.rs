@@ -133,7 +133,8 @@ impl From<MemberError> for CommandError {
                 | EditError::SelfConnection(_)
                 | EditError::NotAnEnd { .. }
                 | EditError::FoundingSide { .. }
-                | EditError::AlreadyClaimed { .. },
+                | EditError::AlreadyClaimed { .. }
+                | EditError::NotOpen { .. },
             ) => Self::new(ErrorKind::InvalidArgument, e),
             MemberError::Edit(_) | MemberError::Read(_) => Self::new(ErrorKind::Map, e),
         }

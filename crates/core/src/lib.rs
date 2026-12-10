@@ -36,10 +36,10 @@ pub use connection::{
     SelfConnection, Wormhole,
 };
 pub use document::{
-    EditError, Heads, LoadError, MapDocument, MapState, MappedJump, MarkOp, PeerSyncState,
-    ReadError, SyncError,
+    EditError, Heads, HoleChoice, LedTo, LoadError, MapDocument, MapState, MappedJump, MarkOp,
+    PeerSyncState, ReadError, SyncError,
 };
-pub use hole::{merged_hole, merged_twin};
+pub use hole::{merged_hole, merged_twin, open_holes};
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use scan::{
     ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,
