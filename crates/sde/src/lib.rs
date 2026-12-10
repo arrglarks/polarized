@@ -341,6 +341,14 @@ impl HoleTypes for Sde {
     fn lookup(&self, hole_type: &HoleType) -> Option<HoleTypeInfo> {
         self.hole_type(hole_type).and_then(|h| h.info)
     }
+
+    fn longest_lifetime(&self) -> Duration {
+        self.hole_types
+            .iter()
+            .filter_map(|h| h.info.map(|i| i.lifetime))
+            .max()
+            .unwrap_or_default()
+    }
 }
 
 /// `core`'s class for an SDE `wormholeClassID`.

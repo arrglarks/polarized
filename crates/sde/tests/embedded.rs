@@ -96,6 +96,11 @@ fn h296_has_its_lifetime_mass_and_target() {
 }
 
 #[test]
+fn the_longest_wormhole_lifetime_is_two_days() {
+    assert_eq!(sde().longest_lifetime(), Duration::from_secs(48 * 3600));
+}
+
+#[test]
 fn k162_is_a_known_type_with_no_lifetime_mass_or_target_of_its_own() {
     let k162 = sde().hole_type(&hole("K162")).unwrap();
     assert_eq!(k162.type_id, 30831);

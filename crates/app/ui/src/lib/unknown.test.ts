@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { UnknownSystem } from "./bindings";
-import { ghostBadge, ghostType } from "./unknown";
+import { ghostBadge, ghostType, isExpired } from "./unknown";
 import { connectionLabel, lifeState } from "./wormhole";
 
 const H = 60 * 60 * 1000;
@@ -13,6 +13,7 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
     hole_type: null,
     leads_to: null,
     first_seen: T0,
+    expires_at: T0 + 48 * H,
     reported: { eol: null, mass: null },
     estimate: null,
     ...over,
@@ -48,5 +49,17 @@ describe("the line to an unknown system", () => {
   test("has no label with nothing to go on", () => {
     expect(lifeState(unknown(), T0)).toBe("unknown");
     expect(connectionLabel(unknown(), T0)).toBe("");
+  });
+});
+
+describe("an expired signature", () => {
+  test("is expired from its expiry on, exactly", () => {
+    const u = unknown();
+    expect(isExpired(u, T0 + 48 * H - 1)).toBe(false);
+    expect(isExpired(u, T0 + 48 * H)).toBe(true);
+  });
+
+  test("never expires when Rust gives it no expiry, as for a claimed signature", () => {
+    expect(isExpired({ expires_at: null }, Number.MAX_SAFE_INTEGER)).toBe(false);
   });
 });

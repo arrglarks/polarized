@@ -133,6 +133,7 @@ describe("unknown systems", () => {
     hole_type: null,
     leads_to: null,
     first_seen: 0,
+    expires_at: 1000,
     reported: { eol: null, mass: null },
     estimate: null,
   };
@@ -164,6 +165,18 @@ describe("unknown systems", () => {
     expect(lines.map((e) => [e.source, e.target])).toEqual([[String(NEXT), ghost.id]]);
     expect(lines[0].selectable).toBe(false);
     expect(edges.filter((e) => e.type === "connection")).toHaveLength(2);
+  });
+
+  test("an expired one has no ghost card and no line, while its system keeps its connections", () => {
+    const { nodes, edges } = flowGraph(ghostView, null, null, 1000);
+
+    expect(ghosts(nodes)).toEqual([]);
+    expect(edges.filter((e) => e.type === "unknown")).toEqual([]);
+    expect(edges.filter((e) => e.type === "connection")).toHaveLength(2);
+  });
+
+  test("is shown until the moment it expires", () => {
+    expect(ghosts(flowGraph(ghostView, null, null, 999).nodes)).toHaveLength(1);
   });
 
   test("an open one is outlined while the selected system stays selected", () => {
