@@ -25,6 +25,11 @@
 //! reads (now or at earlier [`Heads`]), save/load, and sync as opaque byte
 //! messages per [`PeerSyncState`]. It knows nothing about transports.
 
+// `fixtures` adds edits that skip the document's rules (#115). Runtime's and
+// app's `fixtures` features turn this one on, so this guards them too.
+#[cfg(all(feature = "fixtures", not(debug_assertions)))]
+compile_error!("the `fixtures` feature is for tests of debug builds only");
+
 pub use actor::ActorId;
 pub use cascade::{
     Cascade, CascadeError, Mark, Marked, MissingCascade, PasteScope, Removal, Removed,
