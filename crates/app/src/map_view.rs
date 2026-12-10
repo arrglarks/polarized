@@ -7,14 +7,14 @@ use std::time::Duration;
 use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
     PasteScope, SigId, SignatureKey, SystemId, Timestamp, Wormhole, cascade_removal, claimed_by,
-    is_shown, missing_cascade, signature_cascade, sparing_signatures,
+    is_shown, missing_cascade, signature_cascade, sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
     ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice, Kilograms,
     MapView, MassReport, PastePreview, RemovalPreview, Reported, SignatureLine, Static, SystemCard,
-    SystemHit, WormholeLine,
+    SystemHit, UnknownSystem, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -85,12 +85,20 @@ pub(crate) fn build(
         .filter(|c| is_shown(state, c))
         .map(|c| connection_line(c, eol_threshold))
         .collect();
+    let unknowns = unknown_systems(state)
+        .filter(|sig| systems.iter().any(|s| s.id == sig.system_id.0))
+        .map(|sig| UnknownSystem {
+            system: sig.system_id.0,
+            sig_id: sig.sig_id.to_string(),
+        })
+        .collect();
     MapView {
         map_id: map_id.into(),
         name: state.meta.name.to_string(),
         homes: homes.iter().map(|h| h.0).collect(),
         systems,
         connections,
+        unknowns,
         selected,
         removal: None,
     }
@@ -414,9 +422,12 @@ fn effect_name(kind: EffectKind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    //! What the view shows of removed systems and connections (ADR 0011).
+    //! What the view shows of removed systems and connections (ADR 0011),
+    //! and of unknown systems (ADR 0009).
 
-    use polarized_core::{ActorId, Homes, MapDocument, MapName, System};
+    use polarized_core::{
+        ActorId, Homes, MapDocument, MapName, ScanGroup, Signature, SignatureGroup, System,
+    };
 
     use super::*;
 
@@ -537,8 +548,6 @@ mod tests {
 
     #[test]
     fn a_signature_leads_nowhere_through_a_hidden_connection() {
-        use polarized_core::{ScanGroup, Signature, SignatureGroup};
-
         let mut doc = chain();
         for (system, sig) in [(A, "ABC-123"), (B, "DEF-456")] {
             doc.upsert_signature(&Signature {
@@ -576,6 +585,114 @@ mod tests {
         let v = view(&doc, None);
         assert_eq!(leads(&v, A), None);
         assert_eq!(leads(&v, B), None);
+    }
+
+    fn add_sig(doc: &mut MapDocument, system: SystemId, sig: &str, group: SignatureGroup) {
+        doc.upsert_signature(&Signature {
+            system_id: system,
+            sig_id: SigId::parse(sig).unwrap(),
+            scan_group: ScanGroup::CosmicSignature,
+            group,
+            name: None,
+            signal_strength: 100.0,
+            created_at: T,
+            updated_at: T,
+        })
+        .unwrap();
+    }
+
+    fn claim(doc: &mut MapDocument, connection: ConnectionId, system: SystemId, sig: &str) {
+        let w = Wormhole {
+            sig_id: Some(SigId::parse(sig).unwrap()),
+            hole_type: None,
+        };
+        doc.set_wormhole(connection, system, &w).unwrap();
+    }
+
+    fn unknowns(view: &MapView) -> Vec<(u32, &str)> {
+        view.unknowns
+            .iter()
+            .map(|u| (u.system, u.sig_id.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn each_unclaimed_wormhole_signature_has_an_unknown_system() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        add_sig(&mut doc, A, "DEF-456", SignatureGroup::Data);
+        add_sig(&mut doc, A, "GHI-789", SignatureGroup::Unknown);
+        add_sig(&mut doc, B, "JKL-012", SignatureGroup::Wormhole);
+
+        let v = view(&doc, None);
+        assert_eq!(unknowns(&v), [(A.0, "ABC-123"), (B.0, "JKL-012")]);
+    }
+
+    #[test]
+    fn a_claimed_signature_has_no_unknown_system() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        add_sig(&mut doc, B, "DEF-456", SignatureGroup::Wormhole);
+        // Claimed on A's side of A - B.
+        claim(&mut doc, id(A, B), A, "ABC-123");
+        // B's DEF-456 is named only on A's side of HOME - A, not on B's.
+        claim(&mut doc, id(HOME, A), A, "DEF-456");
+
+        let v = view(&doc, None);
+        assert_eq!(unknowns(&v), [(B.0, "DEF-456")]);
+    }
+
+    #[test]
+    fn claims_by_collapsed_and_removed_connections_count() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        add_sig(&mut doc, B, "DEF-456", SignatureGroup::Wormhole);
+        claim(&mut doc, id(HOME, A), A, "ABC-123");
+        claim(&mut doc, id(B, C), B, "DEF-456");
+        doc.mark_collapsed(id(HOME, A), T).unwrap();
+        doc.mark_connection_removed(id(B, C), T).unwrap();
+
+        let v = view(&doc, None);
+        assert!(unknowns(&v).is_empty());
+    }
+
+    #[test]
+    fn a_founding_signature_has_no_unknown_system() {
+        let mut doc = chain();
+        add_sig(&mut doc, C, "ABC-123", SignatureGroup::Wormhole);
+        let founding = SignatureKey {
+            system_id: C,
+            sig_id: SigId::parse("ABC-123").unwrap(),
+        };
+        doc.add_connection_by_id(ConnectionId::founded(C, HOME, founding).unwrap(), T)
+            .unwrap();
+
+        let v = view(&doc, None);
+        assert!(unknowns(&v).is_empty());
+    }
+
+    #[test]
+    fn a_hidden_system_shows_no_unknown_systems() {
+        let mut doc = chain();
+        add_sig(&mut doc, C, "ABC-123", SignatureGroup::Wormhole);
+        doc.mark_system_removed(C, T).unwrap();
+
+        let v = view(&doc, None);
+        assert!(unknowns(&v).is_empty());
+    }
+
+    #[test]
+    fn removing_the_signature_removes_its_unknown_system() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        doc.remove_signature(&SignatureKey {
+            system_id: A,
+            sig_id: SigId::parse("ABC-123").unwrap(),
+        })
+        .unwrap();
+
+        let v = view(&doc, None);
+        assert!(unknowns(&v).is_empty());
     }
 
     #[test]

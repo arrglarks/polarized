@@ -120,6 +120,7 @@ pub use polarized_core::{
     SignatureGroup, SignatureKey, SkippedLine, SystemId, TargetClass, Timestamp, Wormhole,
     cascade_removal, cascade_removal_from, claimed_by, estimate, is_shown,
     looks_like_scanner_paste, missing_cascade, pair_info, signature_cascade, sparing_signatures,
+    unknown_systems,
 };
 pub use polarized_net::{
     BoxFuture, BoxedStream, CharacterPresence, Invite, InviteError, Listener, Location,

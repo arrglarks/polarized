@@ -19,10 +19,12 @@
     withCharacters,
     withOutline,
     withRemoval,
-    type ConnectionPath,
+    type MapEdge,
+    type MapNode,
     type Outline,
-    type SystemNode,
+    type UnknownNode,
   } from "./flow";
+  import { unknownKey } from "./layout";
   import { isTextEntry } from "./paste";
   import { placePresence } from "./presence";
   import PresenceList from "./PresenceList.svelte";
@@ -31,6 +33,9 @@
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
+  import UnknownCard from "./UnknownCard.svelte";
+  import UnknownPanel from "./UnknownPanel.svelte";
+  import UnknownPathLine from "./UnknownPath.svelte";
   import { FIT_VIEW, viewports } from "./viewports";
 
   let { view, onError }: { view: MapView; onError: (e: unknown) => void } =
@@ -40,8 +45,11 @@
   // once per map: the canvas is rebuilt when the map changes.
   const savedViewport = $derived(viewports.get(view.map_id));
 
-  const nodeTypes: NodeTypes = { system: SystemNodeCard };
-  const edgeTypes: EdgeTypes = { connection: ConnectionPathLine };
+  const nodeTypes: NodeTypes = { system: SystemNodeCard, unknown: UnknownCard };
+  const edgeTypes: EdgeTypes = {
+    connection: ConnectionPathLine,
+    unknown: UnknownPathLine,
+  };
 
   // One local 1 s tick drives every countdown on the map.
   onMount(useClock);
@@ -53,6 +61,14 @@
     view.connections.find((c) => c.id === openConnection) ?? null,
   );
 
+  // The unknown system whose panel is open, by `unknownKey`. Local too: it
+  // doesn't change the selected system, so pastes still go to its parent.
+  // Its panel closes by itself once the signature is claimed or removed.
+  let openUnknown = $state<string | null>(null);
+  const unknown = $derived(
+    view.unknowns.find((u) => unknownKey(u) === openUnknown) ?? null,
+  );
+
   // The selected system lives in Rust: the paste target, which follows your
   // character's jumps; a click shows here before the push.
   // svelte-ignore state_referenced_locally
@@ -60,8 +76,8 @@
   $effect(() => {
     selected = view.selected;
   });
-  let nodes = $state.raw<SystemNode[]>([]);
-  let edges = $state.raw<ConnectionPath[]>([]);
+  let nodes = $state.raw<MapNode[]>([]);
+  let edges = $state.raw<MapEdge[]>([]);
 
   // Where your characters and your peers' are. Rust says which are stale;
   // a stale peer's age counts up on the clock's tick.
@@ -83,10 +99,10 @@
     view.systems.find((s) => s.id === selected) ?? null,
   );
 
-  // Lay the whole map out again on every push. Reads `view` and `selected`,
-  // writes `nodes` and `edges`, so the writes are untracked.
+  // Lay the whole map out again on every push. Reads `view`, `selected` and
+  // `openUnknown`, writes `nodes` and `edges`, so the writes are untracked.
   $effect(() => {
-    const graph = flowGraph(view, selected);
+    const graph = flowGraph(view, selected, unknown ? openUnknown : null);
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
       const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
@@ -119,6 +135,7 @@
 
   async function select(systemId: number | null) {
     openConnection = null;
+    openUnknown = null;
     selected = systemId;
     try {
       await commands.selectSystem(view.map_id, systemId);
@@ -161,7 +178,9 @@
 
 <div
   class="map-view"
-  class:with-panel={selectedCard !== null || connectionLine !== null}
+  class:with-panel={selectedCard !== null ||
+    connectionLine !== null ||
+    unknown !== null}
 >
   <div class="toolbar">
     <div class="tool">
@@ -217,9 +236,20 @@
           selectionKey={null}
           multiSelectionKey={null}
           proOptions={{ hideAttribution: true }}
-          onnodeclick={({ node }) => select(Number(node.id))}
+          onnodeclick={({ node }) => {
+            if (node.type === "unknown") {
+              openConnection = null;
+              openUnknown = unknownKey((node as UnknownNode).data.unknown);
+            } else {
+              select(Number(node.id));
+            }
+          }}
           onpaneclick={() => select(null)}
-          onedgeclick={({ edge }) => (openConnection = edge.id)}
+          onedgeclick={({ edge }) => {
+            if (edge.type !== "connection") return;
+            openUnknown = null;
+            openConnection = edge.id;
+          }}
         >
           <Background gap={24} />
           <Controls showLock={false} fitViewOptions={FIT_VIEW} />
@@ -238,6 +268,13 @@
         {onError}
       />
     {/key}
+  {:else if unknown}
+    <UnknownPanel
+      {unknown}
+      systemName={nameOf(unknown.system)}
+      onSelectSystem={() => select(unknown.system)}
+      onClose={() => (openUnknown = null)}
+    />
   {:else if selectedCard}
     {#key selectedCard.id}
       <SystemPanel
@@ -364,6 +401,17 @@
   .canvas :global(.svelte-flow__edge.removing .svelte-flow__edge-path) {
     stroke: var(--danger);
     stroke-dasharray: 6 4;
+  }
+
+  /* The line to an unknown system: dashed, unlabelled, and not clickable. */
+  .canvas :global(.svelte-flow__edge-path.unknown-line) {
+    stroke-dasharray: 2 4;
+    opacity: 0.6;
+  }
+
+  .canvas :global(.svelte-flow__edge-unknown) {
+    cursor: default;
+    pointer-events: none;
   }
 
   .canvas :global(.svelte-flow__edge.cross-link path) {

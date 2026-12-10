@@ -11,18 +11,33 @@
  *   other connection is a cross-link and doesn't affect positions.
  * - Collapsed connections count like open ones, so collapsing a hole doesn't
  *   make the chain jump.
+ * - Each unknown system is a leaf child of its system, laid out like a system
+ *   card (#102). A single system with unknown systems is a small tree.
  * - Systems no home reaches go in a group below the chains: connected ones as
  *   their own small trees, single pinned systems in rows.
- * - Everything is sorted by system ID before dagre runs, so input order never
- *   matters.
+ * - Everything is sorted by system ID (and unknown systems by sig ID) before
+ *   dagre runs, so input order never matters.
  */
 import dagre from "@dagrejs/dagre";
+
+/** An unknown system, identified by its signature's system and sig ID. */
+export interface UnknownRef {
+  system: number;
+  sig_id: string;
+}
+
+/** The key of unknown system `u` in [`Layout.unknowns`]: `system/sig ID`. */
+export function unknownKey(u: UnknownRef): string {
+  return `${u.system}/${u.sig_id}`;
+}
 
 export interface LayoutInput {
   /** Home systems in the map's home-list order. */
   homes: number[];
   systems: { id: number }[];
   connections: { id: string; a: number; b: number; collapsed: boolean }[];
+  /** Unknown systems; those of a system not in `systems` are left out. */
+  unknowns: UnknownRef[];
 }
 
 export interface Position {
@@ -43,6 +58,8 @@ export interface LaidEdge {
 export interface Layout {
   /** Top-left corner of each system's card. */
   positions: Record<number, Position>;
+  /** Top-left corner of each unknown system's card, by [`unknownKey`]. */
+  unknowns: Record<string, Position>;
   /** Every connection between two shown systems, ordered by ID. */
   edges: LaidEdge[];
 }
@@ -60,6 +77,8 @@ const ROW_LENGTH = 6;
 interface Tree {
   members: number[];
   edges: [number, number][];
+  /** The members' unknown systems, sorted. */
+  leaves: UnknownRef[];
 }
 
 export function layout(input: LayoutInput): Layout {
@@ -81,7 +100,7 @@ export function layout(input: LayoutInput): Layout {
   const parent = new Map<number, number>();
   const visited = new Set<number>();
   const spanningTree = (root: number): Tree => {
-    const tree: Tree = { members: [root], edges: [] };
+    const tree: Tree = { members: [root], edges: [], leaves: [] };
     visited.add(root);
     for (let i = 0; i < tree.members.length; i++) {
       const at = tree.members[i];
@@ -97,26 +116,41 @@ export function layout(input: LayoutInput): Layout {
     return tree;
   };
 
-  const chains = [...homes].map(spanningTree);
+  // Each tree's unknown systems hang off their own systems.
+  const unknowns = input.unknowns
+    .filter((u) => shown.has(u.system))
+    .sort((p, q) => p.system - q.system || compare(p.sig_id, q.sig_id));
+  const withLeaves = (tree: Tree): Tree => {
+    const members = new Set(tree.members);
+    return { ...tree, leaves: unknowns.filter((u) => members.has(u.system)) };
+  };
+
+  const chains = [...homes].map(spanningTree).map(withLeaves);
   const others: Tree[] = [];
   for (const id of ids) {
-    if (!visited.has(id)) others.push(spanningTree(id));
+    if (!visited.has(id)) others.push(withLeaves(spanningTree(id)));
   }
+  const isSingle = (t: Tree) => t.members.length === 1 && t.leaves.length === 0;
 
   const positions: Record<number, Position> = {};
+  const unknownPositions: Record<string, Position> = {};
   let y = 0;
   const place = (tree: Tree) => {
     const placed = layoutTree(tree);
     let height = 0;
-    for (const [id, p] of placed) {
+    for (const [id, p] of placed.systems) {
       positions[id] = { x: p.x, y: p.y + y };
+      height = Math.max(height, p.y + CARD.height);
+    }
+    for (const [key, p] of placed.unknowns) {
+      unknownPositions[key] = { x: p.x, y: p.y + y };
       height = Math.max(height, p.y + CARD.height);
     }
     y += height + GROUP_GAP;
   };
   chains.forEach(place);
-  others.filter((t) => t.members.length > 1).forEach(place);
-  const singles = others.filter((t) => t.members.length === 1).map((t) => t.members[0]);
+  others.filter((t) => !isSingle(t)).forEach(place);
+  const singles = others.filter(isSingle).map((t) => t.members[0]);
   singles.forEach((id, i) => {
     const row = Math.floor(i / ROW_LENGTH);
     positions[id] = {
@@ -140,28 +174,49 @@ export function layout(input: LayoutInput): Layout {
       : { ...common, source: c.high, target: c.low, crossLink: true };
   });
 
-  return { positions, edges };
+  return { positions, unknowns: unknownPositions, edges };
 }
 
-/** Lays out one tree with dagre, with its top-left corner at (0, 0). */
-function layoutTree(tree: Tree): Map<number, Position> {
+/**
+ * Lays out one tree with dagre, with its top-left corner at (0, 0): its
+ * systems by ID, and its unknown systems by key.
+ */
+function layoutTree(tree: Tree): {
+  systems: Map<number, Position>;
+  unknowns: Map<string, Position>;
+} {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: "LR", nodesep: NODE_SEP, ranksep: RANK_SEP });
   g.setDefaultEdgeLabel(() => ({}));
-  for (const id of [...tree.members].sort(byNumber)) {
-    g.setNode(String(id), { width: CARD.width, height: CARD.height });
-  }
+  // A new label per node: dagre writes each node's position into it.
+  const card = () => ({ width: CARD.width, height: CARD.height });
+  // Unknown systems' node names can't clash with a system ID's.
+  const leafNode = (u: UnknownRef) => `?${unknownKey(u)}`;
+  for (const id of [...tree.members].sort(byNumber)) g.setNode(String(id), card());
+  for (const u of tree.leaves) g.setNode(leafNode(u), card());
   const edges = [...tree.edges].sort((p, q) => p[0] - q[0] || p[1] - q[1]);
   for (const [from, to] of edges) g.setEdge(String(from), String(to));
+  for (const u of tree.leaves) g.setEdge(String(u.system), leafNode(u));
   dagre.layout(g);
 
-  const corners = tree.members.map((id) => {
-    const n = g.node(String(id));
-    return [id, { x: n.x - CARD.width / 2, y: n.y - CARD.height / 2 }] as const;
-  });
-  const minX = Math.min(...corners.map(([, p]) => p.x));
-  const minY = Math.min(...corners.map(([, p]) => p.y));
-  return new Map(corners.map(([id, p]) => [id, { x: p.x - minX, y: p.y - minY }]));
+  const corner = (name: string): Position => {
+    const n = g.node(name);
+    return { x: n.x - CARD.width / 2, y: n.y - CARD.height / 2 };
+  };
+  const systems = tree.members.map((id) => [id, corner(String(id))] as const);
+  const leaves = tree.leaves.map((u) => [unknownKey(u), corner(leafNode(u))] as const);
+  const all = [...systems, ...leaves].map(([, p]) => p);
+  const minX = Math.min(...all.map((p) => p.x));
+  const minY = Math.min(...all.map((p) => p.y));
+  const shift = (p: Position) => ({ x: p.x - minX, y: p.y - minY });
+  return {
+    systems: new Map(systems.map(([id, p]) => [id, shift(p)])),
+    unknowns: new Map(leaves.map(([key, p]) => [key, shift(p)])),
+  };
+}
+
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function byNumber(a: number, b: number): number {
