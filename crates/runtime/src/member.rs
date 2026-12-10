@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use polarized_core::{
     CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, HoleChoice,
     HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName, MapState, MappedJump,
-    MassState, PasteScope, PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature,
+    MassState, PasteScope, PeerSyncState, Removal, Removed, Repoint, ScanGroup, SigId, Signature,
     SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses, SystemId, Timestamp,
     Wormhole, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
     signature_cascade,
@@ -673,6 +673,21 @@ impl Member {
             Ok(missing_cascade(state, system, &sig_ids)?.removal())
         })
         .await
+    }
+
+    /// Corrects founding signature `key` ("Leads to" on its row, spec #100
+    /// §8): a cascade removal from the connection founded on it that keeps
+    /// the signature, and, as `repoint` says, the new place it leads or
+    /// "Unknown", in one commit (see [`MapDocument::repoint_founding`]).
+    /// Returns what was written, for undo.
+    pub async fn repoint_founding(
+        &self,
+        key: SignatureKey,
+        repoint: Repoint,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.edit(move |doc| doc.repoint_founding(&key, repoint, at))
+            .await
     }
 
     /// Writes the [`Removal`] that `plan` works out from the current map, in

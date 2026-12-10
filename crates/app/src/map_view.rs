@@ -8,15 +8,16 @@ use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
     PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, Timestamp,
     Wormhole, cascade_removal, claimed_by, classify, is_claimed, is_shown, merged_hole,
-    merged_twin, missing_cascade, open_holes, signature_cascade, signature_expires_at,
-    sparing_signatures, unknown_systems,
+    merged_twin, missing_cascade, open_holes, repoint_cascade, signature_cascade,
+    signature_expires_at, sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
     ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice, Kilograms,
-    MapView, MassReport, OpenHole, PastePreview, RemovalPreview, Reported, SeenReports,
-    SignatureLine, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
+    MapView, MassReport, OpenHole, PastePreview, RemovalPreview, RepointPreview, Reported,
+    SeenReports, SignatureLine, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis,
+    WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -171,6 +172,34 @@ pub(crate) fn signature_removal_preview(
     ))
 }
 
+/// The preview of correcting founding signature `key` (spec #100 §8):
+/// the cascade removal from the connection founded on it, read from the
+/// signature's system, worked out as if it already led to `target` (or
+/// with `None`, "Unknown"). The signature is kept.
+pub(crate) fn repoint_preview(
+    state: &MapState,
+    key: &SignatureKey,
+    target: Option<SystemId>,
+) -> Result<RemovalPreview, CascadeError> {
+    let cascade = repoint_cascade(state, key, target)?;
+    let start = *cascade
+        .starts
+        .iter()
+        .find(|s| s.founding_signature() == Some(key))
+        .expect("a re-point starts from the connection founded on the signature");
+    let mut removal = preview(
+        start,
+        key.system_id,
+        Some(key.sig_id.to_string()),
+        Some(&cascade),
+        None,
+    );
+    removal.repoint = Some(RepointPreview {
+        to: target.map(|t| t.0),
+    });
+    Ok(removal)
+}
+
 /// The preview of a paste's Remove of the missing signatures `sig_ids` of
 /// `system` (#84 §6): what those `scope` takes take together: all of them,
 /// or only those that take no systems. Read from `system`;
@@ -233,6 +262,7 @@ fn preview(
         lone_pins: cascade.map(|c| ids(&c.lone_pins)).unwrap_or_default(),
         keep: choice,
         paste: None,
+        repoint: None,
     }
 }
 
@@ -551,7 +581,7 @@ mod tests {
     //! and of unknown systems (ADR 0009).
 
     use polarized_core::{
-        ActorId, Homes, MapDocument, MapName, ScanGroup, Signature, SignatureGroup, System,
+        ActorId, Homes, MapDocument, MapName, Repoint, ScanGroup, Signature, SignatureGroup, System,
     };
 
     use super::*;
@@ -795,11 +825,17 @@ mod tests {
             system_id: C,
             sig_id: SigId::parse("ABC-123").unwrap(),
         };
-        doc.add_connection_by_id(ConnectionId::founded(C, HOME, founding).unwrap(), T)
-            .unwrap();
+        doc.name_unknown_system(&founding, HOME, T).unwrap();
 
         let v = view(&doc, None);
         assert!(unknowns(&v).is_empty());
+
+        // "Unknown" clears the claim on its removed connection (spec #100
+        // §8.2): the unknown system comes back.
+        doc.repoint_founding(&founding, Repoint::Unknown, T)
+            .unwrap()
+            .unwrap();
+        assert_eq!(unknowns(&view(&doc, None)).len(), 1);
     }
 
     #[test]

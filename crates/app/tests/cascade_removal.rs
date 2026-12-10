@@ -118,6 +118,7 @@ async fn the_preview_shows_what_goes_and_cancel_leaves_the_map_untouched() {
             lone_pins: vec![D],
             keep: None,
             paste: None,
+            repoint: None,
         })
     );
     // Nothing is written by a preview.

@@ -1,0 +1,193 @@
+//! Correcting a founding signature (spec #100 §8): "Leads to" on its row
+//! previews a cascade removal from the connection founded on it that keeps
+//! the signature; Remove writes it with the new place it leads, or with
+//! none for "Unknown", and the undo toast takes it all back.
+
+use std::any::Any;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use polarized_app::topic::{
+    HolePick, LeadsTo, MapView, Notice, RepointPreview, ScanGroup, SignatureGroup, UiMapId,
+};
+use polarized_app::{Login, Shell, Sink, UiEvent};
+use polarized_esi::fake::{MemoryKeychain, NoBrowser};
+use polarized_esi::{EsiConfig, SsoConfig};
+
+const HOME: u32 = 31000709;
+const A: u32 = 31000007;
+const B: u32 = 31000023;
+const C: u32 = 31000001;
+const X: u32 = 31000010;
+
+#[derive(Default)]
+struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
+
+impl Sink for Recorder {
+    fn emit<E: UiEvent>(&self, event: &E) {
+        self.0
+            .lock()
+            .unwrap()
+            .push((E::NAME, Box::new(event.clone())));
+    }
+}
+
+impl Recorder {
+    fn all<E: UiEvent>(&self) -> Vec<E> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, _)| *name == E::NAME)
+            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
+            .collect()
+    }
+}
+
+fn offline_login() -> Login {
+    Login {
+        config: SsoConfig::eve("unused"),
+        esi: EsiConfig::eve(),
+        keychain: Arc::new(MemoryKeychain::default()),
+        browser: Arc::new(NoBrowser),
+    }
+}
+
+/// HOME - A, A's wormhole signature ABC-123 named as leading to B, and
+/// B - C beyond.
+async fn chain(dir: &Path) -> (Shell<Recorder>, UiMapId) {
+    let shell = Shell::open(dir, Recorder::default(), offline_login())
+        .await
+        .unwrap();
+    let id = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(id.clone(), HOME).await.unwrap();
+    shell.connect(id.clone(), HOME, A).await.unwrap();
+    shell
+        .set_signature(
+            id.clone(),
+            A,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    let named = lead(&shell, &id, B).await;
+    assert_eq!(named, LeadsTo::Done);
+    shell.connect(id.clone(), B, C).await.unwrap();
+    (shell, id)
+}
+
+async fn lead(shell: &Shell<Recorder>, id: &UiMapId, target: u32) -> LeadsTo {
+    shell
+        .name_unknown_system(id.clone(), A, "ABC-123".into(), target, HolePick::Decide)
+        .await
+        .unwrap()
+}
+
+fn founded(to: u32) -> String {
+    format!("{}:{}@{A}/ABC-123", A.min(to), A.max(to))
+}
+
+async fn view(shell: &Shell<Recorder>) -> MapView {
+    shell.get_active_map_view().await.unwrap().map.unwrap()
+}
+
+fn shown(view: &MapView) -> Vec<u32> {
+    let mut ids: Vec<u32> = view.systems.iter().map(|s| s.id).collect();
+    ids.sort();
+    ids
+}
+
+fn last_token(shell: &Shell<Recorder>) -> u32 {
+    match shell.sink().all::<Notice>().last() {
+        Some(Notice::Removed { token, .. }) => *token,
+        other => panic!("expected a Removed notice, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+
+    assert_eq!(lead(&shell, &id, X).await, LeadsTo::Previewing);
+
+    let v = view(&shell).await;
+    let preview = v.removal.clone().expect("the map previews the removal");
+    assert_eq!(preview.connection, founded(B));
+    assert_eq!((preview.from, preview.to), (A, B));
+    assert_eq!(preview.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(preview.systems, vec![C, B], "ordered by ID");
+    assert_eq!(preview.repoint, Some(RepointPreview { to: Some(X) }));
+    assert!(shown(&v).contains(&B), "nothing written yet");
+
+    shell.confirm_removal(id.clone()).await.unwrap();
+
+    let v = view(&shell).await;
+    assert!(v.removal.is_none());
+    assert_eq!(shown(&v), vec![A, X, HOME], "B and C are gone");
+    let row = &v.systems.iter().find(|s| s.id == A).unwrap().signatures[0];
+    assert_eq!(row.sig_id, "ABC-123", "the signature is kept");
+    let far = row.far_end.as_ref().unwrap();
+    assert_eq!((far.system.id, far.founding), (X, true));
+
+    shell
+        .undo_removal(id.clone(), last_token(&shell))
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    assert!(v.connections.iter().all(|c| c.id != founded(X)));
+    let row = &v.systems.iter().find(|s| s.id == A).unwrap().signatures[0];
+    assert_eq!(row.far_end.as_ref().unwrap().system.id, B);
+    assert!(shown(&v).contains(&C));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn re_pointing_where_it_already_leads_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+
+    assert_eq!(lead(&shell, &id, B).await, LeadsTo::Done);
+
+    assert!(view(&shell).await.removal.is_none());
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn choosing_unknown_previews_then_brings_the_unknown_system_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+
+    shell
+        .lead_to_unknown(id.clone(), A, "ABC-123".into())
+        .await
+        .unwrap();
+
+    let preview = view(&shell).await.removal.unwrap();
+    assert_eq!(preview.repoint, Some(RepointPreview { to: None }));
+    assert_eq!(preview.connection, founded(B));
+
+    shell.confirm_removal(id.clone()).await.unwrap();
+
+    let v = view(&shell).await;
+    assert_eq!(v.unknowns.len(), 1);
+    assert_eq!(
+        (v.unknowns[0].system, v.unknowns[0].sig_id.as_str()),
+        (A, "ABC-123")
+    );
+    assert!(!shown(&v).contains(&B));
+
+    shell
+        .undo_removal(id.clone(), last_token(&shell))
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    assert!(v.unknowns.is_empty(), "the claim is restored");
+    assert!(shown(&v).contains(&B));
+    shell.shutdown().await;
+}

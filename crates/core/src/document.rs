@@ -48,7 +48,9 @@ use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarVal
 use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
-use crate::cascade::{Mark, Marked, Removal, Removed, is_shown};
+use crate::cascade::{
+    CascadeError, Mark, Marked, Removal, Removed, founded_on, is_shown, repoint_cascade,
+};
 use crate::connection::{
     Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
 };
@@ -156,6 +158,20 @@ pub enum HoleChoice {
     Existing(ConnectionId),
     /// A new hole: the connection founded on the signature (ADR 0010).
     New,
+}
+
+/// What a founding signature is corrected to (spec #100 §8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repoint {
+    /// It leads to `target`: claimed onto `onto`, a connection to `target`
+    /// whose end in the signature's system is open, or with `onto` `None`
+    /// a new hole founded on it.
+    To {
+        target: SystemId,
+        onto: Option<ConnectionId>,
+    },
+    /// "Unknown": it leads nowhere known, so its unknown system comes back.
+    Unknown,
 }
 
 /// What "Leads to" did.
@@ -691,7 +707,114 @@ impl MapDocument {
             epoch: self.id.epoch,
             marks,
             signatures,
+            at,
+            cleared_claims: Vec::new(),
+            written_claims: Vec::new(),
+            added: Vec::new(),
         })
+    }
+
+    /// Corrects founding signature `key` (spec #100 §8), in this one edit: a
+    /// cascade removal from the connection founded on it (and its merged
+    /// twin) that keeps the signature, worked out by [`repoint_cascade`].
+    ///
+    /// - [`Repoint::To`] then names `target` as where it leads: claimed onto
+    ///   `onto`, which must be one of the open ends "Leads to" offers
+    ///   ([`EditError::NotOpen`] otherwise), or with `onto` `None` written
+    ///   as a new hole founded on it ([`MapDocument::name_unknown_system`]).
+    ///   Re-pointing it to the system it already leads to writes nothing.
+    /// - [`Repoint::Unknown`] also clears the sig on the removed
+    ///   connection's end, so its unknown system comes back.
+    ///
+    /// Returns what was written, for [`MapDocument::undo_removal`]. The
+    /// cascade's refusal ([`CascadeError::NotClaimed`] if no shown
+    /// connection is founded on `key`) writes nothing.
+    pub fn repoint_founding(
+        &mut self,
+        key: &SignatureKey,
+        repoint: Repoint,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, EditError> {
+        self.require_signature(key)?;
+        let target = match repoint {
+            Repoint::Unknown => None,
+            Repoint::To { target, .. } => {
+                ConnectionId::new(key.system_id, target).map_err(EditError::SelfConnection)?;
+                Some(target)
+            }
+        };
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let cascade = match repoint_cascade(&state, key, target) {
+            Ok(cascade) => cascade,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        let unchanged = Removed {
+            epoch: self.id.epoch,
+            marks: Vec::new(),
+            signatures: Vec::new(),
+            at,
+            cleared_claims: Vec::new(),
+            written_claims: Vec::new(),
+            added: Vec::new(),
+        };
+        if let Some(target) = target
+            && cascade
+                .starts
+                .iter()
+                .any(|s| s.low() == target || s.high() == target)
+        {
+            return Ok(Ok(unchanged));
+        }
+        if let Repoint::To {
+            target,
+            onto: Some(id),
+        } = repoint
+        {
+            let listed =
+                |o: &ConnectionId| *o == id || crate::hole::merged_twin(&state, o) == Some(id);
+            if !crate::hole::open_holes(&state, key.system_id, target)
+                .iter()
+                .any(listed)
+            {
+                return Err(EditError::NotOpen {
+                    connection: id,
+                    system: key.system_id,
+                });
+            }
+        }
+        let removal = Removal {
+            systems: cascade.systems,
+            connections: cascade.connections,
+            signatures: Default::default(),
+        };
+        let mut removed = self.remove(&removal, at)?;
+        match repoint {
+            Repoint::Unknown => {
+                let connections = self.collection(CONNECTIONS)?;
+                for &id in &cascade.starts {
+                    let holds = state.connections[&id]
+                        .wormhole_in(key.system_id)
+                        .is_some_and(|w| w.sig_id == Some(key.sig_id));
+                    if holds {
+                        let side = side_of(id, key.system_id)?;
+                        self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
+                        removed.cleared_claims.push((id, *key));
+                    }
+                }
+            }
+            Repoint::To { onto: Some(id), .. } => {
+                let signatures = self.require_signature(key)?;
+                for hole in self.claimable_side(id, key.system_id)? {
+                    self.write_claim(hole, key, &signatures)?;
+                    removed.written_claims.push((hole, *key));
+                }
+            }
+            Repoint::To { target, onto: None } => {
+                let id = self.name_unknown_system(key, target, at)?;
+                removed.added.push(id);
+            }
+        }
+        Ok(Ok(removed))
     }
 
     /// Undoes what [`MapDocument::remove`] wrote (#84 §7), as far as nothing
@@ -733,6 +856,34 @@ impl MapDocument {
             if !present.signatures.contains_key(&signature.key()) {
                 self.upsert_signature(signature)?;
                 self.put_signature_facts(signature)?;
+            }
+        }
+        let holds = |id: &ConnectionId, key: &SignatureKey| {
+            present
+                .connections
+                .get(id)
+                .and_then(|c| c.wormhole_in(key.system_id))
+                .map(|w| w.sig_id)
+        };
+        for (id, key) in &removed.cleared_claims {
+            if holds(id, key) == Some(None) {
+                let side = side_of(*id, key.system_id)?;
+                self.put(
+                    &connections,
+                    &format!("{id}/{side}_sig"),
+                    key.sig_id.as_str(),
+                );
+            }
+        }
+        for (id, key) in &removed.written_claims {
+            if holds(id, key) == Some(Some(key.sig_id)) {
+                let side = side_of(*id, key.system_id)?;
+                self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
+            }
+        }
+        for &id in &removed.added {
+            if present.connections.contains_key(&id) {
+                self.put(&connections, &removed_at_key(id), removed.at.0);
             }
         }
         Ok(())
@@ -885,13 +1036,9 @@ impl MapDocument {
         self.require_signature(key)?;
         ConnectionId::new(key.system_id, target).map_err(EditError::SelfConnection)?;
         let mut state = self.state().map_err(|_| EditError::NotInitialised)?;
-        if let Some(c) = state
-            .connections
-            .values()
-            .find(|c| c.id.founding_signature() == Some(key))
-        {
+        if let Some(connection) = founded_on(&state, key) {
             return Err(EditError::FoundingSide {
-                connection: c.id,
+                connection,
                 system: key.system_id,
             });
         }
@@ -1019,9 +1166,8 @@ impl MapDocument {
             .values()
             .find(|c| {
                 !holes.contains(&c.id)
-                    && (c.id.founding_signature() == Some(key)
-                        || c.wormhole_in(key.system_id)
-                            .is_some_and(|w| w.sig_id == Some(key.sig_id)))
+                    && c.wormhole_in(key.system_id)
+                        .is_some_and(|w| w.sig_id == Some(key.sig_id))
             })
             .map(|c| c.id);
         if let Some(by) = by {

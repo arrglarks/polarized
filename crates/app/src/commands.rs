@@ -220,7 +220,8 @@ pub async fn search_leads_to(
 /// later, then claims it onto the connection to `target` whose end is
 /// open, or adds a new hole founded on it, as `pick` says. With several
 /// open ends and `Decide`, nothing is written and they come back to pick
-/// from.
+/// from. On a founding signature nothing is written yet: the map previews
+/// the cascade removal that re-points it, and `confirm_removal` writes it.
 #[tauri::command]
 #[specta::specta]
 pub async fn name_unknown_system(
@@ -234,6 +235,21 @@ pub async fn name_unknown_system(
     shell
         .name_unknown_system(map_id, system_id, sig_id, target, pick)
         .await
+}
+
+/// "Unknown" on wormhole signature `sig_id`'s row in `system_id`. A
+/// founding signature previews the cascade removal from its connection that
+/// keeps the signature, written by `confirm_removal`; a sig claimed later is
+/// un-claimed at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn lead_to_unknown(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+) -> Result<(), CommandError> {
+    shell.lead_to_unknown(map_id, system_id, sig_id).await
 }
 
 /// Selects `system_id` in the map, or clears the selection with `null`.

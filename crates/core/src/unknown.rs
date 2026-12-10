@@ -10,15 +10,15 @@ use crate::system::SystemId;
 use crate::time::Timestamp;
 use crate::wormhole::{HoleTypes, SystemClasses, signature_expires_at};
 
-/// Whether a connection's wormhole in `key`'s system claims `key`'s sig ID,
-/// or a connection was founded on it (ADR 0010). Collapsed and removed
-/// connections count: they keep claiming their signatures (ADR 0009,
-/// ADR 0011).
+/// Whether a connection's wormhole in `key`'s system claims `key`'s sig ID.
+/// Collapsed and removed connections count: they keep claiming their
+/// signatures (ADR 0009, ADR 0011). A connection founded on it (ADR 0010)
+/// claims it the same way, until choosing "Unknown" clears its end (spec
+/// #100 §8.2).
 pub fn is_claimed(state: &MapState, key: &SignatureKey) -> bool {
     state.connections.values().any(|c| {
-        c.id.founding_signature() == Some(key)
-            || c.wormhole_in(key.system_id)
-                .is_some_and(|w| w.sig_id.as_ref() == Some(&key.sig_id))
+        c.wormhole_in(key.system_id)
+            .is_some_and(|w| w.sig_id.as_ref() == Some(&key.sig_id))
     })
 }
 

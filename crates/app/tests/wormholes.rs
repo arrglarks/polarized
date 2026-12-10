@@ -811,7 +811,7 @@ async fn leads_to_re_points_a_sig_claimed_later_but_not_a_founding_one() {
         .unwrap();
     assert_eq!(bare.b_wormhole.sig_id, None, "un-claimed from the old hole");
 
-    let e = shell
+    let outcome = shell
         .name_unknown_system(
             map.clone(),
             J123555,
@@ -820,11 +820,11 @@ async fn leads_to_re_points_a_sig_claimed_later_but_not_a_founding_one() {
             HolePick::Decide,
         )
         .await
-        .unwrap_err();
+        .unwrap();
     assert_eq!(
-        e.kind,
-        ErrorKind::InvalidArgument,
-        "a founding sig is fixed otherwise"
+        outcome,
+        LeadsTo::Previewing,
+        "a founding sig is re-pointed by a cascade removal"
     );
     shell.shutdown().await;
 }

@@ -1,7 +1,10 @@
 <script lang="ts">
   // "Leads to" (spec #100 §5): names the system a wormhole signature leads
   // to. Rust claims it onto the one connection there whose end is open, or
-  // adds a new hole; with several open ends, the member picks here.
+  // adds a new hole; with several open ends, the member picks here. On a
+  // founding signature (spec #100 §8), naming another system or "Unknown"
+  // previews the cascade removal of its connection on the map instead, and
+  // Remove in the bar over the map writes it.
   import {
     commands,
     type HolePick,
@@ -18,6 +21,7 @@
     mapId,
     system,
     sigId,
+    founding = false,
     run,
     onDone,
   }: {
@@ -25,9 +29,13 @@
     /** The system the signature is in. */
     system: number;
     sigId: string;
+    /** The signature founded its connection: it can be set back to
+     * "Unknown" here too. */
+    founding?: boolean;
     /** Runs an edit, showing its error if it fails. */
     run: (edit: () => Promise<unknown>) => Promise<void>;
-    /** Called once the signature leads somewhere. */
+    /** Called once the signature leads somewhere, or its correction is
+     * previewed on the map. */
     onDone?: () => void;
   } = $props();
 
@@ -54,6 +62,15 @@
       onDone?.();
     }
   }
+
+  async function unknown() {
+    let ok = false;
+    await run(async () => {
+      await commands.leadToUnknown(mapId, system, sigId);
+      ok = true;
+    });
+    if (ok) onDone?.();
+  }
 </script>
 
 {#if choosing === null}
@@ -64,6 +81,9 @@
     search={(q) => commands.searchLeadsTo(mapId, system, q)}
     onPick={(hit) => name(hit, { kind: "Decide" })}
   />
+  {#if founding}
+    <button class="unknown" onclick={unknown}>Unknown</button>
+  {/if}
 {:else}
   {@const target = choosing.target}
   <div class="choose" role="group" aria-label="Which hole to {target.name}?">
@@ -99,6 +119,10 @@
 
   .choose button {
     text-align: left;
+  }
+
+  .unknown {
+    justify-self: start;
   }
 
   .choose .cancel {
