@@ -35,6 +35,7 @@ The build creates installers for your platform under `target/release/bundle/`: `
 
 - Polarized keeps its data in the OS's app data directory under `io.github.arrglarks.polarized`. On Linux that's `~/.local/share/io.github.arrglarks.polarized`, on macOS `~/Library/Application Support/io.github.arrglarks.polarized`, and on Windows `%APPDATA%\io.github.arrglarks.polarized`.
 - Logging in a character opens EVE SSO in your default browser, which then redirects to `http://localhost:52746/callback`. No other program can be using port 52746 during a login.
+- On Linux, logins are kept in the Secret Service, so a provider such as GNOME Keyring, KWallet, or KeePassXC (with Secret Service integration enabled) has to be running and unlocked. Desktops like GNOME and KDE start one; tiling window managers such as Hyprland, Sway and i3 usually don't. To check for one, run `busctl --user list | grep org.freedesktop.secrets`. If nothing is listed, logging in fails and the character isn't logged in. Start a provider, then log in again; you don't need to restart Polarized.
 - To use your own EVE developer application instead of Polarized's registered one, set `POLARIZED_SSO_CLIENT_ID` when you build or run the app. The application needs the callback URL above and the location scopes.
 
 ## Crate layout

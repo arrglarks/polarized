@@ -4757,12 +4757,14 @@ dependencies = [
  "opener",
  "polarized-esi",
  "reqwest",
+ "secret-service",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
  "url",
  "windows-native-keyring-store",
+ "zbus",
  "zbus-secret-service-keyring-store",
 ]
 

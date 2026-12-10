@@ -22,13 +22,37 @@ pub trait Keychain: Send + Sync + 'static {
 
 /// The keychain couldn't be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeychainError(pub String);
+pub enum KeychainError {
+    /// No keychain service is available, such as no Secret Service provider
+    /// running on Linux. Holds the platform's own words, which the
+    /// [`Display`](fmt::Display) text leaves out in favour of the fix.
+    Unavailable(String),
+    /// The keychain is there but the call failed. Holds why.
+    Failed(String),
+}
 
 impl fmt::Display for KeychainError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the OS keychain failed: {}", self.0)
+        match self {
+            Self::Unavailable(_) => f.write_str(NO_KEYCHAIN),
+            Self::Failed(why) => write!(f, "the OS keychain failed: {why}"),
+        }
     }
 }
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+const NO_KEYCHAIN: &str = "no keychain service is running. Polarized keeps logins in a \
+    Secret Service provider, such as GNOME Keyring, KWallet, or KeePassXC with Secret \
+    Service integration enabled; start one and unlock it";
+
+#[cfg(not(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+)))]
+const NO_KEYCHAIN: &str = "no keychain service is available";
 
 impl std::error::Error for KeychainError {}
 
@@ -128,7 +152,59 @@ impl Keychain for OsKeychain {
 }
 
 fn error(e: keyring_core::Error) -> KeychainError {
-    KeychainError(e.to_string())
+    let missing = match &e {
+        keyring_core::Error::NoDefaultStore => true,
+        keyring_core::Error::PlatformFailure(p) | keyring_core::Error::NoStorageAccess(p) => {
+            no_keychain_service(p.as_ref())
+        }
+        _ => false,
+    };
+    if missing {
+        KeychainError::Unavailable(e.to_string())
+    } else {
+        KeychainError::Failed(e.to_string())
+    }
+}
+
+/// Whether a platform error says there is no keychain service to talk to:
+/// no D-Bus session, or nothing on it providing `org.freedesktop.secrets`.
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+fn no_keychain_service(e: &(dyn std::error::Error + 'static)) -> bool {
+    use secret_service::Error as Ss;
+    use zbus::fdo::Error as Fdo;
+
+    fn fdo(e: &Fdo) -> bool {
+        matches!(e, Fdo::ServiceUnknown(_) | Fdo::NameHasNoOwner(_))
+    }
+    fn zbus(e: &zbus::Error) -> bool {
+        match e {
+            zbus::Error::MethodError(name, _, _) => matches!(
+                name.as_str(),
+                "org.freedesktop.DBus.Error.ServiceUnknown"
+                    | "org.freedesktop.DBus.Error.NameHasNoOwner"
+            ),
+            zbus::Error::FDO(e) => fdo(e),
+            _ => false,
+        }
+    }
+
+    match e.downcast_ref::<Ss>() {
+        Some(Ss::Unavailable) => true,
+        Some(Ss::Zbus(e)) => zbus(e),
+        Some(Ss::ZbusFdo(e)) => fdo(e),
+        _ => false,
+    }
+}
+
+#[cfg(not(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+)))]
+fn no_keychain_service(_: &(dyn std::error::Error + 'static)) -> bool {
+    false
 }
 
 #[cfg(target_os = "macos")]
@@ -194,6 +270,58 @@ mod tests {
             2,
             "a working store is kept"
         );
+    }
+
+    fn failing_with(e: fn() -> Error) -> OsKeychain {
+        OsKeychain::with_opener(move || Err(e()))
+    }
+
+    fn saving(keychain: &OsKeychain) -> KeychainError {
+        keychain
+            .save(7, &RefreshToken::new("refresh-secret".into()))
+            .unwrap_err()
+    }
+
+    #[test]
+    fn no_store_at_all_is_a_missing_keychain() {
+        let keychain = failing_with(|| Error::NoDefaultStore);
+
+        assert!(matches!(saving(&keychain), KeychainError::Unavailable(_)));
+    }
+
+    #[test]
+    fn other_failures_are_not_a_missing_keychain() {
+        let keychain = failing_with(|| Error::PlatformFailure("disk full".into()));
+
+        assert_eq!(
+            saving(&keychain),
+            KeychainError::Failed("Platform failure: disk full".into())
+        );
+    }
+
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
+    #[test]
+    fn no_secret_service_provider_is_a_missing_keychain() {
+        let no_session =
+            failing_with(|| Error::PlatformFailure(Box::new(secret_service::Error::Unavailable)));
+        let no_provider = failing_with(|| {
+            Error::PlatformFailure(Box::new(secret_service::Error::Zbus(
+                zbus::fdo::Error::ServiceUnknown(
+                    "The name org.freedesktop.secrets was not provided by any .service files"
+                        .into(),
+                )
+                .into(),
+            )))
+        });
+
+        assert!(matches!(saving(&no_session), KeychainError::Unavailable(_)));
+        assert!(matches!(
+            saving(&no_provider),
+            KeychainError::Unavailable(_)
+        ));
     }
 
     #[test]

@@ -187,7 +187,7 @@ impl Characters {
                 return Err(LoginError::Cancelled);
             }
         };
-        saved.map_err(|e| LoginError::Keychain(e.0))?;
+        saved.map_err(LoginError::Keychain)?;
         let state = CharacterState {
             id: session.character_id,
             name: session.name.clone(),

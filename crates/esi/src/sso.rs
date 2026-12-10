@@ -112,8 +112,9 @@ pub enum LoginError {
     /// The token request failed.
     Token(String),
     Jwt(JwtError),
-    /// The refresh token couldn't be stored.
-    Keychain(String),
+    /// The refresh token couldn't be stored, so the character wasn't logged
+    /// in.
+    Keychain(crate::KeychainError),
 }
 
 impl fmt::Display for LoginError {
@@ -134,7 +135,17 @@ impl fmt::Display for LoginError {
             Self::Denied(why) => write!(f, "EVE SSO refused the login: {why}"),
             Self::Token(why) => write!(f, "EVE SSO didn't issue tokens: {why}"),
             Self::Jwt(e) => e.fmt(f),
-            Self::Keychain(e) => write!(f, "the login couldn't be saved in the keychain: {e}"),
+            Self::Keychain(e) => {
+                let next = match e {
+                    crate::KeychainError::Unavailable(_) => ", then log in again",
+                    crate::KeychainError::Failed(_) => "; fix that, then log in again",
+                };
+                write!(
+                    f,
+                    "the character wasn't logged in, because its login couldn't be saved: \
+                     {e}{next}"
+                )
+            }
         }
     }
 }
