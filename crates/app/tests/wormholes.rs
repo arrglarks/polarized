@@ -533,3 +533,58 @@ async fn the_leads_to_search_leaves_out_the_signatures_own_system() {
     assert_eq!(hits.iter().map(|h| h.id).collect::<Vec<_>>(), [J105443]);
     shell.shutdown().await;
 }
+
+// ----- Claiming a signature in the Connection panel (#107) -----
+
+#[tokio::test]
+async fn a_signature_is_claimed_and_un_claimed_from_the_connection_panel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+    let conn = format!("{J105443}:{J123555}");
+    // J123555 is the high end.
+    assert_eq!(line(&shell).await.b_wormhole.claimable, ["ABC-123"]);
+
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, Some("ABC-123".into()))
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    assert!(v.unknowns.is_empty());
+    let end = &v.connections[0].b_wormhole;
+    assert_eq!(end.sig_id.as_deref(), Some("ABC-123"));
+    assert!(end.claimable.is_empty(), "a claimed sig is never offered");
+
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, None)
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    assert_eq!(v.unknowns.len(), 1, "its unknown system comes back");
+    assert_eq!(v.connections[0].b_wormhole.sig_id, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_claim_takes_only_a_signature_of_that_end_on_the_map() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+    let conn = format!("{J105443}:{J123555}");
+
+    for (system, sig) in [
+        (J123555, "XYZ-999"),
+        (J105443, "ABC-123"),
+        (J123555, "nope"),
+    ] {
+        let e = shell
+            .claim_signature(map.clone(), conn.clone(), system, Some(sig.into()))
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::InvalidArgument, "{system} {sig}");
+    }
+    assert_eq!(view(&shell).await.unknowns.len(), 1);
+    shell.shutdown().await;
+}
