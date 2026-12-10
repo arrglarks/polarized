@@ -11,7 +11,7 @@
   import { clock } from "./clock.svelte";
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
-  import { eolThreshold } from "./eolThreshold";
+  import { useEolThreshold } from "./eolThreshold";
   import { connectionLabel, lifeState } from "./wormhole";
 
   let {
@@ -37,8 +37,8 @@
   );
   const line = $derived(data!.line);
   const life = $derived(lifeState(line, clock.now));
-  const threshold = eolThreshold();
-  const text = $derived(connectionLabel(line, clock.now, threshold()));
+  const thresholdMinutes = useEolThreshold();
+  const text = $derived(connectionLabel(line, clock.now, thresholdMinutes()));
   const mass = $derived(line.reported.mass?.mass ?? null);
   // A sig on this line is claimed for another connection too (spec #100 §9).
   const conflict = $derived(isConflicted(line));

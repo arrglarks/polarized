@@ -61,10 +61,14 @@ export function connectionLabel(
   if (e !== null) {
     if (state === "fresh") {
       const left = e.eol_at - now;
-      if (eolThresholdMinutes === undefined || left <= eolThresholdMinutes * 60_000)
-        parts.push(`EOL in ${countdown(left)}`);
-    } else if (state === "eol") parts.push(`EOL · ${countdown(e.expires_at - now)}`);
-    else parts.push("likely expired");
+      const near =
+        eolThresholdMinutes === undefined || left <= eolThresholdMinutes * 60_000;
+      if (near) parts.push(`EOL in ${countdown(left)}`);
+    } else if (state === "eol") {
+      parts.push(`EOL · ${countdown(e.expires_at - now)}`);
+    } else {
+      parts.push("likely expired");
+    }
   }
   const mass = line.reported.mass;
   if (mass !== null) parts.push(MASS[mass.mass]);

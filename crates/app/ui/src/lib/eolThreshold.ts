@@ -5,4 +5,5 @@
  */
 import { createContext } from "svelte";
 
-export const [eolThreshold, provideEolThreshold] = createContext<() => number>();
+export const [useEolThreshold, provideEolThreshold] =
+  createContext<() => number>();
