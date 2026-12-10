@@ -5,7 +5,9 @@ use tauri::{AppHandle, State};
 
 use crate::error::CommandError;
 use crate::shell::Shell;
-use crate::topic::{self, CharacterEntry, CharacterId, MapEntry, SystemHit, UiMapId};
+use crate::topic::{
+    self, CharacterEntry, CharacterId, ConnectionPick, LeadsTo, MapEntry, SystemHit, UiMapId,
+};
 
 type AppShell<'a> = State<'a, Shell<AppHandle>>;
 
@@ -198,6 +200,74 @@ pub fn search_systems(shell: AppShell<'_>, query: String) -> Vec<SystemHit> {
     shell.search_systems(query)
 }
 
+/// Solar systems a wormhole signature in `system_id` can lead to: first
+/// the neighbours in map `map_id` whose connection's end there is still
+/// open (all of them for an empty `query`), then others whose name starts
+/// with `query`. Never that system, never an Abyssal one.
+#[tauri::command]
+#[specta::specta]
+pub async fn search_leads_to(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    query: String,
+) -> Result<Vec<SystemHit>, CommandError> {
+    shell.search_leads_to(map_id, system_id, query).await
+}
+
+/// Names `target` as the system that wormhole signature `sig_id` in
+/// `system_id` leads to ("Leads to"), in one edit: re-points a sig claimed
+/// later, then claims it onto the connection to `target` whose end is
+/// open, or adds a new hole founded on it, as `pick` says. With several
+/// open ends and `Decide`, nothing is written and they come back to pick
+/// from. On a founding signature nothing is written yet: the map previews
+/// the cascade removal that re-points it, and `confirm_removal` writes it.
+#[tauri::command]
+#[specta::specta]
+pub async fn lead_to(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    target: u32,
+    pick: ConnectionPick,
+) -> Result<LeadsTo, CommandError> {
+    shell.lead_to(map_id, system_id, sig_id, target, pick).await
+}
+
+/// "Unknown" on wormhole signature `sig_id`'s row in `system_id`. A
+/// founding signature previews the cascade removal from its connection that
+/// keeps the signature, written by `confirm_removal`; a sig claimed later is
+/// un-claimed at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn lead_to_unknown(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+) -> Result<(), CommandError> {
+    shell.lead_to_unknown(map_id, system_id, sig_id).await
+}
+
+/// The fix on conflicted signature `sig_id`'s row in `system_id` (spec #100
+/// §9.5): keeps connection `keep`'s claim, or none with `null`. Previews a
+/// cascade removal when a claimant founded on the signature loses;
+/// otherwise un-claims the losers at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_conflict(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    keep: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .resolve_conflict(map_id, system_id, sig_id, keep)
+        .await
+}
+
 /// Selects `system_id` in the map, or clears the selection with `null`.
 #[tauri::command]
 #[specta::specta]
@@ -272,7 +342,8 @@ pub async fn preview_missing_removal(
 }
 
 /// Sets the sig ID and hole type of the wormhole in `system_id` at one end
-/// of `connection` (`"low:high"`). Blank values clear them.
+/// of `connection` (its ID, as in `ConnectionLine::id`). Blank values clear
+/// them.
 #[tauri::command]
 #[specta::specta]
 pub async fn set_wormhole(
@@ -285,6 +356,55 @@ pub async fn set_wormhole(
 ) -> Result<(), CommandError> {
     shell
         .set_wormhole(map_id, connection, system_id, sig_id, hole_type)
+        .await
+}
+
+/// Sets the hole type of the wormhole in `system_id` at one end of
+/// `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
+/// alone. Blank clears it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_hole_type(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    system_id: u32,
+    hole_type: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_hole_type(map_id, connection, system_id, hole_type)
+        .await
+}
+
+/// Claims wormhole signature `sig_id` in `system_id` for `connection` (its
+/// ID, as in `ConnectionLine::id`), carrying over what was seen on it.
+/// `null` or blank un-claims the sig claimed at that end.
+#[tauri::command]
+#[specta::specta]
+pub async fn claim_signature(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    system_id: u32,
+    sig_id: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .claim_signature(map_id, connection, system_id, sig_id)
+        .await
+}
+
+/// Dismisses the signature prompt about `connection`'s end in `system_id`,
+/// claiming nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn dismiss_signature_prompt(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    system_id: u32,
+) -> Result<(), CommandError> {
+    shell
+        .dismiss_signature_prompt(map_id, connection, system_id)
         .await
 }
 
@@ -311,6 +431,51 @@ pub async fn report_mass(
     shell.report_mass(map_id, connection, mass).await
 }
 
+/// Sets the hole type seen on an unknown system's wormhole signature
+/// (`sig_id` in `system_id`). Blank clears it; it must be a real type.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_signature_hole(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    hole_type: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_signature_hole(map_id, system_id, sig_id, hole_type)
+        .await
+}
+
+/// Records that an unknown system's wormhole (signature `sig_id` in
+/// `system_id`) was seen at end of life just now.
+#[tauri::command]
+#[specta::specta]
+pub async fn report_signature_eol(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+) -> Result<(), CommandError> {
+    shell.report_signature_eol(map_id, system_id, sig_id).await
+}
+
+/// Records that an unknown system's wormhole (signature `sig_id` in
+/// `system_id`) was seen with its mass reduced or critical just now.
+#[tauri::command]
+#[specta::specta]
+pub async fn report_signature_mass(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    mass: topic::MassState,
+) -> Result<(), CommandError> {
+    shell
+        .report_signature_mass(map_id, system_id, sig_id, mass)
+        .await
+}
+
 /// Marks a connection collapsed. It stays on the map with no estimate.
 #[tauri::command]
 #[specta::specta]
@@ -322,9 +487,10 @@ pub async fn mark_collapsed(
     shell.mark_collapsed(map_id, connection).await
 }
 
-/// Previews removing a connection (`"low:high"`) by hand: the view's
-/// `removal` shows what it takes. `keep` is the end to keep when neither end
-/// reaches a home. Nothing is written until `confirm_removal`.
+/// Previews removing a connection (its ID, as in `ConnectionLine::id`) by
+/// hand: the view's `removal` shows what it takes. `keep` is the end to keep
+/// when neither end reaches a home. Nothing is written until
+/// `confirm_removal`.
 #[tauri::command]
 #[specta::specta]
 pub async fn preview_connection_removal(

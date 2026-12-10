@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use polarized_runtime::{ConnectionId, HoleType, SigId, SystemId};
+use polarized_runtime::{ConnectionId, HoleType, SigId, SignatureKey, SystemId};
 use polarized_sde::Sde;
 
 use crate::error::{CommandError, ErrorKind};
@@ -37,13 +37,23 @@ pub(crate) fn blank_to_none(text: Option<String>) -> Option<String> {
     text.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
-/// `text` (`"low:high"`) as a connection ID.
 /// Parses the sig IDs `ids`, such as `ABC-123`.
 pub(crate) fn sig_ids(ids: &[String]) -> Result<BTreeSet<SigId>, CommandError> {
     ids.iter().map(|id| Ok(SigId::parse(id)?)).collect()
 }
 
+/// `text` (`"low:high"` or `"low:high@<system>/<sig ID>"`, as the map view
+/// sends it) as a connection ID.
 pub(crate) fn connection_id(text: &str) -> Result<ConnectionId, CommandError> {
     text.parse()
         .map_err(|e| CommandError::new(ErrorKind::InvalidArgument, e))
+}
+
+/// The key of signature `sig_id` (such as `ABC-123`) in system `system`,
+/// which static data must know.
+pub(crate) fn signature_key(system: u32, sig_id: &str) -> Result<SignatureKey, CommandError> {
+    Ok(SignatureKey {
+        system_id: known_system(system)?,
+        sig_id: SigId::parse(sig_id.trim())?,
+    })
 }

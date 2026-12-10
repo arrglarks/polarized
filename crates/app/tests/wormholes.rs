@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
-    ActiveMapView, ConnectionLine, Installation, MapView, MassState, UiMapId, UtcMillis,
+    ActiveMapView, ConnectionLine, ConnectionPick, Installation, LeadsTo, MapView, MassState,
+    ScanGroup, SignatureGroup, UiMapId, UnknownSystem, UtcMillis,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -112,6 +113,46 @@ async fn a_hole_type_gives_a_countdown_from_first_seen() {
     assert_eq!(details.max_mass_kg.0, 3_300_000_000);
     assert_eq!(details.max_jump_mass_kg.0, 2_000_000_000);
     assert_eq!(details.leads_to.as_deref(), Some("C5"));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn setting_a_hole_type_leaves_the_claimed_sig_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = with_connection(tmp.path()).await;
+    shell
+        .set_signature(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, Some("ABC-123".into()))
+        .await
+        .unwrap();
+
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("h296".into()))
+        .await
+        .unwrap();
+
+    let end = line(&shell).await.b_wormhole;
+    assert_eq!(end.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(end.hole_type.as_deref(), Some("H296"));
+
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("".into()))
+        .await
+        .unwrap();
+
+    let end = line(&shell).await.b_wormhole;
+    assert_eq!(end.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(end.hole_type, None);
     shell.shutdown().await;
 }
 
@@ -374,4 +415,459 @@ async fn wait_for_view(shell: &Shell<Recorder>, done: impl Fn(&ConnectionLine) -
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+}
+
+// ----- What is seen on an unknown system's signature (#103) -----
+
+/// A shell with an active map holding J123555 and its unclaimed wormhole
+/// signature ABC-123: an unknown system.
+async fn with_unknown(dir: &Path) -> (Shell<Recorder>, UiMapId) {
+    let shell = open(dir).await;
+    let id = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(id.clone(), J123555).await.unwrap();
+    shell
+        .set_signature(
+            id.clone(),
+            J123555,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    (shell, id)
+}
+
+async fn unknown(shell: &Shell<Recorder>) -> UnknownSystem {
+    view(shell).await.unknowns.into_iter().next().unwrap()
+}
+
+#[tokio::test]
+async fn an_unknown_systems_hole_type_and_reports_are_set_from_its_panel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("h296".into()))
+        .await
+        .unwrap();
+    shell
+        .report_signature_eol(map.clone(), J123555, "ABC-123".into())
+        .await
+        .unwrap();
+    shell
+        .report_signature_mass(map.clone(), J123555, "ABC-123".into(), MassState::Critical)
+        .await
+        .unwrap();
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type.as_deref(), Some("H296"));
+    assert_eq!(u.leads_to.as_deref(), Some("C5"));
+    let eol = u.reported.eol.expect("EOL was reported");
+    assert_eq!(u.reported.mass.map(|m| m.mass), Some(MassState::Critical));
+    // A reported EOL caps the 24 h lifetime at four hours from the report.
+    assert_eq!(u.estimate.unwrap().expires_at.0, eol.0 + 4 * HOUR);
+
+    // A blank type clears it.
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some(" ".into()))
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type, None);
+    assert_eq!(u.leads_to, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unknown_system_takes_only_real_hole_types_and_real_signatures() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    let e = shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("Q999".into()))
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    let e = shell
+        .report_signature_eol(map.clone(), J123555, "XYZ-999".into())
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    let e = shell
+        .report_signature_mass(map.clone(), J123555, "nonsense".into(), MassState::Reduced)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    assert_eq!(unknown(&shell).await.hole_type, None);
+    shell.shutdown().await;
+}
+
+// ----- Naming an unknown system's system by hand ("Leads to", #105) -----
+
+#[tokio::test]
+async fn naming_an_unknown_system_maps_its_hole_and_the_row_shows_the_far_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("h296".into()))
+        .await
+        .unwrap();
+    let first_seen = unknown(&shell).await.first_seen;
+    let before = view(&shell).await;
+    let row = &before.systems[0].signatures[0];
+    assert!(row.unknown, "an unclaimed wormhole signature can be named");
+
+    shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J105443,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    assert!(v.unknowns.is_empty());
+    assert!(v.systems.iter().any(|s| s.id == J105443));
+    let line = &v.connections[0];
+    assert_eq!(line.id, format!("{J105443}:{J123555}@{J123555}/ABC-123"));
+    assert_eq!(line.first_seen, first_seen);
+    assert_eq!(line.b_wormhole.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(line.b_wormhole.hole_type.as_deref(), Some("H296"));
+    let home = v.systems.iter().find(|s| s.id == J123555).unwrap();
+    let row = &home.signatures[0];
+    assert!(!row.unknown);
+    let far = row.far_end.as_ref().expect("the row shows the far end");
+    assert_eq!(far.system.id, J105443);
+    assert_eq!(far.connection_id, line.id);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unknown_system_cannot_be_named_after_its_own_system_or_no_system() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    for target in [J123555, 32_000_001] {
+        let e = shell
+            .lead_to(
+                map.clone(),
+                J123555,
+                "ABC-123".into(),
+                target,
+                ConnectionPick::Decide,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    }
+    let e = shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "XYZ-999".into(),
+            J105443,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    assert_eq!(view(&shell).await.unknowns.len(), 1);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_leads_to_search_leaves_out_the_signatures_own_system() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    assert_eq!(shell.search_systems("J123555".into()).len(), 1);
+    assert!(
+        shell
+            .search_leads_to(map.clone(), J123555, "J123555".into())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let hits = shell
+        .search_leads_to(map.clone(), J123555, "j105443".into())
+        .await
+        .unwrap();
+    assert_eq!(hits.iter().map(|h| h.id).collect::<Vec<_>>(), [J105443]);
+    shell.shutdown().await;
+}
+
+// ----- Claiming a signature in the Connection panel (#107) -----
+
+#[tokio::test]
+async fn a_signature_is_claimed_and_un_claimed_from_the_connection_panel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+    let conn = format!("{J105443}:{J123555}");
+    // J123555 is the high end.
+    assert_eq!(line(&shell).await.b_wormhole.claimable, ["ABC-123"]);
+
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, Some("ABC-123".into()))
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    assert!(v.unknowns.is_empty());
+    let end = &v.connections[0].b_wormhole;
+    assert_eq!(end.sig_id.as_deref(), Some("ABC-123"));
+    assert!(end.claimable.is_empty(), "a claimed sig is never offered");
+
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, None)
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    assert_eq!(v.unknowns.len(), 1, "its unknown system comes back");
+    assert_eq!(v.connections[0].b_wormhole.sig_id, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_claim_takes_only_a_signature_of_that_end_on_the_map() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+    let conn = format!("{J105443}:{J123555}");
+
+    for (system, sig) in [
+        (J123555, "XYZ-999"),
+        (J105443, "ABC-123"),
+        (J123555, "nope"),
+    ] {
+        let e = shell
+            .claim_signature(map.clone(), conn.clone(), system, Some(sig.into()))
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::InvalidArgument, "{system} {sig}");
+    }
+    assert_eq!(view(&shell).await.unknowns.len(), 1);
+    shell.shutdown().await;
+}
+
+// ----- "Leads to" claims onto an existing connection (#108) -----
+
+async fn add_wormhole_sig(shell: &Shell<Recorder>, map: &UiMapId, system: u32, sig: &str) {
+    shell
+        .set_signature(
+            map.clone(),
+            system,
+            sig.into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn naming_a_connected_system_claims_the_sig_onto_its_open_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+
+    let outcome = shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J105443,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, LeadsTo::Done);
+    let v = view(&shell).await;
+    assert_eq!(v.connections.len(), 1, "no new connection");
+    assert_eq!(v.connections[0].id, format!("{J105443}:{J123555}"));
+    assert_eq!(
+        v.connections[0].b_wormhole.sig_id.as_deref(),
+        Some("ABC-123")
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn with_several_open_ends_the_member_picks_one_or_a_new_hole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // Two holes J123555–J105443, both open in J123555: the bare one, with
+    // XYZ-999 claimed in J105443, and one named from JKL-012 there.
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+    let bare = format!("{J105443}:{J123555}");
+    add_wormhole_sig(&shell, &map, J105443, "XYZ-999").await;
+    add_wormhole_sig(&shell, &map, J105443, "JKL-012").await;
+    shell
+        .claim_signature(map.clone(), bare.clone(), J105443, Some("XYZ-999".into()))
+        .await
+        .unwrap();
+    shell
+        .lead_to(
+            map.clone(),
+            J105443,
+            "JKL-012".into(),
+            J123555,
+            ConnectionPick::New,
+        )
+        .await
+        .unwrap();
+    let founded = format!("{J105443}:{J123555}@{J105443}/JKL-012");
+
+    let outcome = shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J105443,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap();
+
+    let LeadsTo::Choose { connections } = outcome else {
+        panic!("expected a choice, got {outcome:?}")
+    };
+    let ids: Vec<_> = connections
+        .iter()
+        .map(|h| h.connection_id.clone())
+        .collect();
+    assert_eq!(ids, [bare.clone(), founded.clone()]);
+    assert_eq!(connections[0].far_sig_id.as_deref(), Some("XYZ-999"));
+    assert_eq!(connections[1].far_sig_id.as_deref(), Some("JKL-012"));
+    assert_eq!(view(&shell).await.unknowns.len(), 1, "nothing written yet");
+
+    let outcome = shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J105443,
+            ConnectionPick::Existing {
+                connection_id: founded.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, LeadsTo::Done);
+    let v = view(&shell).await;
+    let line = v.connections.iter().find(|c| c.id == founded).unwrap();
+    assert_eq!(line.b_wormhole.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(v.connections.len(), 2);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_leads_to_search_lists_neighbours_with_an_open_end_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    let search = |query: &str| {
+        let (shell, map, query) = (&shell, map.clone(), query.to_owned());
+        async move {
+            shell
+                .search_leads_to(map, J123555, query)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|h| h.id)
+                .collect::<Vec<_>>()
+        }
+    };
+    assert!(search("").await.is_empty(), "no neighbours yet");
+
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+
+    assert_eq!(search("").await, [J105443], "quick picks with no query");
+    let hits = search("J1").await;
+    assert_eq!(hits[0], J105443, "quick picks come first");
+    assert_eq!(hits.iter().filter(|&&id| id == J105443).count(), 1);
+    assert!(hits.len() > 1, "then the other matches");
+
+    add_wormhole_sig(&shell, &map, J123555, "DEF-456").await;
+    shell
+        .claim_signature(
+            map.clone(),
+            format!("{J105443}:{J123555}"),
+            J123555,
+            Some("DEF-456".into()),
+        )
+        .await
+        .unwrap();
+
+    assert!(search("").await.is_empty(), "its end is claimed now");
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn leads_to_re_points_a_sig_claimed_later_but_not_a_founding_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    const J160837: u32 = 31000010;
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+    shell
+        .claim_signature(
+            map.clone(),
+            format!("{J105443}:{J123555}"),
+            J123555,
+            Some("ABC-123".into()),
+        )
+        .await
+        .unwrap();
+    let far = |v: &MapView| {
+        let home = v.systems.iter().find(|s| s.id == J123555).unwrap();
+        home.signatures[0].far_end.clone().unwrap()
+    };
+    assert!(!far(&view(&shell).await).founding, "claimed later");
+
+    shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J160837,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    let far = far(&v);
+    assert_eq!(far.system.id, J160837);
+    assert!(far.founding);
+    let bare = v
+        .connections
+        .iter()
+        .find(|c| c.id == format!("{J105443}:{J123555}"))
+        .unwrap();
+    assert_eq!(bare.b_wormhole.sig_id, None, "un-claimed from the old hole");
+
+    let outcome = shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J105443,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        LeadsTo::Previewing,
+        "a founding sig is re-pointed by a cascade removal"
+    );
+    shell.shutdown().await;
 }

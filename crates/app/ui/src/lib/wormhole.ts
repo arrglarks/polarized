@@ -3,12 +3,22 @@
  * estimate into absolute times (ADR 0008); the UI only compares them with
  * its own clock, so time passing never needs a push.
  */
-import type { ConnectionLine, MassState } from "./bindings";
+import type { EstimateTimes, MassReport, MassState } from "./bindings";
+
+/**
+ * A wormhole's line on the map: a connection's (`ConnectionLine`), or the
+ * line to an unknown system (`UnknownSystem`), which is never collapsed.
+ */
+export type Lifeline = {
+  collapsed?: boolean;
+  estimate: EstimateTimes | null;
+  reported: { mass: MassReport | null };
+};
 
 /** Where a connection is in its life at some moment. */
 export type LifeState = "fresh" | "eol" | "expired" | "collapsed" | "unknown";
 
-export function lifeState(line: ConnectionLine, now: number): LifeState {
+export function lifeState(line: Lifeline, now: number): LifeState {
   if (line.collapsed) return "collapsed";
   const e = line.estimate;
   if (e === null) return "unknown";
@@ -34,7 +44,7 @@ export function countdown(ms: number): string {
 const MASS: Record<MassState, string> = { Reduced: "reduced", Critical: "crit" };
 
 /** The short text drawn on a connection's line at `now`. */
-export function connectionLabel(line: ConnectionLine, now: number): string {
+export function connectionLabel(line: Lifeline, now: number): string {
   const state = lifeState(line, now);
   if (state === "collapsed") return "collapsed";
   const parts: string[] = [];

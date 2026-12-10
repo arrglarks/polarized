@@ -143,6 +143,7 @@ async fn remove_previews_what_the_missing_signatures_take_together_and_cancel_wr
                 going: ids(&["AAA-111", "BBB-222", "CCC-333"]),
                 scope: PasteScope::All,
             }),
+            repoint: None,
         })
     );
     assert_eq!(

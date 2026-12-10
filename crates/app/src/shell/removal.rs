@@ -7,7 +7,7 @@
 
 use std::future::Future;
 
-use polarized_runtime::{CascadeError, ConnectionId, PasteScope, Removed, SignatureKey};
+use polarized_runtime::{CascadeError, ConnectionId, PasteScope, Removed, Repoint, SignatureKey};
 
 use super::*;
 
@@ -31,6 +31,17 @@ pub(super) enum PendingRemoval {
         sig_ids: BTreeSet<SigId>,
         scope: PasteScope,
     },
+    /// "Leads to" on founding signature `key`'s row: removing the
+    /// connection founded on it, keeping the signature, which then leads
+    /// where `repoint` says (spec #100 §8).
+    Repoint { key: SignatureKey, repoint: Repoint },
+    /// The fix on conflicted signature `key`'s row, keeping the claim of
+    /// `keep` or none: removing each losing claimant founded on it, keeping
+    /// the signature, and un-claiming the other losers (spec #100 §9.5).
+    Conflict {
+        key: SignatureKey,
+        keep: Option<ConnectionId>,
+    },
 }
 
 impl PendingRemoval {
@@ -44,6 +55,14 @@ impl PendingRemoval {
                 sig_ids,
                 scope,
             } => map_view::missing_removal_preview(state, *system, sig_ids, *scope),
+            Self::Repoint { key, repoint } => {
+                let target = match repoint {
+                    Repoint::To { target, .. } => Some(*target),
+                    Repoint::Unknown => None,
+                };
+                map_view::repoint_preview(state, key, target)
+            }
+            Self::Conflict { key, keep } => map_view::conflict_preview(state, key, *keep),
         }
     }
 
@@ -54,7 +73,7 @@ impl PendingRemoval {
             Self::Connection { start, keep } => {
                 member.remove_connection(*start, *keep, now()).await
             }
-            Self::Signature { key } => member.remove_claimed_signature(key.clone(), now()).await,
+            Self::Signature { key } => member.remove_claimed_signature(*key, now()).await,
             Self::Paste {
                 system,
                 sig_ids,
@@ -65,16 +84,18 @@ impl PendingRemoval {
                     .remove_missing_signatures(*system, sig_ids, *scope, now())
                     .await
             }
+            Self::Repoint { key, repoint } => member.repoint_founding(*key, *repoint, now()).await,
+            Self::Conflict { key, keep } => member.resolve_conflict(*key, *keep, now()).await,
         }
     }
 }
 
 impl<S: Sink> Shell<S> {
-    /// Previews removing `connection` (`"low:high"`) from map `map_id`, as
-    /// the Connection panel's Remove does. `keep` is the end to keep when
-    /// neither end reaches a home; without it the preview asks which. The
-    /// preview replaces any other in the map and shows in the view's
-    /// `removal`. Nothing is written.
+    /// Previews removing `connection` (its ID, as in `ConnectionLine::id`)
+    /// from map `map_id`, as the Connection panel's Remove does. `keep` is
+    /// the end to keep when neither end reaches a home; without it the
+    /// preview asks which. The preview replaces any other in the map and
+    /// shows in the view's `removal`. Nothing is written.
     pub async fn preview_connection_removal(
         &self,
         map_id: UiMapId,
@@ -105,7 +126,7 @@ impl<S: Sink> Shell<S> {
             system_id: args::known_system(system)?,
             sig_id: SigId::parse(&sig_id)?,
         };
-        let delete = member.remove_signature(key.clone());
+        let delete = member.remove_signature(key);
         self.preview_or_delete(&member, PendingRemoval::Signature { key }, async {
             delete.await.map(drop)
         })
@@ -158,6 +179,47 @@ impl<S: Sink> Shell<S> {
             .map_err(cannot_remove)
     }
 
+    /// The fix on conflicted signature `sig_id`'s row in `system`, map
+    /// `map_id` (spec #100 §9.5): keeps the claim of connection `keep` (its
+    /// ID, as in `ConnectionLine::id`), or with `null` none ("Neither
+    /// (unknown)"). If a claimant founded on the signature loses, it
+    /// previews the cascade removal from it that keeps the signature (in
+    /// the view's `removal`, replacing any other), written by
+    /// `confirm_removal` with the rest of the fix. Otherwise the losers are
+    /// un-claimed at once, as plain edits, with no preview and no toast.
+    /// Refuses a `keep` that doesn't claim the signature.
+    pub async fn resolve_conflict(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        keep: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        let keep = keep.map(|k| args::connection_id(&k)).transpose()?;
+        if let Some(keep) = keep
+            && polarized_runtime::conflict_losers(&member.state().await?, &key, Some(keep))
+                .is_none()
+        {
+            return Err(CommandError::new(
+                ErrorKind::InvalidArgument,
+                format!("connection {keep} doesn't claim {sig_id}"),
+            ));
+        }
+        match self
+            .show_preview(&member, PendingRemoval::Conflict { key, keep })
+            .await?
+        {
+            Err(CascadeError::NotClaimed { .. }) => member
+                .resolve_conflict(key, keep, now())
+                .await?
+                .map(drop)
+                .map_err(cannot_remove),
+            shown => shown.map_err(cannot_remove),
+        }
+    }
+
     /// Drops map `map_id`'s preview, writing nothing.
     pub async fn cancel_removal(&self, map_id: UiMapId) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
@@ -195,7 +257,7 @@ impl<S: Sink> Shell<S> {
 
     /// Shows `pending` as the map's preview, replacing any other, unless
     /// the map refuses it.
-    async fn show_preview(
+    pub(super) async fn show_preview(
         &self,
         member: &Member,
         pending: PendingRemoval,
@@ -235,7 +297,7 @@ impl<S: Sink> Shell<S> {
     }
 }
 
-fn cannot_remove(e: CascadeError) -> CommandError {
+pub(super) fn cannot_remove(e: CascadeError) -> CommandError {
     let message = match e {
         CascadeError::NotShown(id) => format!("connection {id} isn't on the map"),
         CascadeError::NoHomeReached { ends: [a, b] } => format!(

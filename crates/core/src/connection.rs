@@ -6,21 +6,29 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::actor::ActorId;
-use crate::signature::SigId;
+use crate::signature::{SigId, SignatureKey};
 use crate::system::SystemId;
 use crate::time::Timestamp;
 
-/// Identifies a [`Connection`] by its two systems, regardless of direction.
+/// Identifies a [`Connection`] by its two systems, regardless of direction,
+/// plus its founding signature if it has one (ADR 0010).
 ///
-/// The ID is the sorted pair of system IDs, written `low:high`. Two members
-/// who map the same jump at the same moment, from either side, produce the
-/// same ID, so the map document merges them instead of keeping duplicates.
+/// A connection mapped from a jump has the **bare pair**: the sorted system
+/// IDs, written `low:high`, at most one per pair. A connection created from a
+/// signature adds that signature's key: `low:high@<system>/<sig ID>`, where
+/// `<system>` is one of the two. Two members who act on the same knowledge,
+/// from either side, produce the same ID, so the map document merges them
+/// instead of keeping duplicates. The ID never changes: signatures claimed
+/// later are fields of the [`Connection`].
 ///
 /// A connection always joins two different systems; see [`ConnectionId::new`].
+/// IDs order by pair first, with the bare one ahead of its pair's
+/// signature-keyed ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ConnectionId {
     low: SystemId,
     high: SystemId,
+    founding: Option<SignatureKey>,
 }
 
 /// Error returned when asked for a connection from a system to itself.
@@ -36,15 +44,46 @@ impl fmt::Display for SelfConnection {
 impl std::error::Error for SelfConnection {}
 
 impl ConnectionId {
-    /// The ID of the connection between `a` and `b`, in either order.
+    /// The bare-pair ID of the connection between `a` and `b`, in either
+    /// order: the one a jump maps.
     ///
     /// Fails with [`SelfConnection`] if `a == b`.
     pub fn new(a: SystemId, b: SystemId) -> Result<Self, SelfConnection> {
-        match a.cmp(&b) {
-            std::cmp::Ordering::Less => Ok(Self { low: a, high: b }),
-            std::cmp::Ordering::Greater => Ok(Self { low: b, high: a }),
-            std::cmp::Ordering::Equal => Err(SelfConnection(a)),
+        let (low, high) = match a.cmp(&b) {
+            std::cmp::Ordering::Less => (a, b),
+            std::cmp::Ordering::Greater => (b, a),
+            std::cmp::Ordering::Equal => return Err(SelfConnection(a)),
+        };
+        Ok(Self {
+            low,
+            high,
+            founding: None,
+        })
+    }
+
+    /// The ID of the connection between `a` and `b`, in either order, created
+    /// from the signature `founding` in one of them.
+    ///
+    /// Fails if `a == b`, or if `founding` is in neither system.
+    pub fn founded(
+        a: SystemId,
+        b: SystemId,
+        founding: SignatureKey,
+    ) -> Result<Self, InvalidConnectionId> {
+        let bare = Self::new(a, b).map_err(InvalidConnectionId::SelfConnection)?;
+        if founding.system_id != a && founding.system_id != b {
+            return Err(InvalidConnectionId::FoundingNotAnEnd(bare, founding));
         }
+        Ok(Self {
+            founding: Some(founding),
+            ..bare
+        })
+    }
+
+    /// The signature this connection was created from, if any. `None` for a
+    /// connection mapped from a jump.
+    pub fn founding_signature(&self) -> Option<&SignatureKey> {
+        self.founding.as_ref()
     }
 
     /// The system with the lower ID.
@@ -56,47 +95,85 @@ impl ConnectionId {
     pub fn high(self) -> SystemId {
         self.high
     }
+
+    /// Whether `other` joins the same two systems, founded on a signature
+    /// or not (ADR 0010).
+    pub fn same_pair(&self, other: &ConnectionId) -> bool {
+        (self.low, self.high) == (other.low, other.high)
+    }
 }
 
 impl fmt::Display for ConnectionId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.low, self.high)
+        write!(f, "{}:{}", self.low, self.high)?;
+        if let Some(sig) = &self.founding {
+            write!(f, "@{}/{}", sig.system_id, sig.sig_id)?;
+        }
+        Ok(())
     }
 }
 
-/// Error returned when parsing text that isn't a connection ID.
+/// Error returned for text, or parts, that can't make a connection ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InvalidConnectionId {
-    /// Not two decimal system IDs separated by `:`.
+    /// Not two decimal system IDs separated by `:`, optionally followed by
+    /// `@<system>/<sig ID>`.
     Malformed(String),
     SelfConnection(SelfConnection),
+    /// The founding signature is in neither system of the pair.
+    FoundingNotAnEnd(ConnectionId, SignatureKey),
 }
 
 impl fmt::Display for InvalidConnectionId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Malformed(text) => write!(f, "{text:?} is not a connection ID like 1:2"),
+            Self::Malformed(text) => write!(
+                f,
+                "{text:?} is not a connection ID like 1:2 or 1:2@1/ABC-123"
+            ),
             Self::SelfConnection(e) => e.fmt(f),
+            Self::FoundingNotAnEnd(pair, sig) => write!(
+                f,
+                "signature {} in system {} can't found connection {pair}: \
+                 it isn't in either system",
+                sig.sig_id, sig.system_id
+            ),
         }
     }
 }
 
 impl std::error::Error for InvalidConnectionId {}
 
-/// Parses `a:b`, in either order, so `"9:3"` gives the same ID as `"3:9"`.
+/// Parses `a:b` or `a:b@<system>/<sig ID>`, with the pair in either order, so
+/// `"9:3"` gives the same ID as `"3:9"`. The sig ID may be in either case.
 impl FromStr for ConnectionId {
     type Err = InvalidConnectionId;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let malformed = || InvalidConnectionId::Malformed(text.to_owned());
-        let (a, b) = text.split_once(':').ok_or_else(malformed)?;
-        let a = a.parse().map_err(|_| malformed())?;
-        let b = b.parse().map_err(|_| malformed())?;
-        Self::new(SystemId(a), SystemId(b)).map_err(InvalidConnectionId::SelfConnection)
+        let system = |s: &str| s.parse().map(SystemId).map_err(|_| malformed());
+        let (pair, founding) = match text.split_once('@') {
+            None => (text, None),
+            Some((pair, sig)) => {
+                let (system_id, sig_id) = sig.split_once('/').ok_or_else(malformed)?;
+                let key = SignatureKey {
+                    system_id: system(system_id)?,
+                    sig_id: SigId::parse(sig_id).map_err(|_| malformed())?,
+                };
+                (pair, Some(key))
+            }
+        };
+        let (a, b) = pair.split_once(':').ok_or_else(malformed)?;
+        let (a, b) = (system(a)?, system(b)?);
+        match founding {
+            None => Self::new(a, b).map_err(InvalidConnectionId::SelfConnection),
+            Some(key) => Self::founded(a, b, key),
+        }
     }
 }
 
-/// Serialises as the string `low:high`, so it can key a map.
+/// Serialises as its text form, `low:high` or `low:high@<system>/<sig ID>`,
+/// so it can key a map.
 impl Serialize for ConnectionId {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
@@ -299,6 +376,7 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::system::SystemId;
 
     #[test]
@@ -326,6 +404,82 @@ mod tests {
         assert_eq!("9:3".parse::<ConnectionId>().unwrap(), id);
         for bad in ["\"5:5\"", "\"5\"", "\"a:b\"", "\"1:2:3\""] {
             assert!(serde_json::from_str::<ConnectionId>(bad).is_err(), "{bad}");
+        }
+    }
+
+    fn key(system: u32, sig: &str) -> SignatureKey {
+        SignatureKey {
+            system_id: SystemId(system),
+            sig_id: SigId::parse(sig).unwrap(),
+        }
+    }
+
+    #[test]
+    fn connection_id_can_carry_its_founding_signature() {
+        let id = ConnectionId::founded(SystemId(9), SystemId(3), key(9, "ABC-123")).unwrap();
+        assert_eq!(id.to_string(), "3:9@9/ABC-123");
+        assert_eq!((id.low(), id.high()), (SystemId(3), SystemId(9)));
+        assert_eq!(id.founding_signature(), Some(&key(9, "ABC-123")));
+        assert_eq!(
+            ConnectionId::new(SystemId(3), SystemId(9))
+                .unwrap()
+                .founding_signature(),
+            None
+        );
+
+        assert_eq!(serde_json::to_string(&id).unwrap(), "\"3:9@9/ABC-123\"");
+        assert_eq!(
+            serde_json::from_str::<ConnectionId>("\"3:9@9/ABC-123\"").unwrap(),
+            id
+        );
+        assert_eq!("9:3@9/abc-123".parse::<ConnectionId>().unwrap(), id);
+    }
+
+    #[test]
+    fn same_pair_with_different_founding_signatures_are_different_connections() {
+        let (a, b) = (SystemId(3), SystemId(9));
+        let bare = ConnectionId::new(a, b).unwrap();
+        let one = ConnectionId::founded(a, b, key(9, "ABC-123")).unwrap();
+        let other_sig = ConnectionId::founded(a, b, key(9, "XYZ-789")).unwrap();
+        let other_side = ConnectionId::founded(a, b, key(3, "ABC-123")).unwrap();
+        let all = [bare, one, other_sig, other_side];
+        for (i, x) in all.iter().enumerate() {
+            for y in &all[i + 1..] {
+                assert_ne!(x, y);
+            }
+        }
+    }
+
+    #[test]
+    fn founding_signature_must_be_in_one_of_the_two_systems() {
+        let (a, b) = (SystemId(3), SystemId(9));
+        assert!(ConnectionId::founded(a, b, key(5, "ABC-123")).is_err());
+        assert!("3:9@5/ABC-123".parse::<ConnectionId>().is_err());
+    }
+
+    #[test]
+    fn signature_keyed_self_connection_is_refused() {
+        let a = SystemId(3);
+        assert_eq!(
+            ConnectionId::founded(a, a, key(3, "ABC-123")),
+            Err(InvalidConnectionId::SelfConnection(SelfConnection(a)))
+        );
+        assert!("3:3@3/ABC-123".parse::<ConnectionId>().is_err());
+    }
+
+    #[test]
+    fn malformed_signature_keyed_ids_are_rejected() {
+        for bad in [
+            "3:9@",
+            "3:9@9",
+            "3:9@9/",
+            "3:9@/ABC-123",
+            "3:9@9/ABC123",
+            "3:9@x/ABC-123",
+            "3:9@9/ABC-123@9/ABC-123",
+            "3:9/ABC-123",
+        ] {
+            assert!(bad.parse::<ConnectionId>().is_err(), "{bad}");
         }
     }
 

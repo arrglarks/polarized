@@ -6,13 +6,14 @@
 //! scanner pastes and the clipboard (`paste`), cascade removals and their
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), ESI polling and the `presence` topic
-//! (`presence`), and sharing maps: Tor status, invites, joining, leaving and
+//! (`presence`), signature prompts (`prompts`), and sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`).
 
 mod characters;
 mod edits;
 mod paste;
 mod presence;
+mod prompts;
 mod removal;
 mod sharing;
 mod undo;
@@ -51,9 +52,9 @@ use polarized_esi::{
     SystemBrowser,
 };
 use polarized_runtime::{
-    Character, DEFAULT_EOL_THRESHOLD, EditError, Installation, MapId, MapName, MapState, Member,
-    MemberError, OpenError, SigId, Signature, Status, SystemId, Timestamp, Wormhole,
-    looks_like_scanner_paste,
+    Character, ConnectionChoice, DEFAULT_EOL_THRESHOLD, EditError, Installation, LedTo, MapId,
+    MapName, MapState, Member, MemberError, OpenError, SigId, Signature, Status, SystemId,
+    Timestamp, Wormhole, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
 use serde::Serialize;
@@ -195,6 +196,9 @@ struct Model {
     /// The cascade removal each map previews, waiting for the user to
     /// confirm or cancel it.
     removals: BTreeMap<MapId, removal::PendingRemoval>,
+    /// The signature prompts each map shows on this installation, oldest
+    /// first. Never part of the map.
+    prompts: BTreeMap<MapId, Vec<prompts::Prompt>>,
     /// What the latest confirmed cascade removal wrote, for its undo
     /// toast. In memory only; see [`undo`].
     undo: Option<undo::UndoRecord>,
@@ -481,6 +485,21 @@ impl<S: Sink> Shell<S> {
         map_view::search(&query)
     }
 
+    /// Solar systems that a wormhole signature in `system` can lead to
+    /// ("Leads to"), never `system` itself and never an Abyssal system:
+    /// first, as quick picks, its neighbours in map `map_id` whose
+    /// connection's end in `system` is still open (all of them for an empty
+    /// `query`), then up to 20 others whose name starts with `query`.
+    pub async fn search_leads_to(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        query: String,
+    ) -> Result<Vec<SystemHit>, CommandError> {
+        let state = self.member(&map_id)?.state().await?;
+        Ok(map_view::search_leads_to(&state, SystemId(system), &query))
+    }
+
     /// Stops every map, saving each one. Commands fail with
     /// [`ErrorKind::ShutDown`] afterwards.
     pub async fn shutdown(&self) {
@@ -613,6 +632,7 @@ impl<S: Sink> Shared<S> {
                 }
             }
         }
+        view.prompts = prompts::current(&mut model, id, &state);
         Ok(topic::ActiveMapView { map: Some(view) })
     }
 

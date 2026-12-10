@@ -9,9 +9,13 @@
     type SignatureLine,
     type SystemCard,
   } from "./bindings";
+  import { clock } from "./clock.svelte";
+  import { claimantName, conflictText } from "./conflict";
   import { farEndText } from "./farEnd";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
+  import LeadsToSearch from "./LeadsToSearch.svelte";
+  import { isExpired } from "./unknown";
 
   let {
     mapId,
@@ -77,6 +81,23 @@
     run(() => commands.removeSignatures(mapId, card.id, ids));
   }
 
+  /** The row whose "Leads to" search is open, by sig ID. */
+  let naming = $state<string | null>(null);
+
+  /** The fix's pick on each conflicted row, by sig ID: a claimant's
+   * connection ID, or `""` for "Neither (unknown)". */
+  let keeping = $state<Record<string, string>>({});
+
+  /** Keeps one claim of a conflicted signature, or none (spec #100 §9.5).
+   * A founding claim that loses previews its cascade removal on the map. */
+  function resolve(event: SubmitEvent, sig: SignatureLine) {
+    event.preventDefault();
+    const keep = keeping[sig.sig_id] ?? sig.conflict[0].connection_id;
+    run(() =>
+      commands.resolveConflict(mapId, card.id, sig.sig_id, keep === "" ? null : keep),
+    );
+  }
+
   /** The × on a row. A claimed signature previews its cascade removal on
    * the map; an unclaimed one goes at once (Rust decides which). */
   function removeOne(sigId: string) {
@@ -138,6 +159,7 @@
     {#each card.signatures as sig (sig.sig_id)}
       <li
         class:missing={card.offered_for_removal.includes(sig.sig_id)}
+        class:expired={isExpired(sig, clock.now)}
         onmouseenter={() => outline(sig)}
         onmouseleave={() => onOutline(null)}
       >
@@ -153,7 +175,19 @@
                 ? " (anomaly)"
                 : ""}
             </span>
+            {#if isExpired(sig, clock.now)}
+              <span class="expired-mark">expired</span>
+            {/if}
             <span class="signal">{sig.signal}%</span>
+            {#if sig.can_lead_to}
+              <button
+                class="leads-to-toggle"
+                onclick={() => (naming = naming === sig.sig_id ? null : sig.sig_id)}
+                aria-expanded={naming === sig.sig_id}
+              >
+                Leads to
+              </button>
+            {/if}
             <button onclick={() => startEdit(sig)} aria-label="Edit {sig.sig_id}">
               ✎
             </button>
@@ -163,8 +197,34 @@
             >
           </div>
           {#if sig.name}<div class="name">{sig.name}</div>{/if}
-          {#if sig.far_end}
+          {#if sig.conflict.length > 0}
+            <form class="conflict" onsubmit={(e) => resolve(e, sig)}>
+              <p role="alert">⚠ {conflictText(sig.conflict)}</p>
+              <select
+                aria-label="Which hole {sig.sig_id} is"
+                value={keeping[sig.sig_id] ?? sig.conflict[0].connection_id}
+                onchange={(e) =>
+                  (keeping[sig.sig_id] = (e.currentTarget as HTMLSelectElement).value)}
+              >
+                {#each sig.conflict as c (c.connection_id)}
+                  <option value={c.connection_id}>{claimantName(c)}</option>
+                {/each}
+                <option value="">Neither (unknown)</option>
+              </select>
+              <button type="submit" class="primary">Keep</button>
+            </form>
+          {:else if sig.far_end}
             <div class="leads-to">{farEndText(sig.far_end)}</div>
+          {/if}
+          {#if sig.can_lead_to && naming === sig.sig_id}
+            <LeadsToSearch
+              {mapId}
+              system={card.id}
+              sigId={sig.sig_id}
+              founding={sig.far_end?.founding ?? false}
+              {run}
+              onDone={() => (naming = null)}
+            />
           {/if}
         {/if}
       </li>
@@ -232,6 +292,33 @@
     color: var(--muted);
   }
 
+  /* An unclaimed wormhole signature whose hole can no longer exist: kept,
+     dimmed, its unknown system hidden (spec #100 §2). */
+  li.expired .row,
+  li.expired .name {
+    opacity: 0.55;
+  }
+
+  .expired-mark {
+    color: var(--muted);
+    font-style: italic;
+  }
+
+  /* A sig claimed for more than one connection (spec #100 §9). */
+  .conflict {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.2rem 0 0;
+  }
+
+  .conflict p {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--danger);
+  }
+
   .row {
     display: flex;
     align-items: center;
@@ -263,6 +350,12 @@
     border: none;
     padding: 0 0.3rem;
     background: none;
+  }
+
+  .row .leads-to-toggle {
+    color: var(--accent);
+    font-size: 0.85rem;
+    white-space: nowrap;
   }
 
   form {

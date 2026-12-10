@@ -58,6 +58,37 @@ export const commands = {
 	connect: (mapId: MapId, a: number, b: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("connect", { mapId, a, b }, options),
 	/**  Solar systems whose name starts with `query`. */
 	searchSystems: (query: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemHit[]>("search_systems", { query }, options),
+	/**
+	 *  Solar systems a wormhole signature in `system_id` can lead to: first
+	 *  the neighbours in map `map_id` whose connection's end there is still
+	 *  open (all of them for an empty `query`), then others whose name starts
+	 *  with `query`. Never that system, never an Abyssal one.
+	 */
+	searchLeadsTo: (mapId: MapId, systemId: number, query: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemHit[]>("search_leads_to", { mapId, systemId, query }, options),
+	/**
+	 *  Names `target` as the system that wormhole signature `sig_id` in
+	 *  `system_id` leads to ("Leads to"), in one edit: re-points a sig claimed
+	 *  later, then claims it onto the connection to `target` whose end is
+	 *  open, or adds a new hole founded on it, as `pick` says. With several
+	 *  open ends and `Decide`, nothing is written and they come back to pick
+	 *  from. On a founding signature nothing is written yet: the map previews
+	 *  the cascade removal that re-points it, and `confirm_removal` writes it.
+	 */
+	leadTo: (mapId: MapId, systemId: number, sigId: string, target: number, pick: ConnectionPick, options?: InvokeOptions) => __TAURI_INVOKE<LeadsTo>("lead_to", { mapId, systemId, sigId, target, pick }, options),
+	/**
+	 *  "Unknown" on wormhole signature `sig_id`'s row in `system_id`. A
+	 *  founding signature previews the cascade removal from its connection that
+	 *  keeps the signature, written by `confirm_removal`; a sig claimed later is
+	 *  un-claimed at once.
+	 */
+	leadToUnknown: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("lead_to_unknown", { mapId, systemId, sigId }, options),
+	/**
+	 *  The fix on conflicted signature `sig_id`'s row in `system_id` (spec #100
+	 *  §9.5): keeps connection `keep`'s claim, or none with `null`. Previews a
+	 *  cascade removal when a claimant founded on the signature loses;
+	 *  otherwise un-claims the losers at once.
+	 */
+	resolveConflict: (mapId: MapId, systemId: number, sigId: string, keep: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("resolve_conflict", { mapId, systemId, sigId, keep }, options),
 	/**  Selects `system_id` in the map, or clears the selection with `null`. */
 	selectSystem: (mapId: MapId, systemId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("select_system", { mapId, systemId }, options),
 	/**
@@ -84,21 +115,55 @@ export const commands = {
 	previewMissingRemoval: (mapId: MapId, systemId: number, sigIds: string[], scope: PasteScope, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_missing_removal", { mapId, systemId, sigIds, scope }, options),
 	/**
 	 *  Sets the sig ID and hole type of the wormhole in `system_id` at one end
-	 *  of `connection` (`"low:high"`). Blank values clear them.
+	 *  of `connection` (its ID, as in `ConnectionLine::id`). Blank values clear
+	 *  them.
 	 */
 	setWormhole: (mapId: MapId, connection: string, systemId: number, sigId: string | null, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_wormhole", { mapId, connection, systemId, sigId, holeType }, options),
+	/**
+	 *  Sets the hole type of the wormhole in `system_id` at one end of
+	 *  `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
+	 *  alone. Blank clears it.
+	 */
+	setHoleType: (mapId: MapId, connection: string, systemId: number, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_hole_type", { mapId, connection, systemId, holeType }, options),
+	/**
+	 *  Claims wormhole signature `sig_id` in `system_id` for `connection` (its
+	 *  ID, as in `ConnectionLine::id`), carrying over what was seen on it.
+	 *  `null` or blank un-claims the sig claimed at that end.
+	 */
+	claimSignature: (mapId: MapId, connection: string, systemId: number, sigId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("claim_signature", { mapId, connection, systemId, sigId }, options),
+	/**
+	 *  Dismisses the signature prompt about `connection`'s end in `system_id`,
+	 *  claiming nothing.
+	 */
+	dismissSignaturePrompt: (mapId: MapId, connection: string, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_signature_prompt", { mapId, connection, systemId }, options),
 	/**  Records that a connection was seen at end of life just now. */
 	reportEol: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_eol", { mapId, connection }, options),
 	/**  Records that a connection's mass was seen reduced or critical just now. */
 	reportMass: (mapId: MapId, connection: string, mass: MassState, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_mass", { mapId, connection, mass }, options),
+	/**
+	 *  Sets the hole type seen on an unknown system's wormhole signature
+	 *  (`sig_id` in `system_id`). Blank clears it; it must be a real type.
+	 */
+	setSignatureHole: (mapId: MapId, systemId: number, sigId: string, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_hole", { mapId, systemId, sigId, holeType }, options),
+	/**
+	 *  Records that an unknown system's wormhole (signature `sig_id` in
+	 *  `system_id`) was seen at end of life just now.
+	 */
+	reportSignatureEol: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_signature_eol", { mapId, systemId, sigId }, options),
+	/**
+	 *  Records that an unknown system's wormhole (signature `sig_id` in
+	 *  `system_id`) was seen with its mass reduced or critical just now.
+	 */
+	reportSignatureMass: (mapId: MapId, systemId: number, sigId: string, mass: MassState, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_signature_mass", { mapId, systemId, sigId, mass }, options),
 	/**  Marks a connection collapsed. It stays on the map with no estimate. */
 	markCollapsed: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("mark_collapsed", { mapId, connection }, options),
 	/**  Overrides when a connection was first seen. */
 	setFirstSeen: (mapId: MapId, connection: string, at: UtcMillis, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_first_seen", { mapId, connection, at }, options),
 	/**
-	 *  Previews removing a connection (`"low:high"`) by hand: the view's
-	 *  `removal` shows what it takes. `keep` is the end to keep when neither end
-	 *  reaches a home. Nothing is written until `confirm_removal`.
+	 *  Previews removing a connection (its ID, as in `ConnectionLine::id`) by
+	 *  hand: the view's `removal` shows what it takes. `keep` is the end to keep
+	 *  when neither end reaches a home. Nothing is written until
+	 *  `confirm_removal`.
 	 */
 	previewConnectionRemoval: (mapId: MapId, connection: string, keep: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_connection_removal", { mapId, connection, keep }, options),
 	/**
@@ -218,6 +283,14 @@ export type Characters = {
 	characters: CharacterEntry[],
 };
 
+/**  One of the connections claiming a conflicted signature. */
+export type Claimant = {
+	/**  The connection, as in [`ConnectionLine::id`]. */
+	connection_id: string,
+	/**  The system it leads to from the signature's system. */
+	system: FarSystem,
+};
+
 /**
  *  Why a command failed: a [`kind`](ErrorKind) the UI can branch on and a
  *  message it can show as is.
@@ -229,7 +302,12 @@ export type CommandError = {
 
 /**  A connection between two systems on the map. */
 export type ConnectionLine = {
-	/**  `"<low>:<high>"`, the same whichever way it was jumped. */
+	/**
+	 *  `"<low>:<high>"`, the same whichever way it was jumped, or
+	 *  `"<low>:<high>@<system>/<sig ID>"` for a connection created from a
+	 *  signature (its founding signature). Opaque to the UI: pass it back
+	 *  as is in commands.
+	 */
 	id: string,
 	/**  The lower system ID. */
 	a: number,
@@ -253,6 +331,19 @@ export type ConnectionLine = {
 	 */
 	estimate: EstimateTimes | null,
 };
+
+/**  Which connection "Leads to" writes a signature onto (spec #100 §5.2). */
+export type ConnectionPick = 
+/**
+ *  The one connection to the named system whose end is open, if there
+ *  is exactly one, or a new connection if there is none. With several,
+ *  nothing is written and the answer is [`LeadsTo::Choose`].
+ */
+{ kind: "Decide" } | 
+/**  That connection, one of a [`LeadsTo::Choose`]'s connections. */
+{ kind: "Existing"; connection_id: string } | 
+/**  A new connection, founded on the signature. */
+{ kind: "New" };
 
 /**  What sort of failure a [`CommandError`] is. */
 export type ErrorKind = 
@@ -308,6 +399,11 @@ export type FarEnd = {
 	collapsed: boolean,
 	/**  The sig ID of the wormhole on the far side, if known. */
 	far_sig_id: string | null,
+	/**
+	 *  The connection was founded on this signature (ADR 0010). Otherwise
+	 *  the signature was claimed later, and "Leads to" re-points it.
+	 */
+	founding: boolean,
 };
 
 /**  The system at a claimed signature's far end. */
@@ -365,6 +461,22 @@ export type KeepChoice = {
 
 /**  A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`]. */
 export type Kilograms = number;
+
+/**  What "Leads to" did. */
+export type LeadsTo = 
+/**  The signature was claimed onto a connection, or a new one added. */
+{ kind: "Done" } | 
+/**
+ *  Nothing yet: the signature founded its connection, so pointing it
+ *  elsewhere removes that connection (spec #100 §8). The map previews
+ *  the removal in [`MapView::removal`]; Remove writes it all.
+ */
+{ kind: "Previewing" } | 
+/**
+ *  Nothing yet: several connections to the named system have their end
+ *  open. Ask again with one of them, or a new connection.
+ */
+{ kind: "Choose"; connections: OpenConnection[] };
 
 /**  One map in the [`Maps`] topic. */
 export type MapEntry = {
@@ -428,6 +540,12 @@ export type MapView = {
 	/**  Every connection, ordered by ID, collapsed ones included. */
 	connections: ConnectionLine[],
 	/**
+	 *  The unknown systems shown, ordered by system then sig ID: one per
+	 *  Wormhole-group signature of a shown system that no connection has
+	 *  claimed (ADR 0009). Worked out here, never stored.
+	 */
+	unknowns: UnknownSystem[],
+	/**
 	 *  The selected system: where a scanner paste goes. Only ever one of
 	 *  [`MapView::systems`], or `null`.
 	 */
@@ -438,6 +556,12 @@ export type MapView = {
 	 *  the user confirms.
 	 */
 	removal: RemovalPreview | null,
+	/**
+	 *  The signature prompts this installation shows, oldest first (spec
+	 *  #100 §4.3, §6.5). They are this installation's own, never part of
+	 *  the map, and none of them blocks anything.
+	 */
+	prompts: SignaturePrompt[],
 };
 
 /**
@@ -493,6 +617,20 @@ missing: string[] } |
  *  starting connection included.
  */
 systems: number; connections: number };
+
+/**
+ *  A connection whose end in a signature's system is still open, offered
+ *  by [`LeadsTo::Choose`].
+ */
+export type OpenConnection = {
+	/**  The connection, as in [`ConnectionLine::id`]. */
+	connection_id: string,
+	first_seen: UtcMillis,
+	/**  The hole type seen on its end in the signature's system, if known. */
+	hole_type: string | null,
+	/**  The sig ID claimed on its far end, if any. */
+	far_sig_id: string | null,
+};
 
 /**  The missing signatures a paste's Remove removes (#84 §6). */
 export type PastePreview = {
@@ -615,6 +753,19 @@ export type PresenceEntry = {
 	stale: boolean,
 };
 
+/**  What a [`SignaturePrompt`] asks. */
+export type PromptQuestion = 
+/**
+ *  "Which signature did you jump through?": a jump just mapped the
+ *  connection and had several candidates.
+ */
+"JumpedThrough" | 
+/**
+ *  "Which signature is the hole to ‹far system›?": after a paste into
+ *  the system, or a jump between systems already connected.
+ */
+"HoleTo";
+
 /**
  *  What a cascade removal would take, worked out from the map as it is now.
  *  It is re-worked on every push, so it stays true to the map until the
@@ -656,6 +807,26 @@ export type RemovalPreview = {
 	 *  first, and `sig_id` is set only when one signature goes.
 	 */
 	paste: PastePreview | null,
+	/**
+	 *  Set when the removal corrects founding signature `sig_id` in `from`
+	 *  (spec #100 §8): the signature is kept, and Remove points it at the
+	 *  new system.
+	 */
+	repoint: RepointPreview | null,
+};
+
+/**  Where a founding signature leads once its removal is confirmed. */
+export type RepointPreview = {
+	/**
+	 *  The system it will lead to, or `null` for "Unknown": its unknown
+	 *  system comes back.
+	 */
+	to: number | null,
+	/**
+	 *  `to`'s name: it may not be on the map yet, so the UI can't look it
+	 *  up there.
+	 */
+	to_name: string | null,
 };
 
 /**  A connection's reported state. */
@@ -669,6 +840,13 @@ export type Reported = {
 
 /**  The probe scanner's top-level category. */
 export type ScanGroup = "Signature" | "Anomaly";
+
+/**  What members reported of a wormhole that nobody has jumped through yet. */
+export type SeenReports = {
+	/**  When end of life was reported. */
+	eol: UtcMillis | null,
+	mass: MassReport | null,
+};
 
 /**  What kind of site a signature is; `Unknown` until scanned far enough. */
 export type SignatureGroup = "Wormhole" | "Data" | "Relic" | "Gas" | "Combat" | "Ore" | "Unknown";
@@ -692,6 +870,59 @@ export type SignatureLine = {
 	 *  signature.
 	 */
 	far_end: FarEnd | null,
+	/**
+	 *  Whether this is an unclaimed Wormhole-group signature, which stands
+	 *  for an unknown system (ADR 0009): its row offers "Leads to", expired
+	 *  or not.
+	 */
+	unknown: boolean,
+	/**
+	 *  Whether the row offers "Leads to": an unclaimed Wormhole-group
+	 *  signature (naming it), or a claimed one shown on the map
+	 *  (re-pointing it, spec #100 §6.4, §8). Never on a conflicting claim,
+	 *  which only its fix settles (§9.5).
+	 */
+	can_lead_to: boolean,
+	/**
+	 *  For an unclaimed Wormhole-group signature, when it expires: from
+	 *  then on its row is dimmed and marked "expired" and its unknown system
+	 *  is hidden (spec #100 §2). Like [`EstimateTimes`], the UI compares it
+	 *  with its clock. `null` for any other signature.
+	 */
+	expires_at: UtcMillis | null,
+	/**
+	 *  For a conflicting claim (spec #100 §9): every visible connection
+	 *  claiming it, ordered by connection ID, a hole the view merges once.
+	 *  The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
+	 *  leads, and offers the fix (`resolve_conflict`). Empty otherwise.
+	 */
+	conflict: Claimant[],
+};
+
+/**
+ *  A non-blocking question about which signature is the hole of a
+ *  connection's end with no sig claimed. Choosing a candidate calls
+ *  `claim_signature(map_id, connection, system_id, sig)`; dismissing calls
+ *  `dismiss_signature_prompt(map_id, connection, system_id)` and claims
+ *  nothing. It goes by itself once the end has a sig claimed, its
+ *  connection isn't shown, or none of its candidates is left unclaimed.
+ */
+export type SignaturePrompt = {
+	question: PromptQuestion,
+	/**  The connection, as in [`ConnectionLine::id`]. */
+	connection: string,
+	/**  The end the question is about: the system the candidates are in. */
+	system_id: number,
+	/**  The connection's other end. */
+	far_system_id: number,
+	far_system_name: string,
+	/**
+	 *  The sig IDs to choose from, ordered: unclaimed, not expired
+	 *  Wormhole-group signatures in `system_id` whose hole type leads to the
+	 *  far system's class, is a K162, or is unknown. Never empty; it may
+	 *  hold only one.
+	 */
+	candidates: string[],
 };
 
 /**  A static wormhole of a system. */
@@ -761,6 +992,47 @@ export type TorState =
 /**  The last attempt failed; the next one starts at `retrying_at`. */
 { kind: "Failed"; retrying_at: UtcMillis };
 
+/**
+ *  An unknown system: the far side of an unclaimed wormhole signature,
+ *  identified by that signature's key. It is a leaf of its system on the
+ *  map and can't be selected as a paste target.
+ */
+export type UnknownSystem = {
+	/**  The system the signature is in, one of [`MapView::systems`]. */
+	system: number,
+	/**  The signature's sig ID, `ABC-123`. */
+	sig_id: string,
+	/**
+	 *  The hole type seen on the signature, such as `H296` or `K162`, if
+	 *  any.
+	 */
+	hole_type: string | null,
+	/**
+	 *  The short class the hole type leads to, as in [`SystemCard::class`].
+	 *  `null` with no hole type, or a K162, which leads back to wherever
+	 *  the hole at the other end came from.
+	 */
+	leads_to: string | null,
+	/**  When the signature was first added: the wormhole's first seen. */
+	first_seen: UtcMillis,
+	/**
+	 *  When the signature expires: the earliest of first seen plus its hole
+	 *  type's lifetime (the longest of any type when none is known) and
+	 *  four hours after an EOL report, exactly (spec #100 §2). From then on
+	 *  the unknown system is hidden: no ghost card, no line. Like
+	 *  [`EstimateTimes`], the UI compares it with its clock.
+	 */
+	expires_at: UtcMillis,
+	/**  What members saw of the wormhole in game, on the signature. */
+	reported: SeenReports,
+	/**
+	 *  When it should reach end of life and expire, from its hole type and
+	 *  first seen, or a reported end of life, as for a connection. `null`
+	 *  when nothing gives anything to go on.
+	 */
+	estimate: EstimateTimes | null,
+};
+
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */
 export type UtcMillis = number;
 
@@ -778,6 +1050,23 @@ export type WormholeLine = {
 	 *  type is known, leading to the other end's system.
 	 */
 	details: HoleTypeDetails | null,
+	/**
+	 *  Whether this end holds the signature the connection was founded on
+	 *  (ADR 0010): its sig is read-only here, re-pointed with "Leads to".
+	 */
+	founding: boolean,
+	/**
+	 *  The sig IDs a claim can pick for this end, in order: the system's
+	 *  unclaimed Wormhole-group signatures, expired ones included. Never a
+	 *  sig any connection claims, removed ones included.
+	 */
+	claimable: string[],
+	/**
+	 *  Whether `sig_id` is a conflicting claim (spec #100 §9): another
+	 *  visible connection claims it too. The line shows a warning, and the
+	 *  Connection panel this side, pointing to the fix on its row.
+	 */
+	conflict: boolean,
 };
 
 /* Tauri Specta runtime */

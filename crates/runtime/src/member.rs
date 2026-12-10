@@ -5,10 +5,11 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
-    CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, Homes, LastHome,
-    MapDocument, MapId, MapName, MapState, MassState, PasteScope, PeerSyncState, Removal, Removed,
-    ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemId,
-    Timestamp, Wormhole, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
+    CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads,
+    HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName, MapState, MappedJump,
+    MassState, PasteScope, PeerSyncState, Removal, Removed, Repoint, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses, SystemId, Timestamp,
+    Wormhole, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
     signature_cascade,
 };
 use polarized_net::{
@@ -423,23 +424,27 @@ impl Member {
     /// Auto-mapping: a character on this map moved from `from` to `to` at
     /// `at`. If `core`'s [`should_map_jump`] says the jump went through a
     /// wormhole (either end in J-space, or the systems aren't gate
-    /// neighbours in `gates`), adds both systems and their connection, with
-    /// `at` as first seen, and returns the connection. A gate jump adds
-    /// nothing and returns `None`.
+    /// neighbours in `data`), maps it in one edit with `at` as the time (see
+    /// [`MapDocument::map_jump`]): adds both systems, and either resolves
+    /// the jump's only candidate unknown system or adds the plain
+    /// connection. Returns the connection and whether the two were already
+    /// connected (see [`MappedJump`]). A gate jump adds nothing and
+    /// returns `None`.
     ///
-    /// Connection IDs don't depend on direction, so jumping back through the
-    /// same wormhole changes nothing.
+    /// Jumping back through a wormhole already on the map changes nothing.
     pub async fn record_jump(
         &self,
         from: SystemId,
         to: SystemId,
         at: Timestamp,
-        gates: &impl GateGraph,
-    ) -> Result<Option<ConnectionId>, MemberError> {
-        if !should_map_jump(from, to, gates) {
+        data: &'static (impl GateGraph + HoleTypes + SystemClasses + Sync),
+    ) -> Result<Option<MappedJump>, MemberError> {
+        if !should_map_jump(from, to, data) {
             return Ok(None);
         }
-        self.connect(from, to, at).await.map(Some)
+        self.edit(move |doc| doc.map_jump(from, to, at, data))
+            .await
+            .map(Some)
     }
 
     /// Adds `system` to the end of the home list, first adding it to the map
@@ -519,6 +524,18 @@ impl Member {
             .await
     }
 
+    /// Sets the hole type on `system`'s side of connection `id`, leaving
+    /// its sig alone: see [`MapDocument::set_hole_type`].
+    pub async fn set_hole_type(
+        &self,
+        id: ConnectionId,
+        system: SystemId,
+        hole_type: Option<HoleType>,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_hole_type(id, system, hole_type.as_ref()))
+            .await
+    }
+
     pub async fn set_first_seen(&self, id: ConnectionId, at: Timestamp) -> Result<(), MemberError> {
         self.edit(move |doc| doc.set_first_seen(id, at)).await
     }
@@ -534,6 +551,74 @@ impl Member {
         at: Timestamp,
     ) -> Result<(), MemberError> {
         self.edit(move |doc| doc.report_mass(id, mass, at)).await
+    }
+
+    /// Sets the hole type seen on wormhole signature `key` before anyone
+    /// jumped through it (ADR 0009). `None` clears it.
+    pub async fn set_signature_hole(
+        &self,
+        key: SignatureKey,
+        hole_type: Option<HoleType>,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_signature_hole(&key, hole_type.as_ref()))
+            .await
+    }
+
+    /// Says wormhole signature `key` leads to `target` ("Leads to", spec
+    /// #100 §5), in one commit: see [`MapDocument::lead_to`]. Re-points a
+    /// sig claimed later; claims onto an open end or adds a new hole as
+    /// `choice` says.
+    pub async fn lead_to(
+        &self,
+        key: SignatureKey,
+        target: SystemId,
+        choice: ConnectionChoice,
+        at: Timestamp,
+    ) -> Result<LedTo, MemberError> {
+        self.edit(move |doc| doc.lead_to(&key, target, choice, at))
+            .await
+    }
+
+    /// Claims wormhole signature `key` for connection `id`, in one commit:
+    /// see [`MapDocument::claim_signature`].
+    pub async fn claim_signature(
+        &self,
+        id: ConnectionId,
+        key: SignatureKey,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.claim_signature(id, &key)).await
+    }
+
+    /// Un-claims the sig claimed later at connection `id`'s end in
+    /// `system`: see [`MapDocument::unclaim_signature`].
+    pub async fn unclaim_signature(
+        &self,
+        id: ConnectionId,
+        system: SystemId,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.unclaim_signature(id, system))
+            .await
+    }
+
+    /// Records an end-of-life report on wormhole signature `key`.
+    pub async fn report_signature_eol(
+        &self,
+        key: SignatureKey,
+        at: Timestamp,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.report_signature_eol(&key, at))
+            .await
+    }
+
+    /// Records a mass report on wormhole signature `key`.
+    pub async fn report_signature_mass(
+        &self,
+        key: SignatureKey,
+        mass: MassState,
+        at: Timestamp,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.report_signature_mass(&key, mass, at))
+            .await
     }
 
     pub async fn mark_collapsed(&self, id: ConnectionId, at: Timestamp) -> Result<(), MemberError> {
@@ -600,6 +685,35 @@ impl Member {
             Ok(missing_cascade(state, system, &sig_ids)?.removal())
         })
         .await
+    }
+
+    /// Corrects founding signature `key` ("Leads to" on its row, spec #100
+    /// §8): a cascade removal from the connection founded on it that keeps
+    /// the signature, and, as `repoint` says, the new place it leads or
+    /// "Unknown", in one commit (see [`MapDocument::repoint_founding`]).
+    /// Returns what was written, for undo.
+    pub async fn repoint_founding(
+        &self,
+        key: SignatureKey,
+        repoint: Repoint,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.edit(move |doc| doc.repoint_founding(&key, repoint, at))
+            .await
+    }
+
+    /// Fixes conflicting claim `key` (spec #100 §9.5), keeping the claim of
+    /// `keep`, or none of them, in one commit (see
+    /// [`MapDocument::resolve_conflict`]). Returns what was written, for
+    /// undo.
+    pub async fn resolve_conflict(
+        &self,
+        key: SignatureKey,
+        keep: Option<ConnectionId>,
+        at: Timestamp,
+    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        self.edit(move |doc| doc.resolve_conflict(&key, keep, at))
+            .await
     }
 
     /// Writes the [`Removal`] that `plan` works out from the current map, in
@@ -688,6 +802,9 @@ impl Member {
                 signal_strength,
                 created_at: at,
                 updated_at: at,
+                hole_type: None,
+                eol: None,
+                mass: None,
             })
         })
         .await
@@ -727,7 +844,7 @@ impl Member {
             for sig in diff.added.iter().chain(&diff.updated) {
                 doc.upsert_signature(&Signature {
                     system_id: system,
-                    sig_id: sig.sig_id.clone(),
+                    sig_id: sig.sig_id,
                     scan_group: sig.scan_group,
                     group: sig.group,
                     name: sig.name.clone(),
@@ -735,6 +852,9 @@ impl Member {
                     // Write-once: an updated signature keeps its own.
                     created_at: at,
                     updated_at: at,
+                    hole_type: None,
+                    eol: None,
+                    mass: None,
                 })?;
             }
             let ids =

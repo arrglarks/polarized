@@ -25,6 +25,7 @@ function preview(extra: Partial<RemovalPreview> = {}): RemovalPreview {
     lone_pins: [],
     keep: null,
     paste: null,
+    repoint: null,
     ...extra,
   };
 }
@@ -78,6 +79,33 @@ describe("removalHeadline", () => {
     const keepingA = preview({ keep: { ends: [A, B], kept: A } });
     expect(removalHeadline(keepingA, nameOf)).toBe(
       "Removing ABC-123 (to J150401) hides 2 systems and 2 connections",
+    );
+  });
+});
+
+describe("correcting a founding signature", () => {
+  test("re-pointing names where it will lead and counts what goes", () => {
+    expect(removalHeadline(preview({ repoint: { to: P, to_name: "J222914" } }), nameOf)).toBe(
+      "Pointing ABC-123 at J222914 instead of J150401 hides 2 systems and 2 connections",
+    );
+    expect(
+      removalHeadline(
+        preview({ systems: [], connections: [`${A}:${B}`], repoint: { to: P, to_name: "J222914" } }),
+        nameOf,
+      ),
+    ).toBe("Pointing ABC-123 at J222914 instead of J150401 takes only the connection to J150401");
+  });
+
+  test("names a new system that isn't on the map yet", () => {
+    const Q = 5;
+    expect(
+      removalHeadline(preview({ repoint: { to: Q, to_name: "Amarr" } }), nameOf),
+    ).toBe("Pointing ABC-123 at Amarr instead of J150401 hides 2 systems and 2 connections");
+  });
+
+  test("choosing Unknown sets it back to unknown", () => {
+    expect(removalHeadline(preview({ repoint: { to: null, to_name: null } }), nameOf)).toBe(
+      "Setting ABC-123 (to J150401) back to unknown hides 2 systems and 2 connections",
     );
   });
 });

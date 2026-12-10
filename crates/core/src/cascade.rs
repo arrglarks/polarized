@@ -14,9 +14,11 @@ use std::fmt;
 
 use crate::connection::{Connection, ConnectionId};
 use crate::document::{MapState, MarkOp};
+use crate::hole::{same_connection, with_merged_twins};
 use crate::map::Epoch;
 use crate::signature::{SigId, Signature, SignatureKey};
 use crate::system::SystemId;
+use crate::time::Timestamp;
 
 /// What a cascade removal starting from [`Cascade::starts`] takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +81,9 @@ impl std::error::Error for CascadeError {}
 /// ignored throughout. The anchors are the homes. If neither end of `start`
 /// reaches a home over open connections, `keep` (an end of `start`) is the
 /// anchor too; without it the result is [`CascadeError::NoHomeReached`].
-/// `keep` changes nothing when a home is reached.
+/// `keep` changes nothing when a home is reached. If the view shows `start`
+/// as one hole with a twin ([`merged_twin`](crate::merged_twin)), the twin
+/// is a starting connection too.
 ///
 /// - **Survivors** are the systems an anchor reaches over open (not
 ///   collapsed) connections, without `start`, plus every pinned system. A
@@ -94,7 +98,10 @@ pub fn cascade_removal(
     start: ConnectionId,
     keep: Option<SystemId>,
 ) -> Result<Cascade, CascadeError> {
-    cascade_removal_from(state, &BTreeSet::from([start]), keep)
+    // A connection recorded as a bare entry and its signature-keyed twin is
+    // one connection: both are the starting connection (ADR 0010, #84 §1).
+    let starts = with_merged_twins(state, [start]);
+    cascade_removal_from(state, &starts, keep)
 }
 
 /// What one cascade removal from several starting connections at once
@@ -193,36 +200,138 @@ pub fn claimed_by(state: &MapState, key: &SignatureKey) -> Option<ConnectionId> 
 }
 
 /// What removing claimed signature `key` takes (#84 §2, the signature
-/// trigger): the cascade removal from the connection that claims it. If
-/// neither end reaches a home, the signature's system is the anchor, so
-/// there is no end to choose. [`CascadeError::NotClaimed`] if no connection
-/// on the map claims it.
+/// trigger): the cascade removal from the connection that claims it, or,
+/// for a conflicting claim, from every visible claimant at once (spec #100
+/// §9.6). If neither end reaches a home, the signature's system is the
+/// anchor, so there is no end to choose. [`CascadeError::NotClaimed`] if no
+/// connection on the map claims it.
 pub fn signature_cascade(state: &MapState, key: &SignatureKey) -> Result<Cascade, CascadeError> {
-    let start = claimed_by(state, key).ok_or(CascadeError::NotClaimed {
+    let starts = with_merged_twins(state, crate::unknown::claimants(state, key));
+    if starts.is_empty() {
+        return Err(CascadeError::NotClaimed {
+            system: key.system_id,
+        });
+    }
+    cascade_removal_from(state, &starts, Some(key.system_id))
+}
+
+/// The claimants of conflicting claim `key` that lose when the member keeps
+/// `keep`, or every one with `None` ("Neither (unknown)", spec #100 §9.5),
+/// as [`claimants`](crate::claimants) lists them. `keep` may name either
+/// entry of a hole the view merges. `None` if `keep` isn't a claimant.
+pub fn conflict_losers(
+    state: &MapState,
+    key: &SignatureKey,
+    keep: Option<ConnectionId>,
+) -> Option<Vec<ConnectionId>> {
+    let all = crate::unknown::claimants(state, key);
+    let Some(keep) = keep else {
+        return Some(all);
+    };
+    let kept = |id: &ConnectionId| same_connection(state, id, &keep);
+    if !all.iter().any(kept) {
+        return None;
+    }
+    Some(all.into_iter().filter(|id| !kept(id)).collect())
+}
+
+/// What fixing conflicting claim `key` by keeping `keep` (`None`: neither)
+/// takes (spec #100 §9.5): the cascade removal from every losing claimant
+/// founded on `key`, anchored on the signature's system if no home is
+/// reached, which keeps the signature, as re-pointing it would (§8). The
+/// other losers only give the sig up, as a plain edit.
+///
+/// [`CascadeError::NotClaimed`] if no loser was founded on `key`: there is
+/// nothing to preview. [`CascadeError::NotShown`] with `keep` if it isn't
+/// one of `key`'s claimants.
+pub fn conflict_cascade(
+    state: &MapState,
+    key: &SignatureKey,
+    keep: Option<ConnectionId>,
+) -> Result<Cascade, CascadeError> {
+    let losers = conflict_losers(state, key, keep)
+        .ok_or_else(|| CascadeError::NotShown(keep.expect("only a kept one can be missing")))?;
+    let founding = losers
+        .into_iter()
+        .filter(|id| id.founding_signature() == Some(key));
+    let starts = with_merged_twins(state, founding);
+    if starts.is_empty() {
+        return Err(CascadeError::NotClaimed {
+            system: key.system_id,
+        });
+    }
+    cascade_removal_from(state, &starts, Some(key.system_id))
+}
+
+/// The shown connection founded on signature `key` (ADR 0010) that still
+/// claims it, if any.
+pub fn founded_on(state: &MapState, key: &SignatureKey) -> Option<ConnectionId> {
+    state
+        .connections
+        .values()
+        .find(|c| {
+            c.id.founding_signature() == Some(key)
+                && is_shown(state, c)
+                && c.wormhole_in(key.system_id)
+                    .is_some_and(|w| w.sig_id == Some(key.sig_id))
+        })
+        .map(|c| c.id)
+}
+
+/// What correcting founding signature `key` takes (spec #100 §8): the
+/// cascade removal from the connection founded on it, with the signature's
+/// system as the anchor if no home is reached. When it is re-pointed to
+/// `target`, the walk goes as if the signature's system and `target` were
+/// already joined by an open connection, so `target` and everything it
+/// reaches survive; `None` is "Unknown", with no new connection.
+/// [`CascadeError::NotClaimed`] if no shown connection is founded on `key`.
+pub fn repoint_cascade(
+    state: &MapState,
+    key: &SignatureKey,
+    target: Option<SystemId>,
+) -> Result<Cascade, CascadeError> {
+    let start = founded_on(state, key).ok_or(CascadeError::NotClaimed {
         system: key.system_id,
     })?;
-    cascade_removal(state, start, Some(key.system_id))
+    let Some(target) = target.filter(|&t| t != key.system_id) else {
+        return cascade_removal(state, start, Some(key.system_id));
+    };
+    let mut ahead = state.clone();
+    if let Some(system) = ahead.systems.get_mut(&target) {
+        system.removed_at = None;
+    }
+    let new = ConnectionId::founded(key.system_id, target, *key)
+        .expect("two different systems, and the signature is in one of them");
+    if new != start {
+        let mut open = state.connections[&start].clone();
+        open.id = new;
+        open.removed_at = None;
+        open.collapsed = None;
+        ahead.connections.insert(new, open);
+    }
+    cascade_removal(&ahead, start, Some(key.system_id))
 }
 
 /// What removing the missing signatures `sig_ids` of `system` together
 /// takes, as a paste's Remove does (#84 §3, §6): one cascade removal from
-/// every connection that claims one of them, with `system` as the anchor if
-/// no home is reached. IDs the system doesn't have are left out; with none
-/// claimed it takes nothing.
+/// every connection that claims one of them (every visible claimant of a
+/// conflicting claim, spec #100 §9.6, and both entries of a hole the view
+/// merges), with `system` as the anchor if no home is reached. IDs the
+/// system doesn't have are left out; with none claimed it takes nothing.
 pub fn missing_cascade(
     state: &MapState,
     system: SystemId,
     sig_ids: &BTreeSet<SigId>,
 ) -> Result<MissingCascade, CascadeError> {
-    let signatures: BTreeMap<SigId, Option<ConnectionId>> = sig_ids
+    let signatures: BTreeMap<SigId, BTreeSet<ConnectionId>> = sig_ids
         .iter()
         .map(|sig_id| SignatureKey {
             system_id: system,
-            sig_id: sig_id.clone(),
+            sig_id: *sig_id,
         })
         .filter(|key| state.signatures.contains_key(key))
         .map(|key| {
-            let claimed = claimed_by(state, &key);
+            let claimed = with_merged_twins(state, crate::unknown::claimants(state, &key));
             (key.sig_id, claimed)
         })
         .collect();
@@ -277,12 +386,12 @@ pub fn sparing_signatures(
     let mut spared: BTreeSet<SigId> = BTreeSet::new();
     let mut starts: BTreeSet<ConnectionId> = BTreeSet::new();
     for (sig_id, claimed) in all.signatures {
-        let Some(start) = claimed else {
+        if claimed.is_empty() {
             spared.insert(sig_id);
             continue;
-        };
+        }
         let mut tried = starts.clone();
-        tried.insert(start);
+        tried.extend(claimed);
         if cascade_removal_from(state, &tried, Some(system)).is_ok_and(|c| c.systems.is_empty()) {
             starts = tried;
             spared.insert(sig_id);
@@ -297,9 +406,10 @@ pub fn sparing_signatures(
 pub struct MissingCascade {
     /// The system pasted into.
     pub system: SystemId,
-    /// The missing signatures the system has, each with the connection on
-    /// the map that claims it, if one does.
-    pub signatures: BTreeMap<SigId, Option<ConnectionId>>,
+    /// The missing signatures the system has, each with the connections on
+    /// the map that claim it (none if it is unclaimed): every visible
+    /// claimant, with its merged twin.
+    pub signatures: BTreeMap<SigId, BTreeSet<ConnectionId>>,
     /// What they take together, starting from every claiming connection.
     pub cascade: Cascade,
 }
@@ -323,7 +433,7 @@ impl MissingCascade {
                 .keys()
                 .map(|sig_id| SignatureKey {
                     system_id: self.system,
-                    sig_id: sig_id.clone(),
+                    sig_id: *sig_id,
                 })
                 .collect(),
         }
@@ -350,6 +460,19 @@ pub struct Removed {
     pub marks: Vec<Mark>,
     /// A full copy of each signature deleted.
     pub signatures: Vec<Signature>,
+    /// When it was written.
+    pub at: Timestamp,
+    /// Claims it cleared (choosing "Unknown" for a founding signature, spec
+    /// #100 §8.2): each connection with the signature its end gave up.
+    /// Undo writes each back where the end is still empty.
+    pub cleared_claims: Vec<(ConnectionId, SignatureKey)>,
+    /// Claims it wrote onto a connection already on the map (re-pointing a
+    /// founding signature onto an open end, §8.1). Undo clears each where
+    /// the end still holds it.
+    pub written_claims: Vec<(ConnectionId, SignatureKey)>,
+    /// Connections it added (re-pointing a founding signature to a new
+    /// hole, §8.1). Undo marks each removed.
+    pub added: Vec<ConnectionId>,
 }
 
 impl Removed {
@@ -404,7 +527,7 @@ impl Cascade {
             .filter_map(|start| state.connections.get(start))
             .flat_map(|c| {
                 self.surviving_ends.iter().filter_map(move |&end| {
-                    let sig_id = c.wormhole_in(end)?.sig_id.clone()?;
+                    let sig_id = c.wormhole_in(end)?.sig_id?;
                     Some(SignatureKey {
                         system_id: end,
                         sig_id,

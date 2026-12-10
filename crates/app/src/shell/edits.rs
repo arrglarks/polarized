@@ -1,7 +1,19 @@
 //! Edits to a map's contents: homes, pins, labels, connections, signatures
 //! and wormholes. Each names its map (ADR 0008) and mirrors a `Member` edit.
 
+use polarized_runtime::{ConnectionId, Repoint, SignatureKey};
+
+use super::removal::{PendingRemoval, cannot_remove};
 use super::*;
+
+/// "Leads to"'s answer when the member picks among the open connections `ids`.
+fn choose(state: &MapState, key: SignatureKey, ids: Vec<ConnectionId>) -> topic::LeadsTo {
+    let connections = ids
+        .into_iter()
+        .filter_map(|id| map_view::open_connection(state, id, key.system_id))
+        .collect();
+    topic::LeadsTo::Choose { connections }
+}
 
 impl<S: Sink> Shell<S> {
     /// Adds `system` to the end of the map's home list, adding it to the map
@@ -103,8 +115,8 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Sets the sig ID and hole type of the wormhole in `system` at one end of
-    /// `connection` (`"low:high"`). Blank values clear them. The hole type
-    /// must be one static data knows.
+    /// `connection` (its ID, as in `ConnectionLine::id`). Blank values clear
+    /// them. The hole type must be one static data knows.
     pub async fn set_wormhole(
         &self,
         map_id: UiMapId,
@@ -131,6 +143,57 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Sets the hole type of the wormhole in `system` at one end of
+    /// `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
+    /// alone. Blank clears it. It must be one static data knows. Written to
+    /// both entries of a hole the view merges.
+    pub async fn set_hole_type(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+        system: u32,
+        hole_type: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let id = args::connection_id(&connection)?;
+        let hole_type = args::blank_to_none(hole_type)
+            .map(|t| args::known_hole_type(&t))
+            .transpose()?;
+        member
+            .set_hole_type(id, args::known_system(system)?, hole_type)
+            .await?;
+        Ok(())
+    }
+
+    /// Claims wormhole signature `sig_id` in `system` for `connection` (its
+    /// ID, as in `ConnectionLine::id`), already on the map, carrying over
+    /// what was seen on it (spec #100 §6). `None` or blank un-claims the sig
+    /// claimed later at that end, as a plain edit. Either writes to both
+    /// entries of a hole the view merges. Refused on the founding
+    /// signature's side, and for a sig another connection claims.
+    pub async fn claim_signature(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+        system: u32,
+        sig_id: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let id = args::connection_id(&connection)?;
+        match args::blank_to_none(sig_id) {
+            Some(sig_id) => {
+                let key = args::signature_key(system, &sig_id)?;
+                member.claim_signature(id, key).await?;
+            }
+            None => {
+                member
+                    .unclaim_signature(id, args::known_system(system)?)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Records that `connection` was seen at end of life just now.
     pub async fn report_eol(
         &self,
@@ -154,6 +217,167 @@ impl<S: Sink> Shell<S> {
         let member = self.member(&map_id)?;
         member
             .report_mass(args::connection_id(&connection)?, mass.into(), now())
+            .await?;
+        Ok(())
+    }
+
+    /// Sets the hole type seen on wormhole signature `sig_id` in `system`,
+    /// for its unknown system (ADR 0009). Blank clears it. It must be one
+    /// static data knows.
+    pub async fn set_signature_hole(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        hole_type: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        let hole_type = args::blank_to_none(hole_type)
+            .map(|t| args::known_hole_type(&t))
+            .transpose()?;
+        member.set_signature_hole(key, hole_type).await?;
+        Ok(())
+    }
+
+    /// Names `target` as the system wormhole signature `sig_id` in `system`
+    /// leads to ("Leads to", spec #100 §5), in one commit. A sig claimed
+    /// later is re-pointed: un-claimed where it is, then, as `pick` says,
+    /// claimed onto a connection to `target` whose end in `system` is open,
+    /// or written as a new hole founded on it, with `target` added if it is
+    /// missing and what was seen on the signature carried over. With
+    /// several open ends and [`ConnectionPick::Decide`], nothing is written and
+    /// the open holes are returned to pick from. On a founding signature,
+    /// nothing is written either: the map previews the cascade removal
+    /// that re-points it (spec #100 §8), written by `confirm_removal`.
+    /// Refuses `system` itself and Abyssal systems.
+    pub async fn lead_to(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        target: u32,
+        pick: topic::ConnectionPick,
+    ) -> Result<topic::LeadsTo, CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        let target = args::known_system(target)?;
+        let choice = match pick {
+            topic::ConnectionPick::Decide => ConnectionChoice::Decide,
+            topic::ConnectionPick::Existing { connection_id } => {
+                ConnectionChoice::Existing(args::connection_id(&connection_id)?)
+            }
+            topic::ConnectionPick::New => ConnectionChoice::New,
+        };
+        let state = member.state().await?;
+        // Refused before anything is previewed: core's rule for every path.
+        polarized_runtime::check_lead_to(&state, &key, Some(target)).map_err(MemberError::Edit)?;
+        if let Some(founded) = polarized_runtime::founded_on(&state, &key) {
+            return self
+                .repoint_founding(&member, &state, key, founded, target, choice)
+                .await;
+        }
+        match member.lead_to(key, target, choice, now()).await? {
+            LedTo::Claimed(_) | LedTo::Founded(_) => Ok(topic::LeadsTo::Done),
+            LedTo::Choose(ids) => Ok(choose(&member.state().await?, key, ids)),
+        }
+    }
+
+    /// "Leads to" on founding signature `key`, whose connection is
+    /// `founded` (spec #100 §8): previews the cascade removal from it that
+    /// points the signature at `target` instead, on the hole `choice` says.
+    /// With several open ends and [`ConnectionChoice::Decide`], nothing is
+    /// previewed yet and the holes come back to pick from. Pointing it where
+    /// it already leads changes nothing.
+    async fn repoint_founding(
+        &self,
+        member: &Member,
+        state: &MapState,
+        key: SignatureKey,
+        founded: ConnectionId,
+        target: SystemId,
+        choice: ConnectionChoice,
+    ) -> Result<topic::LeadsTo, CommandError> {
+        if founded.low() == target || founded.high() == target {
+            return Ok(topic::LeadsTo::Done);
+        }
+        let onto = match choice {
+            ConnectionChoice::Decide => {
+                match polarized_runtime::open_connections(state, key.system_id, target)[..] {
+                    [] => None,
+                    [one] => Some(one),
+                    ref several => return Ok(choose(state, key, several.to_vec())),
+                }
+            }
+            ConnectionChoice::Existing(id) => Some(id),
+            ConnectionChoice::New => None,
+        };
+        let repoint = Repoint::To { target, onto };
+        self.show_preview(member, PendingRemoval::Repoint { key, repoint })
+            .await?
+            .map_err(cannot_remove)?;
+        Ok(topic::LeadsTo::Previewing)
+    }
+
+    /// "Unknown" on wormhole signature `sig_id`'s row in `system`: it leads
+    /// nowhere known any more, so its unknown system comes back. A founding
+    /// signature previews the cascade removal from its connection that
+    /// keeps the signature (spec #100 §8.2), writing nothing until Remove.
+    /// A sig claimed later is un-claimed at once, as a plain edit (§6.4). An
+    /// unclaimed one is left as it is.
+    pub async fn lead_to_unknown(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        let state = member.state().await?;
+        polarized_runtime::check_lead_to(&state, &key, None).map_err(MemberError::Edit)?;
+        if polarized_runtime::founded_on(&state, &key).is_some() {
+            let pending = PendingRemoval::Repoint {
+                key,
+                repoint: Repoint::Unknown,
+            };
+            return self
+                .show_preview(&member, pending)
+                .await?
+                .map_err(cannot_remove);
+        }
+        if let Some(claimant) = polarized_runtime::claimed_by(&state, &key) {
+            member.unclaim_signature(claimant, key.system_id).await?;
+        }
+        Ok(())
+    }
+
+    /// Records that the wormhole of signature `sig_id` in `system` was seen
+    /// at end of life just now.
+    pub async fn report_signature_eol(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member.report_signature_eol(key, now()).await?;
+        Ok(())
+    }
+
+    /// Records that the wormhole of signature `sig_id` in `system` was seen
+    /// with its mass reduced or critical just now.
+    pub async fn report_signature_mass(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        mass: topic::MassState,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member
+            .report_signature_mass(key, mass.into(), now())
             .await?;
         Ok(())
     }

@@ -1,0 +1,82 @@
+<script lang="ts">
+  // An unknown system as a ghost card (#102, spec #100 §3.1): the size of a
+  // system card, dashed, with no fill. Its badge is the class its hole type
+  // leads to; EOL, mass and first seen stay off the card.
+  import { Handle, Position, type NodeProps } from "@xyflow/svelte";
+  import type { UnknownNode } from "./flow";
+  import { ghostBadge, ghostType } from "./unknown";
+
+  let { data, selected }: NodeProps<UnknownNode> = $props();
+  const unknown = $derived(data.unknown);
+</script>
+
+<Handle type="target" position={Position.Left} />
+<div class="ghost" class:selected>
+  <div class="badge">{ghostBadge(unknown)}</div>
+  <div class="body">
+    <div class="name"><span class="sig">{unknown.sig_id}</span> <em>unknown</em></div>
+    <div class="meta">{ghostType(unknown)}</div>
+  </div>
+</div>
+<Handle type="source" position={Position.Right} />
+
+<style>
+  :global(.svelte-flow__node-unknown) {
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+  }
+
+  .ghost {
+    display: flex;
+    width: 168px;
+    height: 64px;
+    border: 1px dashed var(--muted);
+    border-radius: 6px;
+    overflow: hidden;
+    font-size: 12px;
+    color: var(--muted);
+    background: none;
+  }
+
+  .ghost.selected {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .badge {
+    flex: none;
+    width: 34px;
+    display: grid;
+    place-items: center;
+    border-right: 1px dashed var(--muted);
+    font-weight: 800;
+    font-size: 11px;
+  }
+
+  .body {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 6px;
+    display: grid;
+    align-content: center;
+    gap: 2px;
+  }
+
+  .name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sig {
+    font-weight: 700;
+    font-family: ui-monospace, monospace;
+    color: var(--text);
+  }
+
+  .meta {
+    font-size: 11px;
+  }
+</style>

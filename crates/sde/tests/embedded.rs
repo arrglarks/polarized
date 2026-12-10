@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use polarized_core::{
     Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, GateGraph, HoleType, HoleTypes, LifeStatus,
-    SigId, SystemId, TargetClass, Timestamp, Wormhole, estimate, should_map_jump,
+    SigId, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, estimate, should_map_jump,
 };
 use polarized_sde::{Effect, EffectKind, Sde};
 
@@ -56,6 +56,14 @@ fn a_j_space_system_has_its_class_statics_and_effect() {
 }
 
 #[test]
+fn a_systems_class_is_what_wormholes_into_it_are_typed_by() {
+    assert_eq!(sde().class_of(J111613), Some(TargetClass::Wormhole(5)));
+    assert_eq!(sde().class_of(JITA), Some(TargetClass::HighSec));
+    assert_eq!(sde().class_of(THERA), Some(TargetClass::Thera));
+    assert_eq!(sde().class_of(SystemId(1)), None);
+}
+
+#[test]
 fn thera_resolves_by_id() {
     let thera = sde().system(THERA).unwrap();
     assert_eq!(thera.name, "Thera");
@@ -93,6 +101,11 @@ fn h296_has_its_lifetime_mass_and_target() {
     assert_eq!(h296.max_mass_kg, 3_300_000_000);
     assert_eq!(h296.max_jump_mass_kg, 2_000_000_000);
     assert_eq!(h296.target, Some(TargetClass::Wormhole(5)));
+}
+
+#[test]
+fn the_longest_wormhole_lifetime_is_two_days() {
+    assert_eq!(sde().longest_lifetime(), Duration::from_secs(48 * 3600));
 }
 
 #[test]

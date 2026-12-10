@@ -22,21 +22,22 @@
     mapId,
     line,
     nameOf,
+    onSelectSystem,
     onClose,
     onError,
   }: {
     mapId: MapId;
     line: ConnectionLine;
     nameOf: (systemId: number) => string;
+    /** Selects a system, showing its panel: where a conflicted sig's row
+     * offers the fix. */
+    onSelectSystem: (systemId: number) => void;
     onClose: () => void;
     onError: (e: unknown) => void;
   } = $props();
 
   // The panel is keyed by connection, so the drafts start from it once.
-  const draft = (w: WormholeLine) => ({
-    sig_id: w.sig_id ?? "",
-    hole_type: w.hole_type ?? "",
-  });
+  const draft = (w: WormholeLine) => ({ hole_type: w.hole_type ?? "" });
   // svelte-ignore state_referenced_locally
   let ends = $state([draft(line.a_wormhole), draft(line.b_wormhole)]);
   // svelte-ignore state_referenced_locally
@@ -55,13 +56,17 @@
     }
   }
 
+  // Saves only the hole type: the sig changes by claiming, below.
   function saveEnd(event: SubmitEvent, i: number) {
     event.preventDefault();
     const w = wormholes[i];
-    const e = ends[i];
-    run(() =>
-      commands.setWormhole(mapId, line.id, w.system, e.sig_id, e.hole_type),
-    );
+    run(() => commands.setHoleType(mapId, line.id, w.system, ends[i].hole_type));
+  }
+
+  // Picking a sig claims it for this end; "none" un-claims the one there.
+  function claim(event: Event, w: WormholeLine) {
+    const sig = (event.currentTarget as HTMLSelectElement).value;
+    run(() => commands.claimSignature(mapId, line.id, w.system, sig || null));
   }
 
   function saveFirstSeen(event: SubmitEvent) {
@@ -94,16 +99,44 @@
     <form class="end" onsubmit={(e) => saveEnd(e, i)}>
       <h3>In {nameOf(w.system)}</h3>
       <div class="fields">
-        <label>
-          Sig
-          <input bind:value={ends[i].sig_id} placeholder="ABC-123" maxlength="7" />
-        </label>
+        {#if w.founding}
+          <label>
+            Sig
+            <output title="Founded on this signature: change it with “Leads to” on its row">
+              {w.sig_id}
+            </output>
+          </label>
+        {:else}
+          <label>
+            Sig
+            <select value={w.sig_id ?? ""} onchange={(e) => claim(e, w)}>
+              <option value="">none</option>
+              {#if w.sig_id}
+                <option value={w.sig_id}>{w.sig_id}</option>
+              {/if}
+              {#each w.claimable as sig (sig)}
+                <option value={sig}>{sig}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
         <label>
           Type
           <input bind:value={ends[i].hole_type} placeholder="K162" maxlength="8" />
         </label>
         <button type="submit">Save</button>
       </div>
+      {#if w.founding}
+        <p class="hint">Founding signature: change it with “Leads to” on its row.</p>
+      {/if}
+      {#if w.conflict}
+        <p class="conflict" role="alert">
+          ⚠ {w.sig_id} is claimed by another connection too.
+          <button type="button" class="link" onclick={() => onSelectSystem(w.system)}>
+            Fix it on its row in {nameOf(w.system)}
+          </button>
+        </p>
+      {/if}
       {#if w.details}
         <p class="facts">
           {lifetimeText(w.details.lifetime_minutes)}
@@ -239,6 +272,18 @@
     width: 5.5rem;
   }
 
+  output {
+    padding: 0.3rem 0;
+    font-family: monospace;
+  }
+
+  select {
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+  }
+
   input {
     padding: 0.3rem 0.5rem;
     border: 1px solid var(--border);
@@ -271,6 +316,22 @@
   .remove {
     border-top: 1px solid var(--border);
     padding-top: 0.75rem;
+  }
+
+  /* This side's sig is claimed by another connection too (spec #100 §9). */
+  .conflict {
+    margin: 0.3rem 0 0;
+    color: var(--danger);
+    font-size: 0.85rem;
+  }
+
+  .link {
+    border: none;
+    padding: 0;
+    background: none;
+    color: var(--accent);
+    text-decoration: underline;
+    cursor: pointer;
   }
 
   .hint {

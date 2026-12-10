@@ -1,0 +1,68 @@
+// #107 and #109: a paste into a system with a connection whose end there
+// has no signature asks which signature is the hole; picking one claims
+// it. The Connection panel's Sig picker sets it back to none, bringing the
+// ghost back, and claims it again.
+
+import { appTest } from "../lib/harness.js";
+import { FULL_SCAN, paste } from "../lib/scans.js";
+import {
+  addHome,
+  assert,
+  card,
+  clickConnection,
+  createMap,
+  fitView,
+  panel,
+  searchAndPick,
+  waitForCard,
+  waitForGhosts,
+  waitForNotice,
+} from "../lib/ui.js";
+
+const JITA = 30000142;
+const J214534 = 31000100;
+
+appTest("a signature is claimed from the prompt and the Sig picker", "claims", async (app, browser) => {
+  await createMap(browser, "Claims");
+  await addHome(browser, "Jita", JITA);
+  await (await card(browser, JITA)).click();
+  await searchAndPick(browser, "Connect to a system", "J214534", await panel(browser));
+  await waitForCard(browser, J214534);
+
+  // The paste leaves Jita's end open with one candidate: the prompt asks.
+  await paste(browser, FULL_SCAN);
+  await waitForNotice(browser, "Scan pasted into Jita: 2 added");
+  const asking = await browser.$(
+    `//section[contains(@class, "prompt")][.//strong[normalize-space(.)="Which signature is the hole to J214534?"]]`,
+  );
+  await asking.waitForDisplayed();
+  assert.match(await asking.getText(), /In Jita/);
+  await fitView(browser);
+  await waitForGhosts(browser, [`${JITA}/ABC-123`]);
+  await app.shot("prompt");
+
+  await (await asking.$("button=ABC-123")).click();
+  await asking.waitForExist({ reverse: true, timeoutMsg: "the prompt stayed after the pick" });
+  await waitForGhosts(browser, []);
+
+  // The Connection panel shows the claim; "none" un-claims it.
+  await fitView(browser);
+  await clickConnection(browser, JITA, J214534);
+  const connectionPanel = await browser.$("aside[aria-label='Connection Jita to J214534']");
+  await connectionPanel.waitForDisplayed();
+  const sig = await connectionPanel.$("//form[h3[normalize-space(.)='In Jita']]//select");
+  assert.equal(await sig.getValue(), "ABC-123");
+  await app.shot("claimed");
+
+  await sig.selectByVisibleText("none");
+  await waitForGhosts(browser, [`${JITA}/ABC-123`]);
+  assert.equal(await (await browser.$(".toast")).isExisting(), false, "un-claiming is a plain edit");
+  await app.shot("unclaimed");
+
+  await sig.selectByVisibleText("ABC-123");
+  await waitForGhosts(browser, []);
+  await browser.waitUntil(async () => (await sig.getValue()) === "ABC-123", {
+    timeoutMsg: "the picker never showed ABC-123 claimed again",
+  });
+  await app.shot("claimed-again");
+});

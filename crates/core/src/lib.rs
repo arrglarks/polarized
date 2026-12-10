@@ -28,15 +28,20 @@
 pub use actor::ActorId;
 pub use cascade::{
     Cascade, CascadeError, Mark, Marked, MissingCascade, PasteScope, Removal, Removed,
-    cascade_removal, cascade_removal_from, claimed_by, is_shown, missing_cascade,
-    signature_cascade, sparing_signatures,
+    cascade_removal, cascade_removal_from, claimed_by, conflict_cascade, conflict_losers,
+    founded_on, is_shown, missing_cascade, repoint_cascade, signature_cascade, sparing_signatures,
 };
 pub use connection::{
     Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,
     SelfConnection, Wormhole,
 };
 pub use document::{
-    EditError, Heads, LoadError, MapDocument, MapState, MarkOp, PeerSyncState, ReadError, SyncError,
+    ConnectionChoice, EditError, Heads, LedTo, LoadError, MapDocument, MapState, MappedJump,
+    MarkOp, PeerSyncState, ReadError, Repoint, SyncError, check_lead_to,
+};
+pub use hole::{
+    is_listed, listed_as, merged_connection, merged_twin, open_connections, same_connection,
+    with_merged_twin, with_merged_twins,
 };
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use scan::{
@@ -45,18 +50,25 @@ pub use scan::{
 pub use signature::{InvalidSigId, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 pub use system::{Homes, InvalidHomes, LastHome, System, SystemId};
 pub use time::Timestamp;
+pub use unknown::{
+    claim_suggestions, claimants, end_candidates, is_claimed, is_conflicting, jump_candidates,
+    unknown_systems,
+};
 pub use wormhole::{
-    DEFAULT_EOL_THRESHOLD, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus, Space,
-    TargetClass, classify, estimate, pair_info, should_map_jump,
+    DEFAULT_EOL_THRESHOLD, EOL_LIFETIME, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus,
+    Space, SystemClasses, TargetClass, classify, estimate, pair_info, should_map_jump,
+    signature_estimate, signature_expires_at,
 };
 
 pub mod actor;
 pub mod cascade;
 pub mod connection;
 pub mod document;
+pub mod hole;
 pub mod map;
 pub mod scan;
 pub mod signature;
 pub mod system;
 pub mod time;
+pub mod unknown;
 pub mod wormhole;

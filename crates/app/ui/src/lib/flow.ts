@@ -10,35 +10,70 @@ import type {
   PresenceEntry,
   RemovalPreview,
   SystemCard,
+  UnknownSystem,
 } from "./bindings";
-import { layout } from "./layout";
+import { layout, unknownKey } from "./layout";
+import { isExpired } from "./unknown";
 
 /** A system card, with the characters in it (see `withCharacters`). */
 export type SystemNode = Node<{ card: SystemCard; characters?: PresenceEntry[] }, "system">;
+/** An unknown system's ghost card (#102). */
+export type UnknownNode = Node<{ unknown: UnknownSystem }, "unknown">;
+export type MapNode = SystemNode | UnknownNode;
+
 export type ConnectionPath = Edge<
   { collapsed: boolean; crossLink: boolean; line: ConnectionLine },
   "connection"
 >;
+/** The dashed line from a system to one of its unknown systems, drawn like a connection. */
+export type UnknownPath = Edge<{ unknown: UnknownSystem }, "unknown">;
+export type MapEdge = ConnectionPath | UnknownPath;
 
+/** The Svelte Flow node (and line) ID of unknown system `u`. */
+export function unknownNodeId(u: UnknownSystem): string {
+  return `unknown:${unknownKey(u)}`;
+}
+
+/**
+ * The map's nodes and edges at `now`, with `selected` the selected system
+ * and `openUnknown` (by `unknownKey`) the unknown system whose panel is
+ * open. Both show as selected: opening an unknown system doesn't change the
+ * selected system. Unknown systems expired at `now` are left out, card and
+ * line, and take no room in the layout; `now` defaults to before anything
+ * expires.
+ */
 export function flowGraph(
   view: MapView,
   selected: number | null,
-): { nodes: SystemNode[]; edges: ConnectionPath[] } {
-  const laid = layout(view);
-  const nodes = view.systems.map(
+  openUnknown: string | null = null,
+  now: number = Number.NEGATIVE_INFINITY,
+): { nodes: MapNode[]; edges: MapEdge[] } {
+  const live = view.unknowns.filter((u) => !isExpired(u, now));
+  const laid = layout({ ...view, unknowns: live });
+  const fixed = { draggable: false, connectable: false, deletable: false };
+  const systems = view.systems.map(
     (card): SystemNode => ({
       id: String(card.id),
       type: "system",
       position: laid.positions[card.id],
       data: { card },
-      draggable: false,
-      connectable: false,
-      deletable: false,
+      ...fixed,
       selected: card.id === selected,
     }),
   );
+  const shown = live.filter((u) => laid.unknowns[unknownKey(u)]);
+  const ghosts = shown.map(
+    (unknown): UnknownNode => ({
+      id: unknownNodeId(unknown),
+      type: "unknown",
+      position: laid.unknowns[unknownKey(unknown)],
+      data: { unknown },
+      ...fixed,
+      selected: unknownKey(unknown) === openUnknown,
+    }),
+  );
   const lines = new Map(view.connections.map((c) => [c.id, c]));
-  const edges = laid.edges.map(
+  const connections = laid.edges.map(
     (e): ConnectionPath => ({
       id: e.id,
       type: "connection",
@@ -58,7 +93,25 @@ export function flowGraph(
       focusable: false,
     }),
   );
-  return { nodes, edges };
+  const ghostLines = shown.map(
+    (u): UnknownPath => ({
+      id: unknownNodeId(u),
+      type: "unknown",
+      source: String(u.system),
+      target: unknownNodeId(u),
+      data: { unknown: u },
+      ariaLabel: "Line to an unknown system",
+      selectable: false,
+      deletable: false,
+      focusable: false,
+    }),
+  );
+  return { nodes: [...systems, ...ghosts], edges: [...connections, ...ghostLines] };
+}
+
+/** The system `n` is (for a system card) or hangs off (for a ghost card). */
+function systemOf(n: MapNode): number {
+  return n.type === "unknown" ? n.data.unknown.system : n.data.card.id;
 }
 
 /** A connection and the system at its far end, outlined on the map. */
@@ -78,14 +131,18 @@ function toggled(classes: unknown, name: string, on: boolean): string {
  * nothing else. Leaves the layout and other classes alone.
  */
 export function withOutline(
-  nodes: SystemNode[],
-  edges: ConnectionPath[],
+  nodes: MapNode[],
+  edges: MapEdge[],
   outline: Outline | null,
-): { nodes: SystemNode[]; edges: ConnectionPath[] } {
+): { nodes: MapNode[]; edges: MapEdge[] } {
   return {
     nodes: nodes.map((n) => ({
       ...n,
-      class: toggled(n.class, "outlined", n.data.card.id === outline?.system),
+      class: toggled(
+        n.class,
+        "outlined",
+        n.type === "system" && n.data.card.id === outline?.system,
+      ),
     })),
     edges: edges.map((e) => ({
       ...e,
@@ -97,39 +154,46 @@ export function withOutline(
 /**
  * `nodes` and `edges` with a previewed cascade removal on them: what it
  * takes is `removing` (struck out), and a pin it leaves alone is
- * `lone-pin`. `null` clears both. Leaves the layout and other classes alone.
+ * `lone-pin`. The unknown systems of a system it takes go with it. `null`
+ * clears both. Leaves the layout and other classes alone.
  */
 export function withRemoval(
-  nodes: SystemNode[],
-  edges: ConnectionPath[],
+  nodes: MapNode[],
+  edges: MapEdge[],
   removal: RemovalPreview | null,
-): { nodes: SystemNode[]; edges: ConnectionPath[] } {
+): { nodes: MapNode[]; edges: MapEdge[] } {
   const systems = new Set(removal?.systems ?? []);
   const pins = new Set(removal?.lone_pins ?? []);
   const connections = new Set(removal?.connections ?? []);
   return {
     nodes: nodes.map((n) => {
-      const id = n.data.card.id;
+      const id = systemOf(n);
       const removing = toggled(n.class, "removing", systems.has(id));
-      return { ...n, class: toggled(removing, "lone-pin", pins.has(id)) };
+      const lonePin = n.type === "system" && pins.has(id);
+      return { ...n, class: toggled(removing, "lone-pin", lonePin) };
     }),
     edges: edges.map((e) => ({
       ...e,
-      class: toggled(e.class, "removing", connections.has(e.id)),
+      class: toggled(
+        e.class,
+        "removing",
+        e.type === "unknown" ? systems.has(e.data!.unknown.system) : connections.has(e.id),
+      ),
     })),
   };
 }
 
 /**
  * `nodes` with the characters in each system on its card. Leaves the layout
- * alone.
+ * and ghost cards alone.
  */
 export function withCharacters(
-  nodes: SystemNode[],
+  nodes: MapNode[],
   onCards: Map<number, PresenceEntry[]>,
-): SystemNode[] {
-  return nodes.map((n) => ({
-    ...n,
-    data: { ...n.data, characters: onCards.get(n.data.card.id) ?? [] },
-  }));
+): MapNode[] {
+  return nodes.map((n) =>
+    n.type === "system"
+      ? { ...n, data: { ...n.data, characters: onCards.get(n.data.card.id) ?? [] } }
+      : n,
+  );
 }

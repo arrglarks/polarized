@@ -19,6 +19,9 @@ function line(over: Partial<ConnectionLine> = {}): ConnectionLine {
     sig_id: null,
     hole_type: null,
     details: null,
+    founding: false,
+    claimable: [],
+    conflict: false,
   });
   return {
     id: "1:2",

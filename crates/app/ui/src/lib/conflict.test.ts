@@ -1,0 +1,62 @@
+import { describe, expect, test } from "vitest";
+import type { Claimant, ConnectionLine, WormholeLine } from "./bindings";
+import { conflictText, isConflicted } from "./conflict";
+
+function claimant(id: number, name: string, label: string | null = null): Claimant {
+  return {
+    connection_id: `31000007:${id}`,
+    system: { id, name, class: null, label, home: false },
+  };
+}
+
+describe("conflictText", () => {
+  test("asks which of two systems the sig leads to", () => {
+    expect(conflictText([claimant(31000023, "J1"), claimant(31000010, "J2")])).toBe(
+      "Conflict: leads to J1 or J2?",
+    );
+  });
+
+  test("lists three or more, with labels", () => {
+    expect(
+      conflictText([
+        claimant(1, "J1"),
+        claimant(2, "J2", "Farm"),
+        claimant(3, "J3"),
+      ]),
+    ).toBe("Conflict: leads to J1, J2 Farm or J3?");
+  });
+});
+
+function end(conflict: boolean): WormholeLine {
+  return {
+    system: 1,
+    sig_id: "ABC-123",
+    hole_type: null,
+    details: null,
+    founding: false,
+    claimable: [],
+    conflict,
+  };
+}
+
+function line(a: boolean, b: boolean): ConnectionLine {
+  return {
+    id: "1:2",
+    a: 1,
+    b: 2,
+    collapsed: false,
+    a_wormhole: end(a),
+    b_wormhole: end(b),
+    first_seen: 0,
+    reported: { eol: null, mass: null, collapsed: null },
+    estimate: null,
+  };
+}
+
+describe("isConflicted", () => {
+  test("a line is marked when either side holds a conflicted sig", () => {
+    expect(isConflicted(line(false, false))).toBe(false);
+    expect(isConflicted(line(true, false))).toBe(true);
+    expect(isConflicted(line(false, true))).toBe(true);
+  });
+});

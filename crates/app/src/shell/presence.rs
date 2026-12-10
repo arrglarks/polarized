@@ -46,14 +46,19 @@ impl<S: Sink> Shared<S> {
                 if !member.is_switched_on(jump.character_id) {
                     continue;
                 }
-                let recorded = member
-                    .record_jump(
-                        SystemId(jump.from),
-                        SystemId(jump.to),
-                        timestamp(at),
-                        Sde::embedded(),
-                    )
-                    .await;
+                let (from, to) = (SystemId(jump.from), SystemId(jump.to));
+                let recorded = match member
+                    .record_jump(from, to, timestamp(at), Sde::embedded())
+                    .await
+                {
+                    // Only this installation, the jumper's, asks.
+                    Ok(Some(mapped)) => {
+                        self.ask_after_jump(&member, from, to, timestamp(at), mapped)
+                            .await
+                    }
+                    Ok(None) => Ok(()),
+                    Err(e) => Err(e),
+                };
                 if let Err(e) = recorded {
                     self.sink.emit(&Notice::BackgroundFailure {
                         message: format!("a jump couldn't be added to the map: {e}"),

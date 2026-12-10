@@ -79,6 +79,9 @@ async fn a_first_scan_adds_every_signature_in_one_change() {
             signal_strength: 100.0,
             created_at: Timestamp(10),
             updated_at: Timestamp(10),
+            hole_type: None,
+            eol: None,
+            mass: None,
         })
     );
     assert_eq!(count(&member, B).await, 0, "only the given system");

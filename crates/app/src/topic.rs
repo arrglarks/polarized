@@ -411,6 +411,10 @@ pub struct MapView {
     pub systems: Vec<SystemCard>,
     /// Every connection, ordered by ID, collapsed ones included.
     pub connections: Vec<ConnectionLine>,
+    /// The unknown systems shown, ordered by system then sig ID: one per
+    /// Wormhole-group signature of a shown system that no connection has
+    /// claimed (ADR 0009). Worked out here, never stored.
+    pub unknowns: Vec<UnknownSystem>,
     /// The selected system: where a scanner paste goes. Only ever one of
     /// [`MapView::systems`], or `null`.
     pub selected: Option<u32>,
@@ -418,6 +422,44 @@ pub struct MapView {
     /// previews it (#84 §6). `null` when none is. Nothing is written until
     /// the user confirms.
     pub removal: Option<RemovalPreview>,
+    /// The signature prompts this installation shows, oldest first (spec
+    /// #100 §4.3, §6.5). They are this installation's own, never part of
+    /// the map, and none of them blocks anything.
+    pub prompts: Vec<SignaturePrompt>,
+}
+
+/// A non-blocking question about which signature is the hole of a
+/// connection's end with no sig claimed. Choosing a candidate calls
+/// `claim_signature(map_id, connection, system_id, sig)`; dismissing calls
+/// `dismiss_signature_prompt(map_id, connection, system_id)` and claims
+/// nothing. It goes by itself once the end has a sig claimed, its
+/// connection isn't shown, or none of its candidates is left unclaimed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SignaturePrompt {
+    pub question: PromptQuestion,
+    /// The connection, as in [`ConnectionLine::id`].
+    pub connection: String,
+    /// The end the question is about: the system the candidates are in.
+    pub system_id: u32,
+    /// The connection's other end.
+    pub far_system_id: u32,
+    pub far_system_name: String,
+    /// The sig IDs to choose from, ordered: unclaimed, not expired
+    /// Wormhole-group signatures in `system_id` whose hole type leads to the
+    /// far system's class, is a K162, or is unknown. Never empty; it may
+    /// hold only one.
+    pub candidates: Vec<String>,
+}
+
+/// What a [`SignaturePrompt`] asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum PromptQuestion {
+    /// "Which signature did you jump through?": a jump just mapped the
+    /// connection and had several candidates.
+    JumpedThrough,
+    /// "Which signature is the hole to ‹far system›?": after a paste into
+    /// the system, or a jump between systems already connected.
+    HoleTo,
 }
 
 /// What a cascade removal would take, worked out from the map as it is now.
@@ -450,6 +492,21 @@ pub struct RemovalPreview {
     /// the starting connections are those claiming them, `connection` is the
     /// first, and `sig_id` is set only when one signature goes.
     pub paste: Option<PastePreview>,
+    /// Set when the removal corrects founding signature `sig_id` in `from`
+    /// (spec #100 §8): the signature is kept, and Remove points it at the
+    /// new system.
+    pub repoint: Option<RepointPreview>,
+}
+
+/// Where a founding signature leads once its removal is confirmed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RepointPreview {
+    /// The system it will lead to, or `null` for "Unknown": its unknown
+    /// system comes back.
+    pub to: Option<u32>,
+    /// `to`'s name: it may not be on the map yet, so the UI can't look it
+    /// up there.
+    pub to_name: Option<String>,
 }
 
 /// The missing signatures a paste's Remove removes (#84 §6).
@@ -550,6 +607,34 @@ pub struct SignatureLine {
     /// wormhole in this system has been matched to. `null` for an unclaimed
     /// signature.
     pub far_end: Option<FarEnd>,
+    /// Whether this is an unclaimed Wormhole-group signature, which stands
+    /// for an unknown system (ADR 0009): its row offers "Leads to", expired
+    /// or not.
+    pub unknown: bool,
+    /// Whether the row offers "Leads to": an unclaimed Wormhole-group
+    /// signature (naming it), or a claimed one shown on the map
+    /// (re-pointing it, spec #100 §6.4, §8). Never on a conflicting claim,
+    /// which only its fix settles (§9.5).
+    pub can_lead_to: bool,
+    /// For an unclaimed Wormhole-group signature, when it expires: from
+    /// then on its row is dimmed and marked "expired" and its unknown system
+    /// is hidden (spec #100 §2). Like [`EstimateTimes`], the UI compares it
+    /// with its clock. `null` for any other signature.
+    pub expires_at: Option<UtcMillis>,
+    /// For a conflicting claim (spec #100 §9): every visible connection
+    /// claiming it, ordered by connection ID, a hole the view merges once.
+    /// The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
+    /// leads, and offers the fix (`resolve_conflict`). Empty otherwise.
+    pub conflict: Vec<Claimant>,
+}
+
+/// One of the connections claiming a conflicted signature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct Claimant {
+    /// The connection, as in [`ConnectionLine::id`].
+    pub connection_id: String,
+    /// The system it leads to from the signature's system.
+    pub system: FarSystem,
 }
 
 /// The far end of a claimed signature's connection.
@@ -565,6 +650,49 @@ pub struct FarEnd {
     pub collapsed: bool,
     /// The sig ID of the wormhole on the far side, if known.
     pub far_sig_id: Option<String>,
+    /// The connection was founded on this signature (ADR 0010). Otherwise
+    /// the signature was claimed later, and "Leads to" re-points it.
+    pub founding: bool,
+}
+
+/// An unknown system: the far side of an unclaimed wormhole signature,
+/// identified by that signature's key. It is a leaf of its system on the
+/// map and can't be selected as a paste target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct UnknownSystem {
+    /// The system the signature is in, one of [`MapView::systems`].
+    pub system: u32,
+    /// The signature's sig ID, `ABC-123`.
+    pub sig_id: String,
+    /// The hole type seen on the signature, such as `H296` or `K162`, if
+    /// any.
+    pub hole_type: Option<String>,
+    /// The short class the hole type leads to, as in [`SystemCard::class`].
+    /// `null` with no hole type, or a K162, which leads back to wherever
+    /// the hole at the other end came from.
+    pub leads_to: Option<String>,
+    /// When the signature was first added: the wormhole's first seen.
+    pub first_seen: UtcMillis,
+    /// When the signature expires: the earliest of first seen plus its hole
+    /// type's lifetime (the longest of any type when none is known) and
+    /// four hours after an EOL report, exactly (spec #100 §2). From then on
+    /// the unknown system is hidden: no ghost card, no line. Like
+    /// [`EstimateTimes`], the UI compares it with its clock.
+    pub expires_at: UtcMillis,
+    /// What members saw of the wormhole in game, on the signature.
+    pub reported: SeenReports,
+    /// When it should reach end of life and expire, from its hole type and
+    /// first seen, or a reported end of life, as for a connection. `null`
+    /// when nothing gives anything to go on.
+    pub estimate: Option<EstimateTimes>,
+}
+
+/// What members reported of a wormhole that nobody has jumped through yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SeenReports {
+    /// When end of life was reported.
+    pub eol: Option<UtcMillis>,
+    pub mass: Option<MassReport>,
 }
 
 /// The system at a claimed signature's far end.
@@ -657,7 +785,10 @@ pub struct Static {
 /// A connection between two systems on the map.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct ConnectionLine {
-    /// `"<low>:<high>"`, the same whichever way it was jumped.
+    /// `"<low>:<high>"`, the same whichever way it was jumped, or
+    /// `"<low>:<high>@<system>/<sig ID>"` for a connection created from a
+    /// signature (its founding signature). Opaque to the UI: pass it back
+    /// as is in commands.
     pub id: String,
     /// The lower system ID.
     pub a: u32,
@@ -693,6 +824,17 @@ pub struct WormholeLine {
     /// own, so it shows the other end's lifetime and mass once that end's
     /// type is known, leading to the other end's system.
     pub details: Option<HoleTypeDetails>,
+    /// Whether this end holds the signature the connection was founded on
+    /// (ADR 0010): its sig is read-only here, re-pointed with "Leads to".
+    pub founding: bool,
+    /// The sig IDs a claim can pick for this end, in order: the system's
+    /// unclaimed Wormhole-group signatures, expired ones included. Never a
+    /// sig any connection claims, removed ones included.
+    pub claimable: Vec<String>,
+    /// Whether `sig_id` is a conflicting claim (spec #100 §9): another
+    /// visible connection claims it too. The line shows a warning, and the
+    /// Connection panel this side, pointing to the fix on its row.
+    pub conflict: bool,
 }
 
 /// A hole type's static data.
@@ -759,6 +901,48 @@ impl From<MassState> for polarized_runtime::MassState {
 pub struct EstimateTimes {
     pub eol_at: UtcMillis,
     pub expires_at: UtcMillis,
+}
+
+/// Which connection "Leads to" writes a signature onto (spec #100 §5.2).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind")]
+pub enum ConnectionPick {
+    /// The one connection to the named system whose end is open, if there
+    /// is exactly one, or a new connection if there is none. With several,
+    /// nothing is written and the answer is [`LeadsTo::Choose`].
+    Decide,
+    /// That connection, one of a [`LeadsTo::Choose`]'s connections.
+    Existing { connection_id: String },
+    /// A new connection, founded on the signature.
+    New,
+}
+
+/// What "Leads to" did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum LeadsTo {
+    /// The signature was claimed onto a connection, or a new one added.
+    Done,
+    /// Nothing yet: the signature founded its connection, so pointing it
+    /// elsewhere removes that connection (spec #100 §8). The map previews
+    /// the removal in [`MapView::removal`]; Remove writes it all.
+    Previewing,
+    /// Nothing yet: several connections to the named system have their end
+    /// open. Ask again with one of them, or a new connection.
+    Choose { connections: Vec<OpenConnection> },
+}
+
+/// A connection whose end in a signature's system is still open, offered
+/// by [`LeadsTo::Choose`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct OpenConnection {
+    /// The connection, as in [`ConnectionLine::id`].
+    pub connection_id: String,
+    pub first_seen: UtcMillis,
+    /// The hole type seen on its end in the signature's system, if known.
+    pub hole_type: Option<String>,
+    /// The sig ID claimed on its far end, if any.
+    pub far_sig_id: Option<String>,
 }
 
 /// A system found by [`search_systems`](crate::Shell::search_systems).

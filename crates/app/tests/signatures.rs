@@ -162,8 +162,14 @@ async fn pasting_a_scan_adds_its_signatures_and_names_the_system() {
             name: Some("Unstable Wormhole".into()),
             signal: 100.0,
             far_end: None,
+            unknown: true,
+            can_lead_to: true,
+            // Unclaimed and in the Wormhole group: it can expire.
+            expires_at: card.signatures[0].expires_at,
+            conflict: Vec::new(),
         }
     );
+    assert!(card.signatures[0].expires_at.is_some());
     assert_eq!(sig_ids(&card), ["ABC-123", "DEF-456", "GHI-789"]);
     assert!(card.offered_for_removal.is_empty());
     assert!(
@@ -379,6 +385,10 @@ async fn signatures_edited_by_hand_survive_a_restart() {
             name: Some("Bountiful Frontier Reservoir".into()),
             signal: 0.0,
             far_end: None,
+            unknown: false,
+            can_lead_to: false,
+            expires_at: None,
+            conflict: Vec::new(),
         }]
     );
     shell.shutdown().await;
@@ -455,6 +465,7 @@ async fn a_claimed_signature_carries_where_its_wormhole_leads() {
             },
             collapsed: false,
             far_sig_id: Some("XYZ-987".into()),
+            founding: false,
         })
     );
     assert_eq!(far_end(&home, "DEF-456"), None, "unclaimed");
@@ -508,6 +519,7 @@ async fn the_far_end_shows_a_collapsed_connection_and_a_home() {
             },
             collapsed: true,
             far_sig_id: None,
+            founding: false,
         })
     );
     assert_eq!(
