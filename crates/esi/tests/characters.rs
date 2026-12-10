@@ -468,9 +468,9 @@ fn a_login_with_a_locked_keychain_says_to_unlock_it_and_log_in_again() {
 
     assert_eq!(
         err.to_string(),
-        "the character wasn't logged in, because its login couldn't be saved: the keychain is \
-         locked, or its unlock prompt was dismissed; unlock it, or accept its prompt when it \
-         shows, then log in again"
+        "the character wasn't logged in, because its login couldn't be saved: the OS keychain \
+         is locked, or its unlock prompt was dismissed; unlock it, or accept its prompt when \
+         it shows, then log in again"
     );
 }
 

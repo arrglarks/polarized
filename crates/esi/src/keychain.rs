@@ -39,8 +39,8 @@ impl fmt::Display for KeychainError {
         match self {
             Self::Unavailable(_) => f.write_str(NO_KEYCHAIN),
             Self::Locked(_) => f.write_str(
-                "the keychain is locked, or its unlock prompt was dismissed; unlock it, or \
-                 accept its prompt when it shows",
+                "the OS keychain is locked, or its unlock prompt was dismissed; unlock it, \
+                 or accept its prompt when it shows",
             ),
             Self::Failed(why) => write!(f, "the OS keychain failed: {why}"),
         }
@@ -159,13 +159,13 @@ impl Keychain for OsKeychain {
 }
 
 fn error(e: keyring_core::Error) -> KeychainError {
-    let platform = match &e {
+    let platform_error = match &e {
         keyring_core::Error::PlatformFailure(p) | keyring_core::Error::NoStorageAccess(p) => {
             Some(p.as_ref())
         }
         _ => None,
     };
-    match platform {
+    match platform_error {
         Some(p) if no_keychain_service(p) => KeychainError::Unavailable(e.to_string()),
         Some(p) if keychain_locked(p) => KeychainError::Locked(e.to_string()),
         _ => KeychainError::Failed(e.to_string()),
@@ -364,7 +364,16 @@ mod tests {
             failing_with(|| Error::NoStorageAccess(Box::new(secret_service::Error::Prompt)));
 
         assert!(matches!(saving(&locked), KeychainError::Locked(_)));
+        // Saving a new login creates an item, whose dismissed prompt comes
+        // back as a platform failure rather than missing access.
+        let dismissed_on_create =
+            failing_with(|| Error::PlatformFailure(Box::new(secret_service::Error::Prompt)));
+
         assert!(matches!(saving(&dismissed), KeychainError::Locked(_)));
+        assert!(matches!(
+            saving(&dismissed_on_create),
+            KeychainError::Locked(_)
+        ));
     }
 
     #[test]
