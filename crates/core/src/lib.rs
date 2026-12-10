@@ -37,9 +37,9 @@ pub use connection::{
 };
 pub use document::{
     EditError, Heads, HoleChoice, LedTo, LoadError, MapDocument, MapState, MappedJump, MarkOp,
-    PeerSyncState, ReadError, Repoint, SyncError,
+    PeerSyncState, ReadError, Repoint, SyncError, check_lead_to,
 };
-pub use hole::{merged_hole, merged_twin, open_holes};
+pub use hole::{merged_hole, merged_twin, open_holes, with_merged_twin};
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use scan::{
     ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,

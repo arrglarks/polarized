@@ -7,8 +7,8 @@ use std::time::Duration;
 use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
     PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, Timestamp,
-    Wormhole, cascade_removal, claimants, claimed_by, classify, conflict_cascade, is_claimed,
-    is_conflicting, is_shown, merged_hole, merged_twin, missing_cascade, open_holes,
+    Wormhole, cascade_removal, check_lead_to, claimants, claimed_by, classify, conflict_cascade,
+    is_claimed, is_conflicting, is_shown, merged_hole, merged_twin, missing_cascade, open_holes,
     repoint_cascade, signature_cascade, signature_expires_at, sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
@@ -66,14 +66,18 @@ pub(crate) fn build(
                 .map(|sig| {
                     let unknown =
                         sig.group == SignatureGroup::Wormhole && !is_claimed(state, &sig.key());
+                    let far_end = far_end(state, &homes, s.id, &sig.sig_id);
+                    let can_lead_to = (unknown || far_end.is_some())
+                        && check_lead_to(state, &sig.key(), None).is_ok();
                     SignatureLine {
                         sig_id: sig.sig_id.to_string(),
                         scan_group: sig.scan_group.into(),
                         group: sig.group.into(),
                         name: sig.name.clone(),
                         signal: sig.signal_strength,
-                        far_end: far_end(state, &homes, s.id, &sig.sig_id),
+                        far_end,
                         unknown,
+                        can_lead_to,
                         expires_at: unknown.then(|| expires_at(sig)),
                         conflict: conflict(state, &homes, &sig.key()),
                     }
@@ -259,10 +263,14 @@ pub(crate) fn missing_removal_preview(
         PasteScope::OnlySparing => missing_cascade(state, system, &sparing)?,
     };
     let start = shown.cascade.starts.first().copied().unwrap_or(first);
-    // Named only when the one signature going is the one claimed by
-    // `start`, so "ABC-123 (to `to`)" reads true.
+    // Named only when the one signature going is claimed by `start`'s hole
+    // alone, so "ABC-123 (to `to`)" reads true.
     let sig_id = match shown.signatures.iter().collect::<Vec<_>>()[..] {
-        [(one, Some(claimed))] if *claimed == start => Some(one.to_string()),
+        [(one, claimed)]
+            if claimed.contains(&start) && claimed.iter().all(|c| c.same_pair(&start)) =>
+        {
+            Some(one.to_string())
+        }
         _ => None,
     };
     let mut removal = preview(start, system, sig_id, Some(&shown.cascade), None);

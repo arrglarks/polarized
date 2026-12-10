@@ -361,6 +361,23 @@ pub async fn set_wormhole(
         .await
 }
 
+/// Sets the hole type of the wormhole in `system_id` at one end of
+/// `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
+/// alone. Blank clears it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_hole_type(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    system_id: u32,
+    hole_type: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_hole_type(map_id, connection, system_id, hole_type)
+        .await
+}
+
 /// Claims wormhole signature `sig_id` in `system_id` for `connection` (its
 /// ID, as in `ConnectionLine::id`), carrying over what was seen on it.
 /// `null` or blank un-claims the sig claimed at that end.

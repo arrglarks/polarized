@@ -120,6 +120,12 @@ export const commands = {
 	 */
 	setWormhole: (mapId: MapId, connection: string, systemId: number, sigId: string | null, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_wormhole", { mapId, connection, systemId, sigId, holeType }, options),
 	/**
+	 *  Sets the hole type of the wormhole in `system_id` at one end of
+	 *  `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
+	 *  alone. Blank clears it.
+	 */
+	setHoleType: (mapId: MapId, connection: string, systemId: number, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_hole_type", { mapId, connection, systemId, holeType }, options),
+	/**
 	 *  Claims wormhole signature `sig_id` in `system_id` for `connection` (its
 	 *  ID, as in `ConnectionLine::id`), carrying over what was seen on it.
 	 *  `null` or blank un-claims the sig claimed at that end.
@@ -865,6 +871,13 @@ export type SignatureLine = {
 	 *  or not.
 	 */
 	unknown: boolean,
+	/**
+	 *  Whether the row offers "Leads to": an unclaimed Wormhole-group
+	 *  signature (naming it), or a claimed one shown on the map
+	 *  (re-pointing it, spec #100 §6.4, §8). Never on a conflicting claim,
+	 *  which only its fix settles (§9.5).
+	 */
+	can_lead_to: boolean,
 	/**
 	 *  For an unclaimed Wormhole-group signature, when it expires: from
 	 *  then on its row is dimmed and marked "expired" and its unknown system

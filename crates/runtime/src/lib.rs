@@ -119,10 +119,10 @@ pub use polarized_core::{
     MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade, PasteScope, Removal,
     Removed, Repoint, Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
     SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal,
-    cascade_removal_from, claim_suggestions, claimants, claimed_by, classify, conflict_cascade,
-    conflict_losers, end_candidates, estimate, founded_on, is_claimed, is_conflicting, is_shown,
-    jump_candidates, looks_like_scanner_paste, merged_hole, merged_twin, missing_cascade,
-    open_holes, pair_info, repoint_cascade, signature_cascade, signature_estimate,
+    cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by, classify,
+    conflict_cascade, conflict_losers, end_candidates, estimate, founded_on, is_claimed,
+    is_conflicting, is_shown, jump_candidates, looks_like_scanner_paste, merged_hole, merged_twin,
+    missing_cascade, open_holes, pair_info, repoint_cascade, signature_cascade, signature_estimate,
     signature_expires_at, sparing_signatures, unknown_systems,
 };
 pub use polarized_net::{

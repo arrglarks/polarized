@@ -524,6 +524,18 @@ impl Member {
             .await
     }
 
+    /// Sets the hole type on `system`'s side of connection `id`, leaving
+    /// its sig alone: see [`MapDocument::set_hole_type`].
+    pub async fn set_hole_type(
+        &self,
+        id: ConnectionId,
+        system: SystemId,
+        hole_type: Option<HoleType>,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_hole_type(id, system, hole_type.as_ref()))
+            .await
+    }
+
     pub async fn set_first_seen(&self, id: ConnectionId, at: Timestamp) -> Result<(), MemberError> {
         self.edit(move |doc| doc.set_first_seen(id, at)).await
     }

@@ -28,6 +28,12 @@ pub fn merged_twin(state: &MapState, id: &ConnectionId) -> Option<ConnectionId> 
     Some(if this.id == bare.id { only.id } else { bare.id })
 }
 
+/// The entries of the hole `id` is shown as: `id`, then its
+/// [`merged_twin`] if it has one.
+pub fn with_merged_twin(state: &MapState, id: ConnectionId) -> Vec<ConnectionId> {
+    std::iter::once(id).chain(merged_twin(state, &id)).collect()
+}
+
 /// The holes between `system` and `target` that "Leads to" from a
 /// signature in `system` can claim (spec #100 §5.2): shown connections of
 /// that pair whose end in `system` has no sig claimed and holds no founding

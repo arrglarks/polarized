@@ -56,12 +56,11 @@
     }
   }
 
+  // Saves only the hole type: the sig changes by claiming, below.
   function saveEnd(event: SubmitEvent, i: number) {
     event.preventDefault();
     const w = wormholes[i];
-    run(() =>
-      commands.setWormhole(mapId, line.id, w.system, w.sig_id, ends[i].hole_type),
-    );
+    run(() => commands.setHoleType(mapId, line.id, w.system, ends[i].hole_type));
   }
 
   // Picking a sig claims it for this end; "none" un-claims the one there.

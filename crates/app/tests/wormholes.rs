@@ -117,6 +117,46 @@ async fn a_hole_type_gives_a_countdown_from_first_seen() {
 }
 
 #[tokio::test]
+async fn setting_a_hole_type_leaves_the_claimed_sig_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = with_connection(tmp.path()).await;
+    shell
+        .set_signature(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, Some("ABC-123".into()))
+        .await
+        .unwrap();
+
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("h296".into()))
+        .await
+        .unwrap();
+
+    let end = line(&shell).await.b_wormhole;
+    assert_eq!(end.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(end.hole_type.as_deref(), Some("H296"));
+
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("".into()))
+        .await
+        .unwrap();
+
+    let end = line(&shell).await.b_wormhole;
+    assert_eq!(end.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(end.hole_type, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_k162_takes_its_lifetime_from_the_other_end() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;

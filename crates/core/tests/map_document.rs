@@ -1533,3 +1533,134 @@ fn leads_to_on_a_founding_signature_is_refused_here() {
     );
     assert_eq!(doc.heads(), before);
 }
+
+#[test]
+fn re_pointing_a_later_claim_leaves_a_removed_claimant_its_claim() {
+    // HOME – OUT claims ABC-123 later; a removed HOME – THIRD still holds
+    // it too (spec #100 §6.3).
+    let (mut doc, abc, bare) = with_sig_and_connection(5_000);
+    doc.claim_signature(bare, &abc).unwrap();
+    doc.put_system(&System::new(THIRD, t(1_000))).unwrap();
+    let removed = doc.add_connection(HOME, THIRD, t(5_000)).unwrap();
+    doc.set_wormhole(removed, HOME, &wormhole("ABC-123", "H296"))
+        .unwrap();
+    doc.mark_connection_removed(removed, t(6_000)).unwrap();
+    let fourth = SystemId(31000200);
+
+    let led = doc
+        .lead_to(&abc, fourth, HoleChoice::Decide, t(9_000))
+        .unwrap();
+
+    let LedTo::Founded(id) = led else {
+        panic!("expected a new hole, got {led:?}")
+    };
+    let state = doc.state().unwrap();
+    let sig_at = |c: ConnectionId| state.connections[&c].wormhole_in(HOME).unwrap().sig_id;
+    assert_eq!(sig_at(bare), None, "the visible claimant gives it up");
+    assert_eq!(
+        sig_at(removed),
+        Some(abc.sig_id),
+        "the removed one keeps it"
+    );
+    assert_eq!(sig_at(id), Some(abc.sig_id));
+}
+
+#[test]
+fn re_pointing_a_later_claim_on_a_merged_hole_un_claims_both_entries() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    doc.upsert_signature(&sig(OUT, "XYZ-999", SignatureGroup::Wormhole, 1_500))
+        .unwrap();
+    let founded = doc
+        .name_unknown_system(&key(OUT, "XYZ-999"), HOME, t(3_000))
+        .unwrap();
+    let bare = doc.add_connection(HOME, OUT, t(3_000)).unwrap();
+    doc.claim_signature(bare, &abc).unwrap();
+
+    doc.lead_to(&abc, THIRD, HoleChoice::Decide, t(9_000))
+        .unwrap();
+
+    let state = doc.state().unwrap();
+    for id in [bare, founded] {
+        assert_eq!(
+            state.connections[&id].wormhole_in(HOME).unwrap().sig_id,
+            None,
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn leads_to_on_a_conflicted_sig_is_refused() {
+    let (mut doc, abc, bare) = with_sig_and_connection(5_000);
+    doc.claim_signature(bare, &abc).unwrap();
+    doc.put_system(&System::new(THIRD, t(1_000))).unwrap();
+    let other = doc.add_connection(HOME, THIRD, t(5_000)).unwrap();
+    doc.set_wormhole(other, HOME, &wormhole("ABC-123", "H296"))
+        .unwrap();
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.lead_to(&abc, OUT, HoleChoice::Decide, t(9_000)),
+        Err(EditError::Conflicting(abc)),
+        "the conflict's picker settles it, not \"Leads to\""
+    );
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn setting_a_hole_type_leaves_the_sig_alone_and_writes_both_entries_of_a_merged_hole() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    doc.upsert_signature(&sig(OUT, "XYZ-999", SignatureGroup::Wormhole, 1_500))
+        .unwrap();
+    let founded = doc
+        .name_unknown_system(&key(OUT, "XYZ-999"), HOME, t(3_000))
+        .unwrap();
+    let bare = doc.add_connection(HOME, OUT, t(3_000)).unwrap();
+    doc.claim_signature(founded, &abc).unwrap();
+
+    doc.set_hole_type(founded, HOME, Some(&h296())).unwrap();
+
+    let state = doc.state().unwrap();
+    for id in [founded, bare] {
+        assert_eq!(
+            state.connections[&id].wormhole_in(HOME),
+            Some(&wormhole("ABC-123", "H296")),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        state.connections[&founded].wormhole_in(OUT).unwrap().sig_id,
+        Some(key(OUT, "XYZ-999").sig_id)
+    );
+
+    doc.set_hole_type(bare, HOME, None).unwrap();
+
+    let state = doc.state().unwrap();
+    for id in [founded, bare] {
+        let w = state.connections[&id].wormhole_in(HOME).unwrap();
+        assert_eq!(
+            (w.sig_id, w.hole_type.as_ref()),
+            (Some(abc.sig_id), None),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn a_signature_never_leads_to_an_abyssal_system() {
+    let (mut doc, abc) = with_wormhole_sig();
+    let abyssal = SystemId(32000001);
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.lead_to(&abc, abyssal, HoleChoice::Decide, t(9_000)),
+        Err(EditError::Abyssal(abyssal))
+    );
+    assert_eq!(
+        doc.name_unknown_system(&abc, abyssal, t(9_000)),
+        Err(EditError::Abyssal(abyssal))
+    );
+    assert_eq!(doc.heads(), before);
+}

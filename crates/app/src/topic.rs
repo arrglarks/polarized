@@ -608,6 +608,11 @@ pub struct SignatureLine {
     /// for an unknown system (ADR 0009): its row offers "Leads to", expired
     /// or not.
     pub unknown: bool,
+    /// Whether the row offers "Leads to": an unclaimed Wormhole-group
+    /// signature (naming it), or a claimed one shown on the map
+    /// (re-pointing it, spec #100 §6.4, §8). Never on a conflicting claim,
+    /// which only its fix settles (§9.5).
+    pub can_lead_to: bool,
     /// For an unclaimed Wormhole-group signature, when it expires: from
     /// then on its row is dimmed and marked "expired" and its unknown system
     /// is hidden (spec #100 §2). Like [`EstimateTimes`], the UI compares it

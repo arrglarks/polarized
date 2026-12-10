@@ -5,8 +5,8 @@
 use polarized_core::{
     ActorId, CascadeError, ConnectionId, EditError, MapDocument, MapId, MapName, PeerSyncState,
     Removal, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId, Timestamp,
-    claimants, conflict_cascade, is_claimed, is_conflicting, merged_twin, signature_cascade,
-    unknown_systems,
+    claimants, conflict_cascade, is_claimed, is_conflicting, merged_twin, missing_cascade,
+    signature_cascade, unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -189,6 +189,16 @@ fn removing_a_conflicted_sig_cascades_from_every_visible_claimant() {
 }
 
 #[test]
+fn a_paste_removing_a_conflicted_sig_cascades_from_every_visible_claimant() {
+    let c = conflict();
+
+    let missing = missing_cascade(&c.a.state().unwrap(), S, &[c.abc.sig_id].into()).unwrap();
+
+    assert_eq!(missing.cascade.starts, [c.founded, id(S, Y)].into());
+    assert_eq!(missing.cascade.systems, [T, U, Y].into());
+}
+
+#[test]
 fn keeping_a_later_claim_removes_the_founding_loser_and_keeps_the_sig() {
     let mut c = conflict();
 
@@ -213,13 +223,20 @@ fn keeping_a_later_claim_removes_the_founding_loser_and_keeps_the_sig() {
     }
     assert_eq!(
         state.connections[&c.founded].wormhole_in(S).unwrap().sig_id,
-        None,
-        "the founding loser gives the sig up"
+        Some(c.abc.sig_id),
+        "the removed founding loser keeps claiming the sig, as re-pointing it would (§8.1)"
     );
+    assert!(removed.cleared_claims.is_empty());
 
     c.a.undo_removal(&removed).unwrap();
 
-    assert!(is_conflicting(&c.a.state().unwrap(), &c.abc));
+    let state = c.a.state().unwrap();
+    assert!(is_conflicting(&state, &c.abc));
+    assert_eq!(state.connections[&c.founded].removed_at, None);
+    assert_eq!(
+        state.connections[&id(S, Y)].wormhole_in(S).unwrap().sig_id,
+        Some(c.abc.sig_id)
+    );
 }
 
 #[test]

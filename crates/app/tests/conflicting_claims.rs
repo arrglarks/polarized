@@ -286,3 +286,44 @@ async fn removing_a_conflicted_sig_previews_one_cascade_from_every_claimant() {
     );
     shell.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_paste_removing_a_conflicted_sig_previews_one_cascade_from_every_claimant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = conflict(tmp.path()).await;
+
+    shell
+        .remove_signatures(id.clone(), A, vec!["ABC-123".into()])
+        .await
+        .unwrap();
+
+    let preview = view(&shell).await.removal.unwrap();
+    assert_eq!(preview.systems, vec![C, X, B], "ordered by ID");
+    assert!(preview.connections.contains(&founded()));
+    assert!(preview.connections.contains(&bare(X)));
+    assert_eq!(preview.sig_id, None, "it doesn't lead to one system");
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_conflicted_row_offers_no_leads_to_and_refuses_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = conflict(tmp.path()).await;
+
+    assert!(!row(&view(&shell).await).can_lead_to);
+    let refused = shell
+        .name_unknown_system(id.clone(), A, "ABC-123".into(), C, HolePick::Decide)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::InvalidArgument);
+    assert_eq!(
+        row(&view(&shell).await).conflict.len(),
+        2,
+        "still conflicted"
+    );
+
+    resolve(&shell, &id, Some(founded())).await;
+
+    assert!(row(&view(&shell).await).can_lead_to, "once it is fixed");
+    shell.shutdown().await;
+}

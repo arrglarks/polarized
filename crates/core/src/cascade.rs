@@ -327,15 +327,16 @@ pub fn repoint_cascade(
 
 /// What removing the missing signatures `sig_ids` of `system` together
 /// takes, as a paste's Remove does (#84 §3, §6): one cascade removal from
-/// every connection that claims one of them, with `system` as the anchor if
-/// no home is reached. IDs the system doesn't have are left out; with none
-/// claimed it takes nothing.
+/// every connection that claims one of them (every visible claimant of a
+/// conflicting claim, spec #100 §9.6, and both entries of a hole the view
+/// merges), with `system` as the anchor if no home is reached. IDs the
+/// system doesn't have are left out; with none claimed it takes nothing.
 pub fn missing_cascade(
     state: &MapState,
     system: SystemId,
     sig_ids: &BTreeSet<SigId>,
 ) -> Result<MissingCascade, CascadeError> {
-    let signatures: BTreeMap<SigId, Option<ConnectionId>> = sig_ids
+    let signatures: BTreeMap<SigId, BTreeSet<ConnectionId>> = sig_ids
         .iter()
         .map(|sig_id| SignatureKey {
             system_id: system,
@@ -343,7 +344,7 @@ pub fn missing_cascade(
         })
         .filter(|key| state.signatures.contains_key(key))
         .map(|key| {
-            let claimed = claimed_by(state, &key);
+            let claimed = with_twins(state, crate::unknown::claimants(state, &key));
             (key.sig_id, claimed)
         })
         .collect();
@@ -398,12 +399,12 @@ pub fn sparing_signatures(
     let mut spared: BTreeSet<SigId> = BTreeSet::new();
     let mut starts: BTreeSet<ConnectionId> = BTreeSet::new();
     for (sig_id, claimed) in all.signatures {
-        let Some(start) = claimed else {
+        if claimed.is_empty() {
             spared.insert(sig_id);
             continue;
-        };
+        }
         let mut tried = starts.clone();
-        tried.insert(start);
+        tried.extend(claimed);
         if cascade_removal_from(state, &tried, Some(system)).is_ok_and(|c| c.systems.is_empty()) {
             starts = tried;
             spared.insert(sig_id);
@@ -418,9 +419,10 @@ pub fn sparing_signatures(
 pub struct MissingCascade {
     /// The system pasted into.
     pub system: SystemId,
-    /// The missing signatures the system has, each with the connection on
-    /// the map that claims it, if one does.
-    pub signatures: BTreeMap<SigId, Option<ConnectionId>>,
+    /// The missing signatures the system has, each with the connections on
+    /// the map that claim it (none if it is unclaimed): every visible
+    /// claimant, with its merged twin.
+    pub signatures: BTreeMap<SigId, BTreeSet<ConnectionId>>,
     /// What they take together, starting from every claiming connection.
     pub cascade: Cascade,
 }
