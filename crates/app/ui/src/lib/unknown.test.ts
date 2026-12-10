@@ -67,7 +67,7 @@ describe("an expired signature", () => {
 describe("the expired unknown systems", () => {
   const a = unknown({ system: 31000007, sig_id: "ABC-123", expires_at: T0 + H });
   const b = unknown({ system: 31000001, sig_id: "DEF-456", expires_at: T0 + 2 * H });
-  const c = unknown({ system: 31000001, sig_id: "GHI-789", expires_at: null });
+  const c = unknown({ system: 31000001, sig_id: "GHI-789", expires_at: T0 + 100 * H });
 
   test("are listed by key in sorted order, whatever order they come in", () => {
     expect(expiredKeys([a, b, c], T0)).toEqual([]);
