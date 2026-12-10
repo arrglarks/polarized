@@ -17,6 +17,7 @@ use crate::document::{MapState, MarkOp};
 use crate::map::Epoch;
 use crate::signature::{SigId, Signature, SignatureKey};
 use crate::system::SystemId;
+use crate::time::Timestamp;
 
 /// What a cascade removal starting from [`Cascade::starts`] takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +212,55 @@ pub fn signature_cascade(state: &MapState, key: &SignatureKey) -> Result<Cascade
     cascade_removal(state, start, Some(key.system_id))
 }
 
+/// The shown connection founded on signature `key` (ADR 0010) that still
+/// claims it, if any.
+pub fn founded_on(state: &MapState, key: &SignatureKey) -> Option<ConnectionId> {
+    state
+        .connections
+        .values()
+        .find(|c| {
+            c.id.founding_signature() == Some(key)
+                && is_shown(state, c)
+                && c.wormhole_in(key.system_id)
+                    .is_some_and(|w| w.sig_id == Some(key.sig_id))
+        })
+        .map(|c| c.id)
+}
+
+/// What correcting founding signature `key` takes (spec #100 §8): the
+/// cascade removal from the connection founded on it, with the signature's
+/// system as the anchor if no home is reached. When it is re-pointed to
+/// `target`, the walk goes as if the signature's system and `target` were
+/// already joined by an open connection, so `target` and everything it
+/// reaches survive; `None` is "Unknown", with no new connection.
+/// [`CascadeError::NotClaimed`] if no shown connection is founded on `key`.
+pub fn repoint_cascade(
+    state: &MapState,
+    key: &SignatureKey,
+    target: Option<SystemId>,
+) -> Result<Cascade, CascadeError> {
+    let start = founded_on(state, key).ok_or(CascadeError::NotClaimed {
+        system: key.system_id,
+    })?;
+    let Some(target) = target.filter(|&t| t != key.system_id) else {
+        return cascade_removal(state, start, Some(key.system_id));
+    };
+    let mut ahead = state.clone();
+    if let Some(system) = ahead.systems.get_mut(&target) {
+        system.removed_at = None;
+    }
+    let new = ConnectionId::founded(key.system_id, target, *key)
+        .expect("two different systems, and the signature is in one of them");
+    if new != start {
+        let mut open = state.connections[&start].clone();
+        open.id = new;
+        open.removed_at = None;
+        open.collapsed = None;
+        ahead.connections.insert(new, open);
+    }
+    cascade_removal(&ahead, start, Some(key.system_id))
+}
+
 /// What removing the missing signatures `sig_ids` of `system` together
 /// takes, as a paste's Remove does (#84 §3, §6): one cascade removal from
 /// every connection that claims one of them, with `system` as the anchor if
@@ -357,6 +407,19 @@ pub struct Removed {
     pub marks: Vec<Mark>,
     /// A full copy of each signature deleted.
     pub signatures: Vec<Signature>,
+    /// When it was written.
+    pub at: Timestamp,
+    /// Claims it cleared (choosing "Unknown" for a founding signature, spec
+    /// #100 §8.2): each connection with the signature its end gave up.
+    /// Undo writes each back where the end is still empty.
+    pub cleared_claims: Vec<(ConnectionId, SignatureKey)>,
+    /// Claims it wrote onto a connection already on the map (re-pointing a
+    /// founding signature onto an open end, §8.1). Undo clears each where
+    /// the end still holds it.
+    pub written_claims: Vec<(ConnectionId, SignatureKey)>,
+    /// Connections it added (re-pointing a founding signature to a new
+    /// hole, §8.1). Undo marks each removed.
+    pub added: Vec<ConnectionId>,
 }
 
 impl Removed {

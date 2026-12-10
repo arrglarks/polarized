@@ -454,6 +454,18 @@ pub struct RemovalPreview {
     /// the starting connections are those claiming them, `connection` is the
     /// first, and `sig_id` is set only when one signature goes.
     pub paste: Option<PastePreview>,
+    /// Set when the removal corrects founding signature `sig_id` in `from`
+    /// (spec #100 §8): the signature is kept, and Remove points it at the
+    /// new system.
+    pub repoint: Option<RepointPreview>,
+}
+
+/// Where a founding signature leads once its removal is confirmed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RepointPreview {
+    /// The system it will lead to, or `null` for "Unknown": its unknown
+    /// system comes back.
+    pub to: Option<u32>,
 }
 
 /// The missing signatures a paste's Remove removes (#84 §6).
@@ -847,6 +859,10 @@ pub enum HolePick {
 pub enum LeadsTo {
     /// The signature was claimed onto a connection, or a new hole added.
     Done,
+    /// Nothing yet: the signature founded its connection, so pointing it
+    /// elsewhere removes that connection (spec #100 §8). The map previews
+    /// the removal in [`MapView::removal`]; Remove writes it all.
+    Previewing,
     /// Nothing yet: several connections to the named system have their end
     /// open. Ask again with one of them, or a new hole.
     Choose { holes: Vec<OpenHole> },

@@ -71,9 +71,17 @@ export const commands = {
 	 *  later, then claims it onto the connection to `target` whose end is
 	 *  open, or adds a new hole founded on it, as `pick` says. With several
 	 *  open ends and `Decide`, nothing is written and they come back to pick
-	 *  from.
+	 *  from. On a founding signature nothing is written yet: the map previews
+	 *  the cascade removal that re-points it, and `confirm_removal` writes it.
 	 */
 	nameUnknownSystem: (mapId: MapId, systemId: number, sigId: string, target: number, pick: HolePick, options?: InvokeOptions) => __TAURI_INVOKE<LeadsTo>("name_unknown_system", { mapId, systemId, sigId, target, pick }, options),
+	/**
+	 *  "Unknown" on wormhole signature `sig_id`'s row in `system_id`. A
+	 *  founding signature previews the cascade removal from its connection that
+	 *  keeps the signature, written by `confirm_removal`; a sig claimed later is
+	 *  un-claimed at once.
+	 */
+	leadToUnknown: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("lead_to_unknown", { mapId, systemId, sigId }, options),
 	/**  Selects `system_id` in the map, or clears the selection with `null`. */
 	selectSystem: (mapId: MapId, systemId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("select_system", { mapId, systemId }, options),
 	/**
@@ -433,6 +441,12 @@ export type LeadsTo =
 /**  The signature was claimed onto a connection, or a new hole added. */
 { kind: "Done" } | 
 /**
+ *  Nothing yet: the signature founded its connection, so pointing it
+ *  elsewhere removes that connection (spec #100 §8). The map previews
+ *  the removal in [`MapView::removal`]; Remove writes it all.
+ */
+{ kind: "Previewing" } | 
+/**
  *  Nothing yet: several connections to the named system have their end
  *  open. Ask again with one of them, or a new hole.
  */
@@ -748,6 +762,21 @@ export type RemovalPreview = {
 	 *  first, and `sig_id` is set only when one signature goes.
 	 */
 	paste: PastePreview | null,
+	/**
+	 *  Set when the removal corrects founding signature `sig_id` in `from`
+	 *  (spec #100 §8): the signature is kept, and Remove points it at the
+	 *  new system.
+	 */
+	repoint: RepointPreview | null,
+};
+
+/**  Where a founding signature leads once its removal is confirmed. */
+export type RepointPreview = {
+	/**
+	 *  The system it will lead to, or `null` for "Unknown": its unknown
+	 *  system comes back.
+	 */
+	to: number | null,
 };
 
 /**  A connection's reported state. */

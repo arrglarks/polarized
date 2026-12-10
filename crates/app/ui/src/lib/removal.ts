@@ -11,7 +11,9 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 /**
  * "Removing ABC-123 (to J150401) hides 5 systems and 6 connections", or
  * "… takes only the connection to J150401" when no system goes. Before an
- * end is kept (no home reached), it asks which.
+ * end is kept (no home reached), it asks which. Correcting a founding
+ * signature (spec #100 §8) reads "Pointing ABC-123 at ‹new› instead of
+ * ‹old› …" or "Setting ABC-123 (to ‹old›) back to unknown …".
  */
 export function removalHeadline(
   p: RemovalPreview,
@@ -31,10 +33,15 @@ export function removalHeadline(
     return `Removing ${what} takes no systems${only}`;
   }
   const what = p.sig_id ? `${p.sig_id} (to ${to})` : `${nameOf(p.from)} ↔ ${to}`;
+  const doing = !p.repoint
+    ? `Removing ${what}`
+    : p.repoint.to === null
+      ? `Setting ${what} back to unknown`
+      : `Pointing ${p.sig_id} at ${nameOf(p.repoint.to)} instead of ${to}`;
   if (p.systems.length === 0) {
-    return `Removing ${what} takes only the connection to ${to}`;
+    return `${doing} takes only the connection to ${to}`;
   }
-  return `Removing ${what} hides ${plural(p.systems.length, "system")} and ${plural(p.connections.length, "connection")}`;
+  return `${doing} hides ${plural(p.systems.length, "system")} and ${plural(p.connections.length, "connection")}`;
 }
 
 /**

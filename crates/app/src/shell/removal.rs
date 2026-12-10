@@ -7,7 +7,7 @@
 
 use std::future::Future;
 
-use polarized_runtime::{CascadeError, ConnectionId, PasteScope, Removed, SignatureKey};
+use polarized_runtime::{CascadeError, ConnectionId, PasteScope, Removed, Repoint, SignatureKey};
 
 use super::*;
 
@@ -31,6 +31,10 @@ pub(super) enum PendingRemoval {
         sig_ids: BTreeSet<SigId>,
         scope: PasteScope,
     },
+    /// "Leads to" on founding signature `key`'s row: removing the
+    /// connection founded on it, keeping the signature, which then leads
+    /// where `repoint` says (spec #100 §8).
+    Repoint { key: SignatureKey, repoint: Repoint },
 }
 
 impl PendingRemoval {
@@ -44,6 +48,13 @@ impl PendingRemoval {
                 sig_ids,
                 scope,
             } => map_view::missing_removal_preview(state, *system, sig_ids, *scope),
+            Self::Repoint { key, repoint } => {
+                let target = match repoint {
+                    Repoint::To { target, .. } => Some(*target),
+                    Repoint::Unknown => None,
+                };
+                map_view::repoint_preview(state, key, target)
+            }
         }
     }
 
@@ -65,6 +76,7 @@ impl PendingRemoval {
                     .remove_missing_signatures(*system, sig_ids, *scope, now())
                     .await
             }
+            Self::Repoint { key, repoint } => member.repoint_founding(*key, *repoint, now()).await,
         }
     }
 }
@@ -195,7 +207,7 @@ impl<S: Sink> Shell<S> {
 
     /// Shows `pending` as the map's preview, replacing any other, unless
     /// the map refuses it.
-    async fn show_preview(
+    pub(super) async fn show_preview(
         &self,
         member: &Member,
         pending: PendingRemoval,
@@ -235,7 +247,7 @@ impl<S: Sink> Shell<S> {
     }
 }
 
-fn cannot_remove(e: CascadeError) -> CommandError {
+pub(super) fn cannot_remove(e: CascadeError) -> CommandError {
     let message = match e {
         CascadeError::NotShown(id) => format!("connection {id} isn't on the map"),
         CascadeError::NoHomeReached { ends: [a, b] } => format!(

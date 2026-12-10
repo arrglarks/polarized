@@ -84,10 +84,10 @@
   let naming = $state<string | null>(null);
 
   /** Whether a row offers "Leads to": an unclaimed wormhole signature,
-   * or one claimed later, which it re-points. A founding signature is
-   * corrected otherwise. */
+   * or a claimed one, which it re-points. Re-pointing a founding signature
+   * previews a cascade removal on the map (spec #100 §8). */
   function canLeadTo(sig: SignatureLine): boolean {
-    return sig.unknown || (sig.far_end !== null && !sig.far_end.founding);
+    return sig.unknown || sig.far_end !== null;
   }
 
   /** The × on a row. A claimed signature previews its cascade removal on
@@ -197,6 +197,7 @@
               {mapId}
               system={card.id}
               sigId={sig.sig_id}
+              founding={sig.far_end?.founding ?? false}
               {run}
               onDone={() => (naming = null)}
             />

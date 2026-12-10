@@ -199,6 +199,7 @@ describe("unknown systems", () => {
       lone_pins: [],
       keep: null,
       paste: null,
+      repoint: null,
     });
 
     expect(ghosts(nodes)[0].class).toBe("removing");
@@ -271,6 +272,7 @@ describe("withRemoval", () => {
       lone_pins: [JITA],
       keep: null,
       paste: null,
+      repoint: null,
     });
 
     const node = (id: number) => classes(nodes.find((n) => n.id === String(id))!.class);
@@ -297,6 +299,7 @@ describe("withRemoval", () => {
       lone_pins: [],
       keep: null,
       paste: null,
+      repoint: null,
     });
     const next = removing.nodes.find((n) => n.id === String(NEXT))!;
     expect(classes(next.class)).toEqual(["outlined", "removing"]);

@@ -28,8 +28,8 @@
 pub use actor::ActorId;
 pub use cascade::{
     Cascade, CascadeError, Mark, Marked, MissingCascade, PasteScope, Removal, Removed,
-    cascade_removal, cascade_removal_from, claimed_by, is_shown, missing_cascade,
-    signature_cascade, sparing_signatures,
+    cascade_removal, cascade_removal_from, claimed_by, founded_on, is_shown, missing_cascade,
+    repoint_cascade, signature_cascade, sparing_signatures,
 };
 pub use connection::{
     Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,
@@ -37,7 +37,7 @@ pub use connection::{
 };
 pub use document::{
     EditError, Heads, HoleChoice, LedTo, LoadError, MapDocument, MapState, MarkOp, PeerSyncState,
-    ReadError, SyncError,
+    ReadError, Repoint, SyncError,
 };
 pub use hole::{merged_hole, merged_twin, open_holes};
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};

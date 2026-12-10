@@ -1,7 +1,19 @@
 //! Edits to a map's contents: homes, pins, labels, connections, signatures
 //! and wormholes. Each names its map (ADR 0008) and mirrors a `Member` edit.
 
+use polarized_runtime::{ConnectionId, Repoint, SignatureKey};
+
+use super::removal::{PendingRemoval, cannot_remove};
 use super::*;
+
+/// "Leads to"'s answer when the member picks among the open holes `ids`.
+fn choose(state: &MapState, key: SignatureKey, ids: Vec<ConnectionId>) -> topic::LeadsTo {
+    let holes = ids
+        .into_iter()
+        .filter_map(|id| map_view::open_hole(state, id, key.system_id))
+        .collect();
+    topic::LeadsTo::Choose { holes }
+}
 
 impl<S: Sink> Shell<S> {
     /// Adds `system` to the end of the map's home list, adding it to the map
@@ -213,8 +225,10 @@ impl<S: Sink> Shell<S> {
     /// or written as a new hole founded on it, with `target` added if it is
     /// missing and what was seen on the signature carried over. With
     /// several open ends and [`HolePick::Decide`], nothing is written and
-    /// the open holes are returned to pick from. Refuses `system` itself,
-    /// Abyssal systems, and a founding signature.
+    /// the open holes are returned to pick from. On a founding signature,
+    /// nothing is written either: the map previews the cascade removal
+    /// that re-points it (spec #100 §8), written by `confirm_removal`.
+    /// Refuses `system` itself and Abyssal systems.
     pub async fn name_unknown_system(
         &self,
         map_id: UiMapId,
@@ -239,17 +253,83 @@ impl<S: Sink> Shell<S> {
             }
             topic::HolePick::New => HoleChoice::New,
         };
+        let state = member.state().await?;
+        if let Some(founded) = polarized_runtime::founded_on(&state, &key) {
+            return self
+                .repoint_founding(&member, &state, key, founded, target, choice)
+                .await;
+        }
         match member.lead_to(key, target, choice, now()).await? {
             LedTo::Claimed(_) | LedTo::Founded(_) => Ok(topic::LeadsTo::Done),
-            LedTo::Choose(ids) => {
-                let state = member.state().await?;
-                let holes = ids
-                    .into_iter()
-                    .filter_map(|id| map_view::open_hole(&state, id, key.system_id))
-                    .collect();
-                Ok(topic::LeadsTo::Choose { holes })
-            }
+            LedTo::Choose(ids) => Ok(choose(&member.state().await?, key, ids)),
         }
+    }
+
+    /// "Leads to" on founding signature `key`, whose connection is
+    /// `founded` (spec #100 §8): previews the cascade removal from it that
+    /// points the signature at `target` instead, on the hole `choice` says.
+    /// With several open ends and [`HoleChoice::Decide`], nothing is
+    /// previewed yet and the holes come back to pick from. Pointing it where
+    /// it already leads changes nothing.
+    async fn repoint_founding(
+        &self,
+        member: &Member,
+        state: &MapState,
+        key: SignatureKey,
+        founded: ConnectionId,
+        target: SystemId,
+        choice: HoleChoice,
+    ) -> Result<topic::LeadsTo, CommandError> {
+        if founded.low() == target || founded.high() == target {
+            return Ok(topic::LeadsTo::Done);
+        }
+        let onto = match choice {
+            HoleChoice::Decide => {
+                match polarized_runtime::open_holes(state, key.system_id, target)[..] {
+                    [] => None,
+                    [one] => Some(one),
+                    ref several => return Ok(choose(state, key, several.to_vec())),
+                }
+            }
+            HoleChoice::Existing(id) => Some(id),
+            HoleChoice::New => None,
+        };
+        let repoint = Repoint::To { target, onto };
+        self.show_preview(member, PendingRemoval::Repoint { key, repoint })
+            .await?
+            .map_err(cannot_remove)?;
+        Ok(topic::LeadsTo::Previewing)
+    }
+
+    /// "Unknown" on wormhole signature `sig_id`'s row in `system`: it leads
+    /// nowhere known any more, so its unknown system comes back. A founding
+    /// signature previews the cascade removal from its connection that
+    /// keeps the signature (spec #100 §8.2), writing nothing until Remove.
+    /// A sig claimed later is un-claimed at once, as a plain edit (§6.4). An
+    /// unclaimed one is left as it is.
+    pub async fn lead_to_unknown(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        let state = member.state().await?;
+        if polarized_runtime::founded_on(&state, &key).is_some() {
+            let pending = PendingRemoval::Repoint {
+                key,
+                repoint: Repoint::Unknown,
+            };
+            return self
+                .show_preview(&member, pending)
+                .await?
+                .map_err(cannot_remove);
+        }
+        if let Some(claimant) = polarized_runtime::claimed_by(&state, &key) {
+            member.unclaim_signature(claimant, key.system_id).await?;
+        }
+        Ok(())
     }
 
     /// Records that the wormhole of signature `sig_id` in `system` was seen
