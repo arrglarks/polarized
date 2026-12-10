@@ -454,9 +454,9 @@ fn a_login_without_a_keychain_service_says_what_to_start_and_to_log_in_again() {
     assert_eq!(
         err.to_string(),
         "the character wasn't logged in, because its login couldn't be saved: no keychain \
-         service is running. Polarized keeps logins in a Secret Service provider, such as \
-         GNOME Keyring, KWallet, or KeePassXC with Secret Service integration enabled; start \
-         one and unlock it, then log in again"
+         service is running; Polarized keeps logins in a Secret Service provider such as \
+         GNOME Keyring, KWallet, or KeePassXC with Secret Service integration enabled, so \
+         start one and unlock it, then log in again"
     );
 }
 

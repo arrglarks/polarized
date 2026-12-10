@@ -11,7 +11,7 @@ use crate::callback;
 use crate::jwt::{self, Jwks, JwtError, VerifiedToken};
 use crate::pkce::{self, Pkce};
 use crate::token::{AccessToken, RefreshToken};
-use crate::{SCOPES, USER_AGENT};
+use crate::{KeychainError, SCOPES, USER_AGENT};
 
 /// The client ID Polarized is registered under with CCP (issue #37).
 pub const REGISTERED_CLIENT_ID: &str = "85db2b584978459c83dfb49367eb72cc";
@@ -114,7 +114,7 @@ pub enum LoginError {
     Jwt(JwtError),
     /// The refresh token couldn't be stored, so the character wasn't logged
     /// in.
-    Keychain(crate::KeychainError),
+    Keychain(KeychainError),
 }
 
 impl fmt::Display for LoginError {
@@ -137,8 +137,8 @@ impl fmt::Display for LoginError {
             Self::Jwt(e) => e.fmt(f),
             Self::Keychain(e) => {
                 let next = match e {
-                    crate::KeychainError::Unavailable(_) => ", then log in again",
-                    crate::KeychainError::Failed(_) => "; fix that, then log in again",
+                    KeychainError::Unavailable(_) => ", then log in again",
+                    KeychainError::Failed(_) => "; fix that, then log in again",
                 };
                 write!(
                     f,

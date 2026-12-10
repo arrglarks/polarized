@@ -44,9 +44,9 @@ impl fmt::Display for KeychainError {
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))
 ))]
-const NO_KEYCHAIN: &str = "no keychain service is running. Polarized keeps logins in a \
-    Secret Service provider, such as GNOME Keyring, KWallet, or KeePassXC with Secret \
-    Service integration enabled; start one and unlock it";
+const NO_KEYCHAIN: &str = "no keychain service is running; Polarized keeps logins in a \
+    Secret Service provider such as GNOME Keyring, KWallet, or KeePassXC with Secret \
+    Service integration enabled, so start one and unlock it";
 
 #[cfg(not(all(
     unix,
@@ -152,14 +152,13 @@ impl Keychain for OsKeychain {
 }
 
 fn error(e: keyring_core::Error) -> KeychainError {
-    let missing = match &e {
-        keyring_core::Error::NoDefaultStore => true,
+    let no_service = match &e {
         keyring_core::Error::PlatformFailure(p) | keyring_core::Error::NoStorageAccess(p) => {
             no_keychain_service(p.as_ref())
         }
         _ => false,
     };
-    if missing {
+    if no_service {
         KeychainError::Unavailable(e.to_string())
     } else {
         KeychainError::Failed(e.to_string())
@@ -167,34 +166,32 @@ fn error(e: keyring_core::Error) -> KeychainError {
 }
 
 /// Whether a platform error says there is no keychain service to talk to:
-/// no D-Bus session, or nothing on it providing `org.freedesktop.secrets`.
+/// no D-Bus session, nothing on it providing `org.freedesktop.secrets`, or a
+/// provider D-Bus couldn't start.
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))
 ))]
 fn no_keychain_service(e: &(dyn std::error::Error + 'static)) -> bool {
-    use secret_service::Error as Ss;
-    use zbus::fdo::Error as Fdo;
+    use zbus::DBusError;
 
-    fn fdo(e: &Fdo) -> bool {
-        matches!(e, Fdo::ServiceUnknown(_) | Fdo::NameHasNoOwner(_))
+    fn no_provider(name: &str) -> bool {
+        name == "org.freedesktop.DBus.Error.ServiceUnknown"
+            || name == "org.freedesktop.DBus.Error.NameHasNoOwner"
+            || name.starts_with("org.freedesktop.DBus.Error.Spawn.")
     }
-    fn zbus(e: &zbus::Error) -> bool {
+    fn no_provider_reply(e: &zbus::Error) -> bool {
         match e {
-            zbus::Error::MethodError(name, _, _) => matches!(
-                name.as_str(),
-                "org.freedesktop.DBus.Error.ServiceUnknown"
-                    | "org.freedesktop.DBus.Error.NameHasNoOwner"
-            ),
-            zbus::Error::FDO(e) => fdo(e),
+            zbus::Error::MethodError(name, _, _) => no_provider(name.as_str()),
+            zbus::Error::FDO(e) => no_provider(e.name().as_str()),
             _ => false,
         }
     }
 
-    match e.downcast_ref::<Ss>() {
-        Some(Ss::Unavailable) => true,
-        Some(Ss::Zbus(e)) => zbus(e),
-        Some(Ss::ZbusFdo(e)) => fdo(e),
+    match e.downcast_ref::<secret_service::Error>() {
+        Some(secret_service::Error::Unavailable) => true,
+        Some(secret_service::Error::Zbus(e)) => no_provider_reply(e),
+        Some(secret_service::Error::ZbusFdo(e)) => no_provider(e.name().as_str()),
         _ => false,
     }
 }
@@ -283,13 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn no_store_at_all_is_a_missing_keychain() {
-        let keychain = failing_with(|| Error::NoDefaultStore);
-
-        assert!(matches!(saving(&keychain), KeychainError::Unavailable(_)));
-    }
-
-    #[test]
     fn other_failures_are_not_a_missing_keychain() {
         let keychain = failing_with(|| Error::PlatformFailure("disk full".into()));
 
@@ -317,7 +307,17 @@ mod tests {
             )))
         });
 
+        let failed_to_start = failing_with(|| {
+            Error::PlatformFailure(Box::new(secret_service::Error::Zbus(
+                zbus::fdo::Error::SpawnChildExited("gnome-keyring-daemon exited".into()).into(),
+            )))
+        });
+
         assert!(matches!(saving(&no_session), KeychainError::Unavailable(_)));
+        assert!(matches!(
+            saving(&failed_to_start),
+            KeychainError::Unavailable(_)
+        ));
         assert!(matches!(
             saving(&no_provider),
             KeychainError::Unavailable(_)
