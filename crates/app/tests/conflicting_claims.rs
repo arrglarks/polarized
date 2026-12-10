@@ -206,7 +206,13 @@ async fn keeping_the_later_claim_previews_removing_the_founding_one_then_undoes(
     assert_eq!(preview.connection, founded());
     assert_eq!(preview.sig_id.as_deref(), Some("ABC-123"));
     assert_eq!(preview.systems, vec![C, B], "ordered by ID");
-    assert_eq!(preview.repoint, Some(RepointPreview { to: Some(X) }));
+    assert_eq!(
+        preview.repoint,
+        Some(RepointPreview {
+            to: Some(X),
+            to_name: Some("J160837".into())
+        })
+    );
     assert_eq!(row(&v).conflict.len(), 2, "nothing written yet");
 
     shell.confirm_removal(id.clone()).await.unwrap();
@@ -231,7 +237,13 @@ async fn keeping_neither_brings_the_unknown_system_back() {
     resolve(&shell, &id, None).await;
 
     let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(preview.repoint, Some(RepointPreview { to: None }));
+    assert_eq!(
+        preview.repoint,
+        Some(RepointPreview {
+            to: None,
+            to_name: None
+        })
+    );
 
     shell.confirm_removal(id.clone()).await.unwrap();
 

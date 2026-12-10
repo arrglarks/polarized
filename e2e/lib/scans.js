@@ -22,3 +22,10 @@ export function paste(browser, text) {
     );
   }, text);
 }
+
+/** A scan with a wormhole signature for each of `ids`, all resolved. */
+export function wormholeScan(...ids) {
+  return ids
+    .map((id) => `${id}\tCosmic Signature\tWormhole\tUnstable Wormhole\t100.0%\t4.21 AU\n`)
+    .join("");
+}

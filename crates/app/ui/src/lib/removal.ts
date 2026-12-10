@@ -37,7 +37,7 @@ export function removalHeadline(
     ? `Removing ${what}`
     : p.repoint.to === null
       ? `Setting ${what} back to unknown`
-      : `Pointing ${p.sig_id} at ${nameOf(p.repoint.to)} instead of ${to}`;
+      : `Pointing ${p.sig_id} at ${p.repoint.to_name ?? nameOf(p.repoint.to)} instead of ${to}`;
   if (p.systems.length === 0) {
     return `${doing} takes only the connection to ${to}`;
   }

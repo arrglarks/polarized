@@ -202,6 +202,7 @@ pub(crate) fn repoint_preview(
     );
     removal.repoint = Some(RepointPreview {
         to: target.map(|t| t.0),
+        to_name: target.map(system_name),
     });
     Ok(removal)
 }
@@ -236,8 +237,10 @@ pub(crate) fn conflict_preview(
         Some(&cascade),
         None,
     );
+    let to = keep.map(|k| other_end(k, key.system_id));
     removal.repoint = Some(RepointPreview {
-        to: keep.map(|k| other_end(k, key.system_id).0),
+        to: to.map(|t| t.0),
+        to_name: to.map(system_name),
     });
     Ok(removal)
 }

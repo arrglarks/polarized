@@ -172,6 +172,37 @@ fn undoing_a_re_point_brings_the_old_hole_back_and_removes_the_new_one() {
 }
 
 #[test]
+fn after_undoing_a_re_point_unknown_still_brings_the_unknown_system_back() {
+    // The new hole undo removes gives up the signature: left claiming it,
+    // removed, it would keep the signature claimed once the old hole's
+    // claim is cleared, and the unknown system could never come back.
+    let mut c = chain();
+    let removed = c
+        .doc
+        .repoint_founding(&c.abc, to(X), t(9_000))
+        .unwrap()
+        .unwrap();
+    c.doc.undo_removal(&removed).unwrap();
+    let new = ConnectionId::founded(S, X, c.abc).unwrap();
+    assert_eq!(
+        c.doc.state().unwrap().connections[&new]
+            .wormhole_in(S)
+            .unwrap()
+            .sig_id,
+        None
+    );
+
+    c.doc
+        .repoint_founding(&c.abc, Repoint::Unknown, t(10_000))
+        .unwrap()
+        .unwrap();
+
+    let state = c.doc.state().unwrap();
+    assert!(!is_claimed(&state, &c.abc));
+    assert!(unknown_systems(&state).any(|sig| sig.key() == c.abc));
+}
+
+#[test]
 fn undoing_unknown_restores_the_cleared_claim() {
     let mut c = chain();
     let removed = c

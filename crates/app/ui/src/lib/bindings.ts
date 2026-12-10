@@ -822,6 +822,11 @@ export type RepointPreview = {
 	 *  system comes back.
 	 */
 	to: number | null,
+	/**
+	 *  `to`'s name: it may not be on the map yet, so the UI can't look it
+	 *  up there.
+	 */
+	to_name: string | null,
 };
 
 /**  A connection's reported state. */
