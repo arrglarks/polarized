@@ -54,7 +54,7 @@ use polarized_esi::{
 use polarized_runtime::{
     Character, ConnectionChoice, DEFAULT_EOL_THRESHOLD, EditError, Installation, LedTo, MapId,
     MapName, MapState, Member, MemberError, OpenError, SigId, Signature, Status, SystemId,
-    Timestamp, Wormhole, looks_like_scanner_paste,
+    Timestamp, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
 use serde::Serialize;

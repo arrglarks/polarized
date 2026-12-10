@@ -320,9 +320,9 @@ async fn every_edit_naming_a_system_static_data_doesnt_know_is_refused_alike() {
                 .await,
         ),
         (
-            "set_wormhole",
+            "set_hole_type",
             shell
-                .set_wormhole(id.clone(), format!("{bad}:{JITA}"), bad, None, None)
+                .set_hole_type(id.clone(), format!("{bad}:{JITA}"), bad, None)
                 .await,
         ),
     ];

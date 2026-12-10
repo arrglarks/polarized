@@ -4,7 +4,7 @@
 //! Connection panel, until someone keeps one claim or none.
 //!
 //! A single member can't claim a claimed sig, so these tests make the
-//! second claim with the free-text `set_wormhole`, as a merge would.
+//! second claim with the `set_wormhole` test fixture, as a merge would.
 
 use std::any::Any;
 use std::path::Path;

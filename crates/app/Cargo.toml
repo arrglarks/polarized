@@ -18,6 +18,10 @@ path = "src/main.rs"
 # a local test network instead of Tor (see `src/e2e.rs`). Refuses to
 # compile into a release build, which has no network but Tor.
 e2e = ["polarized-esi/fake", "dep:url", "tokio/net", "tokio/macros"]
+# For tests only (#115): shell helpers that skip the document's rules, to set
+# up state only a merge of members' edits could reach. Only ever enabled as
+# a dev-dependency feature, so no build of the app has it.
+fixtures = ["polarized-runtime/fixtures"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -41,7 +45,8 @@ tokio = { version = "1", features = ["macros", "rt", "signal", "sync", "time"] }
 url = { version = "2.5", optional = true }
 
 [dev-dependencies]
-polarized-core = { path = "../core" }
+polarized-app = { path = ".", features = ["fixtures"] }
+polarized-core = { path = "../core", features = ["fixtures"] }
 polarized-esi = { path = "../esi", features = ["fake"] }
 polarized-net = { path = "../net" }
 tempfile = "3"

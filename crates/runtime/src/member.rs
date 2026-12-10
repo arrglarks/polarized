@@ -9,8 +9,7 @@ use polarized_core::{
     HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName, MapState, MappedJump,
     MassState, PasteScope, PeerSyncState, Removal, Removed, Repoint, ScanGroup, SigId, Signature,
     SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses, SystemId, Timestamp,
-    Wormhole, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
-    signature_cascade,
+    cascade_removal, merge, missing_cascade, parse_scan, should_map_jump, signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -514,11 +513,14 @@ impl Member {
         .await
     }
 
+    /// Test fixture: see [`MapDocument::set_wormhole`]. Built only with the
+    /// `fixtures` feature (#115).
+    #[cfg(feature = "fixtures")]
     pub async fn set_wormhole(
         &self,
         id: ConnectionId,
         system: SystemId,
-        wormhole: Wormhole,
+        wormhole: polarized_core::Wormhole,
     ) -> Result<(), MemberError> {
         self.edit(move |doc| doc.set_wormhole(id, system, &wormhole))
             .await

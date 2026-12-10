@@ -412,6 +412,25 @@ async fn with_connection(dir: &Path) -> (Shell<Recorder>, UiMapId, String) {
     (shell, id, format!("{J105443}:{J123555}"))
 }
 
+/// Claims `sig` in `system` for its wormhole of `conn`, seen as `hole_type`.
+async fn claim(
+    shell: &Shell<Recorder>,
+    id: &UiMapId,
+    conn: &str,
+    system: u32,
+    sig: &str,
+    hole_type: &str,
+) {
+    shell
+        .claim_signature(id.clone(), conn.into(), system, Some(sig.into()))
+        .await
+        .unwrap();
+    shell
+        .set_hole_type(id.clone(), conn.into(), system, Some(hole_type.into()))
+        .await
+        .unwrap();
+}
+
 fn far_end<'a>(card: &'a SystemCard, sig_id: &str) -> Option<&'a FarEnd> {
     card.signatures
         .iter()
@@ -425,26 +444,19 @@ fn far_end<'a>(card: &'a SystemCard, sig_id: &str) -> Option<&'a FarEnd> {
 async fn a_claimed_signature_carries_where_its_wormhole_leads() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id, conn) = with_connection(tmp.path()).await;
+    claim(&shell, &id, &conn, J123555, "ABC-123", "N062").await;
     shell
-        .set_wormhole(
+        .set_signature(
             id.clone(),
-            conn.clone(),
-            J123555,
-            Some("ABC-123".into()),
-            Some("N062".into()),
-        )
-        .await
-        .unwrap();
-    shell
-        .set_wormhole(
-            id.clone(),
-            conn.clone(),
             J105443,
-            Some("XYZ-987".into()),
-            Some("K162".into()),
+            "XYZ-987".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
         )
         .await
         .unwrap();
+    claim(&shell, &id, &conn, J105443, "XYZ-987", "K162").await;
     shell
         .set_label_and_notes(id.clone(), J105443, Some("Farm".into()), None)
         .await
@@ -490,13 +502,7 @@ async fn the_far_end_shows_a_collapsed_connection_and_a_home() {
         .unwrap();
     // Only the far side is known: the home's end has no sig ID or type.
     shell
-        .set_wormhole(
-            id.clone(),
-            conn.clone(),
-            J105443,
-            Some("XYZ-987".into()),
-            None,
-        )
+        .claim_signature(id.clone(), conn.clone(), J105443, Some("XYZ-987".into()))
         .await
         .unwrap();
     shell

@@ -88,13 +88,22 @@ async fn a_hole_type_gives_a_countdown_from_first_seen() {
     assert_eq!(before.estimate, None);
 
     shell
-        .set_wormhole(
+        .set_signature(
             map.clone(),
-            conn.clone(),
             J123555,
-            Some("abc-123".into()),
-            Some("h296".into()),
+            "abc-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
         )
+        .await
+        .unwrap();
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, Some("abc-123".into()))
+        .await
+        .unwrap();
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("h296".into()))
         .await
         .unwrap();
 
@@ -162,13 +171,7 @@ async fn a_k162_takes_its_lifetime_from_the_other_end() {
     let (shell, map, conn) = with_connection(tmp.path()).await;
 
     shell
-        .set_wormhole(
-            map.clone(),
-            conn.clone(),
-            J105443,
-            None,
-            Some("K162".into()),
-        )
+        .set_hole_type(map.clone(), conn.clone(), J105443, Some("K162".into()))
         .await
         .unwrap();
     let only_k162 = line(&shell).await;
@@ -176,13 +179,7 @@ async fn a_k162_takes_its_lifetime_from_the_other_end() {
     assert_eq!(only_k162.a_wormhole.details, None);
 
     shell
-        .set_wormhole(
-            map.clone(),
-            conn.clone(),
-            J123555,
-            None,
-            Some("N062".into()),
-        )
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("N062".into()))
         .await
         .unwrap();
     let both = line(&shell).await;
@@ -203,13 +200,7 @@ async fn unknown_hole_types_and_bad_connections_are_refused() {
     let (shell, map, conn) = with_connection(tmp.path()).await;
 
     let e = shell
-        .set_wormhole(
-            map.clone(),
-            conn.clone(),
-            J123555,
-            None,
-            Some("Q999".into()),
-        )
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("Q999".into()))
         .await
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::InvalidArgument);
@@ -231,13 +222,7 @@ async fn overriding_first_seen_moves_the_countdown_and_survives_a_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;
     shell
-        .set_wormhole(
-            map.clone(),
-            conn.clone(),
-            J123555,
-            None,
-            Some("H296".into()),
-        )
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("H296".into()))
         .await
         .unwrap();
 
@@ -264,13 +249,7 @@ async fn reporting_eol_caps_expiry_at_report_time_plus_the_threshold() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;
     shell
-        .set_wormhole(
-            map.clone(),
-            conn.clone(),
-            J123555,
-            None,
-            Some("H296".into()),
-        )
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("H296".into()))
         .await
         .unwrap();
 
@@ -306,13 +285,7 @@ async fn a_collapsed_connection_has_no_estimate_but_stays_on_the_map() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;
     shell
-        .set_wormhole(
-            map.clone(),
-            conn.clone(),
-            J123555,
-            None,
-            Some("H296".into()),
-        )
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("H296".into()))
         .await
         .unwrap();
 
@@ -336,13 +309,7 @@ async fn changing_the_eol_threshold_moves_eol_and_is_pushed() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;
     shell
-        .set_wormhole(
-            map.clone(),
-            conn.clone(),
-            J123555,
-            None,
-            Some("H296".into()),
-        )
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("H296".into()))
         .await
         .unwrap();
     assert_eq!(shell.get_installation().eol_threshold_minutes, 240);
@@ -376,13 +343,7 @@ async fn an_idle_app_pushes_no_views_as_time_passes() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;
     shell
-        .set_wormhole(
-            map.clone(),
-            conn.clone(),
-            J123555,
-            None,
-            Some("H296".into()),
-        )
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("H296".into()))
         .await
         .unwrap();
     wait_for_view(&shell, |l| l.estimate.is_some()).await;
