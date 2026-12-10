@@ -1,4 +1,4 @@
-import type { CharacterStatus, MapEntry, MapSwitch } from "./bindings";
+import type { CharacterStatus, LoginPhase, MapEntry, MapSwitch } from "./bindings";
 
 /** Whether the status is trouble the user should see without looking. */
 export function needsAttention(status: CharacterStatus): boolean {
@@ -26,6 +26,24 @@ export function statusText(status: CharacterStatus, now: number): string {
         : "EVE servers unreachable, retrying";
     case "Offline":
       return "Offline";
+  }
+}
+
+/**
+ * The login button's label and the hint under it, for the login in progress
+ * (`null` when none is running).
+ */
+export function loginText(phase: LoginPhase | null): { button: string; hint: string | null } {
+  switch (phase) {
+    case null:
+      return { button: "Log in a character", hint: null };
+    case "WaitingForBrowser":
+      return { button: "Waiting for the browser…", hint: "Finish the login in your browser." };
+    case "SavingToKeychain":
+      return {
+        button: "Saving to your keychain…",
+        hint: "Check for a keychain prompt; it may be behind other windows.",
+      };
   }
 }
 

@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { MapEntry } from "./bindings";
-import { needsAttention, sharedCharacterQuestion, statusText, switchRows } from "./characters";
+import {
+  loginText,
+  needsAttention,
+  sharedCharacterQuestion,
+  statusText,
+  switchRows,
+} from "./characters";
 
 const now = 1_800_000_000_000;
 
@@ -77,5 +83,25 @@ describe("sharedCharacterQuestion", () => {
         "could tell they are yours. You're only asked this once.",
     );
     expect(sharedCharacterQuestion("Arr", ["A", "B", "C"])).toContain("in A, B and C?");
+  });
+});
+
+describe("loginText", () => {
+  test("offers a login when none is running", () => {
+    expect(loginText(null)).toEqual({ button: "Log in a character", hint: null });
+  });
+
+  test("points to the browser while SSO is open there", () => {
+    expect(loginText("WaitingForBrowser")).toEqual({
+      button: "Waiting for the browser…",
+      hint: "Finish the login in your browser.",
+    });
+  });
+
+  test("points to the keychain prompt once the browser is done", () => {
+    expect(loginText("SavingToKeychain")).toEqual({
+      button: "Saving to your keychain…",
+      hint: "Check for a keychain prompt; it may be behind other windows.",
+    });
   });
 });

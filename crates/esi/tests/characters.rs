@@ -4,8 +4,10 @@
 use std::net::TcpListener;
 use std::sync::Arc;
 
-use polarized_esi::fake::{FakeSso, MemoryKeychain};
-use polarized_esi::{CharacterState, CharacterStatus, Characters, Keychain, LoginError};
+use polarized_esi::fake::{FakeSso, MemoryKeychain, PromptingKeychain};
+use polarized_esi::{
+    CharacterState, CharacterStatus, Characters, Keychain, LoginError, LoginPhase,
+};
 
 struct Setup {
     sso: FakeSso,
@@ -305,6 +307,138 @@ async fn a_new_login_cancels_one_still_waiting_for_the_browser() {
         tokio::task::yield_now().await;
     }
     second.abort();
+}
+
+/// Waits until `done` holds, yielding to other tasks.
+async fn until(mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !done() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("timed out");
+}
+
+#[tokio::test]
+async fn a_login_waiting_on_a_keychain_prompt_says_so() {
+    let setup = Setup::new().await;
+    let keychain = Arc::new(PromptingKeychain::default());
+    let characters = Arc::new(Characters::new(
+        setup.sso.config(),
+        keychain.clone(),
+        Arc::new(setup.sso.browser()),
+        vec![],
+    ));
+    assert_eq!(characters.login_phase(), None);
+    setup.sso.will_log_in(7, "Seven");
+
+    let login = tokio::spawn({
+        let characters = characters.clone();
+        async move { characters.login().await }
+    });
+    until(|| keychain.waiting() == 1).await;
+
+    assert_eq!(characters.login_phase(), Some(LoginPhase::SavingToKeychain));
+    keychain.answer();
+    let logged_in = login.await.unwrap().unwrap();
+    assert_eq!(logged_in, state(7, "Seven", CharacterStatus::Ok));
+    assert_eq!(characters.login_phase(), None);
+}
+
+#[tokio::test]
+async fn a_login_waiting_on_a_keychain_prompt_can_be_cancelled_and_stores_nothing() {
+    let setup = Setup::new().await;
+    let keychain = Arc::new(PromptingKeychain::default());
+    let characters = Arc::new(Characters::new(
+        setup.sso.config(),
+        keychain.clone(),
+        Arc::new(setup.sso.browser()),
+        vec![],
+    ));
+    setup.sso.will_log_in(7, "Seven");
+    let login = tokio::spawn({
+        let characters = characters.clone();
+        async move { characters.login().await }
+    });
+    until(|| keychain.waiting() == 1).await;
+
+    assert!(characters.cancel_login());
+
+    let cancelled = login.await.unwrap();
+    assert!(
+        matches!(cancelled, Err(LoginError::Cancelled)),
+        "{cancelled:?}"
+    );
+    assert_eq!(characters.login_phase(), None);
+    assert!(characters.list().is_empty());
+    // The prompt is answered after all: the token that went in comes out.
+    keychain.answer();
+    until(|| keychain.saves() == 1).await;
+    until(|| keychain.load(7).unwrap().is_none()).await;
+    assert!(characters.list().is_empty());
+    assert!(!characters.cancel_login());
+}
+
+#[tokio::test]
+async fn a_new_login_cancels_one_waiting_on_a_keychain_prompt() {
+    let setup = Setup::new().await;
+    let keychain = Arc::new(PromptingKeychain::default());
+    let characters = Arc::new(Characters::new(
+        setup.sso.config(),
+        keychain.clone(),
+        Arc::new(setup.sso.browser()),
+        vec![],
+    ));
+    setup.sso.will_log_in(7, "Seven");
+    let first = tokio::spawn({
+        let characters = characters.clone();
+        async move { characters.login().await }
+    });
+    until(|| keychain.waiting() == 1).await;
+
+    setup.sso.will_log_in(7, "Seven");
+    let second = tokio::spawn({
+        let characters = characters.clone();
+        async move { characters.login().await }
+    });
+
+    let first = first.await.unwrap();
+    assert!(matches!(first, Err(LoginError::Cancelled)), "{first:?}");
+    // The second login gets its turn at the keychain once the prompt is
+    // answered, after the first one's token is taken out again.
+    keychain.answer();
+    let second = second.await.unwrap().unwrap();
+    assert_eq!(second, state(7, "Seven", CharacterStatus::Ok));
+    assert_eq!(characters.list(), vec![second]);
+    assert_eq!(
+        keychain.load(7).unwrap().map(|t| t.secret().to_string()),
+        setup.sso.refresh_tokens_issued().pop()
+    );
+    assert_eq!(characters.login_phase(), None);
+}
+
+#[tokio::test]
+async fn a_login_waiting_for_the_browser_says_so() {
+    let setup = Setup::new().await;
+    let characters = Arc::new(Characters::new(
+        setup.sso.config(),
+        setup.keychain.clone(),
+        Arc::new(setup.sso.browser_that_never_returns()),
+        vec![],
+    ));
+
+    let login = tokio::spawn({
+        let characters = characters.clone();
+        async move { characters.login().await }
+    });
+    until(|| !setup.sso.opened_urls().is_empty()).await;
+
+    assert_eq!(
+        characters.login_phase(),
+        Some(LoginPhase::WaitingForBrowser)
+    );
+    login.abort();
 }
 
 #[test]

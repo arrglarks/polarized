@@ -12,7 +12,9 @@
 //! - [`Characters::login`] opens EVE SSO in the browser, waits for the
 //!   redirect to `http://localhost:52746/callback`, and stores the refresh
 //!   token in the keychain. The caller adds the character (ID and name) to
-//!   installation data.
+//!   installation data. [`Characters::login_phase`] says whether it is
+//!   waiting for the browser or for the keychain (which may be showing a
+//!   prompt), and [`Characters::cancel_login`] abandons it.
 //! - [`Characters::logout`] deletes the keychain entry.
 //! - [`Characters::check_all`] refreshes every character's token at start-up,
 //!   which sets each status: `Ok`, or `TokenExpired` when the token is gone,
@@ -60,7 +62,7 @@ mod token;
 #[cfg(feature = "fake")]
 pub mod fake;
 
-pub use characters::{CharacterState, CharacterStatus, Characters, TokenError};
+pub use characters::{CharacterState, CharacterStatus, Characters, LoginPhase, TokenError};
 pub use keychain::{Keychain, KeychainError, OsKeychain};
 pub use poll::{
     COMPATIBILITY_DATE, DEFAULT_RETRY, DOCKED_LOCATION_INTERVAL, ERROR_LIMIT_FLOOR, EsiConfig,

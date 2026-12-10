@@ -72,12 +72,23 @@ pub fn get_presence(shell: AppShell<'_>) -> topic::Presence {
 }
 
 /// Logs a character in through EVE SSO in the system browser, and returns it
-/// once the browser comes back. Fails with `Login` if the user doesn't finish
-/// within 5 minutes, declines, or another program holds the callback port.
+/// once its login is saved to the OS keychain. Fails with `Login` if the user
+/// doesn't finish within 5 minutes, declines, or another program holds the
+/// callback port, and with `Cancelled` if it is cancelled. The `characters`
+/// topic's `login` says how far it has got meanwhile.
 #[tauri::command]
 #[specta::specta]
 pub async fn login_character(shell: AppShell<'_>) -> Result<CharacterEntry, CommandError> {
     shell.login_character().await
+}
+
+/// Cancels the login in progress, whether it is waiting for the browser or
+/// for the OS keychain. That login fails with `Cancelled` and stores nothing.
+/// `false` if no login was running.
+#[tauri::command]
+#[specta::specta]
+pub fn cancel_login(shell: AppShell<'_>) -> bool {
+    shell.cancel_login()
 }
 
 /// Logs a character out and removes its login from the OS keychain.

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::keychain::{Keychain, KeychainError};
 use crate::sso::{Browser, LoginError, RefreshError, Session, Sso, SsoConfig};
@@ -22,6 +22,16 @@ pub enum CharacterStatus {
     },
     /// The character isn't logged in to the game (set by [`crate::Poller`]).
     Offline,
+}
+
+/// How far the login in progress has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginPhase {
+    /// EVE SSO is open in the browser, and the redirect hasn't come back.
+    WaitingForBrowser,
+    /// The browser is done, and the refresh token is being stored. The OS
+    /// keychain may be showing an unlock or allow-access prompt meanwhile.
+    SavingToKeychain,
 }
 
 /// One character and its status.
@@ -52,15 +62,24 @@ pub struct Characters {
     sso: Sso,
     keychain: Arc<dyn Keychain>,
     browser: Arc<dyn Browser>,
-    known: Mutex<BTreeMap<u64, Known>>,
+    known: Arc<Mutex<BTreeMap<u64, Known>>>,
     /// Held for the whole of a login, so only one listens on the callback
     /// port at a time.
     login: tokio::sync::Mutex<()>,
-    /// Cancels the login in progress, if any.
-    cancel: Mutex<Option<oneshot::Sender<()>>>,
+    /// The newest login, which the phase is about.
+    current: Mutex<Current>,
+    phase: watch::Sender<Option<LoginPhase>>,
     /// Held while writing to the keychain, so a refresh that finishes after
     /// a logout can't put the token back.
-    writes: tokio::sync::Mutex<()>,
+    writes: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// The newest login: its number (counting from 1), and how to cancel it
+/// while it runs.
+#[derive(Default)]
+struct Current {
+    number: u64,
+    cancel: Option<oneshot::Sender<()>>,
 }
 
 struct Known {
@@ -95,10 +114,11 @@ impl Characters {
             sso: Sso::new(config),
             keychain,
             browser,
-            known: Mutex::new(known),
+            known: Arc::new(Mutex::new(known)),
             login: tokio::sync::Mutex::new(()),
-            cancel: Mutex::new(None),
-            writes: tokio::sync::Mutex::new(()),
+            current: Mutex::default(),
+            phase: watch::Sender::new(None),
+            writes: Arc::default(),
         }
     }
 
@@ -119,22 +139,55 @@ impl Characters {
 
     /// Logs a character in through EVE SSO in the browser and stores its
     /// refresh token in the keychain. Logging in a known character again
-    /// replaces its token and makes it `Ok`. Starting a login cancels one
-    /// still waiting for the browser.
+    /// replaces its token and makes it `Ok`. Starting a login cancels the
+    /// one in progress, as [`cancel_login`](Self::cancel_login) does.
+    ///
+    /// [`login_phase`](Self::login_phase) says how far it has got meanwhile.
     pub async fn login(&self) -> Result<CharacterState, LoginError> {
-        let (cancel_tx, cancel_rx) = oneshot::channel();
-        if let Some(previous) = self.lock_cancel().replace(cancel_tx) {
-            let _ = previous.send(());
-        }
+        let (cancel_tx, mut cancel_rx) = oneshot::channel();
+        let number = {
+            let mut current = self.lock_current();
+            if let Some(previous) = current.cancel.replace(cancel_tx) {
+                let _ = previous.send(());
+            }
+            current.number += 1;
+            self.phase.send_replace(Some(LoginPhase::WaitingForBrowser));
+            current.number
+        };
+        let _phase = PhaseGuard {
+            characters: self,
+            number,
+        };
         let _login = self.login.lock().await;
         let session = tokio::select! {
+            biased;
+            _ = &mut cancel_rx => return Err(LoginError::Cancelled),
             session = self.sso.login(self.browser.as_ref()) => session?,
-            _ = cancel_rx => return Err(LoginError::Cancelled),
         };
-        let _writes = self.writes.lock().await;
-        self.save_token(session.character_id, session.refresh_token.clone())
-            .await
-            .map_err(|e| LoginError::Keychain(e.0))?;
+        self.set_phase(number, LoginPhase::SavingToKeychain);
+        let writes = tokio::select! {
+            biased;
+            _ = &mut cancel_rx => return Err(LoginError::Cancelled),
+            writes = self.writes.clone().lock_owned() => writes,
+        };
+        let id = session.character_id;
+        let keychain = self.keychain.clone();
+        let token = session.refresh_token.clone();
+        let mut save = tokio::task::spawn_blocking(move || keychain.save(id, &token));
+        let saved = tokio::select! {
+            saved = &mut save => saved.expect("the keychain panicked"),
+            _ = &mut cancel_rx => {
+                tokio::spawn(abandon_save(
+                    save,
+                    writes,
+                    self.keychain.clone(),
+                    self.known.clone(),
+                    id,
+                ));
+                return Err(LoginError::Cancelled);
+            }
+        };
+        saved.map_err(|e| LoginError::Keychain(e.0))?;
         let state = CharacterState {
             id: session.character_id,
             name: session.name.clone(),
@@ -149,6 +202,39 @@ impl Characters {
             },
         );
         Ok(state)
+    }
+
+    /// How far the login in progress has got, or `None` when no login is
+    /// running.
+    pub fn login_phase(&self) -> Option<LoginPhase> {
+        *self.phase.borrow()
+    }
+
+    /// Cancels the login in progress: it ends with
+    /// [`LoginError::Cancelled`], stores no refresh token and lists no
+    /// character. `false` if no login was running.
+    ///
+    /// A keychain save the login started can't be stopped: once the keychain
+    /// lets it finish, the token is deleted again, unless the character was
+    /// already listed (then the new token is as good as its old one).
+    pub fn cancel_login(&self) -> bool {
+        self.lock_current()
+            .cancel
+            .take()
+            .is_some_and(|cancel| cancel.send(()).is_ok())
+    }
+
+    /// Watches [`login_phase`](Self::login_phase).
+    pub fn watch_login_phase(&self) -> watch::Receiver<Option<LoginPhase>> {
+        self.phase.subscribe()
+    }
+
+    /// Sets the phase if login `number` is still the newest.
+    fn set_phase(&self, number: u64, phase: LoginPhase) {
+        let current = self.lock_current();
+        if current.number == number {
+            self.phase.send_replace(Some(phase));
+        }
     }
 
     /// Logs `character_id` out and removes its refresh token from the
@@ -290,8 +376,48 @@ impl Characters {
         self.known.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn lock_cancel(&self) -> MutexGuard<'_, Option<oneshot::Sender<()>>> {
-        self.cancel.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock_current(&self) -> MutexGuard<'_, Current> {
+        self.current.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Undoes the keychain save of a cancelled login once the keychain lets it
+/// finish, holding the keychain writes until then. A character listed by
+/// then keeps the token.
+async fn abandon_save(
+    save: tokio::task::JoinHandle<Result<(), KeychainError>>,
+    _writes: tokio::sync::OwnedMutexGuard<()>,
+    keychain: Arc<dyn Keychain>,
+    known: Arc<Mutex<BTreeMap<u64, Known>>>,
+    id: u64,
+) {
+    if !matches!(save.await, Ok(Ok(()))) {
+        return;
+    }
+    if known
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(&id)
+    {
+        return;
+    }
+    let _ = tokio::task::spawn_blocking(move || keychain.delete(id)).await;
+}
+
+/// Ends a login's phase, and forgets how to cancel it, however the login
+/// ends, unless a newer one has started.
+struct PhaseGuard<'a> {
+    characters: &'a Characters,
+    number: u64,
+}
+
+impl Drop for PhaseGuard<'_> {
+    fn drop(&mut self) {
+        let mut current = self.characters.lock_current();
+        if current.number == self.number {
+            current.cancel = None;
+            self.characters.phase.send_replace(None);
+        }
     }
 }
 

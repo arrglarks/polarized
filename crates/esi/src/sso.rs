@@ -103,7 +103,7 @@ pub enum LoginError {
     /// The browser couldn't be opened.
     Browser(String),
     TimedOut,
-    /// A newer login replaced this one.
+    /// The login was cancelled, or a newer one replaced it.
     Cancelled,
     /// The callback's `state` wasn't the one this login sent.
     StateMismatch,
@@ -127,7 +127,7 @@ impl fmt::Display for LoginError {
             Self::Listen(e) => write!(f, "the login can't listen for the browser: {e}"),
             Self::Browser(e) => write!(f, "the browser couldn't be opened: {e}"),
             Self::TimedOut => f.write_str("the login timed out waiting for the browser"),
-            Self::Cancelled => f.write_str("the login was replaced by a newer one"),
+            Self::Cancelled => f.write_str("the login was cancelled"),
             Self::StateMismatch => {
                 f.write_str("the browser came back from a different login; try again")
             }

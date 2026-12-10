@@ -5,10 +5,18 @@
     events,
     type CharacterId,
     type Characters,
+    type LoginPhase,
     type Maps,
   } from "./bindings";
   import { clock, useClock } from "./clock.svelte";
-  import { needsAttention, sharedCharacterQuestion, statusText, switchRows } from "./characters";
+  import {
+    loginText,
+    needsAttention,
+    sharedCharacterQuestion,
+    statusText,
+    switchRows,
+  } from "./characters";
+  import { isCommandError } from "./errors";
   import { subscribe } from "./topic";
 
   let { onError }: { onError: (e: unknown) => void } = $props();
@@ -26,12 +34,24 @@
 
   const list = $derived(characters?.characters ?? []);
   const trouble = $derived(list.some((c) => needsAttention(c.status)));
+  /** The last phase the topic showed for the login this menu started. */
+  let lastPhase = $state<LoginPhase | null>(null);
+  // The topic says how far the login has got. Before its first push, a login
+  // just started is waiting for the browser; after its last, it's still
+  // finishing until the command returns, so the last phase stays up.
+  const phase = $derived(
+    characters?.login ?? (loggingIn ? (lastPhase ?? "WaitingForBrowser") : null),
+  );
+  const loginLabels = $derived(loginText(phase));
 
   onMount(() => {
     const stop = subscribe(
       events.characters,
       commands.getCharacters,
-      (v) => (characters = v),
+      (v) => {
+        characters = v;
+        if (v.login !== null) lastPhase = v.login;
+      },
       onError,
     );
     const stopMaps = subscribe(events.maps, commands.getMaps, (v) => (maps = v), onError);
@@ -46,13 +66,22 @@
   });
 
   async function login() {
+    lastPhase = null;
     loggingIn = true;
     try {
       await commands.loginCharacter();
     } catch (e) {
-      onError(e);
+      if (!(isCommandError(e) && e.kind === "Cancelled")) onError(e);
     } finally {
       loggingIn = false;
+    }
+  }
+
+  async function cancelLogin() {
+    try {
+      await commands.cancelLogin();
+    } catch (e) {
+      onError(e);
     }
   }
 
@@ -143,14 +172,16 @@
           {/each}
         </ul>
       {/if}
-      <button class="primary" onclick={login} disabled={loggingIn}>
-        {loggingIn ? "Waiting for the browser…" : "Log in a character"}
-      </button>
-      {#if loggingIn}
-        <p class="muted">
-          Finish the login in your browser. Starting another login cancels this
-          one.
-        </p>
+      <div class="login">
+        <button class="primary" onclick={login} disabled={phase !== null}>
+          {loginLabels.button}
+        </button>
+        {#if phase !== null}
+          <button onclick={cancelLogin}>Cancel</button>
+        {/if}
+      </div>
+      {#if loginLabels.hint}
+        <p class="muted" role="status">{loginLabels.hint}</p>
       {/if}
     </div>
   {/if}
@@ -242,6 +273,15 @@
     display: flex;
     justify-content: flex-end;
     gap: 0.5rem;
+  }
+
+  .login {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .login .primary {
+    flex: 1;
   }
 
   .muted {

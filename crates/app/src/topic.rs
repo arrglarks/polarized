@@ -293,6 +293,28 @@ pub struct Kilograms(pub u64);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
 pub struct Characters {
     pub characters: Vec<CharacterEntry>,
+    /// How far the login in progress has got, or `null` when none is
+    /// running.
+    pub login: Option<LoginPhase>,
+}
+
+/// How far a character's login has got, in the [`Characters`] topic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum LoginPhase {
+    /// EVE SSO is open in the browser, and it hasn't come back yet.
+    WaitingForBrowser,
+    /// The browser is done, and the login is being saved to the OS
+    /// keychain, which may be showing an unlock or allow-access prompt.
+    SavingToKeychain,
+}
+
+impl From<polarized_esi::LoginPhase> for LoginPhase {
+    fn from(phase: polarized_esi::LoginPhase) -> Self {
+        match phase {
+            polarized_esi::LoginPhase::WaitingForBrowser => Self::WaitingForBrowser,
+            polarized_esi::LoginPhase::SavingToKeychain => Self::SavingToKeychain,
+        }
+    }
 }
 
 /// One character in the [`Characters`] topic.

@@ -70,6 +70,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::rename_map,
             commands::get_characters,
             commands::login_character,
+            commands::cancel_login,
             commands::logout_character,
             commands::set_character_switch,
             commands::confirm_shared_characters,

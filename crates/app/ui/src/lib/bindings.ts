@@ -22,10 +22,18 @@ export const commands = {
 	getCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<Characters>("get_characters", undefined, options),
 	/**
 	 *  Logs a character in through EVE SSO in the system browser, and returns it
-	 *  once the browser comes back. Fails with `Login` if the user doesn't finish
-	 *  within 5 minutes, declines, or another program holds the callback port.
+	 *  once its login is saved to the OS keychain. Fails with `Login` if the user
+	 *  doesn't finish within 5 minutes, declines, or another program holds the
+	 *  callback port, and with `Cancelled` if it is cancelled. The `characters`
+	 *  topic's `login` says how far it has got meanwhile.
 	 */
 	loginCharacter: (options?: InvokeOptions) => __TAURI_INVOKE<CharacterEntry>("login_character", undefined, options),
+	/**
+	 *  Cancels the login in progress, whether it is waiting for the browser or
+	 *  for the OS keychain. That login fails with `Cancelled` and stores nothing.
+	 *  `false` if no login was running.
+	 */
+	cancelLogin: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel_login", undefined, options),
 	/**  Logs a character out and removes its login from the OS keychain. */
 	logoutCharacter: (characterId: CharacterId, options?: InvokeOptions) => __TAURI_INVOKE<null>("logout_character", { characterId }, options),
 	/**
@@ -275,6 +283,11 @@ export type CharacterStatus = { kind: "Ok" } |
  */
 export type Characters = {
 	characters: CharacterEntry[],
+	/**
+	 *  How far the login in progress has got, or `null` when none is
+	 *  running.
+	 */
+	login: LoginPhase | null,
 };
 
 /**  One of the connections claiming a conflicted signature. */
@@ -363,6 +376,8 @@ export type ErrorKind =
 "Login" | 
 /**  The OS keychain, where refresh tokens are kept, couldn't be used. */
 "Keychain" | 
+/**  The user cancelled it, or a newer one replaced it. Nothing to show. */
+"Cancelled" | 
 /**
  *  The network (Tor, or the map's onion service) isn't ready for this
  *  yet. Trying again later may work.
@@ -471,6 +486,16 @@ export type LeadsTo =
  *  open. Ask again with one of them, or a new connection.
  */
 { kind: "Choose"; connections: OpenConnection[] };
+
+/**  How far a character's login has got, in the [`Characters`] topic. */
+export type LoginPhase = 
+/**  EVE SSO is open in the browser, and it hasn't come back yet. */
+"WaitingForBrowser" | 
+/**
+ *  The browser is done, and the login is being saved to the OS
+ *  keychain, which may be showing an unlock or allow-access prompt.
+ */
+"SavingToKeychain";
 
 /**  One map in the [`Maps`] topic. */
 export type MapEntry = {
