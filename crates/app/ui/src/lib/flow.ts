@@ -24,8 +24,8 @@ export type ConnectionPath = Edge<
   { collapsed: boolean; crossLink: boolean; line: ConnectionLine },
   "connection"
 >;
-/** The dashed, unlabelled line from a system to one of its unknown systems. */
-export type UnknownPath = Edge<{ system: number }, "unknown">;
+/** The dashed line from a system to one of its unknown systems, drawn like a connection. */
+export type UnknownPath = Edge<{ unknown: UnknownSystem }, "unknown">;
 export type MapEdge = ConnectionPath | UnknownPath;
 
 /** The Svelte Flow node (and line) ID of unknown system `u`. */
@@ -94,7 +94,7 @@ export function flowGraph(
       type: "unknown",
       source: String(u.system),
       target: unknownNodeId(u),
-      data: { system: u.system },
+      data: { unknown: u },
       ariaLabel: "Line to an unknown system",
       selectable: false,
       deletable: false,
@@ -172,7 +172,7 @@ export function withRemoval(
       class: toggled(
         e.class,
         "removing",
-        e.type === "unknown" ? systems.has(e.data!.system) : connections.has(e.id),
+        e.type === "unknown" ? systems.has(e.data!.unknown.system) : connections.has(e.id),
       ),
     })),
   };

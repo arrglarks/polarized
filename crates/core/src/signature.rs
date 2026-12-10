@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::connection::{HoleType, MassState, Report};
 use crate::system::SystemId;
 use crate::time::Timestamp;
 
@@ -127,8 +128,17 @@ pub struct Signature {
     pub name: Option<String>,
     /// Signal strength as a percentage, `0.0..=100.0`.
     pub signal_strength: f32,
+    /// When it was first added: the first seen of its wormhole until a
+    /// connection claims it (ADR 0009).
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// What a member saw of the wormhole it is, before anyone jumped
+    /// through it (ADR 0009): its hole type, and end-of-life and mass
+    /// reports, as on a connection's end. Pastes and edits to the rest of
+    /// the signature leave them alone; they have their own edits.
+    pub hole_type: Option<HoleType>,
+    pub eol: Option<Report>,
+    pub mass: Option<Report<MassState>>,
 }
 
 impl Signature {

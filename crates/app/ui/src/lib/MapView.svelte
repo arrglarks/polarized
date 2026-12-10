@@ -269,12 +269,16 @@
       />
     {/key}
   {:else if unknown}
-    <UnknownPanel
-      {unknown}
-      systemName={nameOf(unknown.system)}
-      onSelectSystem={() => select(unknown.system)}
-      onClose={() => (openUnknown = null)}
-    />
+    {#key openUnknown}
+      <UnknownPanel
+        mapId={view.map_id}
+        {unknown}
+        systemName={nameOf(unknown.system)}
+        onSelectSystem={() => select(unknown.system)}
+        onClose={() => (openUnknown = null)}
+        {onError}
+      />
+    {/key}
   {:else if selectedCard}
     {#key selectedCard.id}
       <SystemPanel
@@ -403,7 +407,8 @@
     stroke-dasharray: 6 4;
   }
 
-  /* The line to an unknown system: dashed, unlabelled, and not clickable. */
+  /* The line to an unknown system: drawn like a connection but dashed, and
+     not clickable. */
   .canvas :global(.svelte-flow__edge-path.unknown-line) {
     stroke-dasharray: 2 4;
     opacity: 0.6;

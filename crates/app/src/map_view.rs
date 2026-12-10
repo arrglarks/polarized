@@ -6,15 +6,15 @@ use std::time::Duration;
 
 use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
-    PasteScope, SigId, SignatureKey, SystemId, Timestamp, Wormhole, cascade_removal, claimed_by,
-    is_shown, missing_cascade, signature_cascade, sparing_signatures, unknown_systems,
+    PasteScope, SigId, Signature, SignatureKey, SystemId, Timestamp, Wormhole, cascade_removal,
+    claimed_by, is_shown, missing_cascade, signature_cascade, sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
     ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice, Kilograms,
-    MapView, MassReport, PastePreview, RemovalPreview, Reported, SignatureLine, Static, SystemCard,
-    SystemHit, UnknownSystem, WormholeLine,
+    MapView, MassReport, PastePreview, RemovalPreview, Reported, SeenReports, SignatureLine,
+    Static, SystemCard, SystemHit, UnknownSystem, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -87,10 +87,7 @@ pub(crate) fn build(
         .collect();
     let unknowns = unknown_systems(state)
         .filter(|sig| systems.iter().any(|s| s.id == sig.system_id.0))
-        .map(|sig| UnknownSystem {
-            system: sig.system_id.0,
-            sig_id: sig.sig_id.to_string(),
-        })
+        .map(|sig| unknown_system(sig, eol_threshold))
         .collect();
     MapView {
         map_id: map_id.into(),
@@ -271,11 +268,8 @@ fn connection_line(c: &Connection, eol_threshold: Duration) -> ConnectionLine {
     // The estimate's times don't depend on the time it is made for, only
     // its status does. The view carries just the times, so it never goes
     // stale; the UI works the status out from them on its 1 s tick.
-    let estimate = polarized_runtime::estimate(c, Sde::embedded(), eol_threshold, Timestamp(0))
-        .map(|e| EstimateTimes {
-            eol_at: e.eol_at.into(),
-            expires_at: e.expires_at.into(),
-        });
+    let estimate =
+        polarized_runtime::estimate(c, Sde::embedded(), eol_threshold, Timestamp(0)).map(times);
     ConnectionLine {
         id: c.id.to_string(),
         a: low.0,
@@ -286,13 +280,50 @@ fn connection_line(c: &Connection, eol_threshold: Duration) -> ConnectionLine {
         first_seen: c.first_seen.into(),
         reported: Reported {
             eol: c.eol.as_ref().map(|r| r.at.into()),
-            mass: c.mass.as_ref().map(|r| MassReport {
-                mass: r.value.into(),
-                at: r.at.into(),
-            }),
+            mass: c.mass.as_ref().map(mass_report),
             collapsed: c.collapsed.as_ref().map(|r| r.at.into()),
         },
         estimate,
+    }
+}
+
+/// The unknown system of unclaimed wormhole signature `sig`, with what was
+/// seen on it (ADR 0009).
+fn unknown_system(sig: &Signature, eol_threshold: Duration) -> UnknownSystem {
+    let sde = Sde::embedded();
+    let estimate =
+        polarized_runtime::signature_estimate(sig, sde, eol_threshold, Timestamp(0)).map(times);
+    UnknownSystem {
+        system: sig.system_id.0,
+        sig_id: sig.sig_id.to_string(),
+        hole_type: sig.hole_type.as_ref().map(HoleType::to_string),
+        leads_to: sig
+            .hole_type
+            .as_ref()
+            .and_then(|t| sde.lookup(t))
+            .and_then(|info| info.target)
+            .map(class_name),
+        first_seen: sig.created_at.into(),
+        reported: SeenReports {
+            eol: sig.eol.as_ref().map(|r| r.at.into()),
+            mass: sig.mass.as_ref().map(mass_report),
+        },
+        estimate,
+    }
+}
+
+fn mass_report(r: &polarized_runtime::Report<polarized_runtime::MassState>) -> MassReport {
+    MassReport {
+        mass: r.value.into(),
+        at: r.at.into(),
+    }
+}
+
+/// An estimate's times, which don't depend on the time it was made for.
+fn times(e: polarized_runtime::Estimate) -> EstimateTimes {
+    EstimateTimes {
+        eol_at: e.eol_at.into(),
+        expires_at: e.expires_at.into(),
     }
 }
 
@@ -559,6 +590,9 @@ mod tests {
                 signal_strength: 100.0,
                 created_at: T,
                 updated_at: T,
+                hole_type: None,
+                eol: None,
+                mass: None,
             })
             .unwrap();
         }
@@ -597,6 +631,9 @@ mod tests {
             signal_strength: 100.0,
             created_at: T,
             updated_at: T,
+            hole_type: None,
+            eol: None,
+            mass: None,
         })
         .unwrap();
     }
@@ -693,6 +730,90 @@ mod tests {
 
         let v = view(&doc, None);
         assert!(unknowns(&v).is_empty());
+    }
+
+    fn sig_key(system: SystemId, sig: &str) -> SignatureKey {
+        SignatureKey {
+            system_id: system,
+            sig_id: SigId::parse(sig).unwrap(),
+        }
+    }
+
+    fn hole(code: &str) -> HoleType {
+        HoleType::parse(code).unwrap()
+    }
+
+    const HOUR: i64 = 3_600_000;
+
+    #[test]
+    fn an_unknown_system_shows_what_was_seen_on_its_signature() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        let abc = sig_key(A, "ABC-123");
+        // C247: 16 hours, to C3.
+        doc.set_signature_hole(&abc, Some(&hole("C247"))).unwrap();
+        doc.report_signature_mass(
+            &abc,
+            polarized_runtime::MassState::Reduced,
+            Timestamp(5_000),
+        )
+        .unwrap();
+
+        let v = view(&doc, None);
+        let u = &v.unknowns[0];
+        assert_eq!(u.hole_type.as_deref(), Some("C247"));
+        assert_eq!(u.leads_to.as_deref(), Some("C3"));
+        assert_eq!(u.first_seen, T.into());
+        assert_eq!(u.reported.eol, None);
+        assert_eq!(
+            u.reported.mass,
+            Some(MassReport {
+                mass: crate::topic::MassState::Reduced,
+                at: Timestamp(5_000).into(),
+            })
+        );
+        assert_eq!(
+            u.estimate,
+            Some(EstimateTimes {
+                eol_at: Timestamp(T.0 + 12 * HOUR).into(),
+                expires_at: Timestamp(T.0 + 16 * HOUR).into(),
+            })
+        );
+    }
+
+    #[test]
+    fn an_unknown_system_with_nothing_to_go_on_has_no_class_or_estimate() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        add_sig(&mut doc, A, "DEF-456", SignatureGroup::Wormhole);
+        doc.set_signature_hole(&sig_key(A, "DEF-456"), Some(&hole("K162")))
+            .unwrap();
+
+        let v = view(&doc, None);
+        for u in &v.unknowns {
+            assert_eq!(u.leads_to, None, "{}", u.sig_id);
+            assert_eq!(u.estimate, None, "{}", u.sig_id);
+        }
+        assert_eq!(v.unknowns[1].hole_type.as_deref(), Some("K162"));
+    }
+
+    #[test]
+    fn a_reported_eol_gives_an_unknown_system_an_estimate() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        let abc = sig_key(A, "ABC-123");
+        doc.report_signature_eol(&abc, Timestamp(5_000)).unwrap();
+
+        let v = view(&doc, None);
+        let u = &v.unknowns[0];
+        assert_eq!(u.reported.eol, Some(Timestamp(5_000).into()));
+        assert_eq!(
+            u.estimate,
+            Some(EstimateTimes {
+                eol_at: Timestamp(5_000).into(),
+                expires_at: Timestamp(5_000 + 4 * HOUR).into(),
+            })
+        );
     }
 
     #[test]

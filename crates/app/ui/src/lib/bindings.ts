@@ -92,6 +92,21 @@ export const commands = {
 	reportEol: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_eol", { mapId, connection }, options),
 	/**  Records that a connection's mass was seen reduced or critical just now. */
 	reportMass: (mapId: MapId, connection: string, mass: MassState, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_mass", { mapId, connection, mass }, options),
+	/**
+	 *  Sets the hole type seen on an unknown system's wormhole signature
+	 *  (`sig_id` in `system_id`). Blank clears it; it must be a real type.
+	 */
+	setSignatureHole: (mapId: MapId, systemId: number, sigId: string, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_hole", { mapId, systemId, sigId, holeType }, options),
+	/**
+	 *  Records that an unknown system's wormhole (signature `sig_id` in
+	 *  `system_id`) was seen at end of life just now.
+	 */
+	reportSignatureEol: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_signature_eol", { mapId, systemId, sigId }, options),
+	/**
+	 *  Records that an unknown system's wormhole (signature `sig_id` in
+	 *  `system_id`) was seen with its mass reduced or critical just now.
+	 */
+	reportSignatureMass: (mapId: MapId, systemId: number, sigId: string, mass: MassState, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_signature_mass", { mapId, systemId, sigId, mass }, options),
 	/**  Marks a connection collapsed. It stays on the map with no estimate. */
 	markCollapsed: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("mark_collapsed", { mapId, connection }, options),
 	/**  Overrides when a connection was first seen. */
@@ -683,6 +698,13 @@ export type Reported = {
 /**  The probe scanner's top-level category. */
 export type ScanGroup = "Signature" | "Anomaly";
 
+/**  What members reported of a wormhole that nobody has jumped through yet. */
+export type SeenReports = {
+	/**  When end of life was reported. */
+	eol: UtcMillis | null,
+	mass: MassReport | null,
+};
+
 /**  What kind of site a signature is; `Unknown` until scanned far enough. */
 export type SignatureGroup = "Wormhole" | "Data" | "Relic" | "Gas" | "Combat" | "Ore" | "Unknown";
 
@@ -784,6 +806,27 @@ export type UnknownSystem = {
 	system: number,
 	/**  The signature's sig ID, `ABC-123`. */
 	sig_id: string,
+	/**
+	 *  The hole type seen on the signature, such as `H296` or `K162`, if
+	 *  any.
+	 */
+	hole_type: string | null,
+	/**
+	 *  The short class the hole type leads to, as in [`SystemCard::class`].
+	 *  `null` with no hole type, or a K162, which leads back to wherever
+	 *  the hole at the other end came from.
+	 */
+	leads_to: string | null,
+	/**  When the signature was first added: the wormhole's first seen. */
+	first_seen: UtcMillis,
+	/**  What members saw of the wormhole in game, on the signature. */
+	reported: SeenReports,
+	/**
+	 *  When it should reach end of life and expire, from its hole type and
+	 *  first seen, or a reported end of life, as for a connection. `null`
+	 *  when nothing gives anything to go on.
+	 */
+	estimate: EstimateTimes | null,
 };
 
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */

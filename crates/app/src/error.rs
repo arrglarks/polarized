@@ -124,10 +124,12 @@ impl From<MemberError> for CommandError {
         match e {
             MemberError::Stopped => Self::new(ErrorKind::ShutDown, e),
             MemberError::Store(e) => e.into(),
-            // The command named a system or connection the edit can't use.
+            // The command named a system, connection or signature the edit
+            // can't use.
             MemberError::Edit(
                 EditError::UnknownSystem(_)
                 | EditError::UnknownConnection(_)
+                | EditError::UnknownSignature(_)
                 | EditError::SelfConnection(_)
                 | EditError::NotAnEnd { .. },
             ) => Self::new(ErrorKind::InvalidArgument, e),

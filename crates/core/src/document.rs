@@ -18,7 +18,11 @@
 //!                         "/low_sig" "/low_hole" "/high_sig" "/high_hole" Str,
 //!                         "/eol" "/mass" "/collapsed" Bytes (an encoded report),
 //!                         "/removed_at" Int
-//! signatures   Map        "<system>:<sig>/<field>", one scalar per field
+//! signatures   Map        "<system>:<sig>/<field>", one scalar per field:
+//!                         "/created_at" "/updated_at" Int, "/scan_group" "/group"
+//!                         "/name" Str, "/signal" F64, and what was seen of its
+//!                         wormhole before a jump (ADR 0009): "/hole" Str,
+//!                         "/eol" "/mass" Bytes (an encoded report)
 //! ```
 //!
 //! Every field merges on its own, last writer wins. So a collapse and a
@@ -97,6 +101,7 @@ pub enum EditError {
     NotInitialised,
     UnknownSystem(SystemId),
     UnknownConnection(ConnectionId),
+    UnknownSignature(SignatureKey),
     SelfConnection(SelfConnection),
     /// The system isn't either end of the connection.
     NotAnEnd {
@@ -116,6 +121,11 @@ impl fmt::Display for EditError {
             }
             Self::UnknownSystem(id) => write!(f, "system {id} isn't on the map"),
             Self::UnknownConnection(id) => write!(f, "connection {id} isn't on the map"),
+            Self::UnknownSignature(key) => write!(
+                f,
+                "signature {} isn't in system {} on the map",
+                key.sig_id, key.system_id
+            ),
             Self::SelfConnection(e) => e.fmt(f),
             Self::NotAnEnd { connection, system } => {
                 write!(f, "system {system} isn't an end of connection {connection}")
@@ -659,6 +669,7 @@ impl MapDocument {
         for signature in &removed.signatures {
             if !present.signatures.contains_key(&signature.key()) {
                 self.upsert_signature(signature)?;
+                self.put_signature_facts(signature)?;
             }
         }
         Ok(())
@@ -685,6 +696,56 @@ impl MapDocument {
             f64::from(signature.signal_strength),
         );
         self.put_if_changed(&signatures, &key("updated_at"), signature.updated_at.0);
+        Ok(())
+    }
+
+    /// Sets the hole type of the wormhole signature `key` stands for, as
+    /// seen before anyone jumped through it (ADR 0009). `None` clears it.
+    pub fn set_signature_hole(
+        &mut self,
+        key: &SignatureKey,
+        hole_type: Option<&HoleType>,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let field = format!("{}/hole", signature_entity(key));
+        self.put_opt(&signatures, &field, hole_type.map(HoleType::as_str));
+        Ok(())
+    }
+
+    /// Records that this member saw the wormhole of signature `key` reach
+    /// end of life at `at`, as [`MapDocument::report_eol`] does for a
+    /// connection.
+    pub fn report_signature_eol(
+        &mut self,
+        key: &SignatureKey,
+        at: Timestamp,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let report = encode_report(None, at, &self.actor_id());
+        self.put_if_changed(
+            &signatures,
+            &format!("{}/eol", signature_entity(key)),
+            report,
+        );
+        Ok(())
+    }
+
+    /// Records that this member saw the mass of signature `key`'s wormhole
+    /// at `mass` at `at`, as [`MapDocument::report_mass`] does for a
+    /// connection.
+    pub fn report_signature_mass(
+        &mut self,
+        key: &SignatureKey,
+        mass: MassState,
+        at: Timestamp,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let report = encode_report(Some(mass_byte(mass)), at, &self.actor_id());
+        self.put_if_changed(
+            &signatures,
+            &format!("{}/mass", signature_entity(key)),
+            report,
+        );
         Ok(())
     }
 
@@ -767,6 +828,34 @@ impl MapDocument {
             Some(_) => Ok(systems),
             None => Err(EditError::UnknownSystem(system)),
         }
+    }
+
+    /// The signatures collection, after checking `key` is in it.
+    fn require_signature(&self, key: &SignatureKey) -> Result<ObjId, EditError> {
+        let signatures = self.collection(SIGNATURES)?;
+        let created_at = format!("{}/created_at", signature_entity(key));
+        match self.reader().scalar(&signatures, &created_at) {
+            Some(_) => Ok(signatures),
+            None => Err(EditError::UnknownSignature(*key)),
+        }
+    }
+
+    /// Writes what `signature` says was seen of its wormhole, as it says it:
+    /// for a signature written back whole.
+    fn put_signature_facts(&mut self, signature: &Signature) -> Result<(), EditError> {
+        let key = signature.key();
+        self.set_signature_hole(&key, signature.hole_type.as_ref())?;
+        let signatures = self.require_signature(&key)?;
+        let entity = signature_entity(&key);
+        if let Some(r) = &signature.eol {
+            let report = encode_report(None, r.at, &r.by);
+            self.put_if_changed(&signatures, &format!("{entity}/eol"), report);
+        }
+        if let Some(r) = &signature.mass {
+            let report = encode_report(Some(mass_byte(r.value)), r.at, &r.by);
+            self.put_if_changed(&signatures, &format!("{entity}/mass"), report);
+        }
+        Ok(())
     }
 
     /// The connections collection, after checking `id` is in it.
@@ -962,29 +1051,14 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
         sig_id: text(fields, &format!("{side}_sig")).and_then(|s| SigId::parse(s).ok()),
         hole_type: text(fields, &format!("{side}_hole")).and_then(|h| HoleType::parse(h).ok()),
     };
-    let report = |key: &str| {
-        let bytes = fields.get(key)?.as_bytes()?;
-        decode_report(bytes, false).map(|(_, at, by)| Report::new(at, by))
-    };
-    let mass = fields
-        .get("mass")
-        .and_then(ScalarValue::as_bytes)
-        .and_then(|bytes| decode_report(bytes, true))
-        .and_then(|(value, at, by)| {
-            Some(Report {
-                value: mass_from_byte(value?)?,
-                at,
-                by,
-            })
-        });
     Some(Connection {
         id,
         low_wormhole: wormhole("low"),
         high_wormhole: wormhole("high"),
         first_seen: Timestamp(int(fields, "first_seen")?),
-        eol: report("eol"),
-        mass,
-        collapsed: report("collapsed"),
+        eol: read_report(fields, "eol"),
+        mass: read_mass(fields),
+        collapsed: read_report(fields, "collapsed"),
         removed_at: int(fields, REMOVED_AT).map(Timestamp),
     })
 }
@@ -1000,6 +1074,26 @@ fn read_signature(entity: &str, fields: &Fields) -> Option<Signature> {
         signal_strength: fields.get("signal")?.as_f64()? as f32,
         created_at: Timestamp(int(fields, "created_at")?),
         updated_at: Timestamp(int(fields, "updated_at")?),
+        hole_type: text(fields, "hole").and_then(|h| HoleType::parse(h).ok()),
+        eol: read_report(fields, "eol"),
+        mass: read_mass(fields),
+    })
+}
+
+/// The report with no value under `key`, if there is a readable one.
+fn read_report(fields: &Fields, key: &str) -> Option<Report> {
+    let bytes = fields.get(key)?.as_bytes()?;
+    decode_report(bytes, false).map(|(_, at, by)| Report::new(at, by))
+}
+
+/// The mass report, if there is a readable one.
+fn read_mass(fields: &Fields) -> Option<Report<MassState>> {
+    let bytes = fields.get("mass")?.as_bytes()?;
+    let (value, at, by) = decode_report(bytes, true)?;
+    Some(Report {
+        value: mass_from_byte(value?)?,
+        at,
+        by,
     })
 }
 

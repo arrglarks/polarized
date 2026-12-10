@@ -1,11 +1,20 @@
 <script lang="ts">
-  // The line from a system to one of its unknown systems (#102): dashed,
-  // with no label while nothing is known about the hole.
-  import { BaseEdge, getBezierPath, type EdgeProps } from "@xyflow/svelte";
+  // The line from a system to one of its unknown systems (#102, #103):
+  // drawn like a connection (countdown label, EOL colour, mass width) but
+  // dashed. With nothing to go on it has no label.
+  import {
+    BaseEdge,
+    EdgeLabel,
+    getBezierPath,
+    type EdgeProps,
+  } from "@xyflow/svelte";
+  import { clock } from "./clock.svelte";
   import type { UnknownPath } from "./flow";
+  import { connectionLabel, lifeState } from "./wormhole";
 
   let {
     id,
+    data,
     sourceX,
     sourceY,
     targetX,
@@ -14,7 +23,7 @@
     targetPosition,
   }: EdgeProps<UnknownPath> = $props();
 
-  const path = $derived(
+  const geometry = $derived(
     getBezierPath({
       sourceX,
       sourceY,
@@ -22,8 +31,25 @@
       targetY,
       sourcePosition,
       targetPosition,
-    })[0],
+    }),
   );
+  const unknown = $derived(data!.unknown);
+  const life = $derived(lifeState(unknown, clock.now));
+  const text = $derived(connectionLabel(unknown, clock.now));
+  const mass = $derived(unknown.reported.mass?.mass ?? null);
 </script>
 
-<BaseEdge {id} {path} class="unknown-line" />
+<BaseEdge
+  {id}
+  path={geometry[0]}
+  class={["unknown-line", "life-" + life, mass && "mass-" + mass.toLowerCase()]}
+/>
+{#if text !== ""}
+  <EdgeLabel
+    x={geometry[1]}
+    y={geometry[2]}
+    class={["connection-label", "life-" + life]}
+  >
+    {text}
+  </EdgeLabel>
+{/if}

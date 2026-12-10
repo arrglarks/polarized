@@ -158,6 +158,56 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Sets the hole type seen on wormhole signature `sig_id` in `system`,
+    /// for its unknown system (ADR 0009). Blank clears it. It must be one
+    /// static data knows.
+    pub async fn set_signature_hole(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        hole_type: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        let hole_type = args::blank_to_none(hole_type)
+            .map(|t| args::known_hole_type(&t))
+            .transpose()?;
+        member.set_signature_hole(key, hole_type).await?;
+        Ok(())
+    }
+
+    /// Records that the wormhole of signature `sig_id` in `system` was seen
+    /// at end of life just now.
+    pub async fn report_signature_eol(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member.report_signature_eol(key, now()).await?;
+        Ok(())
+    }
+
+    /// Records that the wormhole of signature `sig_id` in `system` was seen
+    /// with its mass reduced or critical just now.
+    pub async fn report_signature_mass(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        mass: topic::MassState,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member
+            .report_signature_mass(key, mass.into(), now())
+            .await?;
+        Ok(())
+    }
+
     /// Marks `connection` collapsed. It stays on the map, with no estimate.
     pub async fn mark_collapsed(
         &self,
