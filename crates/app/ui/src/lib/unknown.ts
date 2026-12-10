@@ -3,6 +3,7 @@
  * the hole type's class (ADR 0008); this only picks the text.
  */
 import type { UnknownSystem } from "./bindings";
+import { unknownKey } from "./layout";
 
 /** The badge: the class the hole type leads to, or `?` (none, or a K162). */
 export function ghostBadge(u: UnknownSystem): string {
@@ -23,4 +24,17 @@ export function ghostType(u: UnknownSystem): string {
  */
 export function isExpired(sig: { expires_at: number | null }, now: number): boolean {
   return sig.expires_at !== null && now >= sig.expires_at;
+}
+
+/** The keys (`unknownKey`) of the unknown systems expired at `now`, sorted. */
+export function expiredKeys(unknowns: UnknownSystem[], now: number): string[] {
+  return unknowns
+    .filter((u) => isExpired(u, now))
+    .map(unknownKey)
+    .sort();
+}
+
+/** Whether two sorted key lists, as from `expiredKeys`, hold the same keys. */
+export function sameKeys(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((key, i) => key === b[i]);
 }

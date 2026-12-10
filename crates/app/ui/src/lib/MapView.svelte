@@ -37,7 +37,7 @@
   import UnknownCard from "./UnknownCard.svelte";
   import UnknownPanel from "./UnknownPanel.svelte";
   import UnknownPathLine from "./UnknownPath.svelte";
-  import { isExpired } from "./unknown";
+  import { expiredKeys, sameKeys } from "./unknown";
   import { FIT_VIEW, viewports } from "./viewports";
 
   let { view, onError }: { view: MapView; onError: (e: unknown) => void } =
@@ -68,20 +68,18 @@
   // Its panel closes by itself once the signature is claimed or removed.
   let openUnknown = $state<string | null>(null);
 
-  // The unknown systems expired by now (spec #100 §2), as one string so
-  // the map is laid out again only when one expires, not on every tick.
-  const expired = $derived(
-    view.unknowns
-      .filter((u) => isExpired(u, clock.now))
-      .map(unknownKey)
-      .join(" "),
-  );
+  // The keys of the unknown systems expired by now (spec #100 §2), sorted.
+  // Replaced only when the set changes, so the map is laid out again only
+  // when one expires, not on every tick.
+  let expired = $state.raw<string[]>([]);
+  $effect(() => {
+    const next = expiredKeys(view.unknowns, clock.now);
+    if (!sameKeys(untrack(() => expired), next)) expired = next;
+  });
   // An open unknown system's panel closes once it expires.
   const unknown = $derived(
     view.unknowns.find(
-      (u) =>
-        unknownKey(u) === openUnknown &&
-        !expired.split(" ").includes(unknownKey(u)),
+      (u) => unknownKey(u) === openUnknown && !expired.includes(unknownKey(u)),
     ) ?? null,
   );
 
