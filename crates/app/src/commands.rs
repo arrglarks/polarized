@@ -312,6 +312,51 @@ pub async fn report_mass(
     shell.report_mass(map_id, connection, mass).await
 }
 
+/// Sets the hole type seen on an unknown system's wormhole signature
+/// (`sig_id` in `system_id`). Blank clears it; it must be a real type.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_signature_hole(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    hole_type: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_signature_hole(map_id, system_id, sig_id, hole_type)
+        .await
+}
+
+/// Records that an unknown system's wormhole (signature `sig_id` in
+/// `system_id`) was seen at end of life just now.
+#[tauri::command]
+#[specta::specta]
+pub async fn report_signature_eol(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+) -> Result<(), CommandError> {
+    shell.report_signature_eol(map_id, system_id, sig_id).await
+}
+
+/// Records that an unknown system's wormhole (signature `sig_id` in
+/// `system_id`) was seen with its mass reduced or critical just now.
+#[tauri::command]
+#[specta::specta]
+pub async fn report_signature_mass(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    mass: topic::MassState,
+) -> Result<(), CommandError> {
+    shell
+        .report_signature_mass(map_id, system_id, sig_id, mass)
+        .await
+}
+
 /// Marks a connection collapsed. It stays on the map with no estimate.
 #[tauri::command]
 #[specta::specta]

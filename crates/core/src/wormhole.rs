@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use crate::connection::{Connection, HoleType};
+use crate::connection::{Connection, HoleType, Report};
+use crate::signature::Signature;
 use crate::system::SystemId;
 use crate::time::Timestamp;
 
@@ -141,14 +142,57 @@ pub fn estimate(
     if connection.is_collapsed() {
         return None;
     }
-    let from_type = lifetime(connection, hole_types).map(|lifetime| {
-        let expires_at = plus(connection.first_seen, lifetime);
+    estimate_from(
+        lifetime(connection, hole_types),
+        connection.first_seen,
+        connection.eol.as_ref(),
+        eol_threshold,
+        now,
+    )
+}
+
+/// Estimates the end of life and expiry of the wormhole an unclaimed
+/// signature stands for, as of `now`, the way [`estimate`] does for a
+/// connection: from its hole type's lifetime counted from the signature's
+/// first seen (`created_at`), and from a reported end of life.
+///
+/// A K162's lifetime is the unknown hole's at the other end, so a K162
+/// gives nothing to go on. Returns `None` when nothing does.
+pub fn signature_estimate(
+    signature: &Signature,
+    hole_types: &impl HoleTypes,
+    eol_threshold: Duration,
+    now: Timestamp,
+) -> Option<Estimate> {
+    let lifetime = signature
+        .hole_type
+        .as_ref()
+        .filter(|t| !t.is_k162())
+        .and_then(|t| hole_types.lookup(t))
+        .map(|info| info.lifetime);
+    estimate_from(
+        lifetime,
+        signature.created_at,
+        signature.eol.as_ref(),
+        eol_threshold,
+        now,
+    )
+}
+
+/// The estimate of a wormhole first seen at `first_seen` that lives
+/// `lifetime` if that is known, with `eol` its reported end of life.
+fn estimate_from(
+    lifetime: Option<Duration>,
+    first_seen: Timestamp,
+    eol: Option<&Report>,
+    eol_threshold: Duration,
+    now: Timestamp,
+) -> Option<Estimate> {
+    let from_type = lifetime.map(|lifetime| {
+        let expires_at = plus(first_seen, lifetime);
         (minus(expires_at, eol_threshold), expires_at)
     });
-    let from_report = connection
-        .eol
-        .as_ref()
-        .map(|report| (report.at, plus(report.at, eol_threshold)));
+    let from_report = eol.map(|report| (report.at, plus(report.at, eol_threshold)));
     let (eol_at, expires_at) = match (from_type, from_report) {
         (Some((eol, exp)), Some((reported_eol, capped_exp))) => {
             (eol.min(reported_eol), exp.min(capped_exp))
@@ -204,7 +248,7 @@ fn minus(t: Timestamp, d: Duration) -> Timestamp {
 mod tests {
     use super::*;
     use crate::actor::ActorId;
-    use crate::connection::Report;
+    use crate::signature::{ScanGroup, SigId, SignatureGroup};
 
     #[test]
     fn systems_are_classified_by_id_range() {
@@ -484,5 +528,65 @@ mod tests {
                 expires_at: at(9),
             })
         );
+    }
+
+    /// A wormhole signature in HOME first seen at `T0`, of hole type `hole`.
+    fn signature(hole: Option<&str>) -> Signature {
+        Signature {
+            system_id: HOME,
+            sig_id: SigId::parse("ABC-123").unwrap(),
+            scan_group: ScanGroup::CosmicSignature,
+            group: SignatureGroup::Wormhole,
+            name: None,
+            signal_strength: 100.0,
+            created_at: at(0),
+            updated_at: at(0),
+            hole_type: hole.map(|t| HoleType::parse(t).unwrap()),
+            eol: None,
+            mass: None,
+        }
+    }
+
+    fn signature_estimate_at(s: &Signature, hours: i64) -> Option<Estimate> {
+        signature_estimate(s, &Holes, DEFAULT_EOL_THRESHOLD, at(hours))
+    }
+
+    #[test]
+    fn a_signatures_estimate_runs_from_its_first_seen_and_hole_type() {
+        assert_eq!(
+            signature_estimate_at(&signature(Some("C247")), 13),
+            Some(Estimate {
+                status: LifeStatus::Eol,
+                eol_at: at(12),
+                expires_at: at(16),
+            })
+        );
+    }
+
+    #[test]
+    fn a_signature_with_no_type_or_a_k162_has_no_estimate() {
+        // The fixture gives K162 a lifetime, but the hole at the other end
+        // decides it, and that isn't known.
+        for hole in [None, Some("K162"), Some("Q003")] {
+            assert_eq!(signature_estimate_at(&signature(hole), 0), None, "{hole:?}");
+        }
+    }
+
+    #[test]
+    fn a_reported_eol_on_a_signature_caps_its_estimate() {
+        let mut s = signature(Some("H296"));
+        s.eol = Some(report(2));
+        assert_eq!(
+            signature_estimate_at(&s, 3),
+            Some(Estimate {
+                status: LifeStatus::Eol,
+                eol_at: at(2),
+                expires_at: at(6),
+            })
+        );
+
+        let mut k162 = signature(Some("K162"));
+        k162.eol = Some(report(5));
+        assert_eq!(signature_estimate_at(&k162, 5).unwrap().expires_at, at(9));
     }
 }

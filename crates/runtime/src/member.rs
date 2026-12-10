@@ -5,11 +5,11 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
-    CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, Homes, LastHome,
-    MapDocument, MapId, MapName, MapState, MassState, PasteScope, PeerSyncState, Removal, Removed,
-    ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemId,
-    Timestamp, Wormhole, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
-    signature_cascade,
+    CascadeError, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads, HoleType, Homes,
+    LastHome, MapDocument, MapId, MapName, MapState, MassState, PasteScope, PeerSyncState, Removal,
+    Removed, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System,
+    SystemId, Timestamp, Wormhole, cascade_removal, merge, missing_cascade, parse_scan,
+    should_map_jump, signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -536,6 +536,38 @@ impl Member {
         self.edit(move |doc| doc.report_mass(id, mass, at)).await
     }
 
+    /// Sets the hole type seen on wormhole signature `key` before anyone
+    /// jumped through it (ADR 0009). `None` clears it.
+    pub async fn set_signature_hole(
+        &self,
+        key: SignatureKey,
+        hole_type: Option<HoleType>,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_signature_hole(&key, hole_type.as_ref()))
+            .await
+    }
+
+    /// Records an end-of-life report on wormhole signature `key`.
+    pub async fn report_signature_eol(
+        &self,
+        key: SignatureKey,
+        at: Timestamp,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.report_signature_eol(&key, at))
+            .await
+    }
+
+    /// Records a mass report on wormhole signature `key`.
+    pub async fn report_signature_mass(
+        &self,
+        key: SignatureKey,
+        mass: MassState,
+        at: Timestamp,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.report_signature_mass(&key, mass, at))
+            .await
+    }
+
     pub async fn mark_collapsed(&self, id: ConnectionId, at: Timestamp) -> Result<(), MemberError> {
         self.edit(move |doc| doc.mark_collapsed(id, at)).await
     }
@@ -688,6 +720,9 @@ impl Member {
                 signal_strength,
                 created_at: at,
                 updated_at: at,
+                hole_type: None,
+                eol: None,
+                mass: None,
             })
         })
         .await
@@ -735,6 +770,9 @@ impl Member {
                     // Write-once: an updated signature keeps its own.
                     created_at: at,
                     updated_at: at,
+                    hole_type: None,
+                    eol: None,
+                    mass: None,
                 })?;
             }
             let ids =

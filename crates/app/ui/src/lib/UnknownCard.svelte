@@ -1,9 +1,10 @@
 <script lang="ts">
   // An unknown system as a ghost card (#102, spec #100 §3.1): the size of a
-  // system card, dashed, with no fill. It has no hole type yet, so its
-  // badge is `?`.
+  // system card, dashed, with no fill. Its badge is the class its hole type
+  // leads to; EOL, mass and first seen stay off the card.
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
   import type { UnknownNode } from "./flow";
+  import { ghostBadge, ghostType } from "./unknown";
 
   let { data, selected }: NodeProps<UnknownNode> = $props();
   const unknown = $derived(data.unknown);
@@ -11,10 +12,10 @@
 
 <Handle type="target" position={Position.Left} />
 <div class="ghost" class:selected>
-  <div class="badge">?</div>
+  <div class="badge">{ghostBadge(unknown)}</div>
   <div class="body">
     <div class="name"><span class="sig">{unknown.sig_id}</span> <em>unknown</em></div>
-    <div class="meta">type ?</div>
+    <div class="meta">{ghostType(unknown)}</div>
   </div>
 </div>
 <Handle type="source" position={Position.Right} />

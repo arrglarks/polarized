@@ -49,6 +49,9 @@ fn sig(system: SystemId, id: &str, group: SignatureGroup, at: i64) -> Signature 
         signal_strength: 100.0,
         created_at: t(at),
         updated_at: t(at),
+        hole_type: None,
+        eol: None,
+        mass: None,
     }
 }
 
@@ -957,4 +960,125 @@ fn undo_writes_nothing_for_what_was_added_back_since() {
 
     assert_eq!(doc.state().unwrap(), state_before);
     assert_eq!(doc.heads(), before);
+}
+
+// ----- What is seen on a wormhole signature before a jump (ADR 0009) -----
+
+fn h296() -> HoleType {
+    HoleType::parse("H296").unwrap()
+}
+
+/// A map with HOME and its wormhole signature ABC-123, first seen at 2 000.
+fn with_wormhole_sig() -> (MapDocument, SignatureKey) {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    doc.put_system(&System::new(HOME, t(1_000))).unwrap();
+    doc.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Wormhole, 2_000))
+        .unwrap();
+    (doc, key(HOME, "ABC-123"))
+}
+
+#[test]
+fn a_signature_holds_a_hole_type_and_eol_and_mass_reports() {
+    let (mut doc, abc) = with_wormhole_sig();
+
+    doc.set_signature_hole(&abc, Some(&h296())).unwrap();
+    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.report_signature_mass(&abc, MassState::Critical, t(4_000))
+        .unwrap();
+
+    let s = &doc.state().unwrap().signatures[&abc];
+    assert_eq!(s.hole_type, Some(h296()));
+    assert_eq!(s.eol, Some(Report::new(t(3_000), actor(1))));
+    assert_eq!(
+        s.mass,
+        Some(Report {
+            value: MassState::Critical,
+            at: t(4_000),
+            by: actor(1),
+        })
+    );
+
+    doc.set_signature_hole(&abc, None).unwrap();
+    assert_eq!(doc.state().unwrap().signatures[&abc].hole_type, None);
+}
+
+#[test]
+fn a_signature_that_is_not_on_the_map_refuses_its_facts() {
+    let (mut doc, _) = with_wormhole_sig();
+    let missing = key(HOME, "XYZ-999");
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.report_signature_eol(&missing, t(3_000)),
+        Err(EditError::UnknownSignature(missing))
+    );
+    assert_eq!(
+        doc.set_signature_hole(&missing, Some(&h296())),
+        Err(EditError::UnknownSignature(missing))
+    );
+    assert_eq!(
+        doc.report_signature_mass(&missing, MassState::Reduced, t(3_000)),
+        Err(EditError::UnknownSignature(missing))
+    );
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn a_signatures_facts_merge_field_by_field() {
+    let (mut a, mut b) = two_members();
+    a.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Wormhole, 2_000))
+        .unwrap();
+    sync(&mut a, &mut b);
+    let abc = key(HOME, "ABC-123");
+
+    a.set_signature_hole(&abc, Some(&h296())).unwrap();
+    b.report_signature_eol(&abc, t(4_000)).unwrap();
+    b.report_signature_mass(&abc, MassState::Reduced, t(4_100))
+        .unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    let s = &state.signatures[&abc];
+    assert_eq!(s.hole_type, Some(h296()));
+    assert_eq!(s.eol, Some(Report::new(t(4_000), actor(2))));
+    assert_eq!(s.mass.as_ref().map(|m| m.value), Some(MassState::Reduced));
+    assert_eq!(state, b.state().unwrap());
+}
+
+#[test]
+fn rescanning_a_signature_keeps_its_facts() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.set_signature_hole(&abc, Some(&h296())).unwrap();
+    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+
+    // A paste or an edit by hand writes the signature again, knowing
+    // nothing of its facts.
+    let rescanned = Signature {
+        signal_strength: 50.0,
+        updated_at: t(5_000),
+        ..sig(HOME, "ABC-123", SignatureGroup::Wormhole, 5_000)
+    };
+    doc.upsert_signature(&rescanned).unwrap();
+
+    let s = &doc.state().unwrap().signatures[&abc];
+    assert_eq!(s.hole_type, Some(h296()));
+    assert_eq!(s.eol, Some(Report::new(t(3_000), actor(1))));
+}
+
+#[test]
+fn undo_writes_a_signature_back_with_its_facts() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.set_signature_hole(&abc, Some(&h296())).unwrap();
+    doc.report_signature_mass(&abc, MassState::Reduced, t(3_000))
+        .unwrap();
+    let kept = doc.state().unwrap().signatures[&abc].clone();
+    let removal = Removal {
+        signatures: [abc].into(),
+        ..Removal::default()
+    };
+    let removed = doc.remove(&removal, t(9_000)).unwrap();
+
+    doc.undo_removal(&removed).unwrap();
+
+    assert_eq!(doc.state().unwrap().signatures[&abc], kept);
 }

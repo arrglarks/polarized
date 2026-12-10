@@ -580,6 +580,29 @@ pub struct UnknownSystem {
     pub system: u32,
     /// The signature's sig ID, `ABC-123`.
     pub sig_id: String,
+    /// The hole type seen on the signature, such as `H296` or `K162`, if
+    /// any.
+    pub hole_type: Option<String>,
+    /// The short class the hole type leads to, as in [`SystemCard::class`].
+    /// `null` with no hole type, or a K162, which leads back to wherever
+    /// the hole at the other end came from.
+    pub leads_to: Option<String>,
+    /// When the signature was first added: the wormhole's first seen.
+    pub first_seen: UtcMillis,
+    /// What members saw of the wormhole in game, on the signature.
+    pub reported: SeenReports,
+    /// When it should reach end of life and expire, from its hole type and
+    /// first seen, or a reported end of life, as for a connection. `null`
+    /// when nothing gives anything to go on.
+    pub estimate: Option<EstimateTimes>,
+}
+
+/// What members reported of a wormhole that nobody has jumped through yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SeenReports {
+    /// When end of life was reported.
+    pub eol: Option<UtcMillis>,
+    pub mass: Option<MassReport>,
 }
 
 /// The system at a claimed signature's far end.

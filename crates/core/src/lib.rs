@@ -48,7 +48,7 @@ pub use time::Timestamp;
 pub use unknown::{is_claimed, unknown_systems};
 pub use wormhole::{
     DEFAULT_EOL_THRESHOLD, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus, Space,
-    TargetClass, classify, estimate, pair_info, should_map_jump,
+    TargetClass, classify, estimate, pair_info, should_map_jump, signature_estimate,
 };
 
 pub mod actor;

@@ -1,20 +1,57 @@
 <script lang="ts">
-  // The unknown-system panel (#102, spec #100 §3.4), read-only for now.
-  // Opening it doesn't change the selected system, so pastes still go to
-  // the system the signature is in.
-  import type { UnknownSystem } from "./bindings";
+  // The unknown-system panel (#102, #103, spec #100 §3.4): what was seen on
+  // the wormhole signature before anyone jumped through it, set with the
+  // same controls as a connection's "Seen in game". Opening it doesn't
+  // change the selected system, so pastes still go to the system the
+  // signature is in.
+  import { commands, type MapId, type MassState, type UnknownSystem } from "./bindings";
+  import { clock } from "./clock.svelte";
+  import { connectionLabel, lifeState } from "./wormhole";
 
   let {
+    mapId,
     unknown,
     systemName,
     onSelectSystem,
     onClose,
+    onError,
   }: {
+    mapId: MapId;
     unknown: UnknownSystem;
     systemName: string;
     onSelectSystem: () => void;
     onClose: () => void;
+    onError: (e: unknown) => void;
   } = $props();
+
+  // The panel is keyed by unknown system, so the draft starts from it once.
+  // svelte-ignore state_referenced_locally
+  let holeType = $state(unknown.hole_type ?? "");
+
+  const life = $derived(lifeState(unknown, clock.now));
+  const status = $derived(connectionLabel(unknown, clock.now));
+  const when = (ms: number) => new Date(ms).toLocaleString();
+
+  async function run(edit: () => Promise<unknown>) {
+    try {
+      await edit();
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  function saveHoleType(event: SubmitEvent) {
+    event.preventDefault();
+    run(() =>
+      commands.setSignatureHole(mapId, unknown.system, unknown.sig_id, holeType),
+    );
+  }
+
+  function reportMass(mass: MassState) {
+    run(() =>
+      commands.reportSignatureMass(mapId, unknown.system, unknown.sig_id, mass),
+    );
+  }
 </script>
 
 <aside aria-label="Unknown system through {unknown.sig_id}">
@@ -26,10 +63,53 @@
     Through <code>{unknown.sig_id}</code> in
     <button class="link" onclick={onSelectSystem}>{systemName}</button>
   </p>
+
+  {#if life !== "unknown"}
+    <p class="status life-{life}" role="status">{status}</p>
+  {/if}
+
+  <form class="hole" onsubmit={saveHoleType}>
+    <label>
+      Hole type
+      <input bind:value={holeType} placeholder="H296" maxlength="8" />
+    </label>
+    <button type="submit">Save</button>
+  </form>
+
   <dl>
-    <dt>Hole type</dt>
-    <dd>not known yet</dd>
+    <dt>Leads to</dt>
+    <dd>{unknown.leads_to ?? "not known"}</dd>
+    <dt>First seen</dt>
+    <dd>{when(unknown.first_seen)}</dd>
+    <dt>EOL</dt>
+    <dd>
+      {unknown.reported.eol === null
+        ? "not reported"
+        : `reported ${when(unknown.reported.eol)}`}
+    </dd>
+    <dt>Mass</dt>
+    <dd>
+      {unknown.reported.mass === null
+        ? "not reported"
+        : `${unknown.reported.mass.mass.toLowerCase()}, reported ${when(unknown.reported.mass.at)}`}
+    </dd>
   </dl>
+
+  <section>
+    <h3>Seen in game</h3>
+    <div class="actions">
+      <button
+        onclick={() =>
+          run(() =>
+            commands.reportSignatureEol(mapId, unknown.system, unknown.sig_id),
+          )}
+      >
+        EOL
+      </button>
+      <button onclick={() => reportMass("Reduced")}>Mass reduced</button>
+      <button onclick={() => reportMass("Critical")}>Mass critical</button>
+    </div>
+  </section>
 </aside>
 
 <style>
@@ -53,6 +133,11 @@
     margin: 0;
     font-size: 1.15rem;
     font-style: italic;
+  }
+
+  h3 {
+    margin: 0 0 0.3rem;
+    font-size: 0.9rem;
   }
 
   .close {
@@ -82,6 +167,39 @@
     cursor: pointer;
   }
 
+  .status {
+    margin: 0;
+    font-weight: 600;
+  }
+
+  .life-eol {
+    color: var(--eol);
+  }
+
+  .life-expired {
+    color: var(--danger);
+  }
+
+  .hole {
+    display: flex;
+    align-items: end;
+    gap: 0.4rem;
+  }
+
+  label {
+    display: grid;
+    gap: 0.2rem;
+    font-size: 0.85rem;
+  }
+
+  input {
+    width: 5.5rem;
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+  }
+
   dl {
     display: grid;
     grid-template-columns: auto 1fr;
@@ -96,5 +214,11 @@
 
   dd {
     margin: 0;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
   }
 </style>

@@ -375,6 +375,9 @@ GHI-789\tCosmic Anomaly\tCombat Site\tSerpentis Hideaway\t100.0%\t2.1 AU";
             signal_strength: signal,
             created_at: Timestamp(1_000),
             updated_at: Timestamp(1_000),
+            hole_type: None,
+            eol: None,
+            mass: None,
         }
     }
 

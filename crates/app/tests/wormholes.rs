@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
-    ActiveMapView, ConnectionLine, Installation, MapView, MassState, UiMapId, UtcMillis,
+    ActiveMapView, ConnectionLine, Installation, MapView, MassState, ScanGroup, SignatureGroup,
+    UiMapId, UnknownSystem, UtcMillis,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -374,4 +375,91 @@ async fn wait_for_view(shell: &Shell<Recorder>, done: impl Fn(&ConnectionLine) -
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+}
+
+// ----- What is seen on an unknown system's signature (#103) -----
+
+/// A shell with an active map holding J123555 and its unclaimed wormhole
+/// signature ABC-123: an unknown system.
+async fn with_unknown(dir: &Path) -> (Shell<Recorder>, UiMapId) {
+    let shell = open(dir).await;
+    let id = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(id.clone(), J123555).await.unwrap();
+    shell
+        .set_signature(
+            id.clone(),
+            J123555,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    (shell, id)
+}
+
+async fn unknown(shell: &Shell<Recorder>) -> UnknownSystem {
+    view(shell).await.unknowns.into_iter().next().unwrap()
+}
+
+#[tokio::test]
+async fn an_unknown_systems_hole_type_and_reports_are_set_from_its_panel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("h296".into()))
+        .await
+        .unwrap();
+    shell
+        .report_signature_eol(map.clone(), J123555, "ABC-123".into())
+        .await
+        .unwrap();
+    shell
+        .report_signature_mass(map.clone(), J123555, "ABC-123".into(), MassState::Critical)
+        .await
+        .unwrap();
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type.as_deref(), Some("H296"));
+    assert_eq!(u.leads_to.as_deref(), Some("C5"));
+    let eol = u.reported.eol.expect("EOL was reported");
+    assert_eq!(u.reported.mass.map(|m| m.mass), Some(MassState::Critical));
+    // A reported EOL caps the 24 h lifetime at four hours from the report.
+    assert_eq!(u.estimate.unwrap().expires_at.0, eol.0 + 4 * HOUR);
+
+    // A blank type clears it.
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some(" ".into()))
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type, None);
+    assert_eq!(u.leads_to, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unknown_system_takes_only_real_hole_types_and_real_signatures() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    let e = shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("Q999".into()))
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    let e = shell
+        .report_signature_eol(map.clone(), J123555, "XYZ-999".into())
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    let e = shell
+        .report_signature_mass(map.clone(), J123555, "nonsense".into(), MassState::Reduced)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    assert_eq!(unknown(&shell).await.hole_type, None);
+    shell.shutdown().await;
 }

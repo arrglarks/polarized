@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import type { ConnectionLine, MapView, PresenceEntry, SystemCard } from "./bindings";
+import type {
+  ConnectionLine,
+  MapView,
+  PresenceEntry,
+  SystemCard,
+  UnknownSystem,
+} from "./bindings";
 import {
   flowGraph,
   withCharacters,
@@ -119,9 +125,18 @@ describe("flowGraph", () => {
 });
 
 describe("unknown systems", () => {
+  const ghostAt: UnknownSystem = {
+    system: NEXT,
+    sig_id: "ABC-123",
+    hole_type: null,
+    leads_to: null,
+    first_seen: 0,
+    reported: { eol: null, mass: null },
+    estimate: null,
+  };
   const ghostView: MapView = {
     ...view,
-    unknowns: [{ system: NEXT, sig_id: "ABC-123" }],
+    unknowns: [ghostAt],
   };
   const ghostKey = `${NEXT}/ABC-123`;
   const ghosts = <N extends { type?: string }>(nodes: N[]) =>
@@ -132,7 +147,7 @@ describe("unknown systems", () => {
 
     const [ghost] = ghosts(nodes);
     expect(ghosts(nodes)).toHaveLength(1);
-    expect(ghost.data).toEqual({ unknown: { system: NEXT, sig_id: "ABC-123" } });
+    expect(ghost.data).toEqual({ unknown: ghostAt });
     expect(ghost.draggable).toBe(false);
     expect(ghost.connectable).toBe(false);
     const next = nodes.find((n) => n.id === String(NEXT))!;
@@ -184,7 +199,7 @@ describe("unknown systems", () => {
     });
 
     const [ghost] = ghosts(outlined.nodes);
-    expect(ghost.data).toEqual({ unknown: { system: NEXT, sig_id: "ABC-123" } });
+    expect(ghost.data).toEqual({ unknown: ghostAt });
     expect(ghost.class ?? "").toBe("");
   });
 });
