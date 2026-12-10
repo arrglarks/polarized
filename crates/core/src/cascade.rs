@@ -79,7 +79,9 @@ impl std::error::Error for CascadeError {}
 /// ignored throughout. The anchors are the homes. If neither end of `start`
 /// reaches a home over open connections, `keep` (an end of `start`) is the
 /// anchor too; without it the result is [`CascadeError::NoHomeReached`].
-/// `keep` changes nothing when a home is reached.
+/// `keep` changes nothing when a home is reached. If the view shows `start`
+/// as one hole with a twin ([`merged_twin`](crate::merged_twin)), the twin
+/// is a starting connection too.
 ///
 /// - **Survivors** are the systems an anchor reaches over open (not
 ///   collapsed) connections, without `start`, plus every pinned system. A
@@ -94,7 +96,12 @@ pub fn cascade_removal(
     start: ConnectionId,
     keep: Option<SystemId>,
 ) -> Result<Cascade, CascadeError> {
-    cascade_removal_from(state, &BTreeSet::from([start]), keep)
+    // A hole recorded as a bare connection and its signature-keyed twin is
+    // one hole: both are the starting connection (ADR 0010, #84 §1).
+    let starts = std::iter::once(start)
+        .chain(crate::hole::merged_twin(state, &start))
+        .collect();
+    cascade_removal_from(state, &starts, keep)
 }
 
 /// What one cascade removal from several starting connections at once

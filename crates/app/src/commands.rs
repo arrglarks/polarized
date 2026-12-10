@@ -198,6 +198,31 @@ pub fn search_systems(shell: AppShell<'_>, query: String) -> Vec<SystemHit> {
     shell.search_systems(query)
 }
 
+/// Solar systems whose name starts with `query` that a wormhole signature
+/// in `system_id` can lead to: never that system, never an Abyssal one.
+#[tauri::command]
+#[specta::specta]
+pub fn search_leads_to(shell: AppShell<'_>, system_id: u32, query: String) -> Vec<SystemHit> {
+    shell.search_leads_to(system_id, query)
+}
+
+/// Names `target` as the system that wormhole signature `sig_id` in
+/// `system_id` leads to ("Leads to"): adds the connection founded on it,
+/// and `target` if it is missing, in one edit.
+#[tauri::command]
+#[specta::specta]
+pub async fn name_unknown_system(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    target: u32,
+) -> Result<(), CommandError> {
+    shell
+        .name_unknown_system(map_id, system_id, sig_id, target)
+        .await
+}
+
 /// Selects `system_id` in the map, or clears the selection with `null`.
 #[tauri::command]
 #[specta::specta]

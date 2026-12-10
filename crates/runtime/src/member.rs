@@ -547,6 +547,19 @@ impl Member {
             .await
     }
 
+    /// Names `target` as the system wormhole signature `key` leads to
+    /// ("Leads to", spec #100 §5.1), in one commit: see
+    /// [`MapDocument::name_unknown_system`]. Returns the connection.
+    pub async fn name_unknown_system(
+        &self,
+        key: SignatureKey,
+        target: SystemId,
+        at: Timestamp,
+    ) -> Result<ConnectionId, MemberError> {
+        self.edit(move |doc| doc.name_unknown_system(&key, target, at))
+            .await
+    }
+
     /// Records an end-of-life report on wormhole signature `key`.
     pub async fn report_signature_eol(
         &self,

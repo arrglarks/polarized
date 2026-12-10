@@ -554,6 +554,10 @@ pub struct SignatureLine {
     /// wormhole in this system has been matched to. `null` for an unclaimed
     /// signature.
     pub far_end: Option<FarEnd>,
+    /// Whether this is an unclaimed Wormhole-group signature, which stands
+    /// for an unknown system (ADR 0009): its row offers "Leads to", expired
+    /// or not.
+    pub unknown: bool,
 }
 
 /// The far end of a claimed signature's connection.

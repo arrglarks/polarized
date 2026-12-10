@@ -12,6 +12,7 @@
   import { farEndText } from "./farEnd";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
+  import SystemSearch from "./SystemSearch.svelte";
 
   let {
     mapId,
@@ -75,6 +76,15 @@
 
   function remove(ids: string[]) {
     run(() => commands.removeSignatures(mapId, card.id, ids));
+  }
+
+  /** The row whose "Leads to" search is open, by sig ID. */
+  let naming = $state<string | null>(null);
+
+  /** Names the system an unclaimed wormhole signature leads to. */
+  async function nameLeadsTo(sigId: string, target: number) {
+    naming = null;
+    await run(() => commands.nameUnknownSystem(mapId, card.id, sigId, target));
   }
 
   /** The × on a row. A claimed signature previews its cascade removal on
@@ -154,6 +164,15 @@
                 : ""}
             </span>
             <span class="signal">{sig.signal}%</span>
+            {#if sig.unknown}
+              <button
+                class="leads-to-toggle"
+                onclick={() => (naming = naming === sig.sig_id ? null : sig.sig_id)}
+                aria-expanded={naming === sig.sig_id}
+              >
+                Leads to
+              </button>
+            {/if}
             <button onclick={() => startEdit(sig)} aria-label="Edit {sig.sig_id}">
               ✎
             </button>
@@ -165,6 +184,14 @@
           {#if sig.name}<div class="name">{sig.name}</div>{/if}
           {#if sig.far_end}
             <div class="leads-to">{farEndText(sig.far_end)}</div>
+          {/if}
+          {#if sig.unknown && naming === sig.sig_id}
+            <SystemSearch
+              placeholder="Leads to which system?"
+              actionLabel="Leads here"
+              search={(q) => commands.searchLeadsTo(card.id, q)}
+              onPick={(hit) => nameLeadsTo(sig.sig_id, hit.id)}
+            />
           {/if}
         {/if}
       </li>
@@ -263,6 +290,12 @@
     border: none;
     padding: 0 0.3rem;
     background: none;
+  }
+
+  .row .leads-to-toggle {
+    color: var(--accent);
+    font-size: 0.85rem;
+    white-space: nowrap;
   }
 
   form {

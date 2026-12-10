@@ -749,6 +749,57 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Names `target` as the system wormhole signature `key` leads to ("Leads
+    /// to", spec #100 §5.1): adds `target` if it is missing, and the
+    /// connection founded on `key` (ADR 0010) with `key`'s sig claimed on its
+    /// side. The signature's hole type, EOL and mass reports carry over into
+    /// fields still empty, and its `created_at` is the connection's first
+    /// seen. `at` is when `target` is added.
+    ///
+    /// A removed `target` or connection is added again (ADR 0011); the
+    /// connection comes back as a new hole, still first seen when the
+    /// signature was. Naming a signature after its own system is refused.
+    pub fn name_unknown_system(
+        &mut self,
+        key: &SignatureKey,
+        target: SystemId,
+        at: Timestamp,
+    ) -> Result<ConnectionId, EditError> {
+        let signatures = self.require_signature(key)?;
+        ConnectionId::new(key.system_id, target).map_err(EditError::SelfConnection)?;
+        let id = ConnectionId::founded(key.system_id, target, *key)
+            .expect("two different systems, and the founding signature is in one of them");
+        let sig = |field: &str| format!("{}/{field}", signature_entity(key));
+        let created_at = match self.reader().scalar(&signatures, &sig("created_at")) {
+            Some(ScalarValue::Int(t)) => Timestamp(t),
+            _ => return Err(EditError::UnknownSignature(*key)),
+        };
+        self.add_system(target, at)?;
+        self.add_connection_by_id(id, created_at)?;
+        let connections = self.require_connection(id)?;
+        let side = if key.system_id == id.low() {
+            "low"
+        } else {
+            "high"
+        };
+        let conn = |field: &str| format!("{id}/{field}");
+        self.put_if_changed(
+            &connections,
+            &conn(&format!("{side}_sig")),
+            key.sig_id.as_str(),
+        );
+        for (from, to) in [
+            ("hole", format!("{side}_hole")),
+            ("eol", "eol".to_owned()),
+            ("mass", "mass".to_owned()),
+        ] {
+            if let Some(value) = self.reader().scalar(&signatures, &sig(from)) {
+                self.put_once(&connections, &conn(&to), value);
+            }
+        }
+        Ok(id)
+    }
+
     /// Removes a signature. Returns whether it was on the map.
     pub fn remove_signature(&mut self, key: &SignatureKey) -> Result<bool, EditError> {
         let signatures = self.collection(SIGNATURES)?;

@@ -481,6 +481,13 @@ impl<S: Sink> Shell<S> {
         map_view::search(&query)
     }
 
+    /// Up to 20 solar systems whose name starts with `query` that a
+    /// wormhole signature in `system` can lead to ("Leads to"): never
+    /// `system` itself, and never an Abyssal system.
+    pub fn search_leads_to(&self, system: u32, query: String) -> Vec<SystemHit> {
+        map_view::search_leads_to(SystemId(system), &query)
+    }
+
     /// Stops every map, saving each one. Commands fail with
     /// [`ErrorKind::ShutDown`] afterwards.
     pub async fn shutdown(&self) {
