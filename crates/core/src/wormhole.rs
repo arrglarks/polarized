@@ -545,6 +545,39 @@ mod tests {
     }
 
     #[test]
+    fn a_report_after_the_types_eol_1h_keeps_every_time_from_the_type() {
+        // Spec #130 decision 3: each time is the earlier of the type's and
+        // the report's. The H296 is at EOL 1h from 23h; a report at 23h30
+        // would give EOL 4h at 23h30, EOL 1h at 26h30 and expiry at 27h30.
+        let mut c = connection(Some("H296"), Some("K162"));
+        c.eol = Some(Report::new(
+            Timestamp::from_unix_millis(T0 + 23 * HOUR + HOUR / 2),
+            ActorId(vec![1]),
+        ));
+        assert_eq!(
+            estimate_at(&c, 23),
+            Some(Estimate {
+                status: LifeStatus::Eol1h,
+                eol4h_at: at(20),
+                eol1h_at: at(23),
+                expires_at: at(24),
+            })
+        );
+    }
+
+    #[test]
+    fn a_report_between_the_types_eol_4h_and_eol_1h_keeps_its_eol_1h() {
+        // The H296 is at EOL 4h from 20h and EOL 1h from 23h, an hour before
+        // it expires. A report at 21h would put EOL 1h at 24h.
+        let mut c = connection(Some("H296"), Some("K162"));
+        c.eol = Some(report(21));
+        let e = estimate_at(&c, 21).unwrap();
+        assert_eq!(e.status, LifeStatus::Eol4h);
+        assert_eq!(e.eol1h_at, at(23));
+        assert_eq!(e.expires_at, at(24));
+    }
+
+    #[test]
     fn a_reported_eol_gives_an_estimate_without_a_hole_type() {
         let mut c = connection(None, None);
         c.eol = Some(report(5));
