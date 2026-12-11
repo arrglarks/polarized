@@ -12,12 +12,10 @@ import {
   connectionId,
   createMap,
   fitView,
-  lineStroke,
   panel,
   searchAndPick,
-  textColour,
-  variableColour,
   waitForCard,
+  waitForColours,
   waitForText,
 } from "../lib/ui.js";
 
@@ -56,7 +54,7 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   await waitForText(browser, label, /^EOL · 3h 59m$/);
   assert.match(await connectionPanel.getText(), /EOL reported/);
   // Freshly reported, it is EOL 4h: yellow on the line, label and panel.
-  await waitForColours(browser, "--eol-4h");
+  await waitForLineColours(browser, "--eol-4h");
   await app.shot("eol-reported");
 
   // The countdown sits on the middle of the line, where it gets clicked:
@@ -97,7 +95,7 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   });
   assert.match(await label.getText(), /^EOL · 29m \d\ds$/);
   // Under an hour left: EOL 1h, red everywhere the yellow was.
-  await waitForColours(browser, "--eol-1h");
+  await waitForLineColours(browser, "--eol-1h");
   await app.shot("eol-last-30-minutes");
 });
 
@@ -126,18 +124,9 @@ async function setFirstSeen(browser, panel, minutesAgo) {
  * Waits until the Jita to J214534 line, its label and its panel's status
  * are all in the colour of CSS variable `variable`.
  */
-async function waitForColours(browser, variable) {
-  const want = await variableColour(browser, variable);
-  let last;
-  await browser.waitUntil(
-    async () => {
-      last = [
-        await lineStroke(browser, connectionId(JITA, J214534)),
-        await textColour(browser, ".connection-label"),
-        await textColour(browser, "aside[aria-label='Connection Jita to J214534'] [role=status]"),
-      ];
-      return last.every((c) => c === want);
-    },
-    { timeoutMsg: `line, label and status aren't all ${variable} (${want}): ${last}` },
-  );
+function waitForLineColours(browser, variable) {
+  return waitForColours(browser, variable, connectionId(JITA, J214534), [
+    ".connection-label",
+    "aside[aria-label='Connection Jita to J214534'] [role=status]",
+  ]);
 }

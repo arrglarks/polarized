@@ -309,8 +309,6 @@ export async function waitForSyncedCard(browser, id) {
   );
 }
 
-export { assert };
-
 /** The colour CSS variable `variable` (`--eol-4h`) stands for, as computed. */
 export function variableColour(browser, variable) {
   return browser.execute((variable) => {
@@ -339,3 +337,22 @@ export function lineStroke(browser, edgeId) {
 export function textColour(browser, selector) {
   return browser.execute((selector) => getComputedStyle(document.querySelector(selector)).color, selector);
 }
+
+/**
+ * Waits until the map line with ID `edgeId` and the text of every element
+ * `selectors` find are all in the colour of CSS variable `variable`.
+ */
+export async function waitForColours(browser, variable, edgeId, selectors) {
+  const want = await variableColour(browser, variable);
+  let last;
+  await browser.waitUntil(
+    async () => {
+      last = [await lineStroke(browser, edgeId)];
+      for (const selector of selectors) last.push(await textColour(browser, selector));
+      return last.every((c) => c === want);
+    },
+    { timeoutMsg: `line ${edgeId} and ${selectors.join(", ")} aren't all ${variable} (${want}): ${last}` },
+  );
+}
+
+export { assert };
