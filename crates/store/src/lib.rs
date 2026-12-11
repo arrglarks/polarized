@@ -92,17 +92,14 @@ pub struct Character {
 }
 
 /// Installation-wide settings. Every field has a default, so settings written
-/// by an older version still open.
+/// by an older version still open, and unknown fields are ignored, so one an
+/// older version wrote and this one dropped (`eol_threshold_minutes`) is too.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// The map the app shows, if one was chosen. It may name a map that is
     /// gone; the app falls back to another map then.
     #[serde(default)]
     pub active_map: Option<MapId>,
-    /// How long before a wormhole's estimated expiry it counts as end of
-    /// life, in minutes, if the user changed it from the default.
-    #[serde(default)]
-    pub eol_threshold_minutes: Option<u32>,
     /// The user has confirmed, once, that a character may be switched on
     /// in more than one map (a shared character, ADR 0003).
     #[serde(default, alias = "linked_maps_warned")]
