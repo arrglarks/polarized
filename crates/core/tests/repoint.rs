@@ -480,3 +480,31 @@ fn a_system_pinned_or_unpinned_since_the_re_point_stays_after_undo() {
         doc.set_pinned(X, !pinned).unwrap();
     });
 }
+
+#[test]
+fn a_system_whose_end_of_the_new_hole_was_claimed_since_the_re_point_stays_after_undo() {
+    // X's XYZ-789 predates the re-point, so only the claim is new.
+    let stays = shown_after_undo_once(true, |doc| {
+        let new = ConnectionId::founded(S, X, key(S, "ABC-123")).unwrap();
+        let led = doc
+            .lead_to(
+                &key(X, "XYZ-789"),
+                S,
+                polarized_core::ConnectionChoice::Existing(new),
+                t(9_500),
+            )
+            .unwrap();
+        assert_eq!(led, polarized_core::LedTo::Claimed(new));
+    });
+    assert!(stays);
+}
+
+#[test]
+fn a_system_made_a_home_since_the_re_point_stays_after_undo() {
+    // A home always shows (ADR 0011).
+    stays_after_undo(|doc| {
+        let mut homes = Homes::new(H);
+        homes.add(X);
+        doc.set_homes(&homes).unwrap();
+    });
+}

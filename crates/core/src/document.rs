@@ -1009,9 +1009,11 @@ impl MapDocument {
     /// - a deleted signature is written back only if it is still absent;
     /// - a system a re-point put on the map (#114) is marked removed again,
     ///   with the mark it had if it was removed before, only if it is still
-    ///   shown and unused since the re-point: no new shown connection, no
-    ///   signature in it added, changed or deleted, and the same label,
-    ///   notes and pin. What it had from before it was removed isn't a use.
+    ///   shown, isn't a home, and is unused since the re-point: no new shown
+    ///   connection, the same end in it of the new hole, no signature in it
+    ///   added, changed or deleted, and the same label, notes and pin. What
+    ///   it had from before it was removed isn't a use, and neither is what
+    ///   this undo restores.
     ///
     /// What is skipped is skipped silently. A record from another epoch is
     /// refused with [`EditError::OtherEpoch`] and nothing is written.
@@ -1021,6 +1023,9 @@ impl MapDocument {
         }
         let systems = self.collection(SYSTEMS)?;
         let connections = self.collection(CONNECTIONS)?;
+        // What a system the removal added is judged on: the map before this
+        // undo writes anything, so nothing it restores counts as a use.
+        let before = self.state().map_err(|_| EditError::NotInitialised)?;
         for mark in &removed.marks {
             let (obj, key) = match mark.target {
                 Marked::System(id) => (&systems, removed_at_key(id)),
@@ -1087,15 +1092,20 @@ impl MapDocument {
             }
         }
         // A system it put on the map comes off again, unless it has been
-        // used since or removed by someone else.
+        // used since, removed by someone else, or made a home (a home always
+        // shows, ADR 0011).
         for added in &removed.added_systems {
             let then = self.state_at(&added.after);
-            let unused = present
-                .systems
-                .get(&added.system)
-                .is_some_and(|s| s.removed_at.is_none())
-                && then
-                    .is_ok_and(|then| !used_since(&then, &present, added.system, &removed.added));
+            let home = before
+                .homes
+                .as_ref()
+                .is_some_and(|h| h.contains(added.system));
+            let unused = !home
+                && before
+                    .systems
+                    .get(&added.system)
+                    .is_some_and(|s| s.removed_at.is_none())
+                && then.is_ok_and(|then| !used_since(&then, &before, added.system, &removed.added));
             if unused {
                 let mark = match added.was {
                     AddedFrom::Absent => removed.at,
@@ -1897,9 +1907,24 @@ fn removed_at_key(id: impl fmt::Display) -> String {
 }
 
 /// Whether `system` has been used between `then` and `now` (#114): it gained
-/// a shown connection other than those in `added`, a signature in it was
+/// a shown connection other than those in `added`, the end in it of one in
+/// `added` changed (a sig claimed there, a hole type), a signature in it was
 /// added, changed or deleted, or its label, notes or pin changed.
 fn used_since(then: &MapState, now: &MapState, system: SystemId, added: &[ConnectionId]) -> bool {
+    let ends_in = |state: &MapState| -> Vec<Option<Wormhole>> {
+        added
+            .iter()
+            .map(|id| {
+                state
+                    .connections
+                    .get(id)
+                    .and_then(|c| c.wormhole_in(system).cloned())
+            })
+            .collect()
+    };
+    if ends_in(now) != ends_in(then) {
+        return true;
+    }
     let annotations = |state: &MapState| -> Option<(Option<String>, Option<String>, bool)> {
         state
             .systems
