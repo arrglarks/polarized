@@ -103,13 +103,10 @@ pub trait SystemClasses {
     fn class_of(&self, system: SystemId) -> Option<TargetClass>;
 }
 
-/// How long after an end-of-life report a wormhole is taken to be gone,
-/// whatever the configured EOL threshold (spec #100 §2).
+/// How long a wormhole at end of life has left at most, a fixed game fact
+/// (#130): a wormhole reaches end of life this long before it expires, and is
+/// taken to be gone this long after an end-of-life report (spec #100 §2).
 pub const EOL_LIFETIME: Duration = Duration::from_secs(4 * 60 * 60);
-
-/// The default end-of-life threshold: a wormhole with this long or less left
-/// to live is at end of life.
-pub const DEFAULT_EOL_THRESHOLD: Duration = Duration::from_secs(4 * 60 * 60);
 
 /// Whether a connection's wormholes are still young, at end of life, or
 /// probably gone.
@@ -137,12 +134,12 @@ pub struct Estimate {
 /// Estimates `connection`'s end of life and expiry as of `now`.
 ///
 /// From the hole type's lifetime, the connection expires at `first_seen` plus
-/// that lifetime and reaches end of life `eol_threshold` before it. A K162's
+/// that lifetime and reaches end of life [`EOL_LIFETIME`] before it. A K162's
 /// lifetime is only used when the other end's type isn't known.
 ///
 /// Reported state always wins: a reported end of life makes the connection at
 /// least EOL from the report on, and caps expiry at the report time plus
-/// `eol_threshold`, whichever is earlier.
+/// [`EOL_LIFETIME`], whichever is earlier.
 ///
 /// Returns `None` for a collapsed connection, which has no estimate, and when
 /// neither a known hole type nor a reported end of life gives anything to go
@@ -150,7 +147,6 @@ pub struct Estimate {
 pub fn estimate(
     connection: &Connection,
     hole_types: &impl HoleTypes,
-    eol_threshold: Duration,
     now: Timestamp,
 ) -> Option<Estimate> {
     if connection.is_collapsed() {
@@ -160,7 +156,6 @@ pub fn estimate(
         lifetime(connection, hole_types),
         connection.first_seen,
         connection.eol.as_ref(),
-        eol_threshold,
         now,
     )
 }
@@ -175,7 +170,6 @@ pub fn estimate(
 pub fn signature_estimate(
     signature: &Signature,
     hole_types: &impl HoleTypes,
-    eol_threshold: Duration,
     now: Timestamp,
 ) -> Option<Estimate> {
     let lifetime = signature
@@ -184,13 +178,7 @@ pub fn signature_estimate(
         .filter(|t| !t.is_k162())
         .and_then(|t| hole_types.lookup(t))
         .map(|info| info.lifetime);
-    estimate_from(
-        lifetime,
-        signature.created_at,
-        signature.eol.as_ref(),
-        eol_threshold,
-        now,
-    )
+    estimate_from(lifetime, signature.created_at, signature.eol.as_ref(), now)
 }
 
 /// When an unclaimed wormhole signature's hole can no longer exist, so the
@@ -219,14 +207,13 @@ fn estimate_from(
     lifetime: Option<Duration>,
     first_seen: Timestamp,
     eol: Option<&Report>,
-    eol_threshold: Duration,
     now: Timestamp,
 ) -> Option<Estimate> {
     let from_type = lifetime.map(|lifetime| {
         let expires_at = plus(first_seen, lifetime);
-        (minus(expires_at, eol_threshold), expires_at)
+        (minus(expires_at, EOL_LIFETIME), expires_at)
     });
-    let from_report = eol.map(|report| (report.at, plus(report.at, eol_threshold)));
+    let from_report = eol.map(|report| (report.at, plus(report.at, EOL_LIFETIME)));
     let (eol_at, expires_at) = match (from_type, from_report) {
         (Some((eol, exp)), Some((reported_eol, capped_exp))) => {
             (eol.min(reported_eol), exp.min(capped_exp))
@@ -421,7 +408,7 @@ mod tests {
     }
 
     fn estimate_at(c: &Connection, hours: i64) -> Option<Estimate> {
-        estimate(c, &Holes, DEFAULT_EOL_THRESHOLD, at(hours))
+        estimate(c, &Holes, at(hours))
     }
 
     #[test]
@@ -439,9 +426,7 @@ mod tests {
 
     fn status_at(c: &Connection, millis_after_t0: i64) -> LifeStatus {
         let now = Timestamp::from_unix_millis(T0 + millis_after_t0);
-        estimate(c, &Holes, DEFAULT_EOL_THRESHOLD, now)
-            .unwrap()
-            .status
+        estimate(c, &Holes, now).unwrap().status
     }
 
     #[test]
@@ -457,18 +442,6 @@ mod tests {
         let c = connection(Some("H296"), Some("K162"));
         assert_eq!(status_at(&c, 24 * HOUR), LifeStatus::Expired);
         assert_eq!(status_at(&c, 100 * HOUR), LifeStatus::Expired);
-    }
-
-    #[test]
-    fn the_eol_threshold_is_configurable() {
-        let c = connection(Some("H296"), Some("K162"));
-        let one_hour = Duration::from_secs(3600);
-        let e = estimate(&c, &Holes, one_hour, at(20)).unwrap();
-        assert_eq!(e.status, LifeStatus::Fresh);
-        assert_eq!(e.eol_at, at(23));
-        assert_eq!(e.expires_at, at(24));
-        let e = estimate(&c, &Holes, one_hour, at(23)).unwrap();
-        assert_eq!(e.status, LifeStatus::Eol);
     }
 
     #[test]
@@ -548,14 +521,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reported_eol_caps_expiry_using_the_configured_threshold() {
-        let mut c = connection(Some("H296"), Some("K162"));
-        c.eol = Some(report(2));
-        let e = estimate(&c, &Holes, Duration::from_secs(3600), at(2)).unwrap();
-        assert_eq!(e.expires_at, at(3));
-    }
-
-    #[test]
     fn a_reported_eol_gives_an_estimate_without_a_hole_type() {
         let mut c = connection(None, None);
         c.eol = Some(report(5));
@@ -587,7 +552,7 @@ mod tests {
     }
 
     fn signature_estimate_at(s: &Signature, hours: i64) -> Option<Estimate> {
-        signature_estimate(s, &Holes, DEFAULT_EOL_THRESHOLD, at(hours))
+        signature_estimate(s, &Holes, at(hours))
     }
 
     #[test]
