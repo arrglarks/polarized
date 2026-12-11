@@ -106,7 +106,7 @@ pub trait SystemClasses {
 /// How long a wormhole at end of life has left at most, a fixed game fact
 /// (#130): a wormhole reaches EOL 4h this long before it expires, and is
 /// taken to be gone this long after an end-of-life report (spec #100 §2).
-pub const EOL_LIFETIME: Duration = Duration::from_secs(4 * 60 * 60);
+pub const EOL_4H_LIFETIME: Duration = Duration::from_secs(4 * 60 * 60);
 
 /// How long a wormhole at EOL 1h, the second stage of end of life, has left
 /// at most, a fixed game fact (#130).
@@ -142,13 +142,13 @@ pub struct Estimate {
 /// Estimates `connection`'s end of life and expiry as of `now`.
 ///
 /// From the hole type's lifetime, the connection expires at `first_seen` plus
-/// that lifetime, reaches EOL 4h [`EOL_LIFETIME`] before it and EOL 1h
+/// that lifetime, reaches EOL 4h [`EOL_4H_LIFETIME`] before it and EOL 1h
 /// [`EOL_1H_LIFETIME`] before it. A K162's lifetime is only used when the
 /// other end's type isn't known.
 ///
 /// Reported state always wins: a reported end of life makes the connection at
 /// least EOL 4h from the report on, EOL 1h from three hours after it, and
-/// caps expiry at the report time plus [`EOL_LIFETIME`]. Each time is the
+/// caps expiry at the report time plus [`EOL_4H_LIFETIME`]. Each time is the
 /// earlier of the type's and the report's.
 ///
 /// Returns `None` for a collapsed connection, which has no estimate, and when
@@ -195,7 +195,7 @@ pub fn signature_estimate(
 /// signature is expired and its unknown system hidden (spec #100 §2): the
 /// earliest of its first seen (`created_at`) plus its hole type's lifetime,
 /// or plus the longest lifetime of any type when no type is known (a K162
-/// counts as none), and [`EOL_LIFETIME`] after an end-of-life report. Exact,
+/// counts as none), and [`EOL_4H_LIFETIME`] after an end-of-life report. Exact,
 /// with no early margin. It is worked out on read; nothing is stored.
 pub fn signature_expires_at(signature: &Signature, hole_types: &impl HoleTypes) -> Timestamp {
     let lifetime = signature
@@ -206,7 +206,7 @@ pub fn signature_expires_at(signature: &Signature, hole_types: &impl HoleTypes) 
         .map_or_else(|| hole_types.longest_lifetime(), |info| info.lifetime);
     let from_type = plus(signature.created_at, lifetime);
     match &signature.eol {
-        Some(report) => from_type.min(plus(report.at, EOL_LIFETIME)),
+        Some(report) => from_type.min(plus(report.at, EOL_4H_LIFETIME)),
         None => from_type,
     }
 }
@@ -220,7 +220,7 @@ fn estimate_from(
     now: Timestamp,
 ) -> Option<Estimate> {
     let from_type = lifetime.map(|lifetime| plus(first_seen, lifetime));
-    let from_report = eol.map(|report| plus(report.at, EOL_LIFETIME));
+    let from_report = eol.map(|report| plus(report.at, EOL_4H_LIFETIME));
     let expires_at = match (from_type, from_report) {
         (Some(a), Some(b)) => a.min(b),
         (Some(e), None) | (None, Some(e)) => e,
@@ -228,7 +228,7 @@ fn estimate_from(
     };
     // A report is only ever of EOL 4h, made at most four hours before
     // expiry, so every stage counts back from the earlier expiry.
-    let eol4h_at = minus(expires_at, EOL_LIFETIME);
+    let eol4h_at = minus(expires_at, EOL_4H_LIFETIME);
     let eol1h_at = minus(expires_at, EOL_1H_LIFETIME);
     let status = if now >= expires_at {
         LifeStatus::Expired
