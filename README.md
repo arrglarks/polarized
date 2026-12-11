@@ -4,7 +4,7 @@ Polarized is a desktop wormhole mapper for EVE Online. Every member keeps a full
 
 ## Installation
 
-Polarized runs on Linux, macOS and Windows. Prebuilt downloads exist for x86_64 Linux only; on other platforms, [build it from source](#build-from-source).
+Polarized runs on Linux, macOS and Windows. Releases have prebuilt downloads for x86_64 Linux only; on other platforms, [build it from source](#build-from-source).
 
 ### Linux (x86_64): download the AppImage
 
@@ -21,7 +21,7 @@ The AppImage needs nothing installed apart from a running Secret Service provide
 
 #### Prerequisites
 
-- [Rust](https://rustup.rs/) 1.90 or newer.
+- [Rust](https://rustup.rs/) 1.92 or newer.
 - [Node.js](https://nodejs.org/) with npm (CI uses Node 24).
 - Tauri's system dependencies for your platform ([details](https://v2.tauri.app/start/prerequisites/)):
   - **Linux (Debian/Ubuntu):**
