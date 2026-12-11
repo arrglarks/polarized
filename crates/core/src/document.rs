@@ -60,7 +60,7 @@ use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
 use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
-use crate::unknown::jump_candidates;
+use crate::unknown::{holds_claim, jump_candidates};
 use crate::wormhole::{HoleTypes, Space, SystemClasses, classify};
 
 const NAME: &str = "name";
@@ -1229,10 +1229,7 @@ impl MapDocument {
             && let Some(by) = state
                 .connections
                 .values()
-                .find(|c| {
-                    c.wormhole_in(key.system_id)
-                        .is_some_and(|w| w.sig_id == Some(key.sig_id))
-                })
+                .find(|c| holds_claim(&state, c, key))
                 .map(|c| c.id)
         {
             // A removed connection still claims it: nothing is written.
@@ -1327,16 +1324,11 @@ impl MapDocument {
     ) -> Result<(), EditError> {
         let signatures = self.require_signature(key)?;
         let holes = self.claimable_side(id, key.system_id)?;
-        let by = self
-            .state()
-            .map_err(|_| EditError::NotInitialised)?
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let by = state
             .connections
             .values()
-            .find(|c| {
-                !holes.contains(&c.id)
-                    && c.wormhole_in(key.system_id)
-                        .is_some_and(|w| w.sig_id == Some(key.sig_id))
-            })
+            .find(|c| !holes.contains(&c.id) && holds_claim(&state, c, key))
             .map(|c| c.id);
         if let Some(by) = by {
             return Err(EditError::AlreadyClaimed {

@@ -56,8 +56,8 @@ pub use signature::{InvalidSigId, ScanGroup, SigId, Signature, SignatureGroup, S
 pub use system::{Homes, InvalidHomes, LastHome, System, SystemId};
 pub use time::Timestamp;
 pub use unknown::{
-    claim_suggestions, claimants, end_candidates, is_claimed, is_conflicting, jump_candidates,
-    unknown_systems,
+    claim_suggestions, claimants, end_candidates, holds_claim, is_claimed, is_conflicting,
+    jump_candidates, unknown_systems,
 };
 pub use wormhole::{
     DEFAULT_EOL_THRESHOLD, EOL_LIFETIME, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus,
