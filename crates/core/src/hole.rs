@@ -36,6 +36,25 @@ pub fn with_merged_twin(state: &MapState, id: ConnectionId) -> Vec<ConnectionId>
     std::iter::once(id).chain(merged_twin(state, &id)).collect()
 }
 
+/// The hidden entries that would show as one connection with `id` if they
+/// were shown again, as undoing their removal does (ADR 0011): entries of
+/// its pair that [`merged_twin`] would pair with it then.
+pub(crate) fn hidden_twins(state: &MapState, id: ConnectionId) -> Vec<ConnectionId> {
+    state
+        .connections
+        .values()
+        .filter(|c| c.id != id && c.id.same_pair(&id) && !is_shown(state, c))
+        .filter(|c| {
+            let mut shown = state.clone();
+            if let Some(twin) = shown.connections.get_mut(&c.id) {
+                twin.removed_at = None;
+            }
+            merged_twin(&shown, &id) == Some(c.id)
+        })
+        .map(|c| c.id)
+        .collect()
+}
+
 /// Every entry of the connections `ids` are shown as: each of them, with
 /// its [`merged_twin`] if it has one.
 pub fn with_merged_twins(

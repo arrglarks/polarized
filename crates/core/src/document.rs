@@ -55,7 +55,9 @@ use crate::cascade::{
 use crate::connection::{
     Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
 };
-use crate::hole::{open_connections, same_connection, with_merged_twin, with_merged_twins};
+use crate::hole::{
+    hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
+};
 use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
 use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 use crate::system::{Homes, System, SystemId};
@@ -675,7 +677,8 @@ impl MapDocument {
     /// Clears the connection's EOL report, whoever made it (ADR 0004), so
     /// its life estimate comes from its hole type alone again. Cleared on
     /// both entries of a hole the view merges (ADR 0010), as the merged
-    /// connection takes the newer of their reports. A report made
+    /// connection takes the newer of their reports, and on a removed entry
+    /// that would merge with it again once its removal is undone. A report made
     /// concurrently survives the clear. Not undoable: report EOL again.
     ///
     /// A signature claimed at either end keeps the report it carried into
@@ -688,7 +691,10 @@ impl MapDocument {
         let connections = self.require_connection(id)?;
         let signatures = self.collection(SIGNATURES)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
-        for id in with_merged_twin(&state, id) {
+        let entries = with_merged_twin(&state, id)
+            .into_iter()
+            .chain(hidden_twins(&state, id));
+        for id in entries {
             self.put_opt(&connections, &format!("{id}/eol"), None);
             let Some(connection) = state.connections.get(&id) else {
                 continue;
@@ -1014,10 +1020,12 @@ impl MapDocument {
             }
         }
         let present = self.state().map_err(|_| EditError::NotInitialised)?;
+        let mut written_back = Vec::new();
         for signature in &removed.signatures {
             if !present.signatures.contains_key(&signature.key()) {
                 self.upsert_signature(signature)?;
                 self.put_signature_facts(signature)?;
+                written_back.push(signature.key());
             }
         }
         let holds = |id: &ConnectionId, key: &SignatureKey| {
@@ -1057,6 +1065,22 @@ impl MapDocument {
                     let side = side_of(id, key.system_id)?;
                     self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
                 }
+            }
+        }
+        // A signature written back carries the EOL report it had when
+        // removed. If the connection claiming it has had its report cleared
+        // since (`clear_eol`), that copy goes too, or un-claiming the
+        // signature later would bring the cleared report back.
+        let now = self.state().map_err(|_| EditError::NotInitialised)?;
+        let signatures = self.collection(SIGNATURES)?;
+        for key in written_back {
+            let cleared = now
+                .connections
+                .values()
+                .any(|c| c.eol.is_none() && holds_claim(&now, c, &key));
+            if cleared {
+                let field = format!("{}/eol", signature_entity(&key));
+                self.put_opt(&signatures, &field, None);
             }
         }
         Ok(())
@@ -1120,8 +1144,21 @@ impl MapDocument {
     /// Clears the EOL report on signature `key`, as
     /// [`MapDocument::clear_eol`] does for a connection: its unknown
     /// system's estimate and expiry come from its hole type alone again.
+    /// A claimed signature's report is shown on its connection, so it is
+    /// refused with [`EditError::AlreadyClaimed`]: clear it there.
     pub fn clear_signature_eol(&mut self, key: &SignatureKey) -> Result<(), EditError> {
         let signatures = self.require_signature(key)?;
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        if let Some(c) = state
+            .connections
+            .values()
+            .find(|c| holds_claim(&state, c, key))
+        {
+            return Err(EditError::AlreadyClaimed {
+                signature: *key,
+                by: c.id,
+            });
+        }
         self.put_opt(&signatures, &format!("{}/eol", signature_entity(key)), None);
         Ok(())
     }

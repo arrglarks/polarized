@@ -1705,6 +1705,57 @@ fn clearing_a_connections_eol_clears_the_report_its_claimed_signature_carried() 
 }
 
 #[test]
+fn clearing_eol_clears_a_removed_twin_that_merges_back_on_undo() {
+    let (mut doc, _) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    doc.upsert_signature(&sig(OUT, "XYZ-999", SignatureGroup::Wormhole, 1_500))
+        .unwrap();
+    let founded = doc
+        .name_unknown_system(&key(OUT, "XYZ-999"), HOME, t(3_000))
+        .unwrap();
+    let bare = doc.add_connection(HOME, OUT, t(3_000)).unwrap();
+    doc.report_eol(founded, t(4_000)).unwrap();
+    doc.report_eol(bare, t(5_000)).unwrap();
+    let removed = doc
+        .remove(
+            &Removal {
+                systems: Default::default(),
+                connections: [founded].into(),
+                signatures: Default::default(),
+            },
+            t(6_000),
+        )
+        .unwrap();
+
+    doc.clear_eol(bare).unwrap();
+    doc.undo_removal(&removed).unwrap();
+
+    let state = doc.state().unwrap();
+    for id in [founded, bare] {
+        assert_eq!(state.connections[&id].eol, None, "{id}");
+    }
+}
+
+#[test]
+fn a_claimed_signatures_eol_is_cleared_on_its_connection_not_the_signature() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    let id = doc.add_connection(HOME, OUT, t(4_000)).unwrap();
+    doc.claim_signature(id, &abc).unwrap();
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.clear_signature_eol(&abc),
+        Err(EditError::AlreadyClaimed {
+            signature: abc,
+            by: id
+        })
+    );
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
 fn a_clear_and_a_concurrent_eol_report_leave_the_report() {
     let (mut a, mut b) = two_members();
     let id = a.add_connection(HOME, OUT, t(2_000)).unwrap();
