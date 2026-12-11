@@ -46,13 +46,13 @@ describe("the line to an unknown system", () => {
     expect(connectionLabel(u, T0 + 21 * H)).toBe("EOL · 3h 00m · crit");
   });
 
-  test("on the map, hides its countdown until EOL is within the threshold", () => {
+  test("on the map, hides its countdown until EOL is within 4h", () => {
     const u = unknown({
       estimate: { eol_at: T0 + 20 * H, expires_at: T0 + 24 * H },
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
-    expect(connectionLabel(u, T0 + 15 * H, 240)).toBe("reduced");
-    expect(connectionLabel(u, T0 + 16 * H, 240)).toBe("EOL in 4h 00m · reduced");
+    expect(connectionLabel(u, T0 + 15 * H, { onMap: true })).toBe("reduced");
+    expect(connectionLabel(u, T0 + 16 * H, { onMap: true })).toBe("EOL in 4h 00m · reduced");
   });
 
   test("has no label with nothing to go on", () => {

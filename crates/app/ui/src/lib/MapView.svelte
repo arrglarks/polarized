@@ -12,7 +12,6 @@
   import { onMount, untrack } from "svelte";
   import { commands, events, type MapView, type Presence } from "./bindings";
   import { clock, useClock } from "./clock.svelte";
-  import { provideEolThreshold } from "./eolThreshold";
   import ConnectionPathLine from "./ConnectionPath.svelte";
   import ConnectionPanel from "./ConnectionPanel.svelte";
   import {
@@ -51,16 +50,11 @@
 
   let {
     view,
-    eolThresholdMinutes,
     onError,
   }: {
     view: MapView;
-    eolThresholdMinutes: number;
     onError: (e: unknown) => void;
   } = $props();
-
-  // Lines hide their "EOL in" countdown until EOL is this close (#93).
-  provideEolThreshold(() => eolThresholdMinutes);
 
   // This map's pan and zoom from the last time it was shown, if any. Read
   // once per map: the canvas is rebuilt when the map changes.

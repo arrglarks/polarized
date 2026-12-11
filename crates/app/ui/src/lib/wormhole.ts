@@ -43,16 +43,18 @@ export function countdown(ms: number): string {
 
 const MASS: Record<MassState, string> = { Reduced: "reduced", Critical: "crit" };
 
+/** On the map, a line shows its "EOL in" countdown only this close to EOL. */
+const EOL_COUNTDOWN_MS = 4 * 60 * 60_000;
+
 /**
- * The short text for a connection's line at `now`. The map passes the
- * installation's EOL threshold: while EOL is further off than that, the
- * line leaves out its "EOL in" countdown (#93). The panels pass none and
- * always show it.
+ * The short text for a connection's line at `now`. On the map (`onMap`), a
+ * line leaves out its "EOL in" countdown while EOL is more than 4h off
+ * (#93). The panels always show it.
  */
 export function connectionLabel(
   line: Lifeline,
   now: number,
-  eolThresholdMinutes?: number,
+  { onMap = false }: { onMap?: boolean } = {},
 ): string {
   const state = lifeState(line, now);
   if (state === "collapsed") return "collapsed";
@@ -61,9 +63,7 @@ export function connectionLabel(
   if (e !== null) {
     if (state === "fresh") {
       const left = e.eol_at - now;
-      const near =
-        eolThresholdMinutes === undefined || left <= eolThresholdMinutes * 60_000;
-      if (near) parts.push(`EOL in ${countdown(left)}`);
+      if (!onMap || left <= EOL_COUNTDOWN_MS) parts.push(`EOL in ${countdown(left)}`);
     } else if (state === "eol") {
       parts.push(`EOL · ${countdown(e.expires_at - now)}`);
     } else {
