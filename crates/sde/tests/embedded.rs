@@ -149,7 +149,8 @@ fn estimates_use_the_real_hole_types() {
 
     let e = estimate(&connection, sde(), at(1)).unwrap();
     assert_eq!(e.status, LifeStatus::Fresh);
-    assert_eq!(e.eol_at, at(20));
+    assert_eq!(e.eol4h_at, at(20));
+    assert_eq!(e.eol1h_at, at(23));
     assert_eq!(e.expires_at, at(24));
 
     // A lone K162 gives nothing to go on.
