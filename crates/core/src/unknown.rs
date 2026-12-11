@@ -2,7 +2,7 @@
 //! claimed yet. They are worked out on read and never stored (ADR 0009).
 
 use crate::cascade::is_shown;
-use crate::connection::ConnectionId;
+use crate::connection::{Connection, ConnectionId};
 use crate::document::MapState;
 use crate::hole::{is_listed, listed_as, with_merged_twin};
 use crate::signature::{Signature, SignatureGroup, SignatureKey};
@@ -15,11 +15,51 @@ use crate::wormhole::{HoleTypes, SystemClasses, signature_expires_at};
 /// signatures (ADR 0009, ADR 0011). A connection founded on it (ADR 0010)
 /// claims it the same way, until choosing "Unknown" clears its end (spec
 /// #100 §8.2).
+///
+/// A hidden connection's claim lapses for a signature added after the
+/// connection was hidden ([`holds_claim`]).
 pub fn is_claimed(state: &MapState, key: &SignatureKey) -> bool {
-    state.connections.values().any(|c| {
-        c.wormhole_in(key.system_id)
-            .is_some_and(|w| w.sig_id.as_ref() == Some(&key.sig_id))
-    })
+    state
+        .connections
+        .values()
+        .any(|c| holds_claim(state, c, key))
+}
+
+/// Whether connection `c`'s wormhole in `key`'s system claims `key`.
+///
+/// A connection that isn't shown keeps claiming its signatures (ADR 0011),
+/// except one that was added after it was hidden: when a cascade removal
+/// deletes a signature and it is pasted again, it is a new sighting that
+/// the removed hole doesn't stand for. It then stands for an unknown system
+/// that "Leads to" can name. Nothing is written for this, so undo, a merge
+/// or adding the connection back finds its claim as it was: once the
+/// connection is shown again, its claim holds.
+pub fn holds_claim(state: &MapState, c: &Connection, key: &SignatureKey) -> bool {
+    let holds = c
+        .wormhole_in(key.system_id)
+        .is_some_and(|w| w.sig_id == Some(key.sig_id));
+    holds && !lapsed(state, c, key)
+}
+
+/// Whether hidden connection `c`'s claim on `key` lapsed: the signature was
+/// added after the earliest mark that hides `c`, its own or an end's.
+fn lapsed(state: &MapState, c: &Connection, key: &SignatureKey) -> bool {
+    if is_shown(state, c) {
+        return false;
+    }
+    let system_mark = |id: SystemId| state.systems.get(&id).and_then(|s| s.removed_at);
+    let hidden_at = [
+        c.removed_at,
+        system_mark(c.id.low()),
+        system_mark(c.id.high()),
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    match (hidden_at, state.signatures.get(key)) {
+        (Some(hidden_at), Some(sig)) => sig.created_at > hidden_at,
+        _ => false,
+    }
 }
 
 /// The connections on the map that claim signature `key` through their

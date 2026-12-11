@@ -60,7 +60,7 @@ use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
 use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
-use crate::unknown::{is_claimed, jump_candidates};
+use crate::unknown::{holds_claim, jump_candidates};
 use crate::wormhole::{HoleTypes, Space, SystemClasses, classify};
 
 const NAME: &str = "name";
@@ -979,37 +979,8 @@ impl MapDocument {
         let present = self.state().map_err(|_| EditError::NotInitialised)?;
         for signature in &removed.signatures {
             if !present.signatures.contains_key(&signature.key()) {
-                self.write_signature(signature)?;
+                self.upsert_signature(signature)?;
                 self.put_signature_facts(signature)?;
-            }
-        }
-        // A deleted signature added again since gave up its claim on the
-        // connection it founded (see `upsert_signature`). That connection
-        // is back now, so it claims it again, unless anything else does.
-        let deleted: Vec<SignatureKey> = removed.signatures.iter().map(Signature::key).collect();
-        for mark in &removed.marks {
-            let Marked::Connection(id) = mark.target else {
-                continue;
-            };
-            let Some(key) = id.founding_signature() else {
-                continue;
-            };
-            let empty = present
-                .connections
-                .get(&id)
-                .and_then(|c| c.wormhole_in(key.system_id))
-                .is_some_and(|w| w.sig_id.is_none());
-            if empty
-                && deleted.contains(key)
-                && present.signatures.contains_key(key)
-                && !is_claimed(&present, key)
-            {
-                let side = side_of(id, key.system_id)?;
-                self.put(
-                    &connections,
-                    &format!("{id}/{side}_sig"),
-                    key.sig_id.as_str(),
-                );
             }
         }
         let holds = |id: &ConnectionId, key: &SignatureKey| {
@@ -1056,40 +1027,7 @@ impl MapDocument {
 
     /// Adds a signature to a system on the map, or replaces it.
     /// `created_at` is written only when the signature is first added.
-    ///
-    /// A signature added while only hidden connections claim it, as when a
-    /// cascade removal deleted it and it is pasted again, is given up by
-    /// them: what was removed no longer stands for it, so it is an unknown
-    /// system again and "Leads to" can say where it goes. Left claimed, it
-    /// would lead nowhere on the view and could never be claimed.
     pub fn upsert_signature(&mut self, signature: &Signature) -> Result<(), EditError> {
-        let key = signature.key();
-        let added = self.require_signature(&key).is_err();
-        self.write_signature(signature)?;
-        if added {
-            let state = self.state().map_err(|_| EditError::NotInitialised)?;
-            let hidden: Vec<ConnectionId> = state
-                .connections
-                .values()
-                .filter(|c| !is_shown(&state, c))
-                .filter(|c| {
-                    c.wormhole_in(key.system_id)
-                        .is_some_and(|w| w.sig_id == Some(key.sig_id))
-                })
-                .map(|c| c.id)
-                .collect();
-            let connections = self.collection(CONNECTIONS)?;
-            for id in hidden {
-                let side = side_of(id, key.system_id)?;
-                self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
-            }
-        }
-        Ok(())
-    }
-
-    /// Writes `signature` as [`MapDocument::upsert_signature`] does, but
-    /// leaves every claim on it alone.
-    fn write_signature(&mut self, signature: &Signature) -> Result<(), EditError> {
         self.require_system(signature.system_id)?;
         let signatures = self.collection(SIGNATURES)?;
         let entity = signature_entity(&signature.key());
@@ -1291,10 +1229,7 @@ impl MapDocument {
             && let Some(by) = state
                 .connections
                 .values()
-                .find(|c| {
-                    c.wormhole_in(key.system_id)
-                        .is_some_and(|w| w.sig_id == Some(key.sig_id))
-                })
+                .find(|c| holds_claim(&state, c, key))
                 .map(|c| c.id)
         {
             // A removed connection still claims it: nothing is written.
@@ -1389,16 +1324,11 @@ impl MapDocument {
     ) -> Result<(), EditError> {
         let signatures = self.require_signature(key)?;
         let holes = self.claimable_side(id, key.system_id)?;
-        let by = self
-            .state()
-            .map_err(|_| EditError::NotInitialised)?
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let by = state
             .connections
             .values()
-            .find(|c| {
-                !holes.contains(&c.id)
-                    && c.wormhole_in(key.system_id)
-                        .is_some_and(|w| w.sig_id == Some(key.sig_id))
-            })
+            .find(|c| !holes.contains(&c.id) && holds_claim(&state, c, key))
             .map(|c| c.id);
         if let Some(by) = by {
             return Err(EditError::AlreadyClaimed {
