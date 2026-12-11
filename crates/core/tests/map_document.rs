@@ -1686,6 +1686,25 @@ fn clearing_eol_on_either_entry_of_a_merged_hole_clears_both() {
 }
 
 #[test]
+fn clearing_a_connections_eol_clears_the_report_its_claimed_signature_carried() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    let id = doc.add_connection(HOME, OUT, t(4_000)).unwrap();
+    doc.claim_signature(id, &abc).unwrap();
+    assert!(doc.state().unwrap().connections[&id].eol.is_some());
+
+    doc.clear_eol(id).unwrap();
+    // Un-claimed again, the signature's unknown system mustn't bring the
+    // cleared report back.
+    doc.unclaim_signature(id, HOME).unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.connections[&id].eol, None);
+    assert_eq!(state.signatures[&abc].eol, None);
+}
+
+#[test]
 fn a_clear_and_a_concurrent_eol_report_leave_the_report() {
     let (mut a, mut b) = two_members();
     let id = a.add_connection(HOME, OUT, t(2_000)).unwrap();

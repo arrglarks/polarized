@@ -95,7 +95,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
     timeoutMsg: "the row still shows the EOL report",
   });
 
-  await (await (await signatureRow(browser, "ABC-123")).$("button[aria-label='Remove ABC-123']")).click();
+  await (await row.$("button[aria-label='Remove ABC-123']")).click();
   await waitForGhosts(browser, [`${JITA}/GHI-789`]);
   await browser.pause(1000);
   assert.equal(await (await browser.$(".toast")).isExisting(), false, "no undo toast");

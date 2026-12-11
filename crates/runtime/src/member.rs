@@ -617,7 +617,8 @@ impl Member {
             .await
     }
 
-    /// Clears the EOL report on wormhole signature `key`.
+    /// Clears the EOL report on wormhole signature `key`: see
+    /// [`MapDocument::clear_signature_eol`].
     pub async fn clear_signature_eol(&self, key: SignatureKey) -> Result<(), MemberError> {
         self.edit(move |doc| doc.clear_signature_eol(&key)).await
     }

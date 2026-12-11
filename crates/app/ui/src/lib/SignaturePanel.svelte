@@ -36,6 +36,8 @@
     onOutline(far && { connection: far.connection_id, system: far.system.id });
   }
 
+  const when = (ms: number) => new Date(ms).toLocaleString();
+
   const GROUPS: SignatureGroup[] = [
     "Unknown",
     "Wormhole",
@@ -201,7 +203,7 @@
             <!-- Offered here too, as an unknown system its report expired
                  can't be opened on the map (#113). -->
             <div class="eol">
-              EOL reported {new Date(sig.eol_reported).toLocaleString()}
+              EOL reported {when(sig.eol_reported)}
               <button
                 onclick={() =>
                   run(() => commands.clearSignatureEol(mapId, card.id, sig.sig_id))}

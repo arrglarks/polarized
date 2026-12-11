@@ -677,11 +677,28 @@ impl MapDocument {
     /// both entries of a hole the view merges (ADR 0010), as the merged
     /// connection takes the newer of their reports. A report made
     /// concurrently survives the clear. Not undoable: report EOL again.
+    ///
+    /// A signature claimed at either end keeps the report it carried into
+    /// the connection when claimed; that copy is cleared too, so un-claiming
+    /// or claiming it again doesn't bring the report back.
     pub fn clear_eol(&mut self, id: ConnectionId) -> Result<(), EditError> {
         let connections = self.require_connection(id)?;
+        let signatures = self.collection(SIGNATURES)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
         for id in with_merged_twin(&state, id) {
             self.put_opt(&connections, &format!("{id}/eol"), None);
+            let connection = &state.connections[&id];
+            for system in [id.low(), id.high()] {
+                let claimed = connection.wormhole_in(system).and_then(|w| w.sig_id);
+                if let Some(sig_id) = claimed {
+                    let key = SignatureKey {
+                        system_id: system,
+                        sig_id,
+                    };
+                    let field = format!("{}/eol", signature_entity(&key));
+                    self.put_opt(&signatures, &field, None);
+                }
+            }
         }
         Ok(())
     }
