@@ -13,3 +13,13 @@ Uses the five default triage labels (`needs-triage`, `needs-info`, `ready-for-ag
 ### Domain docs
 
 Single-context: one root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain.md`.
+
+## Worktrees
+
+Each agent works in its own git worktree on its own branch; the main checkout stays on `main`. Start one with `claude -w <name>`, the EnterWorktree tool, or the Agent tool's `isolation: "worktree"`. They live in `.claude/worktrees/`.
+
+A new worktree gets the local settings (sccache) through `.worktreeinclude` and symlinks to the main checkout's `node_modules` through `.claude/settings.json`. Gotchas:
+
+- Run `npm --prefix crates/app/ui run build` before building `polarized-app`: Tauri compiles `ui/dist` in, and a fresh worktree has none.
+- Build into the worktree's own `target/`. If `CARGO_TARGET_DIR` is set, prefix cargo with `CARGO_TARGET_DIR=$PWD/target`. Parallel builds into one target dir overwrite each other.
+- A branch that changes UI or e2e dependencies replaces that `node_modules` symlink with its own `npm ci`, so the main checkout's stays as it is.

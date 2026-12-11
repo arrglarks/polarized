@@ -1,0 +1,5 @@
+{
+  "worktree": {
+    "symlinkDirectories": ["crates/app/ui/node_modules", "e2e/node_modules"]
+  }
+}
