@@ -110,9 +110,10 @@ async fn a_hole_type_gives_a_countdown_from_first_seen() {
     let after = line(&shell).await;
     let first_seen = after.first_seen.0;
     let estimate = after.estimate.unwrap();
-    // H296 lives 24 h; EOL is the default 4 h before that.
+    // H296 lives 24 h; EOL 4h and EOL 1h are 4 h and 1 h before that.
     assert_eq!(estimate.expires_at.0, first_seen + 24 * HOUR);
-    assert_eq!(estimate.eol_at.0, first_seen + 20 * HOUR);
+    assert_eq!(estimate.eol4h_at.0, first_seen + 20 * HOUR);
+    assert_eq!(estimate.eol1h_at.0, first_seen + 23 * HOUR);
     let home_end = &after.b_wormhole;
     assert_eq!(home_end.system, J123555);
     assert_eq!(home_end.sig_id.as_deref(), Some("ABC-123"));
@@ -258,8 +259,10 @@ async fn reporting_eol_caps_expiry_at_report_time_plus_four_hours() {
     let after = line(&shell).await;
     let reported = after.reported.eol.unwrap().0;
     let estimate = after.estimate.unwrap();
-    // A fresh hole reported EOL is EOL from the report on.
-    assert_eq!(estimate.eol_at.0, reported);
+    // A fresh hole reported EOL is EOL 4h from the report on, EOL 1h three
+    // hours later.
+    assert_eq!(estimate.eol4h_at.0, reported);
+    assert_eq!(estimate.eol1h_at.0, reported + 3 * HOUR);
     assert_eq!(estimate.expires_at.0, reported + 4 * HOUR);
     shell.shutdown().await;
 }

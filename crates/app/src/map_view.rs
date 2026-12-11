@@ -447,7 +447,8 @@ fn mass_report(r: &polarized_runtime::Report<polarized_runtime::MassState>) -> M
 /// An estimate's times, which don't depend on the time it was made for.
 fn times(e: polarized_runtime::Estimate) -> EstimateTimes {
     EstimateTimes {
-        eol_at: e.eol_at.into(),
+        eol4h_at: e.eol4h_at.into(),
+        eol1h_at: e.eol1h_at.into(),
         expires_at: e.expires_at.into(),
     }
 }
@@ -978,7 +979,8 @@ mod tests {
         assert_eq!(
             u.estimate,
             Some(EstimateTimes {
-                eol_at: Timestamp(T.0 + 12 * HOUR).into(),
+                eol4h_at: Timestamp(T.0 + 12 * HOUR).into(),
+                eol1h_at: Timestamp(T.0 + 15 * HOUR).into(),
                 expires_at: Timestamp(T.0 + 16 * HOUR).into(),
             })
         );
@@ -1013,7 +1015,8 @@ mod tests {
         assert_eq!(
             u.estimate,
             Some(EstimateTimes {
-                eol_at: Timestamp(5_000).into(),
+                eol4h_at: Timestamp(5_000).into(),
+                eol1h_at: Timestamp(5_000 + 3 * HOUR).into(),
                 expires_at: Timestamp(5_000 + 4 * HOUR).into(),
             })
         );
@@ -1109,6 +1112,42 @@ mod tests {
         // A claimed one goes with its connection, which shows its own expiry.
         assert_eq!(sig_row(&v, A, "DEF-456").expires_at, None);
         assert_eq!(sig_row(&v, A, "GHI-789").expires_at, None);
+    }
+
+    #[test]
+    fn a_connection_is_sent_with_the_times_of_both_eol_stages() {
+        let mut doc = chain();
+        doc.force_wormhole(
+            id(A, B),
+            A,
+            &Wormhole {
+                sig_id: None,
+                hole_type: Some(hole("C247")),
+            },
+        )
+        .unwrap();
+
+        let v = view(&doc, None);
+        // C247 lives 16 hours from T.
+        assert_eq!(
+            lines_between(&v, A, B)[0].estimate,
+            Some(EstimateTimes {
+                eol4h_at: Timestamp(T.0 + 12 * HOUR).into(),
+                eol1h_at: Timestamp(T.0 + 15 * HOUR).into(),
+                expires_at: Timestamp(T.0 + 16 * HOUR).into(),
+            })
+        );
+
+        // Reported EOL at T + 2h: EOL 1h three hours later, gone in four.
+        doc.report_eol(id(A, B), Timestamp(T.0 + 2 * HOUR)).unwrap();
+        assert_eq!(
+            lines_between(&view(&doc, None), A, B)[0].estimate,
+            Some(EstimateTimes {
+                eol4h_at: Timestamp(T.0 + 2 * HOUR).into(),
+                eol1h_at: Timestamp(T.0 + 5 * HOUR).into(),
+                expires_at: Timestamp(T.0 + 6 * HOUR).into(),
+            })
+        );
     }
 
     #[test]

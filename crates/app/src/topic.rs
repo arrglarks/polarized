@@ -917,12 +917,13 @@ impl From<MassState> for polarized_runtime::MassState {
     }
 }
 
-/// A connection's estimate as absolute times. Before `eol_at` it is fresh,
-/// from `eol_at` it is at end of life, and from `expires_at` it has likely
-/// expired.
+/// A connection's estimate as absolute times. Before `eol4h_at` it is
+/// fresh, from `eol4h_at` it is at EOL 4h, from `eol1h_at` at EOL 1h, and
+/// from `expires_at` it has likely expired.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 pub struct EstimateTimes {
-    pub eol_at: UtcMillis,
+    pub eol4h_at: UtcMillis,
+    pub eol1h_at: UtcMillis,
     pub expires_at: UtcMillis,
 }
 
