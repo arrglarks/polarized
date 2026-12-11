@@ -680,21 +680,27 @@ impl MapDocument {
     ///
     /// A signature claimed at either end keeps the report it carried into
     /// the connection when claimed; that copy is cleared too, so un-claiming
-    /// or claiming it again doesn't bring the report back.
+    /// or claiming it again doesn't bring the report back. Only while the
+    /// claim holds: a signature pasted again after the connection was
+    /// hidden is a new sighting, and keeps its own report. A claim made
+    /// concurrently with the clear may keep its signature's copy.
     pub fn clear_eol(&mut self, id: ConnectionId) -> Result<(), EditError> {
         let connections = self.require_connection(id)?;
         let signatures = self.collection(SIGNATURES)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
         for id in with_merged_twin(&state, id) {
             self.put_opt(&connections, &format!("{id}/eol"), None);
-            let connection = &state.connections[&id];
+            let Some(connection) = state.connections.get(&id) else {
+                continue;
+            };
             for system in [id.low(), id.high()] {
                 let claimed = connection.wormhole_in(system).and_then(|w| w.sig_id);
-                if let Some(sig_id) = claimed {
-                    let key = SignatureKey {
-                        system_id: system,
-                        sig_id,
-                    };
+                let Some(sig_id) = claimed else { continue };
+                let key = SignatureKey {
+                    system_id: system,
+                    sig_id,
+                };
+                if holds_claim(&state, connection, &key) {
                     let field = format!("{}/eol", signature_entity(&key));
                     self.put_opt(&signatures, &field, None);
                 }

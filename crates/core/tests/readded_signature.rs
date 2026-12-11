@@ -388,3 +388,21 @@ fn undo_and_a_paste_at_the_same_time_show_the_hole_once() {
         assert!(!is_unknown(doc, r.abc));
     }
 }
+
+#[test]
+fn clearing_the_removed_holes_eol_leaves_the_report_on_the_signature_pasted_again() {
+    let Removed {
+        mut doc,
+        abc,
+        founded,
+        ..
+    } = removed_chain();
+    doc.upsert_signature(&wormhole_sig(abc, 5_000)).unwrap();
+    doc.report_signature_eol(&abc, t(6_000)).unwrap();
+
+    // The removed hole's claim on ABC-123 lapsed: the report there is the
+    // new sighting's, not the hole's.
+    doc.clear_eol(founded).unwrap();
+
+    assert!(doc.state().unwrap().signatures[&abc].eol.is_some());
+}
