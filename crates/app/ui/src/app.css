@@ -8,6 +8,7 @@
   --accent-text: #ffffff;
   --danger: #b3261e;
   --eol: #b86e00;
+  --eol-1h: #d4380d;
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
   font-size: 15px;
@@ -24,6 +25,7 @@
     --accent-text: #0b1220;
     --danger: #f2827a;
     --eol: #f0a640;
+    --eol-1h: #ff6a3d;
   }
 }
 

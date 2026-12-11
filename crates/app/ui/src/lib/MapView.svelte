@@ -480,8 +480,12 @@
     stroke-dasharray: 3 5;
   }
 
-  .canvas :global(.svelte-flow__edge-path.life-eol) {
+  .canvas :global(.svelte-flow__edge-path.life-eol4h) {
     stroke: var(--eol);
+  }
+
+  .canvas :global(.svelte-flow__edge-path.life-eol1h) {
+    stroke: var(--eol-1h);
   }
 
   .canvas :global(.svelte-flow__edge-path.life-expired) {
@@ -567,8 +571,13 @@
     pointer-events: none !important;
   }
 
-  .canvas :global(.connection-label.life-eol) {
+  .canvas :global(.connection-label.life-eol4h) {
     color: var(--eol);
+    font-weight: 600;
+  }
+
+  .canvas :global(.connection-label.life-eol1h) {
+    color: var(--eol-1h);
     font-weight: 600;
   }
 

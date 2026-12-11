@@ -32,17 +32,20 @@ function line(over: Partial<ConnectionLine> = {}): ConnectionLine {
     b_wormhole: end(2),
     first_seen: T0,
     reported: { eol: null, mass: null, collapsed: null },
-    estimate: { eol_at: T0 + 20 * H, expires_at: T0 + 24 * H },
+    estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
     ...over,
   };
 }
 
 describe("lifeState", () => {
-  test("is fresh before the EOL time, EOL from it and likely expired from expiry", () => {
+  test("is fresh, then EOL 4h, then EOL 1h, then likely expired, each from its time", () => {
     const l = line();
     expect(lifeState(l, T0)).toBe("fresh");
     expect(lifeState(l, T0 + 20 * H - 1)).toBe("fresh");
-    expect(lifeState(l, T0 + 20 * H)).toBe("eol");
+    expect(lifeState(l, T0 + 20 * H)).toBe("eol4h");
+    expect(lifeState(l, T0 + 23 * H - 1)).toBe("eol4h");
+    expect(lifeState(l, T0 + 23 * H)).toBe("eol1h");
+    expect(lifeState(l, T0 + 24 * H - 1)).toBe("eol1h");
     expect(lifeState(l, T0 + 24 * H)).toBe("expired");
   });
 
@@ -66,8 +69,9 @@ describe("countdown", () => {
 });
 
 describe("connectionLabel", () => {
-  test("counts down to EOL while fresh, and to expiry once EOL", () => {
+  test("counts down to EOL while fresh, and to expiry in both EOL stages", () => {
     expect(connectionLabel(line(), T0 + 18 * H)).toBe("EOL in 2h 00m");
+    expect(connectionLabel(line(), T0 + 21 * H)).toBe("EOL · 3h 00m");
     expect(connectionLabel(line(), T0 + 23 * H + 30 * 60_000)).toBe(
       "EOL · 30m 00s",
     );

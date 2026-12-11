@@ -39,16 +39,18 @@ describe("the line to an unknown system", () => {
     const u = unknown({
       hole_type: "H296",
       leads_to: "C5",
-      estimate: { eol_at: T0 + 20 * H, expires_at: T0 + 24 * H },
+      estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
       reported: { eol: null, mass: { mass: "Critical", at: T0 } },
     });
-    expect(lifeState(u, T0 + 21 * H)).toBe("eol");
+    expect(lifeState(u, T0 + 21 * H)).toBe("eol4h");
     expect(connectionLabel(u, T0 + 21 * H)).toBe("EOL · 3h 00m · crit");
+    expect(lifeState(u, T0 + 23 * H)).toBe("eol1h");
+    expect(connectionLabel(u, T0 + 23 * H)).toBe("EOL · 1h 00m · crit");
   });
 
   test("on the map, hides its countdown until EOL is within 4h", () => {
     const u = unknown({
-      estimate: { eol_at: T0 + 20 * H, expires_at: T0 + 24 * H },
+      estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
     expect(connectionLabel(u, T0 + 15 * H, { onMap: true })).toBe("reduced");

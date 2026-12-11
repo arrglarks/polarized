@@ -15,15 +15,25 @@ export type Lifeline = {
   reported: { mass: MassReport | null };
 };
 
-/** Where a connection is in its life at some moment. */
-export type LifeState = "fresh" | "eol" | "expired" | "collapsed" | "unknown";
+/**
+ * Where a connection is in its life at some moment: end of life comes in two
+ * stages, EOL 4h then EOL 1h.
+ */
+export type LifeState =
+  | "fresh"
+  | "eol4h"
+  | "eol1h"
+  | "expired"
+  | "collapsed"
+  | "unknown";
 
 export function lifeState(line: Lifeline, now: number): LifeState {
   if (line.collapsed) return "collapsed";
   const e = line.estimate;
   if (e === null) return "unknown";
   if (now >= e.expires_at) return "expired";
-  if (now >= e.eol_at) return "eol";
+  if (now >= e.eol1h_at) return "eol1h";
+  if (now >= e.eol4h_at) return "eol4h";
   return "fresh";
 }
 
@@ -62,9 +72,9 @@ export function connectionLabel(
   const e = line.estimate;
   if (e !== null) {
     if (state === "fresh") {
-      const left = e.eol_at - now;
+      const left = e.eol4h_at - now;
       if (!onMap || left <= EOL_COUNTDOWN_MS) parts.push(`EOL in ${countdown(left)}`);
-    } else if (state === "eol") {
+    } else if (state === "eol4h" || state === "eol1h") {
       parts.push(`EOL · ${countdown(e.expires_at - now)}`);
     } else {
       parts.push("likely expired");

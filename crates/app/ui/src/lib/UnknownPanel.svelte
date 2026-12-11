@@ -188,8 +188,12 @@
     font-weight: 600;
   }
 
-  .life-eol {
+  .life-eol4h {
     color: var(--eol);
+  }
+
+  .life-eol1h {
+    color: var(--eol-1h);
   }
 
   .life-expired {
