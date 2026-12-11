@@ -109,7 +109,7 @@ Alternatives considered:
 - **Auto-mapping:** watch each character's location. When the system changes and either end is J-space, or the two systems aren't gate neighbours, add the system and the connection. J-space system IDs are in the 31,000,000 range; Thera is 31000005.
 - **Signature paste:** the scanner copy format is tab-separated: ID, scan group, group, name, signal %, distance. Group and name can be empty. **Strings are localised** in non-English clients, and decimal separators can be commas. Merge the paste with existing sigs and *offer* to delete missing ones rather than deleting automatically.
 - **Static data:** systems, regions, gate graph, wormhole classes and hole types (mass, lifetime, target class) come from CCP's SDE. Per-system statics and effects are not fully in the SDE; community datasets fill that gap (check their licences). Ship the static data with the app.
-- **Timers:** hole expiry comes from the estimated spawn time ("first seen", which users can override) plus the hole type's lifetime, with end-of-life meaning roughly 4 hours or less remaining. Keep that threshold configurable.
+- **Timers:** hole expiry comes from the estimated spawn time ("first seen", which users can override) plus the hole type's lifetime, with end-of-life meaning 4 hours or less remaining. (Superseded: end of life starts at fixed times the game sets, so it isn't configurable; see #130 and `GLOSSARY.md`.)
 - **Extras for later:** EVE-Scout API for Thera and Turnur connections, zKillboard activity per system, routes to trade hubs, tray notifications (new sig in home, hole about to expire).
 - **Rules:** CCP's developer licence applies. Reading the clipboard and showing overlays are fine. **Never send input into the EVE client.**
 
