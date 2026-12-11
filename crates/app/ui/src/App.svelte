@@ -18,7 +18,6 @@
   import MapView from "./lib/MapView.svelte";
   import Notices from "./lib/Notices.svelte";
   import PeersMenu from "./lib/PeersMenu.svelte";
-  import SettingsDialog from "./lib/SettingsDialog.svelte";
   import UndoToast from "./lib/UndoToast.svelte";
   import { mapRefusalText, torHelp, torText } from "./lib/sharing";
   import { subscribe } from "./lib/topic";
@@ -26,7 +25,7 @@
   let installation = $state.raw<Installation | null>(null);
   let maps = $state.raw<Maps | null>(null);
   let mapView = $state.raw<ActiveMapView | null>(null);
-  let dialog = $state<"create" | "rename" | "settings" | "join" | "leave" | null>(null);
+  let dialog = $state<"create" | "rename" | "join" | "leave" | null>(null);
   let notices: Notices;
 
   const activeMap = $derived(maps?.maps.find((m) => m.active) ?? null);
@@ -108,7 +107,6 @@
       <span class="spacer"></span>
       {@render tor()}
       <CharactersMenu onError={failed} />
-      <button onclick={() => (dialog = "settings")}>Settings</button>
       <button onclick={() => (dialog = "join")}>Join map</button>
       <button onclick={() => (dialog = "create")}>New map</button>
     </header>
@@ -129,7 +127,6 @@
         {#key mapView.map.map_id}
           <MapView
             view={mapView.map}
-            eolThresholdMinutes={installation.eol_threshold_minutes}
             onError={failed}
           />
         {/key}
@@ -147,11 +144,6 @@
     title="Create a map"
     submitLabel="Create"
     onSubmit={(name) => commands.createMap(name)}
-    onClose={() => (dialog = null)}
-  />
-{:else if dialog === "settings" && installation}
-  <SettingsDialog
-    eolThresholdMinutes={installation.eol_threshold_minutes}
     onClose={() => (dialog = null)}
   />
 {:else if dialog === "rename" && activeMap}

@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
-    ActiveMapView, ConnectionLine, ConnectionPick, Installation, LeadsTo, MapView, MassState,
-    ScanGroup, SignatureGroup, UiMapId, UnknownSystem, UtcMillis,
+    ActiveMapView, ConnectionLine, ConnectionPick, LeadsTo, MapView, MassState, ScanGroup,
+    SignatureGroup, UiMapId, UnknownSystem, UtcMillis,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -110,9 +110,10 @@ async fn a_hole_type_gives_a_countdown_from_first_seen() {
     let after = line(&shell).await;
     let first_seen = after.first_seen.0;
     let estimate = after.estimate.unwrap();
-    // H296 lives 24 h; EOL is the default 4 h before that.
+    // H296 lives 24 h; EOL 4h and EOL 1h are 4 h and 1 h before that.
     assert_eq!(estimate.expires_at.0, first_seen + 24 * HOUR);
-    assert_eq!(estimate.eol_at.0, first_seen + 20 * HOUR);
+    assert_eq!(estimate.eol4h_at.0, first_seen + 20 * HOUR);
+    assert_eq!(estimate.eol1h_at.0, first_seen + 23 * HOUR);
     let home_end = &after.b_wormhole;
     assert_eq!(home_end.system, J123555);
     assert_eq!(home_end.sig_id.as_deref(), Some("ABC-123"));
@@ -245,7 +246,7 @@ async fn overriding_first_seen_moves_the_countdown_and_survives_a_restart() {
 }
 
 #[tokio::test]
-async fn reporting_eol_caps_expiry_at_report_time_plus_the_threshold() {
+async fn reporting_eol_caps_expiry_at_report_time_plus_four_hours() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;
     shell
@@ -258,8 +259,10 @@ async fn reporting_eol_caps_expiry_at_report_time_plus_the_threshold() {
     let after = line(&shell).await;
     let reported = after.reported.eol.unwrap().0;
     let estimate = after.estimate.unwrap();
-    // A fresh hole reported EOL is EOL from the report on.
-    assert_eq!(estimate.eol_at.0, reported);
+    // A fresh hole reported EOL is EOL 4h from the report on, EOL 1h three
+    // hours later.
+    assert_eq!(estimate.eol4h_at.0, reported);
+    assert_eq!(estimate.eol1h_at.0, reported + 3 * HOUR);
     assert_eq!(estimate.expires_at.0, reported + 4 * HOUR);
     shell.shutdown().await;
 }
@@ -332,40 +335,6 @@ async fn a_collapsed_connection_has_no_estimate_but_stays_on_the_map() {
     assert!(line.reported.collapsed.is_some());
     assert_eq!(line.estimate, None);
     assert!(view.systems.iter().any(|s| s.id == J105443));
-    shell.shutdown().await;
-}
-
-#[tokio::test]
-async fn changing_the_eol_threshold_moves_eol_and_is_pushed() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (shell, map, conn) = with_connection(tmp.path()).await;
-    shell
-        .set_hole_type(map.clone(), conn.clone(), J123555, Some("H296".into()))
-        .await
-        .unwrap();
-    assert_eq!(shell.get_installation().eol_threshold_minutes, 240);
-    let first_seen = line(&shell).await.first_seen.0;
-    shell.sink().clear();
-
-    shell.set_eol_threshold(60).await.unwrap();
-
-    assert_eq!(shell.get_installation().eol_threshold_minutes, 60);
-    let pushed = shell.sink().all::<Installation>();
-    assert_eq!(pushed.last().unwrap().eol_threshold_minutes, 60);
-    wait_for_view(&shell, |l| {
-        l.estimate
-            .is_some_and(|e| e.eol_at.0 == first_seen + 23 * HOUR)
-    })
-    .await;
-    assert_eq!(
-        shell.set_eol_threshold(0).await.unwrap_err().kind,
-        ErrorKind::InvalidArgument
-    );
-    shell.shutdown().await;
-    drop(shell);
-
-    let shell = open(tmp.path()).await;
-    assert_eq!(shell.get_installation().eol_threshold_minutes, 60);
     shell.shutdown().await;
 }
 

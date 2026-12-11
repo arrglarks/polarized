@@ -1,6 +1,6 @@
 use std::fs;
 
-use polarized_store::{DataDir, FORMAT_VERSION, InstallationRecord, OpenError};
+use polarized_store::{DataDir, FORMAT_VERSION, InstallationRecord, OpenError, Settings};
 
 #[test]
 fn a_second_open_of_the_same_data_directory_is_refused_while_the_first_is_open() {
@@ -80,4 +80,24 @@ fn settings_written_before_the_active_map_existed_still_open() {
 
     let dir = DataDir::open(tmp.path()).unwrap();
     assert_eq!(dir.installation().settings.active_map, None);
+}
+
+#[test]
+fn settings_with_the_removed_eol_threshold_still_open_and_ignore_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("installation.json"),
+        r#"{ "format_version": 1, "characters": [],
+             "settings": { "eol_threshold_minutes": 60, "shared_characters_confirmed": true } }"#,
+    )
+    .unwrap();
+
+    let dir = DataDir::open(tmp.path()).unwrap();
+    assert_eq!(
+        dir.installation().settings,
+        Settings {
+            active_map: None,
+            shared_characters_confirmed: true,
+        }
+    );
 }

@@ -7,7 +7,8 @@
   --accent: #2878c8;
   --accent-text: #ffffff;
   --danger: #b3261e;
-  --eol: #b86e00;
+  --eol-4h: #b86e00;
+  --eol-1h: #d4380d;
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
   font-size: 15px;
@@ -23,8 +24,27 @@
     --accent: #4b9be6;
     --accent-text: #0b1220;
     --danger: #f2827a;
-    --eol: #f0a640;
+    --eol-4h: #f0a640;
+    --eol-1h: #ff6a3d;
   }
+}
+
+/* Each life state's colour (#130), in one place: a state with a colour
+   sets --life-colour, and a stage of end of life also sets --life-weight.
+   Whatever shows the state reads them: a panel's status, a map line and
+   its countdown. */
+.life-eol4h {
+  --life-colour: var(--eol-4h);
+  --life-weight: 600;
+}
+
+.life-eol1h {
+  --life-colour: var(--eol-1h);
+  --life-weight: 600;
+}
+
+.life-expired {
+  --life-colour: var(--danger);
 }
 
 * {

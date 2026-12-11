@@ -1,25 +1,28 @@
 // #42: a connection's panel. A hole type gives an estimate, an EOL report
-// starts the countdown on the line, and the EOL threshold in Settings
-// changes it. The line shows "EOL in" only once EOL is within the
-// threshold (#93); the panel always does.
+// starts the countdown on the line, and the first seen moves it. End of life
+// starts a fixed 4 h before expiry (#140). The line shows "EOL in" only once
+// EOL is within 4 h (#93); the panel always does. EOL 4h shows in yellow,
+// EOL 1h in red (#141).
 
 import { appTest } from "../lib/harness.js";
 import {
   assert,
   clickConnection,
   clickMiddleOf,
+  connectionId,
   createMap,
   fitView,
   panel,
   searchAndPick,
   waitForCard,
+  waitForColours,
   waitForText,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
 const J214534 = 31000100;
 
-appTest("hole type, EOL report and threshold drive the countdown", "wormholes", async (app, browser) => {
+appTest("hole type, EOL report and first seen drive the countdown", "wormholes", async (app, browser) => {
   await createMap(browser, "Holes");
   await searchAndPick(browser, "Add a home", "Jita");
   await (await waitForCard(browser, JITA)).click();
@@ -38,36 +41,21 @@ appTest("hole type, EOL report and threshold drive the countdown", "wormholes", 
   await (await end.$("input[placeholder='K162']")).setValue("B274");
   await (await end.$("button=Save")).click();
   await waitForText(browser, status, /^EOL in 19h 5\dm$/);
-  // EOL is ~20 h off, beyond the default 4 h threshold: no label on the line.
+  // EOL is ~20 h off, more than 4 h: no label on the line.
   assert.equal(await (await browser.$(".connection-label")).isExisting(), false);
   await app.shot("hole-type");
 
-  // A 13 h threshold brings EOL to ~11 h off, within it: the line's
-  // countdown appears without a reload.
-  await setEolThreshold(browser, 13, 0);
-  await waitForText(browser, status, /^EOL in 10h 5\dm$/);
+  // A reported EOL expires 4 h after the report, well before the B274's
+  // lifetime runs out, and the line's countdown appears.
+  await (await connectionPanel.$("button=EOL")).click();
+  await waitForText(browser, status, /^EOL · 3h 59m$/);
   const label = await browser.$(".connection-label");
   await label.waitForExist({ timeoutMsg: "the line's countdown didn't appear" });
-  await waitForText(browser, label, /^EOL in 10h 5\dm$/);
-  await app.shot("threshold-13-hours");
-
-  await (await connectionPanel.$("button=EOL")).click();
-  await waitForText(browser, status, /^EOL · 12h 59m$/);
-  await waitForText(browser, label, /^EOL · 12h 59m$/);
+  await waitForText(browser, label, /^EOL · 3h 59m$/);
   assert.match(await connectionPanel.getText(), /EOL reported/);
+  // Freshly reported, it is EOL 4h: yellow on the line, label and panel.
+  await waitForLineColours(browser, "--eol-4h");
   await app.shot("eol-reported");
-
-  // A 10 minute threshold: a reported EOL now expires 10 minutes after the
-  // report, and the countdown shows seconds.
-  await setEolThreshold(browser, 0, 10);
-
-  const first = await waitForText(browser, label, /^EOL · 9m \d\ds$/);
-  await browser.waitUntil(async () => (await label.getText()) !== first, {
-    timeout: 3000,
-    timeoutMsg: "the countdown didn't tick",
-  });
-  assert.match(await label.getText(), /^EOL · 9m \d\ds$/);
-  await app.shot("threshold-10-minutes");
 
   // The countdown sits on the middle of the line, where it gets clicked:
   // that opens the connection too.
@@ -78,26 +66,67 @@ appTest("hole type, EOL report and threshold drive the countdown", "wormholes", 
   await reopened.waitForDisplayed({
     timeoutMsg: "clicking the countdown didn't open the connection",
   });
+  const reopenedStatus = await reopened.$("[role=status]");
 
   // Clearing the report (#113) puts the estimate back on the hole type:
-  // EOL ~23h 50m off, beyond the threshold, so the line's countdown goes.
+  // EOL ~20 h off again, so the line's countdown goes.
   await (await reopened.$("button=Clear EOL")).click();
-  await waitForText(browser, await reopened.$("[role=status]"), /^EOL in 23h \d\dm$/);
+  await waitForText(browser, reopenedStatus, /^EOL in 19h 5\dm$/);
   assert.doesNotMatch(await reopened.getText(), /EOL reported/);
   assert.equal(await (await reopened.$("button=Clear EOL")).isExisting(), false);
   await label.waitForExist({ reverse: true, timeoutMsg: "the line's countdown stayed" });
   await app.shot("eol-cleared");
+
+  // First seen 17 h ago: EOL is ~3 h off, within 4 h, so the line counts
+  // down to it.
+  await setFirstSeen(browser, reopened, 17 * 60);
+  await waitForText(browser, reopenedStatus, /^EOL in (2h 5\d|3h 00)m$/);
+  await label.waitForExist({ timeoutMsg: "the line's countdown didn't come back" });
+  await waitForText(browser, label, /^EOL in (2h 5\d|3h 00)m$/);
+  await app.shot("eol-within-4-hours");
+
+  // First seen 23 h 30 m ago: the hole is at end of life by its type alone,
+  // and in the last hour the countdown shows seconds.
+  await setFirstSeen(browser, reopened, 23 * 60 + 30);
+  const first = await waitForText(browser, label, /^EOL · (29m \d\d|30m 00)s$/);
+  await browser.waitUntil(async () => (await label.getText()) !== first, {
+    timeout: 3000,
+    timeoutMsg: "the countdown didn't tick",
+  });
+  assert.match(await label.getText(), /^EOL · 29m \d\ds$/);
+  // Under an hour left: EOL 1h, red everywhere the yellow was.
+  await waitForLineColours(browser, "--eol-1h");
+  await app.shot("eol-last-30-minutes");
 });
 
-/** Sets the EOL threshold in the Settings dialog. */
-async function setEolThreshold(browser, h, m) {
-  await (await browser.$("button=Settings")).click();
-  const dialog = await browser.$("dialog[open]");
-  const [hours, minutes] = await dialog.$$("input[type=number]");
-  await hours.clearValue();
-  await hours.setValue(String(h));
-  await minutes.clearValue();
-  await minutes.setValue(String(m));
-  await (await dialog.$("button=Save")).click();
-  await dialog.waitForExist({ reverse: true });
+/** Sets the connection's first seen to `minutesAgo` minutes ago, in `panel`. */
+async function setFirstSeen(browser, panel, minutesAgo) {
+  const form = await panel.$("form.first-seen");
+  const input = await form.$("input[type=datetime-local]");
+  // WebDriver typing into a datetime-local input differs between engines:
+  // set the value as the page would and tell Svelte's binding.
+  await browser.execute(
+    (el, minutes) => {
+      const d = new Date(Date.now() - minutes * 60_000);
+      const two = (n) => String(n).padStart(2, "0");
+      el.value =
+        `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}` +
+        `T${two(d.getHours())}:${two(d.getMinutes())}`;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    input,
+    minutesAgo,
+  );
+  await (await form.$("button=Set")).click();
+}
+
+/**
+ * Waits until the Jita to J214534 line, its label and its panel's status
+ * are all in the colour of CSS variable `variable`.
+ */
+function waitForLineColours(browser, variable) {
+  return waitForColours(browser, variable, connectionId(JITA, J214534), [
+    ".connection-label",
+    "aside[aria-label='Connection Jita to J214534'] [role=status]",
+  ]);
 }

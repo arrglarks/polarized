@@ -15,6 +15,7 @@ import {
   ghostLine,
   createMap,
   signatureRow,
+  waitForColours,
   waitForGhosts,
   waitForNotice,
   waitForText,
@@ -74,6 +75,11 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await waitForText(browser, unknownPanel, /EOL\s+not reported/);
   await (await unknownPanel.$("button=EOL")).click();
   await waitForText(browser, unknownPanel, /EOL\s+reported/);
+  // Reported EOL, the hole is EOL 4h (#141): the dashed line and the
+  // panel's status turn yellow.
+  await waitForColours(browser, "--eol-4h", `unknown:${JITA}/ABC-123`, [
+    "aside[aria-label='Unknown system through ABC-123'] [role=status]",
+  ]);
 
   // A paste still goes to Jita, the selected system.
   await paste(browser, FULL_SCAN + wormholeScan("GHI-789"));

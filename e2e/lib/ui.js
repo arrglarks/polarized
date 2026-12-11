@@ -309,4 +309,50 @@ export async function waitForSyncedCard(browser, id) {
   );
 }
 
+/** The colour CSS variable `variable` (`--eol-4h`) stands for, as computed. */
+export function variableColour(browser, variable) {
+  return browser.execute((variable) => {
+    const probe = document.createElement("span");
+    probe.style.color = `var(${variable})`;
+    document.body.append(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return colour;
+  }, variable);
+}
+
+/**
+ * The stroke colour of the map line with ID `edgeId` (`connectionId`, or
+ * `unknown:<system>/<sig>`). It asks the page by selector: the line is
+ * redrawn often, which leaves a WebDriver element stale.
+ */
+export function lineStroke(browser, edgeId) {
+  return browser.execute(
+    (id) => getComputedStyle(document.querySelector(`.svelte-flow__edge[data-id="${id}"] path`)).stroke,
+    edgeId,
+  );
+}
+
+/** The text colour of the element `selector` finds, asked by selector. */
+export function textColour(browser, selector) {
+  return browser.execute((selector) => getComputedStyle(document.querySelector(selector)).color, selector);
+}
+
+/**
+ * Waits until the map line with ID `edgeId` and the text of every element
+ * `selectors` find are all in the colour of CSS variable `variable`.
+ */
+export async function waitForColours(browser, variable, edgeId, selectors) {
+  const want = await variableColour(browser, variable);
+  let last;
+  await browser.waitUntil(
+    async () => {
+      last = [await lineStroke(browser, edgeId)];
+      for (const selector of selectors) last.push(await textColour(browser, selector));
+      return last.every((c) => c === want);
+    },
+    { timeoutMsg: `line ${edgeId} and ${selectors.join(", ")} aren't all ${variable} (${want}): ${last}` },
+  );
+}
+
 export { assert };

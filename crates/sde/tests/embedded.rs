@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use polarized_core::{
-    Connection, ConnectionId, DEFAULT_EOL_THRESHOLD, GateGraph, HoleType, HoleTypes, LifeStatus,
-    SigId, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, estimate, should_map_jump,
+    Connection, ConnectionId, GateGraph, HoleType, HoleTypes, LifeStatus, SigId, SystemClasses,
+    SystemId, TargetClass, Timestamp, Wormhole, estimate, should_map_jump,
 };
 use polarized_sde::{Effect, EffectKind, Sde};
 
@@ -147,17 +147,15 @@ fn estimates_use_the_real_hole_types() {
         removed_at: None,
     };
 
-    let e = estimate(&connection, sde(), DEFAULT_EOL_THRESHOLD, at(1)).unwrap();
+    let e = estimate(&connection, sde(), at(1)).unwrap();
     assert_eq!(e.status, LifeStatus::Fresh);
-    assert_eq!(e.eol_at, at(20));
+    assert_eq!(e.eol4h_at, at(20));
+    assert_eq!(e.eol1h_at, at(23));
     assert_eq!(e.expires_at, at(24));
 
     // A lone K162 gives nothing to go on.
     connection.high_wormhole.hole_type = None;
-    assert_eq!(
-        estimate(&connection, sde(), DEFAULT_EOL_THRESHOLD, at(1)),
-        None
-    );
+    assert_eq!(estimate(&connection, sde(), at(1)), None);
 }
 
 #[test]

@@ -12,7 +12,6 @@
   import { onMount, untrack } from "svelte";
   import { commands, events, type MapView, type Presence } from "./bindings";
   import { clock, useClock } from "./clock.svelte";
-  import { provideEolThreshold } from "./eolThreshold";
   import ConnectionPathLine from "./ConnectionPath.svelte";
   import ConnectionPanel from "./ConnectionPanel.svelte";
   import {
@@ -51,16 +50,11 @@
 
   let {
     view,
-    eolThresholdMinutes,
     onError,
   }: {
     view: MapView;
-    eolThresholdMinutes: number;
     onError: (e: unknown) => void;
   } = $props();
-
-  // Lines hide their "EOL in" countdown until EOL is this close (#93).
-  provideEolThreshold(() => eolThresholdMinutes);
 
   // This map's pan and zoom from the last time it was shown, if any. Read
   // once per map: the canvas is rebuilt when the map changes.
@@ -486,12 +480,15 @@
     stroke-dasharray: 3 5;
   }
 
-  .canvas :global(.svelte-flow__edge-path.life-eol) {
-    stroke: var(--eol);
+  /* A line in a life state with a colour is drawn in it, selected or not.
+     Svelte Flow's own rules read these, so a line without one keeps their
+     stroke. */
+  .canvas :global(.svelte-flow__edge-path) {
+    --xy-edge-stroke: var(--life-colour, var(--muted));
+    --xy-edge-stroke-selected: var(--life-colour, var(--xy-edge-stroke-selected-default));
   }
 
   .canvas :global(.svelte-flow__edge-path.life-expired) {
-    stroke: var(--danger);
     stroke-dasharray: 2 4;
   }
 
@@ -571,15 +568,8 @@
      connection. Svelte Flow sets `pointer-events: all` inline. */
   .canvas :global(.connection-label) {
     pointer-events: none !important;
-  }
-
-  .canvas :global(.connection-label.life-eol) {
-    color: var(--eol);
-    font-weight: 600;
-  }
-
-  .canvas :global(.connection-label.life-expired) {
-    color: var(--danger);
+    color: var(--life-colour, var(--muted));
+    font-weight: var(--life-weight, normal);
   }
 
   .canvas :global(.connection-label.life-collapsed) {

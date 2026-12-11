@@ -79,10 +79,22 @@ The expiry or end-of-life state worked out from first-seen time and the hole typ
 _Avoid_: Timer (when meaning the computed value)
 
 **End of life (EOL)**:
-The stage when a wormhole has roughly four hours or less left to live.
+The last part of a wormhole's life, four hours or less, in two stages the game shows: EOL 4h, then EOL 1h.
+_Avoid_: EOL threshold (EOL starts at fixed times set by the game, not by a setting)
 
-**EOL threshold**:
-A per-installation setting for how long before expiry a hole is treated as end of life, four hours by default. It also sets how far ahead a map line starts showing its EOL countdown.
+**EOL 4h**:
+The first stage of end of life, when a wormhole has four hours or less left. A member's report of end of life puts it here.
+
+**EOL 1h**:
+The second stage of end of life, when a wormhole has one hour or less left.
+_Avoid_: Critical (that is a mass state)
+
+**Mass reduced**:
+The mass state of a wormhole with under half its mass left.
+
+**Mass critical**:
+The mass state of a wormhole with under a tenth of its mass left.
+_Avoid_: Critical alone, when it could be read as end of life
 
 **Expired**:
 The state of a wormhole whose estimate says it can no longer exist, because the hole type's lifetime has passed since it was first seen, or four hours have passed since it was reported at end of life.

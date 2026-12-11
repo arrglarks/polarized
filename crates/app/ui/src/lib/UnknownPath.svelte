@@ -10,7 +10,6 @@
   } from "@xyflow/svelte";
   import { clock } from "./clock.svelte";
   import type { UnknownPath } from "./flow";
-  import { useEolThreshold } from "./eolThreshold";
   import { connectionLabel, lifeState } from "./wormhole";
 
   let {
@@ -36,8 +35,7 @@
   );
   const unknown = $derived(data!.unknown);
   const life = $derived(lifeState(unknown, clock.now));
-  const thresholdMinutes = useEolThreshold();
-  const text = $derived(connectionLabel(unknown, clock.now, thresholdMinutes()));
+  const text = $derived(connectionLabel(unknown, clock.now, { onMap: true }));
   const mass = $derived(unknown.reported.mass?.mass ?? null);
 </script>
 
