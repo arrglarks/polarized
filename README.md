@@ -4,9 +4,22 @@ Polarized is a desktop wormhole mapper for EVE Online. Every member keeps a full
 
 ## Installation
 
-There are no prebuilt releases yet, so build Polarized from source. It runs on Linux, macOS and Windows.
+Polarized runs on Linux, macOS and Windows. Prebuilt downloads exist for x86_64 Linux only; on other platforms, [build it from source](#build-from-source).
 
-### Prerequisites
+### Linux (x86_64): download the AppImage
+
+Download `Polarized_<version>_amd64.AppImage` from the latest release on the [Releases page](https://github.com/arrglarks/polarized/releases), then make it executable and run it:
+
+```sh
+chmod +x Polarized_*_amd64.AppImage
+./Polarized_*_amd64.AppImage
+```
+
+The AppImage needs nothing installed apart from a running Secret Service provider for logins (see [Running](#running)). If it won't start because FUSE is missing, install `libfuse2` (on Ubuntu 24.04 and newer, `libfuse2t64`), or run it with `--appimage-extract-and-run`. The release also has a `.deb` for Debian and Ubuntu and an `.rpm` for Fedora and openSUSE, which you can install with your package manager instead.
+
+### Build from source
+
+#### Prerequisites
 
 - [Rust](https://rustup.rs/) 1.90 or newer.
 - [Node.js](https://nodejs.org/) with npm (CI uses Node 24).
@@ -19,7 +32,7 @@ There are no prebuilt releases yet, so build Polarized from source. It runs on L
   - **macOS:** the Xcode Command Line Tools (`xcode-select --install`).
   - **Windows:** the Microsoft C++ Build Tools ("Desktop development with C++") and WebView2, which Windows 10 (1803 and later) and Windows 11 already include.
 
-### Build and install
+#### Build and install
 
 ```sh
 git clone https://github.com/arrglarks/polarized.git

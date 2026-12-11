@@ -1,0 +1,84 @@
+name: Release
+
+# Builds the x86_64 Linux bundles (.AppImage, .deb, .rpm) and attaches them
+# to a draft GitHub Release for the tag. A human publishes the draft.
+#
+# Pushing a tag v<version> runs it; the version must equal
+# workspace.package.version in Cargo.toml. It can also be run by hand
+# (`gh workflow run Release --ref <ref>`): on a tag it does the same, and on
+# a branch it skips the version check and the release, and only uploads the
+# bundles as a workflow artifact.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One run per ref, so two runs can't race to create the same release.
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux x86_64
+    # The oldest supported Ubuntu: an AppImage built against an older glibc
+    # runs on more distros.
+    runs-on: ubuntu-22.04
+    env:
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the version check
+        run: scripts/release-version.test.sh
+      - name: Check the tag against the Cargo version
+        id: version
+        run: echo "version=$(scripts/release-version.sh "$TAG")" >> "$GITHUB_OUTPUT"
+      - name: Install Tauri's system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/app/ui/package-lock.json
+      - run: npm ci --prefix crates/app/ui
+      - name: Build the bundles
+        working-directory: crates/app
+        run: npm --prefix ui exec -- tauri build --bundles appimage,deb,rpm
+      - name: Collect the bundles
+        run: |
+          mkdir dist
+          cp target/release/bundle/appimage/*.AppImage \
+             target/release/bundle/deb/*.deb \
+             target/release/bundle/rpm/*.rpm dist/
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polarized-${{ steps.version.outputs.version }}-linux-x86_64
+          path: dist/
+          if-no-files-found: error
+      - name: Attach the bundles to a draft release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$is_draft" != true ]; then
+              echo "::error::Release $TAG is already published; not changing its assets."
+              exit 1
+            fi
+          else
+            gh release create "$TAG" --draft --verify-tag --title "Polarized $VERSION" \
+              --notes "Linux x86_64 builds of Polarized $VERSION. See the README for how to run the AppImage."
+          fi
+          gh release upload "$TAG" dist/* --clobber
