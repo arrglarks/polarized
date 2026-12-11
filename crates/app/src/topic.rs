@@ -643,6 +643,10 @@ pub struct SignatureLine {
     /// is hidden (spec #100 §2). Like [`EstimateTimes`], the UI compares it
     /// with its clock. `null` for any other signature.
     pub expires_at: Option<UtcMillis>,
+    /// For an unclaimed Wormhole-group signature, when EOL was reported on
+    /// it: the row offers to clear the report (#113), even once expired,
+    /// as its unknown system can no longer be opened. `null` otherwise.
+    pub eol_reported: Option<UtcMillis>,
     /// For a conflicting claim (spec #100 §9): every visible connection
     /// claiming it, ordered by connection ID, a hole the view merges once.
     /// The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it

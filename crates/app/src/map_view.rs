@@ -80,6 +80,7 @@ pub(crate) fn build(
                         unknown,
                         can_lead_to,
                         expires_at: unknown.then(|| expires_at(sig)),
+                        eol_reported: sig.eol.as_ref().filter(|_| unknown).map(|r| r.at.into()),
                         conflict: conflict(state, &homes, &sig.key()),
                     }
                 })
@@ -1067,6 +1068,31 @@ mod tests {
             view(&doc, None).unknowns[0].expires_at,
             Timestamp(T.0 + 14 * HOUR).into()
         );
+    }
+
+    #[test]
+    fn clearing_the_eol_report_that_expired_an_unknown_system_brings_it_back() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        let abc = sig_key(A, "ABC-123");
+        // Reported an hour in, so expired from five hours in: long before
+        // the 48 hours a signature of no known type lives.
+        doc.report_signature_eol(&abc, Timestamp(T.0 + HOUR))
+            .unwrap();
+        let v = view(&doc, None);
+        assert_eq!(v.unknowns[0].expires_at, Timestamp(T.0 + 5 * HOUR).into());
+        assert_eq!(
+            sig_row(&v, A, "ABC-123").eol_reported,
+            Some(Timestamp(T.0 + HOUR).into())
+        );
+
+        doc.clear_signature_eol(&abc).unwrap();
+
+        let v = view(&doc, None);
+        let u = &v.unknowns[0];
+        assert_eq!(u.expires_at, Timestamp(T.0 + 48 * HOUR).into());
+        assert_eq!(u.reported.eol, None);
+        assert_eq!(sig_row(&v, A, "ABC-123").eol_reported, None);
     }
 
     fn sig_row<'a>(view: &'a MapView, system: SystemId, sig: &str) -> &'a SignatureLine {

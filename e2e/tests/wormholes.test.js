@@ -74,9 +74,19 @@ appTest("hole type, EOL report and threshold drive the countdown", "wormholes", 
   await (await connectionPanel.$("button[aria-label=Close]")).click();
   await connectionPanel.waitForExist({ reverse: true });
   await clickMiddleOf(browser, label);
-  await (await browser.$("aside[aria-label='Connection Jita to J214534']")).waitForDisplayed({
+  const reopened = await browser.$("aside[aria-label='Connection Jita to J214534']");
+  await reopened.waitForDisplayed({
     timeoutMsg: "clicking the countdown didn't open the connection",
   });
+
+  // Clearing the report (#113) puts the estimate back on the hole type:
+  // EOL ~23h 50m off, beyond the threshold, so the line's countdown goes.
+  await (await reopened.$("button=Clear EOL")).click();
+  await waitForText(browser, await reopened.$("[role=status]"), /^EOL in 23h \d\dm$/);
+  assert.doesNotMatch(await reopened.getText(), /EOL reported/);
+  assert.equal(await (await reopened.$("button=Clear EOL")).isExisting(), false);
+  await label.waitForExist({ reverse: true, timeoutMsg: "the line's countdown stayed" });
+  await app.shot("eol-cleared");
 });
 
 /** Sets the EOL threshold in the Settings dialog. */
