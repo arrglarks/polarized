@@ -112,6 +112,16 @@
       >
         EOL
       </button>
+      {#if unknown.reported.eol !== null}
+        <button
+          onclick={() =>
+            run(() =>
+              commands.clearSignatureEol(mapId, unknown.system, unknown.sig_id),
+            )}
+        >
+          Clear EOL
+        </button>
+      {/if}
       <button onclick={() => reportMass("Reduced")}>Mass reduced</button>
       <button onclick={() => reportMass("Critical")}>Mass critical</button>
     </div>

@@ -546,6 +546,11 @@ impl Member {
         self.edit(move |doc| doc.report_eol(id, at)).await
     }
 
+    /// Clears connection `id`'s EOL report: see [`MapDocument::clear_eol`].
+    pub async fn clear_eol(&self, id: ConnectionId) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.clear_eol(id)).await
+    }
+
     pub async fn report_mass(
         &self,
         id: ConnectionId,
@@ -610,6 +615,11 @@ impl Member {
     ) -> Result<(), MemberError> {
         self.edit(move |doc| doc.report_signature_eol(&key, at))
             .await
+    }
+
+    /// Clears the EOL report on wormhole signature `key`.
+    pub async fn clear_signature_eol(&self, key: SignatureKey) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.clear_signature_eol(&key)).await
     }
 
     /// Records a mass report on wormhole signature `key`.

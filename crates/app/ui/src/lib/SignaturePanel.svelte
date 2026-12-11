@@ -197,6 +197,20 @@
             >
           </div>
           {#if sig.name}<div class="name">{sig.name}</div>{/if}
+          {#if sig.eol_reported !== null}
+            <!-- Offered here too, as an unknown system its report expired
+                 can't be opened on the map (#113). -->
+            <div class="eol">
+              EOL reported {new Date(sig.eol_reported).toLocaleString()}
+              <button
+                onclick={() =>
+                  run(() => commands.clearSignatureEol(mapId, card.id, sig.sig_id))}
+                aria-label="Clear EOL on {sig.sig_id}"
+              >
+                Clear
+              </button>
+            </div>
+          {/if}
           {#if sig.conflict.length > 0}
             <form class="conflict" onsubmit={(e) => resolve(e, sig)}>
               <p role="alert">⚠ {conflictText(sig.conflict)}</p>
@@ -337,6 +351,7 @@
   .signal,
   .name,
   .leads-to,
+  .eol,
   .hint {
     color: var(--muted);
   }

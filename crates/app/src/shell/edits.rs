@@ -211,6 +211,13 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Clears `connection`'s EOL report, whoever made it.
+    pub async fn clear_eol(&self, map_id: UiMapId, connection: String) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member.clear_eol(args::connection_id(&connection)?).await?;
+        Ok(())
+    }
+
     /// Records that `connection`'s mass was seen reduced or critical just now.
     pub async fn report_mass(
         &self,
@@ -366,6 +373,20 @@ impl<S: Sink> Shell<S> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
         member.report_signature_eol(key, now()).await?;
+        Ok(())
+    }
+
+    /// Clears the EOL report on signature `sig_id` in `system`, whoever
+    /// made it.
+    pub async fn clear_signature_eol(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member.clear_signature_eol(key).await?;
         Ok(())
     }
 

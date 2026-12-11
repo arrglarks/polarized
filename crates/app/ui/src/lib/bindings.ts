@@ -140,6 +140,8 @@ export const commands = {
 	dismissSignaturePrompt: (mapId: MapId, connection: string, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_signature_prompt", { mapId, connection, systemId }, options),
 	/**  Records that a connection was seen at end of life just now. */
 	reportEol: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_eol", { mapId, connection }, options),
+	/**  Clears a connection's EOL report, whoever made it (#113). */
+	clearEol: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_eol", { mapId, connection }, options),
 	/**  Records that a connection's mass was seen reduced or critical just now. */
 	reportMass: (mapId: MapId, connection: string, mass: MassState, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_mass", { mapId, connection, mass }, options),
 	/**
@@ -152,6 +154,11 @@ export const commands = {
 	 *  `system_id`) was seen at end of life just now.
 	 */
 	reportSignatureEol: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_signature_eol", { mapId, systemId, sigId }, options),
+	/**
+	 *  Clears the EOL report on an unknown system's wormhole (signature
+	 *  `sig_id` in `system_id`), whoever made it (#113).
+	 */
+	clearSignatureEol: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_signature_eol", { mapId, systemId, sigId }, options),
 	/**
 	 *  Records that an unknown system's wormhole (signature `sig_id` in
 	 *  `system_id`) was seen with its mass reduced or critical just now.
@@ -909,6 +916,12 @@ export type SignatureLine = {
 	 *  with its clock. `null` for any other signature.
 	 */
 	expires_at: UtcMillis | null,
+	/**
+	 *  For an unclaimed Wormhole-group signature, when EOL was reported on
+	 *  it: the row offers to clear the report (#113), even once expired,
+	 *  as its unknown system can no longer be opened. `null` otherwise.
+	 */
+	eol_reported: UtcMillis | null,
 	/**
 	 *  For a conflicting claim (spec #100 §9): every visible connection
 	 *  claiming it, ordered by connection ID, a hole the view merges once.

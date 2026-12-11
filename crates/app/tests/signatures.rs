@@ -166,6 +166,7 @@ async fn pasting_a_scan_adds_its_signatures_and_names_the_system() {
             can_lead_to: true,
             // Unclaimed and in the Wormhole group: it can expire.
             expires_at: card.signatures[0].expires_at,
+            eol_reported: None,
             conflict: Vec::new(),
         }
     );
@@ -388,6 +389,7 @@ async fn signatures_edited_by_hand_survive_a_restart() {
             unknown: false,
             can_lead_to: false,
             expires_at: None,
+            eol_reported: None,
             conflict: Vec::new(),
         }]
     );

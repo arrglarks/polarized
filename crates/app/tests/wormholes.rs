@@ -265,6 +265,37 @@ async fn reporting_eol_caps_expiry_at_report_time_plus_the_threshold() {
 }
 
 #[tokio::test]
+async fn clearing_eol_restores_the_estimate_from_the_hole_type() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = with_connection(tmp.path()).await;
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("H296".into()))
+        .await
+        .unwrap();
+    shell.report_eol(map.clone(), conn.clone()).await.unwrap();
+
+    shell.clear_eol(map.clone(), conn.clone()).await.unwrap();
+
+    let after = line(&shell).await;
+    assert_eq!(after.reported.eol, None);
+    // An H296 lives 24 hours from first seen.
+    let estimate = after.estimate.unwrap();
+    assert_eq!(estimate.expires_at.0, after.first_seen.0 + 24 * HOUR);
+
+    let e = shell
+        .clear_eol(map.clone(), "nonsense".into())
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    let e = shell
+        .clear_eol(map.clone(), format!("{J105443}:30000142"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
 async fn reported_mass_is_shown_with_when_it_was_reported() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;
@@ -462,6 +493,32 @@ async fn an_unknown_system_takes_only_real_hole_types_and_real_signatures() {
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::InvalidArgument);
     assert_eq!(unknown(&shell).await.hole_type, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unknown_systems_eol_report_is_cleared_from_its_panel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell
+        .report_signature_eol(map.clone(), J123555, "ABC-123".into())
+        .await
+        .unwrap();
+
+    shell
+        .clear_signature_eol(map.clone(), J123555, "ABC-123".into())
+        .await
+        .unwrap();
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.reported.eol, None);
+    assert_eq!(u.estimate, None, "no hole type and no report: no estimate");
+
+    let e = shell
+        .clear_signature_eol(map.clone(), J123555, "XYZ-999".into())
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
     shell.shutdown().await;
 }
 

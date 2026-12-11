@@ -412,6 +412,17 @@ pub async fn report_eol(
     shell.report_eol(map_id, connection).await
 }
 
+/// Clears a connection's EOL report, whoever made it (#113).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_eol(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+) -> Result<(), CommandError> {
+    shell.clear_eol(map_id, connection).await
+}
+
 /// Records that a connection's mass was seen reduced or critical just now.
 #[tauri::command]
 #[specta::specta]
@@ -451,6 +462,19 @@ pub async fn report_signature_eol(
     sig_id: String,
 ) -> Result<(), CommandError> {
     shell.report_signature_eol(map_id, system_id, sig_id).await
+}
+
+/// Clears the EOL report on an unknown system's wormhole (signature
+/// `sig_id` in `system_id`), whoever made it (#113).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_signature_eol(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+) -> Result<(), CommandError> {
+    shell.clear_signature_eol(map_id, system_id, sig_id).await
 }
 
 /// Records that an unknown system's wormhole (signature `sig_id` in

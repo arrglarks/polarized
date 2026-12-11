@@ -672,6 +672,20 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Clears the connection's EOL report, whoever made it (ADR 0004), so
+    /// its life estimate comes from its hole type alone again. Cleared on
+    /// both entries of a hole the view merges (ADR 0010), as the merged
+    /// connection takes the newer of their reports. A report made
+    /// concurrently survives the clear. Not undoable: report EOL again.
+    pub fn clear_eol(&mut self, id: ConnectionId) -> Result<(), EditError> {
+        let connections = self.require_connection(id)?;
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        for id in with_merged_twin(&state, id) {
+            self.put_opt(&connections, &format!("{id}/eol"), None);
+        }
+        Ok(())
+    }
+
     /// Records that this member saw the connection's mass at `mass` at `at`.
     pub fn report_mass(
         &mut self,
@@ -1077,6 +1091,15 @@ impl MapDocument {
             &format!("{}/eol", signature_entity(key)),
             report,
         );
+        Ok(())
+    }
+
+    /// Clears the EOL report on signature `key`, as
+    /// [`MapDocument::clear_eol`] does for a connection: its unknown
+    /// system's estimate and expiry come from its hole type alone again.
+    pub fn clear_signature_eol(&mut self, key: &SignatureKey) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        self.put_opt(&signatures, &format!("{}/eol", signature_entity(key)), None);
         Ok(())
     }
 
