@@ -588,13 +588,6 @@ pub async fn set_first_seen(
     shell.set_first_seen(map_id, connection, at).await
 }
 
-/// Sets the installation's EOL threshold, in minutes (1 to 1440).
-#[tauri::command]
-#[specta::specta]
-pub async fn set_eol_threshold(shell: AppShell<'_>, minutes: u32) -> Result<(), CommandError> {
-    shell.set_eol_threshold(minutes).await
-}
-
 /// The `active_map_peers` topic's current value.
 #[tauri::command]
 #[specta::specta]

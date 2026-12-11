@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
-    ActiveMapView, ConnectionLine, ConnectionPick, Installation, LeadsTo, MapView, MassState,
-    ScanGroup, SignatureGroup, UiMapId, UnknownSystem, UtcMillis,
+    ActiveMapView, ConnectionLine, ConnectionPick, LeadsTo, MapView, MassState, ScanGroup,
+    SignatureGroup, UiMapId, UnknownSystem, UtcMillis,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -245,7 +245,7 @@ async fn overriding_first_seen_moves_the_countdown_and_survives_a_restart() {
 }
 
 #[tokio::test]
-async fn reporting_eol_caps_expiry_at_report_time_plus_the_threshold() {
+async fn reporting_eol_caps_expiry_at_report_time_plus_four_hours() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;
     shell
@@ -332,40 +332,6 @@ async fn a_collapsed_connection_has_no_estimate_but_stays_on_the_map() {
     assert!(line.reported.collapsed.is_some());
     assert_eq!(line.estimate, None);
     assert!(view.systems.iter().any(|s| s.id == J105443));
-    shell.shutdown().await;
-}
-
-#[tokio::test]
-async fn changing_the_eol_threshold_moves_eol_and_is_pushed() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (shell, map, conn) = with_connection(tmp.path()).await;
-    shell
-        .set_hole_type(map.clone(), conn.clone(), J123555, Some("H296".into()))
-        .await
-        .unwrap();
-    assert_eq!(shell.get_installation().eol_threshold_minutes, 240);
-    let first_seen = line(&shell).await.first_seen.0;
-    shell.sink().clear();
-
-    shell.set_eol_threshold(60).await.unwrap();
-
-    assert_eq!(shell.get_installation().eol_threshold_minutes, 60);
-    let pushed = shell.sink().all::<Installation>();
-    assert_eq!(pushed.last().unwrap().eol_threshold_minutes, 60);
-    wait_for_view(&shell, |l| {
-        l.estimate
-            .is_some_and(|e| e.eol_at.0 == first_seen + 23 * HOUR)
-    })
-    .await;
-    assert_eq!(
-        shell.set_eol_threshold(0).await.unwrap_err().kind,
-        ErrorKind::InvalidArgument
-    );
-    shell.shutdown().await;
-    drop(shell);
-
-    let shell = open(tmp.path()).await;
-    assert_eq!(shell.get_installation().eol_threshold_minutes, 60);
     shell.shutdown().await;
 }
 

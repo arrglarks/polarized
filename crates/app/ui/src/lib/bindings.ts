@@ -198,8 +198,6 @@ export const commands = {
 	 *  stops working.
 	 */
 	forgetUndo: (mapId: MapId, token: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("forget_undo", { mapId, token }, options),
-	/**  Sets the installation's EOL threshold, in minutes (1 to 1440). */
-	setEolThreshold: (minutes: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eol_threshold", { minutes }, options),
 	/**  The `active_map_peers` topic's current value. */
 	getActiveMapPeers: (options?: InvokeOptions) => __TAURI_INVOKE<ActiveMapPeers>("get_active_map_peers", undefined, options),
 	/**
@@ -449,11 +447,6 @@ export type HoleTypeDetails = {
 export type Installation = {
 	/**  The map shown in the main view, or `null` when there are no maps. */
 	active_map: MapId | null,
-	/**
-	 *  How long before a wormhole's estimated expiry it counts as end of
-	 *  life, in minutes. An installation setting, 240 (4 h) by default.
-	 */
-	eol_threshold_minutes: number,
 	/**
 	 *  How far Tor has got. Maps work offline whatever it says; peers are
 	 *  only reached once it is `Ready`.

@@ -2,7 +2,6 @@
 //! card shows through static data (`polarized-sde`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
 
 use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
@@ -26,13 +25,12 @@ const SEARCH_LIMIT: usize = 20;
 
 /// The view of the map `map_id` in `state`, with `selected` as the selected
 /// system (if it is shown), `offers` as the sig IDs offered for removal
-/// in each system, and estimates using `eol_threshold`.
+/// in each system.
 pub(crate) fn build(
     map_id: MapId,
     state: &MapState,
     selected: Option<SystemId>,
     offers: &BTreeMap<SystemId, Vec<SigId>>,
-    eol_threshold: Duration,
 ) -> MapView {
     let homes: Vec<SystemId> = state
         .homes
@@ -101,11 +99,11 @@ pub(crate) fn build(
         .filter(|c| is_shown(state, c))
         // A bare connection merged with its twin shows as the twin (ADR 0010).
         .filter(|c| is_listed(state, &c.id))
-        .map(|c| connection_line(state, &as_shown(state, c), eol_threshold))
+        .map(|c| connection_line(state, &as_shown(state, c)))
         .collect();
     let unknowns = unknown_systems(state)
         .filter(|sig| systems.iter().any(|s| s.id == sig.system_id.0))
-        .map(|sig| unknown_system(sig, eol_threshold))
+        .map(|sig| unknown_system(sig))
         .collect();
     MapView {
         map_id: map_id.into(),
@@ -384,13 +382,12 @@ fn other_end(id: ConnectionId, end: SystemId) -> SystemId {
     if end == id.low() { id.high() } else { id.low() }
 }
 
-fn connection_line(state: &MapState, c: &Connection, eol_threshold: Duration) -> ConnectionLine {
+fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
     let (low, high) = (c.id.low(), c.id.high());
     // The estimate's times don't depend on the time it is made for, only
     // its status does. The view carries just the times, so it never goes
     // stale; the UI works the status out from them on its 1 s tick.
-    let estimate =
-        polarized_runtime::estimate(c, Sde::embedded(), eol_threshold, Timestamp(0)).map(times);
+    let estimate = polarized_runtime::estimate(c, Sde::embedded(), Timestamp(0)).map(times);
     ConnectionLine {
         id: c.id.to_string(),
         a: low.0,
@@ -410,10 +407,9 @@ fn connection_line(state: &MapState, c: &Connection, eol_threshold: Duration) ->
 
 /// The unknown system of unclaimed wormhole signature `sig`, with what was
 /// seen on it (ADR 0009).
-fn unknown_system(sig: &Signature, eol_threshold: Duration) -> UnknownSystem {
+fn unknown_system(sig: &Signature) -> UnknownSystem {
     let sde = Sde::embedded();
-    let estimate =
-        polarized_runtime::signature_estimate(sig, sde, eol_threshold, Timestamp(0)).map(times);
+    let estimate = polarized_runtime::signature_estimate(sig, sde, Timestamp(0)).map(times);
     UnknownSystem {
         system: sig.system_id.0,
         sig_id: sig.sig_id.to_string(),
@@ -694,13 +690,7 @@ mod tests {
 
     fn view(doc: &MapDocument, selected: Option<SystemId>) -> MapView {
         let state = doc.state().unwrap();
-        build(
-            state.meta.id,
-            &state,
-            selected,
-            &BTreeMap::new(),
-            Duration::from_secs(4 * 3600),
-        )
+        build(state.meta.id, &state, selected, &BTreeMap::new())
     }
 
     fn shown(view: &MapView) -> Vec<u32> {

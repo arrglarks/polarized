@@ -55,9 +55,6 @@ impl From<polarized_runtime::MapId> for UiMapId {
 pub struct Installation {
     /// The map shown in the main view, or `null` when there are no maps.
     pub active_map: Option<UiMapId>,
-    /// How long before a wormhole's estimated expiry it counts as end of
-    /// life, in minutes. An installation setting, 240 (4 h) by default.
-    pub eol_threshold_minutes: u32,
     /// How far Tor has got. Maps work offline whatever it says; peers are
     /// only reached once it is `Ready`.
     pub tor: TorState,
