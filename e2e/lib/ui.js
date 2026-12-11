@@ -310,3 +310,32 @@ export async function waitForSyncedCard(browser, id) {
 }
 
 export { assert };
+
+/** The colour CSS variable `variable` (`--eol`) stands for, as computed. */
+export function variableColour(browser, variable) {
+  return browser.execute((variable) => {
+    const probe = document.createElement("span");
+    probe.style.color = `var(${variable})`;
+    document.body.append(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return colour;
+  }, variable);
+}
+
+/**
+ * The stroke colour of the map line with ID `edgeId` (`connectionId`, or
+ * `unknown:<system>/<sig>`). It asks the page by selector: the line is
+ * redrawn often, which leaves a WebDriver element stale.
+ */
+export function lineStroke(browser, edgeId) {
+  return browser.execute(
+    (id) => getComputedStyle(document.querySelector(`.svelte-flow__edge[data-id="${id}"] path`)).stroke,
+    edgeId,
+  );
+}
+
+/** The text colour of the element `selector` finds, asked by selector. */
+export function textColour(browser, selector) {
+  return browser.execute((selector) => getComputedStyle(document.querySelector(selector)).color, selector);
+}

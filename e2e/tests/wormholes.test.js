@@ -1,17 +1,22 @@
 // #42: a connection's panel. A hole type gives an estimate, an EOL report
 // starts the countdown on the line, and the first seen moves it. End of life
 // starts a fixed 4 h before expiry (#140). The line shows "EOL in" only once
-// EOL is within 4 h (#93); the panel always does.
+// EOL is within 4 h (#93); the panel always does. EOL 4h shows in yellow,
+// EOL 1h in red (#141).
 
 import { appTest } from "../lib/harness.js";
 import {
   assert,
   clickConnection,
   clickMiddleOf,
+  connectionId,
   createMap,
   fitView,
+  lineStroke,
   panel,
   searchAndPick,
+  textColour,
+  variableColour,
   waitForCard,
   waitForText,
 } from "../lib/ui.js";
@@ -50,6 +55,8 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   await label.waitForExist({ timeoutMsg: "the line's countdown didn't appear" });
   await waitForText(browser, label, /^EOL · 3h 59m$/);
   assert.match(await connectionPanel.getText(), /EOL reported/);
+  // Freshly reported, it is EOL 4h: yellow on the line, label and panel.
+  await waitForColours(browser, "--eol");
   await app.shot("eol-reported");
 
   // The countdown sits on the middle of the line, where it gets clicked:
@@ -89,6 +96,8 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
     timeoutMsg: "the countdown didn't tick",
   });
   assert.match(await label.getText(), /^EOL · 29m \d\ds$/);
+  // Under an hour left: EOL 1h, red everywhere the yellow was.
+  await waitForColours(browser, "--eol-1h");
   await app.shot("eol-last-30-minutes");
 });
 
@@ -111,4 +120,24 @@ async function setFirstSeen(browser, panel, minutesAgo) {
     minutesAgo,
   );
   await (await form.$("button=Set")).click();
+}
+
+/**
+ * Waits until the Jita to J214534 line, its label and its panel's status
+ * are all in the colour of CSS variable `variable`.
+ */
+async function waitForColours(browser, variable) {
+  const want = await variableColour(browser, variable);
+  let last;
+  await browser.waitUntil(
+    async () => {
+      last = [
+        await lineStroke(browser, connectionId(JITA, J214534)),
+        await textColour(browser, ".connection-label"),
+        await textColour(browser, "aside[aria-label='Connection Jita to J214534'] [role=status]"),
+      ];
+      return last.every((c) => c === want);
+    },
+    { timeoutMsg: `line, label and status aren't all ${variable} (${want}): ${last}` },
+  );
 }
