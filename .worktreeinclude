@@ -1,0 +1,3 @@
+# Gitignored files copied into each new Claude Code worktree.
+# Local settings: RUSTC_WRAPPER=sccache, so worktrees share compiled deps.
+.claude/settings.local.json
