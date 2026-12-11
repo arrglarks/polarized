@@ -56,7 +56,7 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   await waitForText(browser, label, /^EOL · 3h 59m$/);
   assert.match(await connectionPanel.getText(), /EOL reported/);
   // Freshly reported, it is EOL 4h: yellow on the line, label and panel.
-  await waitForColours(browser, "--eol");
+  await waitForColours(browser, "--eol-4h");
   await app.shot("eol-reported");
 
   // The countdown sits on the middle of the line, where it gets clicked:

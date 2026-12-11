@@ -79,7 +79,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await waitForText(browser, unknownPanel, /EOL\s+reported/);
   // Reported EOL, the hole is EOL 4h (#141): the dashed line and the
   // panel's status turn yellow.
-  const yellow = await variableColour(browser, "--eol");
+  const yellow = await variableColour(browser, "--eol-4h");
   await browser.waitUntil(
     async () =>
       (await lineStroke(browser, `unknown:${JITA}/ABC-123`)) === yellow &&

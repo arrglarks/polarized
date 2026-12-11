@@ -480,16 +480,15 @@
     stroke-dasharray: 3 5;
   }
 
-  .canvas :global(.svelte-flow__edge-path.life-eol4h) {
-    stroke: var(--eol);
-  }
-
-  .canvas :global(.svelte-flow__edge-path.life-eol1h) {
-    stroke: var(--eol-1h);
+  /* A line in a life state with a colour is drawn in it, selected or not.
+     Svelte Flow's own rules read these, so a line without one keeps their
+     stroke. */
+  .canvas :global(.svelte-flow__edge-path) {
+    --xy-edge-stroke: var(--life-colour, var(--muted));
+    --xy-edge-stroke-selected: var(--life-colour, var(--xy-edge-stroke-selected-default));
   }
 
   .canvas :global(.svelte-flow__edge-path.life-expired) {
-    stroke: var(--danger);
     stroke-dasharray: 2 4;
   }
 
@@ -569,20 +568,8 @@
      connection. Svelte Flow sets `pointer-events: all` inline. */
   .canvas :global(.connection-label) {
     pointer-events: none !important;
-  }
-
-  .canvas :global(.connection-label.life-eol4h) {
-    color: var(--eol);
-    font-weight: 600;
-  }
-
-  .canvas :global(.connection-label.life-eol1h) {
-    color: var(--eol-1h);
-    font-weight: 600;
-  }
-
-  .canvas :global(.connection-label.life-expired) {
-    color: var(--danger);
+    color: var(--life-colour, var(--muted));
+    font-weight: var(--life-weight, normal);
   }
 
   .canvas :global(.connection-label.life-collapsed) {

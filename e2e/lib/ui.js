@@ -311,7 +311,7 @@ export async function waitForSyncedCard(browser, id) {
 
 export { assert };
 
-/** The colour CSS variable `variable` (`--eol`) stands for, as computed. */
+/** The colour CSS variable `variable` (`--eol-4h`) stands for, as computed. */
 export function variableColour(browser, variable) {
   return browser.execute((variable) => {
     const probe = document.createElement("span");

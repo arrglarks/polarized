@@ -186,18 +186,7 @@
   .status {
     margin: 0;
     font-weight: 600;
-  }
-
-  .life-eol4h {
-    color: var(--eol);
-  }
-
-  .life-eol1h {
-    color: var(--eol-1h);
-  }
-
-  .life-expired {
-    color: var(--danger);
+    color: var(--life-colour, currentColor);
   }
 
   .hole {
