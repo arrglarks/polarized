@@ -103,7 +103,7 @@ pub(crate) fn build(
         .collect();
     let unknowns = unknown_systems(state)
         .filter(|sig| systems.iter().any(|s| s.id == sig.system_id.0))
-        .map(|sig| unknown_system(sig))
+        .map(unknown_system)
         .collect();
     MapView {
         map_id: map_id.into(),
