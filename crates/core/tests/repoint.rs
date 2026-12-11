@@ -308,7 +308,7 @@ fn repoint_to(c: &mut Chain, target: SystemId) -> Removed {
         .unwrap()
 }
 
-fn shown(doc: &MapDocument, system: SystemId) -> bool {
+fn on_map(doc: &MapDocument, system: SystemId) -> bool {
     doc.state()
         .unwrap()
         .systems
@@ -320,11 +320,11 @@ fn shown(doc: &MapDocument, system: SystemId) -> bool {
 fn undoing_a_re_point_onto_a_system_not_on_the_map_takes_it_off_again() {
     let mut c = chain();
     let removed = repoint_to(&mut c, X);
-    assert!(shown(&c.doc, X));
+    assert!(on_map(&c.doc, X));
 
     c.doc.undo_removal(&removed).unwrap();
 
-    assert!(!shown(&c.doc, X));
+    assert!(!on_map(&c.doc, X));
 }
 
 /// X on the map, labelled, noted, pinned and with a signature, then
@@ -358,11 +358,16 @@ fn undoing_a_re_point_onto_a_removed_system_removes_it_again() {
     let mut c = chain();
     with_removed_x(&mut c);
     let removed = repoint_to(&mut c, X);
-    assert!(shown(&c.doc, X));
+    assert!(on_map(&c.doc, X));
 
     c.doc.undo_removal(&removed).unwrap();
 
-    assert!(!shown(&c.doc, X));
+    let x = &c.doc.state().unwrap().systems[&X];
+    assert_eq!(
+        x.removed_at,
+        Some(t(5_000)),
+        "removed when it was: a claim that lapsed then stays lapsed"
+    );
 }
 
 #[test]
@@ -373,7 +378,7 @@ fn undoing_a_re_point_onto_a_system_already_on_the_map_leaves_it() {
 
     c.doc.undo_removal(&removed).unwrap();
 
-    assert!(shown(&c.doc, X));
+    assert!(on_map(&c.doc, X));
 }
 
 /// Re-points onto `X`, which was removed or (with `removed_x` false) not on
@@ -386,7 +391,7 @@ fn shown_after_undo_once(removed_x: bool, use_x: impl FnOnce(&mut MapDocument)) 
     let removed = repoint_to(&mut c, X);
     use_x(&mut c.doc);
     c.doc.undo_removal(&removed).unwrap();
-    shown(&c.doc, X)
+    on_map(&c.doc, X)
 }
 
 /// [`shown_after_undo_once`] with X both removed and not on the map before.
@@ -405,6 +410,28 @@ fn a_system_connected_to_since_the_re_point_stays_after_undo() {
         doc.add_system(U, t(9_500)).unwrap();
         doc.add_connection(X, U, t(9_500)).unwrap();
     });
+}
+
+#[test]
+fn a_system_with_a_connection_restored_since_the_re_point_stays_after_undo() {
+    let mut c = chain();
+    with_removed_x(&mut c);
+    c.doc.add_connection(H, X, t(5_500)).unwrap();
+    c.doc
+        .remove(
+            &Removal {
+                connections: [id(H, X)].into(),
+                ..Default::default()
+            },
+            t(6_000),
+        )
+        .unwrap();
+    let removed = repoint_to(&mut c, X);
+    c.doc.add_connection(H, X, t(9_500)).unwrap();
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert!(on_map(&c.doc, X));
 }
 
 #[test]

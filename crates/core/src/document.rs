@@ -914,8 +914,7 @@ impl MapDocument {
             Repoint::To { target, onto: None } => {
                 let was = match state.systems.get(&target) {
                     None => Some(AddedFrom::Absent),
-                    Some(s) if s.removed_at.is_some() => Some(AddedFrom::Removed),
-                    Some(_) => None,
+                    Some(s) => s.removed_at.map(AddedFrom::Removed),
                 };
                 let id = self.name_unknown_system(key, target, at)?;
                 removed.added.push(id);
@@ -1007,7 +1006,12 @@ impl MapDocument {
     ///   it, and nothing else. Op IDs are compared, not times, so a re-add,
     ///   a jump or another member's removal since stands, and so does a key
     ///   holding a conflict;
-    /// - a deleted signature is written back only if it is still absent.
+    /// - a deleted signature is written back only if it is still absent;
+    /// - a system a re-point put on the map (#114) is marked removed again,
+    ///   with the mark it had if it was removed before, only if it is still
+    ///   shown and unused since the re-point: no new shown connection, no
+    ///   signature in it added, changed or deleted, and the same label,
+    ///   notes and pin. What it had from before it was removed isn't a use.
     ///
     /// What is skipped is skipped silently. A record from another epoch is
     /// refused with [`EditError::OtherEpoch`] and nothing is written.
@@ -1093,7 +1097,11 @@ impl MapDocument {
                 && then
                     .is_ok_and(|then| !used_since(&then, &present, added.system, &removed.added));
             if unused {
-                self.put(&systems, &removed_at_key(added.system), removed.at.0);
+                let mark = match added.was {
+                    AddedFrom::Absent => removed.at,
+                    AddedFrom::Removed(at) => at,
+                };
+                self.put(&systems, &removed_at_key(added.system), mark.0);
             }
         }
         // A signature written back carries the EOL report it had when

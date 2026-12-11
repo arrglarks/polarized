@@ -496,8 +496,9 @@ pub struct AddedSystem {
 pub enum AddedFrom {
     /// Not on the map at all.
     Absent,
-    /// On the map, removed (ADR 0011).
-    Removed,
+    /// On the map, removed at this time (ADR 0011). Undo marks it with the
+    /// same time, as claims lapse against it.
+    Removed(Timestamp),
 }
 
 impl Removed {
