@@ -128,9 +128,9 @@ pub enum LifeStatus {
 /// When a connection reaches each stage of end of life and expires, worked
 /// out from its first-seen time, its hole type and any reported end of life.
 ///
-/// `eol4h_at`, `eol1h_at` and `expires_at` don't depend on the time the estimate is made
-/// for; only `status` does. A caller that shows a countdown can keep the
-/// times and work the status out again as the clock moves.
+/// `eol4h_at`, `eol1h_at` and `expires_at` don't depend on the time the
+/// estimate is made for; only `status` does. A caller that shows a countdown
+/// can keep the times and work the status out again as the clock moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Estimate {
     pub status: LifeStatus,

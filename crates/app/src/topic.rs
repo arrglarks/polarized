@@ -922,8 +922,11 @@ impl From<MassState> for polarized_runtime::MassState {
 /// from `expires_at` it has likely expired.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 pub struct EstimateTimes {
+    /// When it reaches EOL 4h, the first stage of end of life.
     pub eol4h_at: UtcMillis,
+    /// When it reaches EOL 1h, the second stage of end of life.
     pub eol1h_at: UtcMillis,
+    /// When it has likely expired.
     pub expires_at: UtcMillis,
 }
 

@@ -397,8 +397,11 @@ export type ErrorKind =
  *  from `expires_at` it has likely expired.
  */
 export type EstimateTimes = {
+	/**  When it reaches EOL 4h, the first stage of end of life. */
 	eol4h_at: UtcMillis,
+	/**  When it reaches EOL 1h, the second stage of end of life. */
 	eol1h_at: UtcMillis,
+	/**  When it has likely expired. */
 	expires_at: UtcMillis,
 };
 
