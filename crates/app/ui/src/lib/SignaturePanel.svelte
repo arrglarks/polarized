@@ -181,7 +181,6 @@
             {#if isExpired(sig, clock.now)}
               <span class="expired-mark">expired</span>
             {/if}
-            <span class="signal">{sig.signal}%</span>
             {#if sig.can_lead_to}
               <button
                 class="leads-to-toggle"
@@ -352,7 +351,6 @@
     flex: 1;
   }
 
-  .signal,
   .name,
   .leads-to,
   .eol,
