@@ -1,7 +1,7 @@
-// #104: an unclaimed wormhole signature expires once its hole can no
-// longer exist (spec #100 §2). Rust sends when, as `expires_at`, and the
-// UI compares it with its clock, so the test moves the webview's clock on
-// rather than waiting: the ghost card goes, and the signature's row is
+// #116: an unclaimed wormhole signature expires once its hole can no
+// longer exist (#104, spec #100 §2). Rust sends when, as `expires_at`, and
+// the UI compares it with its clock, so the test moves the webview's clock
+// on rather than waiting: the ghost card goes, and the signature's row is
 // dimmed and marked "expired".
 
 import { appTest } from "../lib/harness.js";
@@ -22,17 +22,17 @@ const JITA = 30000142;
 /** Longer than any wormhole lives. */
 const A_WEEK = 7 * 24 * 60 * 60 * 1000;
 
-/** Whether `element`'s class list has `name`. */
-async function hasClass(element, name) {
-  return ((await element.getAttribute("class")) ?? "").split(" ").includes(name);
-}
-
 /** Moves the webview's clock `ms` on: the UI's clock reads `Date.now`. */
 async function advanceClock(browser, ms) {
   await browser.execute((ms) => {
     const now = Date.now.bind(Date);
     Date.now = () => now() + ms;
   }, ms);
+}
+
+/** The computed opacity of `row`'s visible line. */
+async function opacity(row) {
+  return Number((await (await row.$(".row")).getCSSProperty("opacity")).value);
 }
 
 appTest("a wormhole signature expires: its ghost goes and its row is marked", "signature-expiry", async (app, browser) => {
@@ -47,14 +47,14 @@ appTest("a wormhole signature expires: its ghost goes and its row is marked", "s
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   const row = await signatureRow(browser, "ABC-123");
   assert.doesNotMatch(await row.getText(), /expired/);
-  assert.ok(!(await hasClass(row, "expired")), "the row isn't dimmed");
+  assert.equal(await opacity(row), 1, "the row isn't dimmed");
   await app.shot("fresh");
 
   await advanceClock(browser, A_WEEK);
 
   await waitForGhosts(browser, []);
   await waitForText(browser, await row.$(".expired-mark"), /^expired$/);
-  assert.ok(await hasClass(row, "expired"), "the row is dimmed");
+  assert.ok((await opacity(row)) < 1, "the row is dimmed");
   assert.ok(await (await card(browser, JITA)).isDisplayed(), "Jita stays");
   await app.shot("expired");
 });
