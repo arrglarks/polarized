@@ -102,6 +102,7 @@ fn add_sig(
         created_at: at,
         updated_at: at,
         hole_type: None,
+        class: None,
         eol: None,
         mass: None,
     })
@@ -233,6 +234,64 @@ fn a_known_type_whose_far_class_is_unknown_is_no_candidate() {
         vec![untyped],
         "only no type, a K162, or a type leading to T's class"
     );
+}
+
+// ----- A hand-set class (#171) -----
+
+fn set_class(doc: &mut MapDocument, key: &SignatureKey, class: TargetClass) {
+    doc.set_signature_class(key, Some(class)).unwrap();
+}
+
+#[test]
+fn an_untyped_signature_with_a_hand_set_class_is_a_candidate_only_into_that_class() {
+    let mut doc = map();
+    let to_c5 = wormhole_sig(&mut doc, "ABC-123", None);
+    set_class(&mut doc, &to_c5, TargetClass::Wormhole(5));
+
+    assert_eq!(candidates(&doc, S, T, t(HOUR)), vec![to_c5]);
+    assert_eq!(candidates(&doc, S, HS, t(HOUR)), vec![]);
+}
+
+#[test]
+fn a_k162_with_a_hand_set_class_is_a_candidate_only_into_that_class() {
+    let mut doc = map();
+    let k162 = wormhole_sig(&mut doc, "ABC-123", Some("K162"));
+    set_class(&mut doc, &k162, TargetClass::HighSec);
+
+    assert_eq!(candidates(&doc, S, HS, t(HOUR)), vec![k162]);
+    assert_eq!(candidates(&doc, S, T, t(HOUR)), vec![]);
+}
+
+#[test]
+fn a_hole_types_class_wins_over_a_hand_set_one_until_the_type_is_cleared() {
+    let mut doc = map();
+    let abc = wormhole_sig(&mut doc, "ABC-123", Some("H296"));
+    set_class(&mut doc, &abc, TargetClass::HighSec);
+
+    assert_eq!(
+        candidates(&doc, S, T, t(HOUR)),
+        vec![abc],
+        "H296 leads to C5"
+    );
+    assert_eq!(candidates(&doc, S, HS, t(HOUR)), vec![]);
+
+    doc.set_signature_hole(&abc, None).unwrap();
+    assert_eq!(candidates(&doc, S, HS, t(HOUR)), vec![abc]);
+    assert_eq!(candidates(&doc, S, T, t(HOUR)), vec![]);
+}
+
+#[test]
+fn a_hand_set_class_does_not_change_when_a_signature_expires() {
+    let mut doc = map();
+    let abc = wormhole_sig(&mut doc, "ABC-123", None);
+    set_class(&mut doc, &abc, TargetClass::Wormhole(5));
+
+    assert_eq!(
+        candidates(&doc, S, T, t(48 * HOUR - 1)),
+        vec![abc],
+        "still the longest lifetime of any type"
+    );
+    assert_eq!(candidates(&doc, S, T, t(48 * HOUR)), vec![]);
 }
 
 // ----- The jump's edit (§4.2, 4.4, 4.5) -----
@@ -382,6 +441,19 @@ fn an_unclaimed_end_is_suggested_the_candidates_leading_to_the_far_class() {
         suggestions(&doc, S, t(HOUR)),
         vec![(bare, vec![untyped, k162, to_c5])]
     );
+}
+
+#[test]
+fn a_hand_set_class_narrows_claim_suggestions() {
+    let mut doc = map();
+    doc.put_system(&System::new(T, t(0))).unwrap();
+    let bare = doc.add_connection(S, T, t(5)).unwrap();
+    let to_c5 = wormhole_sig(&mut doc, "AAA-001", None);
+    let to_hs = wormhole_sig(&mut doc, "AAA-002", None);
+    set_class(&mut doc, &to_c5, TargetClass::Wormhole(5));
+    set_class(&mut doc, &to_hs, TargetClass::HighSec);
+
+    assert_eq!(suggestions(&doc, S, t(HOUR)), vec![(bare, vec![to_c5])]);
 }
 
 #[test]

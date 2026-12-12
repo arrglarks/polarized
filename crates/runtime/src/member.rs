@@ -9,8 +9,8 @@ use polarized_core::{
     GateGraph, Heads, HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName,
     MapState, MappedJump, MassState, PasteScope, PeerSyncState, Removal, Removed, Repoint,
     ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses,
-    SystemId, Timestamp, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
-    signature_cascade,
+    SystemId, TargetClass, Timestamp, cascade_removal, merge, missing_cascade, parse_scan,
+    should_map_jump, signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -579,6 +579,17 @@ impl Member {
             .await
     }
 
+    /// Sets the class a member says wormhole signature `key` leads into, by
+    /// hand (#171). `None` clears it.
+    pub async fn set_signature_class(
+        &self,
+        key: SignatureKey,
+        class: Option<TargetClass>,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_signature_class(&key, class))
+            .await
+    }
+
     /// Says wormhole signature `key` leads to `target` ("Leads to", spec
     /// #100 §5), in one commit: see [`MapDocument::lead_to`]. Re-points a
     /// sig claimed later; claims onto an open end or adds a new hole as
@@ -825,6 +836,7 @@ impl Member {
                 created_at: at,
                 updated_at: at,
                 hole_type: None,
+                class: None,
                 eol: None,
                 mass: None,
             })
@@ -875,6 +887,7 @@ impl Member {
                     created_at: at,
                     updated_at: at,
                     hole_type: None,
+                    class: None,
                     eol: None,
                     mass: None,
                 })?;

@@ -37,6 +37,7 @@ fn wormhole_sig(key: SignatureKey, at: i64) -> Signature {
         created_at: t(at),
         updated_at: t(at),
         hole_type: None,
+        class: None,
         eol: None,
         mass: None,
     }

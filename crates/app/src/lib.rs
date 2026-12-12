@@ -99,6 +99,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::clear_eol,
             commands::report_mass,
             commands::set_signature_hole,
+            commands::set_signature_class,
             commands::report_signature_eol,
             commands::clear_signature_eol,
             commands::report_signature_mass,

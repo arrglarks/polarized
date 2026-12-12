@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use polarized_runtime::{ConnectionId, HoleType, SigId, SignatureKey, SystemId};
+use polarized_runtime::{ConnectionId, HoleType, SigId, SignatureKey, SystemId, TargetClass};
 use polarized_sde::Sde;
 
 use crate::error::{CommandError, ErrorKind};
@@ -29,6 +29,16 @@ pub(crate) fn known_hole_type(text: &str) -> Result<HoleType, CommandError> {
         Some(_) => Ok(hole_type),
         None => Err(invalid(&format!("there is no wormhole type {hole_type}"))),
     }
+}
+
+/// `text` as a short class name, such as `C3`, `HS` or `Thera`.
+pub(crate) fn target_class(text: &str) -> Result<TargetClass, CommandError> {
+    TargetClass::from_short_name(text).ok_or_else(|| {
+        CommandError::new(
+            ErrorKind::InvalidArgument,
+            format!("{text:?} is not a class like C3, HS or Thera"),
+        )
+    })
 }
 
 /// `text` without surrounding whitespace, or `None` if that leaves nothing:
