@@ -80,7 +80,9 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   // that opens the connection too.
   await (await connectionPanel.$("button[aria-label=Close]")).click();
   await connectionPanel.waitForExist({ reverse: true });
-  await clickMiddleOf(browser, label);
+  // Found again: a change of stage draws the countdown anew, and a script
+  // can't be handed the element it replaced.
+  await clickMiddleOf(browser, await browser.$(".connection-label"));
   const reopened = await browser.$("aside[aria-label='Connection Jita to J214534']");
   await reopened.waitForDisplayed({
     timeoutMsg: "clicking the countdown didn't open the connection",

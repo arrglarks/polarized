@@ -57,7 +57,7 @@ use serde::{Deserialize, Serialize};
 use crate::actor::ActorId;
 use crate::cascade::{
     AddedConnection, AddedFrom, AddedSystem, CascadeError, Mark, Marked, Removal, Removed,
-    conflict_cascade, conflict_losers, founded_on, is_shown, repoint_cascade,
+    ReplacedEol, conflict_cascade, conflict_losers, founded_on, is_shown, repoint_cascade,
 };
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, Wormhole,
@@ -867,6 +867,7 @@ impl MapDocument {
             old_hole: Vec::new(),
             cleared_claims: Vec::new(),
             written_claims: Vec::new(),
+            replaced_eol: Vec::new(),
             added: Vec::new(),
             added_systems: Vec::new(),
         })
@@ -912,6 +913,7 @@ impl MapDocument {
             old_hole: Vec::new(),
             cleared_claims: Vec::new(),
             written_claims: Vec::new(),
+            replaced_eol: Vec::new(),
             added: Vec::new(),
             added_systems: Vec::new(),
         };
@@ -965,6 +967,8 @@ impl MapDocument {
                 for hole in self.claimable_side(id, key.system_id)? {
                     self.write_claim(hole, key, &signatures)?;
                     removed.written_claims.push((hole, *key));
+                    let was = state.connections.get(&hole).and_then(|c| c.eol.clone());
+                    self.note_replaced_eol(&mut removed, hole, was)?;
                 }
             }
             Repoint::To { target, onto: None } => {
@@ -974,6 +978,9 @@ impl MapDocument {
                 };
                 let new = ConnectionId::founded(key.system_id, target, *key)
                     .expect("check_lead_to refuses the signature's own system");
+                // The EOL report of a hole on the map that the claim may
+                // replace, for undo to put back.
+                let mut eol_before_claim = None;
                 let connection_was = match state.connections.get(&new) {
                     None => Some((AddedFrom::Absent, None)),
                     Some(c) => match c.removed_at {
@@ -987,12 +994,14 @@ impl MapDocument {
                                 != Some(key.sig_id)
                             {
                                 removed.written_claims.push((new, *key));
+                                eol_before_claim = c.eol.clone();
                             }
                             None
                         }
                     },
                 };
                 let id = self.name_unknown_system(key, target, at)?;
+                self.note_replaced_eol(&mut removed, new, eol_before_claim)?;
                 let after = self.heads();
                 if let Some((was, fields)) = connection_was {
                     removed.added.push(AddedConnection {
@@ -1059,6 +1068,7 @@ impl MapDocument {
                 old_hole: Vec::new(),
                 cleared_claims: Vec::new(),
                 written_claims: Vec::new(),
+                replaced_eol: Vec::new(),
                 added: Vec::new(),
                 added_systems: Vec::new(),
             },
@@ -1206,6 +1216,15 @@ impl MapDocument {
             if holds(id, key) == Some(Some(key.sig_id)) {
                 let side = side_of(*id, key.system_id)?;
                 self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
+            }
+        }
+        for replaced in &removed.replaced_eol {
+            let id = replaced.connection;
+            let held = present.connections.get(&id).and_then(|c| c.eol.as_ref());
+            if held == Some(&replaced.carried) {
+                let was = &replaced.was;
+                let report = encode_report(Some(eol_byte(was.value)), was.at, &was.by);
+                self.put(&connections, &format!("{id}/eol"), report);
             }
         }
         // A connection the removal added is removed again, whatever was done
@@ -1647,6 +1666,29 @@ impl MapDocument {
         Ok(holes)
     }
 
+    /// Notes on `removed` that a claim it wrote replaced connection `id`'s
+    /// EOL report `was` (ADR 0012), so undo can put it back.
+    fn note_replaced_eol(
+        &self,
+        removed: &mut Removed,
+        id: ConnectionId,
+        was: Option<Report<EolStage>>,
+    ) -> Result<(), EditError> {
+        let Some(was) = was else { return Ok(()) };
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let now = state.connections.get(&id).and_then(|c| c.eol.clone());
+        if let Some(carried) = now
+            && carried != was
+        {
+            removed.replaced_eol.push(ReplacedEol {
+                connection: id,
+                was,
+                carried,
+            });
+        }
+        Ok(())
+    }
+
     /// Writes claim `key` into connection `id`, with what carries over.
     fn write_claim(
         &mut self,
@@ -2016,9 +2058,8 @@ impl Reader<'_> {
         }
     }
 
-    /// The readable EOL report under `key` with the latest report time. Ties
-    /// go to the greater reporter, then stage, so every member picks the
-    /// same one.
+    /// The readable EOL report under `key` that ranks latest
+    /// ([`Report::cmp_latest`]).
     fn latest_eol(&self, obj: &ObjId, key: &str) -> Option<ScalarValue> {
         let all = match self.heads {
             None => self.doc.get_all(obj, key),
@@ -2031,9 +2072,7 @@ impl Reader<'_> {
                 Value::Object(_) => None,
             })
             .filter_map(|value| Some((decode_eol(&value)?, value)))
-            .max_by(|(a, _), (b, _)| {
-                (a.at, &a.by.0, eol_byte(a.value)).cmp(&(b.at, &b.by.0, eol_byte(b.value)))
-            })
+            .max_by(|(a, _), (b, _)| a.cmp_latest(b))
             .map(|(_, value)| value)
     }
 

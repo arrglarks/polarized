@@ -6,6 +6,7 @@ use polarized_core::{
     Heads, HoleType, Homes, LedTo, LoadError, MapDocument, MapId, MapName, Marked, MassState,
     PeerSyncState, ReadError, Removal, Removed, Report, ScanGroup, SelfConnection, SigId,
     Signature, SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole,
+    merged_connection,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -2006,4 +2007,23 @@ fn an_eol_report_in_the_old_stage_less_format_reads_as_no_report() {
     let state = doc.state().unwrap();
     assert_eq!(state.connections[&id].eol, None);
     assert_eq!(state.signatures[&abc].eol, None);
+}
+
+#[test]
+fn a_merged_hole_ranks_its_entries_eol_reports_as_concurrent_ones_are() {
+    // Same report time: the greater reporter wins, whichever entry holds it.
+    let bare = Connection {
+        eol: Some(eol1h(t(5_000), actor(2))),
+        ..Connection::new(HOME, OUT, t(1_000)).unwrap()
+    };
+    let founded = ConnectionId::founded(HOME, OUT, key(HOME, "ABC-123")).unwrap();
+    let keyed = Connection {
+        id: founded,
+        eol: Some(eol4h(t(5_000), actor(1))),
+        ..Connection::new(HOME, OUT, t(1_000)).unwrap()
+    };
+
+    for (a, b) in [(&bare, &keyed), (&keyed, &bare)] {
+        assert_eq!(merged_connection(a, b).eol, Some(eol1h(t(5_000), actor(2))));
+    }
 }

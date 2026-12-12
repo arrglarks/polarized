@@ -925,11 +925,11 @@ export type SignatureLine = {
 	 */
 	expires_at: UtcMillis | null,
 	/**
-	 *  For an unclaimed Wormhole-group signature, when EOL was reported on
-	 *  it: the row offers to clear the report (#113), even once expired,
-	 *  as its unknown system can no longer be opened. `null` otherwise.
+	 *  For an unclaimed Wormhole-group signature, its EOL report: the row
+	 *  names its stage and offers to clear it (#113), even once expired, as
+	 *  its unknown system can no longer be opened. `null` otherwise.
 	 */
-	eol_reported: UtcMillis | null,
+	eol_reported: EolReport | null,
 	/**
 	 *  For a conflicting claim (spec #100 §9): every visible connection
 	 *  claiming it, ordered by connection ID, a hole the view merges once.

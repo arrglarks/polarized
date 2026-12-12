@@ -254,6 +254,64 @@ fn re_pointing_onto_an_open_hole_claims_it_and_undo_gives_it_up() {
 }
 
 #[test]
+fn undoing_a_re_point_onto_an_open_hole_puts_back_the_eol_report_its_claim_replaced() {
+    let mut c = chain();
+    c.doc.add_system(X, t(4_000)).unwrap();
+    let open = c.doc.add_connection(S, X, t(4_000)).unwrap();
+    c.doc.report_eol(open, EolStage::Eol4h, t(5_000)).unwrap();
+    c.doc
+        .report_signature_eol(&c.abc, EolStage::Eol1h, t(6_000))
+        .unwrap();
+    let was = c.doc.state().unwrap().connections[&open].eol.clone();
+    let onto = Repoint::To {
+        target: X,
+        onto: Some(open),
+    };
+
+    let removed = c
+        .doc
+        .repoint_founding(&c.abc, onto, t(9_000))
+        .unwrap()
+        .unwrap();
+    let claimed = &c.doc.state().unwrap().connections[&open];
+    assert_eq!(
+        claimed.eol.as_ref().map(|r| (r.value, r.at)),
+        Some((EolStage::Eol1h, t(6_000))),
+        "the claim carries the signature's later report"
+    );
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_eq!(c.doc.state().unwrap().connections[&open].eol, was);
+}
+
+#[test]
+fn undoing_a_re_point_keeps_an_eol_report_made_on_the_hole_since() {
+    let mut c = chain();
+    c.doc.add_system(X, t(4_000)).unwrap();
+    let open = c.doc.add_connection(S, X, t(4_000)).unwrap();
+    c.doc.report_eol(open, EolStage::Eol4h, t(5_000)).unwrap();
+    c.doc
+        .report_signature_eol(&c.abc, EolStage::Eol1h, t(6_000))
+        .unwrap();
+    let onto = Repoint::To {
+        target: X,
+        onto: Some(open),
+    };
+    let removed = c
+        .doc
+        .repoint_founding(&c.abc, onto, t(9_000))
+        .unwrap()
+        .unwrap();
+    c.doc.report_eol(open, EolStage::Eol4h, t(9_500)).unwrap();
+    let since = c.doc.state().unwrap().connections[&open].eol.clone();
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_eq!(c.doc.state().unwrap().connections[&open].eol, since);
+}
+
+#[test]
 fn re_pointing_onto_a_hole_that_is_not_open_writes_nothing() {
     let mut c = chain();
     c.doc.add_system(X, t(4_000)).unwrap();

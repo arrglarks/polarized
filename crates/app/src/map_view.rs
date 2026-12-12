@@ -78,7 +78,7 @@ pub(crate) fn build(
                         unknown,
                         can_lead_to,
                         expires_at: unknown.then(|| expires_at(sig)),
-                        eol_reported: sig.eol.as_ref().filter(|_| unknown).map(|r| r.at.into()),
+                        eol_reported: sig.eol.as_ref().filter(|_| unknown).map(eol_report),
                         conflict: conflict(state, &homes, &sig.key()),
                     }
                 })
@@ -1115,7 +1115,10 @@ mod tests {
         assert_eq!(v.unknowns[0].expires_at, Timestamp(T.0 + 5 * HOUR).into());
         assert_eq!(
             sig_row(&v, A, "ABC-123").eol_reported,
-            Some(Timestamp(T.0 + HOUR).into())
+            Some(EolReport {
+                stage: crate::topic::EolStage::Eol4h,
+                at: Timestamp(T.0 + HOUR).into(),
+            })
         );
 
         doc.clear_signature_eol(&abc).unwrap();

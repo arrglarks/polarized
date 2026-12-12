@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
-use crate::connection::{Connection, ConnectionId};
+use crate::connection::{Connection, ConnectionId, EolStage, Report};
 use crate::document::{ConnectionFields, Heads, MapState, MarkOp};
 use crate::hole::{same_connection, with_merged_twins};
 use crate::map::Epoch;
@@ -477,6 +477,10 @@ pub struct Removed {
     /// founding signature onto an open end, §8.1). Undo clears each where
     /// the end still holds it.
     pub written_claims: Vec<(ConnectionId, SignatureKey)>,
+    /// EOL reports those claims replaced with their signature's later one
+    /// (ADR 0012). Undo puts each back where the connection still holds
+    /// the report its claim carried.
+    pub replaced_eol: Vec<ReplacedEol>,
     /// Connections it added or brought back from removed (re-pointing a
     /// founding signature to a new hole, §8.1). Undo marks each removed
     /// again (ADR 0011).
@@ -485,6 +489,16 @@ pub struct Removed {
     /// §8.3) that were absent or removed before. Undo marks each removed
     /// again, unless it has been used since (#114).
     pub added_systems: Vec<AddedSystem>,
+}
+
+/// A connection's EOL report that a claim replaced with its signature's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReplacedEol {
+    pub connection: ConnectionId,
+    /// The report the connection had.
+    pub was: Report<EolStage>,
+    /// The signature's report the claim wrote over it.
+    pub carried: Report<EolStage>,
 }
 
 /// A system an edit put on the map, for undo to take off again.

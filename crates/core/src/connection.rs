@@ -285,6 +285,16 @@ pub enum EolStage {
     Eol1h,
 }
 
+impl Report<EolStage> {
+    /// How this report ranks against another EOL report of the same
+    /// wormhole (ADR 0012): the later report time wins, then the greater
+    /// reporter, then EOL 4h over EOL 1h, so every member picks the same.
+    pub fn cmp_latest(&self, other: &Self) -> std::cmp::Ordering {
+        let rank = |r: &Self| (r.at, r.by.0.clone(), r.value == EolStage::Eol4h);
+        rank(self).cmp(&rank(other))
+    }
+}
+
 /// A reported reduction in a wormhole's mass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

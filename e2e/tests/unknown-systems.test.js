@@ -102,9 +102,9 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   // The signature's row offers the clear too, for when its report has
   // expired the ghost and its panel can't be opened (#113).
   const row = await signatureRow(browser, "ABC-123");
-  await waitForText(browser, row, /EOL reported/);
+  await waitForText(browser, row, /EOL 4h reported/);
   await (await row.$("button[aria-label='Clear EOL on ABC-123']")).click();
-  await browser.waitUntil(async () => !/EOL reported/.test(await row.getText()), {
+  await browser.waitUntil(async () => !/EOL \dh reported/.test(await row.getText()), {
     timeoutMsg: "the row still shows the EOL report",
   });
 
