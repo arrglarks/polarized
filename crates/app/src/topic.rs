@@ -617,11 +617,6 @@ pub struct SignatureLine {
     pub scan_group: ScanGroup,
     pub group: SignatureGroup,
     pub name: Option<String>,
-    /// Signal strength in percent, `0` to `100`. Signatures added by hand
-    /// start at `0`. Never NaN, so it is typed as a plain number (specta
-    /// would add `| null` for NaN); `u32` only picks that TS type.
-    #[specta(type = u32)]
-    pub signal: f32,
     /// Where the wormhole leads, for a claimed signature: one a connection's
     /// wormhole in this system has been matched to. `null` for an unclaimed
     /// signature.

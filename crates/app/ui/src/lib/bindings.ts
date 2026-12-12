@@ -893,12 +893,6 @@ export type SignatureLine = {
 	group: SignatureGroup,
 	name: string | null,
 	/**
-	 *  Signal strength in percent, `0` to `100`. Signatures added by hand
-	 *  start at `0`. Never NaN, so it is typed as a plain number (specta
-	 *  would add `| null` for NaN); `u32` only picks that TS type.
-	 */
-	signal: number,
-	/**
 	 *  Where the wormhole leads, for a claimed signature: one a connection's
 	 *  wormhole in this system has been matched to. `null` for an unclaimed
 	 *  signature.

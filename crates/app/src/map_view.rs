@@ -73,7 +73,6 @@ pub(crate) fn build(
                         scan_group: sig.scan_group.into(),
                         group: sig.group.into(),
                         name: sig.name.clone(),
-                        signal: sig.signal_strength,
                         far_end,
                         unknown,
                         can_lead_to,
