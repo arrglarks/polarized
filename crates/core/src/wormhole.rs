@@ -93,9 +93,11 @@ pub struct HoleTypeInfo {
 pub enum Size {
     /// Under 62,000,000 kg: frigates and destroyers.
     S,
-    /// 62,000,000 kg up to 375,000,000 kg: up to battlecruisers.
+    /// 62,000,000 kg up to but not including 375,000,000 kg: up to
+    /// battlecruisers.
     M,
-    /// 375,000,000 kg up to 1,000,000,000 kg: up to battleships.
+    /// 375,000,000 kg up to but not including 1,000,000,000 kg: up to
+    /// battleships.
     L,
     /// 1,000,000,000 kg and over: capitals.
     Xl,
@@ -233,13 +235,22 @@ pub fn signature_estimate(
     hole_types: &impl HoleTypes,
     now: Timestamp,
 ) -> Option<Estimate> {
-    let lifetime = signature
-        .hole_type
-        .as_ref()
+    let lifetime = own_info(signature.hole_type.as_ref(), hole_types).map(|info| info.lifetime);
+    estimate_from(lifetime, signature.created_at, signature.eol.as_ref(), now)
+}
+
+/// The size of an unclaimed wormhole signature's hole, from its hole type.
+/// `None` with no known type, or a K162, which has no size of its own.
+pub fn signature_size(signature: &Signature, hole_types: &impl HoleTypes) -> Option<Size> {
+    own_info(signature.hole_type.as_ref(), hole_types).map(|info| info.size())
+}
+
+/// What static data says about `hole_type` itself: `None` for a K162, whose
+/// lifetime and size come from the other end, or an unknown type.
+fn own_info(hole_type: Option<&HoleType>, hole_types: &impl HoleTypes) -> Option<HoleTypeInfo> {
+    hole_type
         .filter(|t| !t.is_k162())
         .and_then(|t| hole_types.lookup(t))
-        .map(|info| info.lifetime);
-    estimate_from(lifetime, signature.created_at, signature.eol.as_ref(), now)
 }
 
 /// When an unclaimed wormhole signature's hole can no longer exist, so the
@@ -250,11 +261,7 @@ pub fn signature_estimate(
 /// lifetime ([`EolStage::lifetime`]). Exact,
 /// with no early margin. It is worked out on read; nothing is stored.
 pub fn signature_expires_at(signature: &Signature, hole_types: &impl HoleTypes) -> Timestamp {
-    let lifetime = signature
-        .hole_type
-        .as_ref()
-        .filter(|t| !t.is_k162())
-        .and_then(|t| hole_types.lookup(t))
+    let lifetime = own_info(signature.hole_type.as_ref(), hole_types)
         .map_or_else(|| hole_types.longest_lifetime(), |info| info.lifetime);
     let from_type = plus(signature.created_at, lifetime);
     match &signature.eol {
@@ -312,18 +319,17 @@ pub fn pair_info(connection: &Connection, hole_types: &impl HoleTypes) -> Option
     types.into_iter().find_map(|t| hole_types.lookup(t))
 }
 
-/// The size of the connection's wormhole pair, from the same end
-/// [`pair_info`] picks. A K162 has no size of its own, so `None` without a
-/// known end that isn't one, and `None` once the connection is collapsed.
+/// The size of the connection's wormhole pair, from its first known end
+/// that isn't a K162 (low, then high), which is the end [`pair_info`] picks
+/// whenever there is one. A K162 has no size of its own, so `None` without
+/// such an end, and `None` once the connection is collapsed.
 pub fn connection_size(connection: &Connection, hole_types: &impl HoleTypes) -> Option<Size> {
     if connection.collapsed.is_some() {
         return None;
     }
     [&connection.low_wormhole, &connection.high_wormhole]
         .into_iter()
-        .filter_map(|w| w.hole_type.as_ref())
-        .filter(|t| !t.is_k162())
-        .find_map(|t| hole_types.lookup(t))
+        .find_map(|w| own_info(w.hole_type.as_ref(), hole_types))
         .map(|info| info.size())
 }
 
@@ -577,7 +583,8 @@ mod tests {
     }
 
     #[test]
-    fn todays_max_jump_masses_have_the_expected_sizes() {
+    fn the_max_jump_masses_static_data_has_today_have_the_expected_sizes() {
+        // Every max jump mass in static data (crates/sde/data/static.tsv).
         for (kg, size) in [
             (5_000_000, Size::S),
             (62_000_000, Size::M),

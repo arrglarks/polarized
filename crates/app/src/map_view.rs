@@ -428,13 +428,7 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
             mass: sig.mass.as_ref().map(mass_report),
         },
         estimate,
-        // A K162 has no size of its own: it is the far end of some other type.
-        size: sig
-            .hole_type
-            .as_ref()
-            .filter(|t| !t.is_k162())
-            .and_then(|t| sde.lookup(t))
-            .map(|info| info.size().into()),
+        size: polarized_runtime::signature_size(sig, sde).map(Size::from),
     }
 }
 

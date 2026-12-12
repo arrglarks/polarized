@@ -123,8 +123,8 @@ pub use polarized_core::{
     conflict_cascade, conflict_losers, connection_size, end_candidates, estimate, founded_on,
     is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, looks_like_scanner_paste,
     merged_connection, merged_twin, missing_cascade, open_connections, pair_info, repoint_cascade,
-    signature_cascade, signature_estimate, signature_expires_at, sparing_signatures,
-    unknown_systems,
+    signature_cascade, signature_estimate, signature_expires_at, signature_size,
+    sparing_signatures, unknown_systems,
 };
 pub use polarized_net::{
     BoxFuture, BoxedStream, CharacterPresence, Invite, InviteError, Listener, Location,
