@@ -1,8 +1,8 @@
 // #102 and #103: a pasted wormhole signature gets an unknown system on its
 // far side, a dashed ghost card with a dashed line. Clicking it opens its
-// own panel without changing the selected system, a hole type set there
-// shows on the card, and removing the signature takes the ghost with it,
-// at once and with no toast.
+// own panel without changing the selected system, a class (#171) or hole
+// type set there shows on the card, and removing the signature takes the
+// ghost with it, at once and with no toast.
 
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste, wormholeScan } from "../lib/scans.js";
@@ -56,17 +56,44 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   assert.ok(await hasClass(await abc.$(".ghost"), "selected"), "the ghost is outlined");
   assert.ok(await hasClass(await (await card(browser, JITA)).$(".card"), "selected"), "Jita is still selected");
 
-  // A hole type shows on the card with the class it leads to.
+  // With no hole type, a class set by hand shows on the card (#171).
+  const meta = await abc.$(".meta");
+  const badge = await abc.$(".badge");
+  const cls = await unknownPanel.$("select[aria-label='Class']");
+  assert.equal(await cls.getValue(), "");
+  assert.ok(await cls.isEnabled(), "a class can be set while no hole type gives one");
+  await cls.selectByVisibleText("C3");
+  await waitForText(browser, meta, /^type \? → C3$/);
+  assert.equal(await badge.getText(), "C3");
+  await app.shot("class");
+
+  // A hole type shows on the card with the class it leads to, which wins
+  // over the hand-set one: the class control shows it and is disabled.
   // No type is known yet, and nothing passes for one (#155).
   const holeType = await unknownPanel.$(".//label[contains(., 'Hole type')]/input");
   assert.equal(await holeType.getValue(), "");
   assert.equal((await holeType.getAttribute("placeholder")) ?? "", "");
   await holeType.setValue("B274");
   await (await unknownPanel.$("button=Save")).click();
-  await waitForText(browser, await abc.$(".meta"), /^B274 → HS$/);
-  assert.equal(await (await abc.$(".badge")).getText(), "HS");
-  assert.match(await unknownPanel.getText(), /Class\s+HS/);
+  await waitForText(browser, meta, /^B274 → HS$/);
+  assert.equal(await badge.getText(), "HS");
+  assert.equal(await cls.getValue(), "HS");
+  assert.equal(await cls.isEnabled(), false, "the hole type's class can't be changed here");
   await app.shot("hole-type");
+
+  // Cleared, the hole type gives no class, so the hand-set one counts again.
+  // Typed, so the draft sees it: a blank type clears it.
+  await holeType.setValue(" ");
+  await (await unknownPanel.$("button=Save")).click();
+  await waitForText(browser, meta, /^type \? → C3$/);
+  assert.ok(await cls.isEnabled());
+  // "not known" clears it.
+  await cls.selectByVisibleText("not known");
+  await waitForText(browser, meta, /^type \?$/);
+  assert.equal(await badge.getText(), "?");
+  await holeType.setValue("B274");
+  await (await unknownPanel.$("button=Save")).click();
+  await waitForText(browser, meta, /^B274 → HS$/);
 
   // An EOL report is cleared from the panel (#113).
   await (await unknownPanel.$("button=EOL 4h")).click();

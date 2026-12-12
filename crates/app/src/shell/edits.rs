@@ -252,6 +252,24 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Sets the class wormhole signature `sig_id` in `system` leads into,
+    /// by hand, for its unknown system (#171). Blank clears it.
+    pub async fn set_signature_class(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        class: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        let class = args::blank_to_none(class)
+            .map(|c| args::target_class(&c))
+            .transpose()?;
+        member.set_signature_class(key, class).await?;
+        Ok(())
+    }
+
     /// Names `target` as the system wormhole signature `sig_id` in `system`
     /// leads to ("Leads to", spec #100 §5), in one commit. A sig claimed
     /// later is re-pointed: un-claimed where it is, then, as `pick` says,

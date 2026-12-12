@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
-    PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, Timestamp,
-    Wormhole, cascade_removal, check_lead_to, claimants, claimed_by, classify, conflict_cascade,
-    is_claimed, is_conflicting, is_listed, is_shown, merged_connection, merged_twin,
-    missing_cascade, open_connections, repoint_cascade, signature_cascade, signature_expires_at,
-    sparing_signatures, unknown_systems,
+    PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, TargetClass,
+    Timestamp, Wormhole, cascade_removal, check_lead_to, claimants, claimed_by, classify,
+    conflict_cascade, effective_class, hole_type_class, is_claimed, is_conflicting, is_listed,
+    is_shown, merged_connection, merged_twin, missing_cascade, open_connections, repoint_cascade,
+    signature_cascade, signature_expires_at, sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -114,6 +114,7 @@ pub(crate) fn build(
         selected,
         removal: None,
         prompts: Vec::new(),
+        classes: TargetClass::all().map(TargetClass::short_name).collect(),
     }
 }
 
@@ -413,12 +414,8 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
         system: sig.system_id.0,
         sig_id: sig.sig_id.to_string(),
         hole_type: sig.hole_type.as_ref().map(HoleType::to_string),
-        leads_to: sig
-            .hole_type
-            .as_ref()
-            .and_then(|t| sde.lookup(t))
-            .and_then(|info| info.target)
-            .map(class_name),
+        leads_to: effective_class(sig, sde).map(TargetClass::short_name),
+        class_from_hole_type: hole_type_class(sig, sde).is_some(),
         first_seen: sig.created_at.into(),
         expires_at: expires_at(sig),
         reported: SeenReports {
@@ -512,7 +509,7 @@ fn details(
         lifetime_minutes: u32::try_from(info.lifetime.as_secs() / 60).unwrap_or(u32::MAX),
         max_mass_kg: Kilograms(info.max_mass_kg),
         max_jump_mass_kg: Kilograms(info.max_jump_mass_kg),
-        leads_to: leads_to.map(class_name),
+        leads_to: leads_to.map(TargetClass::short_name),
     }
 }
 
@@ -619,7 +616,7 @@ fn card(id: SystemId) -> SystemCard {
     };
     if let Some(system) = sde.system(id) {
         card.name = system.name.clone();
-        card.class = system.class.map(class_name);
+        card.class = system.class.map(TargetClass::short_name);
         card.region = sde.region(system.region).map(|r| r.name.clone());
         card.effect = system.effect.map(|e| effect_name(e.kind).to_owned());
         card.statics = system
@@ -631,23 +628,11 @@ fn card(id: SystemId) -> SystemCard {
                     .hole_type(code)
                     .and_then(|h| h.info)
                     .and_then(|i| i.target)
-                    .map(class_name),
+                    .map(TargetClass::short_name),
             })
             .collect();
     }
     card
-}
-
-fn class_name(class: polarized_runtime::TargetClass) -> String {
-    use polarized_runtime::TargetClass::*;
-    match class {
-        HighSec => "HS".into(),
-        LowSec => "LS".into(),
-        NullSec => "NS".into(),
-        Pochven => "Pochven".into(),
-        Thera => "Thera".into(),
-        Wormhole(n) => format!("C{n}"),
-    }
 }
 
 fn effect_name(kind: EffectKind) -> &'static str {
@@ -713,6 +698,18 @@ mod tests {
 
     fn id(a: SystemId, b: SystemId) -> polarized_runtime::ConnectionId {
         polarized_runtime::ConnectionId::new(a, b).unwrap()
+    }
+
+    #[test]
+    fn the_view_offers_every_class_an_unknown_system_can_be_set_to() {
+        let v = view(&chain(), None);
+        assert_eq!(
+            v.classes,
+            [
+                "HS", "LS", "NS", "Pochven", "Thera", "C1", "C2", "C3", "C4", "C5", "C6", "C13",
+                "C14", "C15", "C16", "C17", "C18",
+            ]
+        );
     }
 
     #[test]
@@ -796,6 +793,7 @@ mod tests {
                 created_at: T,
                 updated_at: T,
                 hole_type: None,
+                class: None,
                 eol: None,
                 mass: None,
             })
@@ -837,6 +835,7 @@ mod tests {
             created_at: T,
             updated_at: T,
             hole_type: None,
+            class: None,
             eol: None,
             mass: None,
         })

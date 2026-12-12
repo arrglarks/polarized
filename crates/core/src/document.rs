@@ -22,7 +22,8 @@
 //!                         "/created_at" "/updated_at" Int, "/scan_group" "/group"
 //!                         "/name" Str, "/signal" F64, and what was seen of its
 //!                         wormhole before a jump (ADR 0009): "/hole" Str,
-//!                         "/eol" "/mass" Bytes (an encoded report)
+//!                         "/class" Str (a hand-set class, #171), "/eol"
+//!                         "/mass" Bytes (an encoded report)
 //! ```
 //!
 //! Every field merges on its own, last writer wins. So a collapse and a
@@ -70,7 +71,7 @@ use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
 use crate::unknown::{holds_claim, jump_candidates};
-use crate::wormhole::{HoleTypes, Space, SystemClasses, classify};
+use crate::wormhole::{HoleTypes, Space, SystemClasses, TargetClass, classify};
 
 const NAME: &str = "name";
 const HOMES: &str = "homes";
@@ -1319,6 +1320,21 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Sets the class a member says the wormhole of signature `key` leads
+    /// into, by hand (#171). `None` clears it. Last writer wins, like the
+    /// hole type; it counts only while the hole type gives no class.
+    pub fn set_signature_class(
+        &mut self,
+        key: &SignatureKey,
+        class: Option<TargetClass>,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let field = format!("{}/class", signature_entity(key));
+        let name = class.map(TargetClass::short_name);
+        self.put_opt(&signatures, &field, name.as_deref());
+        Ok(())
+    }
+
     /// Records that this member saw the wormhole of signature `key` at
     /// end-of-life `stage` at `at`, as [`MapDocument::report_eol`] does for
     /// a connection.
@@ -1824,6 +1840,7 @@ impl MapDocument {
     fn put_signature_facts(&mut self, signature: &Signature) -> Result<(), EditError> {
         let key = signature.key();
         self.set_signature_hole(&key, signature.hole_type.as_ref())?;
+        self.set_signature_class(&key, signature.class)?;
         let signatures = self.require_signature(&key)?;
         let entity = signature_entity(&key);
         if let Some(r) = &signature.eol {
@@ -2217,6 +2234,7 @@ fn read_signature(entity: &str, fields: &Fields) -> Option<Signature> {
         created_at: Timestamp(int(fields, "created_at")?),
         updated_at: Timestamp(int(fields, "updated_at")?),
         hole_type: text(fields, "hole").and_then(|h| HoleType::parse(h).ok()),
+        class: text(fields, "class").and_then(TargetClass::from_short_name),
         eol: read_eol(fields),
         mass: read_mass(fields),
     })

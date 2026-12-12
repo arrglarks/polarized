@@ -62,8 +62,8 @@ pub use unknown::{
 };
 pub use wormhole::{
     EOL_4H_LIFETIME, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus, Space,
-    SystemClasses, TargetClass, classify, estimate, pair_info, should_map_jump, signature_estimate,
-    signature_expires_at,
+    SystemClasses, TargetClass, classify, effective_class, estimate, hole_type_class, pair_info,
+    should_map_jump, signature_estimate, signature_expires_at,
 };
 
 pub mod actor;
