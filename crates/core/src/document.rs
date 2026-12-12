@@ -53,8 +53,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
 use crate::cascade::{
-    AddedFrom, AddedSystem, CascadeError, Mark, Marked, Removal, Removed, conflict_cascade,
-    conflict_losers, founded_on, is_shown, repoint_cascade,
+    AddedConnection, AddedFrom, AddedSystem, CascadeError, Mark, Marked, Removal, Removed,
+    conflict_cascade, conflict_losers, founded_on, is_shown, repoint_cascade,
 };
 use crate::connection::{
     Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
@@ -99,11 +99,41 @@ pub struct MapState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkOp(ObjId);
 
+/// The fields of a removed connection that adding it again cleared or
+/// overwrote, as they were before (see [`AddedConnection`]). Opaque: only
+/// the document can write them back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConnectionFields(BTreeMap<&'static str, ScalarValue>);
+
+/// The fields adding a removed connection again clears, so it is a new hole
+/// (ADR 0011), besides its mark. It also overwrites `first_seen`.
+const CLEARED_ON_READD: [&str; 7] = [
+    "low_sig",
+    "low_hole",
+    "high_sig",
+    "high_hole",
+    "eol",
+    "mass",
+    "collapsed",
+];
+
+/// Every field adding a removed connection again clears or overwrites,
+/// besides its mark: what undo of a re-point puts back.
+fn overwritten_on_readd() -> impl Iterator<Item = &'static str> {
+    std::iter::once("first_seen").chain(CLEARED_ON_READD)
+}
+
 /// A point in the document's history: the hashes of its latest changes.
 ///
 /// Read the map as it was at that point with [`MapDocument::state_at`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Heads(pub Vec<[u8; 32]>);
+
+impl Heads {
+    fn hashes(&self) -> Vec<ChangeHash> {
+        self.0.iter().copied().map(ChangeHash).collect()
+    }
+}
 
 /// What [`MapDocument::map_jump`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -617,16 +647,7 @@ impl MapDocument {
             .is_some()
         {
             self.put_if_changed(&connections, &key("first_seen"), first_seen.0);
-            for field in [
-                REMOVED_AT,
-                "low_sig",
-                "low_hole",
-                "high_sig",
-                "high_hole",
-                "eol",
-                "mass",
-                "collapsed",
-            ] {
+            for field in std::iter::once(REMOVED_AT).chain(CLEARED_ON_READD) {
                 self.put_opt(&connections, &key(field), None);
             }
         } else {
@@ -834,6 +855,7 @@ impl MapDocument {
             marks,
             signatures,
             at,
+            old_hole: Vec::new(),
             cleared_claims: Vec::new(),
             written_claims: Vec::new(),
             added: Vec::new(),
@@ -878,6 +900,7 @@ impl MapDocument {
             marks: Vec::new(),
             signatures: Vec::new(),
             at,
+            old_hole: Vec::new(),
             cleared_claims: Vec::new(),
             written_claims: Vec::new(),
             added: Vec::new(),
@@ -913,6 +936,7 @@ impl MapDocument {
             signatures: Default::default(),
         };
         let mut removed = self.remove(&removal, at)?;
+        removed.old_hole = cascade.starts.iter().copied().collect();
         match repoint {
             Repoint::Unknown => {
                 let connections = self.collection(CONNECTIONS)?;
@@ -935,17 +959,45 @@ impl MapDocument {
                 }
             }
             Repoint::To { target, onto: None } => {
-                let was = match state.systems.get(&target) {
+                let system_was = match state.systems.get(&target) {
                     None => Some(AddedFrom::Absent),
                     Some(s) => s.removed_at.map(AddedFrom::Removed),
                 };
+                let new = ConnectionId::founded(key.system_id, target, *key)
+                    .expect("check_lead_to refuses the signature's own system");
+                let connection_was = match state.connections.get(&new) {
+                    None => Some((AddedFrom::Absent, None)),
+                    Some(c) => match c.removed_at {
+                        Some(mark) => {
+                            Some((AddedFrom::Removed(mark), Some(self.connection_fields(new)?)))
+                        }
+                        // On the map, hidden only by a removed end: like
+                        // one shown, it stays, and gives up only the claim.
+                        None => {
+                            if c.wormhole_in(key.system_id).and_then(|w| w.sig_id)
+                                != Some(key.sig_id)
+                            {
+                                removed.written_claims.push((new, *key));
+                            }
+                            None
+                        }
+                    },
+                };
                 let id = self.name_unknown_system(key, target, at)?;
-                removed.added.push(id);
-                if let Some(was) = was {
+                let after = self.heads();
+                if let Some((was, fields)) = connection_was {
+                    removed.added.push(AddedConnection {
+                        connection: id,
+                        was,
+                        fields,
+                        after: after.clone(),
+                    });
+                }
+                if let Some(was) = system_was {
                     removed.added_systems.push(AddedSystem {
                         system: target,
                         was,
-                        after: self.heads(),
+                        after,
                     });
                 }
             }
@@ -995,6 +1047,7 @@ impl MapDocument {
                 marks: Vec::new(),
                 signatures: Vec::new(),
                 at,
+                old_hole: Vec::new(),
                 cleared_claims: Vec::new(),
                 written_claims: Vec::new(),
                 added: Vec::new(),
@@ -1030,6 +1083,11 @@ impl MapDocument {
     ///   a jump or another member's removal since stands, and so does a key
     ///   holding a conflict;
     /// - a deleted signature is written back only if it is still absent;
+    /// - the rest of a re-point is undone only if this cleared the mark on
+    ///   its old hole: if another op holds that too, all it wrote stays;
+    /// - a connection a re-point added is marked removed and gives up every
+    ///   claim it holds; one it brought back from removed is instead put
+    ///   back as it was, field by field, where nothing changed it since;
     /// - a system a re-point put on the map (#114) is marked removed again,
     ///   with the mark it had if it was removed before, only if it is still
     ///   shown, isn't a home, and is unused since the re-point: no new shown
@@ -1050,6 +1108,9 @@ impl MapDocument {
         // What a system the removal added is judged on: the map before this
         // undo writes anything, so nothing it restores counts as a use.
         let before = self.state().map_err(|_| EditError::NotInitialised)?;
+        // Whether a re-point's old hole comes back: everything else it
+        // wrote is undone only if it does (ADR 0011).
+        let mut old_hole_restored = removed.old_hole.is_empty();
         for mark in &removed.marks {
             let (obj, key) = match mark.target {
                 Marked::System(id) => (&systems, removed_at_key(id)),
@@ -1065,6 +1126,11 @@ impl MapDocument {
                 self.doc
                     .delete(obj, key.as_str())
                     .expect("deleting from an existing map can't fail");
+                if let Marked::Connection(id) = mark.target
+                    && removed.old_hole.contains(&id)
+                {
+                    old_hole_restored = true;
+                }
             }
         }
         let present = self.state().map_err(|_| EditError::NotInitialised)?;
@@ -1076,6 +1142,40 @@ impl MapDocument {
                 written_back.push(signature.key());
             }
         }
+        if old_hole_restored {
+            self.undo_claims_and_additions(removed, &before, &present)?;
+        }
+        // A signature written back carries the EOL report it had when
+        // removed. If the connection claiming it has had its report cleared
+        // since (`clear_eol`), that copy goes too, or un-claiming the
+        // signature later would bring the cleared report back.
+        let now = self.state().map_err(|_| EditError::NotInitialised)?;
+        let signatures = self.collection(SIGNATURES)?;
+        for key in written_back {
+            let cleared = now
+                .connections
+                .values()
+                .any(|c| c.eol.is_none() && holds_claim(&now, c, &key));
+            if cleared {
+                let field = format!("{}/eol", signature_entity(&key));
+                self.put_opt(&signatures, &field, None);
+            }
+        }
+        Ok(())
+    }
+
+    /// The part of [`MapDocument::undo_removal`] past marks and deleted
+    /// signatures: claims cleared or written, and connections and systems
+    /// added. `before` is the map before undo wrote anything, and `present`
+    /// the map once it has cleared its marks.
+    fn undo_claims_and_additions(
+        &mut self,
+        removed: &Removed,
+        before: &MapState,
+        present: &MapState,
+    ) -> Result<(), EditError> {
+        let systems = self.collection(SYSTEMS)?;
+        let connections = self.collection(CONNECTIONS)?;
         let holds = |id: &ConnectionId, key: &SignatureKey| {
             present
                 .connections
@@ -1099,25 +1199,33 @@ impl MapDocument {
                 self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
             }
         }
-        // A connection the removal added is removed again, and gives up its
-        // founding signature as "Unknown" would (spec #100 §8.2): removed
-        // connections keep claiming their signatures, so left claiming it,
-        // it would hold the signature claimed for good once the old hole's
-        // claim is cleared.
-        for &id in &removed.added {
+        // A connection the removal added is removed again, whatever was done
+        // to it since, and gives up every claim it holds, its founding
+        // signature as "Unknown" would (spec #100 §8.2): removed connections
+        // keep claiming their signatures, so left claiming one, it would
+        // hold it claimed for good, and its unknown system couldn't come
+        // back. What else was written on it since stays, hidden. One it
+        // brought back from removed goes back as it was (ADR 0011).
+        for added in &removed.added {
+            let id = added.connection;
             if present.connections.contains_key(&id) {
-                self.put(&connections, &removed_at_key(id), removed.at.0);
-                if let Some(key) = id.founding_signature()
-                    && holds(&id, key) == Some(Some(key.sig_id))
-                {
-                    let side = side_of(id, key.system_id)?;
-                    self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
+                let mark = added.was.mark(removed.at);
+                self.put(&connections, &removed_at_key(id), mark.0);
+                match &added.fields {
+                    None => {
+                        for side in ["low", "high"] {
+                            self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
+                        }
+                    }
+                    Some(fields) => self.put_back(id, fields, &added.after)?,
                 }
             }
         }
         // A system it put on the map comes off again, unless it has been
         // used since, removed by someone else, or made a home (a home always
         // shows, ADR 0011).
+        let added_connections: Vec<ConnectionId> =
+            removed.added.iter().map(|a| a.connection).collect();
         for added in &removed.added_systems {
             let then = self.state_at(&added.after);
             let home = before
@@ -1135,31 +1243,12 @@ impl MapDocument {
                 && self.restore_count(added.system, Some(&added.after))
                     == self.restore_count(added.system, None)
                 && then.is_ok_and(|then| {
-                    !used_since(&then, &before, &present, added.system, &removed.added)
+                    !used_since(&then, before, present, added.system, &added_connections)
                 });
             if unused {
-                let mark = match added.was {
-                    AddedFrom::Absent => removed.at,
-                    AddedFrom::Removed(at) => at,
-                };
+                let mark = added.was.mark(removed.at);
                 self.put(&systems, &removed_at_key(added.system), mark.0);
                 self.create_restore_counter(&systems, added.system);
-            }
-        }
-        // A signature written back carries the EOL report it had when
-        // removed. If the connection claiming it has had its report cleared
-        // since (`clear_eol`), that copy goes too, or un-claiming the
-        // signature later would bring the cleared report back.
-        let now = self.state().map_err(|_| EditError::NotInitialised)?;
-        let signatures = self.collection(SIGNATURES)?;
-        for key in written_back {
-            let cleared = now
-                .connections
-                .values()
-                .any(|c| c.eol.is_none() && holds_claim(&now, c, &key));
-            if cleared {
-                let field = format!("{}/eol", signature_entity(&key));
-                self.put_opt(&signatures, &field, None);
             }
         }
         Ok(())
@@ -1617,7 +1706,7 @@ impl MapDocument {
     /// The map as it was at `heads`, from an earlier call to
     /// [`MapDocument::heads`].
     pub fn state_at(&self, heads: &Heads) -> Result<MapState, ReadError> {
-        let heads: Vec<ChangeHash> = heads.0.iter().copied().map(ChangeHash).collect();
+        let heads = heads.hashes();
         if heads
             .iter()
             .any(|h| ReadDoc::get_change_by_hash(&self.doc, h).is_none())
@@ -1716,8 +1805,7 @@ impl MapDocument {
     /// How many times `system` was added again after being removed, as of
     /// `heads`, or now.
     fn restore_count(&self, system: SystemId, heads: Option<&Heads>) -> i64 {
-        let heads: Option<Vec<ChangeHash>> =
-            heads.map(|h| h.0.iter().copied().map(ChangeHash).collect());
+        let heads = heads.map(Heads::hashes);
         let reader = Reader {
             doc: &self.doc,
             heads: heads.as_deref(),
@@ -1731,6 +1819,89 @@ impl MapDocument {
                 },
             )
             .unwrap_or(0)
+    }
+
+    /// The fields of connection `id` that adding it again clears or
+    /// overwrites, as they are now.
+    fn connection_fields(&self, id: ConnectionId) -> Result<ConnectionFields, EditError> {
+        let connections = self.collection(CONNECTIONS)?;
+        let reader = self.reader();
+        Ok(ConnectionFields(
+            overwritten_on_readd()
+                .filter_map(|field| {
+                    let value = reader.scalar(&connections, &format!("{id}/{field}"))?;
+                    Some((field, value))
+                })
+                .collect(),
+        ))
+    }
+
+    /// Puts connection `id`, which an edit brought back from removed and
+    /// left as at `after`, back as it was (ADR 0011): each field in
+    /// `fields` that still holds what the edit left there, judged by value,
+    /// not op. The founding side always gets back what it held, as it held
+    /// it beside the old hole: the founding signature, unless an earlier
+    /// undo had made it give that up. A claim on the far end written since
+    /// is cleared, and the old one goes back only where no other
+    /// connection, shown or removed, holds it now.
+    fn put_back(
+        &mut self,
+        id: ConnectionId,
+        fields: &ConnectionFields,
+        after: &Heads,
+    ) -> Result<(), EditError> {
+        let connections = self.collection(CONNECTIONS)?;
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let founding_end = id.founding_signature().map(|f| f.system_id);
+        let after = after.hashes();
+        let then = Reader {
+            doc: &self.doc,
+            heads: Some(&after),
+        };
+        let claimed_elsewhere = |system: SystemId, value: &ScalarValue| {
+            let ScalarValue::Str(sig) = value else {
+                return false;
+            };
+            let Ok(sig_id) = SigId::parse(sig) else {
+                return false;
+            };
+            let key = SignatureKey {
+                system_id: system,
+                sig_id,
+            };
+            state
+                .connections
+                .values()
+                .any(|c| c.id != id && holds_claim(&state, c, &key))
+        };
+        let mut writes = Vec::new();
+        for field in overwritten_on_readd() {
+            let key = format!("{id}/{field}");
+            let unchanged =
+                self.reader().scalar(&connections, &key) == then.scalar(&connections, &key);
+            let old = fields.0.get(field);
+            // The end whose claim this field is, for a claim.
+            let claim_end = match field {
+                "low_sig" => Some(id.low()),
+                "high_sig" => Some(id.high()),
+                _ => None,
+            };
+            let value = match claim_end {
+                Some(end) if Some(end) == founding_end => old.cloned(),
+                Some(end) if unchanged => old.filter(|v| !claimed_elsewhere(end, v)).cloned(),
+                Some(_) => None,
+                None if unchanged => old.cloned(),
+                None => continue,
+            };
+            writes.push((key, value));
+        }
+        for (key, value) in writes {
+            match value {
+                Some(value) => self.put_if_changed(&connections, &key, value),
+                None => self.put_opt(&connections, &key, None),
+            }
+        }
+        Ok(())
     }
 
     /// Writes `value` unless the key already holds a value.

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use crate::connection::{Connection, ConnectionId};
-use crate::document::{Heads, MapState, MarkOp};
+use crate::document::{ConnectionFields, Heads, MapState, MarkOp};
 use crate::hole::{same_connection, with_merged_twins};
 use crate::map::Epoch;
 use crate::signature::{SigId, Signature, SignatureKey};
@@ -462,6 +462,13 @@ pub struct Removed {
     pub signatures: Vec<Signature>,
     /// When it was written.
     pub at: Timestamp,
+    /// The entries of the hole a re-point moved its founding signature off
+    /// (spec #100 §8), empty for any other removal. Undo writes back or
+    /// clears the claims below, and takes off what it added, only if it
+    /// clears one of their marks: if another op holds them too (the same
+    /// re-point made concurrently), the old hole stays removed and so does
+    /// everything the re-point wrote (ADR 0011).
+    pub old_hole: Vec<ConnectionId>,
     /// Claims it cleared (choosing "Unknown" for a founding signature, spec
     /// #100 §8.2): each connection with the signature its end gave up.
     /// Undo writes each back where the end is still empty.
@@ -470,9 +477,10 @@ pub struct Removed {
     /// founding signature onto an open end, §8.1). Undo clears each where
     /// the end still holds it.
     pub written_claims: Vec<(ConnectionId, SignatureKey)>,
-    /// Connections it added (re-pointing a founding signature to a new
-    /// hole, §8.1). Undo marks each removed.
-    pub added: Vec<ConnectionId>,
+    /// Connections it added or brought back from removed (re-pointing a
+    /// founding signature to a new hole, §8.1). Undo marks each removed
+    /// again (ADR 0011).
+    pub added: Vec<AddedConnection>,
     /// Systems it put on the map (the target of a re-point onto a new hole,
     /// §8.3) that were absent or removed before. Undo marks each removed
     /// again, unless it has been used since (#114).
@@ -491,7 +499,23 @@ pub struct AddedSystem {
     pub after: Heads,
 }
 
-/// What a system an edit put on the map was before it.
+/// A connection an edit added, for undo to take off again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddedConnection {
+    pub connection: ConnectionId,
+    /// What it was before the edit. Undo marks one that was removed with
+    /// the time it had, as claims lapse against it.
+    pub was: AddedFrom,
+    /// For one that was removed, the fields the edit cleared or overwrote,
+    /// as they were: undo writes back each that still holds what the edit
+    /// left there.
+    pub fields: Option<ConnectionFields>,
+    /// The document just after the edit, to tell what has been written on
+    /// it since.
+    pub after: Heads,
+}
+
+/// What a system or connection an edit put on the map was before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddedFrom {
     /// Not on the map at all.
@@ -499,6 +523,17 @@ pub enum AddedFrom {
     /// On the map, removed at this time (ADR 0011). Undo marks it with the
     /// same time, as claims lapse against it.
     Removed(Timestamp),
+}
+
+impl AddedFrom {
+    /// The time undo marks it removed with: the mark it had, or, for one
+    /// that wasn't on the map, `undone`'s time.
+    pub fn mark(self, undone: Timestamp) -> Timestamp {
+        match self {
+            AddedFrom::Absent => undone,
+            AddedFrom::Removed(at) => at,
+        }
+    }
 }
 
 impl Removed {
