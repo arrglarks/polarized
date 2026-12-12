@@ -16,6 +16,7 @@
   import { offerText } from "./paste";
   import LeadsToSearch from "./LeadsToSearch.svelte";
   import { isExpired } from "./unknown";
+  import { eolStageText } from "./wormhole";
 
   let {
     mapId,
@@ -203,7 +204,8 @@
             <!-- Offered here too, as an unknown system its report expired
                  can't be opened on the map (#113). -->
             <div class="eol">
-              EOL reported {when(sig.eol_reported)}
+              {eolStageText(sig.eol_reported.stage)} reported
+              {when(sig.eol_reported.at)}
               <button
                 onclick={() =>
                   run(() => commands.clearSignatureEol(mapId, card.id, sig.sig_id))}

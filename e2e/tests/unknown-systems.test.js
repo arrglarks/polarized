@@ -69,12 +69,19 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await app.shot("hole-type");
 
   // An EOL report is cleared from the panel (#113).
-  await (await unknownPanel.$("button=EOL")).click();
-  await waitForText(browser, unknownPanel, /EOL\s+reported/);
+  await (await unknownPanel.$("button=EOL 4h")).click();
+  await waitForText(browser, unknownPanel, /EOL 4h reported/);
   await (await unknownPanel.$("button=Clear EOL")).click();
   await waitForText(browser, unknownPanel, /EOL\s+not reported/);
-  await (await unknownPanel.$("button=EOL")).click();
-  await waitForText(browser, unknownPanel, /EOL\s+reported/);
+  // Reported EOL 1h, the hole is EOL 1h at once (#137): red.
+  await (await unknownPanel.$("button=EOL 1h")).click();
+  await waitForText(browser, unknownPanel, /EOL 1h reported/);
+  await waitForColours(browser, "--eol-1h", `unknown:${JITA}/ABC-123`, [
+    "aside[aria-label='Unknown system through ABC-123'] [role=status]",
+  ]);
+  // A newer EOL 4h report replaces it.
+  await (await unknownPanel.$("button=EOL 4h")).click();
+  await waitForText(browser, unknownPanel, /EOL 4h reported/);
   // Reported EOL, the hole is EOL 4h (#141): the dashed line and the
   // panel's status turn yellow.
   await waitForColours(browser, "--eol-4h", `unknown:${JITA}/ABC-123`, [
@@ -95,9 +102,9 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   // The signature's row offers the clear too, for when its report has
   // expired the ghost and its panel can't be opened (#113).
   const row = await signatureRow(browser, "ABC-123");
-  await waitForText(browser, row, /EOL reported/);
+  await waitForText(browser, row, /EOL 4h reported/);
   await (await row.$("button[aria-label='Clear EOL on ABC-123']")).click();
-  await browser.waitUntil(async () => !/EOL reported/.test(await row.getText()), {
+  await browser.waitUntil(async () => !/EOL \dh reported/.test(await row.getText()), {
     timeoutMsg: "the row still shows the EOL report",
   });
 

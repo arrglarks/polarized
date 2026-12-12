@@ -401,15 +401,16 @@ pub async fn dismiss_signature_prompt(
         .await
 }
 
-/// Records that a connection was seen at end of life just now.
+/// Records that a connection was seen at end-of-life `stage` just now.
 #[tauri::command]
 #[specta::specta]
 pub async fn report_eol(
     shell: AppShell<'_>,
     map_id: UiMapId,
     connection: String,
+    stage: topic::EolStage,
 ) -> Result<(), CommandError> {
-    shell.report_eol(map_id, connection).await
+    shell.report_eol(map_id, connection, stage).await
 }
 
 /// Clears a connection's EOL report, whoever made it (#113).
@@ -452,7 +453,7 @@ pub async fn set_signature_hole(
 }
 
 /// Records that an unknown system's wormhole (signature `sig_id` in
-/// `system_id`) was seen at end of life just now.
+/// `system_id`) was seen at end-of-life `stage` just now.
 #[tauri::command]
 #[specta::specta]
 pub async fn report_signature_eol(
@@ -460,8 +461,11 @@ pub async fn report_signature_eol(
     map_id: UiMapId,
     system_id: u32,
     sig_id: String,
+    stage: topic::EolStage,
 ) -> Result<(), CommandError> {
-    shell.report_signature_eol(map_id, system_id, sig_id).await
+    shell
+        .report_signature_eol(map_id, system_id, sig_id, stage)
+        .await
 }
 
 /// Clears the EOL report on an unknown system's wormhole (signature

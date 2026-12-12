@@ -3,6 +3,7 @@ import type { ConnectionLine } from "./bindings";
 import {
   connectionLabel,
   countdown,
+  eolStageText,
   fromLocalInput,
   lifeState,
   lifetimeText,
@@ -125,6 +126,11 @@ describe("details", () => {
   test("lifetimes read as hours and minutes", () => {
     expect(lifetimeText(24 * 60)).toBe("24h");
     expect(lifetimeText(270)).toBe("4h 30m");
+  });
+
+  test("EOL stages read as the game shows them", () => {
+    expect(eolStageText("Eol4h")).toBe("EOL 4h");
+    expect(eolStageText("Eol1h")).toBe("EOL 1h");
   });
 
   test("masses read in millions or billions of kg", () => {

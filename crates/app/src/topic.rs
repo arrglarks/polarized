@@ -640,10 +640,10 @@ pub struct SignatureLine {
     /// is hidden (spec #100 §2). Like [`EstimateTimes`], the UI compares it
     /// with its clock. `null` for any other signature.
     pub expires_at: Option<UtcMillis>,
-    /// For an unclaimed Wormhole-group signature, when EOL was reported on
-    /// it: the row offers to clear the report (#113), even once expired,
-    /// as its unknown system can no longer be opened. `null` otherwise.
-    pub eol_reported: Option<UtcMillis>,
+    /// For an unclaimed Wormhole-group signature, its EOL report: the row
+    /// names its stage and offers to clear it (#113), even once expired, as
+    /// its unknown system can no longer be opened. `null` otherwise.
+    pub eol_reported: Option<EolReport>,
     /// For a conflicting claim (spec #100 §9): every visible connection
     /// claiming it, ordered by connection ID, a hole the view merges once.
     /// The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
@@ -697,8 +697,9 @@ pub struct UnknownSystem {
     /// When the signature was first added: the wormhole's first seen.
     pub first_seen: UtcMillis,
     /// When the signature expires: the earliest of first seen plus its hole
-    /// type's lifetime (the longest of any type when none is known) and
-    /// four hours after an EOL report, exactly (spec #100 §2). From then on
+    /// type's lifetime (the longest of any type when none is known) and an
+    /// EOL report's time plus what its stage allows (four hours or one
+    /// hour), exactly (spec #100 §2). From then on
     /// the unknown system is hidden: no ghost card, no line. Like
     /// [`EstimateTimes`], the UI compares it with its clock.
     pub expires_at: UtcMillis,
@@ -713,8 +714,7 @@ pub struct UnknownSystem {
 /// What members reported of a wormhole that nobody has jumped through yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct SeenReports {
-    /// When end of life was reported.
-    pub eol: Option<UtcMillis>,
+    pub eol: Option<EolReport>,
     pub mass: Option<MassReport>,
 }
 
@@ -876,11 +876,44 @@ pub struct HoleTypeDetails {
 /// A connection's reported state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct Reported {
-    /// When end of life was reported.
-    pub eol: Option<UtcMillis>,
+    pub eol: Option<EolReport>,
     pub mass: Option<MassReport>,
     /// When the connection was marked collapsed.
     pub collapsed: Option<UtcMillis>,
+}
+
+/// A reported end of life: the stage seen, and when (ADR 0012).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct EolReport {
+    pub stage: EolStage,
+    pub at: UtcMillis,
+}
+
+/// The stage of end of life a wormhole was seen at in game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum EolStage {
+    /// At most four hours left.
+    Eol4h,
+    /// At most one hour left.
+    Eol1h,
+}
+
+impl From<polarized_runtime::EolStage> for EolStage {
+    fn from(stage: polarized_runtime::EolStage) -> Self {
+        match stage {
+            polarized_runtime::EolStage::Eol4h => Self::Eol4h,
+            polarized_runtime::EolStage::Eol1h => Self::Eol1h,
+        }
+    }
+}
+
+impl From<EolStage> for polarized_runtime::EolStage {
+    fn from(stage: EolStage) -> Self {
+        match stage {
+            EolStage::Eol4h => Self::Eol4h,
+            EolStage::Eol1h => Self::Eol1h,
+        }
+    }
 }
 
 /// A reported mass reduction.

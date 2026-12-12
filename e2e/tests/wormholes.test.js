@@ -2,7 +2,8 @@
 // starts the countdown on the line, and the first seen moves it. End of life
 // starts a fixed 4 h before expiry (#140). The line shows "EOL in" only once
 // EOL is within 4 h (#93); the panel always does. EOL 4h shows in yellow,
-// EOL 1h in red (#141).
+// EOL 1h in red (#141). EOL 1h can be reported too, and a newer report
+// replaces it whatever its stage (#137).
 
 import { appTest } from "../lib/harness.js";
 import {
@@ -52,21 +53,36 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
 
   // A reported EOL expires 4 h after the report, well before the B274's
   // lifetime runs out, and the line's countdown appears.
-  await (await connectionPanel.$("button=EOL")).click();
+  await (await connectionPanel.$("button=EOL 4h")).click();
   await waitForText(browser, status, /^EOL · 3h 59m$/);
   const label = await browser.$(".connection-label");
   await label.waitForExist({ timeoutMsg: "the line's countdown didn't appear" });
   await waitForText(browser, label, /^EOL · 3h 59m$/);
-  assert.match(await connectionPanel.getText(), /EOL reported/);
+  assert.match(await connectionPanel.getText(), /EOL 4h reported/);
   // Freshly reported, it is EOL 4h: yellow on the line, label and panel.
   await waitForLineColours(browser, "--eol-4h");
   await app.shot("eol-reported");
+
+  // Reported EOL 1h, it expires within the hour and is red at once.
+  await (await connectionPanel.$("button=EOL 1h")).click();
+  await waitForText(browser, label, /^EOL · (59m \d\ds|1h 00m)$/);
+  await waitForText(browser, connectionPanel, /EOL 1h reported/);
+  await waitForLineColours(browser, "--eol-1h");
+  await app.shot("eol-1h-reported");
+
+  // Reporting EOL 4h again replaces it: back to four hours, and yellow.
+  await (await connectionPanel.$("button=EOL 4h")).click();
+  await waitForText(browser, status, /^EOL · 3h 59m$/);
+  await waitForText(browser, connectionPanel, /EOL 4h reported/);
+  await waitForLineColours(browser, "--eol-4h");
 
   // The countdown sits on the middle of the line, where it gets clicked:
   // that opens the connection too.
   await (await connectionPanel.$("button[aria-label=Close]")).click();
   await connectionPanel.waitForExist({ reverse: true });
-  await clickMiddleOf(browser, label);
+  // Found again: a change of stage draws the countdown anew, and a script
+  // can't be handed the element it replaced.
+  await clickMiddleOf(browser, await browser.$(".connection-label"));
   const reopened = await browser.$("aside[aria-label='Connection Jita to J214534']");
   await reopened.waitForDisplayed({
     timeoutMsg: "clicking the countdown didn't open the connection",
@@ -77,7 +93,7 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   // EOL ~20 h off again, so the line's countdown goes.
   await (await reopened.$("button=Clear EOL")).click();
   await waitForText(browser, reopenedStatus, /^EOL in 19h 5\dm$/);
-  assert.doesNotMatch(await reopened.getText(), /EOL reported/);
+  assert.doesNotMatch(await reopened.getText(), /EOL \dh reported/);
   assert.equal(await (await reopened.$("button=Clear EOL")).isExisting(), false);
   await label.waitForExist({ reverse: true, timeoutMsg: "the line's countdown stayed" });
   await app.shot("eol-cleared");

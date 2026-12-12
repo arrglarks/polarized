@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crate::connection::{Connection, HoleType, Report};
+use crate::connection::{Connection, EolStage, HoleType, Report};
 use crate::signature::Signature;
 use crate::system::SystemId;
 use crate::time::Timestamp;
@@ -112,6 +112,23 @@ pub const EOL_4H_LIFETIME: Duration = Duration::from_secs(4 * 60 * 60);
 /// at most, a fixed game fact (#130).
 pub const EOL_1H_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
+impl EolStage {
+    /// How long a wormhole at this stage has left at most:
+    /// [`EOL_4H_LIFETIME`] or [`EOL_1H_LIFETIME`].
+    pub fn lifetime(self) -> Duration {
+        match self {
+            EolStage::Eol4h => EOL_4H_LIFETIME,
+            EolStage::Eol1h => EOL_1H_LIFETIME,
+        }
+    }
+}
+
+/// When a wormhole reported at end of life can no longer exist: the report
+/// time plus its stage's lifetime.
+fn report_expires_at(report: &Report<EolStage>) -> Timestamp {
+    plus(report.at, report.value.lifetime())
+}
+
 /// Whether a connection's wormholes are still young, in one of the two
 /// stages of end of life, or probably gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -146,10 +163,11 @@ pub struct Estimate {
 /// [`EOL_1H_LIFETIME`] before it. A K162's lifetime is only used when the
 /// other end's type isn't known.
 ///
-/// Reported state always wins: a reported end of life makes the connection at
-/// least EOL 4h from the report on, EOL 1h from three hours after it, and
-/// caps expiry at the report time plus [`EOL_4H_LIFETIME`]. Each time is the
-/// earlier of the type's and the report's.
+/// Reported state always wins: a reported end of life caps expiry at the
+/// report time plus its stage's lifetime ([`EolStage::lifetime`]), so an EOL
+/// 4h report makes the connection at least EOL 4h from the report on and EOL
+/// 1h from three hours after it, and an EOL 1h report makes it EOL 1h from
+/// the report on. Each time is the earlier of the type's and the report's.
 ///
 /// Returns `None` for a collapsed connection, which has no estimate, and when
 /// neither a known hole type nor a reported end of life gives anything to go
@@ -195,7 +213,8 @@ pub fn signature_estimate(
 /// signature is expired and its unknown system hidden (spec #100 §2): the
 /// earliest of its first seen (`created_at`) plus its hole type's lifetime,
 /// or plus the longest lifetime of any type when no type is known (a K162
-/// counts as none), and [`EOL_4H_LIFETIME`] after an end-of-life report. Exact,
+/// counts as none), and an EOL report's time plus its stage's
+/// lifetime ([`EolStage::lifetime`]). Exact,
 /// with no early margin. It is worked out on read; nothing is stored.
 pub fn signature_expires_at(signature: &Signature, hole_types: &impl HoleTypes) -> Timestamp {
     let lifetime = signature
@@ -206,7 +225,7 @@ pub fn signature_expires_at(signature: &Signature, hole_types: &impl HoleTypes) 
         .map_or_else(|| hole_types.longest_lifetime(), |info| info.lifetime);
     let from_type = plus(signature.created_at, lifetime);
     match &signature.eol {
-        Some(report) => from_type.min(plus(report.at, EOL_4H_LIFETIME)),
+        Some(report) => from_type.min(report_expires_at(report)),
         None => from_type,
     }
 }
@@ -216,18 +235,18 @@ pub fn signature_expires_at(signature: &Signature, hole_types: &impl HoleTypes) 
 fn estimate_from(
     lifetime: Option<Duration>,
     first_seen: Timestamp,
-    eol: Option<&Report>,
+    eol: Option<&Report<EolStage>>,
     now: Timestamp,
 ) -> Option<Estimate> {
     let from_type = lifetime.map(|lifetime| plus(first_seen, lifetime));
-    let from_report = eol.map(|report| plus(report.at, EOL_4H_LIFETIME));
+    let from_report = eol.map(report_expires_at);
     let expires_at = match (from_type, from_report) {
         (Some(a), Some(b)) => a.min(b),
         (Some(e), None) | (None, Some(e)) => e,
         (None, None) => return None,
     };
-    // A report is only ever of EOL 4h, made at most four hours before
-    // expiry, so every stage counts back from the earlier expiry.
+    // A report caps expiry at its stage's lifetime after it, so every stage
+    // counts back from the earlier expiry.
     let eol4h_at = minus(expires_at, EOL_4H_LIFETIME);
     let eol1h_at = minus(expires_at, EOL_1H_LIFETIME);
     let status = if now >= expires_at {
@@ -505,6 +524,22 @@ mod tests {
         Report::new(at(hours), ActorId(vec![1]))
     }
 
+    fn eol_report(stage: EolStage, hours: i64) -> Report<EolStage> {
+        Report {
+            value: stage,
+            at: at(hours),
+            by: ActorId(vec![1]),
+        }
+    }
+
+    fn eol4h(hours: i64) -> Report<EolStage> {
+        eol_report(EolStage::Eol4h, hours)
+    }
+
+    fn eol1h(hours: i64) -> Report<EolStage> {
+        eol_report(EolStage::Eol1h, hours)
+    }
+
     #[test]
     fn a_collapsed_connection_has_no_estimate() {
         let mut c = connection(Some("H296"), Some("K162"));
@@ -515,7 +550,7 @@ mod tests {
     #[test]
     fn a_reported_eol_beats_a_fresh_estimate_and_caps_expiry() {
         let mut c = connection(Some("H296"), Some("K162"));
-        c.eol = Some(report(2));
+        c.eol = Some(eol4h(2));
         assert_eq!(
             estimate_at(&c, 3),
             Some(Estimate {
@@ -532,7 +567,7 @@ mod tests {
     #[test]
     fn a_reported_eol_keeps_an_earlier_estimated_expiry() {
         let mut c = connection(Some("H296"), Some("K162"));
-        c.eol = Some(report(22));
+        c.eol = Some(eol4h(22));
         assert_eq!(
             estimate_at(&c, 22),
             Some(Estimate {
@@ -550,10 +585,11 @@ mod tests {
         // the report's. The H296 is at EOL 1h from 23h; a report at 23h30
         // would give EOL 4h at 23h30, EOL 1h at 26h30 and expiry at 27h30.
         let mut c = connection(Some("H296"), Some("K162"));
-        c.eol = Some(Report::new(
-            Timestamp::from_unix_millis(T0 + 23 * HOUR + HOUR / 2),
-            ActorId(vec![1]),
-        ));
+        c.eol = Some(Report {
+            value: EolStage::Eol4h,
+            at: Timestamp::from_unix_millis(T0 + 23 * HOUR + HOUR / 2),
+            by: ActorId(vec![1]),
+        });
         assert_eq!(
             estimate_at(&c, 23),
             Some(Estimate {
@@ -570,7 +606,7 @@ mod tests {
         // The H296 is at EOL 4h from 20h and EOL 1h from 23h, an hour before
         // it expires. A report at 21h would put EOL 1h at 24h.
         let mut c = connection(Some("H296"), Some("K162"));
-        c.eol = Some(report(21));
+        c.eol = Some(eol4h(21));
         let e = estimate_at(&c, 21).unwrap();
         assert_eq!(e.status, LifeStatus::Eol4h);
         assert_eq!(e.eol1h_at, at(23));
@@ -580,7 +616,7 @@ mod tests {
     #[test]
     fn a_reported_eol_gives_an_estimate_without_a_hole_type() {
         let mut c = connection(None, None);
-        c.eol = Some(report(5));
+        c.eol = Some(eol4h(5));
         assert_eq!(
             estimate_at(&c, 5),
             Some(Estimate {
@@ -590,6 +626,31 @@ mod tests {
                 expires_at: at(9),
             })
         );
+    }
+
+    #[test]
+    fn a_reported_eol_1h_is_at_eol_1h_at_once_and_expires_an_hour_later() {
+        let mut c = connection(Some("H296"), Some("K162"));
+        c.eol = Some(eol1h(2));
+        assert_eq!(
+            estimate_at(&c, 2),
+            Some(Estimate {
+                status: LifeStatus::Eol1h,
+                eol4h_at: at(-1),
+                eol1h_at: at(2),
+                expires_at: at(3),
+            })
+        );
+        assert_eq!(estimate_at(&c, 3).unwrap().status, LifeStatus::Expired);
+    }
+
+    #[test]
+    fn a_reported_eol_1h_gives_an_estimate_without_a_hole_type() {
+        let mut c = connection(None, None);
+        c.eol = Some(eol1h(5));
+        let e = estimate_at(&c, 5).unwrap();
+        assert_eq!(e.status, LifeStatus::Eol1h);
+        assert_eq!(e.expires_at, at(6));
     }
 
     /// A wormhole signature in HOME first seen at `T0`, of hole type `hole`.
@@ -644,7 +705,7 @@ mod tests {
     #[test]
     fn a_reported_eol_on_a_signature_caps_its_estimate() {
         let mut s = signature(Some("H296"));
-        s.eol = Some(report(2));
+        s.eol = Some(eol4h(2));
         assert_eq!(
             signature_estimate_at(&s, 3),
             Some(Estimate {
@@ -660,8 +721,17 @@ mod tests {
         );
 
         let mut k162 = signature(Some("K162"));
-        k162.eol = Some(report(5));
+        k162.eol = Some(eol4h(5));
         assert_eq!(signature_estimate_at(&k162, 5).unwrap().expires_at, at(9));
+    }
+
+    #[test]
+    fn a_reported_eol_1h_on_a_signature_caps_its_estimate_at_an_hour() {
+        let mut s = signature(Some("H296"));
+        s.eol = Some(eol1h(2));
+        let e = signature_estimate_at(&s, 2).unwrap();
+        assert_eq!(e.status, LifeStatus::Eol1h);
+        assert_eq!(e.expires_at, at(3));
     }
 
     fn expired_at(s: &Signature) -> Timestamp {
@@ -685,16 +755,27 @@ mod tests {
     #[test]
     fn a_signature_expires_four_hours_after_an_eol_report_if_that_is_sooner() {
         let mut s = signature(Some("H296"));
-        s.eol = Some(report(2));
+        s.eol = Some(eol4h(2));
         assert_eq!(expired_at(&s), at(6));
 
         let mut untyped = signature(None);
-        untyped.eol = Some(report(10));
+        untyped.eol = Some(eol4h(10));
         assert_eq!(expired_at(&untyped), at(14));
 
         // A late report doesn't push expiry past the lifetime.
         let mut late = signature(Some("C247"));
-        late.eol = Some(report(14));
+        late.eol = Some(eol4h(14));
         assert_eq!(expired_at(&late), at(16));
+    }
+
+    #[test]
+    fn a_signature_expires_an_hour_after_an_eol_1h_report() {
+        let mut s = signature(Some("H296"));
+        s.eol = Some(eol1h(2));
+        assert_eq!(expired_at(&s), at(3));
+
+        let mut untyped = signature(None);
+        untyped.eol = Some(eol1h(10));
+        assert_eq!(expired_at(&untyped), at(11));
     }
 }

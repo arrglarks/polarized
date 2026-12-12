@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
-    ActiveMapView, ConnectionLine, ConnectionPick, LeadsTo, MapView, MassState, ScanGroup,
-    SignatureGroup, UiMapId, UnknownSystem, UtcMillis,
+    ActiveMapView, ConnectionLine, ConnectionPick, EolStage, LeadsTo, MapView, MassState,
+    ScanGroup, SignatureGroup, UiMapId, UnknownSystem, UtcMillis,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -206,12 +206,12 @@ async fn unknown_hole_types_and_bad_connections_are_refused() {
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::InvalidArgument);
     let e = shell
-        .report_eol(map.clone(), "nonsense".into())
+        .report_eol(map.clone(), "nonsense".into(), EolStage::Eol4h)
         .await
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::InvalidArgument);
     let e = shell
-        .report_eol(map.clone(), format!("{J105443}:30000142"))
+        .report_eol(map.clone(), format!("{J105443}:30000142"), EolStage::Eol4h)
         .await
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::InvalidArgument);
@@ -254,16 +254,52 @@ async fn reporting_eol_caps_expiry_at_report_time_plus_four_hours() {
         .await
         .unwrap();
 
-    shell.report_eol(map.clone(), conn.clone()).await.unwrap();
+    shell
+        .report_eol(map.clone(), conn.clone(), EolStage::Eol4h)
+        .await
+        .unwrap();
 
     let after = line(&shell).await;
-    let reported = after.reported.eol.unwrap().0;
+    let reported = after.reported.eol.unwrap().at.0;
     let estimate = after.estimate.unwrap();
     // A fresh hole reported EOL is EOL 4h from the report on, EOL 1h three
     // hours later.
     assert_eq!(estimate.eol4h_at.0, reported);
     assert_eq!(estimate.eol1h_at.0, reported + 3 * HOUR);
     assert_eq!(estimate.expires_at.0, reported + 4 * HOUR);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn reporting_eol_1h_puts_the_hole_at_eol_1h_and_expires_it_an_hour_later() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = with_connection(tmp.path()).await;
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("H296".into()))
+        .await
+        .unwrap();
+
+    shell
+        .report_eol(map.clone(), conn.clone(), EolStage::Eol1h)
+        .await
+        .unwrap();
+
+    let after = line(&shell).await;
+    let eol = after.reported.eol.unwrap();
+    assert_eq!(eol.stage, EolStage::Eol1h);
+    let estimate = after.estimate.unwrap();
+    assert_eq!(estimate.eol1h_at.0, eol.at.0);
+    assert_eq!(estimate.expires_at.0, eol.at.0 + HOUR);
+
+    // Reporting EOL 4h after it puts the hole back at EOL 4h.
+    shell
+        .report_eol(map.clone(), conn.clone(), EolStage::Eol4h)
+        .await
+        .unwrap();
+    let after = line(&shell).await;
+    let eol = after.reported.eol.unwrap();
+    assert_eq!(eol.stage, EolStage::Eol4h);
+    assert_eq!(after.estimate.unwrap().expires_at.0, eol.at.0 + 4 * HOUR);
     shell.shutdown().await;
 }
 
@@ -275,7 +311,10 @@ async fn clearing_eol_restores_the_estimate_from_the_hole_type() {
         .set_hole_type(map.clone(), conn.clone(), J123555, Some("H296".into()))
         .await
         .unwrap();
-    shell.report_eol(map.clone(), conn.clone()).await.unwrap();
+    shell
+        .report_eol(map.clone(), conn.clone(), EolStage::Eol4h)
+        .await
+        .unwrap();
 
     shell.clear_eol(map.clone(), conn.clone()).await.unwrap();
 
@@ -414,7 +453,7 @@ async fn an_unknown_systems_hole_type_and_reports_are_set_from_its_panel() {
         .await
         .unwrap();
     shell
-        .report_signature_eol(map.clone(), J123555, "ABC-123".into())
+        .report_signature_eol(map.clone(), J123555, "ABC-123".into(), EolStage::Eol4h)
         .await
         .unwrap();
     shell
@@ -428,7 +467,8 @@ async fn an_unknown_systems_hole_type_and_reports_are_set_from_its_panel() {
     let eol = u.reported.eol.expect("EOL was reported");
     assert_eq!(u.reported.mass.map(|m| m.mass), Some(MassState::Critical));
     // A reported EOL caps the 24 h lifetime at four hours from the report.
-    assert_eq!(u.estimate.unwrap().expires_at.0, eol.0 + 4 * HOUR);
+    assert_eq!(eol.stage, EolStage::Eol4h);
+    assert_eq!(u.estimate.unwrap().expires_at.0, eol.at.0 + 4 * HOUR);
 
     // A blank type clears it.
     shell
@@ -452,7 +492,7 @@ async fn an_unknown_system_takes_only_real_hole_types_and_real_signatures() {
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::InvalidArgument);
     let e = shell
-        .report_signature_eol(map.clone(), J123555, "XYZ-999".into())
+        .report_signature_eol(map.clone(), J123555, "XYZ-999".into(), EolStage::Eol4h)
         .await
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::InvalidArgument);
@@ -466,11 +506,33 @@ async fn an_unknown_system_takes_only_real_hole_types_and_real_signatures() {
 }
 
 #[tokio::test]
+async fn an_unknown_system_reported_eol_1h_expires_an_hour_later() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("H296".into()))
+        .await
+        .unwrap();
+
+    shell
+        .report_signature_eol(map.clone(), J123555, "ABC-123".into(), EolStage::Eol1h)
+        .await
+        .unwrap();
+
+    let u = unknown(&shell).await;
+    let eol = u.reported.eol.expect("EOL was reported");
+    assert_eq!(eol.stage, EolStage::Eol1h);
+    assert_eq!(u.expires_at.0, eol.at.0 + HOUR);
+    assert_eq!(u.estimate.unwrap().eol1h_at.0, eol.at.0);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
 async fn an_unknown_systems_eol_report_is_cleared_from_its_panel() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map) = with_unknown(tmp.path()).await;
     shell
-        .report_signature_eol(map.clone(), J123555, "ABC-123".into())
+        .report_signature_eol(map.clone(), J123555, "ABC-123".into(), EolStage::Eol4h)
         .await
         .unwrap();
 

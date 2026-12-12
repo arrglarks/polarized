@@ -5,11 +5,12 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
-    CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Epoch, GateGraph, Heads,
-    HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName, MapState, MappedJump,
-    MassState, PasteScope, PeerSyncState, Removal, Removed, Repoint, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses, SystemId, Timestamp,
-    cascade_removal, merge, missing_cascade, parse_scan, should_map_jump, signature_cascade,
+    CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, EolStage, Epoch,
+    GateGraph, Heads, HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName,
+    MapState, MappedJump, MassState, PasteScope, PeerSyncState, Removal, Removed, Repoint,
+    ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses,
+    SystemId, Timestamp, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
+    signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
@@ -542,8 +543,15 @@ impl Member {
         self.edit(move |doc| doc.set_first_seen(id, at)).await
     }
 
-    pub async fn report_eol(&self, id: ConnectionId, at: Timestamp) -> Result<(), MemberError> {
-        self.edit(move |doc| doc.report_eol(id, at)).await
+    /// Records an EOL report at `stage` on connection `id`: see
+    /// [`MapDocument::report_eol`].
+    pub async fn report_eol(
+        &self,
+        id: ConnectionId,
+        stage: EolStage,
+        at: Timestamp,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.report_eol(id, stage, at)).await
     }
 
     /// Clears connection `id`'s EOL report: see [`MapDocument::clear_eol`].
@@ -607,13 +615,14 @@ impl Member {
             .await
     }
 
-    /// Records an end-of-life report on wormhole signature `key`.
+    /// Records an EOL report at `stage` on wormhole signature `key`.
     pub async fn report_signature_eol(
         &self,
         key: SignatureKey,
+        stage: EolStage,
         at: Timestamp,
     ) -> Result<(), MemberError> {
-        self.edit(move |doc| doc.report_signature_eol(&key, at))
+        self.edit(move |doc| doc.report_signature_eol(&key, stage, at))
             .await
     }
 

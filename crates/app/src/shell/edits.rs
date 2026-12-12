@@ -198,15 +198,16 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Records that `connection` was seen at end of life just now.
+    /// Records that `connection` was seen at end-of-life `stage` just now.
     pub async fn report_eol(
         &self,
         map_id: UiMapId,
         connection: String,
+        stage: topic::EolStage,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         member
-            .report_eol(args::connection_id(&connection)?, now())
+            .report_eol(args::connection_id(&connection)?, stage.into(), now())
             .await?;
         Ok(())
     }
@@ -363,16 +364,19 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Records that the wormhole of signature `sig_id` in `system` was seen
-    /// at end of life just now.
+    /// at end-of-life `stage` just now.
     pub async fn report_signature_eol(
         &self,
         map_id: UiMapId,
         system: u32,
         sig_id: String,
+        stage: topic::EolStage,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
-        member.report_signature_eol(key, now()).await?;
+        member
+            .report_signature_eol(key, stage.into(), now())
+            .await?;
         Ok(())
     }
 

@@ -275,6 +275,26 @@ impl Report {
     }
 }
 
+/// The stage of end of life a member saw a wormhole at: **EOL 4h** (at most
+/// four hours left) or **EOL 1h** (at most one hour left). An EOL report
+/// carries it (ADR 0012).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EolStage {
+    Eol4h,
+    Eol1h,
+}
+
+impl Report<EolStage> {
+    /// How this report ranks against another EOL report of the same
+    /// wormhole (ADR 0012): the later report time wins, then the greater
+    /// reporter, then EOL 4h over EOL 1h, so every member picks the same.
+    pub fn cmp_latest(&self, other: &Self) -> std::cmp::Ordering {
+        let rank = |r: &Self| (r.at, r.by.0.clone(), r.value == EolStage::Eol4h);
+        rank(self).cmp(&rank(other))
+    }
+}
+
 /// A reported reduction in a wormhole's mass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -304,8 +324,9 @@ pub struct Connection {
     /// When the connection was first seen. Set when it is created; members may
     /// override it.
     pub first_seen: Timestamp,
-    /// A member saw it reach end of life.
-    pub eol: Option<Report>,
+    /// A member saw it at a stage of end of life: the one report with the
+    /// latest report time (ADR 0012).
+    pub eol: Option<Report<EolStage>>,
     /// A member saw its mass reduced or critical.
     pub mass: Option<Report<MassState>>,
     /// When and by whom the connection was reported collapsed. Written once.

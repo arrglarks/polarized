@@ -3,10 +3,10 @@
 //! connection founded on it that keeps the signature.
 
 use polarized_core::{
-    ActorId, CascadeError, Connection, ConnectionId, EditError, HoleType, Homes, MapDocument,
-    MapId, MapName, MassState, PeerSyncState, Removal, Removed, Repoint, ScanGroup, SigId,
-    Signature, SignatureGroup, SignatureKey, System, SystemId, Timestamp, founded_on, is_claimed,
-    repoint_cascade, unknown_systems,
+    ActorId, CascadeError, Connection, ConnectionId, EditError, EolStage, HoleType, Homes,
+    MapDocument, MapId, MapName, MassState, PeerSyncState, Removal, Removed, Repoint, ScanGroup,
+    SigId, Signature, SignatureGroup, SignatureKey, System, SystemId, Timestamp, founded_on,
+    is_claimed, repoint_cascade, unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -251,6 +251,64 @@ fn re_pointing_onto_an_open_hole_claims_it_and_undo_gives_it_up() {
     assert_eq!(given_up.removed_at, None, "it was on the map before");
     assert_eq!(given_up.wormhole_in(S).unwrap().sig_id, None);
     assert_eq!(founded_on(&state, &c.abc), Some(c.founded));
+}
+
+#[test]
+fn undoing_a_re_point_onto_an_open_hole_puts_back_the_eol_report_its_claim_replaced() {
+    let mut c = chain();
+    c.doc.add_system(X, t(4_000)).unwrap();
+    let open = c.doc.add_connection(S, X, t(4_000)).unwrap();
+    c.doc.report_eol(open, EolStage::Eol4h, t(5_000)).unwrap();
+    c.doc
+        .report_signature_eol(&c.abc, EolStage::Eol1h, t(6_000))
+        .unwrap();
+    let was = c.doc.state().unwrap().connections[&open].eol.clone();
+    let onto = Repoint::To {
+        target: X,
+        onto: Some(open),
+    };
+
+    let removed = c
+        .doc
+        .repoint_founding(&c.abc, onto, t(9_000))
+        .unwrap()
+        .unwrap();
+    let claimed = &c.doc.state().unwrap().connections[&open];
+    assert_eq!(
+        claimed.eol.as_ref().map(|r| (r.value, r.at)),
+        Some((EolStage::Eol1h, t(6_000))),
+        "the claim carries the signature's later report"
+    );
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_eq!(c.doc.state().unwrap().connections[&open].eol, was);
+}
+
+#[test]
+fn undoing_a_re_point_keeps_an_eol_report_made_on_the_hole_since() {
+    let mut c = chain();
+    c.doc.add_system(X, t(4_000)).unwrap();
+    let open = c.doc.add_connection(S, X, t(4_000)).unwrap();
+    c.doc.report_eol(open, EolStage::Eol4h, t(5_000)).unwrap();
+    c.doc
+        .report_signature_eol(&c.abc, EolStage::Eol1h, t(6_000))
+        .unwrap();
+    let onto = Repoint::To {
+        target: X,
+        onto: Some(open),
+    };
+    let removed = c
+        .doc
+        .repoint_founding(&c.abc, onto, t(9_000))
+        .unwrap()
+        .unwrap();
+    c.doc.report_eol(open, EolStage::Eol4h, t(9_500)).unwrap();
+    let since = c.doc.state().unwrap().connections[&open].eol.clone();
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_eq!(c.doc.state().unwrap().connections[&open].eol, since);
 }
 
 #[test]
@@ -775,7 +833,7 @@ struct BroughtBack {
     removed: Removed,
 }
 
-/// S – T gets EOL, mass and collapsed reports, a hole type in T, and
+/// S – T gets EOL 1h, mass and collapsed reports, a hole type in T, and
 /// YYY-111 in T claimed onto its far end. Re-pointing ABC-123 to X at
 /// 5 000 removes it, and re-pointing ABC-123 back to T at 9 000 brings it
 /// back from removed.
@@ -796,7 +854,9 @@ fn brought_back() -> BroughtBack {
     c.doc
         .set_hole_type(c.founded, T, Some(&HoleType::parse("K162").unwrap()))
         .unwrap();
-    c.doc.report_eol(c.founded, t(3_600)).unwrap();
+    c.doc
+        .report_eol(c.founded, EolStage::Eol1h, t(3_600))
+        .unwrap();
     c.doc
         .report_mass(c.founded, MassState::Reduced, t(3_700))
         .unwrap();
@@ -832,6 +892,11 @@ fn undoing_a_re_point_onto_a_removed_hole_puts_it_back_as_it_was() {
 
     let state = c.doc.state().unwrap();
     assert_eq!(state.connections[&c.founded], was);
+    assert_eq!(
+        state.connections[&c.founded].eol.as_ref().map(|r| r.value),
+        Some(EolStage::Eol1h),
+        "the EOL report keeps its stage"
+    );
     assert!(is_claimed(&state, &yyy));
 }
 

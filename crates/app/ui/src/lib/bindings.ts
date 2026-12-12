@@ -138,8 +138,8 @@ export const commands = {
 	 *  claiming nothing.
 	 */
 	dismissSignaturePrompt: (mapId: MapId, connection: string, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_signature_prompt", { mapId, connection, systemId }, options),
-	/**  Records that a connection was seen at end of life just now. */
-	reportEol: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_eol", { mapId, connection }, options),
+	/**  Records that a connection was seen at end-of-life `stage` just now. */
+	reportEol: (mapId: MapId, connection: string, stage: EolStage, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_eol", { mapId, connection, stage }, options),
 	/**  Clears a connection's EOL report, whoever made it (#113). */
 	clearEol: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_eol", { mapId, connection }, options),
 	/**  Records that a connection's mass was seen reduced or critical just now. */
@@ -151,9 +151,9 @@ export const commands = {
 	setSignatureHole: (mapId: MapId, systemId: number, sigId: string, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_hole", { mapId, systemId, sigId, holeType }, options),
 	/**
 	 *  Records that an unknown system's wormhole (signature `sig_id` in
-	 *  `system_id`) was seen at end of life just now.
+	 *  `system_id`) was seen at end-of-life `stage` just now.
 	 */
-	reportSignatureEol: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_signature_eol", { mapId, systemId, sigId }, options),
+	reportSignatureEol: (mapId: MapId, systemId: number, sigId: string, stage: EolStage, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_signature_eol", { mapId, systemId, sigId, stage }, options),
 	/**
 	 *  Clears the EOL report on an unknown system's wormhole (signature
 	 *  `sig_id` in `system_id`), whoever made it (#113).
@@ -356,6 +356,19 @@ export type ConnectionPick =
 { kind: "Existing"; connection_id: string } | 
 /**  A new connection, founded on the signature. */
 { kind: "New" };
+
+/**  A reported end of life: the stage seen, and when (ADR 0012). */
+export type EolReport = {
+	stage: EolStage,
+	at: UtcMillis,
+};
+
+/**  The stage of end of life a wormhole was seen at in game. */
+export type EolStage = 
+/**  At most four hours left. */
+"Eol4h" | 
+/**  At most one hour left. */
+"Eol1h";
 
 /**  What sort of failure a [`CommandError`] is. */
 export type ErrorKind = 
@@ -854,8 +867,7 @@ export type RepointPreview = {
 
 /**  A connection's reported state. */
 export type Reported = {
-	/**  When end of life was reported. */
-	eol: UtcMillis | null,
+	eol: EolReport | null,
 	mass: MassReport | null,
 	/**  When the connection was marked collapsed. */
 	collapsed: UtcMillis | null,
@@ -866,8 +878,7 @@ export type ScanGroup = "Signature" | "Anomaly";
 
 /**  What members reported of a wormhole that nobody has jumped through yet. */
 export type SeenReports = {
-	/**  When end of life was reported. */
-	eol: UtcMillis | null,
+	eol: EolReport | null,
 	mass: MassReport | null,
 };
 
@@ -914,11 +925,11 @@ export type SignatureLine = {
 	 */
 	expires_at: UtcMillis | null,
 	/**
-	 *  For an unclaimed Wormhole-group signature, when EOL was reported on
-	 *  it: the row offers to clear the report (#113), even once expired,
-	 *  as its unknown system can no longer be opened. `null` otherwise.
+	 *  For an unclaimed Wormhole-group signature, its EOL report: the row
+	 *  names its stage and offers to clear it (#113), even once expired, as
+	 *  its unknown system can no longer be opened. `null` otherwise.
 	 */
-	eol_reported: UtcMillis | null,
+	eol_reported: EolReport | null,
 	/**
 	 *  For a conflicting claim (spec #100 §9): every visible connection
 	 *  claiming it, ordered by connection ID, a hole the view merges once.
@@ -1046,8 +1057,9 @@ export type UnknownSystem = {
 	first_seen: UtcMillis,
 	/**
 	 *  When the signature expires: the earliest of first seen plus its hole
-	 *  type's lifetime (the longest of any type when none is known) and
-	 *  four hours after an EOL report, exactly (spec #100 §2). From then on
+	 *  type's lifetime (the longest of any type when none is known) and an
+	 *  EOL report's time plus what its stage allows (four hours or one
+	 *  hour), exactly (spec #100 §2). From then on
 	 *  the unknown system is hidden: no ghost card, no line. Like
 	 *  [`EstimateTimes`], the UI compares it with its clock.
 	 */

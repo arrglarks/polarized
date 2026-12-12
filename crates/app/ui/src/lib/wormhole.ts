@@ -3,7 +3,7 @@
  * estimate into absolute times (ADR 0008); the UI only compares them with
  * its own clock, so time passing never needs a push.
  */
-import type { EstimateTimes, MassReport, MassState } from "./bindings";
+import type { EolStage, EstimateTimes, MassReport, MassState } from "./bindings";
 
 /**
  * A wormhole's line on the map: a connection's (`ConnectionLine`), or the
@@ -90,6 +90,11 @@ export function lifetimeText(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+/** An end-of-life stage as the game shows it: `EOL 4h` or `EOL 1h`. */
+export function eolStageText(stage: EolStage): string {
+  return stage === "Eol1h" ? "EOL 1h" : "EOL 4h";
 }
 
 /** A mass, as `3.3B kg` or `375M kg`. */

@@ -117,7 +117,8 @@ pub fn open_connections(state: &MapState, system: SystemId, target: SystemId) ->
 /// The one connection that bare entry `a` and its signature-keyed twin `b`
 /// (in either order) are shown as: the signature-keyed ID, the earliest first
 /// seen, each side's sig and hole type from whichever has one, the newest
-/// EOL and mass reports, and the earliest collapse.
+/// EOL and mass reports (an EOL report by [`Report::cmp_latest`]), and the
+/// earliest collapse.
 pub fn merged_connection(a: &Connection, b: &Connection) -> Connection {
     let (keyed, bare) = if a.id.founding_signature().is_some() {
         (a, b)
@@ -133,7 +134,12 @@ pub fn merged_connection(a: &Connection, b: &Connection) -> Connection {
         low_wormhole: side(&keyed.low_wormhole, &bare.low_wormhole),
         high_wormhole: side(&keyed.high_wormhole, &bare.high_wormhole),
         first_seen: keyed.first_seen.min(bare.first_seen),
-        eol: newest(&keyed.eol, &bare.eol),
+        eol: match (&keyed.eol, &bare.eol) {
+            (Some(k), Some(b)) => Some(std::cmp::max_by(k.clone(), b.clone(), |x, y| {
+                x.cmp_latest(y)
+            })),
+            (k, b) => k.clone().or_else(|| b.clone()),
+        },
         mass: newest(&keyed.mass, &bare.mass),
         collapsed: match (&keyed.collapsed, &bare.collapsed) {
             (Some(k), Some(b)) => Some(if b.at < k.at { b } else { k }.clone()),

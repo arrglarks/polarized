@@ -4,10 +4,16 @@
   // same controls as a connection's "Seen in game". Opening it doesn't
   // change the selected system, so pastes still go to the system the
   // signature is in.
-  import { commands, type MapId, type MassState, type UnknownSystem } from "./bindings";
+  import {
+    commands,
+    type EolStage,
+    type MapId,
+    type MassState,
+    type UnknownSystem,
+  } from "./bindings";
   import { clock } from "./clock.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
-  import { connectionLabel, lifeState } from "./wormhole";
+  import { connectionLabel, eolStageText, lifeState } from "./wormhole";
 
   let {
     mapId,
@@ -45,6 +51,12 @@
     event.preventDefault();
     run(() =>
       commands.setSignatureHole(mapId, unknown.system, unknown.sig_id, holeType),
+    );
+  }
+
+  function reportEol(stage: EolStage) {
+    run(() =>
+      commands.reportSignatureEol(mapId, unknown.system, unknown.sig_id, stage),
     );
   }
 
@@ -86,7 +98,7 @@
     <dd>
       {unknown.reported.eol === null
         ? "not reported"
-        : `reported ${when(unknown.reported.eol)}`}
+        : `${eolStageText(unknown.reported.eol.stage)} reported ${when(unknown.reported.eol.at)}`}
     </dd>
     <dt>Mass</dt>
     <dd>
@@ -104,14 +116,8 @@
   <section>
     <h3>Seen in game</h3>
     <div class="actions">
-      <button
-        onclick={() =>
-          run(() =>
-            commands.reportSignatureEol(mapId, unknown.system, unknown.sig_id),
-          )}
-      >
-        EOL
-      </button>
+      <button onclick={() => reportEol("Eol4h")}>EOL 4h</button>
+      <button onclick={() => reportEol("Eol1h")}>EOL 1h</button>
       {#if unknown.reported.eol !== null}
         <button
           onclick={() =>
