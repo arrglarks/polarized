@@ -14,6 +14,7 @@ import {
   ghost,
   ghostLine,
   createMap,
+  hasClass,
   signatureRow,
   waitForColours,
   waitForGhosts,
@@ -22,11 +23,6 @@ import {
 } from "../lib/ui.js";
 
 const JITA = 30000142;
-
-/** Whether `element`'s class list has `name`. */
-async function hasClass(element, name) {
-  return (await element.getAttribute("class")).split(" ").includes(name);
-}
 
 appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown-systems", async (app, browser) => {
   await createMap(browser, "Ghosts");

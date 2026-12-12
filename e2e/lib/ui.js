@@ -176,6 +176,11 @@ export async function waitForGhosts(browser, ids, timeout = 10000) {
   );
 }
 
+/** Whether `element`'s class list has `name`. */
+export async function hasClass(element, name) {
+  return ((await element.getAttribute("class")) ?? "").split(" ").includes(name);
+}
+
 /** The row of signature `sig` in the open system panel's list. */
 export function signatureRow(browser, sig) {
   return browser.$(
