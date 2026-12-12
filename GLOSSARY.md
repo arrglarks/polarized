@@ -64,6 +64,10 @@ _Avoid_: Root signature, linked signature
 The claimed signature a connection was created from, which is part of that connection's identity. It can't be un-claimed, only pointed at a different system. A connection mapped from a jump has none.
 _Avoid_: Root signature, origin signature
 
+**Re-point**:
+Pointing a founding signature at a different system, onto a new hole or onto an open end of a connection already on the map. Everything beyond the old hole that no home still reaches is removed with it.
+_Avoid_: Re-target, re-link
+
 **Conflicting claim**:
 A wormhole signature that members, without seeing each other's edits, have claimed for more than one connection still on the map. The map shows it to every member until one of them keeps one claim or none.
 _Avoid_: Duplicate claim, double claim
