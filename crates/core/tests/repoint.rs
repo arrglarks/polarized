@@ -331,11 +331,15 @@ fn undoing_a_re_point_onto_a_system_not_on_the_map_takes_it_off_again() {
 /// X on the map, labelled, noted, pinned and with a signature, then
 /// removed at 5 000.
 fn with_removed_x(c: &mut Chain) {
-    with_removed_x_pinned(c, true);
+    removed_x_with_pin(c, true);
 }
 
-/// [`with_removed_x`], pinned or not.
-fn with_removed_x_pinned(c: &mut Chain, pinned: bool) {
+/// [`with_removed_x`], but never pinned.
+fn with_removed_unpinned_x(c: &mut Chain) {
+    removed_x_with_pin(c, false);
+}
+
+fn removed_x_with_pin(c: &mut Chain, pinned: bool) {
     c.doc
         .put_system(&System {
             label: Some("staging".into()),
@@ -578,7 +582,7 @@ fn pin_x(doc: &mut MapDocument) {
 
 #[test]
 fn a_system_another_member_pinned_concurrently_stays_after_undo() {
-    stays_after_concurrent_use(|c| with_removed_x_pinned(c, false), pin_x);
+    stays_after_concurrent_use(with_removed_unpinned_x, pin_x);
 }
 
 #[test]
@@ -603,4 +607,16 @@ fn a_system_another_member_connected_concurrently_stays_after_undo() {
     stays_after_concurrent_use(with_removed_x, |doc| {
         doc.add_connection(H, X, t(9_500)).unwrap();
     });
+}
+
+#[test]
+#[ignore = "gap: the re-point takes U off the map, so X – U isn't shown when \
+            undo judges use, though undo brings U back"]
+fn a_system_another_member_connected_concurrently_to_one_the_re_point_took_stays_after_undo() {
+    assert!(shown_after_concurrent_use(
+        |_| {},
+        |doc| {
+            doc.add_connection(X, U, t(9_500)).unwrap();
+        }
+    ));
 }
