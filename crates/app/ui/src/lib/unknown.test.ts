@@ -16,6 +16,7 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
     expires_at: T0 + 48 * H,
     reported: { eol: null, mass: null },
     estimate: null,
+    size: null,
     ...over,
   };
 }
@@ -55,6 +56,16 @@ describe("the line to an unknown system", () => {
     });
     expect(connectionLabel(u, T0 + 15 * H, { onMap: true })).toBe("reduced");
     expect(connectionLabel(u, T0 + 16 * H, { onMap: true })).toBe("EOL in 4h 00m · reduced");
+  });
+
+  test("on the map, starts with its signature's size", () => {
+    const u = unknown({ hole_type: "H296", size: "XL" });
+    expect(connectionLabel(u, T0, { onMap: true })).toBe("XL");
+    const reduced = unknown({
+      size: "XL",
+      reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
+    });
+    expect(connectionLabel(reduced, T0, { onMap: true })).toBe("XL · reduced");
   });
 
   test("has no label with nothing to go on", () => {

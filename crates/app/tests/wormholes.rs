@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
     ActiveMapView, ConnectionLine, ConnectionPick, EolStage, LeadsTo, MapView, MassState,
-    ScanGroup, SignatureGroup, UiMapId, UnknownSystem, UtcMillis,
+    ScanGroup, SignatureGroup, Size, UiMapId, UnknownSystem, UtcMillis,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -918,5 +918,62 @@ async fn leads_to_re_points_a_sig_claimed_later_but_not_a_founding_one() {
         LeadsTo::Previewing,
         "a founding sig is re-pointed by a cascade removal"
     );
+    shell.shutdown().await;
+}
+
+// ----- A connection's size (#153) -----
+
+#[tokio::test]
+async fn a_connections_size_comes_from_its_end_that_is_not_a_k162() {
+    for (h296_end, k162_end) in [(J123555, J105443), (J105443, J123555)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (shell, map, conn) = with_connection(tmp.path()).await;
+        assert_eq!(line(&shell).await.size, None, "no hole type is known");
+
+        shell
+            .set_hole_type(map.clone(), conn.clone(), k162_end, Some("K162".into()))
+            .await
+            .unwrap();
+        assert_eq!(line(&shell).await.size, None, "a lone K162 has no size");
+
+        shell
+            .set_hole_type(map.clone(), conn.clone(), h296_end, Some("H296".into()))
+            .await
+            .unwrap();
+        let l = line(&shell).await;
+        assert_eq!(l.size, Some(Size::Xl));
+        let h296 = if l.a_wormhole.system == h296_end {
+            &l.a_wormhole
+        } else {
+            &l.b_wormhole
+        };
+        assert_eq!(h296.details.as_ref().unwrap().size, Size::Xl);
+
+        shell
+            .mark_collapsed(map.clone(), conn.clone())
+            .await
+            .unwrap();
+        assert_eq!(line(&shell).await.size, None, "a collapsed one has none");
+        shell.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_system_has_its_signatures_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    assert_eq!(unknown(&shell).await.size, None, "no hole type");
+
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("H296".into()))
+        .await
+        .unwrap();
+    assert_eq!(unknown(&shell).await.size, Some(Size::Xl));
+
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("K162".into()))
+        .await
+        .unwrap();
+    assert_eq!(unknown(&shell).await.size, None, "a K162");
     shell.shutdown().await;
 }

@@ -3,7 +3,8 @@
 // starts a fixed 4 h before expiry (#140). The line shows "EOL in" only once
 // EOL is within 4 h (#93); the panel always does. EOL 4h shows in yellow,
 // EOL 1h in red (#141). EOL 1h can be reported too, and a newer report
-// replaces it whatever its stage (#137).
+// replaces it whatever its stage (#137). The line's label starts with the
+// connection's size (#153).
 
 import { appTest } from "../lib/harness.js";
 import {
@@ -47,17 +48,20 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   await (await end.$(".//label[contains(., 'Type')]/input")).setValue("B274");
   await (await end.$("button=Save")).click();
   await waitForText(browser, status, /^EOL in 19h 5\dm$/);
-  // EOL is ~20 h off, more than 4 h: no label on the line.
-  assert.equal(await (await browser.$(".connection-label")).isExisting(), false);
+  // A B274 lets through up to 375M kg: size L (#153), on the line and with
+  // the hole type's facts in the panel.
+  assert.match(await end.getText(), /· jump 375M kg \(L\)/);
+  // EOL is ~20 h off, more than 4 h: the line shows only its size.
+  const label = await browser.$(".connection-label");
+  await label.waitForExist({ timeoutMsg: "the line's size didn't appear" });
+  await waitForText(browser, label, /^L$/);
   await app.shot("hole-type");
 
   // A reported EOL expires 4 h after the report, well before the B274's
-  // lifetime runs out, and the line's countdown appears.
+  // lifetime runs out, and the line's countdown appears after the size.
   await (await connectionPanel.$("button=EOL 4h")).click();
   await waitForText(browser, status, /^EOL · 3h 59m$/);
-  const label = await browser.$(".connection-label");
-  await label.waitForExist({ timeoutMsg: "the line's countdown didn't appear" });
-  await waitForText(browser, label, /^EOL · 3h 59m$/);
+  await waitForText(browser, label, /^L · EOL · 3h 59m$/);
   assert.match(await connectionPanel.getText(), /EOL 4h reported/);
   // Freshly reported, it is EOL 4h: yellow on the line, label and panel.
   await waitForLineColours(browser, "--eol-4h");
@@ -65,7 +69,7 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
 
   // Reported EOL 1h, it expires within the hour and is red at once.
   await (await connectionPanel.$("button=EOL 1h")).click();
-  await waitForText(browser, label, /^EOL · (59m \d\ds|1h 00m)$/);
+  await waitForText(browser, label, /^L · EOL · (59m \d\ds|1h 00m)$/);
   await waitForText(browser, connectionPanel, /EOL 1h reported/);
   await waitForLineColours(browser, "--eol-1h");
   await app.shot("eol-1h-reported");
@@ -90,31 +94,30 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   const reopenedStatus = await reopened.$("[role=status]");
 
   // Clearing the report (#113) puts the estimate back on the hole type:
-  // EOL ~20 h off again, so the line's countdown goes.
+  // EOL ~20 h off again, so the line's countdown goes and its size stays.
   await (await reopened.$("button=Clear EOL")).click();
   await waitForText(browser, reopenedStatus, /^EOL in 19h 5\dm$/);
   assert.doesNotMatch(await reopened.getText(), /EOL \dh reported/);
   assert.equal(await (await reopened.$("button=Clear EOL")).isExisting(), false);
-  await label.waitForExist({ reverse: true, timeoutMsg: "the line's countdown stayed" });
+  await waitForText(browser, label, /^L$/);
   await app.shot("eol-cleared");
 
   // First seen 17 h ago: EOL is ~3 h off, within 4 h, so the line counts
   // down to it.
   await setFirstSeen(browser, reopened, 17 * 60);
   await waitForText(browser, reopenedStatus, /^EOL in (2h 5\d|3h 00)m$/);
-  await label.waitForExist({ timeoutMsg: "the line's countdown didn't come back" });
-  await waitForText(browser, label, /^EOL in (2h 5\d|3h 00)m$/);
+  await waitForText(browser, label, /^L · EOL in (2h 5\d|3h 00)m$/);
   await app.shot("eol-within-4-hours");
 
   // First seen 23 h 30 m ago: the hole is at end of life by its type alone,
   // and in the last hour the countdown shows seconds.
   await setFirstSeen(browser, reopened, 23 * 60 + 30);
-  const first = await waitForText(browser, label, /^EOL · (29m \d\d|30m 00)s$/);
+  const first = await waitForText(browser, label, /^L · EOL · (29m \d\d|30m 00)s$/);
   await browser.waitUntil(async () => (await label.getText()) !== first, {
     timeout: 3000,
     timeoutMsg: "the countdown didn't tick",
   });
-  assert.match(await label.getText(), /^EOL · 29m \d\ds$/);
+  assert.match(await label.getText(), /^L · EOL · 29m \d\ds$/);
   // Under an hour left: EOL 1h, red everywhere the yellow was.
   await waitForLineColours(browser, "--eol-1h");
   await app.shot("eol-last-30-minutes");

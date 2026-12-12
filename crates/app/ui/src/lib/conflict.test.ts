@@ -50,6 +50,7 @@ function line(a: boolean, b: boolean): ConnectionLine {
     first_seen: 0,
     reported: { eol: null, mass: null, collapsed: null },
     estimate: null,
+    size: null,
   };
 }
 
