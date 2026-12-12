@@ -620,11 +620,14 @@ fn a_system_another_member_connected_concurrently_to_one_the_re_point_took_stays
 
 #[test]
 fn a_connection_from_before_x_was_removed_is_no_use_when_undo_brings_its_far_end_back() {
-    // X – U hides with X, then with U too once the re-point takes U. Undo
-    // brings U back, but X – U is what X had before: X comes off again.
+    // X – U hides with X, then is marked removed with U once the re-point
+    // takes U: collapsed, it doesn't link U back to the home through X. Undo
+    // clears that mark and brings U back, but X – U is what X had before,
+    // unchanged since: X comes off again.
     let mut c = chain();
     c.doc.add_system(X, t(4_000)).unwrap();
-    c.doc.add_connection(X, U, t(4_000)).unwrap();
+    let xu = c.doc.add_connection(X, U, t(4_000)).unwrap();
+    c.doc.mark_collapsed(xu, t(4_500)).unwrap();
     c.doc
         .remove(
             &Removal {
@@ -635,6 +638,7 @@ fn a_connection_from_before_x_was_removed_is_no_use_when_undo_brings_its_far_end
         )
         .unwrap();
     let removed = repoint_to(&mut c, X);
+    assert!(!on_map(&c.doc, U), "the re-point takes U");
 
     c.doc.undo_removal(&removed).unwrap();
 

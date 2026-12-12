@@ -1013,8 +1013,8 @@ impl MapDocument {
     ///   connection, the same end in it of the new hole, no signature in it
     ///   added, changed or deleted, and the same label, notes and pin. What
     ///   it had from before it was removed isn't a use, and neither is what
-    ///   this undo restores. A connection added since is a use even if it
-    ///   shows only once this undo brings its far end back.
+    ///   this undo restores. A connection added or changed since is a use
+    ///   even if it shows only once this undo brings its far end back.
     ///
     /// What is skipped is skipped silently. A record from another epoch is
     /// refused with [`EditError::OtherEpoch`] and nothing is written.
@@ -1972,9 +1972,10 @@ fn used_since(
     if !shown_to(now).is_subset(&shown_then) {
         return true;
     }
+    // Changed is judged on `now`, so the marks undo clears aren't a change.
     shown_to(restored)
         .difference(&shown_then)
-        .any(|id| then.connections.get(id) != restored.connections.get(id))
+        .any(|id| then.connections.get(id) != now.connections.get(id))
 }
 
 fn signature_entity(key: &SignatureKey) -> String {
