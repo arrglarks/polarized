@@ -445,6 +445,10 @@ pub struct MapView {
     /// #100 §4.3, §6.5). They are this installation's own, never part of
     /// the map, and none of them blocks anything.
     pub prompts: Vec<SignaturePrompt>,
+    /// The classes a member can set by hand on an unknown system (#171),
+    /// in the order offered, as in [`SystemCard::class`]: `HS`, `LS`, `NS`,
+    /// `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
+    pub classes: Vec<String>,
 }
 
 /// A non-blocking question about which signature is the hole of a

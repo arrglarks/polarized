@@ -1,8 +1,8 @@
 // #102 and #103: a pasted wormhole signature gets an unknown system on its
 // far side, a dashed ghost card with a dashed line. Clicking it opens its
 // own panel without changing the selected system, a class (#171) or hole
-// type set there shows on the card, and removing the signature takes the ghost with it,
-// at once and with no toast.
+// type set there shows on the card, and removing the signature takes the
+// ghost with it, at once and with no toast.
 
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste, wormholeScan } from "../lib/scans.js";

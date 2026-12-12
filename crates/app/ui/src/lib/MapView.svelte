@@ -372,6 +372,7 @@
       <UnknownPanel
         mapId={view.map_id}
         {unknown}
+        classes={view.classes}
         systemName={nameOf(unknown.system)}
         onSelectSystem={() => select(unknown.system)}
         onClose={() => (openUnknown = null)}

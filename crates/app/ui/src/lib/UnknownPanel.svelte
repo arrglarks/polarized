@@ -13,12 +13,12 @@
   } from "./bindings";
   import { clock } from "./clock.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
-  import { CLASSES } from "./unknown";
   import { connectionLabel, eolStageText, lifeState } from "./wormhole";
 
   let {
     mapId,
     unknown,
+    classes,
     systemName,
     onSelectSystem,
     onClose,
@@ -26,6 +26,8 @@
   }: {
     mapId: MapId;
     unknown: UnknownSystem;
+    /** The classes that can be set by hand, from the view (`MapView.classes`). */
+    classes: string[];
     systemName: string;
     onSelectSystem: () => void;
     onClose: () => void;
@@ -110,7 +112,7 @@
         onchange={setClass}
       >
         <option value="">not known</option>
-        {#each CLASSES as c (c)}
+        {#each classes as c (c)}
           <option value={c}>{c}</option>
         {/each}
       </select>

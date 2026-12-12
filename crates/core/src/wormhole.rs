@@ -75,7 +75,7 @@ pub enum TargetClass {
 
 impl TargetClass {
     /// Every class, in the order a member picks from: `HS`, `LS`, `NS`,
-    /// `Pochven`, `Thera`, then `C1` to `C6`, `C13` and `C14` to `C18`.
+    /// `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
     pub fn all() -> impl Iterator<Item = TargetClass> {
         [
             Self::HighSec,

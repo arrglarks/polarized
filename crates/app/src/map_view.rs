@@ -115,6 +115,7 @@ pub(crate) fn build(
         selected,
         removal: None,
         prompts: Vec::new(),
+        classes: TargetClass::all().map(TargetClass::short_name).collect(),
     }
 }
 
@@ -698,6 +699,18 @@ mod tests {
 
     fn id(a: SystemId, b: SystemId) -> polarized_runtime::ConnectionId {
         polarized_runtime::ConnectionId::new(a, b).unwrap()
+    }
+
+    #[test]
+    fn the_view_offers_every_class_an_unknown_system_can_be_set_to() {
+        let v = view(&chain(), None);
+        assert_eq!(
+            v.classes,
+            [
+                "HS", "LS", "NS", "Pochven", "Thera", "C1", "C2", "C3", "C4", "C5", "C6", "C13",
+                "C14", "C15", "C16", "C17", "C18",
+            ]
+        );
     }
 
     #[test]

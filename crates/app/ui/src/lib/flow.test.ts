@@ -73,6 +73,7 @@ const view: MapView = {
   selected: null,
   removal: null,
   prompts: [],
+  classes: [],
 };
 
 describe("flowGraph", () => {

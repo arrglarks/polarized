@@ -6,30 +6,6 @@
 import type { UnknownSystem } from "./bindings";
 import { unknownKey } from "./layout";
 
-/**
- * The classes a member can set by hand on the unknown-system panel (#171),
- * in the order offered, by the short names Rust takes and sends.
- */
-export const CLASSES = [
-  "HS",
-  "LS",
-  "NS",
-  "Pochven",
-  "Thera",
-  "C1",
-  "C2",
-  "C3",
-  "C4",
-  "C5",
-  "C6",
-  "C13",
-  "C14",
-  "C15",
-  "C16",
-  "C17",
-  "C18",
-] as const;
-
 /** The badge: the class it leads into, or `?` if not known. */
 export function ghostBadge(u: UnknownSystem): string {
   return u.leads_to ?? "?";

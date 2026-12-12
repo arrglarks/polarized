@@ -604,6 +604,12 @@ export type MapView = {
 	 *  the map, and none of them blocks anything.
 	 */
 	prompts: SignaturePrompt[],
+	/**
+	 *  The classes a member can set by hand on an unknown system (#171),
+	 *  in the order offered, as in [`SystemCard::class`]: `HS`, `LS`, `NS`,
+	 *  `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
+	 */
+	classes: string[],
 };
 
 /**
