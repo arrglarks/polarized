@@ -482,6 +482,68 @@ async fn an_unknown_systems_hole_type_and_reports_are_set_from_its_panel() {
 }
 
 #[tokio::test]
+async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    let set_class = |class: Option<&str>| {
+        shell.set_signature_class(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            class.map(str::to_owned),
+        )
+    };
+
+    set_class(Some("C3")).await.unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.leads_to.as_deref(), Some("C3"));
+    assert!(!u.class_from_hole_type);
+    assert_eq!(u.estimate, None, "a hand-set class gives no estimate");
+
+    // The hole type's class wins while it gives one.
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("H296".into()))
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.leads_to.as_deref(), Some("C5"));
+    assert!(u.class_from_hole_type);
+
+    // A K162 gives none, so the hand-set class counts again.
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("K162".into()))
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.leads_to.as_deref(), Some("C3"));
+    assert!(!u.class_from_hole_type);
+
+    // "not known" clears it.
+    set_class(None).await.unwrap();
+    assert_eq!(unknown(&shell).await.leads_to, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unknown_system_takes_only_real_classes_and_real_signatures() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    let e = shell
+        .set_signature_class(map.clone(), J123555, "ABC-123".into(), Some("C7".into()))
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    let e = shell
+        .set_signature_class(map.clone(), J123555, "XYZ-999".into(), Some("C3".into()))
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    assert_eq!(unknown(&shell).await.leads_to, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
 async fn an_unknown_system_takes_only_real_hole_types_and_real_signatures() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map) = with_unknown(tmp.path()).await;

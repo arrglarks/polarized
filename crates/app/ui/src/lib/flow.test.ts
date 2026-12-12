@@ -74,6 +74,7 @@ const view: MapView = {
   selected: null,
   removal: null,
   prompts: [],
+  classes: [],
 };
 
 describe("flowGraph", () => {
@@ -135,6 +136,7 @@ describe("unknown systems", () => {
     sig_id: "ABC-123",
     hole_type: null,
     leads_to: null,
+    class_from_hole_type: false,
     first_seen: 0,
     expires_at: 1000,
     reported: { eol: null, mass: null },

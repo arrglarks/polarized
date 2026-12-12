@@ -445,6 +445,10 @@ pub struct MapView {
     /// #100 §4.3, §6.5). They are this installation's own, never part of
     /// the map, and none of them blocks anything.
     pub prompts: Vec<SignaturePrompt>,
+    /// The classes a member can set by hand on an unknown system (#171),
+    /// in the order offered, as in [`SystemCard::class`]: `HS`, `LS`, `NS`,
+    /// `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
+    pub classes: Vec<String>,
 }
 
 /// A non-blocking question about which signature is the hole of a
@@ -617,11 +621,6 @@ pub struct SignatureLine {
     pub scan_group: ScanGroup,
     pub group: SignatureGroup,
     pub name: Option<String>,
-    /// Signal strength in percent, `0` to `100`. Signatures added by hand
-    /// start at `0`. Never NaN, so it is typed as a plain number (specta
-    /// would add `| null` for NaN); `u32` only picks that TS type.
-    #[specta(type = u32)]
-    pub signal: f32,
     /// Where the wormhole leads, for a claimed signature: one a connection's
     /// wormhole in this system has been matched to. `null` for an unclaimed
     /// signature.
@@ -690,10 +689,14 @@ pub struct UnknownSystem {
     /// The hole type seen on the signature, such as `H296` or `K162`, if
     /// any.
     pub hole_type: Option<String>,
-    /// The short class the hole type leads to, as in [`SystemCard::class`].
-    /// `null` with no hole type, or a K162, which leads back to wherever
-    /// the hole at the other end came from.
+    /// The short class it leads into, as in [`SystemCard::class`]: the
+    /// hole type's, else one a member set by hand (#171). `null` when
+    /// neither gives one; a K162 leads back to wherever the hole at the
+    /// other end came from, so it gives none.
     pub leads_to: Option<String>,
+    /// Whether `leads_to` comes from the hole type, so it can't be set by
+    /// hand: the panel's class control is disabled.
+    pub class_from_hole_type: bool,
     /// When the signature was first added: the wormhole's first seen.
     pub first_seen: UtcMillis,
     /// When the signature expires: the earliest of first seen plus its hole

@@ -62,7 +62,7 @@ pub fn should_map_jump(from: SystemId, to: SystemId, gates: &impl GateGraph) -> 
 }
 
 /// Where a wormhole type leads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TargetClass {
     HighSec,
     LowSec,
@@ -71,6 +71,39 @@ pub enum TargetClass {
     Thera,
     /// A J-space class: 1 to 6, 13 (shattered), or 14 to 18 (Drifter).
     Wormhole(u8),
+}
+
+impl TargetClass {
+    /// Every class, in the order a member picks from: `HS`, `LS`, `NS`,
+    /// `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
+    pub fn all() -> impl Iterator<Item = TargetClass> {
+        [
+            Self::HighSec,
+            Self::LowSec,
+            Self::NullSec,
+            Self::Pochven,
+            Self::Thera,
+        ]
+        .into_iter()
+        .chain((1..=6).chain(13..=18).map(Self::Wormhole))
+    }
+
+    /// The short name, such as `C5`, `HS` or `Thera`.
+    pub fn short_name(self) -> String {
+        match self {
+            Self::HighSec => "HS".into(),
+            Self::LowSec => "LS".into(),
+            Self::NullSec => "NS".into(),
+            Self::Pochven => "Pochven".into(),
+            Self::Thera => "Thera".into(),
+            Self::Wormhole(n) => format!("C{n}"),
+        }
+    }
+
+    /// The class whose [`short_name`](Self::short_name) is `text`, if any.
+    pub fn from_short_name(text: &str) -> Option<Self> {
+        Self::all().find(|c| c.short_name() == text)
+    }
 }
 
 /// What static data says about a wormhole type.
@@ -251,6 +284,23 @@ fn own_info(hole_type: Option<&HoleType>, hole_types: &impl HoleTypes) -> Option
     hole_type
         .filter(|t| !t.is_k162())
         .and_then(|t| hole_types.lookup(t))
+}
+
+/// The class wormhole signature `signature` leads into (#171): its hole
+/// type's ([`hole_type_class`]), else the class a member set by hand.
+pub fn effective_class(signature: &Signature, hole_types: &impl HoleTypes) -> Option<TargetClass> {
+    hole_type_class(signature, hole_types).or(signature.class)
+}
+
+/// The class wormhole signature `signature`'s hole type leads into, when
+/// static data knows the type and where it leads. `None` with no type, a
+/// K162, or a type static data doesn't know.
+pub fn hole_type_class(signature: &Signature, hole_types: &impl HoleTypes) -> Option<TargetClass> {
+    signature
+        .hole_type
+        .as_ref()
+        .and_then(|t| hole_types.lookup(t))
+        .and_then(|info| info.target)
 }
 
 /// When an unclaimed wormhole signature's hole can no longer exist, so the
@@ -778,6 +828,7 @@ mod tests {
             created_at: at(0),
             updated_at: at(0),
             hole_type: hole.map(|t| HoleType::parse(t).unwrap()),
+            class: None,
             eol: None,
             mass: None,
         }

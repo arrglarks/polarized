@@ -18,6 +18,7 @@
   let {
     mapId,
     unknown,
+    classes,
     systemName,
     onSelectSystem,
     onClose,
@@ -25,6 +26,8 @@
   }: {
     mapId: MapId;
     unknown: UnknownSystem;
+    /** The classes that can be set by hand, from the view (`MapView.classes`). */
+    classes: string[];
     systemName: string;
     onSelectSystem: () => void;
     onClose: () => void;
@@ -51,6 +54,14 @@
     event.preventDefault();
     run(() =>
       commands.setSignatureHole(mapId, unknown.system, unknown.sig_id, holeType),
+    );
+  }
+
+  // The class set by hand (#171): "" is "not known", which clears it.
+  function setClass(event: Event) {
+    const value = (event.currentTarget as HTMLSelectElement).value;
+    run(() =>
+      commands.setSignatureClass(mapId, unknown.system, unknown.sig_id, value || null),
     );
   }
 
@@ -91,7 +102,21 @@
 
   <dl>
     <dt>Class</dt>
-    <dd>{unknown.leads_to ?? "not known"}</dd>
+    <dd>
+      <!-- While the hole type gives a class, that one counts: shown, and
+           not set here. -->
+      <select
+        aria-label="Class"
+        value={unknown.leads_to ?? ""}
+        disabled={unknown.class_from_hole_type}
+        onchange={setClass}
+      >
+        <option value="">not known</option>
+        {#each classes as c (c)}
+          <option value={c}>{c}</option>
+        {/each}
+      </select>
+    </dd>
     <dt>Size</dt>
     <dd>{unknown.size ?? "not known"}</dd>
     <dt>First seen</dt>
@@ -207,6 +232,14 @@
     display: grid;
     gap: 0.2rem;
     font-size: 0.85rem;
+  }
+
+  select {
+    padding: 0.15rem 0.3rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    font: inherit;
   }
 
   input {

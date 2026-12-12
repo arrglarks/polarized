@@ -452,6 +452,23 @@ pub async fn set_signature_hole(
         .await
 }
 
+/// Sets the class an unknown system's wormhole (signature `sig_id` in
+/// `system_id`) leads into, by hand, such as `C3` or `HS`. Blank or `null`
+/// clears it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_signature_class(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    target_class: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_signature_class(map_id, system_id, sig_id, target_class)
+        .await
+}
+
 /// Records that an unknown system's wormhole (signature `sig_id` in
 /// `system_id`) was seen at end-of-life `stage` just now.
 #[tauri::command]

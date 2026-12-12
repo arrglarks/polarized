@@ -12,6 +12,7 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
     sig_id: "ABC-123",
     hole_type: null,
     leads_to: null,
+    class_from_hole_type: false,
     first_seen: T0,
     expires_at: T0 + 48 * H,
     reported: { eol: null, mass: null },
@@ -32,6 +33,12 @@ describe("the ghost card", () => {
     expect(ghostType(unknown({ hole_type: "H296", leads_to: "C5" }))).toBe("H296 → C5");
     expect(ghostType(unknown({ hole_type: "K162" }))).toBe("K162");
     expect(ghostType(unknown())).toBe("type ?");
+  });
+
+  test("shows a class set by hand like one from the hole type", () => {
+    expect(ghostBadge(unknown({ leads_to: "C3" }))).toBe("C3");
+    expect(ghostType(unknown({ leads_to: "C3" }))).toBe("type ? → C3");
+    expect(ghostType(unknown({ hole_type: "K162", leads_to: "HS" }))).toBe("K162 → HS");
   });
 });
 

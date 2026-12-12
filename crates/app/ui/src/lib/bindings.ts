@@ -150,6 +150,12 @@ export const commands = {
 	 */
 	setSignatureHole: (mapId: MapId, systemId: number, sigId: string, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_hole", { mapId, systemId, sigId, holeType }, options),
 	/**
+	 *  Sets the class an unknown system's wormhole (signature `sig_id` in
+	 *  `system_id`) leads into, by hand, such as `C3` or `HS`. Blank or `null`
+	 *  clears it.
+	 */
+	setSignatureClass: (mapId: MapId, systemId: number, sigId: string, targetClass: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_class", { mapId, systemId, sigId, targetClass }, options),
+	/**
 	 *  Records that an unknown system's wormhole (signature `sig_id` in
 	 *  `system_id`) was seen at end-of-life `stage` just now.
 	 */
@@ -605,6 +611,12 @@ export type MapView = {
 	 *  the map, and none of them blocks anything.
 	 */
 	prompts: SignaturePrompt[],
+	/**
+	 *  The classes a member can set by hand on an unknown system (#171),
+	 *  in the order offered, as in [`SystemCard::class`]: `HS`, `LS`, `NS`,
+	 *  `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
+	 */
+	classes: string[],
 };
 
 /**
@@ -900,12 +912,6 @@ export type SignatureLine = {
 	group: SignatureGroup,
 	name: string | null,
 	/**
-	 *  Signal strength in percent, `0` to `100`. Signatures added by hand
-	 *  start at `0`. Never NaN, so it is typed as a plain number (specta
-	 *  would add `| null` for NaN); `u32` only picks that TS type.
-	 */
-	signal: number,
-	/**
 	 *  Where the wormhole leads, for a claimed signature: one a connection's
 	 *  wormhole in this system has been matched to. `null` for an unclaimed
 	 *  signature.
@@ -1061,11 +1067,17 @@ export type UnknownSystem = {
 	 */
 	hole_type: string | null,
 	/**
-	 *  The short class the hole type leads to, as in [`SystemCard::class`].
-	 *  `null` with no hole type, or a K162, which leads back to wherever
-	 *  the hole at the other end came from.
+	 *  The short class it leads into, as in [`SystemCard::class`]: the
+	 *  hole type's, else one a member set by hand (#171). `null` when
+	 *  neither gives one; a K162 leads back to wherever the hole at the
+	 *  other end came from, so it gives none.
 	 */
 	leads_to: string | null,
+	/**
+	 *  Whether `leads_to` comes from the hole type, so it can't be set by
+	 *  hand: the panel's class control is disabled.
+	 */
+	class_from_hole_type: boolean,
 	/**  When the signature was first added: the wormhole's first seen. */
 	first_seen: UtcMillis,
 	/**

@@ -5,7 +5,7 @@ use polarized_core::{
     ActorId, Connection, ConnectionChoice, ConnectionId, DocumentId, EditError, EolStage, Epoch,
     Heads, HoleType, Homes, LedTo, LoadError, MapDocument, MapId, MapName, Marked, MassState,
     PeerSyncState, ReadError, Removal, Removed, Report, ScanGroup, SelfConnection, SigId,
-    Signature, SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole,
+    Signature, SignatureGroup, SignatureKey, System, SystemId, TargetClass, Timestamp, Wormhole,
     merged_connection,
 };
 
@@ -67,6 +67,7 @@ fn sig(system: SystemId, id: &str, group: SignatureGroup, at: i64) -> Signature 
         created_at: t(at),
         updated_at: t(at),
         hole_type: None,
+        class: None,
         eol: None,
         mass: None,
     }
@@ -1112,6 +1113,144 @@ fn undo_writes_a_signature_back_with_its_facts() {
     doc.undo_removal(&removed).unwrap();
 
     assert_eq!(doc.state().unwrap().signatures[&abc], kept);
+}
+
+// ----- A hand-set class (#171) -----
+
+#[test]
+fn a_signature_holds_a_hand_set_class_until_it_is_cleared() {
+    let (mut doc, abc) = with_wormhole_sig();
+
+    doc.set_signature_class(&abc, Some(TargetClass::Wormhole(3)))
+        .unwrap();
+    assert_eq!(
+        doc.state().unwrap().signatures[&abc].class,
+        Some(TargetClass::Wormhole(3))
+    );
+
+    doc.set_signature_class(&abc, None).unwrap();
+    assert_eq!(doc.state().unwrap().signatures[&abc].class, None);
+}
+
+#[test]
+fn a_signature_that_is_not_on_the_map_refuses_a_class() {
+    let (mut doc, _) = with_wormhole_sig();
+    let missing = key(HOME, "XYZ-999");
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.set_signature_class(&missing, Some(TargetClass::Wormhole(3))),
+        Err(EditError::UnknownSignature(missing))
+    );
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn a_hand_set_class_is_kept_beside_a_hole_type() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.set_signature_class(&abc, Some(TargetClass::Wormhole(3)))
+        .unwrap();
+
+    doc.set_signature_hole(&abc, Some(&h296())).unwrap();
+
+    let s = &doc.state().unwrap().signatures[&abc];
+    assert_eq!(s.hole_type, Some(h296()));
+    assert_eq!(s.class, Some(TargetClass::Wormhole(3)));
+}
+
+#[test]
+fn concurrent_hand_set_classes_settle_on_one() {
+    let (mut a, mut b) = two_members();
+    a.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Wormhole, 2_000))
+        .unwrap();
+    sync(&mut a, &mut b);
+    let abc = key(HOME, "ABC-123");
+
+    a.set_signature_class(&abc, Some(TargetClass::Wormhole(3)))
+        .unwrap();
+    b.set_signature_class(&abc, Some(TargetClass::HighSec))
+        .unwrap();
+    sync(&mut a, &mut b);
+
+    let class = a.state().unwrap().signatures[&abc].class;
+    assert!(
+        [Some(TargetClass::Wormhole(3)), Some(TargetClass::HighSec)].contains(&class),
+        "{class:?}"
+    );
+    assert_eq!(b.state().unwrap().signatures[&abc].class, class);
+}
+
+#[test]
+fn rescanning_a_signature_keeps_its_hand_set_class() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.set_signature_class(&abc, Some(TargetClass::Wormhole(3)))
+        .unwrap();
+
+    doc.upsert_signature(&Signature {
+        signal_strength: 50.0,
+        updated_at: t(5_000),
+        ..sig(HOME, "ABC-123", SignatureGroup::Wormhole, 5_000)
+    })
+    .unwrap();
+
+    assert_eq!(
+        doc.state().unwrap().signatures[&abc].class,
+        Some(TargetClass::Wormhole(3))
+    );
+}
+
+#[test]
+fn undo_writes_a_signature_back_with_its_hand_set_class() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.set_signature_class(&abc, Some(TargetClass::Wormhole(3)))
+        .unwrap();
+    let removal = Removal {
+        signatures: [abc].into(),
+        ..Removal::default()
+    };
+    let removed = doc.remove(&removal, t(9_000)).unwrap();
+    assert!(!doc.state().unwrap().signatures.contains_key(&abc));
+
+    doc.undo_removal(&removed).unwrap();
+
+    assert_eq!(
+        doc.state().unwrap().signatures[&abc].class,
+        Some(TargetClass::Wormhole(3))
+    );
+}
+
+#[test]
+fn claiming_a_signature_leaves_its_hand_set_class_on_it() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    let id = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
+    doc.set_signature_class(&abc, Some(TargetClass::Wormhole(3)))
+        .unwrap();
+    let before = doc.state().unwrap().connections[&id].clone();
+
+    doc.claim_signature(id, &abc).unwrap();
+    let claimed = doc.state().unwrap();
+    assert_eq!(
+        claimed.connections[&id],
+        Connection {
+            high_wormhole: Wormhole {
+                sig_id: Some(abc.sig_id),
+                ..before.high_wormhole.clone()
+            },
+            ..before.clone()
+        },
+        "only the claim is written; HOME is the high end"
+    );
+    assert_eq!(
+        claimed.signatures[&abc].class,
+        Some(TargetClass::Wormhole(3))
+    );
+
+    doc.unclaim_signature(id, HOME).unwrap();
+    assert_eq!(
+        doc.state().unwrap().signatures[&abc].class,
+        Some(TargetClass::Wormhole(3))
+    );
 }
 
 // ----- Naming an unknown system's system by hand ("Leads to", #105) -----

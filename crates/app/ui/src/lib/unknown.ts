@@ -1,19 +1,20 @@
 /**
  * What an unknown system's ghost card shows (spec #100 §3.1). Rust resolves
- * the hole type's class (ADR 0008); this only picks the text.
+ * its class, from the hole type or set by hand (ADR 0008, #171); this only
+ * picks the text.
  */
 import type { UnknownSystem } from "./bindings";
 import { unknownKey } from "./layout";
 
-/** The badge: the class the hole type leads to, or `?` (none, or a K162). */
+/** The badge: the class it leads into, or `?` if not known. */
 export function ghostBadge(u: UnknownSystem): string {
   return u.leads_to ?? "?";
 }
 
 /** The second line: the hole type (or `type ?`), then `→ <class>` if known. */
 export function ghostType(u: UnknownSystem): string {
-  if (u.hole_type === null) return "type ?";
-  return u.leads_to === null ? u.hole_type : `${u.hole_type} → ${u.leads_to}`;
+  const type = u.hole_type ?? "type ?";
+  return u.leads_to === null ? type : `${type} → ${u.leads_to}`;
 }
 
 /**
