@@ -52,6 +52,10 @@ _Avoid_: Hole when it is ambiguous with Connection (otherwise "hole" is an accep
 A stand-in on the map for the far side of a wormhole until someone learns which system it leads to. It is not an EVE system, and it is replaced by the real system once that is known.
 _Avoid_: Empty system, placeholder node
 
+**Class**:
+The kind of space a wormhole leads into: high-sec, low-sec, null-sec, Pochven, Thera, or a J-space class (C1 to C18). Static data gives it from the hole type, except for a K162; for an unknown system a member can also set it by hand, which counts only while the hole type gives none.
+_Avoid_: Leads to (that names the system a wormhole leads to)
+
 **Signature**:
 A scannable site in a system, identified there by its sig ID (e.g. `ABC-123`); it may turn out to be a wormhole, data, relic, gas, combat or ore site.
 _Avoid_: Sig ID when meaning the whole site, anomaly (that is a different scan group)
