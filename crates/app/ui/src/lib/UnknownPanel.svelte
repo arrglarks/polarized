@@ -117,6 +117,8 @@
         {/each}
       </select>
     </dd>
+    <dt>Size</dt>
+    <dd>{unknown.size ?? "not known"}</dd>
     <dt>First seen</dt>
     <dd>{when(unknown.first_seen)}</dd>
     <dt>EOL</dt>

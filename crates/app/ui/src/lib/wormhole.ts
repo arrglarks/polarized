@@ -3,7 +3,7 @@
  * estimate into absolute times (ADR 0008); the UI only compares them with
  * its own clock, so time passing never needs a push.
  */
-import type { EolStage, EstimateTimes, MassReport, MassState } from "./bindings";
+import type { EolStage, EstimateTimes, MassReport, MassState, Size } from "./bindings";
 
 /**
  * A wormhole's line on the map: a connection's (`ConnectionLine`), or the
@@ -13,6 +13,8 @@ export type Lifeline = {
   collapsed?: boolean;
   estimate: EstimateTimes | null;
   reported: { mass: MassReport | null };
+  /** The biggest ships it lets through, if known (`null` when collapsed). */
+  size: Size | null;
 };
 
 /**
@@ -58,8 +60,10 @@ const EOL_COUNTDOWN_MS = 4 * 60 * 60_000;
 
 /**
  * The short text for a connection's line at `now`. On the map (`onMap`), a
- * line leaves out its "EOL in" countdown while EOL is more than 4h off
- * (#93). The panels always show it.
+ * line starts with its size when known (#153), and leaves out its "EOL in"
+ * countdown while EOL is more than 4h off (#93). The panels always show the
+ * countdown, and show the size elsewhere: the connection panel with each
+ * hole type's facts, the unknown system panel in its own row.
  */
 export function connectionLabel(
   line: Lifeline,
@@ -69,6 +73,7 @@ export function connectionLabel(
   const state = lifeState(line, now);
   if (state === "collapsed") return "collapsed";
   const parts: string[] = [];
+  if (onMap && line.size !== null) parts.push(line.size);
   const e = line.estimate;
   if (e !== null) {
     if (state === "fresh") {

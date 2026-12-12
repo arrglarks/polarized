@@ -120,6 +120,41 @@ pub struct HoleTypeInfo {
     pub target: Option<TargetClass>,
 }
 
+/// The biggest ships a wormhole lets through, bucketed from its hole type's
+/// max jump mass. How players talk about a hole's size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Size {
+    /// Under 62,000,000 kg: frigates and destroyers.
+    S,
+    /// 62,000,000 kg up to but not including 375,000,000 kg: up to
+    /// battlecruisers.
+    M,
+    /// 375,000,000 kg up to but not including 1,000,000,000 kg: up to
+    /// battleships.
+    L,
+    /// 1,000,000,000 kg and over: capitals.
+    Xl,
+}
+
+impl Size {
+    /// The size of a wormhole whose heaviest ship that fits is `kg`.
+    pub fn from_max_jump_mass_kg(kg: u64) -> Self {
+        match kg {
+            0..62_000_000 => Self::S,
+            62_000_000..375_000_000 => Self::M,
+            375_000_000..1_000_000_000 => Self::L,
+            1_000_000_000.. => Self::Xl,
+        }
+    }
+}
+
+impl HoleTypeInfo {
+    /// The size of wormholes of this type.
+    pub fn size(&self) -> Size {
+        Size::from_max_jump_mass_kg(self.max_jump_mass_kg)
+    }
+}
+
 /// Wormhole types, from static data.
 pub trait HoleTypes {
     /// What's known about `hole_type`, or `None` if it isn't a known type.
@@ -233,13 +268,22 @@ pub fn signature_estimate(
     hole_types: &impl HoleTypes,
     now: Timestamp,
 ) -> Option<Estimate> {
-    let lifetime = signature
-        .hole_type
-        .as_ref()
+    let lifetime = own_info(signature.hole_type.as_ref(), hole_types).map(|info| info.lifetime);
+    estimate_from(lifetime, signature.created_at, signature.eol.as_ref(), now)
+}
+
+/// The size of an unclaimed wormhole signature's hole, from its hole type.
+/// `None` with no known type, or a K162, which has no size of its own.
+pub fn signature_size(signature: &Signature, hole_types: &impl HoleTypes) -> Option<Size> {
+    own_info(signature.hole_type.as_ref(), hole_types).map(|info| info.size())
+}
+
+/// What static data says about `hole_type` itself: `None` for a K162, whose
+/// lifetime and size come from the other end, or an unknown type.
+fn own_info(hole_type: Option<&HoleType>, hole_types: &impl HoleTypes) -> Option<HoleTypeInfo> {
+    hole_type
         .filter(|t| !t.is_k162())
         .and_then(|t| hole_types.lookup(t))
-        .map(|info| info.lifetime);
-    estimate_from(lifetime, signature.created_at, signature.eol.as_ref(), now)
 }
 
 /// The class wormhole signature `signature` leads into (#171): its hole
@@ -267,11 +311,7 @@ pub fn hole_type_class(signature: &Signature, hole_types: &impl HoleTypes) -> Op
 /// lifetime ([`EolStage::lifetime`]). Exact,
 /// with no early margin. It is worked out on read; nothing is stored.
 pub fn signature_expires_at(signature: &Signature, hole_types: &impl HoleTypes) -> Timestamp {
-    let lifetime = signature
-        .hole_type
-        .as_ref()
-        .filter(|t| !t.is_k162())
-        .and_then(|t| hole_types.lookup(t))
+    let lifetime = own_info(signature.hole_type.as_ref(), hole_types)
         .map_or_else(|| hole_types.longest_lifetime(), |info| info.lifetime);
     let from_type = plus(signature.created_at, lifetime);
     match &signature.eol {
@@ -327,6 +367,20 @@ pub fn pair_info(connection: &Connection, hole_types: &impl HoleTypes) -> Option
         .collect();
     types.sort_by_key(|t| t.is_k162());
     types.into_iter().find_map(|t| hole_types.lookup(t))
+}
+
+/// The size of the connection's wormhole pair, from its first known end
+/// that isn't a K162 (low, then high), which is the end [`pair_info`] picks
+/// whenever there is one. A K162 has no size of its own, so `None` without
+/// such an end, and `None` once the connection is collapsed.
+pub fn connection_size(connection: &Connection, hole_types: &impl HoleTypes) -> Option<Size> {
+    if connection.collapsed.is_some() {
+        return None;
+    }
+    [&connection.low_wormhole, &connection.high_wormhole]
+        .into_iter()
+        .find_map(|w| own_info(w.hole_type.as_ref(), hole_types))
+        .map(|info| info.size())
 }
 
 /// The lifetime of the connection's wormhole pair (see [`pair_info`]).
@@ -562,6 +616,65 @@ mod tests {
     fn a_lone_k162_still_gives_an_estimate() {
         let c = connection(Some("K162"), None);
         assert_eq!(estimate_at(&c, 0).unwrap().expires_at, at(24));
+    }
+
+    #[test]
+    fn size_is_bucketed_from_max_jump_mass_at_each_boundary() {
+        for (kg, size) in [
+            (61_999_999, Size::S),
+            (62_000_000, Size::M),
+            (374_999_999, Size::M),
+            (375_000_000, Size::L),
+            (999_999_999, Size::L),
+            (1_000_000_000, Size::Xl),
+        ] {
+            assert_eq!(Size::from_max_jump_mass_kg(kg), size, "{kg} kg");
+        }
+    }
+
+    #[test]
+    fn the_max_jump_masses_static_data_has_today_have_the_expected_sizes() {
+        // Every max jump mass in static data (crates/sde/data/static.tsv).
+        for (kg, size) in [
+            (5_000_000, Size::S),
+            (62_000_000, Size::M),
+            (375_000_000, Size::L),
+            (410_000_000, Size::L),
+            (1_000_000_000, Size::Xl),
+            (2_000_000_000, Size::Xl),
+        ] {
+            assert_eq!(Size::from_max_jump_mass_kg(kg), size, "{kg} kg");
+        }
+    }
+
+    #[test]
+    fn a_connections_size_comes_from_its_end_that_is_not_a_k162() {
+        for c in [
+            connection(Some("H296"), Some("K162")),
+            connection(Some("K162"), Some("H296")),
+            connection(None, Some("H296")),
+        ] {
+            assert_eq!(connection_size(&c, &Holes), Some(Size::Xl));
+        }
+    }
+
+    #[test]
+    fn a_connection_with_no_known_end_but_a_k162_has_no_size() {
+        for c in [
+            connection(Some("K162"), None),
+            connection(Some("K162"), Some("K162")),
+            connection(None, None),
+            connection(Some("Q003"), Some("K162")),
+        ] {
+            assert_eq!(connection_size(&c, &Holes), None);
+        }
+    }
+
+    #[test]
+    fn a_collapsed_connection_has_no_size() {
+        let mut c = connection(Some("H296"), Some("K162"));
+        c.collapsed = Some(report(2));
+        assert_eq!(connection_size(&c, &Holes), None);
     }
 
     #[test]

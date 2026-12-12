@@ -34,6 +34,7 @@ function line(over: Partial<ConnectionLine> = {}): ConnectionLine {
     first_seen: T0,
     reported: { eol: null, mass: null, collapsed: null },
     estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
+    size: null,
     ...over,
   };
 }
@@ -119,6 +120,29 @@ describe("connectionLabel on the map", () => {
     );
     expect(connectionLabel(line(), T0 + 25 * H, onMap)).toBe("likely expired");
     expect(connectionLabel(line({ collapsed: true }), T0, onMap)).toBe("collapsed");
+  });
+});
+
+describe("connectionLabel on the map with a size", () => {
+  const onMap = { onMap: true };
+  const xl = (over: Partial<ConnectionLine> = {}) => line({ size: "XL", ...over });
+
+  test("shows the size first, even with nothing else to show", () => {
+    expect(connectionLabel(xl(), T0, onMap)).toBe("XL");
+    expect(connectionLabel(xl({ estimate: null }), T0, onMap)).toBe("XL");
+  });
+
+  test("puts the size before the countdown and the reported mass", () => {
+    const reduced = xl({
+      reported: { eol: null, mass: { mass: "Reduced", at: T0 }, collapsed: null },
+    });
+    expect(connectionLabel(reduced, T0, onMap)).toBe("XL · reduced");
+    expect(connectionLabel(xl(), T0 + 18 * H, onMap)).toBe("XL · EOL in 2h 00m");
+    expect(connectionLabel(xl(), T0 + 21 * H, onMap)).toBe("XL · EOL · 3h 00m");
+  });
+
+  test("shows only collapsed for a collapsed line", () => {
+    expect(connectionLabel(xl({ collapsed: true }), T0, onMap)).toBe("collapsed");
   });
 });
 

@@ -348,6 +348,11 @@ export type ConnectionLine = {
 	 *  passes, so time passing never causes a push.
 	 */
 	estimate: EstimateTimes | null,
+	/**
+	 *  The biggest ships it lets through, from the end that isn't a K162.
+	 *  `null` when collapsed or when no such end's hole type is known.
+	 */
+	size: Size | null,
 };
 
 /**  Which connection "Leads to" writes a signature onto (spec #100 §5.2). */
@@ -464,6 +469,8 @@ export type HoleTypeDetails = {
 	max_jump_mass_kg: Kilograms,
 	/**  The short class it leads to, as in [`SystemCard::class`]. */
 	leads_to: string | null,
+	/**  The biggest ships it lets through, from `max_jump_mass_kg`. */
+	size: Size,
 };
 
 /**  Topic `installation`: installation-wide state. */
@@ -971,6 +978,12 @@ export type SignaturePrompt = {
 	candidates: string[],
 };
 
+/**
+ *  The biggest ships a wormhole lets through, bucketed in core from its hole
+ *  type's max jump mass. Serialized as shown: `S`, `M`, `L` or `XL`.
+ */
+export type Size = "S" | "M" | "L" | "XL";
+
 /**  A static wormhole of a system. */
 export type Static = {
 	/**  The hole type, such as `N062`. */
@@ -1084,6 +1097,11 @@ export type UnknownSystem = {
 	 *  when nothing gives anything to go on.
 	 */
 	estimate: EstimateTimes | null,
+	/**
+	 *  The biggest ships it lets through, from the signature's hole type.
+	 *  `null` with no known hole type, or a K162.
+	 */
+	size: Size | null,
 };
 
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */

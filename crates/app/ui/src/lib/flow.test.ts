@@ -57,6 +57,7 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     first_seen: 0,
     reported: { eol: null, mass: null, collapsed: collapsed ? 1 : null },
     estimate: null,
+    size: null,
   };
 }
 
@@ -140,6 +141,7 @@ describe("unknown systems", () => {
     expires_at: 1000,
     reported: { eol: null, mass: null },
     estimate: null,
+    size: null,
   };
   const ghostView: MapView = {
     ...view,

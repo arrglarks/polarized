@@ -712,6 +712,9 @@ pub struct UnknownSystem {
     /// first seen, or a reported end of life, as for a connection. `null`
     /// when nothing gives anything to go on.
     pub estimate: Option<EstimateTimes>,
+    /// The biggest ships it lets through, from the signature's hole type.
+    /// `null` with no known hole type, or a K162.
+    pub size: Option<Size>,
 }
 
 /// What members reported of a wormhole that nobody has jumped through yet.
@@ -835,6 +838,9 @@ pub struct ConnectionLine {
     /// on. The UI counts down to these itself: they don't change as time
     /// passes, so time passing never causes a push.
     pub estimate: Option<EstimateTimes>,
+    /// The biggest ships it lets through, from the end that isn't a K162.
+    /// `null` when collapsed or when no such end's hole type is known.
+    pub size: Option<Size>,
 }
 
 /// One end of a connection: the wormhole in one system.
@@ -874,6 +880,30 @@ pub struct HoleTypeDetails {
     pub max_jump_mass_kg: Kilograms,
     /// The short class it leads to, as in [`SystemCard::class`].
     pub leads_to: Option<String>,
+    /// The biggest ships it lets through, from `max_jump_mass_kg`.
+    pub size: Size,
+}
+
+/// The biggest ships a wormhole lets through, bucketed in core from its hole
+/// type's max jump mass. Serialized as shown: `S`, `M`, `L` or `XL`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum Size {
+    S,
+    M,
+    L,
+    #[serde(rename = "XL")]
+    Xl,
+}
+
+impl From<polarized_runtime::Size> for Size {
+    fn from(size: polarized_runtime::Size) -> Self {
+        match size {
+            polarized_runtime::Size::S => Self::S,
+            polarized_runtime::Size::M => Self::M,
+            polarized_runtime::Size::L => Self::L,
+            polarized_runtime::Size::Xl => Self::Xl,
+        }
+    }
 }
 
 /// A connection's reported state.

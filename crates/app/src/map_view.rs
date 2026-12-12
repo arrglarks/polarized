@@ -16,7 +16,7 @@ use polarized_sde::{EffectKind, Sde};
 use crate::topic::{
     Claimant, ConnectionLine, EolReport, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails,
     KeepChoice, Kilograms, MapView, MassReport, OpenConnection, PastePreview, RemovalPreview,
-    RepointPreview, Reported, SeenReports, SignatureLine, Static, SystemCard, SystemHit,
+    RepointPreview, Reported, SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit,
     UnknownSystem, UtcMillis, WormholeLine,
 };
 
@@ -402,6 +402,7 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
             collapsed: c.collapsed.as_ref().map(|r| r.at.into()),
         },
         estimate,
+        size: polarized_runtime::connection_size(c, Sde::embedded()).map(Size::from),
     }
 }
 
@@ -423,6 +424,7 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
             mass: sig.mass.as_ref().map(mass_report),
         },
         estimate,
+        size: polarized_runtime::signature_size(sig, sde).map(Size::from),
     }
 }
 
@@ -510,6 +512,7 @@ fn details(
         max_mass_kg: Kilograms(info.max_mass_kg),
         max_jump_mass_kg: Kilograms(info.max_jump_mass_kg),
         leads_to: leads_to.map(TargetClass::short_name),
+        size: info.size().into(),
     }
 }
 

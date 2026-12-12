@@ -79,6 +79,8 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   assert.equal(await badge.getText(), "HS");
   assert.equal(await cls.getValue(), "HS");
   assert.equal(await cls.isEnabled(), false, "the hole type's class can't be changed here");
+  // A B274 lets through up to 375M kg: size L (#153).
+  assert.match(await unknownPanel.getText(), /Size\s+L/);
   await app.shot("hole-type");
 
   // Cleared, the hole type gives no class, so the hand-set one counts again.
