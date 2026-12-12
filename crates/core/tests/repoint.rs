@@ -586,10 +586,19 @@ fn a_system_another_member_pinned_concurrently_stays_after_undo() {
 }
 
 #[test]
-#[ignore = "#164: a removed system keeps its pin, so pinning it again writes only \
-            the removed mark the re-point also cleared, and the snapshots match"]
 fn a_removed_pinned_system_another_member_pinned_concurrently_stays_after_undo() {
     assert!(shown_after_concurrent_use(with_removed_x, pin_x));
+}
+
+#[test]
+fn a_removed_pinned_system_pinned_again_after_the_re_point_comes_off_after_undo() {
+    // The re-point already put X back, pinned: adding and pinning it writes
+    // nothing, so it isn't a use.
+    let shown = shown_after_undo_once(true, |doc| {
+        doc.add_system(X, t(9_500)).unwrap();
+        pin_x(doc);
+    });
+    assert!(!shown);
 }
 
 #[test]

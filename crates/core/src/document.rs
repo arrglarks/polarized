@@ -12,7 +12,7 @@
 //! name         Str        the map name
 //! homes        List<Int>  replaced whole by set_homes
 //! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool,
-//!                         "/removed_at" Int
+//!                         "/removed_at" Int, "/restored" Counter
 //! connections  Map        "<id>/first_seen" Int, <id> as in ConnectionId:
 //!                         "low:high" or "low:high@<system>/<sig>",
 //!                         "/low_sig" "/low_hole" "/high_sig" "/high_hole" Str,
@@ -33,7 +33,11 @@
 //!
 //! A system or connection with a `removed_at` is **removed** (ADR 0011): it
 //! stays in the document and is hidden by the view. Adding it again deletes
-//! the key, so a concurrent re-mark its author hadn't seen wins.
+//! the key, so a concurrent re-mark its author hadn't seen wins. A system's
+//! `restored` counts the times it was added again: marking it creates the
+//! counter, and each restore increments it. Clearing the mark writes the same
+//! value whoever does it, but increments of one counter add up, so undo can tell
+//! that another member brought it back too (#164).
 //!
 //! Nothing outside the map's facts and reported state is written: estimates,
 //! presence and view state stay out (ADR 0002), and an edit that changes
@@ -545,7 +549,24 @@ impl MapDocument {
     pub fn add_system(&mut self, system: SystemId, at: Timestamp) -> Result<(), EditError> {
         let systems = self.collection(SYSTEMS)?;
         self.put_once(&systems, &format!("{system}/added_at"), at.0);
-        self.put_opt(&systems, &removed_at_key(system), None);
+        if self
+            .reader()
+            .scalar(&systems, &removed_at_key(system))
+            .is_some()
+        {
+            self.put_opt(&systems, &removed_at_key(system), None);
+            let restored = restored_key(system);
+            if self.reader().scalar(&systems, &restored).is_some() {
+                self.doc
+                    .increment(&systems, restored, 1)
+                    .expect("incrementing a counter in an existing map can't fail");
+            } else {
+                // Marked before the counter existed. Two of these made
+                // concurrently are rival values, not increments, so for
+                // such a system #164 still holds once.
+                self.put(&systems, &restored, ScalarValue::counter(1));
+            }
+        }
         Ok(())
     }
 
@@ -744,6 +765,7 @@ impl MapDocument {
     pub fn mark_system_removed(&mut self, id: SystemId, at: Timestamp) -> Result<(), EditError> {
         let systems = self.require_system(id)?;
         self.put_if_changed(&systems, &removed_at_key(id), at.0);
+        self.create_restore_counter(&systems, id);
         Ok(())
     }
 
@@ -792,6 +814,7 @@ impl MapDocument {
         if let Some(obj) = &systems {
             for &id in &removal.systems {
                 mark(self, obj, removed_at_key(id), Marked::System(id));
+                self.create_restore_counter(obj, id);
             }
         }
         if let Some(obj) = &connections {
@@ -1106,6 +1129,11 @@ impl MapDocument {
                     .systems
                     .get(&added.system)
                     .is_some_and(|s| s.removed_at.is_none())
+                // Another member adding it again concurrently uses it, as
+                // every action that adds a system does, though the mark it
+                // cleared is the one the edit cleared too (#164).
+                && self.restore_count(added.system, Some(&added.after))
+                    == self.restore_count(added.system, None)
                 && then.is_ok_and(|then| {
                     !used_since(&then, &before, &present, added.system, &removed.added)
                 });
@@ -1115,6 +1143,7 @@ impl MapDocument {
                     AddedFrom::Removed(at) => at,
                 };
                 self.put(&systems, &removed_at_key(added.system), mark.0);
+                self.create_restore_counter(&systems, added.system);
             }
         }
         // A signature written back carries the EOL report it had when
@@ -1677,6 +1706,33 @@ impl MapDocument {
         }
     }
 
+    /// Creates `system`'s `restored` counter, if it has none, for when it
+    /// is marked removed: the members who add it again then increment one
+    /// counter, and concurrent restores add up.
+    fn create_restore_counter(&mut self, systems: &ObjId, system: SystemId) {
+        self.put_once(systems, &restored_key(system), ScalarValue::counter(0));
+    }
+
+    /// How many times `system` was added again after being removed, as of
+    /// `heads`, or now.
+    fn restore_count(&self, system: SystemId, heads: Option<&Heads>) -> i64 {
+        let heads: Option<Vec<ChangeHash>> =
+            heads.map(|h| h.0.iter().copied().map(ChangeHash).collect());
+        let reader = Reader {
+            doc: &self.doc,
+            heads: heads.as_deref(),
+        };
+        reader
+            .root_map(SYSTEMS)
+            .and_then(
+                |systems| match reader.scalar(&systems, &restored_key(system))? {
+                    ScalarValue::Counter(c) => Some(i64::from(&c)),
+                    _ => None,
+                },
+            )
+            .unwrap_or(0)
+    }
+
     /// Writes `value` unless the key already holds a value.
     fn put_once(&mut self, obj: &ObjId, key: &str, value: impl Into<ScalarValue>) {
         if self.reader().scalar(obj, key).is_none() {
@@ -1907,6 +1963,11 @@ fn read_mass(fields: &Fields) -> Option<Report<MassState>> {
 /// The key of the `removed_at` mark of system or connection `id`.
 fn removed_at_key(id: impl fmt::Display) -> String {
     format!("{id}/{REMOVED_AT}")
+}
+
+/// The key of a system's `restored` counter.
+fn restored_key(system: SystemId) -> String {
+    format!("{system}/restored")
 }
 
 /// Whether `system` has been used between `then` and `now` (#114): it gained
