@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use crate::connection::{Connection, ConnectionId};
-use crate::document::{MapState, MarkOp};
+use crate::document::{Heads, MapState, MarkOp};
 use crate::hole::{same_connection, with_merged_twins};
 use crate::map::Epoch;
 use crate::signature::{SigId, Signature, SignatureKey};
@@ -473,6 +473,32 @@ pub struct Removed {
     /// Connections it added (re-pointing a founding signature to a new
     /// hole, §8.1). Undo marks each removed.
     pub added: Vec<ConnectionId>,
+    /// Systems it put on the map (the target of a re-point onto a new hole,
+    /// §8.3) that were absent or removed before. Undo marks each removed
+    /// again, unless it has been used since (#114).
+    pub added_systems: Vec<AddedSystem>,
+}
+
+/// A system an edit put on the map, for undo to take off again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddedSystem {
+    pub system: SystemId,
+    /// What it was before the edit.
+    pub was: AddedFrom,
+    /// The document just after the edit, to tell what has changed in the
+    /// system since: what it had then, kept from before it was removed,
+    /// isn't a use.
+    pub after: Heads,
+}
+
+/// What a system an edit put on the map was before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddedFrom {
+    /// Not on the map at all.
+    Absent,
+    /// On the map, removed at this time (ADR 0011). Undo marks it with the
+    /// same time, as claims lapse against it.
+    Removed(Timestamp),
 }
 
 impl Removed {

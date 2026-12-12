@@ -39,7 +39,7 @@
 //! presence and view state stay out (ADR 0002), and an edit that changes
 //! nothing writes nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use automerge::sync::SyncDoc;
@@ -49,8 +49,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
 use crate::cascade::{
-    CascadeError, Mark, Marked, Removal, Removed, conflict_cascade, conflict_losers, founded_on,
-    is_shown, repoint_cascade,
+    AddedFrom, AddedSystem, CascadeError, Mark, Marked, Removal, Removed, conflict_cascade,
+    conflict_losers, founded_on, is_shown, repoint_cascade,
 };
 use crate::connection::{
     Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
@@ -814,6 +814,7 @@ impl MapDocument {
             cleared_claims: Vec::new(),
             written_claims: Vec::new(),
             added: Vec::new(),
+            added_systems: Vec::new(),
         })
     }
 
@@ -857,6 +858,7 @@ impl MapDocument {
             cleared_claims: Vec::new(),
             written_claims: Vec::new(),
             added: Vec::new(),
+            added_systems: Vec::new(),
         };
         if let Some(target) = target
             && cascade
@@ -910,8 +912,19 @@ impl MapDocument {
                 }
             }
             Repoint::To { target, onto: None } => {
+                let was = match state.systems.get(&target) {
+                    None => Some(AddedFrom::Absent),
+                    Some(s) => s.removed_at.map(AddedFrom::Removed),
+                };
                 let id = self.name_unknown_system(key, target, at)?;
                 removed.added.push(id);
+                if let Some(was) = was {
+                    removed.added_systems.push(AddedSystem {
+                        system: target,
+                        was,
+                        after: self.heads(),
+                    });
+                }
             }
         }
         Ok(Ok(removed))
@@ -962,6 +975,7 @@ impl MapDocument {
                 cleared_claims: Vec::new(),
                 written_claims: Vec::new(),
                 added: Vec::new(),
+                added_systems: Vec::new(),
             },
             Err(refused) => return Ok(Err(refused)),
         };
@@ -992,7 +1006,14 @@ impl MapDocument {
     ///   it, and nothing else. Op IDs are compared, not times, so a re-add,
     ///   a jump or another member's removal since stands, and so does a key
     ///   holding a conflict;
-    /// - a deleted signature is written back only if it is still absent.
+    /// - a deleted signature is written back only if it is still absent;
+    /// - a system a re-point put on the map (#114) is marked removed again,
+    ///   with the mark it had if it was removed before, only if it is still
+    ///   shown, isn't a home, and is unused since the re-point: no new shown
+    ///   connection, the same end in it of the new hole, no signature in it
+    ///   added, changed or deleted, and the same label, notes and pin. What
+    ///   it had from before it was removed isn't a use, and neither is what
+    ///   this undo restores.
     ///
     /// What is skipped is skipped silently. A record from another epoch is
     /// refused with [`EditError::OtherEpoch`] and nothing is written.
@@ -1002,6 +1023,9 @@ impl MapDocument {
         }
         let systems = self.collection(SYSTEMS)?;
         let connections = self.collection(CONNECTIONS)?;
+        // What a system the removal added is judged on: the map before this
+        // undo writes anything, so nothing it restores counts as a use.
+        let before = self.state().map_err(|_| EditError::NotInitialised)?;
         for mark in &removed.marks {
             let (obj, key) = match mark.target {
                 Marked::System(id) => (&systems, removed_at_key(id)),
@@ -1065,6 +1089,29 @@ impl MapDocument {
                     let side = side_of(id, key.system_id)?;
                     self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
                 }
+            }
+        }
+        // A system it put on the map comes off again, unless it has been
+        // used since, removed by someone else, or made a home (a home always
+        // shows, ADR 0011).
+        for added in &removed.added_systems {
+            let then = self.state_at(&added.after);
+            let home = before
+                .homes
+                .as_ref()
+                .is_some_and(|h| h.contains(added.system));
+            let unused = !home
+                && before
+                    .systems
+                    .get(&added.system)
+                    .is_some_and(|s| s.removed_at.is_none())
+                && then.is_ok_and(|then| !used_since(&then, &before, added.system, &removed.added));
+            if unused {
+                let mark = match added.was {
+                    AddedFrom::Absent => removed.at,
+                    AddedFrom::Removed(at) => at,
+                };
+                self.put(&systems, &removed_at_key(added.system), mark.0);
             }
         }
         // A signature written back carries the EOL report it had when
@@ -1857,6 +1904,57 @@ fn read_mass(fields: &Fields) -> Option<Report<MassState>> {
 /// The key of the `removed_at` mark of system or connection `id`.
 fn removed_at_key(id: impl fmt::Display) -> String {
     format!("{id}/{REMOVED_AT}")
+}
+
+/// Whether `system` has been used between `then` and `now` (#114): it gained
+/// a shown connection other than those in `added`, the end in it of one in
+/// `added` changed (a sig claimed there, a hole type), a signature in it was
+/// added, changed or deleted, or its label, notes or pin changed.
+fn used_since(then: &MapState, now: &MapState, system: SystemId, added: &[ConnectionId]) -> bool {
+    let ends_in = |state: &MapState| -> Vec<Option<Wormhole>> {
+        added
+            .iter()
+            .map(|id| {
+                state
+                    .connections
+                    .get(id)
+                    .and_then(|c| c.wormhole_in(system).cloned())
+            })
+            .collect()
+    };
+    if ends_in(now) != ends_in(then) {
+        return true;
+    }
+    let annotations = |state: &MapState| -> Option<(Option<String>, Option<String>, bool)> {
+        state
+            .systems
+            .get(&system)
+            .map(|s| (s.label.clone(), s.notes.clone(), s.pinned))
+    };
+    if annotations(now) != annotations(then) {
+        return true;
+    }
+    let signatures_in = |state: &MapState| -> Vec<Signature> {
+        state
+            .signatures
+            .values()
+            .filter(|s| s.system_id == system)
+            .cloned()
+            .collect()
+    };
+    if signatures_in(now) != signatures_in(then) {
+        return true;
+    }
+    let shown_to = |state: &MapState| -> BTreeSet<ConnectionId> {
+        state
+            .connections
+            .values()
+            .filter(|c| c.id.low() == system || c.id.high() == system)
+            .filter(|c| !added.contains(&c.id) && is_shown(state, c))
+            .map(|c| c.id)
+            .collect()
+    };
+    !shown_to(now).is_subset(&shown_to(then))
 }
 
 fn signature_entity(key: &SignatureKey) -> String {

@@ -32,9 +32,10 @@ compile_error!("the `fixtures` feature is for tests of debug builds only");
 
 pub use actor::ActorId;
 pub use cascade::{
-    Cascade, CascadeError, Mark, Marked, MissingCascade, PasteScope, Removal, Removed,
-    cascade_removal, cascade_removal_from, claimed_by, conflict_cascade, conflict_losers,
-    founded_on, is_shown, missing_cascade, repoint_cascade, signature_cascade, sparing_signatures,
+    AddedFrom, AddedSystem, Cascade, CascadeError, Mark, Marked, MissingCascade, PasteScope,
+    Removal, Removed, cascade_removal, cascade_removal_from, claimed_by, conflict_cascade,
+    conflict_losers, founded_on, is_shown, missing_cascade, repoint_cascade, signature_cascade,
+    sparing_signatures,
 };
 pub use connection::{
     Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,
