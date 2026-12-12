@@ -610,13 +610,34 @@ fn a_system_another_member_connected_concurrently_stays_after_undo() {
 }
 
 #[test]
-#[ignore = "gap: the re-point takes U off the map, so X – U isn't shown when \
-            undo judges use, though undo brings U back"]
 fn a_system_another_member_connected_concurrently_to_one_the_re_point_took_stays_after_undo() {
-    assert!(shown_after_concurrent_use(
-        |_| {},
-        |doc| {
-            doc.add_connection(X, U, t(9_500)).unwrap();
-        }
-    ));
+    // The re-point takes U off the map and undo brings it back, so X – U
+    // is judged as shown once U is.
+    stays_after_concurrent_use(with_removed_x, |doc| {
+        doc.add_connection(X, U, t(9_500)).unwrap();
+    });
+}
+
+#[test]
+fn a_connection_from_before_x_was_removed_is_no_use_when_undo_brings_its_far_end_back() {
+    // X – U hides with X, then with U too once the re-point takes U. Undo
+    // brings U back, but X – U is what X had before: X comes off again.
+    let mut c = chain();
+    c.doc.add_system(X, t(4_000)).unwrap();
+    c.doc.add_connection(X, U, t(4_000)).unwrap();
+    c.doc
+        .remove(
+            &Removal {
+                systems: [X].into(),
+                ..Default::default()
+            },
+            t(5_000),
+        )
+        .unwrap();
+    let removed = repoint_to(&mut c, X);
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert!(on_map(&c.doc, U));
+    assert!(!on_map(&c.doc, X));
 }

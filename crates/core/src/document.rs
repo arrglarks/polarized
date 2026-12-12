@@ -1013,7 +1013,8 @@ impl MapDocument {
     ///   connection, the same end in it of the new hole, no signature in it
     ///   added, changed or deleted, and the same label, notes and pin. What
     ///   it had from before it was removed isn't a use, and neither is what
-    ///   this undo restores.
+    ///   this undo restores. A connection added since is a use even if it
+    ///   shows only once this undo brings its far end back.
     ///
     /// What is skipped is skipped silently. A record from another epoch is
     /// refused with [`EditError::OtherEpoch`] and nothing is written.
@@ -1105,7 +1106,9 @@ impl MapDocument {
                     .systems
                     .get(&added.system)
                     .is_some_and(|s| s.removed_at.is_none())
-                && then.is_ok_and(|then| !used_since(&then, &before, added.system, &removed.added));
+                && then.is_ok_and(|then| {
+                    !used_since(&then, &before, &present, added.system, &removed.added)
+                });
             if unused {
                 let mark = match added.was {
                     AddedFrom::Absent => removed.at,
@@ -1910,7 +1913,18 @@ fn removed_at_key(id: impl fmt::Display) -> String {
 /// a shown connection other than those in `added`, the end in it of one in
 /// `added` changed (a sig claimed there, a hole type), a signature in it was
 /// added, changed or deleted, or its label, notes or pin changed.
-fn used_since(then: &MapState, now: &MapState, system: SystemId, added: &[ConnectionId]) -> bool {
+///
+/// `restored` is `now` once undo has cleared the marks it wrote: a
+/// connection added or changed since that only it shows, because its far
+/// end comes back, counts too (#144). One unchanged since doesn't: it is
+/// what the system had from before.
+fn used_since(
+    then: &MapState,
+    now: &MapState,
+    restored: &MapState,
+    system: SystemId,
+    added: &[ConnectionId],
+) -> bool {
     let ends_in = |state: &MapState| -> Vec<Option<Wormhole>> {
         added
             .iter()
@@ -1954,7 +1968,13 @@ fn used_since(then: &MapState, now: &MapState, system: SystemId, added: &[Connec
             .map(|c| c.id)
             .collect()
     };
-    !shown_to(now).is_subset(&shown_to(then))
+    let shown_then = shown_to(then);
+    if !shown_to(now).is_subset(&shown_then) {
+        return true;
+    }
+    shown_to(restored)
+        .difference(&shown_then)
+        .any(|id| then.connections.get(id) != restored.connections.get(id))
 }
 
 fn signature_entity(key: &SignatureKey) -> String {
