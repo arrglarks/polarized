@@ -14,10 +14,10 @@ use polarized_runtime::{
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
-    Claimant, ConnectionLine, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails, KeepChoice,
-    Kilograms, MapView, MassReport, OpenConnection, PastePreview, RemovalPreview, RepointPreview,
-    Reported, SeenReports, SignatureLine, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis,
-    WormholeLine,
+    Claimant, ConnectionLine, EolReport, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails,
+    KeepChoice, Kilograms, MapView, MassReport, OpenConnection, PastePreview, RemovalPreview,
+    RepointPreview, Reported, SeenReports, SignatureLine, Static, SystemCard, SystemHit,
+    UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -397,7 +397,7 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
         b_wormhole: wormhole_line(state, c, high, &c.high_wormhole, low),
         first_seen: c.first_seen.into(),
         reported: Reported {
-            eol: c.eol.as_ref().map(|r| r.at.into()),
+            eol: c.eol.as_ref().map(eol_report),
             mass: c.mass.as_ref().map(mass_report),
             collapsed: c.collapsed.as_ref().map(|r| r.at.into()),
         },
@@ -423,7 +423,7 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
         first_seen: sig.created_at.into(),
         expires_at: expires_at(sig),
         reported: SeenReports {
-            eol: sig.eol.as_ref().map(|r| r.at.into()),
+            eol: sig.eol.as_ref().map(eol_report),
             mass: sig.mass.as_ref().map(mass_report),
         },
         estimate,
@@ -435,6 +435,13 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
 /// UI hides or dims from then on as its clock passes it.
 fn expires_at(sig: &Signature) -> UtcMillis {
     signature_expires_at(sig, Sde::embedded()).into()
+}
+
+fn eol_report(r: &polarized_runtime::Report<polarized_runtime::EolStage>) -> EolReport {
+    EolReport {
+        stage: r.value.into(),
+        at: r.at.into(),
+    }
 }
 
 fn mass_report(r: &polarized_runtime::Report<polarized_runtime::MassState>) -> MassReport {
@@ -661,7 +668,8 @@ mod tests {
     //! and of unknown systems (ADR 0009).
 
     use polarized_core::{
-        ActorId, Homes, MapDocument, MapName, Repoint, ScanGroup, Signature, SignatureGroup, System,
+        ActorId, EolStage, Homes, MapDocument, MapName, Repoint, ScanGroup, Signature,
+        SignatureGroup, System,
     };
 
     use super::*;
@@ -1007,11 +1015,18 @@ mod tests {
         let mut doc = chain();
         add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
         let abc = sig_key(A, "ABC-123");
-        doc.report_signature_eol(&abc, Timestamp(5_000)).unwrap();
+        doc.report_signature_eol(&abc, EolStage::Eol4h, Timestamp(5_000))
+            .unwrap();
 
         let v = view(&doc, None);
         let u = &v.unknowns[0];
-        assert_eq!(u.reported.eol, Some(Timestamp(5_000).into()));
+        assert_eq!(
+            u.reported.eol,
+            Some(EolReport {
+                stage: crate::topic::EolStage::Eol4h,
+                at: Timestamp(5_000).into(),
+            })
+        );
         assert_eq!(
             u.estimate,
             Some(EstimateTimes {
@@ -1047,7 +1062,7 @@ mod tests {
         let mut doc = chain();
         add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
         let abc = sig_key(A, "ABC-123");
-        doc.report_signature_eol(&abc, Timestamp(T.0 + HOUR))
+        doc.report_signature_eol(&abc, EolStage::Eol4h, Timestamp(T.0 + HOUR))
             .unwrap();
         assert_eq!(
             view(&doc, None).unknowns[0].expires_at,
@@ -1055,11 +1070,35 @@ mod tests {
         );
 
         // A newer report replaces it, and expiry is worked out again.
-        doc.report_signature_eol(&abc, Timestamp(T.0 + 10 * HOUR))
+        doc.report_signature_eol(&abc, EolStage::Eol4h, Timestamp(T.0 + 10 * HOUR))
             .unwrap();
         assert_eq!(
             view(&doc, None).unknowns[0].expires_at,
             Timestamp(T.0 + 14 * HOUR).into()
+        );
+    }
+
+    #[test]
+    fn an_eol_1h_report_on_a_signature_is_sent_with_its_stage_and_expires_it_an_hour_later() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        let abc = sig_key(A, "ABC-123");
+        doc.report_signature_eol(&abc, EolStage::Eol1h, Timestamp(T.0 + HOUR))
+            .unwrap();
+
+        let v = view(&doc, None);
+        let u = &v.unknowns[0];
+        assert_eq!(
+            u.reported.eol,
+            Some(EolReport {
+                stage: crate::topic::EolStage::Eol1h,
+                at: Timestamp(T.0 + HOUR).into(),
+            })
+        );
+        assert_eq!(u.expires_at, Timestamp(T.0 + 2 * HOUR).into());
+        assert_eq!(
+            u.estimate.map(|e| e.eol1h_at),
+            Some(Timestamp(T.0 + HOUR).into())
         );
     }
 
@@ -1070,7 +1109,7 @@ mod tests {
         let abc = sig_key(A, "ABC-123");
         // Reported an hour in, so expired from five hours in: long before
         // the 48 hours a signature of no known type lives.
-        doc.report_signature_eol(&abc, Timestamp(T.0 + HOUR))
+        doc.report_signature_eol(&abc, EolStage::Eol4h, Timestamp(T.0 + HOUR))
             .unwrap();
         let v = view(&doc, None);
         assert_eq!(v.unknowns[0].expires_at, Timestamp(T.0 + 5 * HOUR).into());
@@ -1115,6 +1154,40 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_reported_eol_1h_is_sent_with_its_stage_and_at_eol_1h_from_the_report() {
+        let mut doc = chain();
+        doc.force_wormhole(
+            id(A, B),
+            A,
+            &Wormhole {
+                sig_id: None,
+                hole_type: Some(hole("C247")),
+            },
+        )
+        .unwrap();
+        doc.report_eol(id(A, B), EolStage::Eol1h, Timestamp(T.0 + 2 * HOUR))
+            .unwrap();
+
+        let v = view(&doc, None);
+        let line = &lines_between(&v, A, B)[0];
+        assert_eq!(
+            line.reported.eol,
+            Some(EolReport {
+                stage: crate::topic::EolStage::Eol1h,
+                at: Timestamp(T.0 + 2 * HOUR).into(),
+            })
+        );
+        assert_eq!(
+            line.estimate,
+            Some(EstimateTimes {
+                eol4h_at: Timestamp(T.0 - HOUR).into(),
+                eol1h_at: Timestamp(T.0 + 2 * HOUR).into(),
+                expires_at: Timestamp(T.0 + 3 * HOUR).into(),
+            })
+        );
+    }
+
+    #[test]
     fn a_connection_is_sent_with_the_times_of_both_eol_stages() {
         let mut doc = chain();
         doc.force_wormhole(
@@ -1139,7 +1212,8 @@ mod tests {
         );
 
         // Reported EOL at T + 2h: EOL 1h three hours later, gone in four.
-        doc.report_eol(id(A, B), Timestamp(T.0 + 2 * HOUR)).unwrap();
+        doc.report_eol(id(A, B), EolStage::Eol4h, Timestamp(T.0 + 2 * HOUR))
+            .unwrap();
         assert_eq!(
             lines_between(&view(&doc, None), A, B)[0].estimate,
             Some(EstimateTimes {
@@ -1162,7 +1236,7 @@ mod tests {
             },
         )
         .unwrap();
-        doc.report_eol(id(A, B), Timestamp(T.0 - 100 * HOUR))
+        doc.report_eol(id(A, B), EolStage::Eol4h, Timestamp(T.0 - 100 * HOUR))
             .unwrap();
 
         let v = view(&doc, None);
@@ -1190,7 +1264,8 @@ mod tests {
         // The ID the UI got back names the same connection in a command.
         let parsed = crate::args::connection_id(&line.id).unwrap();
         assert_eq!(parsed, founded);
-        doc.report_eol(parsed, Timestamp(2_000)).unwrap();
+        doc.report_eol(parsed, EolStage::Eol4h, Timestamp(2_000))
+            .unwrap();
         assert!(doc.state().unwrap().connections[&founded].eol.is_some());
     }
 
@@ -1222,7 +1297,8 @@ mod tests {
     fn a_bare_connection_and_its_only_signature_keyed_one_show_as_one_hole() {
         let mut doc = chain();
         let (bare, founded) = named_twin(&mut doc);
-        doc.report_eol(bare, Timestamp(6_000)).unwrap();
+        doc.report_eol(bare, EolStage::Eol4h, Timestamp(6_000))
+            .unwrap();
         claim(&mut doc, bare, HOME, "XYZ-999");
 
         let v = view(&doc, None);
@@ -1231,7 +1307,13 @@ mod tests {
         let line = lines[0];
         assert_eq!(line.id, founded.to_string());
         assert_eq!(line.first_seen, Timestamp(500).into(), "the earliest");
-        assert_eq!(line.reported.eol, Some(Timestamp(6_000).into()));
+        assert_eq!(
+            line.reported.eol,
+            Some(EolReport {
+                stage: crate::topic::EolStage::Eol4h,
+                at: Timestamp(6_000).into(),
+            })
+        );
         // HOME (31000709) is the high end, C (30000142) the low one.
         assert_eq!(line.a_wormhole.sig_id.as_deref(), Some("ABC-123"));
         assert_eq!(line.a_wormhole.hole_type.as_deref(), Some("H296"));

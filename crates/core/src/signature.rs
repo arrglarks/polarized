@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::connection::{HoleType, MassState, Report};
+use crate::connection::{EolStage, HoleType, MassState, Report};
 use crate::system::SystemId;
 use crate::time::Timestamp;
 
@@ -137,7 +137,7 @@ pub struct Signature {
     /// reports, as on a connection's end. Pastes and edits to the rest of
     /// the signature leave them alone; they have their own edits.
     pub hole_type: Option<HoleType>,
-    pub eol: Option<Report>,
+    pub eol: Option<Report<EolStage>>,
     pub mass: Option<Report<MassState>>,
 }
 

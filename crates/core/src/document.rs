@@ -27,9 +27,12 @@
 //!
 //! Every field merges on its own, last writer wins. So a collapse and a
 //! concurrent EOL report both survive, and two members adding the same
-//! connection end up with one. A record missing a required field (for example
-//! a signature removed by one member while another updated it) is skipped on
-//! read.
+//! connection end up with one. The exception is an EOL report, which
+//! carries its stage: of concurrent ones, the one with the latest report
+//! time is read, whichever Automerge picked (ADR 0012). One in the old
+//! stage-less format reads as no report. A record missing a required field
+//! (for example a signature removed by one member while another updated it)
+//! is skipped on read.
 //!
 //! A system or connection with a `removed_at` is **removed** (ADR 0011): it
 //! stays in the document and is hidden by the view. Adding it again deletes
@@ -57,7 +60,7 @@ use crate::cascade::{
     conflict_cascade, conflict_losers, founded_on, is_shown, repoint_cascade,
 };
 use crate::connection::{
-    Connection, ConnectionId, HoleType, MassState, Report, SelfConnection, Wormhole,
+    Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, Wormhole,
 };
 use crate::hole::{
     hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
@@ -708,10 +711,16 @@ impl MapDocument {
         Ok(())
     }
 
-    /// Records that this member saw the connection reach end of life at `at`.
-    pub fn report_eol(&mut self, id: ConnectionId, at: Timestamp) -> Result<(), EditError> {
+    /// Records that this member saw the connection at end-of-life `stage` at
+    /// `at`. It replaces any EOL report, whatever its stage (ADR 0012).
+    pub fn report_eol(
+        &mut self,
+        id: ConnectionId,
+        stage: EolStage,
+        at: Timestamp,
+    ) -> Result<(), EditError> {
         let connections = self.require_connection(id)?;
-        let report = encode_report(None, at, &self.actor_id());
+        let report = encode_report(Some(eol_byte(stage)), at, &self.actor_id());
         self.put_if_changed(&connections, &format!("{id}/eol"), report);
         Ok(())
     }
@@ -1291,16 +1300,17 @@ impl MapDocument {
         Ok(())
     }
 
-    /// Records that this member saw the wormhole of signature `key` reach
-    /// end of life at `at`, as [`MapDocument::report_eol`] does for a
-    /// connection.
+    /// Records that this member saw the wormhole of signature `key` at
+    /// end-of-life `stage` at `at`, as [`MapDocument::report_eol`] does for
+    /// a connection.
     pub fn report_signature_eol(
         &mut self,
         key: &SignatureKey,
+        stage: EolStage,
         at: Timestamp,
     ) -> Result<(), EditError> {
         let signatures = self.require_signature(key)?;
-        let report = encode_report(None, at, &self.actor_id());
+        let report = encode_report(Some(eol_byte(stage)), at, &self.actor_id());
         self.put_if_changed(
             &signatures,
             &format!("{}/eol", signature_entity(key)),
@@ -1353,8 +1363,9 @@ impl MapDocument {
     /// Names `target` as the system wormhole signature `key` leads to ("Leads
     /// to", spec #100 §5.1): adds `target` if it is missing, and the
     /// connection founded on `key` (ADR 0010) with `key`'s sig claimed on its
-    /// side. The signature's hole type, EOL and mass reports carry over into
-    /// fields still empty, and its `created_at` is the connection's first
+    /// side. The signature's hole type and mass report carry over into
+    /// fields still empty, its EOL report unless the connection has a later
+    /// one (ADR 0012), and its `created_at` is the connection's first
     /// seen. `at` is when `target` is added.
     ///
     /// A removed `target` or connection is added again (ADR 0011); the
@@ -1391,13 +1402,13 @@ impl MapDocument {
         );
         for (from, to) in [
             ("hole", format!("{side}_hole")),
-            ("eol", "eol".to_owned()),
             ("mass", "mass".to_owned()),
         ] {
             if let Some(value) = self.reader().scalar(&signatures, &sig(from)) {
                 self.put_once(&connections, &conn(&to), value);
             }
         }
+        self.carry_eol(&signatures, &sig("eol"), &connections, &conn("eol"));
         Ok(id)
     }
 
@@ -1559,9 +1570,10 @@ impl MapDocument {
     /// Claims wormhole signature `key` for connection `id`, already on the
     /// map (spec #100 §6.2, §6.6): writes its sig into the connection's end
     /// in the signature's system, replacing any sig claimed there later.
-    /// The signature's hole type, EOL and mass reports carry over into
-    /// fields still empty, and first seen becomes the earlier of the
-    /// connection's and the signature's `created_at`.
+    /// The signature's hole type and mass report carry over into fields
+    /// still empty, its EOL report unless the connection has a later one
+    /// (ADR 0012), and first seen becomes the earlier of the connection's
+    /// and the signature's `created_at`.
     ///
     /// If the view shows `id` as one hole with a twin (ADR 0010), the claim
     /// is written to both, so they never split. Refused on a founding
@@ -1653,13 +1665,13 @@ impl MapDocument {
         );
         for (from, to) in [
             ("hole", format!("{side}_hole")),
-            ("eol", "eol".to_owned()),
             ("mass", "mass".to_owned()),
         ] {
             if let Some(value) = self.reader().scalar(signatures, &sig(from)) {
                 self.put_once(&connections, &conn(&to), value);
             }
         }
+        self.carry_eol(signatures, &sig("eol"), &connections, &conn("eol"));
         let time = |value: Option<ScalarValue>| match value {
             Some(ScalarValue::Int(t)) => Some(t),
             _ => None,
@@ -1773,7 +1785,7 @@ impl MapDocument {
         let signatures = self.require_signature(&key)?;
         let entity = signature_entity(&key);
         if let Some(r) = &signature.eol {
-            let report = encode_report(None, r.at, &r.by);
+            let report = encode_report(Some(eol_byte(r.value)), r.at, &r.by);
             self.put_if_changed(&signatures, &format!("{entity}/eol"), report);
         }
         if let Some(r) = &signature.mass {
@@ -1904,6 +1916,26 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Carries the EOL report under `from` in `from_obj` (a signature's)
+    /// to `to` in `to_obj` (a connection's) when the latter has none or an
+    /// earlier one (ADR 0012).
+    fn carry_eol(&mut self, from_obj: &ObjId, from: &str, to_obj: &ObjId, to: &str) {
+        let reader = self.reader();
+        let Some(value) = reader.scalar(from_obj, from) else {
+            return;
+        };
+        let later = match reader.scalar(to_obj, to) {
+            None => true,
+            Some(held) => match (decode_eol(&value), decode_eol(&held)) {
+                (Some(new), Some(old)) => new.at > old.at,
+                _ => false,
+            },
+        };
+        if later {
+            self.put(to_obj, to, value);
+        }
+    }
+
     /// Writes `value` unless the key already holds a value.
     fn put_once(&mut self, obj: &ObjId, key: &str, value: impl Into<ScalarValue>) {
         if self.reader().scalar(obj, key).is_none() {
@@ -1971,11 +2003,38 @@ impl Reader<'_> {
         got.ok().flatten()
     }
 
+    /// The value under `key`. For an EOL report it is the readable one
+    /// with the latest report time among the values concurrent edits left
+    /// there (ADR 0012), whichever of them Automerge picked.
     fn scalar(&self, obj: &ObjId, key: &str) -> Option<ScalarValue> {
+        if is_eol_key(key) {
+            return self.latest_eol(obj, key);
+        }
         match self.get(obj, key)? {
             (Value::Scalar(s), _) => Some(s.into_owned()),
             _ => None,
         }
+    }
+
+    /// The readable EOL report under `key` with the latest report time. Ties
+    /// go to the greater reporter, then stage, so every member picks the
+    /// same one.
+    fn latest_eol(&self, obj: &ObjId, key: &str) -> Option<ScalarValue> {
+        let all = match self.heads {
+            None => self.doc.get_all(obj, key),
+            Some(heads) => self.doc.get_all_at(obj, key, heads),
+        };
+        all.ok()?
+            .into_iter()
+            .filter_map(|(value, _)| match value {
+                Value::Scalar(s) => Some(s.into_owned()),
+                Value::Object(_) => None,
+            })
+            .filter_map(|value| Some((decode_eol(&value)?, value)))
+            .max_by(|(a, _), (b, _)| {
+                (a.at, &a.by.0, eol_byte(a.value)).cmp(&(b.at, &b.by.0, eol_byte(b.value)))
+            })
+            .map(|(_, value)| value)
     }
 
     fn root_map(&self, key: &str) -> Option<ObjId> {
@@ -2000,9 +2059,19 @@ impl Reader<'_> {
             let automerge::ValueRef::Scalar(value) = item.value else {
                 continue;
             };
+            // An EOL report is read with its rule (`scalar`), the rest as
+            // the range gives them.
+            let value = if is_eol_key(&item.key) {
+                let Some(value) = self.scalar(&obj, &item.key) else {
+                    continue;
+                };
+                value
+            } else {
+                ScalarValue::from(value)
+            };
             out.entry(entity.to_owned())
                 .or_default()
-                .insert(field.to_owned(), ScalarValue::from(value));
+                .insert(field.to_owned(), value);
         }
         Some(out)
     }
@@ -2090,7 +2159,7 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
         low_wormhole: wormhole("low"),
         high_wormhole: wormhole("high"),
         first_seen: Timestamp(int(fields, "first_seen")?),
-        eol: read_report(fields, "eol"),
+        eol: read_eol(fields),
         mass: read_mass(fields),
         collapsed: read_report(fields, "collapsed"),
         removed_at: int(fields, REMOVED_AT).map(Timestamp),
@@ -2109,7 +2178,7 @@ fn read_signature(entity: &str, fields: &Fields) -> Option<Signature> {
         created_at: Timestamp(int(fields, "created_at")?),
         updated_at: Timestamp(int(fields, "updated_at")?),
         hole_type: text(fields, "hole").and_then(|h| HoleType::parse(h).ok()),
-        eol: read_report(fields, "eol"),
+        eol: read_eol(fields),
         mass: read_mass(fields),
     })
 }
@@ -2118,6 +2187,26 @@ fn read_signature(entity: &str, fields: &Fields) -> Option<Signature> {
 fn read_report(fields: &Fields, key: &str) -> Option<Report> {
     let bytes = fields.get(key)?.as_bytes()?;
     decode_report(bytes, false).map(|(_, at, by)| Report::new(at, by))
+}
+
+/// Whether `key` is an entity's EOL report field.
+fn is_eol_key(key: &str) -> bool {
+    key.ends_with("/eol")
+}
+
+/// The EOL report, if there is a readable one. One in the old stage-less
+/// format reads as none (ADR 0012).
+fn read_eol(fields: &Fields) -> Option<Report<EolStage>> {
+    decode_eol(fields.get("eol")?)
+}
+
+fn decode_eol(value: &ScalarValue) -> Option<Report<EolStage>> {
+    let (value, at, by) = decode_report(value.as_bytes()?, true)?;
+    Some(Report {
+        value: eol_from_byte(value?)?,
+        at,
+        by,
+    })
 }
 
 /// The mass report, if there is a readable one.
@@ -2283,6 +2372,24 @@ fn decode_report(bytes: &[u8], has_value: bool) -> Option<(Option<u8>, Timestamp
         Timestamp(i64::from_be_bytes(*at)),
         ActorId(by.to_vec()),
     ))
+}
+
+/// An EOL stage's byte: its hours left at most. Never 0, which is how a
+/// stage-less report from before (ADR 0012) starts, as the high byte of
+/// its time.
+fn eol_byte(stage: EolStage) -> u8 {
+    match stage {
+        EolStage::Eol4h => 4,
+        EolStage::Eol1h => 1,
+    }
+}
+
+fn eol_from_byte(byte: u8) -> Option<EolStage> {
+    match byte {
+        4 => Some(EolStage::Eol4h),
+        1 => Some(EolStage::Eol1h),
+        _ => None,
+    }
 }
 
 fn mass_byte(mass: MassState) -> u8 {

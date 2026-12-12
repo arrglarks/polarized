@@ -3,7 +3,7 @@
 //! system again and "Leads to" can name where it goes.
 
 use polarized_core::{
-    ActorId, ConnectionChoice, ConnectionId, Homes, LedTo, MapDocument, MapId, MapName,
+    ActorId, ConnectionChoice, ConnectionId, EolStage, Homes, LedTo, MapDocument, MapId, MapName,
     PeerSyncState, Removal, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId,
     Timestamp, is_claimed, signature_cascade, unknown_systems,
 };
@@ -398,7 +398,8 @@ fn clearing_the_removed_holes_eol_leaves_the_report_on_the_signature_pasted_agai
         ..
     } = removed_chain();
     doc.upsert_signature(&wormhole_sig(abc, 5_000)).unwrap();
-    doc.report_signature_eol(&abc, t(6_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol4h, t(6_000))
+        .unwrap();
 
     // The removed hole's claim on ABC-123 lapsed: the report there is the
     // new sighting's, not the hole's.
@@ -420,7 +421,8 @@ fn undoing_a_removal_leaves_an_eol_report_cleared_meanwhile_cleared() {
     doc.add_connection(H, S, t(1_000)).unwrap();
     let abc = key(S, "ABC-123");
     doc.upsert_signature(&wormhole_sig(abc, 2_000)).unwrap();
-    doc.report_signature_eol(&abc, t(2_500)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol4h, t(2_500))
+        .unwrap();
     // The report goes onto the hole, and the signature keeps a copy.
     let founded = doc.name_unknown_system(&abc, T, t(3_000)).unwrap();
     let cascade = signature_cascade(&doc.state().unwrap(), &abc).unwrap();

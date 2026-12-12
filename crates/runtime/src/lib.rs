@@ -113,8 +113,8 @@ pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Stat
 pub use network::REDIAL_INTERVAL;
 pub use offline::Offline;
 pub use polarized_core::{
-    Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError, Epoch, Estimate,
-    GateGraph, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType,
+    Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError, EolStage, Epoch,
+    Estimate, GateGraph, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType,
     InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, MapId, MapName, MapState,
     MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade, PasteScope, Removal, Removed,
     Repoint, Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, Space,

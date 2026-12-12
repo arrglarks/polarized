@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, ConnectionId, HoleType, HoleTypeInfo, HoleTypes, MapDocument, MapId, MapName,
-    MassState, PeerSyncState, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, System,
-    SystemClasses, SystemId, TargetClass, Timestamp, claim_suggestions, jump_candidates,
+    ActorId, ConnectionId, EolStage, HoleType, HoleTypeInfo, HoleTypes, MapDocument, MapId,
+    MapName, MassState, PeerSyncState, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
+    System, SystemClasses, SystemId, TargetClass, Timestamp, claim_suggestions, jump_candidates,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -195,11 +195,12 @@ fn an_expired_signature_is_no_candidate() {
         vec![untyped],
         "the H296 lives 24 h exactly"
     );
-    doc.report_signature_eol(&untyped, t(HOUR)).unwrap();
+    doc.report_signature_eol(&untyped, EolStage::Eol4h, t(HOUR))
+        .unwrap();
     assert_eq!(
         candidates(&doc, S, T, t(5 * HOUR)),
         vec![typed],
-        "4 h after an EOL report"
+        "4 h after an EOL 4h report"
     );
 }
 

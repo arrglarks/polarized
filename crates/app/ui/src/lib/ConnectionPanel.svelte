@@ -4,6 +4,7 @@
   import {
     commands,
     type ConnectionLine,
+    type EolStage,
     type MapId,
     type MassState,
     type WormholeLine,
@@ -11,6 +12,7 @@
   import { clock } from "./clock.svelte";
   import {
     connectionLabel,
+    eolStageText,
     fromLocalInput,
     lifeState,
     lifetimeText,
@@ -74,6 +76,10 @@
     const at = fromLocalInput(firstSeen);
     if (at === null) return;
     run(() => commands.setFirstSeen(mapId, line.id, at));
+  }
+
+  function reportEol(stage: EolStage) {
+    run(() => commands.reportEol(mapId, line.id, stage));
   }
 
   function reportMass(mass: MassState) {
@@ -162,9 +168,8 @@
     <section>
       <h3>Seen in game</h3>
       <div class="actions">
-        <button onclick={() => run(() => commands.reportEol(mapId, line.id))}>
-          EOL
-        </button>
+        <button onclick={() => reportEol("Eol4h")}>EOL 4h</button>
+        <button onclick={() => reportEol("Eol1h")}>EOL 1h</button>
         {#if line.reported.eol !== null}
           <button onclick={() => run(() => commands.clearEol(mapId, line.id))}>
             Clear EOL
@@ -184,7 +189,10 @@
 
   <ul class="reports">
     {#if line.reported.eol !== null}
-      <li>EOL reported {when(line.reported.eol)}</li>
+      <li>
+        {eolStageText(line.reported.eol.stage)} reported
+        {when(line.reported.eol.at)}
+      </li>
     {/if}
     {#if line.reported.mass !== null}
       <li>

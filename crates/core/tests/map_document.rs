@@ -2,8 +2,8 @@
 //! persistence and transport-agnostic sync.
 
 use polarized_core::{
-    ActorId, Connection, ConnectionChoice, ConnectionId, DocumentId, EditError, Epoch, Heads,
-    HoleType, Homes, LedTo, LoadError, MapDocument, MapId, MapName, Marked, MassState,
+    ActorId, Connection, ConnectionChoice, ConnectionId, DocumentId, EditError, EolStage, Epoch,
+    Heads, HoleType, Homes, LedTo, LoadError, MapDocument, MapId, MapName, Marked, MassState,
     PeerSyncState, ReadError, Removal, Removed, Report, ScanGroup, SelfConnection, SigId,
     Signature, SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole,
 };
@@ -19,6 +19,22 @@ fn t(millis: i64) -> Timestamp {
 
 fn actor(byte: u8) -> ActorId {
     ActorId(vec![byte; 16])
+}
+
+fn eol_report(stage: EolStage, at: Timestamp, by: ActorId) -> Report<EolStage> {
+    Report {
+        value: stage,
+        at,
+        by,
+    }
+}
+
+fn eol4h(at: Timestamp, by: ActorId) -> Report<EolStage> {
+    eol_report(EolStage::Eol4h, at, by)
+}
+
+fn eol1h(at: Timestamp, by: ActorId) -> Report<EolStage> {
+    eol_report(EolStage::Eol1h, at, by)
 }
 
 fn name(text: &str) -> MapName {
@@ -149,7 +165,7 @@ fn a_collapse_and_a_concurrent_edit_both_survive() {
     sync(&mut a, &mut b);
 
     a.mark_collapsed(id, t(5_000)).unwrap();
-    b.report_eol(id, t(4_000)).unwrap();
+    b.report_eol(id, EolStage::Eol4h, t(4_000)).unwrap();
     b.force_wormhole(id, HOME, &wormhole("ABC-123", "H296"))
         .unwrap();
     sync(&mut a, &mut b);
@@ -157,7 +173,7 @@ fn a_collapse_and_a_concurrent_edit_both_survive() {
     let state = a.state().unwrap();
     let c = &state.connections[&id];
     assert_eq!(c.collapsed, Some(Report::new(t(5_000), actor(1))));
-    assert_eq!(c.eol, Some(Report::new(t(4_000), actor(2))));
+    assert_eq!(c.eol, Some(eol4h(t(4_000), actor(2))));
     assert_eq!(c.wormhole_in(HOME), Some(&wormhole("ABC-123", "H296")));
     assert_eq!(state, b.state().unwrap());
 }
@@ -166,7 +182,7 @@ fn a_collapse_and_a_concurrent_edit_both_survive() {
 fn a_cleared_eol_report_leaves_the_connection_with_no_eol() {
     let (mut doc, _) = two_members();
     let id = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
-    doc.report_eol(id, t(3_000)).unwrap();
+    doc.report_eol(id, EolStage::Eol4h, t(3_000)).unwrap();
 
     doc.clear_eol(id).unwrap();
 
@@ -275,7 +291,7 @@ fn busy_map() -> MapDocument {
     doc.force_wormhole(id, OUT, &wormhole("XYZ-789", "K162"))
         .unwrap();
     doc.set_first_seen(id, t(1_900)).unwrap();
-    doc.report_eol(id, t(3_000)).unwrap();
+    doc.report_eol(id, EolStage::Eol4h, t(3_000)).unwrap();
     doc.report_mass(id, MassState::Critical, t(3_100)).unwrap();
     let other = doc.add_connection(OUT, THIRD, t(2_500)).unwrap();
     doc.mark_collapsed(other, t(4_000)).unwrap();
@@ -308,7 +324,7 @@ fn every_edit_reads_back_as_domain_types() {
     assert_eq!(c.wormhole_in(HOME), Some(&wormhole("ABC-123", "H296")));
     assert_eq!(c.wormhole_in(OUT), Some(&wormhole("XYZ-789", "K162")));
     assert_eq!(c.first_seen, t(1_900));
-    assert_eq!(c.eol, Some(Report::new(t(3_000), actor(1))));
+    assert_eq!(c.eol, Some(eol4h(t(3_000), actor(1))));
     assert_eq!(
         c.mass,
         Some(Report {
@@ -415,7 +431,7 @@ fn a_signature_keyed_connection_is_its_own_connection_and_survives_save_and_sync
     assert_eq!(a.add_connection_by_id(founded, t(2_100)), Ok(founded));
     a.force_wormhole(founded, HOME, &wormhole("ABC-123", "H296"))
         .unwrap();
-    a.report_eol(founded, t(2_200)).unwrap();
+    a.report_eol(founded, EolStage::Eol4h, t(2_200)).unwrap();
 
     let state = a.state().unwrap();
     assert_eq!(state.connections.len(), 2);
@@ -511,7 +527,7 @@ fn members_write_under_the_actor_id_they_were_given() {
     assert_eq!(a.actor_id(), actor(1));
     assert_eq!(b.actor_id(), actor(2));
 
-    a.report_eol(id, t(3_000)).unwrap();
+    a.report_eol(id, EolStage::Eol4h, t(3_000)).unwrap();
     b.mark_collapsed(id, t(3_500)).unwrap();
     b.put_system(&System::new(THIRD, t(3_600))).unwrap();
     sync(&mut a, &mut b);
@@ -663,7 +679,7 @@ fn adding_a_removed_connection_again_writes_it_as_a_new_hole() {
         .unwrap();
     doc.force_wormhole(conn, OUT, &wormhole("XYZ-987", "K162"))
         .unwrap();
-    doc.report_eol(conn, t(3_000)).unwrap();
+    doc.report_eol(conn, EolStage::Eol4h, t(3_000)).unwrap();
     doc.report_mass(conn, MassState::Critical, t(3_000))
         .unwrap();
     doc.mark_collapsed(conn, t(4_000)).unwrap();
@@ -744,7 +760,7 @@ fn an_edit_made_without_seeing_the_mark_stays_behind_it() {
     a.mark_system_removed(OUT, t(5_000)).unwrap();
     a.mark_connection_removed(conn, t(5_000)).unwrap();
     b.set_pinned(OUT, true).unwrap();
-    b.report_eol(conn, t(5_100)).unwrap();
+    b.report_eol(conn, EolStage::Eol4h, t(5_100)).unwrap();
     sync(&mut a, &mut b);
 
     let state = a.state().unwrap();
@@ -993,13 +1009,14 @@ fn a_signature_holds_a_hole_type_and_eol_and_mass_reports() {
     let (mut doc, abc) = with_wormhole_sig();
 
     doc.set_signature_hole(&abc, Some(&h296())).unwrap();
-    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol4h, t(3_000))
+        .unwrap();
     doc.report_signature_mass(&abc, MassState::Critical, t(4_000))
         .unwrap();
 
     let s = &doc.state().unwrap().signatures[&abc];
     assert_eq!(s.hole_type, Some(h296()));
-    assert_eq!(s.eol, Some(Report::new(t(3_000), actor(1))));
+    assert_eq!(s.eol, Some(eol4h(t(3_000), actor(1))));
     assert_eq!(
         s.mass,
         Some(Report {
@@ -1020,7 +1037,7 @@ fn a_signature_that_is_not_on_the_map_refuses_its_facts() {
     let before = doc.heads();
 
     assert_eq!(
-        doc.report_signature_eol(&missing, t(3_000)),
+        doc.report_signature_eol(&missing, EolStage::Eol4h, t(3_000)),
         Err(EditError::UnknownSignature(missing))
     );
     assert_eq!(
@@ -1043,7 +1060,8 @@ fn a_signatures_facts_merge_field_by_field() {
     let abc = key(HOME, "ABC-123");
 
     a.set_signature_hole(&abc, Some(&h296())).unwrap();
-    b.report_signature_eol(&abc, t(4_000)).unwrap();
+    b.report_signature_eol(&abc, EolStage::Eol4h, t(4_000))
+        .unwrap();
     b.report_signature_mass(&abc, MassState::Reduced, t(4_100))
         .unwrap();
     sync(&mut a, &mut b);
@@ -1051,7 +1069,7 @@ fn a_signatures_facts_merge_field_by_field() {
     let state = a.state().unwrap();
     let s = &state.signatures[&abc];
     assert_eq!(s.hole_type, Some(h296()));
-    assert_eq!(s.eol, Some(Report::new(t(4_000), actor(2))));
+    assert_eq!(s.eol, Some(eol4h(t(4_000), actor(2))));
     assert_eq!(s.mass.as_ref().map(|m| m.value), Some(MassState::Reduced));
     assert_eq!(state, b.state().unwrap());
 }
@@ -1060,7 +1078,8 @@ fn a_signatures_facts_merge_field_by_field() {
 fn rescanning_a_signature_keeps_its_facts() {
     let (mut doc, abc) = with_wormhole_sig();
     doc.set_signature_hole(&abc, Some(&h296())).unwrap();
-    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol4h, t(3_000))
+        .unwrap();
 
     // A paste or an edit by hand writes the signature again, knowing
     // nothing of its facts.
@@ -1073,7 +1092,7 @@ fn rescanning_a_signature_keeps_its_facts() {
 
     let s = &doc.state().unwrap().signatures[&abc];
     assert_eq!(s.hole_type, Some(h296()));
-    assert_eq!(s.eol, Some(Report::new(t(3_000), actor(1))));
+    assert_eq!(s.eol, Some(eol4h(t(3_000), actor(1))));
 }
 
 #[test]
@@ -1100,7 +1119,8 @@ fn undo_writes_a_signature_back_with_its_facts() {
 fn naming_a_signature_writes_its_connection_with_what_was_seen_on_it() {
     let (mut doc, abc) = with_wormhole_sig();
     doc.set_signature_hole(&abc, Some(&h296())).unwrap();
-    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol4h, t(3_000))
+        .unwrap();
     doc.report_signature_mass(&abc, MassState::Reduced, t(4_000))
         .unwrap();
 
@@ -1113,7 +1133,7 @@ fn naming_a_signature_writes_its_connection_with_what_was_seen_on_it() {
     assert_eq!(c.first_seen, t(2_000), "first seen is the signature's");
     assert_eq!(c.wormhole_in(HOME), Some(&wormhole("ABC-123", "H296")));
     assert_eq!(c.wormhole_in(OUT), Some(&Wormhole::default()));
-    assert_eq!(c.eol, Some(Report::new(t(3_000), actor(1))));
+    assert_eq!(c.eol, Some(eol4h(t(3_000), actor(1))));
     assert_eq!(
         c.mass,
         Some(Report {
@@ -1151,7 +1171,7 @@ fn naming_a_signature_that_is_not_on_the_map_is_refused() {
 fn naming_a_removed_system_and_connection_adds_them_again_as_a_new_hole() {
     let (mut doc, abc) = with_wormhole_sig();
     let id = doc.name_unknown_system(&abc, OUT, t(9_000)).unwrap();
-    doc.report_eol(id, t(9_500)).unwrap();
+    doc.report_eol(id, EolStage::Eol4h, t(9_500)).unwrap();
     doc.force_wormhole(id, OUT, &wormhole("XYZ-999", "K162"))
         .unwrap();
     doc.mark_connection_removed(id, t(10_000)).unwrap();
@@ -1184,7 +1204,8 @@ fn with_sig_and_connection(first_seen: i64) -> (MapDocument, SignatureKey, Conne
 fn a_claim_writes_the_sig_and_carries_over_what_was_seen_on_it() {
     let (mut doc, abc, id) = with_sig_and_connection(5_000);
     doc.set_signature_hole(&abc, Some(&h296())).unwrap();
-    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol4h, t(3_000))
+        .unwrap();
     doc.report_signature_mass(&abc, MassState::Reduced, t(4_000))
         .unwrap();
 
@@ -1192,7 +1213,7 @@ fn a_claim_writes_the_sig_and_carries_over_what_was_seen_on_it() {
 
     let c = &doc.state().unwrap().connections[&id];
     assert_eq!(c.wormhole_in(HOME), Some(&wormhole("ABC-123", "H296")));
-    assert_eq!(c.eol, Some(Report::new(t(3_000), actor(1))));
+    assert_eq!(c.eol, Some(eol4h(t(3_000), actor(1))));
     assert_eq!(c.mass.as_ref().map(|r| r.value), Some(MassState::Reduced));
     assert_eq!(c.first_seen, t(2_000), "the signature's, being earlier");
 }
@@ -1201,7 +1222,8 @@ fn a_claim_writes_the_sig_and_carries_over_what_was_seen_on_it() {
 fn a_claim_fills_only_empty_fields_and_keeps_an_earlier_first_seen() {
     let (mut doc, abc, id) = with_sig_and_connection(1_500);
     doc.set_signature_hole(&abc, Some(&h296())).unwrap();
-    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol4h, t(3_000))
+        .unwrap();
     doc.force_wormhole(
         id,
         HOME,
@@ -1211,14 +1233,31 @@ fn a_claim_fills_only_empty_fields_and_keeps_an_earlier_first_seen() {
         },
     )
     .unwrap();
-    doc.report_eol(id, t(2_500)).unwrap();
+    doc.report_eol(id, EolStage::Eol4h, t(3_500)).unwrap();
 
     doc.claim_signature(id, &abc).unwrap();
 
     let c = &doc.state().unwrap().connections[&id];
     assert_eq!(c.wormhole_in(HOME), Some(&wormhole("ABC-123", "N062")));
-    assert_eq!(c.eol.as_ref().map(|r| r.at), Some(t(2_500)));
+    assert_eq!(
+        c.eol.as_ref().map(|r| r.at),
+        Some(t(3_500)),
+        "the connection's report, being later"
+    );
     assert_eq!(c.first_seen, t(1_500));
+}
+
+#[test]
+fn a_claim_carries_a_signatures_eol_report_that_is_later_than_the_connections() {
+    let (mut doc, abc, id) = with_sig_and_connection(5_000);
+    doc.report_eol(id, EolStage::Eol4h, t(9_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol1h, t(10_400))
+        .unwrap();
+
+    doc.claim_signature(id, &abc).unwrap();
+
+    let c = &doc.state().unwrap().connections[&id];
+    assert_eq!(c.eol, Some(eol1h(t(10_400), actor(1))));
 }
 
 #[test]
@@ -1672,8 +1711,8 @@ fn clearing_eol_on_either_entry_of_a_merged_hole_clears_both() {
             .name_unknown_system(&key(OUT, "XYZ-999"), HOME, t(3_000))
             .unwrap();
         let bare = doc.add_connection(HOME, OUT, t(3_000)).unwrap();
-        doc.report_eol(founded, t(4_000)).unwrap();
-        doc.report_eol(bare, t(5_000)).unwrap();
+        doc.report_eol(founded, EolStage::Eol4h, t(4_000)).unwrap();
+        doc.report_eol(bare, EolStage::Eol4h, t(5_000)).unwrap();
 
         doc.clear_eol(if clear_founded { founded } else { bare })
             .unwrap();
@@ -1689,7 +1728,8 @@ fn clearing_eol_on_either_entry_of_a_merged_hole_clears_both() {
 fn clearing_a_connections_eol_clears_the_report_its_claimed_signature_carried() {
     let (mut doc, abc) = with_wormhole_sig();
     doc.put_system(&System::new(OUT, t(1_000))).unwrap();
-    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol4h, t(3_000))
+        .unwrap();
     let id = doc.add_connection(HOME, OUT, t(4_000)).unwrap();
     doc.claim_signature(id, &abc).unwrap();
     assert!(doc.state().unwrap().connections[&id].eol.is_some());
@@ -1714,8 +1754,8 @@ fn clearing_eol_clears_a_removed_twin_that_merges_back_on_undo() {
         .name_unknown_system(&key(OUT, "XYZ-999"), HOME, t(3_000))
         .unwrap();
     let bare = doc.add_connection(HOME, OUT, t(3_000)).unwrap();
-    doc.report_eol(founded, t(4_000)).unwrap();
-    doc.report_eol(bare, t(5_000)).unwrap();
+    doc.report_eol(founded, EolStage::Eol4h, t(4_000)).unwrap();
+    doc.report_eol(bare, EolStage::Eol4h, t(5_000)).unwrap();
     let removed = doc
         .remove(
             &Removal {
@@ -1740,7 +1780,8 @@ fn clearing_eol_clears_a_removed_twin_that_merges_back_on_undo() {
 fn a_claimed_signatures_eol_is_cleared_on_its_connection_not_the_signature() {
     let (mut doc, abc) = with_wormhole_sig();
     doc.put_system(&System::new(OUT, t(1_000))).unwrap();
-    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol4h, t(3_000))
+        .unwrap();
     let id = doc.add_connection(HOME, OUT, t(4_000)).unwrap();
     doc.claim_signature(id, &abc).unwrap();
     let before = doc.heads();
@@ -1759,25 +1800,23 @@ fn a_claimed_signatures_eol_is_cleared_on_its_connection_not_the_signature() {
 fn a_clear_and_a_concurrent_eol_report_leave_the_report() {
     let (mut a, mut b) = two_members();
     let id = a.add_connection(HOME, OUT, t(2_000)).unwrap();
-    a.report_eol(id, t(3_000)).unwrap();
+    a.report_eol(id, EolStage::Eol4h, t(3_000)).unwrap();
     sync(&mut a, &mut b);
 
     a.clear_eol(id).unwrap();
-    b.report_eol(id, t(4_000)).unwrap();
+    b.report_eol(id, EolStage::Eol4h, t(4_000)).unwrap();
     sync(&mut a, &mut b);
 
     let state = a.state().unwrap();
-    assert_eq!(
-        state.connections[&id].eol,
-        Some(Report::new(t(4_000), actor(2)))
-    );
+    assert_eq!(state.connections[&id].eol, Some(eol4h(t(4_000), actor(2))));
     assert_eq!(state, b.state().unwrap());
 }
 
 #[test]
 fn a_cleared_signature_eol_report_leaves_the_signature_with_no_eol() {
     let (mut doc, abc) = with_wormhole_sig();
-    doc.report_signature_eol(&abc, t(3_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol4h, t(3_000))
+        .unwrap();
 
     doc.clear_signature_eol(&abc).unwrap();
 
@@ -1830,4 +1869,141 @@ fn a_signature_never_leads_to_an_abyssal_system() {
         Err(EditError::Abyssal(abyssal))
     );
     assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn an_eol_1h_report_reads_back_with_its_stage() {
+    let (mut doc, abc, id) = with_sig_and_connection(5_000);
+    doc.report_eol(id, EolStage::Eol1h, t(6_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol1h, t(7_000))
+        .unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.connections[&id].eol, Some(eol1h(t(6_000), actor(1))));
+    assert_eq!(state.signatures[&abc].eol, Some(eol1h(t(7_000), actor(1))));
+}
+
+#[test]
+fn a_newer_eol_report_replaces_the_last_whatever_its_stage() {
+    let (mut doc, abc, id) = with_sig_and_connection(5_000);
+    doc.report_eol(id, EolStage::Eol1h, t(6_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol1h, t(6_000))
+        .unwrap();
+
+    doc.report_eol(id, EolStage::Eol4h, t(7_000)).unwrap();
+    doc.report_signature_eol(&abc, EolStage::Eol4h, t(7_000))
+        .unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.connections[&id].eol, Some(eol4h(t(7_000), actor(1))));
+    assert_eq!(state.signatures[&abc].eol, Some(eol4h(t(7_000), actor(1))));
+}
+
+/// Two members, each with HOME, OUT, the connection between them and the
+/// wormhole signature ABC-123 in HOME, all synced.
+fn two_members_with_a_hole() -> (MapDocument, MapDocument, ConnectionId, SignatureKey) {
+    let (mut a, mut b) = two_members();
+    let id = a.add_connection(HOME, OUT, t(2_000)).unwrap();
+    a.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Wormhole, 2_000))
+        .unwrap();
+    sync(&mut a, &mut b);
+    (a, b, id, key(HOME, "ABC-123"))
+}
+
+#[test]
+fn concurrent_eol_reports_settle_on_the_latest_report_time() {
+    // Whichever member reports the later one, and so whichever edit
+    // Automerge's own rule keeps, every member reads the later report.
+    for later_by_a in [true, false] {
+        let (mut a, mut b, id, abc) = two_members_with_a_hole();
+        let (late, early) = if later_by_a {
+            (&mut a, &mut b)
+        } else {
+            (&mut b, &mut a)
+        };
+        late.report_eol(id, EolStage::Eol1h, t(10_400)).unwrap();
+        late.report_signature_eol(&abc, EolStage::Eol1h, t(10_400))
+            .unwrap();
+        early.report_eol(id, EolStage::Eol4h, t(10_300)).unwrap();
+        early
+            .report_signature_eol(&abc, EolStage::Eol4h, t(10_300))
+            .unwrap();
+        sync(&mut a, &mut b);
+
+        let by = if later_by_a { actor(1) } else { actor(2) };
+        for doc in [&a, &b] {
+            let state = doc.state().unwrap();
+            assert_eq!(
+                state.connections[&id].eol,
+                Some(eol1h(t(10_400), by.clone())),
+                "later by a: {later_by_a}"
+            );
+            assert_eq!(
+                state.signatures[&abc].eol,
+                Some(eol1h(t(10_400), by.clone())),
+                "later by a: {later_by_a}"
+            );
+        }
+    }
+}
+
+#[test]
+fn concurrent_eol_reports_made_at_the_same_time_settle_the_same_for_everyone() {
+    let (mut a, mut b, id, _) = two_members_with_a_hole();
+    a.report_eol(id, EolStage::Eol1h, t(10_400)).unwrap();
+    b.report_eol(id, EolStage::Eol4h, t(10_400)).unwrap();
+    sync(&mut a, &mut b);
+
+    let eol = a.state().unwrap().connections[&id].eol.clone();
+    assert!(eol.is_some());
+    assert_eq!(b.state().unwrap().connections[&id].eol, eol);
+}
+
+#[test]
+fn clearing_eol_clears_an_eol_1h_report_and_the_copy_a_claim_carried() {
+    let (mut doc, abc, id) = with_sig_and_connection(5_000);
+    doc.report_signature_eol(&abc, EolStage::Eol1h, t(6_000))
+        .unwrap();
+    doc.claim_signature(id, &abc).unwrap();
+    assert!(doc.state().unwrap().connections[&id].eol.is_some());
+
+    doc.clear_eol(id).unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.connections[&id].eol, None);
+    assert_eq!(state.signatures[&abc].eol, None);
+
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.report_signature_eol(&abc, EolStage::Eol1h, t(6_000))
+        .unwrap();
+    doc.clear_signature_eol(&abc).unwrap();
+    assert_eq!(doc.state().unwrap().signatures[&abc].eol, None);
+}
+
+#[test]
+fn an_eol_report_in_the_old_stage_less_format_reads_as_no_report() {
+    let (mut doc, abc, id) = with_sig_and_connection(5_000);
+    // A raw copy of the document, to write what an older member wrote: the
+    // time (8 bytes, big-endian), then the reporter's actor ID.
+    let mut raw = automerge::AutoCommit::load(&doc.save_incremental()).unwrap();
+    let mut old = 6_000_i64.to_be_bytes().to_vec();
+    old.extend_from_slice(&actor(1).0);
+    for (collection, key) in [
+        ("connections", format!("{id}/eol")),
+        (
+            "signatures",
+            format!("{}:{}/eol", abc.system_id, abc.sig_id),
+        ),
+    ] {
+        use automerge::ReadDoc;
+        use automerge::transaction::Transactable;
+        let (_, obj) = raw.get(automerge::ROOT, collection).unwrap().unwrap();
+        raw.put(&obj, key, automerge::ScalarValue::Bytes(old.clone()))
+            .unwrap();
+    }
+    doc.load_incremental(&raw.save_incremental()).unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.connections[&id].eol, None);
+    assert_eq!(state.signatures[&abc].eol, None);
 }

@@ -3,10 +3,10 @@
 //! connection founded on it that keeps the signature.
 
 use polarized_core::{
-    ActorId, CascadeError, Connection, ConnectionId, EditError, HoleType, Homes, MapDocument,
-    MapId, MapName, MassState, PeerSyncState, Removal, Removed, Repoint, ScanGroup, SigId,
-    Signature, SignatureGroup, SignatureKey, System, SystemId, Timestamp, founded_on, is_claimed,
-    repoint_cascade, unknown_systems,
+    ActorId, CascadeError, Connection, ConnectionId, EditError, EolStage, HoleType, Homes,
+    MapDocument, MapId, MapName, MassState, PeerSyncState, Removal, Removed, Repoint, ScanGroup,
+    SigId, Signature, SignatureGroup, SignatureKey, System, SystemId, Timestamp, founded_on,
+    is_claimed, repoint_cascade, unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -775,7 +775,7 @@ struct BroughtBack {
     removed: Removed,
 }
 
-/// S – T gets EOL, mass and collapsed reports, a hole type in T, and
+/// S – T gets EOL 1h, mass and collapsed reports, a hole type in T, and
 /// YYY-111 in T claimed onto its far end. Re-pointing ABC-123 to X at
 /// 5 000 removes it, and re-pointing ABC-123 back to T at 9 000 brings it
 /// back from removed.
@@ -796,7 +796,9 @@ fn brought_back() -> BroughtBack {
     c.doc
         .set_hole_type(c.founded, T, Some(&HoleType::parse("K162").unwrap()))
         .unwrap();
-    c.doc.report_eol(c.founded, t(3_600)).unwrap();
+    c.doc
+        .report_eol(c.founded, EolStage::Eol1h, t(3_600))
+        .unwrap();
     c.doc
         .report_mass(c.founded, MassState::Reduced, t(3_700))
         .unwrap();
@@ -832,6 +834,11 @@ fn undoing_a_re_point_onto_a_removed_hole_puts_it_back_as_it_was() {
 
     let state = c.doc.state().unwrap();
     assert_eq!(state.connections[&c.founded], was);
+    assert_eq!(
+        state.connections[&c.founded].eol.as_ref().map(|r| r.value),
+        Some(EolStage::Eol1h),
+        "the EOL report keeps its stage"
+    );
     assert!(is_claimed(&state, &yyy));
 }
 

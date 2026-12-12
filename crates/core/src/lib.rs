@@ -38,8 +38,8 @@ pub use cascade::{
     signature_cascade, sparing_signatures,
 };
 pub use connection::{
-    Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,
-    SelfConnection, Wormhole,
+    Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
+    Report, SelfConnection, Wormhole,
 };
 pub use document::{
     ConnectionChoice, ConnectionFields, EditError, Heads, LedTo, LoadError, MapDocument, MapState,
