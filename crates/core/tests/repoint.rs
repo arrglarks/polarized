@@ -586,7 +586,7 @@ fn a_system_another_member_pinned_concurrently_stays_after_undo() {
 }
 
 #[test]
-#[ignore = "gap: a removed system keeps its pin, so pinning it again writes only \
+#[ignore = "#164: a removed system keeps its pin, so pinning it again writes only \
             the removed mark the re-point also cleared, and the snapshots match"]
 fn a_removed_pinned_system_another_member_pinned_concurrently_stays_after_undo() {
     assert!(shown_after_concurrent_use(with_removed_x, pin_x));
