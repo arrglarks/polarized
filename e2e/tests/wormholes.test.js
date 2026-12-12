@@ -38,7 +38,12 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
 
   // The wormhole in J214534 leading to Jita: a B274 lives 24 h.
   const end = await connectionPanel.$("//form[h3[normalize-space(.)='In J214534']]");
-  await (await end.$("input[placeholder='K162']")).setValue("B274");
+  // Neither end's type is known yet, and nothing passes for one (#155).
+  for (const type of await connectionPanel.$$(".//label[contains(., 'Type')]/input")) {
+    assert.equal(await type.getValue(), "");
+    assert.equal((await type.getAttribute("placeholder")) ?? "", "");
+  }
+  await (await end.$(".//label[contains(., 'Type')]/input")).setValue("B274");
   await (await end.$("button=Save")).click();
   await waitForText(browser, status, /^EOL in 19h 5\dm$/);
   // EOL is ~20 h off, more than 4 h: no label on the line.

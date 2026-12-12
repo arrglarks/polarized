@@ -122,7 +122,7 @@
         {/if}
         <label>
           Type
-          <input bind:value={ends[i].hole_type} placeholder="K162" maxlength="8" />
+          <input bind:value={ends[i].hole_type} maxlength="8" />
         </label>
         <button type="submit">Save</button>
       </div>
