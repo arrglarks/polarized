@@ -32,18 +32,18 @@ compile_error!("the `fixtures` feature is for tests of debug builds only");
 
 pub use actor::ActorId;
 pub use cascade::{
-    AddedFrom, AddedSystem, Cascade, CascadeError, Mark, Marked, MissingCascade, PasteScope,
-    Removal, Removed, cascade_removal, cascade_removal_from, claimed_by, conflict_cascade,
-    conflict_losers, founded_on, is_shown, missing_cascade, repoint_cascade, signature_cascade,
-    sparing_signatures,
+    AddedConnection, AddedFrom, AddedSystem, Cascade, CascadeError, Mark, Marked, MissingCascade,
+    PasteScope, Removal, Removed, cascade_removal, cascade_removal_from, claimed_by,
+    conflict_cascade, conflict_losers, founded_on, is_shown, missing_cascade, repoint_cascade,
+    signature_cascade, sparing_signatures,
 };
 pub use connection::{
     Connection, ConnectionId, HoleType, InvalidConnectionId, InvalidHoleType, MassState, Report,
     SelfConnection, Wormhole,
 };
 pub use document::{
-    ConnectionChoice, EditError, Heads, LedTo, LoadError, MapDocument, MapState, MappedJump,
-    MarkOp, PeerSyncState, ReadError, Repoint, SyncError, check_lead_to,
+    ConnectionChoice, ConnectionFields, EditError, Heads, LedTo, LoadError, MapDocument, MapState,
+    MappedJump, MarkOp, PeerSyncState, ReadError, Repoint, SyncError, check_lead_to,
 };
 pub use hole::{
     is_listed, listed_as, merged_connection, merged_twin, open_connections, same_connection,
