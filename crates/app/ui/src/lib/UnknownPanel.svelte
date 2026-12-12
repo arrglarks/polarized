@@ -72,7 +72,7 @@
   <form class="hole" onsubmit={saveHoleType}>
     <label>
       Hole type
-      <input bind:value={holeType} placeholder="H296" maxlength="8" />
+      <input bind:value={holeType} maxlength="8" />
     </label>
     <button type="submit">Save</button>
   </form>

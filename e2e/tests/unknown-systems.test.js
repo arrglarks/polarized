@@ -61,7 +61,11 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   assert.ok(await hasClass(await (await card(browser, JITA)).$(".card"), "selected"), "Jita is still selected");
 
   // A hole type shows on the card with the class it leads to.
-  await (await unknownPanel.$("input[placeholder='H296']")).setValue("B274");
+  // No type is known yet, and nothing passes for one (#155).
+  const holeType = await unknownPanel.$(".//label[contains(., 'Hole type')]/input");
+  assert.equal(await holeType.getValue(), "");
+  assert.equal((await holeType.getAttribute("placeholder")) ?? "", "");
+  await holeType.setValue("B274");
   await (await unknownPanel.$("button=Save")).click();
   await waitForText(browser, await abc.$(".meta"), /^B274 → HS$/);
   assert.equal(await (await abc.$(".badge")).getText(), "HS");
