@@ -3,9 +3,10 @@
 //! connection founded on it that keeps the signature.
 
 use polarized_core::{
-    ActorId, CascadeError, ConnectionId, EditError, Homes, MapDocument, MapId, MapName, Removal,
-    Removed, Repoint, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, System, SystemId,
-    Timestamp, founded_on, is_claimed, repoint_cascade, unknown_systems,
+    ActorId, CascadeError, ConnectionId, EditError, Homes, MapDocument, MapId, MapName,
+    PeerSyncState, Removal, Removed, Repoint, ScanGroup, SigId, Signature, SignatureGroup,
+    SignatureKey, System, SystemId, Timestamp, founded_on, is_claimed, repoint_cascade,
+    unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -330,11 +331,20 @@ fn undoing_a_re_point_onto_a_system_not_on_the_map_takes_it_off_again() {
 /// X on the map, labelled, noted, pinned and with a signature, then
 /// removed at 5 000.
 fn with_removed_x(c: &mut Chain) {
+    removed_x_with_pin(c, true);
+}
+
+/// [`with_removed_x`], but never pinned.
+fn with_removed_unpinned_x(c: &mut Chain) {
+    removed_x_with_pin(c, false);
+}
+
+fn removed_x_with_pin(c: &mut Chain, pinned: bool) {
     c.doc
         .put_system(&System {
             label: Some("staging".into()),
             notes: Some("quiet".into()),
-            pinned: true,
+            pinned,
             ..System::new(X, t(4_000))
         })
         .unwrap();
@@ -507,4 +517,131 @@ fn a_system_made_a_home_since_the_re_point_stays_after_undo() {
         homes.add(X);
         doc.set_homes(&homes).unwrap();
     });
+}
+
+/// Exchanges sync messages both ways until neither member has anything new.
+fn sync(a: &mut MapDocument, b: &mut MapDocument) {
+    let mut a_to_b = PeerSyncState::new();
+    let mut b_to_a = PeerSyncState::new();
+    for _ in 0..100 {
+        let from_a = a.generate_sync_message(&mut a_to_b);
+        if let Some(msg) = &from_a {
+            b.receive_sync_message(&mut b_to_a, msg).unwrap();
+        }
+        let from_b = b.generate_sync_message(&mut b_to_a);
+        if let Some(msg) = &from_b {
+            a.receive_sync_message(&mut a_to_b, msg).unwrap();
+        }
+        if from_a.is_none() && from_b.is_none() {
+            return;
+        }
+    }
+    panic!("sync did not settle");
+}
+
+/// Re-points onto X, prepared by `before`, while a second member who hasn't
+/// received the re-point adds X (as every action that adds a system does)
+/// and applies `use_x`. The two sync, the first member undoes, and they
+/// sync again: whether X is still shown, to both alike (#144).
+fn shown_after_concurrent_use(
+    before: impl FnOnce(&mut Chain),
+    use_x: impl FnOnce(&mut MapDocument),
+) -> bool {
+    let mut c = chain();
+    before(&mut c);
+    let mut b = MapDocument::empty(c.doc.id(), ActorId(vec![2; 16]));
+    sync(&mut c.doc, &mut b);
+
+    let removed = repoint_to(&mut c, X);
+    b.add_system(X, t(9_500)).unwrap();
+    use_x(&mut b);
+    sync(&mut c.doc, &mut b);
+    c.doc.undo_removal(&removed).unwrap();
+    sync(&mut c.doc, &mut b);
+
+    assert_eq!(on_map(&c.doc, X), on_map(&b, X), "the members agree");
+    on_map(&c.doc, X)
+}
+
+/// [`shown_after_concurrent_use`] with X not on the map before, and with X
+/// removed before by `removed_x`.
+fn stays_after_concurrent_use(removed_x: fn(&mut Chain), use_x: impl Fn(&mut MapDocument)) {
+    assert!(
+        shown_after_concurrent_use(|_| {}, &use_x),
+        "X absent before"
+    );
+    assert!(
+        shown_after_concurrent_use(removed_x, &use_x),
+        "X removed before"
+    );
+}
+
+fn pin_x(doc: &mut MapDocument) {
+    doc.set_pinned(X, true).unwrap();
+}
+
+#[test]
+fn a_system_another_member_pinned_concurrently_stays_after_undo() {
+    stays_after_concurrent_use(with_removed_unpinned_x, pin_x);
+}
+
+#[test]
+#[ignore = "#164: a removed system keeps its pin, so pinning it again writes only \
+            the removed mark the re-point also cleared, and the snapshots match"]
+fn a_removed_pinned_system_another_member_pinned_concurrently_stays_after_undo() {
+    assert!(shown_after_concurrent_use(with_removed_x, pin_x));
+}
+
+#[test]
+fn a_system_another_member_made_a_home_concurrently_stays_after_undo() {
+    stays_after_concurrent_use(with_removed_x, |doc| {
+        let mut homes = Homes::new(H);
+        homes.add(X);
+        doc.set_homes(&homes).unwrap();
+    });
+}
+
+#[test]
+fn a_system_another_member_connected_concurrently_stays_after_undo() {
+    // To H: the re-point takes U, beyond T, off the map.
+    stays_after_concurrent_use(with_removed_x, |doc| {
+        doc.add_connection(H, X, t(9_500)).unwrap();
+    });
+}
+
+#[test]
+fn a_system_another_member_connected_concurrently_to_one_the_re_point_took_stays_after_undo() {
+    // The re-point takes U off the map and undo brings it back, so X – U
+    // is judged as shown once U is.
+    stays_after_concurrent_use(with_removed_x, |doc| {
+        doc.add_connection(X, U, t(9_500)).unwrap();
+    });
+}
+
+#[test]
+fn a_connection_from_before_x_was_removed_is_no_use_when_undo_brings_its_far_end_back() {
+    // X – U hides with X, then is marked removed with U once the re-point
+    // takes U: collapsed, it doesn't link U back to the home through X. Undo
+    // clears that mark and brings U back, but X – U is what X had before,
+    // unchanged since: X comes off again.
+    let mut c = chain();
+    c.doc.add_system(X, t(4_000)).unwrap();
+    let xu = c.doc.add_connection(X, U, t(4_000)).unwrap();
+    c.doc.mark_collapsed(xu, t(4_500)).unwrap();
+    c.doc
+        .remove(
+            &Removal {
+                systems: [X].into(),
+                ..Default::default()
+            },
+            t(5_000),
+        )
+        .unwrap();
+    let removed = repoint_to(&mut c, X);
+    assert!(!on_map(&c.doc, U), "the re-point takes U");
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert!(on_map(&c.doc, U));
+    assert!(!on_map(&c.doc, X));
 }
