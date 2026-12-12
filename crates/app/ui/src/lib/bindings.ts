@@ -1087,7 +1087,7 @@ export type UnknownSystem = {
 	estimate: EstimateTimes | null,
 	/**
 	 *  The biggest ships it lets through, from the signature's hole type.
-	 *  `null` with no hole type, or a K162.
+	 *  `null` with no known hole type, or a K162.
 	 */
 	size: Size | null,
 };

@@ -710,7 +710,7 @@ pub struct UnknownSystem {
     /// when nothing gives anything to go on.
     pub estimate: Option<EstimateTimes>,
     /// The biggest ships it lets through, from the signature's hole type.
-    /// `null` with no hole type, or a K162.
+    /// `null` with no known hole type, or a K162.
     pub size: Option<Size>,
 }
 

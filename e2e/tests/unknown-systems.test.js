@@ -66,6 +66,8 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await waitForText(browser, await abc.$(".meta"), /^B274 → HS$/);
   assert.equal(await (await abc.$(".badge")).getText(), "HS");
   assert.match(await unknownPanel.getText(), /Class\s+HS/);
+  // A B274 lets through up to 375M kg: size L (#153).
+  assert.match(await unknownPanel.getText(), /Size\s+L/);
   await app.shot("hole-type");
 
   // An EOL report is cleared from the panel (#113).

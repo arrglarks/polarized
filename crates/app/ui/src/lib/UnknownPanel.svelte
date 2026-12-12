@@ -92,6 +92,8 @@
   <dl>
     <dt>Class</dt>
     <dd>{unknown.leads_to ?? "not known"}</dd>
+    <dt>Size</dt>
+    <dd>{unknown.size ?? "not known"}</dd>
     <dt>First seen</dt>
     <dd>{when(unknown.first_seen)}</dd>
     <dt>EOL</dt>

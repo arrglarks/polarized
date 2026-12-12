@@ -62,7 +62,8 @@ const EOL_COUNTDOWN_MS = 4 * 60 * 60_000;
  * The short text for a connection's line at `now`. On the map (`onMap`), a
  * line starts with its size when known (#153), and leaves out its "EOL in"
  * countdown while EOL is more than 4h off (#93). The panels always show the
- * countdown, and show the size with the hole type's facts instead.
+ * countdown, and show the size elsewhere: the connection panel with each
+ * hole type's facts, the unknown system panel in its own row.
  */
 export function connectionLabel(
   line: Lifeline,
