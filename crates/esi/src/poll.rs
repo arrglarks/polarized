@@ -64,6 +64,12 @@ use url::Url;
 use crate::USER_AGENT;
 use crate::characters::{CharacterStatus, Characters};
 
+mod public;
+
+pub use public::{
+    Affiliation, Affiliations, Entity, EntityKind, MAX_AFFILIATION_IDS, PublicEsiError,
+};
+
 /// The ESI compatibility date every request is pinned to (sent as
 /// `X-Compatibility-Date`). The location, online and ship routes have the
 /// same shape at every date ESI lists up to this one.

@@ -14,9 +14,11 @@ use serde::Serialize;
 use crate::{Keychain, KeychainError, RefreshToken};
 
 mod esi;
+mod public;
 mod server;
 
 pub use esi::{EsiRequest, FakeCharacter};
+pub use public::{AFFILIATION_CACHE, FakeCategory, PublicRequest};
 pub use server::{
     CallbackResponse, FakeBrowser, FakeSso, HttpBrowser, esi_config_at, sso_config_at,
 };

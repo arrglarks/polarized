@@ -30,6 +30,10 @@
 //! - [`Poller::poll`] asks ESI what is due for every character, reports the
 //!   [`Jump`]s it saw, and sets `Offline` or `EsiError { retry_at }`. See the
 //!   [`Poller`] docs for the rate limits, cache times and intervals.
+//! - [`Poller::affiliations`], [`Poller::names`] and [`Poller::resolve_name`]
+//!   ask ESI's public routes (no token) for characters' corporations and
+//!   alliances and for corporation and alliance names, with the same user
+//!   agent, compatibility date and error-limit pause as polling.
 //!
 //! # SSO
 //!
@@ -73,8 +77,9 @@ pub use characters::{CharacterState, CharacterStatus, Characters, LoginPhase, To
 pub use gate::{GateSession, GateTokenError, GateVerifier};
 pub use keychain::{Keychain, KeychainError, OsKeychain};
 pub use poll::{
-    COMPATIBILITY_DATE, DEFAULT_RETRY, DOCKED_LOCATION_INTERVAL, ERROR_LIMIT_FLOOR, EsiConfig,
-    Jump, LOCATION_INTERVAL, ONLINE_INTERVAL, Polled, Poller, Presence, SHIP_INTERVAL,
+    Affiliation, Affiliations, COMPATIBILITY_DATE, DEFAULT_RETRY, DOCKED_LOCATION_INTERVAL,
+    ERROR_LIMIT_FLOOR, Entity, EntityKind, EsiConfig, Jump, LOCATION_INTERVAL,
+    MAX_AFFILIATION_IDS, ONLINE_INTERVAL, Polled, Poller, Presence, PublicEsiError, SHIP_INTERVAL,
 };
 pub use sso::{
     Browser, CALLBACK_PORT, CLIENT_ID_ENV, LOGIN_TIMEOUT, LoginError, REGISTERED_CLIENT_ID,

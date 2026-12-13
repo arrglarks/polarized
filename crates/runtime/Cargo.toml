@@ -20,6 +20,8 @@ polarized-store = { path = "../store" }
 tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
+# The fake ESI, to check affiliation lookups against (#188).
+polarized-esi = { path = "../esi", features = ["fake"] }
 polarized-runtime = { path = ".", features = ["fixtures"] }
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "rt", "test-util"] }
