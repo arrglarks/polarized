@@ -194,7 +194,7 @@ pub(super) fn serve(
     })
 }
 
-fn status_line(status: u16) -> &'static str {
+pub(super) fn status_line(status: u16) -> &'static str {
     match status {
         420 => "420 Enhance Your Calm",
         429 => "429 Too Many Requests",

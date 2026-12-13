@@ -10,6 +10,7 @@ use tokio::task::JoinHandle;
 use url::Url;
 
 use super::esi::{self, EsiRequest, EsiState, FakeCharacter, Scripted};
+use super::public::{self, FakeCategory, PublicRequest, PublicState};
 use super::{ACCESS_TOKEN_LIFETIME, Claims, JWKS};
 use crate::http;
 use crate::pkce::{self, Pkce};
@@ -43,6 +44,7 @@ struct FakeState {
     /// Live access token -> character.
     access: BTreeMap<String, u64>,
     esi: EsiState,
+    public: PublicState,
 }
 
 impl FakeSso {
@@ -74,8 +76,13 @@ impl FakeSso {
                         }
                         let response = {
                             let mut state = lock(&state);
+                            let error_limit = state.esi.error_limit;
                             let access = state.access.clone();
-                            esi::serve(&mut state.esi, &request, |token| access.get(token).copied())
+                            public::serve(&mut state.public, &request, error_limit).or_else(|| {
+                                esi::serve(&mut state.esi, &request, |token| {
+                                    access.get(token).copied()
+                                })
+                            })
                         };
                         if let Some(r) = response {
                             let _ = http::respond_with(&mut stream, r.status, &r.headers, &r.body)
@@ -155,6 +162,41 @@ impl FakeSso {
     /// Forgets the ESI requests received so far.
     pub fn clear_esi_requests(&self) {
         self.lock().esi.requests.clear();
+    }
+
+    /// Puts `character_id` in `corporation_id` (and `alliance_id`), as
+    /// `/characters/affiliation` will report it. A character never put
+    /// anywhere is an invalid ID there.
+    pub fn set_affiliation(
+        &self,
+        character_id: u64,
+        corporation_id: u32,
+        alliance_id: Option<u32>,
+    ) {
+        self.lock()
+            .public
+            .affiliations
+            .insert(character_id, (corporation_id, alliance_id));
+    }
+
+    /// Names `id`, for `/universe/names` and `/universe/ids`.
+    pub fn set_name(&self, id: u64, category: FakeCategory, name: &str) {
+        self.lock().public.names.insert(id, (category, name.into()));
+    }
+
+    /// While down, every public ESI route answers 503.
+    pub fn set_public_down(&self, down: bool) {
+        self.lock().public.down = down;
+    }
+
+    /// The next public ESI request is answered with `status` instead.
+    pub fn fail_next_public(&self, status: u16) {
+        self.lock().public.scripted.push_back(status);
+    }
+
+    /// Every public ESI request received so far, oldest first.
+    pub fn public_requests(&self) -> Vec<PublicRequest> {
+        self.lock().public.requests.clone()
     }
 
     /// The next login through a fake browser logs in this character.
