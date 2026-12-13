@@ -1,13 +1,14 @@
 //! The membership handshake (ADR 0006), over the in-memory transport.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use polarized_core::{AccessPolicy, Epoch, MapId};
 use polarized_net::{
-    Accepted, BoxedStream, FrameError, FrameReader, Gatekeeper, HANDSHAKE_TIMEOUT, HandshakeError,
+    Accepted, BoxFuture, BoxedStream, FAILURES_BEFORE_BACKOFF, FrameError, FrameReader, GateReason,
+    GateStep, Gatekeeper, HANDSHAKE_TIMEOUT, HandshakeError, MAX_GATE_FRAME, MAX_HANDSHAKE_FRAME,
     MAX_PENDING_HANDSHAKES, MapSecret, Membership, MemoryNetwork, PeerMsg, Refusal, Transport,
-    dial,
+    dial, dial_gated,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
@@ -503,7 +504,9 @@ async fn gated_members_with_the_same_policy_are_accepted() {
     let mut l = gated_member(&network, "listener", &policy(98_000_001)).await;
     assert_eq!(d.membership.proto_version(), 2);
     let e = epoch(1, 5);
-    let (dialed, accepted) = handshake(&d, None, &mut l, Some(e)).await;
+    let (mut d_gate, mut l_gate) = (FakeGate::passing(&[1]), FakeGate::passing(&[2]));
+    let (dialed, accepted) =
+        gated_handshake(&d, &mut d_gate, None, &mut l, &mut l_gate, Some(e)).await;
     assert_eq!(dialed.unwrap().epoch, e);
     assert_eq!(accepted.unwrap().epoch, e);
 }
@@ -556,4 +559,239 @@ async fn an_ungated_listener_answers_a_gated_dialer_with_unsupported() {
         matches!(accepted, Err(HandshakeError::UnsupportedVersion(2))),
         "{accepted:?}"
     );
+}
+
+// --- The gate step of a gated map (spec #185 §4) ---
+
+/// One side's gate step in a test: it shows `tokens` and lets a peer in
+/// when `verdict` says so, remembering every token list it checked.
+struct FakeGate {
+    tokens: Vec<String>,
+    verdict: Result<Vec<u64>, GateReason>,
+    checked: Arc<Mutex<Vec<Vec<String>>>>,
+    asked_for_tokens: bool,
+}
+
+impl FakeGate {
+    /// Shows one small token per character and lets every peer in.
+    fn passing(characters: &[u64]) -> Self {
+        Self::with_tokens(
+            characters.iter().map(|c| format!("token-{c}")).collect(),
+            Ok(vec![90_000_001]),
+        )
+    }
+
+    fn refusing(characters: &[u64], reason: GateReason) -> Self {
+        let mut gate = Self::passing(characters);
+        gate.verdict = Err(reason);
+        gate
+    }
+
+    fn with_tokens(tokens: Vec<String>, verdict: Result<Vec<u64>, GateReason>) -> Self {
+        FakeGate {
+            tokens,
+            verdict,
+            checked: Arc::default(),
+            asked_for_tokens: false,
+        }
+    }
+
+    fn checked(&self) -> Vec<Vec<String>> {
+        self.checked.lock().unwrap().clone()
+    }
+}
+
+impl GateStep for FakeGate {
+    fn tokens(&mut self) -> BoxFuture<'_, Vec<String>> {
+        self.asked_for_tokens = true;
+        Box::pin(async move { self.tokens.clone() })
+    }
+
+    fn check(&mut self, tokens: Vec<String>) -> BoxFuture<'_, Result<Vec<u64>, GateReason>> {
+        self.checked.lock().unwrap().push(tokens);
+        Box::pin(async move { self.verdict.clone() })
+    }
+}
+
+/// [`handshake`] for a gated map, each side with its gate step.
+async fn gated_handshake(
+    dialer: &Member,
+    dialer_gate: &mut FakeGate,
+    dialer_epoch: Option<Epoch>,
+    listener: &mut Member,
+    listener_gate: &mut FakeGate,
+    listener_epoch: Option<Epoch>,
+) -> (Outcome, Outcome) {
+    let to = listener.membership.onion_addr().clone();
+    let stream = dialer.network.transport().dial(MAP, &to).await.unwrap();
+    let incoming = listener.listener.accept().await.unwrap();
+    tokio::join!(
+        dial_gated(stream, &dialer.membership, &to, dialer_epoch, dialer_gate),
+        listener
+            .gatekeeper
+            .accept_gated(incoming, listener_epoch, listener_gate),
+    )
+}
+
+async fn gated_pair() -> (Member, Member) {
+    let network = MemoryNetwork::new();
+    (
+        gated_member(&network, "dialer", &policy(98_000_001)).await,
+        gated_member(&network, "listener", &policy(98_000_001)).await,
+    )
+}
+
+#[tokio::test]
+async fn gated_members_show_each_other_their_gate_tokens_before_syncing() {
+    let (d, mut l) = gated_pair().await;
+    let mut d_gate = FakeGate::with_tokens(vec!["d1".into(), "d2".into()], Ok(vec![2]));
+    let mut l_gate = FakeGate::with_tokens(vec!["l1".into()], Ok(vec![1, 3]));
+    let e = epoch(1, 5);
+    let (dialed, accepted) =
+        gated_handshake(&d, &mut d_gate, None, &mut l, &mut l_gate, Some(e)).await;
+
+    let (dialed, accepted) = (dialed.unwrap(), accepted.unwrap());
+    assert_eq!(d_gate.checked(), vec![vec!["l1".to_string()]]);
+    assert_eq!(
+        l_gate.checked(),
+        vec![vec!["d1".to_string(), "d2".to_string()]]
+    );
+    // Each side keeps the peer characters its own check let in.
+    assert_eq!(dialed.passing, vec![2]);
+    assert_eq!(accepted.passing, vec![1, 3]);
+    assert_eq!(dialed.epoch, e);
+}
+
+#[tokio::test]
+async fn an_ungated_handshake_lets_no_gate_characters_through() {
+    let (d, mut l) = pair().await;
+    let e = epoch(1, 5);
+    let (dialed, accepted) = handshake(&d, Some(e), &mut l, Some(e)).await;
+    assert!(dialed.unwrap().passing.is_empty());
+    assert!(accepted.unwrap().passing.is_empty());
+}
+
+#[tokio::test]
+async fn gate_frames_carry_tokens_far_over_the_pre_auth_cap() {
+    let (d, mut l) = gated_pair().await;
+    // Four 2 KB tokens: one per switched-on character.
+    let tokens: Vec<String> = (0..4).map(|i| format!("{i}").repeat(2048)).collect();
+    let mut d_gate = FakeGate::with_tokens(tokens.clone(), Ok(vec![1]));
+    let mut l_gate = FakeGate::with_tokens(tokens.clone(), Ok(vec![2]));
+    let e = epoch(1, 5);
+    let (dialed, accepted) =
+        gated_handshake(&d, &mut d_gate, Some(e), &mut l, &mut l_gate, Some(e)).await;
+    assert!(dialed.is_ok(), "{dialed:?}");
+    assert!(accepted.is_ok(), "{accepted:?}");
+    assert!(tokens.concat().len() > 8 * MAX_HANDSHAKE_FRAME);
+    assert_eq!(d_gate.checked(), vec![tokens.clone()]);
+    assert_eq!(l_gate.checked(), vec![tokens]);
+}
+
+#[tokio::test]
+async fn a_dialer_refuses_a_listener_whose_characters_fail_before_showing_its_own() {
+    let (d, mut l) = gated_pair().await;
+    let mut d_gate = FakeGate::refusing(&[1], GateReason::NotAllowed);
+    let mut l_gate = FakeGate::passing(&[2]);
+    let e = epoch(1, 5);
+    let (dialed, accepted) =
+        gated_handshake(&d, &mut d_gate, Some(e), &mut l, &mut l_gate, Some(e)).await;
+    assert!(
+        matches!(
+            dialed,
+            Err(HandshakeError::Refused {
+                refusal: Refusal::GateRefusedPeer(GateReason::NotAllowed),
+                ..
+            })
+        ),
+        "{dialed:?}"
+    );
+    assert!(
+        matches!(
+            &accepted,
+            Err(HandshakeError::Refused {
+                peer,
+                refusal: Refusal::GateRefusedUs(GateReason::NotAllowed),
+            }) if peer == d.membership.onion_addr()
+        ),
+        "{accepted:?}"
+    );
+    assert!(
+        !d_gate.asked_for_tokens,
+        "the dialer never showed its tokens"
+    );
+    assert!(l_gate.checked().is_empty());
+}
+
+#[tokio::test]
+async fn a_listener_refuses_a_dialer_whose_characters_fail_with_the_reason() {
+    for reason in [
+        GateReason::BadToken,
+        GateReason::NotAllowed,
+        GateReason::Unverifiable,
+    ] {
+        let (d, mut l) = gated_pair().await;
+        let mut d_gate = FakeGate::passing(&[1]);
+        let mut l_gate = FakeGate::refusing(&[2], reason);
+        let (dialed, accepted) = gated_handshake(
+            &d,
+            &mut d_gate,
+            None,
+            &mut l,
+            &mut l_gate,
+            Some(epoch(1, 5)),
+        )
+        .await;
+        assert!(
+            matches!(
+                dialed,
+                Err(HandshakeError::Refused { refusal: Refusal::GateRefusedUs(r), .. }) if r == reason
+            ),
+            "{dialed:?}"
+        );
+        assert!(
+            matches!(
+                accepted,
+                Err(HandshakeError::Refused { refusal: Refusal::GateRefusedPeer(r), .. }) if r == reason
+            ),
+            "{accepted:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn gate_refusals_do_not_make_the_listener_back_off() {
+    let (d, mut l) = gated_pair().await;
+    for _ in 0..=FAILURES_BEFORE_BACKOFF {
+        let mut d_gate = FakeGate::passing(&[1]);
+        let mut l_gate = FakeGate::refusing(&[2], GateReason::NotAllowed);
+        let (_, accepted) = gated_handshake(
+            &d,
+            &mut d_gate,
+            None,
+            &mut l,
+            &mut l_gate,
+            Some(epoch(1, 5)),
+        )
+        .await;
+        assert!(
+            matches!(accepted, Err(HandshakeError::Refused { .. })),
+            "{accepted:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_member_with_more_tokens_than_fit_shows_the_first_that_fit() {
+    let (d, mut l) = gated_pair().await;
+    let tokens: Vec<String> = (0..40).map(|i| format!("{i:02}").repeat(1024)).collect();
+    let mut d_gate = FakeGate::passing(&[1]);
+    let mut l_gate = FakeGate::with_tokens(tokens.clone(), Ok(vec![2]));
+    let e = epoch(1, 5);
+    let (dialed, _) = gated_handshake(&d, &mut d_gate, Some(e), &mut l, &mut l_gate, Some(e)).await;
+    assert!(dialed.is_ok(), "{dialed:?}");
+    let shown = d_gate.checked().remove(0);
+    assert!(!shown.is_empty() && shown.len() < tokens.len());
+    assert_eq!(shown, tokens[..shown.len()]);
+    assert!(shown.concat().len() <= MAX_GATE_FRAME);
 }

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use polarized_core::{AccessPolicy, MapId};
+use polarized_core::MapId;
 use polarized_net::{
     Accepted, BoxedStream, FrameError, FrameReader, Gatekeeper, HandshakeError, MapSecret,
     Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal, Transport, write_msg,
@@ -22,6 +22,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
+use crate::gate::{MapGate, PeerGate};
 use crate::member::{Member, SessionOutcome, SessionStart};
 use crate::presence::{
     Admission, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PresenceBook, send_snapshot,
@@ -41,8 +42,9 @@ pub(crate) struct Network {
     pub map_id: MapId,
     pub nickname: String,
     pub secret: MapSecret,
-    /// A gated map's access policy; `None` for an ungated map.
-    pub policy: Option<AccessPolicy>,
+    /// A gated map's access policy and gate services; `None` for an
+    /// ungated map.
+    pub gate: Option<MapGate>,
     pub transport: Arc<dyn Transport>,
     pub member: Member,
     /// Turns `true` when the map stops: each session sends an empty
@@ -64,6 +66,8 @@ enum Event {
     Handshake {
         dialed: Option<OnionAddr>,
         result: Result<Accepted<BoxedStream>, HandshakeError>,
+        /// A gated map's gate side for the peer, kept for the session.
+        gate: Option<Box<PeerGate>>,
     },
     SessionEnded {
         peer: OnionAddr,
@@ -99,9 +103,9 @@ impl Network {
             () = until_closing(&mut closing) => return,
         };
         let me = listener.onion_addr().clone();
-        let membership =
-            Membership::for_map(self.map_id, &self.secret, self.policy.as_ref(), me.clone());
-        let gate = Arc::new(Gatekeeper::new(membership.clone()));
+        let policy = self.gate.as_ref().map(|g| &g.policy);
+        let membership = Membership::for_map(self.map_id, &self.secret, policy, me.clone());
+        let gatekeeper = Arc::new(Gatekeeper::new(membership.clone()));
         self.member.set_own_addr(me.clone());
 
         let mut peers: BTreeMap<OnionAddr, Peer> = BTreeMap::new();
@@ -144,10 +148,15 @@ impl Network {
                 }
                 incoming = listener.accept(), if listening => match incoming {
                     Some(stream) => {
-                        let gate = gate.clone();
+                        let gatekeeper = gatekeeper.clone();
                         let epoch = self.member.epoch();
+                        let mut gate = self.peer_gate();
                         tasks.spawn(async move {
-                            Event::Handshake { dialed: None, result: gate.accept(stream, epoch).await }
+                            let result = match &mut gate {
+                                Some(gate) => gatekeeper.accept_gated(stream, epoch, gate.as_mut()).await,
+                                None => gatekeeper.accept(stream, epoch).await,
+                            };
+                            Event::Handshake { dialed: None, result, gate }
                         });
                     }
                     None => {
@@ -180,6 +189,7 @@ impl Network {
                                 membership.clone(),
                                 addr.clone(),
                                 self.member.epoch(),
+                                self.peer_gate(),
                             ));
                         }
                     }
@@ -187,13 +197,13 @@ impl Network {
                 Some(joined) = tasks.join_next(), if !tasks.is_empty() => {
                     let Ok(event) = joined else { continue };
                     match event {
-                        Event::Handshake { dialed, result } => {
+                        Event::Handshake { dialed, result, gate } => {
                             if let Some(addr) = &dialed {
                                 peers.entry(addr.clone()).or_default().dialing = false;
                             }
                             let stopped = self.handshaken(
-                                &me, dialed, result, &mut peers, &mut tasks, &mut next_session,
-                                &heard_tx,
+                                &me, dialed, result, gate, &mut peers, &mut tasks,
+                                &mut next_session, &heard_tx,
                             ).await;
                             if stopped {
                                 return;
@@ -223,14 +233,25 @@ impl Network {
         }
     }
 
+    /// A gated map's gate side for one new handshake, showing the
+    /// characters switched on right now.
+    fn peer_gate(&self) -> Option<Box<PeerGate>> {
+        let gate = self.gate.as_ref()?;
+        Some(Box::new(gate.peer(self.member.switched_on())))
+    }
+
     /// Deals with a finished handshake. Returns `true` if the actor has
     /// stopped.
+    ///
+    /// In a gated map, a handshake only succeeds once the peer has passed
+    /// the gate, so a peer becomes a known peer only then (spec #185 §6.1).
     #[allow(clippy::too_many_arguments)]
     async fn handshaken(
         &self,
         me: &OnionAddr,
         dialed: Option<OnionAddr>,
         result: Result<Accepted<BoxedStream>, HandshakeError>,
+        gate: Option<Box<PeerGate>>,
         peers: &mut BTreeMap<OnionAddr, Peer>,
         tasks: &mut JoinSet<Event>,
         next_session: &mut u64,
@@ -312,6 +333,7 @@ impl Network {
                     id,
                     heard.clone(),
                     self.closing.clone(),
+                    gate,
                 ));
             }
             SessionOutcome::Duplicate => {}
@@ -376,14 +398,21 @@ async fn dial(
     membership: Membership,
     peer: OnionAddr,
     epoch: Option<polarized_core::Epoch>,
+    mut gate: Option<Box<PeerGate>>,
 ) -> Event {
     let result = match transport.dial(map_id, &peer).await {
-        Ok(stream) => polarized_net::dial(stream, &membership, &peer, epoch).await,
+        Ok(stream) => match &mut gate {
+            Some(gate) => {
+                polarized_net::dial_gated(stream, &membership, &peer, epoch, gate.as_mut()).await
+            }
+            None => polarized_net::dial(stream, &membership, &peer, epoch).await,
+        },
         Err(e) => Err(HandshakeError::Frame(FrameError::Io(e))),
     };
     Event::Handshake {
         dialed: Some(peer),
         result,
+        gate,
     }
 }
 
@@ -396,6 +425,10 @@ async fn dial(
 /// [`PRESENCE_HEARTBEAT`], and an empty snapshot when the map stops. Takes
 /// the peer's snapshots in order and at the allowed rate, and drops the
 /// rest.
+///
+/// In a gated map, `gate` is the peer's gate side from the handshake, held
+/// for the whole session so its token check keeps owners pinned.
+#[allow(clippy::too_many_arguments)]
 async fn session(
     stream: BoxedStream,
     mut out: mpsc::UnboundedReceiver<Vec<u8>>,
@@ -404,7 +437,9 @@ async fn session(
     id: u64,
     heard: mpsc::UnboundedSender<Heard>,
     mut closing: watch::Receiver<bool>,
+    gate: Option<Box<PeerGate>>,
 ) -> Event {
+    let _gate = gate;
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = FrameReader::new(reader);
     let read = async {
@@ -498,6 +533,8 @@ impl From<Refusal> for RefusalReason {
             Refusal::EpochMismatch { ours, theirs } => {
                 RefusalReason::EpochMismatch { ours, theirs }
             }
+            Refusal::GateRefusedUs(reason) => RefusalReason::OurCharactersRefused(reason),
+            Refusal::GateRefusedPeer(reason) => RefusalReason::TheirCharactersRefused(reason),
         }
     }
 }

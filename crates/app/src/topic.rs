@@ -174,6 +174,35 @@ pub enum PeerRefusal {
     OtherEpoch,
     /// The peer speaks a protocol version this member doesn't.
     UnsupportedVersion,
+    /// In a gated map, the peer refused every one of this member's gate
+    /// characters (such as a joiner refused on the waiting screen).
+    OurCharactersRefused { gate: GateRefusal },
+    /// In a gated map, this member refused every one of the peer's gate
+    /// characters.
+    TheirCharactersRefused { gate: GateRefusal },
+}
+
+/// Why a gated map's member refused all of a peer's gate characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum GateRefusal {
+    /// No character is in an allowed corporation or alliance.
+    NotAllowed,
+    /// No gate token verified.
+    BadToken,
+    /// The characters couldn't be checked: EVE's servers couldn't be
+    /// reached, and no recent check applied.
+    Unverifiable,
+}
+
+impl From<polarized_runtime::GateReason> for GateRefusal {
+    fn from(reason: polarized_runtime::GateReason) -> Self {
+        use polarized_runtime::GateReason;
+        match reason {
+            GateReason::NotAllowed => Self::NotAllowed,
+            GateReason::BadToken => Self::BadToken,
+            GateReason::Unverifiable => Self::Unverifiable,
+        }
+    }
 }
 
 impl From<polarized_runtime::RefusalReason> for PeerRefusal {
@@ -185,6 +214,10 @@ impl From<polarized_runtime::RefusalReason> for PeerRefusal {
             RefusalReason::EpochMismatch { .. } if reason.we_are_stale() => Self::NewerEpoch,
             RefusalReason::EpochMismatch { .. } => Self::OtherEpoch,
             RefusalReason::UnsupportedVersion => Self::UnsupportedVersion,
+            RefusalReason::OurCharactersRefused(r) => Self::OurCharactersRefused { gate: r.into() },
+            RefusalReason::TheirCharactersRefused(r) => {
+                Self::TheirCharactersRefused { gate: r.into() }
+            }
         }
     }
 }

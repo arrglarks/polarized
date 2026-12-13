@@ -84,6 +84,15 @@
 //! app) only about characters without a fresh entry, and keeps passing a
 //! character checked under [`AFFILIATION_GRACE`] ago while ESI is down.
 //!
+//! The handshake's gate step (spec #185 §4) runs with the
+//! [`GateServices`] given to [`Installation::open_with_gate`] (ESI and SSO,
+//! from the app): each side shows a gate token for every character switched
+//! on for the map ([`Member::switched_on`]) and checks the other's, through
+//! the cache. A peer none of whose characters pass is refused
+//! ([`RefusalReason::OurCharactersRefused`] on its side,
+//! [`RefusalReason::TheirCharactersRefused`] on ours) and never becomes a
+//! known peer. Before `Accept`, only the affiliation cache is written.
+//!
 //! # Presence
 //!
 //! Members show each other their characters (Decide: presence, #30), in
@@ -114,6 +123,7 @@ use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecre
 use tokio::task::JoinHandle;
 
 mod affiliation;
+mod gate;
 mod member;
 mod network;
 mod offline;
@@ -122,6 +132,9 @@ mod presence;
 pub use affiliation::{
     AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AffiliationCache, AffiliationLookup,
     CachedAffiliation, CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
+};
+pub use gate::{
+    GATE_CHECK_TIMEOUT, GATE_TOKENS_TIMEOUT, GateServices, GateTokenCheck, TokenRejected,
 };
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::REDIAL_INTERVAL;
@@ -141,7 +154,7 @@ pub use polarized_core::{
     signature_size, sparing_signatures, unknown_systems,
 };
 pub use polarized_net::{
-    BoxFuture, BoxedStream, CharacterPresence, Invite, InviteError, Listener, Location,
+    BoxFuture, BoxedStream, CharacterPresence, GateReason, Invite, InviteError, Listener, Location,
     MemoryNetwork, MemoryTransport, OnionAddr, Transport,
 };
 pub use polarized_store::{Character, Settings, StoreError};
@@ -162,6 +175,7 @@ pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Installation {
     state: Mutex<State>,
     transport: Arc<dyn Transport>,
+    gate: Arc<dyn GateServices>,
 }
 
 impl fmt::Debug for Installation {
@@ -226,11 +240,25 @@ impl Installation {
     /// without waiting for the transport. Fails if another installation has
     /// the directory open ([`OpenError::Locked`]) or it was written by a newer
     /// version ([`OpenError::NewerFormat`]).
+    ///
+    /// Gated maps' members can't pass the gate: see
+    /// [`open_with_gate`](Self::open_with_gate).
     pub async fn open(
         data_dir: impl Into<PathBuf>,
         transport: impl Transport,
     ) -> Result<Self, OpenError> {
+        Self::open_with_gate(data_dir, transport, gate::NoGateServices).await
+    }
+
+    /// [`open`](Self::open), with `gate` to show this member's gate
+    /// characters to a gated map's peers and to check theirs.
+    pub async fn open_with_gate(
+        data_dir: impl Into<PathBuf>,
+        transport: impl Transport,
+        gate: impl GateServices + 'static,
+    ) -> Result<Self, OpenError> {
         let transport: Arc<dyn Transport> = Arc::new(transport);
+        let gate: Arc<dyn GateServices> = Arc::new(gate);
         let root = data_dir.into();
         let (dir, maps) = tokio::task::spawn_blocking(move || {
             let dir = DataDir::open(root)?;
@@ -247,7 +275,7 @@ impl Installation {
         let members = maps
             .into_iter()
             .map(|(doc, files)| {
-                let running = start(doc, files, &transport);
+                let running = start(doc, files, &transport, &gate);
                 (running.member.map_id(), running)
             })
             .collect();
@@ -258,6 +286,7 @@ impl Installation {
                 members,
             }),
             transport,
+            gate,
         })
     }
 
@@ -406,6 +435,21 @@ impl Installation {
     /// fail with [`MemberError::Read`] and edits with
     /// [`EditError::NotInitialised`]. Characters start switched off.
     pub async fn join(&self, invite: Invite) -> Result<Member, JoinError> {
+        self.join_with(invite, &[]).await
+    }
+
+    /// [`join`](Self::join) with `characters` switched on from the start,
+    /// without waiting for the app to switch them on (tests only).
+    #[cfg(feature = "fixtures")]
+    pub async fn join_switched_on(
+        &self,
+        invite: Invite,
+        characters: &[u64],
+    ) -> Result<Member, JoinError> {
+        self.join_with(invite, characters).await
+    }
+
+    async fn join_with(&self, invite: Invite, characters: &[u64]) -> Result<Member, JoinError> {
         let map_id = invite.map_id();
         let dir = {
             let state = self.lock();
@@ -420,7 +464,7 @@ impl Installation {
             onion_nickname: onion_nickname(),
             actor_id: ActorId(random::<16>().to_vec()),
             secret: MapSecret(invite.secret().0),
-            switches: BTreeMap::new(),
+            switches: characters.iter().map(|&c| (c, true)).collect(),
             switch_default: false,
             known_peers: invite
                 .addresses()
@@ -440,7 +484,7 @@ impl Installation {
     /// maps. `None` if the installation shut down meanwhile; the map is on
     /// disk and starts with the next open.
     async fn register(&self, doc: MapDocument, files: MapFiles) -> Option<Member> {
-        let running = start(doc, files, &self.transport);
+        let running = start(doc, files, &self.transport, &self.gate);
         let member = running.member.clone();
         let shut_down = {
             let mut state = self.lock();
@@ -543,19 +587,27 @@ impl Installation {
 }
 
 /// Starts a map's actor and its network task.
-fn start(doc: MapDocument, files: MapFiles, transport: &Arc<dyn Transport>) -> Running {
+fn start(
+    doc: MapDocument,
+    files: MapFiles,
+    transport: &Arc<dyn Transport>,
+    gate: &Arc<dyn GateServices>,
+) -> Running {
     let record = files.record();
     let nickname = record.onion_nickname.clone();
     let map_id = record.map_id;
     let secret = polarized_net::MapSecret(record.secret.0);
-    let policy = record.policy.clone();
+    let gate = record
+        .policy
+        .clone()
+        .map(|policy| gate::MapGate::new(gate.clone(), policy, files.dir().to_owned()));
     let (member, task) = member::spawn(doc, files);
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
     let network = network::Network {
         map_id,
         nickname: nickname.clone(),
         secret,
-        policy,
+        gate,
         transport: transport.clone(),
         member: member.clone(),
         closing: closing_rx,

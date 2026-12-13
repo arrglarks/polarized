@@ -56,6 +56,24 @@ export function refusalText(refusal: PeerRefusal): string {
       return "it is on another epoch of the map";
     case "UnsupportedVersion":
       return "it runs an incompatible version";
+    case "OurCharactersRefused":
+      switch (refusal.gate) {
+        case "NotAllowed":
+          return "none of your characters switched on for this map is in an allowed corporation or alliance";
+        case "BadToken":
+          return "it couldn't verify your characters' gate logins";
+        case "Unverifiable":
+          return "it couldn't check your characters with EVE's servers; trying again";
+      }
+    case "TheirCharactersRefused":
+      switch (refusal.gate) {
+        case "NotAllowed":
+          return "none of its characters is in an allowed corporation or alliance";
+        case "BadToken":
+          return "its characters' gate logins didn't verify";
+        case "Unverifiable":
+          return "its characters couldn't be checked with EVE's servers";
+      }
   }
 }
 
