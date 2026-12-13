@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use polarized_esi::Poller;
 use polarized_esi::fake::FakeSso;
 use polarized_runtime::{
-    AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AccessCheck, AffiliationCache, AffiliationLookup,
+    AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AccessPolicy, AffiliationCache, AffiliationLookup,
     BoxFuture, CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
 };
 
@@ -21,25 +21,8 @@ const CORP: u32 = 98000001;
 const OTHER_CORP: u32 = 98000002;
 const ALLIANCE: u32 = 99000001;
 
-/// The access policy, as #187's type will be: a character passes if its
-/// corporation or its alliance is listed.
-struct Policy {
-    corp_ids: Vec<u32>,
-    alliance_ids: Vec<u32>,
-}
-
-impl AccessCheck for Policy {
-    fn allows(&self, corporation_id: u32, alliance_id: Option<u32>) -> bool {
-        self.corp_ids.contains(&corporation_id)
-            || alliance_id.is_some_and(|a| self.alliance_ids.contains(&a))
-    }
-}
-
-fn corp_policy() -> Policy {
-    Policy {
-        corp_ids: vec![CORP],
-        alliance_ids: vec![],
-    }
+fn corp_policy() -> AccessPolicy {
+    AccessPolicy::new(vec![CORP], vec![]).unwrap()
 }
 
 /// ESI's public routes, as the app will hand them to the runtime.
@@ -105,7 +88,7 @@ impl Setup {
     async fn check_at(
         &self,
         cache: &mut AffiliationCache,
-        policy: &Policy,
+        policy: &AccessPolicy,
         ids: &[u64],
         after: Duration,
     ) -> BTreeMap<u64, Verdict> {
@@ -139,10 +122,7 @@ async fn a_never_verified_character_is_looked_up_and_checked_against_the_policy(
     setup.sso.set_affiliation(BEE, OTHER_CORP, Some(ALLIANCE));
     setup.sso.set_affiliation(CEE, OTHER_CORP, None);
     let mut cache = setup.cache();
-    let policy = Policy {
-        corp_ids: vec![CORP],
-        alliance_ids: vec![ALLIANCE],
-    };
+    let policy = AccessPolicy::new(vec![CORP], vec![ALLIANCE]).unwrap();
 
     let verdicts = setup
         .check_at(&mut cache, &policy, &[ARR, BEE, CEE], mins(0))
@@ -220,10 +200,7 @@ async fn the_policy_is_checked_against_the_cache_each_time() {
         .check_at(&mut cache, &corp_policy(), &[ARR], mins(0))
         .await;
 
-    let other = Policy {
-        corp_ids: vec![OTHER_CORP],
-        alliance_ids: vec![],
-    };
+    let other = AccessPolicy::new(vec![OTHER_CORP], vec![]).unwrap();
     let verdicts = setup.check_at(&mut cache, &other, &[ARR], mins(1)).await;
 
     assert_eq!(verdicts[&ARR], Verdict::NotAllowed);

@@ -80,7 +80,7 @@
 //! [`AffiliationCache`] is a map's cache of its characters' corporations and
 //! alliances (spec #185 §3), in `maps/<map_id>/affiliations.json`. Its
 //! [`check`](AffiliationCache::check) tests characters against the access
-//! policy ([`AccessCheck`]), asking the [`AffiliationLookup`] (ESI, from the
+//! policy ([`AccessPolicy`]), asking the [`AffiliationLookup`] (ESI, from the
 //! app) only about characters without a fresh entry, and keeps passing a
 //! character checked under [`AFFILIATION_GRACE`] ago while ESI is down.
 //!
@@ -120,7 +120,7 @@ mod offline;
 mod presence;
 
 pub use affiliation::{
-    AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AccessCheck, AffiliationCache, AffiliationLookup,
+    AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AffiliationCache, AffiliationLookup,
     CachedAffiliation, CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
 };
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};

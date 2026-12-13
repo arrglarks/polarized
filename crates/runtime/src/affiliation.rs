@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use polarized_core::AccessPolicy;
 use polarized_net::BoxFuture;
 use polarized_store::{AffiliationRecord, StoreError, read_affiliations, write_affiliations};
 
@@ -30,12 +31,6 @@ pub const AFFILIATION_FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 /// How long after its last good check a character keeps its verdict while
 /// ESI can't be reached.
 pub const AFFILIATION_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// The map's access policy, as far as the cache needs it: whether a
-/// character in `corporation_id` (and `alliance_id`) passes.
-pub trait AccessCheck {
-    fn allows(&self, corporation_id: u32, alliance_id: Option<u32>) -> bool;
-}
 
 /// A character's corporation and alliance, as ESI reported them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +145,7 @@ impl AffiliationCache {
     pub async fn check(
         &mut self,
         lookup: &dyn AffiliationLookup,
-        policy: &dyn AccessCheck,
+        policy: &AccessPolicy,
         character_ids: &[u64],
         now: SystemTime,
     ) -> Result<BTreeMap<u64, Checked>, StoreError> {
@@ -213,7 +208,7 @@ impl AffiliationCache {
     fn verdict(
         &self,
         id: u64,
-        policy: &dyn AccessCheck,
+        policy: &AccessPolicy,
         now: SystemTime,
         unreachable: bool,
     ) -> Checked {
@@ -232,7 +227,7 @@ impl AffiliationCache {
                 in_grace: false,
             };
         };
-        let verdict = if policy.allows(usable.corporation_id, usable.alliance_id) {
+        let verdict = if policy.passes(usable.corporation_id, usable.alliance_id) {
             Verdict::Passes
         } else {
             Verdict::NotAllowed
