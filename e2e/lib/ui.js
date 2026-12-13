@@ -275,7 +275,7 @@ export async function openCharacters(browser) {
 
 /** The peers button ("Peers: …", after a 🔒 on a gated map). */
 function peersButton(browser) {
-  return browser.$("//button[contains(@class, 'peers-button')]");
+  return browser.$("//button[contains(normalize-space(.), 'Peers:')]");
 }
 
 /** Opens the active map's peers menu if it is closed, and returns its panel. */
