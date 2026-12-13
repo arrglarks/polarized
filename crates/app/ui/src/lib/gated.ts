@@ -4,18 +4,16 @@
  * resolves every name (ADR 0008); this only keeps the picker's list and
  * words what Rust says.
  */
-import type {
-  CharacterCheck,
-  EntityName,
-  PolicyEntity,
-  PolicyIds,
-  PolicyKind,
-  PolicyName,
+import {
+  POLICY_MAX,
+  type CharacterCheck,
+  type EntityName,
+  type PolicyEntity,
+  type PolicyIds,
+  type PolicyKind,
+  type PolicyName,
 } from "./bindings";
 import { mapNameProblem } from "./mapName";
-
-/** The most corps and alliances a policy holds (`AccessPolicy::MAX_IDS`). */
-export const POLICY_MAX = 16;
 
 /** Shown wherever a gated map is created or joined (ADR 0014). */
 export const ANONYMITY_WARNING =

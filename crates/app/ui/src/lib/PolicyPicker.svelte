@@ -4,14 +4,13 @@
   // ticker); your own characters' corps and alliances are offered first.
   // A name that matches several is offered as a choice.
   import { onMount } from "svelte";
-  import { commands, type PolicyEntity } from "./bindings";
+  import { commands, POLICY_MAX, type PolicyEntity } from "./bindings";
   import { errorMessage } from "./errors";
   import {
     addToPolicy,
     choiceText,
     kindLabel,
     lookedUp,
-    POLICY_MAX,
     policyCountText,
     suggestionsToShow,
   } from "./gated";

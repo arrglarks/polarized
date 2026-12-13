@@ -355,6 +355,7 @@ fn gate_character(names: &mut EsiNames, id: u64, checked: Checked) -> GateCharac
         name: names.get(id),
         corporation,
         alliance,
+        left_out: gate.left_out(),
         gate,
     }
 }

@@ -267,6 +267,9 @@ export const events = {
 	presence: makeEvent<Presence, Presence>("presence"),
 };
 
+/* Constants */
+export const POLICY_MAX = 16 as const;
+
 /* Types */
 /**  Topic `active_map_peers`: every peer of the active map, by address. */
 export type ActiveMapPeers = {
@@ -540,6 +543,11 @@ export type GateCharacterLine = {
 	corporation: EntityName | null,
 	alliance: EntityName | null,
 	gate: GateStanding,
+	/**
+	 *  It doesn't pass, so it is left out of the session (its presence
+	 *  isn't shown).
+	 */
+	left_out: boolean,
 };
 
 /**

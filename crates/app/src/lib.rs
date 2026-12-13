@@ -64,6 +64,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         // Topics and notices only travel from Rust to the UI, so one shape
         // per type is enough.
         .disable_serde_phases()
+        // The most corporations and alliances an access policy holds.
+        .constant("POLICY_MAX", polarized_runtime::AccessPolicy::MAX_IDS)
         .commands(tauri_specta::collect_commands![
             commands::get_installation,
             commands::get_maps,

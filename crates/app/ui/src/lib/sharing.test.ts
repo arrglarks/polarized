@@ -4,7 +4,6 @@ import {
   affiliationText,
   canJoin,
   gateStandingText,
-  isStruck,
   mapRefusalText,
   peerCountText,
   peerStateText,
@@ -159,13 +158,6 @@ describe("a gated map's peers", () => {
     );
   });
 
-  it("strikes through a character left out of the session", () => {
-    expect(isStruck({ kind: "NotAllowed" })).toBe(true);
-    expect(isStruck({ kind: "Unverifiable" })).toBe(true);
-    expect(isStruck({ kind: "Passes", checked_at: NOW })).toBe(false);
-    expect(isStruck({ kind: "Grace", checked_at: NOW, until: NOW })).toBe(false);
-  });
-
   it("shows a character's corp and alliance, or their IDs until ESI names them", () => {
     const line: GateCharacterLine = {
       character_id: 90000002,
@@ -173,6 +165,7 @@ describe("a gated map's peers", () => {
       corporation: { id: 98000001, name: "Night Owls" },
       alliance: { id: 99000001, name: null },
       gate: { kind: "NotAllowed" },
+      left_out: true,
     };
     expect(affiliationText(line)).toBe("Night Owls · #99000001");
     expect(affiliationText({ ...line, corporation: null, alliance: null })).toBe("");

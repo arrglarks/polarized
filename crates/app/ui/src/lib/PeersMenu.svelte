@@ -15,7 +15,6 @@
   import {
     affiliationText,
     gateStandingText,
-    isStruck,
     mapRefusalText,
     peerCountText,
     peerStateText,
@@ -122,11 +121,11 @@
                 <ul class="gate-characters" aria-label="Gate characters">
                   {#each peer.characters as c (c.character_id)}
                     <li class="gate-character" data-gate={c.gate.kind}>
-                      <span class="name" class:struck={isStruck(c.gate)}>
+                      <span class="name" class:struck={c.left_out}>
                         {c.name ?? `#${c.character_id}`}
                       </span>
                       <span class="affiliation">{affiliationText(c)}</span>
-                      <span class="standing" class:trouble={isStruck(c.gate)}>
+                      <span class="standing" class:trouble={c.left_out}>
                         {gateStandingText(c.gate, clock.now)}
                       </span>
                     </li>

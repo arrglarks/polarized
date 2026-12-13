@@ -73,11 +73,6 @@ export function gateStandingText(gate: GateStanding, now: number): string {
   }
 }
 
-/** Whether a gate character is left out of the session: shown struck through. */
-export function isStruck(gate: GateStanding): boolean {
-  return gate.kind === "NotAllowed" || gate.kind === "Unverifiable";
-}
-
 /** A gate character's "corp · alliance", with raw IDs ESI hasn't named yet. */
 export function affiliationText(line: GateCharacterLine): string {
   return [line.corporation, line.alliance]
