@@ -199,7 +199,7 @@ impl Characters {
 
     /// Logs in the gate login of `character_id`, which must be logged in:
     /// a second EVE SSO login with no scopes, whose refresh token is kept
-    /// in the keychain apart from the tracking login's (spec #185 §2.1). It
+    /// in the keychain apart from the tracking login's (ADR 0014). It
     /// shares the callback port, [`login_phase`](Self::login_phase) and
     /// [`cancel_login`](Self::cancel_login) with [`login`](Self::login).
     /// Logging it in again replaces it.

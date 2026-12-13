@@ -1,5 +1,5 @@
 //! Checking the gate tokens peers show: the access tokens of their
-//! characters' scopeless gate logins (spec #185 §2.3, ADR 0014).
+//! characters' scopeless gate logins (ADR 0014).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -50,7 +50,7 @@ pub enum GateTokenError {
     /// The token failed a check: `Refuse(Gate(BadToken))`.
     BadToken(JwtError),
     /// CCP's JWKS couldn't be fetched, so the token couldn't be checked. The
-    /// handshake counts this as `Unverifiable`, not `BadToken` (spec §4.2).
+    /// handshake counts this as `Unverifiable`, not `BadToken` (ADR 0014).
     Unreachable(String),
 }
 

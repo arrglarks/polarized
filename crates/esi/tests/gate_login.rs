@@ -1,5 +1,5 @@
 //! A character's gate login: a second, scopeless EVE login, kept apart from
-//! the tracking login (spec #185 §2.1, ADR 0014).
+//! the tracking login (ADR 0014).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

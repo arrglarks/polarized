@@ -1,4 +1,4 @@
-//! Each map's affiliation cache (spec #185 §3): which corporation and
+//! Each map's affiliation cache (ADR 0014): which corporation and
 //! alliance its characters are in, kept on disk, and checked against the
 //! map's access policy each time it is used.
 //!
@@ -18,11 +18,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use polarized_core::AccessPolicy;
 use polarized_net::BoxFuture;
 use polarized_store::{AffiliationRecord, StoreError, read_affiliations, write_affiliations};
+
+use crate::unix_millis::{from_millis, millis, to_the_millisecond};
 
 /// How long a lookup's answer is used without asking ESI again, unless ESI's
 /// `Expires` is later.
@@ -103,6 +105,39 @@ pub struct Checked {
 /// read and write the same entries.
 pub(crate) type SharedCache = std::sync::Arc<tokio::sync::Mutex<Option<AffiliationCache>>>;
 
+/// Checks `character_ids` against `policy` at `now` through a map's
+/// shared `cache`, opening it from `map_dir` first if needed. The cache is
+/// held only to read and to record entries, never while ESI is asked, so
+/// other checks of the map go on meanwhile.
+pub(crate) async fn check_shared(
+    cache: &SharedCache,
+    map_dir: &Path,
+    lookup: &dyn AffiliationLookup,
+    policy: &AccessPolicy,
+    character_ids: &[u64],
+    now: SystemTime,
+) -> Result<BTreeMap<u64, Checked>, StoreError> {
+    let stale = opened(&mut *cache.lock().await, map_dir)?.stale(character_ids, now);
+    let answer = if stale.is_empty() {
+        None
+    } else {
+        Some(lookup.look_up(&stale, to_the_millisecond(now)).await)
+    };
+    opened(&mut *cache.lock().await, map_dir)?.settle(policy, character_ids, &stale, answer, now)
+}
+
+/// The cache in `slot`, opened from `map_dir` first if it isn't yet (or a
+/// last open failed).
+pub(crate) fn opened<'a>(
+    slot: &'a mut Option<AffiliationCache>,
+    map_dir: &Path,
+) -> Result<&'a mut AffiliationCache, StoreError> {
+    match slot {
+        Some(cache) => Ok(cache),
+        empty => Ok(empty.insert(AffiliationCache::open(map_dir)?)),
+    }
+}
+
 /// One map's affiliation cache, in `maps/<map_id>/affiliations.json`.
 #[derive(Debug)]
 pub struct AffiliationCache {
@@ -147,6 +182,10 @@ impl AffiliationCache {
     /// Checks `character_ids` against `policy` at `now`: from the cache for
     /// fresh entries, and from one call to `lookup` for the rest. New
     /// answers are saved before this returns; the error is a failed save.
+    ///
+    /// The map's own checks go through [`check_shared`], which doesn't hold
+    /// the cache while ESI is asked.
+    #[cfg(feature = "fixtures")]
     pub async fn check(
         &mut self,
         lookup: &dyn AffiliationLookup,
@@ -154,42 +193,68 @@ impl AffiliationCache {
         character_ids: &[u64],
         now: SystemTime,
     ) -> Result<BTreeMap<u64, Checked>, StoreError> {
+        let stale = self.stale(character_ids, now);
+        let answer = if stale.is_empty() {
+            None
+        } else {
+            Some(lookup.look_up(&stale, to_the_millisecond(now)).await)
+        };
+        self.settle(policy, character_ids, &stale, answer, now)
+    }
+
+    /// The characters among `character_ids` without a fresh entry at
+    /// `now`: the ones a check asks ESI about, in one lookup.
+    pub(crate) fn stale(&self, character_ids: &[u64], now: SystemTime) -> Vec<u64> {
         let wanted: BTreeSet<u64> = character_ids.iter().copied().collect();
-        let stale: Vec<u64> = wanted
-            .iter()
-            .copied()
+        wanted
+            .into_iter()
             .filter(|id| !self.is_fresh(*id, now))
-            .collect();
+            .collect()
+    }
+
+    /// Finishes a check of `character_ids` at `now`, given ESI's `answer`
+    /// about the `stale` ones (`None` if none were). New answers are saved
+    /// before this returns; the error is a failed save.
+    ///
+    /// A stale character ESI left out of its answer (neither found nor
+    /// invalid) counts as not reached: it keeps its entry only within the
+    /// grace period.
+    pub(crate) fn settle(
+        &mut self,
+        policy: &AccessPolicy,
+        character_ids: &[u64],
+        stale: &[u64],
+        answer: Option<Result<LookedUp, LookupUnreachable>>,
+        now: SystemTime,
+    ) -> Result<BTreeMap<u64, Checked>, StoreError> {
+        let wanted: BTreeSet<u64> = character_ids.iter().copied().collect();
+        let mut unreached: BTreeSet<u64> = stale.iter().copied().collect();
         let mut invalid = BTreeSet::new();
-        let mut in_grace = false;
         // Kept to the millisecond, as on disk.
-        let now = from_millis(millis(now));
-        if !stale.is_empty() {
-            match lookup.look_up(&stale, now).await {
-                Ok(looked_up) => {
-                    let fresh_until = looked_up.expires.map_or(now + AFFILIATION_FRESH_FOR, |e| {
-                        e.max(now + AFFILIATION_FRESH_FOR)
-                    });
-                    for found in looked_up.found {
-                        if !wanted.contains(&found.character_id) {
-                            continue;
-                        }
-                        let entry = CachedAffiliation {
-                            corporation_id: found.corporation_id,
-                            alliance_id: found.alliance_id,
-                            checked_at: now,
-                            fresh_until,
-                        };
-                        self.entries.insert(found.character_id, entry);
-                    }
-                    for id in looked_up.invalid {
-                        self.entries.remove(&id);
-                        invalid.insert(id);
-                    }
-                    self.save()?;
+        let now = to_the_millisecond(now);
+        if let Some(Ok(looked_up)) = answer {
+            let fresh_until = looked_up.expires.map_or(now + AFFILIATION_FRESH_FOR, |e| {
+                e.max(now + AFFILIATION_FRESH_FOR)
+            });
+            for found in looked_up.found {
+                if !wanted.contains(&found.character_id) {
+                    continue;
                 }
-                Err(LookupUnreachable) => in_grace = true,
+                let entry = CachedAffiliation {
+                    corporation_id: found.corporation_id,
+                    alliance_id: found.alliance_id,
+                    checked_at: now,
+                    fresh_until,
+                };
+                self.entries.insert(found.character_id, entry);
+                unreached.remove(&found.character_id);
             }
+            for id in looked_up.invalid {
+                self.entries.remove(&id);
+                unreached.remove(&id);
+                invalid.insert(id);
+            }
+            self.save()?;
         }
         Ok(wanted
             .into_iter()
@@ -201,7 +266,7 @@ impl AffiliationCache {
                         in_grace: false,
                     }
                 } else {
-                    self.verdict(id, policy, now, in_grace && stale.contains(&id))
+                    self.verdict(id, policy, now, unreached.contains(&id))
                 };
                 (id, checked)
             })
@@ -260,13 +325,4 @@ impl AffiliationCache {
             .collect();
         write_affiliations(&self.dir, &records)
     }
-}
-
-fn millis(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-fn from_millis(millis: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_millis(millis)
 }

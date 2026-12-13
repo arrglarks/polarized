@@ -60,7 +60,7 @@ pub struct MapRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<AccessPolicy>,
     /// In a gated map, the known peers dropped or refused `NotAllowed`, on
-    /// either side (spec #185 §6.2-6.4). Kept here so the redial wait and
+    /// either side (ADR 0014). Kept here so the redial wait and
     /// the 7-day forget clock survive restarts.
     #[serde(default, skip_serializing_if = "GateDrops::is_empty")]
     pub gate_drops: GateDrops,

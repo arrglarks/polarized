@@ -6,9 +6,9 @@ use std::time::Duration;
 use polarized_core::{AccessPolicy, Epoch, MapId};
 use polarized_net::{
     Accepted, BoxFuture, BoxedStream, FAILURES_BEFORE_BACKOFF, FrameError, FrameReader, GateReason,
-    GateStep, Gatekeeper, HANDSHAKE_TIMEOUT, HandshakeError, MAX_GATE_FRAME, MAX_HANDSHAKE_FRAME,
-    MAX_PENDING_HANDSHAKES, MapSecret, Membership, MemoryNetwork, PeerMsg, Refusal, Transport,
-    dial, dial_gated,
+    GateStep, Gatekeeper, HANDSHAKE_TIMEOUT, HandshakeError, MAX_GATE_CHARACTERS,
+    MAX_GATE_TOKEN_BYTES, MAX_HANDSHAKE_FRAME, MAX_PENDING_HANDSHAKES, MapSecret, Membership,
+    MemoryNetwork, PeerMsg, Refusal, Transport, dial, dial_gated,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
@@ -561,7 +561,7 @@ async fn an_ungated_listener_answers_a_gated_dialer_with_unsupported() {
     );
 }
 
-// --- The gate step of a gated map (spec #185 §4) ---
+// --- The gate step of a gated map (ADR 0014) ---
 
 /// One side's gate step in a test: it shows `tokens` and lets a peer in
 /// when `verdict` says so, remembering every token list it checked.
@@ -782,16 +782,32 @@ async fn gate_refusals_do_not_make_the_listener_back_off() {
 }
 
 #[tokio::test]
-async fn a_member_with_more_tokens_than_fit_shows_the_first_that_fit() {
+async fn a_member_with_the_most_characters_and_the_largest_tokens_shows_them_all() {
     let (d, mut l) = gated_pair().await;
-    let tokens: Vec<String> = (0..40).map(|i| format!("{i:02}").repeat(1024)).collect();
+    let tokens: Vec<String> = (0..MAX_GATE_CHARACTERS)
+        .map(|i| format!("{:01$}", i, MAX_GATE_TOKEN_BYTES))
+        .collect();
     let mut d_gate = FakeGate::passing(&[1]);
     let mut l_gate = FakeGate::with_tokens(tokens.clone(), Ok(vec![2]));
     let e = epoch(1, 5);
     let (dialed, _) = gated_handshake(&d, &mut d_gate, Some(e), &mut l, &mut l_gate, Some(e)).await;
     assert!(dialed.is_ok(), "{dialed:?}");
-    let shown = d_gate.checked().remove(0);
-    assert!(!shown.is_empty() && shown.len() < tokens.len());
-    assert_eq!(shown, tokens[..shown.len()]);
-    assert!(shown.concat().len() <= MAX_GATE_FRAME);
+    assert_eq!(d_gate.checked(), [tokens]);
+}
+
+#[tokio::test]
+async fn a_member_with_more_characters_than_allowed_fails_the_handshake_rather_than_leave_some_out()
+{
+    let (d, mut l) = gated_pair().await;
+    let tokens: Vec<String> = (0..=MAX_GATE_CHARACTERS).map(|i| i.to_string()).collect();
+    let mut d_gate = FakeGate::passing(&[1]);
+    let mut l_gate = FakeGate::with_tokens(tokens, Ok(vec![2]));
+    let e = epoch(1, 5);
+    let (dialed, accepted) =
+        gated_handshake(&d, &mut d_gate, Some(e), &mut l, &mut l_gate, Some(e)).await;
+    assert!(
+        dialed.is_err() && accepted.is_err(),
+        "{dialed:?} {accepted:?}"
+    );
+    assert!(d_gate.checked().is_empty(), "no tokens were shown");
 }

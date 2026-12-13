@@ -4,6 +4,7 @@
  * out here against the 1 s clock.
  */
 import { agoText } from "./ago";
+import { nameOrId } from "./verdict";
 import type {
   EntityName,
   GateCharacterLine,
@@ -73,16 +74,11 @@ export function gateStandingText(gate: GateStanding, now: number): string {
   }
 }
 
-/** Whether a gate character is left out of the session: shown struck through. */
-export function isStruck(gate: GateStanding): boolean {
-  return gate.kind === "NotAllowed" || gate.kind === "Unverifiable";
-}
-
 /** A gate character's "corp · alliance", with raw IDs ESI hasn't named yet. */
 export function affiliationText(line: GateCharacterLine): string {
   return [line.corporation, line.alliance]
     .filter((e): e is EntityName => e !== null)
-    .map((e) => e.name ?? `#${e.id}`)
+    .map(nameOrId)
     .join(" · ");
 }
 

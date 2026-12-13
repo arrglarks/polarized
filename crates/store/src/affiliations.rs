@@ -1,6 +1,6 @@
 //! `maps/<map_id>/affiliations.json`: the map's affiliation cache, each
-//! character's corporation and alliance as ESI last reported them (spec #185
-//! §3). Local to this member, never shared.
+//! character's corporation and alliance as ESI last reported them (ADR
+//! 0014). Local to this member, never shared.
 
 use std::collections::BTreeMap;
 use std::path::Path;

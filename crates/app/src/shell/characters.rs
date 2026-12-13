@@ -21,7 +21,7 @@ impl<S: Sink> Shell<S> {
     /// nothing changes and [`SwitchOutcome::NeedsConfirmation`] says which
     /// maps it would be on in.
     ///
-    /// For a gated map (ADR 0014, spec #185 §7), switching on first checks
+    /// For a gated map (ADR 0014), switching on first checks
     /// the character against the map's access policy through the map's
     /// affiliation cache, so a recent check still counts while ESI is down,
     /// and then needs the character's gate login: until both pass, nothing
@@ -385,7 +385,7 @@ impl<S: Sink> Shell<S> {
                 .collect()
         };
         // A gated map needs the character checked and its gate login
-        // first (spec #185 §7.1), so it is never switched on there here.
+        // first (ADR 0014), so it is never switched on there here.
         let keep = maps
             .iter()
             .position(|m| m.is_switched_on(character))

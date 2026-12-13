@@ -1,6 +1,6 @@
 //! ESI's public routes, asked through the [`Poller`]'s client: the same
 //! user agent, compatibility date and error-limit pause as polling, and
-//! never a token. Over the clear net, never Tor (spec #185 §3).
+//! never a token. Over the clear net, never Tor (ADR 0014).
 //!
 //! - [`Poller::affiliations`]: characters' corporations and alliances
 //!   (`POST /characters/affiliation`, 1–1000 IDs per request). One invalid ID

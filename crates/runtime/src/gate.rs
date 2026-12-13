@@ -1,4 +1,4 @@
-//! The gate of a gated map (spec #185 §4, §5): this member's own gate
+//! The gate of a gated map (ADR 0014): this member's own gate
 //! tokens, and the check of a peer's, at the handshake and during the
 //! session.
 //!
@@ -28,21 +28,21 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use polarized_core::AccessPolicy;
-use polarized_net::{BoxFuture, GateReason, GateStep};
+use polarized_net::{BoxFuture, GateReason, GateStep, MAX_GATE_TOKEN_BYTES};
 use polarized_store::StoreError;
 use tokio::time::Instant;
 
 use crate::affiliation::{
-    AFFILIATION_FRESH_FOR, AffiliationCache, AffiliationLookup, Checked, LookedUp,
-    LookupUnreachable, SharedCache, Verdict,
+    self, AFFILIATION_FRESH_FOR, AffiliationLookup, Checked, LookedUp, LookupUnreachable,
+    SharedCache, Verdict,
 };
 
 /// How long checking a peer's tokens may take before the peer counts as
 /// `Unverifiable`, well within the handshake's 30 s.
-pub const GATE_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const GATE_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How long getting this member's own gate tokens may take.
-pub const GATE_TOKENS_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const GATE_TOKENS_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long before its own token's `exp` a member sends a fresh one. The
 /// app's token cache hands out a new token once the old one has under a
@@ -50,9 +50,9 @@ pub const GATE_TOKENS_TIMEOUT: Duration = Duration::from_secs(10);
 pub const GATE_RENEW_BEFORE: Duration = Duration::from_secs(30);
 
 /// How long past its `exp` a peer's token still counts, as when it is
-/// verified (spec #185 §2.3). Past that, with no replacement, its character
+/// verified (ADR 0014). Past that, with no replacement, its character
 /// is dropped.
-pub const GATE_TOKEN_SKEW: Duration = Duration::from_secs(60);
+pub(crate) const GATE_TOKEN_SKEW: Duration = Duration::from_secs(60);
 
 /// How long a member waits before asking again for a token it couldn't
 /// get (no gate login, or SSO unreachable).
@@ -201,7 +201,7 @@ impl MapGate {
     }
 
     /// Checks `character_ids` against the policy in one batch for the map,
-    /// through its cache (spec #185 §3, §5.3). `None` if the cache can't be
+    /// through its cache (ADR 0014). `None` if the cache can't be
     /// opened or saved, or the check took over [`GATE_CHECK_TIMEOUT`].
     pub async fn recheck(&self, character_ids: Vec<u64>) -> Option<Rechecked> {
         let checked = tokio::time::timeout(GATE_CHECK_TIMEOUT, self.check(&character_ids))
@@ -212,36 +212,27 @@ impl MapGate {
         Some(Rechecked { checked, next_in })
     }
 
-    /// Checks `character_ids` through the map's cache, opening it first if
-    /// needed.
+    /// Checks `character_ids` through the map's cache, without holding it
+    /// while ESI is asked.
     async fn check(&self, character_ids: &[u64]) -> Result<BTreeMap<u64, Checked>, StoreError> {
-        let now = self.services.now();
-        let mut slot = self.cache.lock().await;
-        if slot.is_none() {
-            *slot = Some(AffiliationCache::open(&self.map_dir)?);
-        }
-        let cache = slot.as_mut().expect("opened above");
-        cache
-            .check(
-                self.services.affiliations(),
-                &self.policy,
-                character_ids,
-                now,
-            )
-            .await
+        affiliation::check_shared(
+            &self.cache,
+            &self.map_dir,
+            self.services.affiliations(),
+            &self.policy,
+            character_ids,
+            self.services.now(),
+        )
+        .await
     }
 
     /// `character_ids`' last checks as the map's cache has them, without
     /// asking ESI; those it has none for are left out.
     pub async fn cached(&self, character_ids: &[u64]) -> BTreeMap<u64, Checked> {
         let mut slot = self.cache.lock().await;
-        if slot.is_none() {
-            match AffiliationCache::open(&self.map_dir) {
-                Ok(cache) => *slot = Some(cache),
-                Err(_) => return BTreeMap::new(),
-            }
-        }
-        let cache = slot.as_ref().expect("opened above");
+        let Ok(cache) = affiliation::opened(&mut slot, &self.map_dir) else {
+            return BTreeMap::new();
+        };
         character_ids
             .iter()
             .filter_map(|&id| {
@@ -305,7 +296,7 @@ fn next_recheck_in(checked: &BTreeMap<u64, Checked>, now: SystemTime) -> Duratio
 }
 
 /// A peer's gate characters that pass, shared by its session and the
-/// map's network task: only their presence is taken (spec #185 §5.5).
+/// map's network task: only their presence is taken (ADR 0014).
 pub(crate) type Passing = Arc<std::sync::Mutex<BTreeSet<u64>>>;
 
 /// The gate side of one peer session: the handshake's gate step, which
@@ -331,7 +322,7 @@ pub(crate) struct PeerGate {
 }
 
 /// The peer's characters a check looked at, whatever the verdict: what a
-/// refused peer is remembered by (spec #185 §6.2).
+/// refused peer is remembered by (ADR 0014).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LastCheck {
     /// Characters whose tokens verified.
@@ -363,7 +354,7 @@ impl PeerGate {
     async fn own_tokens(&mut self) -> Vec<String> {
         let mut tokens = Vec::new();
         for &id in &self.own {
-            let token = self.map.services.own_token(id).await;
+            let token = sendable(self.map.services.own_token(id).await);
             self.own_expiry
                 .insert(id, token.as_ref().map(|t| t.expires_at));
             if let Some(token) = token {
@@ -395,9 +386,10 @@ impl PeerGate {
         };
         let theirs = TheirCharacters {
             map: self.map,
-            checker: self.checker,
+            checker: Arc::from(self.checker),
             passing: self.passing,
             lapses,
+            retries: BTreeMap::new(),
         };
         (theirs, own)
     }
@@ -450,6 +442,13 @@ impl LastCheck {
     }
 }
 
+/// `token`, unless it is too long for a `GateToken` frame
+/// ([`MAX_GATE_TOKEN_BYTES`]): then it counts as one that couldn't be had,
+/// and is asked for again later. (EVE SSO's tokens are 1–2 KB.)
+fn sendable(token: Option<OwnToken>) -> Option<OwnToken> {
+    token.filter(|t| t.token.len() <= MAX_GATE_TOKEN_BYTES)
+}
+
 /// When to send a fresh token for a character whose last one expires at
 /// `expires` (`None`: none could be had).
 fn renewal(map: &MapGate, expires: Option<SystemTime>, now: Instant) -> Instant {
@@ -467,15 +466,18 @@ fn renewal(map: &MapGate, expires: Option<SystemTime>, now: Instant) -> Instant 
     }
 }
 
-/// A live session's peer's gate characters in a gated map (spec #185 §5),
+/// A live session's peer's gate characters in a gated map (ADR 0014),
 /// checked with the handshake's token check so owners stay pinned. The
 /// passing set is shared with the network task, which re-checks it (#194).
 pub(crate) struct TheirCharacters {
     map: MapGate,
-    checker: Box<dyn GateTokenCheck>,
+    checker: Arc<dyn GateTokenCheck>,
     passing: Passing,
     /// When each passing character's token lapses.
     lapses: BTreeMap<u64, Instant>,
+    /// Characters whose first check came out `Unverifiable` (ESI couldn't
+    /// be reached), with their last token and when it is checked again.
+    retries: BTreeMap<u64, (String, Instant)>,
 }
 
 /// What became of a peer's gate characters.
@@ -496,7 +498,7 @@ impl TheirCharacters {
     }
 
     /// Drops the peer's characters whose tokens lapsed with no
-    /// replacement: they fail `BadToken` (spec #185 §5.2).
+    /// replacement: they fail `BadToken` (ADR 0014).
     /// Returns the lapsed characters too.
     pub fn lapse(&mut self) -> (Change, Vec<u64>) {
         let now = Instant::now();
@@ -511,7 +513,29 @@ impl TheirCharacters {
 
     /// The peer switched `character_id` off.
     pub fn forget(&mut self, character_id: u64) -> Change {
+        self.retries.remove(&character_id);
         self.remove(&[character_id])
+    }
+
+    /// When an `Unverifiable` character is next checked again.
+    pub fn next_retry(&self) -> Option<Instant> {
+        self.retries.values().map(|(_, at)| *at).min()
+    }
+
+    /// The tokens of the `Unverifiable` characters due to be checked again
+    /// (through [`check_token`](Self::check_token)).
+    pub fn due_retries(&mut self) -> Vec<String> {
+        let now = Instant::now();
+        let due: Vec<u64> = self
+            .retries
+            .iter()
+            .filter(|(_, (_, at))| *at <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        due.into_iter()
+            .filter_map(|id| self.retries.remove(&id))
+            .map(|(token, _)| token)
+            .collect()
     }
 
     fn remove(&mut self, characters: &[u64]) -> Change {
@@ -533,20 +557,73 @@ impl TheirCharacters {
         }
     }
 
-    /// A `GateToken` from the peer: renews a passing character's token, or
-    /// adds a character just switched on once it is looked up (at once, not
-    /// at the next re-check) and passes the policy. A token that doesn't
-    /// verify changes nothing: the character it was meant to renew lapses
-    /// in time.
+    /// Checks a `GateToken` from the peer, as a future that borrows nothing
+    /// from the session, so the session can run it as a task and carry on
+    /// meanwhile. Its result goes to [`apply`](Self::apply); `None` if the
+    /// token doesn't verify, or the check took over
+    /// [`GATE_CHECK_TIMEOUT`].
+    ///
+    /// A character not passing already is looked up (at once, not at the
+    /// next re-check).
+    pub fn check_token(
+        &self,
+        token: String,
+    ) -> impl std::future::Future<Output = Option<TokenChecked>> + Send + 'static {
+        let checker = self.checker.clone();
+        let map = self.map.clone();
+        let passing = self.passing.clone();
+        let check = async move {
+            let verified = checker.check(&token).await.ok()?;
+            let id = verified.character_id;
+            let lapses = map.instant_of(verified.expires_at + GATE_TOKEN_SKEW);
+            if lock(&passing).contains(&id) {
+                return Some(TokenChecked {
+                    id,
+                    token,
+                    lapses,
+                    checked: None,
+                });
+            }
+            let checked = map.check(&[id]).await.ok()?;
+            Some(TokenChecked {
+                id,
+                token,
+                lapses,
+                checked: Some(*checked.get(&id)?),
+            })
+        };
+        async move {
+            tokio::time::timeout(GATE_CHECK_TIMEOUT, check)
+                .await
+                .ok()
+                .flatten()
+        }
+    }
+
+    /// Applies a checked `GateToken`: renews a passing character's token,
+    /// or adds a character just switched on that passes the policy. (A
+    /// token that didn't verify changes nothing: the character it was
+    /// meant to renew lapses in time.)
+    ///
+    /// A character whose check is `Unverifiable` is checked again
+    /// [`RECHECK_RETRY`] later (see [`due_retries`](Self::due_retries)),
+    /// as a re-check would be, not only when its token is renewed.
     ///
     /// Also returns the check of a character it looked up, pass or fail.
-    pub async fn receive(&mut self, token: &str) -> (Change, Option<(u64, Checked)>) {
-        let checked = tokio::time::timeout(GATE_CHECK_TIMEOUT, self.check_new(token)).await;
-        let Ok(Some((id, lapses, checked))) = checked else {
-            return (Change::None, None);
-        };
+    pub fn apply(&mut self, token: TokenChecked) -> (Change, Option<(u64, Checked)>) {
+        let TokenChecked {
+            id,
+            token,
+            lapses,
+            checked,
+        } = token;
+        self.retries.remove(&id);
         let looked_up = checked.map(|c| (id, c));
-        if checked.is_some_and(|c| c.verdict != Verdict::Passes) {
+        if let Some(c) = checked.filter(|c| c.verdict != Verdict::Passes) {
+            if c.verdict == Verdict::Unverifiable {
+                let at = (Instant::now() + RECHECK_RETRY).min(lapses);
+                self.retries.insert(id, (token, at));
+            }
             return (Change::None, looked_up);
         }
         // Still passing, unless a re-check dropped it meanwhile.
@@ -562,19 +639,17 @@ impl TheirCharacters {
         let change = if added { Change::Passing } else { Change::None };
         (change, looked_up)
     }
+}
 
-    /// The character of a token that verifies, with when it lapses, and
-    /// its check if it wasn't passing already (then it is looked up).
-    async fn check_new(&self, token: &str) -> Option<(u64, Instant, Option<Checked>)> {
-        let token = self.checker.check(token).await.ok()?;
-        let id = token.character_id;
-        let lapses = self.map.instant_of(token.expires_at + GATE_TOKEN_SKEW);
-        if lock(&self.passing).contains(&id) {
-            return Some((id, lapses, None));
-        }
-        let checked = self.map.check(&[id]).await.ok()?;
-        Some((id, lapses, Some(*checked.get(&id)?)))
-    }
+/// A peer's `GateToken` that verified ([`TheirCharacters::check_token`]).
+#[derive(Debug, Clone)]
+pub(crate) struct TokenChecked {
+    id: u64,
+    token: String,
+    /// When the token lapses.
+    lapses: Instant,
+    /// The character's check, if it wasn't passing already.
+    checked: Option<Checked>,
 }
 
 /// This member's gate characters, as a live session in a gated map shows
@@ -645,6 +720,7 @@ impl OwnCharacters {
             .await
             .ok()
             .flatten();
+        let token = sendable(token);
         let expires = token.as_ref().map(|t| t.expires_at);
         self.own
             .insert(id, renewal(&self.map, expires, Instant::now()));
@@ -684,7 +760,7 @@ pub(crate) fn recheck_peer(
     }
 }
 
-/// The peer's passing characters, or why none passed (spec #185 §4.2).
+/// The peer's passing characters, or why none passed (ADR 0014).
 /// `rejected` are the tokens that didn't verify; `checked` the verified
 /// characters' checks against the policy.
 fn decide(

@@ -1,5 +1,5 @@
 //! The runtime's [`GateServices`] over ESI and EVE SSO: what a gated map's
-//! handshake needs (ADR 0014, spec #185 §4).
+//! handshake needs (ADR 0014).
 //!
 //! - Own tokens come from each character's gate login
 //!   ([`Characters::gate_token`]), refreshed without the browser.

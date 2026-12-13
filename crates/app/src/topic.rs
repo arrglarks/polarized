@@ -170,6 +170,9 @@ pub struct GateCharacterLine {
     pub corporation: Option<EntityName>,
     pub alliance: Option<EntityName>,
     pub gate: GateStanding,
+    /// It doesn't pass, so it is left out of the session (its presence
+    /// isn't shown).
+    pub left_out: bool,
 }
 
 /// Where a peer's gate character stands at the gate, as this member last
@@ -190,6 +193,13 @@ pub enum GateStanding {
     /// It couldn't be checked: ESI can't be reached, and no recent check
     /// applies. Left out of the session.
     Unverifiable,
+}
+
+impl GateStanding {
+    /// Whether a character standing so is left out of the session.
+    pub fn left_out(&self) -> bool {
+        matches!(self, Self::NotAllowed | Self::Unverifiable)
+    }
 }
 
 /// How this member stands with one peer.
@@ -1308,4 +1318,22 @@ pub struct SystemHit {
     pub name: String,
     pub class: Option<String>,
     pub region: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gate_character_that_does_not_pass_is_left_out_of_the_session() {
+        let at = UtcMillis(1);
+        assert!(!GateStanding::Passes { checked_at: at }.left_out());
+        let grace = GateStanding::Grace {
+            checked_at: at,
+            until: at,
+        };
+        assert!(!grace.left_out(), "it passes on its last check");
+        assert!(GateStanding::NotAllowed.left_out());
+        assert!(GateStanding::Unverifiable.left_out());
+    }
 }

@@ -1,4 +1,4 @@
-//! What a gated map's hourly re-check found (#194, spec #185 §5.4, §7.2):
+//! What a gated map's hourly re-check found (#194, ADR 0014):
 //! the runtime re-checks the map's characters and its peers', and reports
 //! here. A peer dropped and ESI unreachable within the grace period are
 //! notices. A character of this installation's that has left the allowed

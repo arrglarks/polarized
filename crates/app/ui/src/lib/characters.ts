@@ -6,6 +6,7 @@ import type {
   MapSwitch,
   SwitchOutcome,
 } from "./bindings";
+import { verdictMark } from "./verdict";
 
 /** Whether the status is trouble the user should see without looking. */
 export function needsAttention(status: CharacterStatus): boolean {
@@ -115,16 +116,7 @@ export function gatedWithoutCharacterText(map: string): string {
 
 /** A gated switch row's mark for the character's check against the policy. */
 export function checkMark(check: CheckVerdict | null): string {
-  switch (check) {
-    case "Passes":
-      return "✓";
-    case "NotAllowed":
-      return "✗";
-    case "Unverifiable":
-      return "?";
-    case null:
-      return "";
-  }
+  return check === null ? "" : verdictMark(check);
 }
 
 /** What a character's status line adds when it holds a gate login. */

@@ -4,18 +4,17 @@
  * resolves every name (ADR 0008); this only keeps the picker's list and
  * words what Rust says.
  */
-import type {
-  CharacterCheck,
-  EntityName,
-  PolicyEntity,
-  PolicyIds,
-  PolicyKind,
-  PolicyName,
+import {
+  POLICY_MAX,
+  type CharacterCheck,
+  type EntityName,
+  type PolicyEntity,
+  type PolicyIds,
+  type PolicyKind,
+  type PolicyName,
 } from "./bindings";
 import { mapNameProblem } from "./mapName";
-
-/** The most corps and alliances a policy holds (`AccessPolicy::MAX_IDS`). */
-export const POLICY_MAX = 16;
+import { nameOrId, verdictMark, verdictText } from "./verdict";
 
 /** Shown wherever a gated map is created or joined (ADR 0014). */
 export const ANONYMITY_WARNING =
@@ -40,6 +39,25 @@ export function addToPolicy(
     if (!next.some((p) => same(p, e))) next.push(e);
   }
   return next;
+}
+
+/**
+ * What a name lookup's `found` matches do to `policy`. EVE matches a name in
+ * any case, and tickers too, so one name can find a corp and an alliance:
+ * one match is added at once, and several are offered as `choices` (those
+ * not listed yet) for the user to pick.
+ */
+export function lookedUp(
+  policy: PolicyEntity[],
+  found: PolicyEntity[],
+): { policy: PolicyEntity[]; choices: PolicyEntity[] } {
+  if (found.length === 1) return { policy: addToPolicy(policy, found), choices: [] };
+  return { policy, choices: found.filter((f) => !policy.some((p) => same(p, f))) };
+}
+
+/** One of several matches, as the picker offers it: "corp Hard Knocks Inc.". */
+export function choiceText(e: PolicyEntity): string {
+  return `${kindLabel(e.kind).toLowerCase()} ${e.name}`;
 }
 
 /** The policy as `create_gated_map` takes it. */
@@ -73,10 +91,6 @@ export function suggestionsToShow(
   return suggestions.filter((s) => !policy.some((p) => same(p, s)));
 }
 
-function nameOrId(e: { id: number; name: string | null }): string {
-  return e.name ?? `#${e.id}`;
-}
-
 /** A policy entry's name, or its raw ID when ESI couldn't say. */
 export function policyNameText(entry: PolicyName): string {
   return nameOrId(entry);
@@ -87,10 +101,6 @@ export function checkText(check: CharacterCheck): { mark: string; text: string }
   const parts = [check.corporation, check.alliance]
     .filter((e): e is EntityName => e !== null)
     .map(nameOrId);
-  if (check.verdict === "NotAllowed") parts.push("not allowed");
-  if (check.verdict === "Unverifiable") parts.push("can't check now");
-  return {
-    mark: check.verdict === "Passes" ? "✓" : "✗",
-    text: parts.join(" · "),
-  };
+  if (check.verdict !== "Passes") parts.push(verdictText(check.verdict));
+  return { mark: verdictMark(check.verdict), text: parts.join(" · ") };
 }

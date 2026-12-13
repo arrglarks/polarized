@@ -2,7 +2,7 @@
   // The active map's peers (the `active_map_peers` topic) and the map's
   // sharing actions: copy an invite, leave the map. A gated map also shows
   // its access policy, who this member is shown as, and each peer's gate
-  // characters as this member last checked them (spec #185 §8.5).
+  // characters as this member last checked them (ADR 0014).
   import { onMount } from "svelte";
   import {
     commands,
@@ -15,7 +15,6 @@
   import {
     affiliationText,
     gateStandingText,
-    isStruck,
     mapRefusalText,
     peerCountText,
     peerStateText,
@@ -122,11 +121,11 @@
                 <ul class="gate-characters" aria-label="Gate characters">
                   {#each peer.characters as c (c.character_id)}
                     <li class="gate-character" data-gate={c.gate.kind}>
-                      <span class="name" class:struck={isStruck(c.gate)}>
+                      <span class="name" class:struck={c.left_out}>
                         {c.name ?? `#${c.character_id}`}
                       </span>
                       <span class="affiliation">{affiliationText(c)}</span>
-                      <span class="standing" class:trouble={isStruck(c.gate)}>
+                      <span class="standing" class:trouble={c.left_out}>
                         {gateStandingText(c.gate, clock.now)}
                       </span>
                     </li>

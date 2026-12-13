@@ -297,4 +297,5 @@ async fn the_peers_menu_shows_the_policy_who_you_are_shown_as_and_each_peers_gat
         "{:?}",
         bee.gate
     );
+    assert!(!bee.left_out, "it passes, so it is in the session");
 }

@@ -238,7 +238,7 @@ impl Sso {
 
     /// Logs a character's gate login in: as [`login`](Self::login), but with
     /// `scope` left out, so its access tokens grant nothing and carry no
-    /// `scp` (spec #185 §2.1).
+    /// `scp` (ADR 0014).
     pub async fn login_gate(&self, browser: &dyn Browser) -> Result<Session, LoginError> {
         self.login_as(browser, Login::Gate).await
     }

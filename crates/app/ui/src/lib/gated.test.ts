@@ -4,6 +4,8 @@ import {
   addToPolicy,
   canCreate,
   checkText,
+  choiceText,
+  lookedUp,
   policyCountText,
   policyIds,
   policyNameText,
@@ -33,6 +35,27 @@ describe("addToPolicy", () => {
 
   it("stops at 16", () => {
     expect(addToPolicy(corps(15), [CORP, ALLIANCE])).toEqual([...corps(15), CORP]);
+  });
+});
+
+describe("lookedUp", () => {
+  it("adds the one match to the policy", () => {
+    expect(lookedUp([ALLIANCE], [CORP])).toEqual({ policy: [ALLIANCE, CORP], choices: [] });
+  });
+
+  it("offers several matches to choose from, adding none", () => {
+    expect(lookedUp([], [CORP, ALLIANCE])).toEqual({ policy: [], choices: [CORP, ALLIANCE] });
+  });
+
+  it("offers only those of several matches not listed yet", () => {
+    expect(lookedUp([CORP], [CORP, ALLIANCE])).toEqual({ policy: [CORP], choices: [ALLIANCE] });
+  });
+});
+
+describe("choiceText", () => {
+  it("names each match with its kind", () => {
+    expect(choiceText(CORP)).toBe("corp Hard Knocks Inc.");
+    expect(choiceText(ALLIANCE)).toBe("alliance Hard Knocks Citizens");
   });
 });
 
@@ -105,14 +128,14 @@ describe("checkText", () => {
   it("crosses one that isn't allowed", () => {
     expect(checkText(check({ verdict: "NotAllowed", alliance: null }))).toEqual({
       mark: "✗",
-      text: "Hard Knocks Inc. · not allowed",
+      text: "Hard Knocks Inc. · not in an allowed corp or alliance",
     });
   });
 
-  it("crosses one that can't be checked, with raw IDs for missing names", () => {
+  it("marks one that can't be checked, with raw IDs for missing names", () => {
     expect(
       checkText(check({ verdict: "Unverifiable", corporation: null, alliance: null })),
-    ).toEqual({ mark: "✗", text: "can't check now" });
+    ).toEqual({ mark: "?", text: "can't be checked: the EVE servers are unreachable" });
     expect(
       checkText(check({ corporation: { id: 7, name: null }, alliance: null })).text,
     ).toBe("#7");

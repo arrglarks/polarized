@@ -1,5 +1,5 @@
 //! Gate tokens: the access tokens of a character's scopeless gate login,
-//! which a peer shows to prove the character (spec #185 §2, ADR 0014).
+//! which a peer shows to prove the character (ADR 0014).
 
 use polarized_esi::fake::{self, Claims};
 use polarized_esi::jwt::{self, Jwks, JwtError};
