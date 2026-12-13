@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use polarized_core::MapId;
+use polarized_core::{AccessPolicy, MapId};
 use polarized_net::{
     Accepted, BoxedStream, FrameError, FrameReader, Gatekeeper, HandshakeError, MapSecret,
     Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal, Transport, write_msg,
@@ -41,6 +41,8 @@ pub(crate) struct Network {
     pub map_id: MapId,
     pub nickname: String,
     pub secret: MapSecret,
+    /// A gated map's access policy; `None` for an ungated map.
+    pub policy: Option<AccessPolicy>,
     pub transport: Arc<dyn Transport>,
     pub member: Member,
     /// Turns `true` when the map stops: each session sends an empty
@@ -97,7 +99,8 @@ impl Network {
             () = until_closing(&mut closing) => return,
         };
         let me = listener.onion_addr().clone();
-        let membership = Membership::new(self.map_id, &self.secret, me.clone());
+        let membership =
+            Membership::for_map(self.map_id, &self.secret, self.policy.as_ref(), me.clone());
         let gate = Arc::new(Gatekeeper::new(membership.clone()));
         self.member.set_own_addr(me.clone());
 

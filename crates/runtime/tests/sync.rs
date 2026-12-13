@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
-use polarized_core::{ActorId, MapDocument};
+use polarized_core::{AccessPolicy, ActorId, MapDocument};
 use polarized_net::MapSecret;
 use polarized_runtime::{
     Installation, Invite, MemberError, MemoryNetwork, PeerState, REDIAL_INTERVAL, RefusalReason,
@@ -353,6 +353,7 @@ async fn a_peer_on_another_epoch_is_reported_as_refused_and_nothing_is_exchanged
             switches: Default::default(),
             switch_default: false,
             known_peers: vec![addr_a.as_str().to_owned()],
+            policy: None,
         };
         dir.create_map(&record, &doc.save()).unwrap();
     }
@@ -454,4 +455,93 @@ async fn the_status_stream_reports_peer_states_and_syncs() {
         }
     ));
     a.installation.shutdown().await.unwrap();
+}
+
+fn policy(corp: u32) -> AccessPolicy {
+    AccessPolicy::new(vec![corp], vec![99_000_001]).unwrap()
+}
+
+#[tokio::test]
+async fn members_of_a_gated_map_with_the_same_policy_sync_and_pass_the_policy_on() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a
+        .installation
+        .create_gated_map_for(name("Chain"), policy(98_000_001), &[])
+        .await
+        .unwrap();
+    assert_eq!(map_a.policy(), Some(&policy(98_000_001)));
+    add_system(&map_a, 31000001).await;
+    let invite = map_a.invite().await.unwrap();
+    assert_eq!(invite.policy(), Some(&policy(98_000_001)));
+
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = b.installation.join(invite).await.unwrap();
+    assert_eq!(map_b.policy(), Some(&policy(98_000_001)));
+    converge(&[&map_a, &map_b]).await;
+    assert_eq!(systems(&map_b).await, [31000001]);
+    assert_eq!(
+        map_b.invite().await.unwrap().policy(),
+        Some(&policy(98_000_001)),
+        "a joiner copies the policy into its own invites"
+    );
+
+    // After a restart the policy is still there, and the members resync.
+    let map_id = map_b.map_id();
+    b.installation.shutdown().await.unwrap();
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = b.installation.member(map_id).unwrap();
+    assert_eq!(map_b.policy(), Some(&policy(98_000_001)));
+    add_system(&map_a, 31000002).await;
+    converge(&[&map_a, &map_b]).await;
+    assert_eq!(systems(&map_b).await, [31000001, 31000002]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_ungated_map_has_no_policy() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = shared_map(&network, &dirs).await;
+    assert_eq!(map_a.policy(), None);
+    assert_eq!(map_b.policy(), None);
+    assert_eq!(map_a.invite().await.unwrap().policy(), None);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_invite_with_an_edited_policy_is_refused_as_not_a_member() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a
+        .installation
+        .create_gated_map_for(name("Chain"), policy(98_000_001), &[])
+        .await
+        .unwrap();
+    let real = map_a.invite().await.unwrap();
+    let addr_a = real.addresses()[0].clone();
+    let edited = Invite::new(
+        real.map_id(),
+        real.secret().clone(),
+        real.name().clone(),
+        real.addresses().to_vec(),
+    )
+    .unwrap()
+    .with_policy(policy(98_000_002));
+
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = b.installation.join(edited).await.unwrap();
+    wait_for_peer(&map_b, &addr_a, Kind::Refused).await;
+    assert_eq!(
+        map_b.peers()[&addr_a].state,
+        PeerState::Refused(RefusalReason::NotAMember)
+    );
+    assert_eq!(map_b.epoch(), None);
+    assert!(map_a.known_peers().is_empty());
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
 }

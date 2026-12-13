@@ -127,12 +127,12 @@ pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Stat
 pub use network::REDIAL_INTERVAL;
 pub use offline::Offline;
 pub use polarized_core::{
-    Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError, EolStage, Epoch,
-    Estimate, GateGraph, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType,
-    InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, MapId, MapName, MapState,
-    MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade, PasteScope, Removal, Removed,
-    Repoint, Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine,
-    Space, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal,
+    AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
+    EolStage, Epoch, Estimate, GateGraph, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId,
+    InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, MapId, MapName,
+    MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade, PasteScope, Removal,
+    Removed, Repoint, Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size,
+    SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal,
     cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by, classify,
     conflict_cascade, conflict_losers, connection_size, effective_class, end_candidates, estimate,
     founded_on, hole_type_class, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates,
@@ -344,6 +344,28 @@ impl Installation {
         name: MapName,
         characters: &[u64],
     ) -> Result<Member, CreateMapError> {
+        self.create(name, characters, None).await
+    }
+
+    /// [`create_map_for`](Self::create_map_for) for a gated map
+    /// (ADR 0014): `policy` is kept in the map's record, copied into every
+    /// invite, and bound into the handshake key, so only members holding the
+    /// same policy sync.
+    pub async fn create_gated_map_for(
+        &self,
+        name: MapName,
+        policy: AccessPolicy,
+        characters: &[u64],
+    ) -> Result<Member, CreateMapError> {
+        self.create(name, characters, Some(policy)).await
+    }
+
+    async fn create(
+        &self,
+        name: MapName,
+        characters: &[u64],
+        policy: Option<AccessPolicy>,
+    ) -> Result<Member, CreateMapError> {
         let dir = self
             .lock()
             .data_dir
@@ -364,6 +386,7 @@ impl Installation {
             // never switched on in a second map unasked.
             switch_default: false,
             known_peers: Vec::new(),
+            policy,
         };
         let snapshot = doc.save();
         let files = tokio::task::spawn_blocking(move || dir.create_map(&record, &snapshot))
@@ -404,6 +427,7 @@ impl Installation {
                 .iter()
                 .map(|a| a.as_str().to_owned())
                 .collect(),
+            policy: invite.policy().cloned(),
         };
         let doc = member::not_yet_arrived(&record);
         let files = tokio::task::spawn_blocking(move || dir.join_map(&record))
@@ -524,12 +548,14 @@ fn start(doc: MapDocument, files: MapFiles, transport: &Arc<dyn Transport>) -> R
     let nickname = record.onion_nickname.clone();
     let map_id = record.map_id;
     let secret = polarized_net::MapSecret(record.secret.0);
+    let policy = record.policy.clone();
     let (member, task) = member::spawn(doc, files);
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
     let network = network::Network {
         map_id,
         nickname: nickname.clone(),
         secret,
+        policy,
         transport: transport.clone(),
         member: member.clone(),
         closing: closing_rx,

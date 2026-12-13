@@ -5,9 +5,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use polarized_core::{
-    CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, EolStage, Epoch,
-    GateGraph, Heads, HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId, MapName,
-    MapState, MappedJump, MassState, PasteScope, PeerSyncState, Removal, Removed, Repoint,
+    AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, EolStage,
+    Epoch, GateGraph, Heads, HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId,
+    MapName, MapState, MappedJump, MassState, PasteScope, PeerSyncState, Removal, Removed, Repoint,
     ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses,
     SystemId, TargetClass, Timestamp, cascade_removal, merge, missing_cascade, parse_scan,
     should_map_jump, signature_cascade,
@@ -116,6 +116,8 @@ pub struct PeerStatus {
 #[derive(Debug)]
 struct NetShared {
     secret: MapSecret,
+    /// A gated map's access policy, copied into every invite.
+    policy: Option<AccessPolicy>,
     /// This member's onion address, once its service is up.
     own_addr: watch::Sender<Option<OnionAddr>>,
     /// The epoch of the member's document: `None` until a joiner's first
@@ -255,6 +257,11 @@ impl Member {
     /// The peers this member tries to reach: the addresses in the invite it
     /// joined with, plus every peer that completed a handshake. The most
     /// recently connected come first, across restarts too.
+    /// The map's access policy if it is gated (ADR 0014), else `None`.
+    pub fn policy(&self) -> Option<&AccessPolicy> {
+        self.net.policy.as_ref()
+    }
+
     pub fn known_peers(&self) -> Vec<OnionAddr> {
         lock(&self.net.known).clone()
     }
@@ -285,10 +292,12 @@ impl Member {
                 .take(MAX_INVITE_ADDRESSES - 1)
                 .cloned(),
         );
-        Ok(
-            Invite::new(self.map_id, self.net.secret.clone(), name, addresses)
-                .expect("at most MAX_INVITE_ADDRESSES addresses"),
-        )
+        let invite = Invite::new(self.map_id, self.net.secret.clone(), name, addresses)
+            .expect("at most MAX_INVITE_ADDRESSES addresses");
+        Ok(match &self.net.policy {
+            Some(policy) => invite.with_policy(policy.clone()),
+            None => invite,
+        })
     }
 
     /// Sets this member's own presence: its characters switched on for this
@@ -1149,6 +1158,7 @@ pub(crate) fn spawn(
     let record = files.record();
     let net = Arc::new(NetShared {
         secret: MapSecret(record.secret.0),
+        policy: record.policy.clone(),
         own_addr: watch::Sender::new(None),
         epoch: watch::Sender::new(record.epoch),
         peers: Mutex::default(),
