@@ -916,6 +916,14 @@ pub struct SignatureLine {
     /// names its stage and offers to clear it (#113), even once expired, as
     /// its unknown system can no longer be opened. `null` otherwise.
     pub eol_reported: Option<EolReport>,
+    /// For an unclaimed Wormhole-group signature, its hole type, as
+    /// [`UnknownSystem::hole_type`]: the row shows it as its ghost card
+    /// does (#175), even once expired. `null` for any other signature; a
+    /// claimed one shows its hole type in [`FarEnd::hole_type`].
+    pub hole_type: Option<String>,
+    /// For an unclaimed Wormhole-group signature, the short class it leads
+    /// into, as [`UnknownSystem::leads_to`]. `null` for any other signature.
+    pub class: Option<String>,
     /// For a conflicting claim (spec #100 §9): every visible connection
     /// claiming it, ordered by connection ID, a hole the view merges once.
     /// The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it

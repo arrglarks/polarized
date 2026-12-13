@@ -78,6 +78,8 @@ pub(crate) fn build(
                         can_lead_to,
                         expires_at: unknown.then(|| expires_at(sig)),
                         eol_reported: sig.eol.as_ref().filter(|_| unknown).map(eol_report),
+                        hole_type: unknown.then(|| hole_type(sig)).flatten(),
+                        class: unknown.then(|| class(sig)).flatten(),
                         conflict: conflict(state, &homes, &sig.key()),
                     }
                 })
@@ -414,8 +416,8 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
     UnknownSystem {
         system: sig.system_id.0,
         sig_id: sig.sig_id.to_string(),
-        hole_type: sig.hole_type.as_ref().map(HoleType::to_string),
-        leads_to: effective_class(sig, sde).map(TargetClass::short_name),
+        hole_type: hole_type(sig),
+        leads_to: class(sig),
         class_from_hole_type: hole_type_class(sig, sde).is_some(),
         first_seen: sig.created_at.into(),
         expires_at: expires_at(sig),
@@ -426,6 +428,19 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
         estimate,
         size: polarized_runtime::signature_size(sig, sde).map(Size::from),
     }
+}
+
+/// The hole type seen on unclaimed wormhole signature `sig`, as its
+/// unknown system and its row show it.
+fn hole_type(sig: &Signature) -> Option<String> {
+    sig.hole_type.as_ref().map(HoleType::to_string)
+}
+
+/// The short class unclaimed wormhole signature `sig` leads into: its hole
+/// type's, else one set by hand (#171), as its unknown system and its row
+/// show it.
+fn class(sig: &Signature) -> Option<String> {
+    effective_class(sig, Sde::embedded()).map(TargetClass::short_name)
 }
 
 /// When unclaimed wormhole signature `sig` expires (spec #100 §2). Like an
@@ -1155,6 +1170,74 @@ mod tests {
         // A claimed one goes with its connection, which shows its own expiry.
         assert_eq!(sig_row(&v, A, "DEF-456").expires_at, None);
         assert_eq!(sig_row(&v, A, "GHI-789").expires_at, None);
+    }
+
+    #[test]
+    fn an_unclaimed_wormhole_signatures_row_has_its_unknown_systems_hole_type_and_class() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        add_sig(&mut doc, A, "DEF-456", SignatureGroup::Wormhole);
+        add_sig(&mut doc, A, "GHI-789", SignatureGroup::Wormhole);
+        add_sig(&mut doc, A, "JKL-012", SignatureGroup::Wormhole);
+        add_sig(&mut doc, A, "MNO-345", SignatureGroup::Data);
+        // H296: to C5.
+        doc.set_signature_hole(&sig_key(A, "ABC-123"), Some(&hole("H296")))
+            .unwrap();
+        doc.set_signature_class(&sig_key(A, "DEF-456"), Some(TargetClass::Wormhole(3)))
+            .unwrap();
+        doc.force_wormhole(
+            id(A, B),
+            A,
+            &Wormhole {
+                sig_id: Some(SigId::parse("GHI-789").unwrap()),
+                hole_type: Some(hole("N062")),
+            },
+        )
+        .unwrap();
+
+        let v = view(&doc, None);
+        let row = |sig| {
+            let l = sig_row(&v, A, sig);
+            (l.hole_type.as_deref(), l.class.as_deref())
+        };
+        assert_eq!(row("ABC-123"), (Some("H296"), Some("C5")));
+        assert_eq!(row("DEF-456"), (None, Some("C3")));
+        // A claimed one shows its hole type in its far end instead.
+        assert_eq!(row("GHI-789"), (None, None));
+        assert_eq!(
+            sig_row(&v, A, "GHI-789")
+                .far_end
+                .as_ref()
+                .and_then(|f| f.hole_type.as_deref()),
+            Some("N062")
+        );
+        assert_eq!(row("JKL-012"), (None, None));
+        assert_eq!(row("MNO-345"), (None, None));
+        // The same as its unknown system's, which its ghost card shows.
+        for u in &v.unknowns {
+            let l = sig_row(&v, A, &u.sig_id);
+            assert_eq!(l.hole_type, u.hole_type, "{}", u.sig_id);
+            assert_eq!(l.class, u.leads_to, "{}", u.sig_id);
+        }
+    }
+
+    #[test]
+    fn an_expired_unclaimed_signatures_row_keeps_its_hole_type() {
+        let mut doc = chain();
+        add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
+        let abc = sig_key(A, "ABC-123");
+        doc.set_signature_hole(&abc, Some(&hole("K162"))).unwrap();
+        doc.report_signature_eol(&abc, EolStage::Eol1h, T).unwrap();
+
+        // The view doesn't depend on the clock: the UI hides the ghost
+        // from expires_at on, while the row keeps what it shows.
+        let v = view(&doc, None);
+        let l = sig_row(&v, A, "ABC-123");
+        assert_eq!(l.expires_at, Some(Timestamp(T.0 + HOUR).into()));
+        assert_eq!(
+            (l.hole_type.as_deref(), l.class.as_deref()),
+            (Some("K162"), None)
+        );
     }
 
     #[test]
