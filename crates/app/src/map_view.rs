@@ -78,8 +78,8 @@ pub(crate) fn build(
                         can_lead_to,
                         expires_at: unknown.then(|| expires_at(sig)),
                         eol_reported: sig.eol.as_ref().filter(|_| unknown).map(eol_report),
-                        hole_type: unknown.then(|| hole_type(sig)).flatten(),
-                        class: unknown.then(|| class(sig)).flatten(),
+                        hole_type: hole_type(sig).filter(|_| unknown),
+                        class: class(sig).filter(|_| unknown),
                         conflict: conflict(state, &homes, &sig.key()),
                     }
                 })

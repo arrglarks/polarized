@@ -232,9 +232,10 @@
             </form>
           {:else if sig.far_end}
             <div class="leads-to">{farEndText(sig.far_end)}</div>
-          {:else if rowHoleType(sig) !== null}
+          {:else}
             <!-- The ghost card's second line, kept once it expires (#175). -->
-            <div class="leads-to">{rowHoleType(sig)}</div>
+            {@const holeType = rowHoleType(sig)}
+            {#if holeType !== null}<div class="leads-to">{holeType}</div>{/if}
           {/if}
           {#if sig.can_lead_to && naming === sig.sig_id}
             <LeadsToSearch
