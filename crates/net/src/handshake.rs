@@ -44,7 +44,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::time::Instant;
 
 use crate::framing::{decode_exact, write_frame};
-use crate::{BoxFuture, FrameError, MapSecret, OnionAddr};
+use crate::{BoxFuture, FrameError, MAX_GATE_TOKEN_BYTES, MapSecret, OnionAddr};
 
 /// The protocol version of ungated maps. Invite v1 and `proto_version` 1 go
 /// together.
@@ -56,9 +56,14 @@ pub const GATED_PROTO_VERSION: u32 = 2;
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The largest frame body before `Accept`, except for `Gate` frames.
 pub const MAX_HANDSHAKE_FRAME: usize = 512;
-/// The largest `Gate` frame body: room for about 30 gate tokens of 2 KB, one
-/// per switched-on character. A member with more sends the first that fit.
-pub const MAX_GATE_FRAME: usize = 64 * 1024;
+/// The most characters a member may have switched on for a gated map, each
+/// with a gate token in its `Gate` frame. Switching on one more is refused.
+pub const MAX_GATE_CHARACTERS: usize = 32;
+/// The largest `Gate` frame body: room for a token of up to
+/// [`MAX_GATE_TOKEN_BYTES`] for each of [`MAX_GATE_CHARACTERS`] characters.
+/// Each token takes its bytes plus a 2-byte length; the message tag and the
+/// list's length take at most 16 more.
+pub const MAX_GATE_FRAME: usize = 16 + MAX_GATE_CHARACTERS * (2 + MAX_GATE_TOKEN_BYTES);
 /// Handshakes a [`Gatekeeper`] runs at once before turning new ones away.
 pub const MAX_PENDING_HANDSHAKES: usize = 8;
 /// Consecutive failed handshakes a [`Gatekeeper`] allows before backing off.
@@ -478,23 +483,28 @@ where
     Ok(write_frame(s, &body).await?)
 }
 
-/// Sends this member's gate tokens, as many as fit in [`MAX_GATE_FRAME`].
+/// Sends this member's gate tokens. More than [`MAX_GATE_CHARACTERS`]
+/// tokens, or a frame over [`MAX_GATE_FRAME`], fails the handshake rather
+/// than leave any token out.
 async fn send_gate<S, T>(
     s: &mut S,
-    mut tokens: Vec<String>,
+    tokens: Vec<String>,
     msg: impl Fn(Vec<String>) -> T,
 ) -> Result<(), HandshakeError>
 where
     S: AsyncWrite + Unpin,
     T: Serialize,
 {
-    loop {
-        let body = postcard::to_allocvec(&msg(tokens.clone())).map_err(|_| unexpected())?;
-        if body.len() <= MAX_GATE_FRAME || tokens.is_empty() {
-            return Ok(write_frame(s, &body).await?);
-        }
-        tokens.pop();
+    if tokens.len() > MAX_GATE_CHARACTERS {
+        let (len, max) = (tokens.len(), MAX_GATE_CHARACTERS);
+        return Err(FrameError::TooLarge { len, max }.into());
     }
+    let body = postcard::to_allocvec(&msg(tokens)).map_err(|_| unexpected())?;
+    if body.len() > MAX_GATE_FRAME {
+        let (len, max) = (body.len(), MAX_GATE_FRAME);
+        return Err(FrameError::TooLarge { len, max }.into());
+    }
+    Ok(write_frame(s, &body).await?)
 }
 
 /// Runs the dialer's side of the handshake on a stream to `peer`, within
