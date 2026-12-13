@@ -150,8 +150,10 @@ fn read_list(bytes: &[u8]) -> Result<(Vec<u32>, &[u8]), InvalidAccessPolicy> {
     }
     let (body, rest) = rest.split_at(len);
     let ids: Vec<u32> = body
-        .chunks_exact(4)
-        .map(|c| u32::from_be_bytes(c.try_into().expect("4 bytes")))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| u32::from_be_bytes(*c))
         .collect();
     if ids.windows(2).any(|w| w[0] >= w[1]) {
         return Err(InvalidAccessPolicy::NotCanonical);

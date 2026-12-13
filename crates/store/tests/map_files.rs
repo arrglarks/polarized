@@ -267,7 +267,10 @@ fn an_ungated_map_json_has_no_policy_and_older_ones_load_as_ungated() {
     let tmp = tempfile::tempdir().unwrap();
     let path = {
         let dir = DataDir::open(tmp.path()).unwrap();
-        dir.create_map(&record(1), b"snap").unwrap().dir().join("map.json")
+        dir.create_map(&record(1), b"snap")
+            .unwrap()
+            .dir()
+            .join("map.json")
     };
     let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert!(json.get("policy").is_none(), "{json}");

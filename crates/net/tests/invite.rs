@@ -234,16 +234,25 @@ fn a_full_policy_adds_about_106_characters() {
     let full = AccessPolicy::new((1..=16).collect(), vec![]).unwrap();
     let ungated = invite(3).to_string().len();
     let gated = invite(3).with_policy(full).to_string().len();
-    assert!((105..=107).contains(&(gated - ungated)), "{ungated} -> {gated}");
+    assert!(
+        (105..=107).contains(&(gated - ungated)),
+        "{ungated} -> {gated}"
+    );
 }
 
 #[test]
 fn a_v2_reader_rejects_a_non_canonical_policy() {
     let cases: [(&[u8], InvalidAccessPolicy); 4] = [
         // Unsorted corps.
-        (&[2, 0, 0, 0, 2, 0, 0, 0, 1, 0], InvalidAccessPolicy::NotCanonical),
+        (
+            &[2, 0, 0, 0, 2, 0, 0, 0, 1, 0],
+            InvalidAccessPolicy::NotCanonical,
+        ),
         // A duplicated alliance.
-        (&[0, 2, 0, 0, 0, 1, 0, 0, 0, 1], InvalidAccessPolicy::NotCanonical),
+        (
+            &[0, 2, 0, 0, 0, 1, 0, 0, 0, 1],
+            InvalidAccessPolicy::NotCanonical,
+        ),
         // Empty.
         (&[0, 0], InvalidAccessPolicy::Empty),
         // 17 IDs.

@@ -702,7 +702,10 @@ mod tests {
             .unwrap();
         assert_eq!(gated.key, expected);
         assert_eq!(gated.proto_version(), GATED_PROTO_VERSION);
-        assert_eq!(gated.listener_label(), b"polarized/handshake/v2/gated/listener");
+        assert_eq!(
+            gated.listener_label(),
+            b"polarized/handshake/v2/gated/listener"
+        );
         assert_eq!(gated.dialer_label(), b"polarized/handshake/v2/gated/dialer");
         let ungated = Membership::new(MAP, &MapSecret([2; 32]), addr);
         assert_eq!(ungated.proto_version(), PROTO_VERSION);
