@@ -67,6 +67,32 @@ describe("refusalText", () => {
     expect(refusalText({ kind: "NewerEpoch" })).toBe("it is on a newer epoch of the map");
   });
 
+  it("says why a gated map's peer refused this member's characters", () => {
+    const ours = (gate: "NotAllowed" | "BadToken" | "Unverifiable") =>
+      mapRefusalText({ kind: "OurCharactersRefused", gate });
+    expect(ours("NotAllowed")).toBe(
+      "A peer refused: none of your characters switched on for this map is in an allowed corporation or alliance.",
+    );
+    expect(ours("BadToken")).toBe(
+      "A peer refused: it couldn't verify your characters' gate logins.",
+    );
+    expect(ours("Unverifiable")).toBe(
+      "A peer refused: it couldn't check your characters with EVE's servers; trying again.",
+    );
+  });
+
+  it("says why this member refused a gated map's peer", () => {
+    expect(refusalText({ kind: "TheirCharactersRefused", gate: "NotAllowed" })).toBe(
+      "none of its characters is in an allowed corporation or alliance",
+    );
+    expect(refusalText({ kind: "TheirCharactersRefused", gate: "BadToken" })).toBe(
+      "its characters' gate logins didn't verify",
+    );
+    expect(refusalText({ kind: "TheirCharactersRefused", gate: "Unverifiable" })).toBe(
+      "its characters couldn't be checked with EVE's servers",
+    );
+  });
+
   it("makes a sentence for the map", () => {
     expect(mapRefusalText({ kind: "UnsupportedVersion" })).toBe(
       "A peer refused: it runs an incompatible version.",

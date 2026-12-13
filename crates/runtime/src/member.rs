@@ -13,7 +13,7 @@ use polarized_core::{
     should_map_jump, signature_cascade,
 };
 use polarized_net::{
-    CharacterPresence, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
+    CharacterPresence, GateReason, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
 };
 use polarized_store::{MapFiles, MapRecord, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -75,6 +75,12 @@ pub enum RefusalReason {
     EpochMismatch { ours: Epoch, theirs: Epoch },
     /// The peer speaks a protocol version this one doesn't.
     UnsupportedVersion,
+    /// In a gated map, the peer refused every one of this member's gate
+    /// characters (spec #185 §4.2).
+    OurCharactersRefused(GateReason),
+    /// In a gated map, this member refused every one of the peer's gate
+    /// characters.
+    TheirCharactersRefused(GateReason),
 }
 
 impl RefusalReason {
@@ -100,6 +106,24 @@ impl fmt::Display for RefusalReason {
             }
             Self::EpochMismatch { .. } => f.write_str("it is on another epoch of the map"),
             Self::UnsupportedVersion => f.write_str("it runs an incompatible version"),
+            Self::OurCharactersRefused(reason) => match reason {
+                GateReason::NotAllowed => {
+                    f.write_str("none of your characters switched on for this map is in an allowed corporation or alliance")
+                }
+                GateReason::BadToken => f.write_str("it couldn't verify your characters' gate logins"),
+                GateReason::Unverifiable => {
+                    f.write_str("it couldn't check your characters with EVE's servers")
+                }
+            },
+            Self::TheirCharactersRefused(reason) => match reason {
+                GateReason::NotAllowed => {
+                    f.write_str("none of its characters is in an allowed corporation or alliance")
+                }
+                GateReason::BadToken => f.write_str("its characters' gate logins didn't verify"),
+                GateReason::Unverifiable => {
+                    f.write_str("its characters couldn't be checked with EVE's servers")
+                }
+            },
         }
     }
 }
@@ -344,6 +368,18 @@ impl Member {
             .get(&character_id)
             .copied()
             .unwrap_or(switches.default)
+    }
+
+    /// The characters switched on for this map by their own switch, in ID
+    /// order. In a gated map, these are the gate characters (ADR 0014).
+    pub fn switched_on(&self) -> Vec<u64> {
+        let switches = self.lock_switches();
+        switches
+            .set
+            .iter()
+            .filter(|(_, on)| **on)
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     /// Switches `character_id` on or off for this map. The switch is in

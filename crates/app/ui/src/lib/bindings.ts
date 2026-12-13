@@ -459,6 +459,18 @@ export type FarSystem = {
 	home: boolean,
 };
 
+/**  Why a gated map's member refused all of a peer's gate characters. */
+export type GateRefusal = 
+/**  No character is in an allowed corporation or alliance. */
+"NotAllowed" | 
+/**  No gate token verified. */
+"BadToken" | 
+/**
+ *  The characters couldn't be checked: EVE's servers couldn't be
+ *  reached, and no recent check applied.
+ */
+"Unverifiable";
+
 /**  A hole type's static data. */
 export type HoleTypeDetails = {
 	/**  How long the wormhole lives after it spawns. */
@@ -758,7 +770,17 @@ export type PeerRefusal =
 /**  The two are on different epochs, and neither is newer. */
 { kind: "OtherEpoch" } | 
 /**  The peer speaks a protocol version this member doesn't. */
-{ kind: "UnsupportedVersion" };
+{ kind: "UnsupportedVersion" } | 
+/**
+ *  In a gated map, the peer refused every one of this member's gate
+ *  characters (such as a joiner refused on the waiting screen).
+ */
+{ kind: "OurCharactersRefused"; gate: GateRefusal } | 
+/**
+ *  In a gated map, this member refused every one of the peer's gate
+ *  characters.
+ */
+{ kind: "TheirCharactersRefused"; gate: GateRefusal };
 
 /**
  *  Topic `presence`: who is where in the active map. Our own characters
