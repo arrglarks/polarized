@@ -16,6 +16,7 @@ mod gate;
 mod paste;
 mod presence;
 mod prompts;
+mod recheck;
 mod removal;
 mod sharing;
 mod undo;
@@ -723,6 +724,14 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
             };
             match received {
                 Ok(Status::Changed { .. }) => shared.map_changed(&member).await,
+                Ok(
+                    status @ (Status::PeerDropped { .. }
+                    | Status::CharacterNotAllowed { .. }
+                    | Status::EsiUnreachableInGrace { .. }),
+                ) => {
+                    shared.gate_status(&member, &status).await;
+                    shared.peers_changed(&member);
+                }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     shared.map_changed(&member).await;
                     shared.peers_changed(&member);

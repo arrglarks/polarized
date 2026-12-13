@@ -3,7 +3,7 @@
  * a probe scan, and what it changes, is decided in Rust (`paste_scan`); the
  * outcome arrives as a notice.
  */
-import type { Notice } from "./bindings";
+import type { GateRefusal, Notice } from "./bindings";
 import { removedText } from "./undo";
 
 /** The one line a notice is shown as. */
@@ -28,6 +28,26 @@ export function noticeText(notice: Notice): string {
       return `Switch on a character for ${notice.name} in Characters to start syncing.`;
     case "GatedMapJoined":
       return `Switch on a character for ${notice.name} in Characters: the map can't arrive until one passes.`;
+    case "PeerDropped":
+      return `Dropped ${notice.peer} from ${notice.map}: ${droppedWhy(notice.gate)}.`;
+    case "CharacterSwitchedOff":
+      return `${notice.character} left the allowed corps, so it's switched off in ${notice.map}. Members no longer see its jumps or where it is.`;
+    case "LastCharacterGone":
+      return `${notice.character} left the allowed corps. With no character in them, you're disconnected from ${notice.map}: you keep your copy, but get no new updates.`;
+    case "EsiUnreachableInGrace":
+      return `EVE servers unreachable: members of ${notice.map} checked in the last 24 h keep syncing; new ones wait.`;
+  }
+}
+
+/** Why a re-check dropped a peer. */
+function droppedWhy(gate: GateRefusal): string {
+  switch (gate) {
+    case "NotAllowed":
+      return "none of its characters is in an allowed corp or alliance any more";
+    case "Unverifiable":
+      return "its characters couldn't be checked with the EVE servers for over 24 h";
+    case "BadToken":
+      return "none of its gate logins verifies any more";
   }
 }
 

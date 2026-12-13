@@ -46,6 +46,20 @@ pub enum Status {
     /// This member and `peer` held exactly the same map at `at`. Sent each
     /// time a session with the peer settles after a change.
     Synced { peer: OnionAddr, at: Timestamp },
+    /// In a gated map, a re-check found that none of `peer`'s gate
+    /// characters pass any more, so this member closed the session with
+    /// `GateDrop(reason)` (spec #185 §5.4). The peer is
+    /// [`RefusalReason::TheirCharactersRefused`] from now on.
+    PeerDropped { peer: OnionAddr, reason: GateReason },
+    /// In a gated map, a re-check found that this member's own switched-on
+    /// character isn't in the access policy any more (spec #185 §7.2). The
+    /// app switches it off.
+    CharacterNotAllowed { character_id: u64 },
+    /// In a gated map, ESI couldn't be reached for a re-check, and
+    /// `characters` (this member's or its peers') keep passing on a check
+    /// under [`AFFILIATION_GRACE`](crate::AFFILIATION_GRACE) old (spec #185
+    /// §3.4). Sent once each time ESI goes from reachable to unreachable.
+    EsiUnreachableInGrace { characters: Vec<u64> },
 }
 
 /// How a member stands with one peer of its map.
@@ -163,6 +177,8 @@ struct NetShared {
     own_presence: watch::Sender<Vec<CharacterPresence>>,
     /// The peers' presence, kept by the network task.
     peer_presence: watch::Sender<Vec<PeerCharacter>>,
+    /// Ticks each time a switch is written, for the network task.
+    switched: watch::Sender<()>,
 }
 
 /// The outcome of handing the actor a connection that passed the handshake.
@@ -427,7 +443,14 @@ impl Member {
             }
             result.map_err(MemberError::Store)
         })
-        .await?
+        .await??;
+        self.net.switched.send_replace(());
+        Ok(())
+    }
+
+    /// Changes each time a switch is written.
+    pub(crate) fn switches_changed(&self) -> watch::Receiver<()> {
+        self.net.switched.subscribe()
     }
 
     fn lock_switches(&self) -> MutexGuard<'_, Switches> {
@@ -1100,6 +1123,19 @@ impl Member {
         });
     }
 
+    /// Sends `status` to the member's status stream.
+    pub(crate) fn report(&self, status: Status) {
+        let _ = self.status.send(status);
+    }
+
+    /// Test fixture: sends `status` on the member's status stream, as if
+    /// the member had found it, such as a re-check's findings. Built only
+    /// with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub fn inject_status(&self, status: Status) {
+        self.report(status);
+    }
+
     /// A session with `peer` started: it is now a known peer, and the most
     /// recently connected one (both saved in `map.json`).
     pub(crate) async fn connected_to(&self, peer: &OnionAddr) {
@@ -1246,6 +1282,7 @@ pub(crate) fn spawn(
         ),
         own_presence: watch::Sender::new(Vec::new()),
         peer_presence: watch::Sender::new(Vec::new()),
+        switched: watch::Sender::new(()),
     });
     let member = Member {
         map_id: record.map_id,
