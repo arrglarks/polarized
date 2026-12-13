@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use polarized_core::{Epoch, MapId};
+use polarized_core::{AccessPolicy, Epoch, MapId};
 use polarized_net::{
     Accepted, BoxedStream, FrameError, FrameReader, Gatekeeper, HANDSHAKE_TIMEOUT, HandshakeError,
     MAX_PENDING_HANDSHAKES, MapSecret, Membership, MemoryNetwork, PeerMsg, Refusal, Transport,
@@ -36,6 +36,22 @@ async fn member(network: &MemoryNetwork, nickname: &str, map: MapId, secret: Map
         membership,
         listener,
     }
+}
+
+/// A member of a gated `MAP` with `policy`, listening under `nickname`.
+async fn gated_member(network: &MemoryNetwork, nickname: &str, policy: &AccessPolicy) -> Member {
+    let listener = network.transport().listen(MAP, nickname).await.unwrap();
+    let membership = Membership::gated(MAP, &SECRET, policy, listener.onion_addr().clone());
+    Member {
+        network: network.clone(),
+        gatekeeper: Arc::new(Gatekeeper::new(membership.clone())),
+        membership,
+        listener,
+    }
+}
+
+fn policy(corp: u32) -> AccessPolicy {
+    AccessPolicy::new(vec![corp], vec![99_000_001]).unwrap()
 }
 
 type Outcome = Result<Accepted<BoxedStream>, HandshakeError>;
@@ -476,6 +492,68 @@ async fn repeated_hellos_with_an_unknown_version_make_the_listener_back_off() {
     let (_, accepted) = handshake(&d, Some(e), &mut l, Some(e)).await;
     assert!(
         matches!(accepted, Err(HandshakeError::Busy)),
+        "{accepted:?}"
+    );
+}
+
+#[tokio::test]
+async fn gated_members_with_the_same_policy_are_accepted() {
+    let network = MemoryNetwork::new();
+    let d = gated_member(&network, "dialer", &policy(98_000_001)).await;
+    let mut l = gated_member(&network, "listener", &policy(98_000_001)).await;
+    assert_eq!(d.membership.proto_version(), 2);
+    let e = epoch(1, 5);
+    let (dialed, accepted) = handshake(&d, None, &mut l, Some(e)).await;
+    assert_eq!(dialed.unwrap().epoch, e);
+    assert_eq!(accepted.unwrap().epoch, e);
+}
+
+#[tokio::test]
+async fn an_edited_policy_fails_the_secret_proof_and_is_closed_without_a_reason() {
+    let network = MemoryNetwork::new();
+    let e = epoch(1, 5);
+    let d = gated_member(&network, "dialer", &policy(98_000_002)).await;
+    let mut l = gated_member(&network, "listener", &policy(98_000_001)).await;
+    let (dialed, accepted) = handshake(&d, Some(e), &mut l, Some(e)).await;
+    assert!(
+        matches!(dialed, Err(HandshakeError::BadProof)),
+        "{dialed:?}"
+    );
+    assert!(
+        matches!(accepted, Err(HandshakeError::Frame(FrameError::Closed))),
+        "{accepted:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_gated_listener_answers_an_ungated_dialer_with_unsupported() {
+    // Someone holding the invite stripped back to v1 speaks version 1.
+    let network = MemoryNetwork::new();
+    let d = member(&network, "dialer", MAP, SECRET).await;
+    let mut l = gated_member(&network, "listener", &policy(98_000_001)).await;
+    let (dialed, accepted) = handshake(&d, None, &mut l, Some(epoch(1, 5))).await;
+    assert!(
+        matches!(dialed, Err(HandshakeError::Unsupported { min: 2, max: 2 })),
+        "{dialed:?}"
+    );
+    assert!(
+        matches!(accepted, Err(HandshakeError::UnsupportedVersion(1))),
+        "{accepted:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_ungated_listener_answers_a_gated_dialer_with_unsupported() {
+    let network = MemoryNetwork::new();
+    let d = gated_member(&network, "dialer", &policy(98_000_001)).await;
+    let mut l = member(&network, "listener", MAP, SECRET).await;
+    let (dialed, accepted) = handshake(&d, None, &mut l, Some(epoch(1, 5))).await;
+    assert!(
+        matches!(dialed, Err(HandshakeError::Unsupported { min: 1, max: 1 })),
+        "{dialed:?}"
+    );
+    assert!(
+        matches!(accepted, Err(HandshakeError::UnsupportedVersion(2))),
         "{accepted:?}"
     );
 }

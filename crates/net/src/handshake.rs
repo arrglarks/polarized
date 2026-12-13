@@ -11,7 +11,13 @@
 //! `K = HKDF-SHA256(ikm = secret, salt = map ID, info = "polarized/handshake/v1")`
 //! and each proof is `HMAC-SHA256(K, role label ‖ transcript)`, where the
 //! transcript is the version, the map ID, both nonces and both onion
-//! addresses' public keys. The listener proves first, and the epoch is only
+//! addresses' public keys.
+//!
+//! A gated map (ADR 0014) speaks [`GATED_PROTO_VERSION`] and binds its
+//! access policy into the key: `info = "polarized/handshake/v2/gated" ‖
+//! policy bytes`, with the role labels `polarized/handshake/v2/gated/…`. So
+//! members holding different policies fail the proofs. A listener answers
+//! the other version with `Unsupported`. The listener proves first, and the epoch is only
 //! exchanged after both proofs. Frames use the same `u32` length prefix as
 //! [`PeerMsg`](crate::PeerMsg)s, capped at [`MAX_HANDSHAKE_FRAME`] bytes.
 
@@ -22,7 +28,7 @@ use std::time::Duration;
 
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
-use polarized_core::{Epoch, MapId};
+use polarized_core::{AccessPolicy, Epoch, MapId};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
@@ -31,9 +37,12 @@ use tokio::time::Instant;
 use crate::framing::{decode_exact, write_frame};
 use crate::{FrameError, MapSecret, OnionAddr};
 
-/// The only protocol version so far. Invite v1 and `proto_version` 1 go
-/// together; revocation (M3+) bumps both.
+/// The protocol version of ungated maps. Invite v1 and `proto_version` 1 go
+/// together.
 pub const PROTO_VERSION: u32 = 1;
+/// The protocol version of gated maps (ADR 0014), which go with invite v2.
+/// Revocation takes a later version.
+pub const GATED_PROTO_VERSION: u32 = 2;
 /// The whole handshake must finish within this, on both sides.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The largest frame body before `Accept`.
@@ -50,6 +59,9 @@ pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const HKDF_INFO: &[u8] = b"polarized/handshake/v1";
 const LISTENER_LABEL: &[u8] = b"polarized/handshake/v1/listener";
 const DIALER_LABEL: &[u8] = b"polarized/handshake/v1/dialer";
+const GATED_HKDF_INFO: &[u8] = b"polarized/handshake/v2/gated";
+const GATED_LISTENER_LABEL: &[u8] = b"polarized/handshake/v2/gated/listener";
+const GATED_DIALER_LABEL: &[u8] = b"polarized/handshake/v2/gated/dialer";
 
 type Nonce = [u8; 32];
 type Proof = [u8; 32];
@@ -88,13 +100,16 @@ enum RefuseReason {
 }
 
 /// What one member brings to every handshake in one map: the map ID, the
-/// key derived from the map secret, and its own onion address there.
+/// key derived from the map secret (and, for a gated map, its access
+/// policy), the protocol version that goes with it, and its own onion
+/// address there.
 ///
 /// The secret itself isn't kept. `Debug` doesn't show the key.
 #[derive(Clone)]
 pub struct Membership {
     map_id: MapId,
     key: [u8; 32],
+    proto_version: u32,
     onion_addr: OnionAddr,
 }
 
@@ -102,21 +117,75 @@ impl fmt::Debug for Membership {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Membership")
             .field("map_id", &self.map_id)
+            .field("proto_version", &self.proto_version)
             .field("onion_addr", &self.onion_addr)
             .finish_non_exhaustive()
     }
 }
 
 impl Membership {
+    /// A member of an ungated map: [`PROTO_VERSION`] and the v1 key.
     pub fn new(map_id: MapId, secret: &MapSecret, onion_addr: OnionAddr) -> Self {
-        let mut key = [0u8; 32];
-        Hkdf::<Sha256>::new(Some(&map_id.0), &secret.0)
-            .expand(HKDF_INFO, &mut key)
-            .expect("32 bytes is a valid HKDF-SHA256 length");
         Membership {
             map_id,
-            key,
+            key: derive_key(map_id, secret, &[HKDF_INFO]),
+            proto_version: PROTO_VERSION,
             onion_addr,
+        }
+    }
+
+    /// A member of a gated map with `policy`: [`GATED_PROTO_VERSION`] and a
+    /// key that binds the policy.
+    pub fn gated(
+        map_id: MapId,
+        secret: &MapSecret,
+        policy: &AccessPolicy,
+        onion_addr: OnionAddr,
+    ) -> Self {
+        Membership {
+            map_id,
+            key: derive_key(map_id, secret, &[GATED_HKDF_INFO, &policy.to_bytes()]),
+            proto_version: GATED_PROTO_VERSION,
+            onion_addr,
+        }
+    }
+
+    /// [`Membership::gated`] if `policy` is `Some`, else [`Membership::new`].
+    pub fn for_map(
+        map_id: MapId,
+        secret: &MapSecret,
+        policy: Option<&AccessPolicy>,
+        onion_addr: OnionAddr,
+    ) -> Self {
+        match policy {
+            Some(policy) => Self::gated(map_id, secret, policy, onion_addr),
+            None => Self::new(map_id, secret, onion_addr),
+        }
+    }
+
+    /// The protocol version this member speaks: [`GATED_PROTO_VERSION`] for
+    /// a gated map, else [`PROTO_VERSION`].
+    pub fn proto_version(&self) -> u32 {
+        self.proto_version
+    }
+
+    fn is_gated(&self) -> bool {
+        self.proto_version == GATED_PROTO_VERSION
+    }
+
+    fn listener_label(&self) -> &'static [u8] {
+        if self.is_gated() {
+            GATED_LISTENER_LABEL
+        } else {
+            LISTENER_LABEL
+        }
+    }
+
+    fn dialer_label(&self) -> &'static [u8] {
+        if self.is_gated() {
+            GATED_DIALER_LABEL
+        } else {
+            DIALER_LABEL
         }
     }
 
@@ -150,6 +219,14 @@ impl Membership {
     fn verify(&self, label: &[u8], t: &Transcript<'_>, proof: &Proof) -> bool {
         self.mac(label, t).verify_slice(proof).is_ok()
     }
+}
+
+fn derive_key(map_id: MapId, secret: &MapSecret, info: &[&[u8]]) -> [u8; 32] {
+    let mut key = [0u8; 32];
+    Hkdf::<Sha256>::new(Some(&map_id.0), &secret.0)
+        .expand_multi_info(info, &mut key)
+        .expect("32 bytes is a valid HKDF-SHA256 length");
+    key
 }
 
 struct Transcript<'a> {
@@ -334,7 +411,7 @@ where
 {
     let nonce_d = nonce();
     let hello = Hello {
-        proto_version: PROTO_VERSION,
+        proto_version: me.proto_version,
         map_id: me.map_id,
         nonce: nonce_d,
         dialer_onion: me.onion_addr.clone(),
@@ -345,7 +422,7 @@ where
     let nonce_l = match read_msg(&mut stream).await? {
         ListenerMsg::Challenge { nonce, proof } => {
             let t = transcript(me, &hello, &nonce);
-            if !me.verify(LISTENER_LABEL, &t, &proof) {
+            if !me.verify(me.listener_label(), &t, &proof) {
                 return Err(HandshakeError::BadProof);
             }
             nonce
@@ -355,7 +432,7 @@ where
         }
         _ => return Err(unexpected()),
     };
-    let proof = me.prove(DIALER_LABEL, &transcript(me, &hello, &nonce_l));
+    let proof = me.prove(me.dialer_label(), &transcript(me, &hello, &nonce_l));
     send(&mut stream, &DialerMsg::Proof { proof }).await?;
     send(&mut stream, &DialerMsg::Doc { epoch }).await?;
 
@@ -511,10 +588,11 @@ where
     let version = postcard::take_from_bytes::<u32>(&body)
         .map_err(|_| unexpected())?
         .0;
-    if version != PROTO_VERSION {
+    // Only the version that matches this map's gating (ADR 0006 amendment).
+    if version != me.proto_version {
         let reply = ListenerMsg::Unsupported {
-            min: PROTO_VERSION,
-            max: PROTO_VERSION,
+            min: me.proto_version,
+            max: me.proto_version,
         };
         send(&mut stream, &reply).await?;
         return Err(HandshakeError::UnsupportedVersion(version));
@@ -529,7 +607,7 @@ where
 
     let nonce_l = nonce();
     let t = transcript(me, &hello, &nonce_l);
-    let proof = me.prove(LISTENER_LABEL, &t);
+    let proof = me.prove(me.listener_label(), &t);
     send(
         &mut stream,
         &ListenerMsg::Challenge {
@@ -542,7 +620,7 @@ where
     let DialerMsg::Proof { proof } = read_msg(&mut stream).await? else {
         return Err(unexpected());
     };
-    if !me.verify(DIALER_LABEL, &t, &proof) {
+    if !me.verify(me.dialer_label(), &t, &proof) {
         return Err(HandshakeError::BadProof);
     }
     let DialerMsg::Doc { epoch: theirs } = read_msg(&mut stream).await? else {
@@ -609,6 +687,60 @@ mod tests {
         assert_eq!(a.key, expected);
         assert_ne!(a.key, other_map.key);
         assert!(!format!("{a:?}").contains("key"));
+    }
+
+    #[test]
+    fn a_gated_key_is_hkdf_with_the_policy_bytes_after_the_v2_info() {
+        let policy = AccessPolicy::new(vec![98_000_001], vec![99_000_001]).unwrap();
+        let addr = OnionAddr::from_public_key([1; 32]);
+        let gated = Membership::gated(MAP, &MapSecret([2; 32]), &policy, addr.clone());
+        let mut info = b"polarized/handshake/v2/gated".to_vec();
+        info.extend_from_slice(&[1, 0x05, 0xd7, 0x5c, 0x81, 1, 0x05, 0xe6, 0x9e, 0xc1]);
+        let mut expected = [0u8; 32];
+        Hkdf::<Sha256>::new(Some(&[1; 16]), &[2; 32])
+            .expand(&info, &mut expected)
+            .unwrap();
+        assert_eq!(gated.key, expected);
+        assert_eq!(gated.proto_version(), GATED_PROTO_VERSION);
+        assert_eq!(gated.listener_label(), b"polarized/handshake/v2/gated/listener");
+        assert_eq!(gated.dialer_label(), b"polarized/handshake/v2/gated/dialer");
+        let ungated = Membership::new(MAP, &MapSecret([2; 32]), addr);
+        assert_eq!(ungated.proto_version(), PROTO_VERSION);
+        assert_ne!(gated.key, ungated.key);
+    }
+
+    /// Someone holding a gated invite stripped back to v1 has the v1 key.
+    /// Even speaking version 2, it fails the listener's proof, and the
+    /// listener closes without a reason.
+    #[tokio::test]
+    async fn a_stripped_invite_fails_the_secret_proof() {
+        let policy = AccessPolicy::new(vec![98_000_001], vec![]).unwrap();
+        let listener = Membership::gated(
+            MAP,
+            &MapSecret([2; 32]),
+            &policy,
+            OnionAddr::from_public_key([2; 32]),
+        );
+        let mut stripped = member(1);
+        stripped.proto_version = GATED_PROTO_VERSION;
+        let (d, l) = duplex(4096);
+        let gatekeeper = Gatekeeper::new(listener.clone());
+        let e = Epoch {
+            seq: 1,
+            id: [0; 16],
+        };
+        let (dialed, accepted) = tokio::join!(
+            dial(d, &stripped, listener.onion_addr(), Some(e)),
+            gatekeeper.accept(l, Some(e)),
+        );
+        assert!(
+            matches!(dialed, Err(HandshakeError::BadProof)),
+            "{dialed:?}"
+        );
+        assert!(
+            matches!(accepted, Err(HandshakeError::Frame(FrameError::Closed))),
+            "{accepted:?}"
+        );
     }
 
     #[test]
