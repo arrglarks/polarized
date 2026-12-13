@@ -50,7 +50,7 @@
     </div>
     <div class="meta" class:short={first !== null}>
       {#each card.statics as s (s.code)}
-        <span class="static" title="Static {s.code}">{s.leads_to ?? s.code}</span>
+        <span class="static" title="Static {s.code}">{s.class ?? s.code}</span>
       {/each}
       {#if card.effect}<span class="effect">{card.effect}</span>{/if}
       {#if card.statics.length === 0 && !card.effect && card.region}

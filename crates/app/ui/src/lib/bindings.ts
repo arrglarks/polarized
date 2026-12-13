@@ -607,7 +607,7 @@ export type HoleTypeDetails = {
 	/**  The heaviest ship that fits through. */
 	max_jump_mass_kg: Kilograms,
 	/**  The short class it leads to, as in [`SystemCard::class`]. */
-	leads_to: string | null,
+	class: string | null,
 	/**  The biggest ships it lets through, from `max_jump_mass_kg`. */
 	size: Size,
 };
@@ -1245,7 +1245,7 @@ export type Static = {
 	/**  The hole type, such as `N062`. */
 	code: string,
 	/**  The short class it leads to, as in [`SystemCard::class`]. */
-	leads_to: string | null,
+	class: string | null,
 };
 
 /**  What [`set_character_switch`](crate::Shell::set_character_switch) did. */
@@ -1351,9 +1351,9 @@ export type UnknownSystem = {
 	 *  neither gives one; a K162 leads back to wherever the hole at the
 	 *  other end came from, so it gives none.
 	 */
-	leads_to: string | null,
+	class: string | null,
 	/**
-	 *  Whether `leads_to` comes from the hole type, so it can't be set by
+	 *  Whether `class` comes from the hole type, so it can't be set by
 	 *  hand: the panel's class control is disabled.
 	 */
 	class_from_hole_type: boolean,

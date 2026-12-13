@@ -107,7 +107,7 @@
            not set here. -->
       <select
         aria-label="Class"
-        value={unknown.leads_to ?? ""}
+        value={unknown.class ?? ""}
         disabled={unknown.class_from_hole_type}
         onchange={setClass}
       >

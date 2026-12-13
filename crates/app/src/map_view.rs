@@ -415,7 +415,7 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
         system: sig.system_id.0,
         sig_id: sig.sig_id.to_string(),
         hole_type: sig.hole_type.as_ref().map(HoleType::to_string),
-        leads_to: effective_class(sig, sde).map(TargetClass::short_name),
+        class: effective_class(sig, sde).map(TargetClass::short_name),
         class_from_hole_type: hole_type_class(sig, sde).is_some(),
         first_seen: sig.created_at.into(),
         expires_at: expires_at(sig),
@@ -505,13 +505,13 @@ fn wormhole_line(
 
 fn details(
     info: polarized_runtime::HoleTypeInfo,
-    leads_to: Option<polarized_runtime::TargetClass>,
+    class: Option<polarized_runtime::TargetClass>,
 ) -> HoleTypeDetails {
     HoleTypeDetails {
         lifetime_minutes: u32::try_from(info.lifetime.as_secs() / 60).unwrap_or(u32::MAX),
         max_mass_kg: Kilograms(info.max_mass_kg),
         max_jump_mass_kg: Kilograms(info.max_jump_mass_kg),
-        leads_to: leads_to.map(TargetClass::short_name),
+        class: class.map(TargetClass::short_name),
         size: info.size().into(),
     }
 }
@@ -627,7 +627,7 @@ fn card(id: SystemId) -> SystemCard {
             .iter()
             .map(|code| Static {
                 code: code.to_string(),
-                leads_to: sde
+                class: sde
                     .hole_type(code)
                     .and_then(|h| h.info)
                     .and_then(|i| i.target)
@@ -975,7 +975,7 @@ mod tests {
         let v = view(&doc, None);
         let u = &v.unknowns[0];
         assert_eq!(u.hole_type.as_deref(), Some("C247"));
-        assert_eq!(u.leads_to.as_deref(), Some("C3"));
+        assert_eq!(u.class.as_deref(), Some("C3"));
         assert_eq!(u.first_seen, T.into());
         assert_eq!(u.reported.eol, None);
         assert_eq!(
@@ -1005,7 +1005,7 @@ mod tests {
 
         let v = view(&doc, None);
         for u in &v.unknowns {
-            assert_eq!(u.leads_to, None, "{}", u.sig_id);
+            assert_eq!(u.class, None, "{}", u.sig_id);
             assert_eq!(u.estimate, None, "{}", u.sig_id);
         }
         assert_eq!(v.unknowns[1].hole_type.as_deref(), Some("K162"));

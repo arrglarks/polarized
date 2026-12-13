@@ -148,7 +148,7 @@
           {lifetimeText(w.details.lifetime_minutes)}
           · {massText(w.details.max_mass_kg)}
           · jump {massText(w.details.max_jump_mass_kg)} ({w.details.size})
-          {#if w.details.leads_to}· to {w.details.leads_to}{/if}
+          {#if w.details.class}· to {w.details.class}{/if}
         </p>
       {/if}
     </form>
