@@ -98,6 +98,11 @@ pub struct Checked {
     pub in_grace: bool,
 }
 
+/// A map's one affiliation cache, opened on first use, shared by its member
+/// (switching characters on) and its network task (the gate step), so both
+/// read and write the same entries.
+pub(crate) type SharedCache = std::sync::Arc<tokio::sync::Mutex<Option<AffiliationCache>>>;
+
 /// One map's affiliation cache, in `maps/<map_id>/affiliations.json`.
 #[derive(Debug)]
 pub struct AffiliationCache {

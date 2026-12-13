@@ -20,7 +20,7 @@ use polarized_net::{
 use polarized_store::{MapFiles, MapRecord, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
-use crate::affiliation::{AffiliationCache, AffiliationLookup, Checked};
+use crate::affiliation::{AffiliationCache, AffiliationLookup, Checked, SharedCache};
 use crate::presence::{PeerCharacter, tidy};
 use crate::{MemberError, now};
 
@@ -145,8 +145,9 @@ struct NetShared {
     secret: MapSecret,
     /// A gated map's access policy, copied into every invite.
     policy: Option<AccessPolicy>,
-    /// A gated map's affiliation cache, opened from `map_dir` on first use.
-    affiliations: tokio::sync::Mutex<Option<AffiliationCache>>,
+    /// A gated map's affiliation cache, opened from `map_dir` on first use,
+    /// shared with the network task's gate step.
+    affiliations: SharedCache,
     /// The map's directory, where its affiliation cache is kept.
     map_dir: PathBuf,
     /// This member's onion address, once its service is up.
@@ -431,6 +432,11 @@ impl Member {
 
     fn lock_switches(&self) -> MutexGuard<'_, Switches> {
         self.switches.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The map's affiliation cache, for the network task's gate step.
+    pub(crate) fn affiliation_cache(&self) -> SharedCache {
+        self.net.affiliations.clone()
     }
 
     /// The map's current state: a plain snapshot, not a live view.
@@ -1226,7 +1232,7 @@ pub(crate) fn spawn(
     let net = Arc::new(NetShared {
         secret: MapSecret(record.secret.0),
         policy: record.policy.clone(),
-        affiliations: tokio::sync::Mutex::new(None),
+        affiliations: SharedCache::default(),
         map_dir: files.dir().to_owned(),
         own_addr: watch::Sender::new(None),
         epoch: watch::Sender::new(record.epoch),
