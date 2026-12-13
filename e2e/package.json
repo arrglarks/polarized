@@ -1,7 +1,7 @@
 {
   "name": "polarized-e2e",
   "private": true,
-  "description": "End-to-end tests that drive the real Polarized app through tauri-driver and WebKitWebDriver (Linux only).",
+  "description": "End-to-end tests that drive the real Polarized app through tauri-driver and WebKitWebDriver. Linux only; on a Mac, run them in a container with scripts/e2e-linux.sh.",
   "type": "module",
   "scripts": {
     "build": "cd ../crates/app && npm --prefix ui exec -- tauri build --debug --no-bundle --features e2e && cargo build -p polarized-app --examples",
