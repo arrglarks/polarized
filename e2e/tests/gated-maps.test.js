@@ -223,7 +223,7 @@ sharedTest(
 );
 
 sharedTest(
-  "an outsider with no character allowed is refused, and its waiting screen says why",
+  "an outsider with no character allowed doesn't sync, and its waiting screen says why",
   "gated-outsider",
   async (a, b) => {
     const bb = b.browser;
@@ -235,10 +235,14 @@ sharedTest(
     await logIn(b, SCOUT);
     await closeCharacters(bb);
 
-    const refusal = await bb.$(".waiting .refusal");
-    await refusal.waitForDisplayed({ timeout: 30000, timeoutMsg: "the waiting screen never showed a refusal" });
-    assert.equal(await refusal.getText(), "A peer refused: it couldn't verify your characters' gate logins.");
-    await b.shot("refused");
+    // With no character switched on, B doesn't dial A at all.
+    const trouble = await bb.$(".waiting .refusal");
+    await trouble.waitForDisplayed({ timeout: 30000, timeoutMsg: "the waiting screen never said why" });
+    assert.equal(
+      await trouble.getText(),
+      `${MAP} is gated and none of your characters is switched on for it, so it can't sync.`,
+    );
+    await b.shot("no-character");
   },
 );
 

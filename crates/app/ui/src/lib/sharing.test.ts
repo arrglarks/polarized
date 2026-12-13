@@ -11,6 +11,7 @@ import {
   shownAsText,
   syncedText,
   torText,
+  waitingTroubleText,
 } from "./sharing";
 
 const NOW = 1_800_000_000_000;
@@ -97,6 +98,15 @@ describe("refusalText", () => {
     );
   });
 
+  it("blames this member's own gate logins, not a peer, when it had no token to show", () => {
+    expect(mapRefusalText({ kind: "NoGateToken" })).toBe(
+      "None of your characters switched on for this map could get a gate token from EVE's login server; trying again.",
+    );
+    expect(peerStateText({ kind: "Refused", reason: { kind: "NoGateToken" } }, NOW)).toBe(
+      "not synced: none of your characters switched on for this map could get a gate token from EVE's login server; trying again",
+    );
+  });
+
   it("makes a sentence for the map", () => {
     expect(mapRefusalText({ kind: "UnsupportedVersion" })).toBe(
       "A peer refused: it runs an incompatible version.",
@@ -178,5 +188,33 @@ describe("a gated map's peers", () => {
     expect(shownAsText([])).toBe(
       "You're shown as nobody yet: switch a character on in Characters",
     );
+  });
+});
+
+describe("waitingTroubleText", () => {
+  const waiting = (refusal: MapEntry["refusal"]): MapEntry => ({
+    map_id: "m1",
+    name: "Night Ops",
+    active: true,
+    arrived: false,
+    reachable_peers: 0,
+    known_peers: 1,
+    last_synced_at: null,
+    refusal,
+    gated: true,
+  });
+
+  it("says a gated map with no character switched on can't sync, over any refusal", () => {
+    const refused = waiting({ kind: "OurCharactersRefused", gate: "BadToken" });
+    expect(waitingTroubleText(refused, ["m1"])).toBe(
+      "Night Ops is gated and none of your characters is switched on for it, so it can't sync.",
+    );
+  });
+
+  it("otherwise says why a peer won't sync, if one won't", () => {
+    expect(waitingTroubleText(waiting({ kind: "NoGateToken" }), ["other"])).toBe(
+      "None of your characters switched on for this map could get a gate token from EVE's login server; trying again.",
+    );
+    expect(waitingTroubleText(waiting(null), [])).toBeNull();
   });
 });

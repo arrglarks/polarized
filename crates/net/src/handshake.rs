@@ -29,6 +29,9 @@
 //! [`GateStep`], which this crate can't do itself (it never reaches ESI or
 //! SSO), and refuses with a [`GateReason`] when none of the peer's
 //! characters pass. `Gate` frames are capped at [`MAX_GATE_FRAME`] bytes.
+//! A side with no token to show never shows an empty set: it ends the
+//! handshake there ([`Refusal::NoGateTokens`] on its side), and the peer
+//! sees an ordinary failed handshake.
 
 use std::fmt;
 use std::io;
@@ -154,7 +157,9 @@ impl fmt::Display for GateReason {
 /// member's own gate tokens, and the check of the peer's. The runtime
 /// implements it on top of ESI and SSO; this crate only moves the tokens.
 pub trait GateStep: Send {
-    /// This member's gate tokens, one per gate character.
+    /// This member's gate tokens, one per gate character that could get
+    /// one. None ends the handshake with [`Refusal::NoGateTokens`] before
+    /// any is shown.
     fn tokens(&mut self) -> BoxFuture<'_, Vec<String>>;
 
     /// Checks the peer's gate tokens: the IDs of the characters that pass,
@@ -162,8 +167,8 @@ pub trait GateStep: Send {
     fn check(&mut self, tokens: Vec<String>) -> BoxFuture<'_, Result<Vec<u64>, GateReason>>;
 }
 
-/// The gate step of a gated member that was given none: it shows no tokens
-/// and can't check any.
+/// The gate step of a gated member that was given none: it has no tokens
+/// to show and can't check any.
 struct NoGate;
 
 impl GateStep for NoGate {
@@ -341,6 +346,9 @@ pub enum Refusal {
     GateRefusedUs(GateReason),
     /// This member refused every one of the peer's gate characters.
     GateRefusedPeer(GateReason),
+    /// This member had no gate token to show, so it ended the handshake
+    /// before showing any. The peer isn't told why.
+    NoGateTokens,
 }
 
 impl Refusal {
@@ -400,6 +408,7 @@ impl fmt::Display for HandshakeError {
                 Refusal::GateRefusedPeer(reason) => {
                     write!(f, "we refused the peer's gate characters: {reason}")
                 }
+                Refusal::NoGateTokens => f.write_str("we had no gate token to show"),
             },
         }
     }
@@ -483,6 +492,22 @@ where
     Ok(write_frame(s, &body).await?)
 }
 
+/// This member's gate tokens for a handshake with `peer`, or
+/// [`Refusal::NoGateTokens`] if it has none to show.
+async fn own_tokens(
+    gate: &mut dyn GateStep,
+    peer: OnionAddr,
+) -> Result<Vec<String>, HandshakeError> {
+    let tokens = gate.tokens().await;
+    if tokens.is_empty() {
+        return Err(HandshakeError::Refused {
+            peer,
+            refusal: Refusal::NoGateTokens,
+        });
+    }
+    Ok(tokens)
+}
+
 /// Sends this member's gate tokens. More than [`MAX_GATE_CHARACTERS`]
 /// tokens, or a frame over [`MAX_GATE_FRAME`], fails the handshake rather
 /// than leave any token out.
@@ -512,7 +537,7 @@ where
 /// document.
 ///
 /// For an ungated map; a gated member uses [`dial_gated`]. (Given a gated
-/// membership, it shows no gate tokens and lets no peer in.)
+/// membership, it has no gate token to show, so it lets no peer in.)
 pub async fn dial<S>(
     stream: S,
     me: &Membership,
@@ -595,7 +620,7 @@ where
                 });
             }
         }
-        let tokens = gate.tokens().await;
+        let tokens = own_tokens(gate, peer.clone()).await?;
         send_gate(&mut stream, tokens, |tokens| DialerMsg::Gate { tokens }).await?;
     }
     send(&mut stream, &DialerMsg::Doc { epoch }).await?;
@@ -728,7 +753,7 @@ impl Gatekeeper {
     ///
     /// For an ungated map; a gated member uses
     /// [`accept_gated`](Self::accept_gated). (Given a gated membership, it
-    /// shows no gate tokens and lets no peer in.)
+    /// has no gate token to show, so it lets no peer in.)
     pub async fn accept<S>(
         &self,
         stream: S,
@@ -817,7 +842,7 @@ where
 
     let mut passing = Vec::new();
     if me.is_gated() {
-        let tokens = gate.tokens().await;
+        let tokens = own_tokens(gate, peer.clone()).await?;
         send_gate(&mut stream, tokens, |tokens| ListenerMsg::Gate { tokens }).await?;
         let tokens = match read_gate_msg(&mut stream).await? {
             DialerMsg::Gate { tokens } => tokens,

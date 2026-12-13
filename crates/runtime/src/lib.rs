@@ -99,9 +99,13 @@
 //! [`Member::set_switch`] reaches live peers (`GateToken`, `GateForget`)
 //! without a reconnect. Only a peer's characters that currently pass are
 //! shown in [`Member::presence`]; one whose token lapses is dropped, and a
-//! peer left with none is disconnected. Switching off a member's last gate
-//! character disconnects it from the map's peers, and it neither dials nor
-//! accepts them until one is switched on again; it keeps its copy. A peer's
+//! peer left with none is disconnected. A member with no gate character
+//! switched on (from the start, or once it switches off its last one) is
+//! disconnected from the map's peers: it neither dials nor accepts them
+//! until one is switched on again, and keeps its copy. A member none of
+//! whose characters can get a gate token right now shows a peer none: it
+//! ends the handshake on its own side ([`RefusalReason::NoGateToken`]) and
+//! dials again as usual. A peer's
 //! jumps reach the map as ordinary sync, with no character on them, so
 //! they can't be told apart per character.
 //!
