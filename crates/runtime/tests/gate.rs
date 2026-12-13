@@ -1070,3 +1070,135 @@ async fn a_peer_not_allowed_for_7_days_is_forgotten_not_counting_an_unreachable_
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }
+
+// What a member shows of its peers' gate characters (#196, spec #185 §8.5).
+
+/// `member`'s last check of each of `peer`'s gate characters.
+fn checks_of(
+    member: &Member,
+    peer: &polarized_runtime::OnionAddr,
+) -> BTreeMap<u64, polarized_runtime::Checked> {
+    member
+        .peer_gate_characters()
+        .get(peer)
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_peers_gate_characters_are_shown_with_their_checks_passing_or_not() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[OUTSIDER, BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let addr_b = address(&map_b).await;
+
+    let checks = checks_of(&map_a, &addr_b);
+    assert_eq!(checks.keys().copied().collect::<Vec<_>>(), [BEE, OUTSIDER]);
+    let bee = checks[&BEE];
+    assert_eq!(bee.verdict, polarized_runtime::Verdict::Passes);
+    assert!(!bee.in_grace);
+    let affiliation = bee.affiliation.expect("looked up");
+    assert_eq!(affiliation.alliance_id, Some(ALLIANCE));
+    assert!(affiliation.checked_at <= a.esi.wall_clock());
+    assert_eq!(
+        checks[&OUTSIDER].verdict,
+        polarized_runtime::Verdict::NotAllowed
+    );
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recheck_with_esi_down_shows_a_peers_character_passing_on_grace() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let addr_b = address(&map_b).await;
+    let first = checks_of(&map_a, &addr_b)[&BEE].affiliation.unwrap();
+
+    a.esi.set_esi_down(true);
+    wait_one_recheck(&[&a, &b]).await;
+    common::eventually("A to show BEE on grace", || async {
+        checks_of(&map_a, &addr_b)[&BEE].in_grace
+    })
+    .await;
+    let bee = checks_of(&map_a, &addr_b)[&BEE];
+    assert_eq!(bee.verdict, polarized_runtime::Verdict::Passes);
+    assert_eq!(bee.affiliation.unwrap().checked_at, first.checked_at);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_peer_keeps_its_characters_shown_as_not_allowed_across_a_restart() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = dropped_pair(&network, &dirs).await;
+    let addr_b = address(&map_b).await;
+    let map_id = map_a.map_id();
+    let not_allowed = polarized_runtime::Verdict::NotAllowed;
+    common::eventually("A to show BEE as not allowed", || async {
+        checks_of(&map_a, &addr_b).get(&BEE).map(|c| c.verdict) == Some(not_allowed)
+    })
+    .await;
+
+    let esi = a.esi.clone();
+    a.installation.shutdown().await.unwrap();
+    let a = Node::open_with(&network, &dirs, "a", esi).await;
+    let map_a = a.installation.member(map_id).unwrap();
+    // Before either side dials the other again (an hour on).
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        checks_of(&map_a, &addr_b).get(&BEE).map(|c| c.verdict),
+        Some(not_allowed),
+        "shown again after the restart"
+    );
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+/// The characters `member` shows for `peer`, with each one's verdict.
+fn verdicts_of(
+    member: &Member,
+    peer: &polarized_runtime::OnionAddr,
+) -> Vec<(u64, polarized_runtime::Verdict)> {
+    checks_of(member, peer)
+        .into_iter()
+        .map(|(id, c)| (id, c.verdict))
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn characters_switched_on_and_off_mid_session_come_and_go_from_the_peers_characters() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = connected(&network, &dirs, &[BEE]).await;
+    let addr_b = address(&map_b).await;
+    let passes = polarized_runtime::Verdict::Passes;
+
+    map_b.set_switch(CEE, true).await.unwrap();
+    common::eventually("A to show CEE", || async {
+        verdicts_of(&map_a, &addr_b) == [(BEE, passes), (CEE, passes)]
+    })
+    .await;
+
+    map_b.set_switch(CEE, false).await.unwrap();
+    common::eventually("A to stop showing CEE", || async {
+        verdicts_of(&map_a, &addr_b) == [(BEE, passes)]
+    })
+    .await;
+
+    // One that fails is shown as such.
+    map_b.set_switch(OUTSIDER, true).await.unwrap();
+    let not_allowed = polarized_runtime::Verdict::NotAllowed;
+    common::eventually("A to show OUTSIDER as not allowed", || async {
+        verdicts_of(&map_a, &addr_b) == [(BEE, passes), (OUTSIDER, not_allowed)]
+    })
+    .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}

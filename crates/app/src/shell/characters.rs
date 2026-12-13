@@ -418,6 +418,8 @@ impl<S: Sink> Shared<S> {
     ) -> Result<(), MemberError> {
         member.set_switch(character, on).await?;
         self.push_characters(&self.model());
+        // A gated map's Peers menu shows who this member is shown as.
+        self.peers_changed(member);
         self.view_changed.notify_one();
         self.presence_may_have_changed();
         Ok(())

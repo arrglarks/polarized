@@ -66,6 +66,10 @@ pub enum Status {
     /// longer a known peer (spec #185 §6.3). If it dials in, it is checked
     /// afresh.
     PeerForgotten { peer: OnionAddr },
+    /// In a gated map, `peer`'s gate characters or this member's checks of
+    /// them changed, or when a dropped `peer` is dialed again moved: read
+    /// [`Member::peer_gate_characters`] and [`Member::dropped_peers`].
+    PeerGateCharacters { peer: OnionAddr },
 }
 
 /// How a member stands with one peer of its map.
@@ -188,6 +192,9 @@ struct NetShared {
     /// In a gated map, the known peers dropped or refused `NotAllowed` on
     /// either side, as in `map.json`. Written by the network task.
     gate_drops: Mutex<GateDrops>,
+    /// In a gated map, each peer's gate characters with this member's last
+    /// check of each. Written by the network task and the sessions.
+    gate_characters: Mutex<BTreeMap<OnionAddr, BTreeMap<u64, Checked>>>,
 }
 
 /// The outcome of handing the actor a connection that passed the handshake.
@@ -357,6 +364,39 @@ impl Member {
             .iter()
             .filter_map(|(addr, record)| Some((addr.parse().ok()?, DroppedPeer::from(record))))
             .collect()
+    }
+
+    /// In a gated map, each peer's gate characters (those whose gate tokens
+    /// verified) with this member's last check of each against the access
+    /// policy: passing, passing on an earlier check while ESI can't be
+    /// reached (`in_grace`), or not. A peer's characters are kept after
+    /// its session ends, and a dropped peer's until it is forgotten.
+    /// Changes come with a [`Status::PeerGateCharacters`] event.
+    pub fn peer_gate_characters(&self) -> BTreeMap<OnionAddr, BTreeMap<u64, Checked>> {
+        lock(&self.net.gate_characters).clone()
+    }
+
+    /// Changes this member's view of `peer`'s gate characters with `f`,
+    /// and reports [`Status::PeerGateCharacters`] if it changed.
+    pub(crate) fn update_gate_characters(
+        &self,
+        peer: &OnionAddr,
+        f: impl FnOnce(&mut BTreeMap<u64, Checked>),
+    ) {
+        let changed = {
+            let mut all = lock(&self.net.gate_characters);
+            let characters = all.entry(peer.clone()).or_default();
+            let before = characters.clone();
+            f(characters);
+            let changed = *characters != before;
+            if characters.is_empty() {
+                all.remove(peer);
+            }
+            changed
+        };
+        if changed {
+            self.report(Status::PeerGateCharacters { peer: peer.clone() });
+        }
     }
 
     /// In a gated map, the peers that dropped or refused this member's
@@ -1228,6 +1268,7 @@ impl Member {
         if forget {
             lock(&self.net.known).retain(|a| a != peer);
             lock(&self.net.peers).remove(peer);
+            lock(&self.net.gate_characters).remove(peer);
         }
         if changed || forget {
             let net = self.net.clone();
@@ -1248,6 +1289,9 @@ impl Member {
         }
         if forget {
             self.report(Status::PeerForgotten { peer: peer.clone() });
+        } else if changed {
+            // Such as when it is dialed again, which no state change shows.
+            self.report(Status::PeerGateCharacters { peer: peer.clone() });
         }
         forget
     }
@@ -1373,6 +1417,7 @@ pub(crate) fn spawn(
         peer_presence: watch::Sender::new(Vec::new()),
         switched: watch::Sender::new(()),
         gate_drops: Mutex::new(record.gate_drops.clone()),
+        gate_characters: Mutex::default(),
     });
     let member = Member {
         map_id: record.map_id,

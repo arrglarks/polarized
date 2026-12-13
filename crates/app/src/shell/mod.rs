@@ -6,13 +6,14 @@
 //! scanner pastes and the clipboard (`paste`), cascade removals and their
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), gated maps' policy picker and invite preview
-//! (`gate`), ESI polling and the `presence` topic
+//! (`gate`), names from ESI for the Peers menu (`names`), ESI polling and the `presence` topic
 //! (`presence`), signature prompts (`prompts`), and sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`).
 
 mod characters;
 mod edits;
 mod gate;
+mod names;
 mod paste;
 mod presence;
 mod prompts;
@@ -168,6 +169,10 @@ struct Shared<S> {
     clipboard_seen: Mutex<Seen>,
     /// Wakes the presence pusher: the `presence` topic may have changed.
     presence_changed: Notify,
+    /// Names from ESI that topics show (see [`names`]).
+    esi_names: Mutex<names::EsiNames>,
+    /// Wakes the name resolver: a topic is waiting for names.
+    names_wanted: Notify,
 }
 
 #[derive(Debug, Default)]
@@ -347,6 +352,8 @@ impl<S: Sink> Shell<S> {
             view_changed: Notify::new(),
             clipboard_seen: Mutex::default(),
             presence_changed: Notify::new(),
+            esi_names: Mutex::default(),
+            names_wanted: Notify::new(),
         });
         {
             let mut model = shared.model();
@@ -357,6 +364,7 @@ impl<S: Sink> Shell<S> {
             tokio::spawn(presence::push_presence(shared.clone())),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
             tokio::spawn(characters::push_login_phase(shared.clone())),
+            tokio::spawn(names::resolve_names(shared.clone())),
         ];
         let watchers = members
             .into_iter()
@@ -611,6 +619,11 @@ impl<S> Drop for Shell<S> {
 impl<S: Sink> Shared<S> {
     fn model(&self) -> MutexGuard<'_, Model> {
         self.model.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Never held while taking the model's lock.
+    fn esi_names(&self) -> MutexGuard<'_, names::EsiNames> {
+        self.esi_names.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The view of map `active`, read now.

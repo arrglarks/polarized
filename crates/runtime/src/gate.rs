@@ -231,6 +231,38 @@ impl MapGate {
             .await
     }
 
+    /// `character_ids`' last checks as the map's cache has them, without
+    /// asking ESI; those it has none for are left out.
+    pub async fn cached(&self, character_ids: &[u64]) -> BTreeMap<u64, Checked> {
+        let mut slot = self.cache.lock().await;
+        if slot.is_none() {
+            match AffiliationCache::open(&self.map_dir) {
+                Ok(cache) => *slot = Some(cache),
+                Err(_) => return BTreeMap::new(),
+            }
+        }
+        let cache = slot.as_ref().expect("opened above");
+        character_ids
+            .iter()
+            .filter_map(|&id| {
+                let affiliation = cache.get(id)?;
+                let passes = self
+                    .policy
+                    .passes(affiliation.corporation_id, affiliation.alliance_id);
+                let checked = Checked {
+                    verdict: if passes {
+                        Verdict::Passes
+                    } else {
+                        Verdict::NotAllowed
+                    },
+                    affiliation: Some(affiliation),
+                    in_grace: false,
+                };
+                Some((id, checked))
+            })
+            .collect()
+    }
+
     /// How long until a check whose entries are fresh until `fresh_until`
     /// is due again.
     pub fn due_in(&self, fresh_until: SystemTime) -> Duration {
@@ -304,6 +336,8 @@ pub(crate) struct PeerGate {
 pub(crate) struct LastCheck {
     /// Characters whose tokens verified.
     pub characters: Vec<u64>,
+    /// Their checks against the policy.
+    pub checked: BTreeMap<u64, Checked>,
     /// When the first of their cached checks goes stale, if any was cached.
     pub fresh_until: Option<SystemTime>,
 }
@@ -406,6 +440,7 @@ impl LastCheck {
     pub fn of(checked: &BTreeMap<u64, Checked>) -> Self {
         Self {
             characters: checked.keys().copied().collect(),
+            checked: checked.clone(),
             fresh_until: checked
                 .values()
                 .filter_map(|c| c.affiliation)
@@ -462,7 +497,8 @@ impl TheirCharacters {
 
     /// Drops the peer's characters whose tokens lapsed with no
     /// replacement: they fail `BadToken` (spec #185 §5.2).
-    pub fn lapse(&mut self) -> Change {
+    /// Returns the lapsed characters too.
+    pub fn lapse(&mut self) -> (Change, Vec<u64>) {
         let now = Instant::now();
         let lapsed: Vec<u64> = self
             .lapses
@@ -470,7 +506,7 @@ impl TheirCharacters {
             .filter(|(_, at)| **at <= now)
             .map(|(id, _)| *id)
             .collect();
-        self.remove(&lapsed)
+        (self.remove(&lapsed), lapsed)
     }
 
     /// The peer switched `character_id` off.
@@ -502,35 +538,42 @@ impl TheirCharacters {
     /// at the next re-check) and passes the policy. A token that doesn't
     /// verify changes nothing: the character it was meant to renew lapses
     /// in time.
-    pub async fn receive(&mut self, token: &str) -> Change {
+    ///
+    /// Also returns the check of a character it looked up, pass or fail.
+    pub async fn receive(&mut self, token: &str) -> (Change, Option<(u64, Checked)>) {
         let checked = tokio::time::timeout(GATE_CHECK_TIMEOUT, self.check_new(token)).await;
-        let Ok(Some((id, lapses))) = checked else {
-            return Change::None;
+        let Ok(Some((id, lapses, checked))) = checked else {
+            return (Change::None, None);
         };
+        let looked_up = checked.map(|c| (id, c));
+        if checked.is_some_and(|c| c.verdict != Verdict::Passes) {
+            return (Change::None, looked_up);
+        }
         // Still passing, unless a re-check dropped it meanwhile.
         let added = {
             let mut passing = lock(&self.passing);
             let known = self.lapses.contains_key(&id);
             if known && !passing.contains(&id) {
-                return Change::None;
+                return (Change::None, None);
             }
             passing.insert(id)
         };
         self.lapses.insert(id, lapses);
-        if added { Change::Passing } else { Change::None }
+        let change = if added { Change::Passing } else { Change::None };
+        (change, looked_up)
     }
 
-    /// The character of a token that verifies, with when it lapses, if it
-    /// passes (a character not yet passing is looked up first).
-    async fn check_new(&self, token: &str) -> Option<(u64, Instant)> {
+    /// The character of a token that verifies, with when it lapses, and
+    /// its check if it wasn't passing already (then it is looked up).
+    async fn check_new(&self, token: &str) -> Option<(u64, Instant, Option<Checked>)> {
         let token = self.checker.check(token).await.ok()?;
         let id = token.character_id;
         let lapses = self.map.instant_of(token.expires_at + GATE_TOKEN_SKEW);
         if lock(&self.passing).contains(&id) {
-            return Some((id, lapses));
+            return Some((id, lapses, None));
         }
         let checked = self.map.check(&[id]).await.ok()?;
-        (checked.get(&id)?.verdict == Verdict::Passes).then_some((id, lapses))
+        Some((id, lapses, Some(*checked.get(&id)?)))
     }
 }
 

@@ -8,9 +8,12 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use polarized_app::topic::{CharacterId, PolicyIds, SwitchOutcome, UiMapId};
+use polarized_app::topic::{
+    CharacterId, EntityName, GateStanding, PeerLine, PeersGate, PolicyIds, PolicyKind, PolicyName,
+    SwitchOutcome, UiMapId,
+};
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
-use polarized_esi::fake::{FakeSso, MemoryKeychain};
+use polarized_esi::fake::{FakeCategory, FakeSso, MemoryKeychain};
 use polarized_runtime::MemoryNetwork;
 use tokio::sync::watch;
 
@@ -222,4 +225,76 @@ async fn a_member_whose_character_fails_never_gets_a_gated_map() {
     })
     .await;
     assert!(!arrived(&b, &map));
+}
+
+#[tokio::test]
+async fn the_peers_menu_shows_the_policy_who_you_are_shown_as_and_each_peers_gate_characters() {
+    let setup = Setup::new().await;
+    setup
+        .sso
+        .set_name(CORP.into(), FakeCategory::Corporation, "Night Owls");
+    setup
+        .sso
+        .set_name(BEE, FakeCategory::Character, "Bee Joiner");
+    let (a_node, b_node) = (node(), node());
+    let a = setup.open(&a_node).await;
+    setup.log_in(&a, ARR, "Arr Glarks").await;
+    let map = a
+        .create_gated_map(
+            "Night Ops".into(),
+            PolicyIds {
+                corp_ids: vec![CORP],
+                alliance_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    switch_on(&a, ARR, &map).await;
+    let invite = invite(&a, &map).await;
+    assert!(a.list_maps()[0].gated, "the map button shows the lock");
+
+    let b = join_with(&setup, &b_node, invite, BEE).await;
+    eventually("the gated map to arrive", || async { arrived(&b, &map) }).await;
+
+    eventually("A to show BEE by name", || async {
+        let peers = a.get_active_map_peers();
+        peers.peers.first().is_some_and(|p| {
+            p.characters.first().is_some_and(|c| {
+                c.name.is_some() && c.corporation.as_ref().is_some_and(|e| e.name.is_some())
+            })
+        })
+    })
+    .await;
+    let peers = a.get_active_map_peers();
+    assert_eq!(
+        peers.gate,
+        Some(PeersGate {
+            policy: vec![PolicyName {
+                id: CORP,
+                kind: PolicyKind::Corporation,
+                name: Some("Night Owls".into()),
+            }],
+            shown_as: vec!["Arr Glarks".into()],
+        })
+    );
+    let peer = &peers.peers[0];
+    assert_eq!(peer.state, PeerLine::Connected);
+    let [bee] = peer.characters.as_slice() else {
+        panic!("one gate character: {:?}", peer.characters);
+    };
+    assert_eq!(bee.character_id, CharacterId(BEE));
+    assert_eq!(bee.name.as_deref(), Some("Bee Joiner"));
+    assert_eq!(
+        bee.corporation,
+        Some(EntityName {
+            id: CORP,
+            name: Some("Night Owls".into()),
+        })
+    );
+    assert_eq!(bee.alliance, None);
+    assert!(
+        matches!(bee.gate, GateStanding::Passes { .. }),
+        "{:?}",
+        bee.gate
+    );
 }
