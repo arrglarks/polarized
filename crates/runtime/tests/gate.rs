@@ -14,14 +14,11 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{
-    Dirs, Kind, TestTransport, add_system, address, converge, eventually, name, systems,
-    wait_for_peer,
-};
+use common::{Dirs, Kind, add_system, address, converge, eventually, name, systems, wait_for_peer};
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AffiliationLookup, BoxFuture, CharacterAffiliation,
-    CharacterPresence, CreateMapError, GateReason, GateServices, GateTokenCheck, Installation,
-    LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OwnToken,
+    CharacterPresence, CreateMapError, GateReason, GateServices, GateTokenCheck, LookedUp,
+    LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OwnToken,
     PeerState, REDIAL_INTERVAL, RefusalReason, Status, TokenRejected, Verdict, VerifiedToken,
 };
 
@@ -246,9 +243,16 @@ impl GateServices for FakeEsi {
 
 /// One installation on the test network, with its own fake ESI.
 struct Node {
-    installation: Installation,
-    transport: TestTransport,
+    node: common::Node,
     esi: FakeEsi,
+}
+
+impl std::ops::Deref for Node {
+    type Target = common::Node;
+
+    fn deref(&self) -> &common::Node {
+        &self.node
+    }
 }
 
 impl Node {
@@ -259,16 +263,8 @@ impl Node {
     /// Opens an installation with `esi`, such as the one it had before a
     /// restart.
     async fn open_with(network: &MemoryNetwork, dirs: &Dirs, name: &str, esi: FakeEsi) -> Self {
-        let transport = TestTransport::new(network);
-        let installation =
-            Installation::open_with_gate(dirs.path(name), transport.clone(), esi.clone())
-                .await
-                .unwrap();
-        Self {
-            installation,
-            transport,
-            esi,
-        }
+        let node = common::Node::open_gated(network, dirs, name, esi.clone()).await;
+        Self { node, esi }
     }
 }
 

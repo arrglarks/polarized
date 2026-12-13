@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use polarized_core::{MapName, System, SystemId, Timestamp};
-use polarized_runtime::{Installation, Member, MemberError, MemoryNetwork, PeerState, Status};
+use polarized_runtime::{
+    GateServices, Installation, Member, MemberError, MemoryNetwork, PeerState, Status,
+};
 use tokio::sync::broadcast;
 
 pub use transport::TestTransport;
@@ -24,6 +26,23 @@ impl Node {
     pub async fn open(network: &MemoryNetwork, dirs: &Dirs, name: &str) -> Self {
         let transport = TestTransport::new(network);
         let installation = Installation::open(dirs.path(name), transport.clone())
+            .await
+            .unwrap();
+        Self {
+            installation,
+            transport,
+        }
+    }
+
+    /// [`open`](Self::open) with `gate` for gated maps.
+    pub async fn open_gated(
+        network: &MemoryNetwork,
+        dirs: &Dirs,
+        name: &str,
+        gate: impl GateServices + 'static,
+    ) -> Self {
+        let transport = TestTransport::new(network);
+        let installation = Installation::open_with_gate(dirs.path(name), transport.clone(), gate)
             .await
             .unwrap();
         Self {
