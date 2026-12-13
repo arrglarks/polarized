@@ -1,7 +1,8 @@
-// #201: gated maps (ADR 0014). Creating one with the policy picker,
-// joining from a gated invite, switching characters on through their gate
-// login, two members syncing through the gate, an outsider refused, and a
-// character dropped at the re-check once it leaves the allowed corp.
+// #201 and #203: gated maps (ADR 0014). Creating one with the policy
+// picker, joining from a gated invite, switching characters on through
+// their gate login, two members syncing through the gate, an outsider
+// refused, a character dropped at the re-check once it leaves the allowed
+// corp, and what shows while ESI's public routes are down.
 //
 // What ESI says about who is where is set on every app's fake at once
 // (`setUpEve`, `setAffiliation`), so the members agree.
@@ -288,4 +289,105 @@ sharedTest(
     await b.shot("switched-off");
   },
   { recheckAfter: 5 },
+);
+
+/**
+ * The text of `selector` in `character`'s row of the characters menu, once
+ * it shows. The row is drawn again whenever the topic changes, so it is
+ * asked for afresh each time rather than held.
+ */
+async function waitInRow(browser, character, selector, want, timeoutMsg) {
+  let last = null;
+  await browser.waitUntil(
+    async () => {
+      const panel = await openCharacters(browser);
+      const found = await (await characterRow(panel, character.name)).$(selector);
+      last = (await found.isExisting()) ? (await found.getText()).trim() : null;
+      return last === want;
+    },
+    { timeoutMsg },
+  );
+}
+
+appTest(
+  "while ESI's public routes are down, gated maps say so and only a recent check passes",
+  "gated-esi-down",
+  async (app, browser) => {
+    await setUpEve(app);
+    await createGatedMap(browser, MAP, [DWELLERS.name]);
+    await waitForSwitcher(browser, [MAP], MAP);
+    // Checked for the map as it logs in.
+    await logIn(app, ARR);
+    await closeCharacters(browser);
+    const invite = await copyInvite(app);
+
+    // While ESI is up, the picker suggests the character's corp.
+    let dialog = await openGatedCreate(browser, "Day chain");
+    const suggestion = await dialog.$(`button*=+ ${DWELLERS.name}`);
+    await suggestion.waitForDisplayed({ timeoutMsg: "the character's corp was never suggested" });
+    await (await dialog.$("button=Cancel")).click();
+    await dialog.waitForExist({ reverse: true });
+
+    await app.eve.setPublicDown(true);
+
+    // A character logged in now was never checked, so it can't be switched on.
+    await logIn(app, BEE);
+    const panel = await openCharacters(browser);
+    await (await mapSwitch(await characterRow(panel, BEE.name), MAP)).click();
+    await waitInRow(
+      browser,
+      BEE,
+      "[role=alert]",
+      `Can't check ${BEE.name}: the EVE servers are unreachable. Try again later.`,
+      "switching on a character never checked said nothing with ESI down",
+    );
+    assert.equal(
+      await (await mapSwitch(await characterRow(panel, BEE.name), MAP)).isSelected(),
+      false,
+      "still off",
+    );
+    await app.shot("unverifiable");
+    await closeCharacters(browser);
+
+    // The picker can't suggest, or look a name up.
+    dialog = await openGatedCreate(browser, "Day chain");
+    await lookUpName(dialog, DWELLERS.name);
+    const problem = await dialog.$("[role=alert]");
+    await problem.waitForDisplayed({ timeoutMsg: "a lookup with ESI down said nothing" });
+    assert.equal(await problem.getText(), "Can't reach the EVE servers to look that up. Try again in a moment.");
+    assert.equal(await (await dialog.$(`button*=+ ${DWELLERS.name}`)).isExisting(), false, "nothing suggested");
+    assert.equal(await (await dialog.$("button=Create")).isEnabled(), false, "no policy to create with");
+    await app.shot("lookup-unreachable");
+    await (await dialog.$("button=Cancel")).click();
+    await dialog.waitForExist({ reverse: true });
+
+    // A gated invite previews its policy by raw ID, and no character can be
+    // checked.
+    const join = await openJoin(browser);
+    await (await join.$("textarea")).setValue(invite);
+    const gate = await join.$('section[aria-label="Who can join"]');
+    await gate.waitForDisplayed({ timeoutMsg: "the gated invite was never previewed" });
+    assert.match(await gate.getText(), new RegExp(`#${DWELLERS.id}`));
+    assert.match(await gate.getText(), /Can't reach the EVE servers for the names, so only their IDs are shown\./);
+    const checks = [];
+    for (const line of await gate.$$("ul.characters > li")) {
+      checks.push((await line.getText()).replace(/\s+/g, " ").trim());
+    }
+    assert.deepEqual(checks, [
+      `${ARR.name} ? can't be checked: the EVE servers are unreachable`,
+      `${BEE.name} ? can't be checked: the EVE servers are unreachable`,
+    ]);
+    await app.shot("preview-unreachable");
+    await (await join.$("button=Cancel")).click();
+    await join.waitForExist({ reverse: true });
+
+    // ARR was checked as it logged in, so it passes on that check while ESI
+    // is down (ADR 0014's grace).
+    await switchOnWithGateLogin(app, ARR, MAP);
+
+    // Once ESI is back, BEE is checked, passes, and gets as far as its gate
+    // login.
+    await app.eve.setPublicDown(false);
+    await switchOnWithGateLogin(app, BEE, MAP);
+  },
 );
