@@ -264,9 +264,10 @@ impl<S: Sink> Shell<S> {
     /// token goes in the OS keychain, its ID and name in installation data.
     /// Logging in a character that is already listed renews its login.
     ///
-    /// A character new to this installation is left switched on in exactly
-    /// one map: the first it is on in (active map first), or else the active
-    /// map. It never becomes a shared character by logging in.
+    /// A character new to this installation is left switched on in at most
+    /// one map: the first it is on in (active map first), or else the first
+    /// ungated map (active map first): a gated map needs its check and gate
+    /// login first. It never becomes a shared character by logging in.
     pub async fn login_character(&self) -> Result<CharacterEntry, CommandError> {
         let expired: Vec<u64> = self
             .shared
@@ -370,8 +371,9 @@ impl<S: Sink> Shell<S> {
         self.check_all_gated(&self.character_ids()).await;
     }
 
-    /// Leaves `character` switched on in exactly one map, if there are any:
-    /// the first it is on in, active map first, or else the active map.
+    /// Leaves `character` switched on in at most one map:
+    /// the first it is on in, active map first, or else the first ungated
+    /// map (active map first). It is never switched on in a gated map here.
     pub(super) async fn switch_on_in_one_map(&self, character: u64) -> Result<(), CommandError> {
         let maps: Vec<Member> = {
             let model = self.model();
@@ -382,14 +384,18 @@ impl<S: Sink> Shell<S> {
                 .filter_map(|id| self.shared.installation.member(id))
                 .collect()
         };
+        // A gated map needs the character checked and its gate login
+        // first (spec #185 §7.1), so it is never switched on there here.
         let keep = maps
             .iter()
             .position(|m| m.is_switched_on(character))
-            .unwrap_or(0);
+            .or_else(|| maps.iter().position(|m| m.policy().is_none()));
         for (i, member) in maps.iter().enumerate() {
-            let on = i == keep;
+            let on = Some(i) == keep;
             if member.is_switched_on(character) != on {
-                member.set_switch(character, on).await?;
+                // Through the one switch path, so a gated map's live peers
+                // hear of it (`GateForget`).
+                self.shared.set_switch(member, character, on).await?;
             }
         }
         Ok(())

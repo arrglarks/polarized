@@ -146,8 +146,8 @@ fn arrived(shell: &Shell<Recorder>, map: &UiMapId) -> bool {
         .any(|m| m.map_id == *map && m.arrived)
 }
 
-/// A joins a gated map with a passing character switched on, restarted so
-/// that it dials at once rather than after the redial interval.
+/// B joins a gated map, then switches a passing character on: it dials at
+/// once, without waiting for the redial interval or a restart.
 async fn join_with(setup: &Setup, b: &Node, invite: String, character: u64) -> Shell<Recorder> {
     let shell = setup.open(b).await;
     setup.log_in(&shell, character, "Joiner").await;
@@ -157,9 +157,7 @@ async fn join_with(setup: &Setup, b: &Node, invite: String, character: u64) -> S
         .set_character_switch(CharacterId(character), map, true)
         .await
         .unwrap();
-    shell.shutdown().await;
-    drop(shell);
-    setup.open(b).await
+    shell
 }
 
 #[tokio::test]
