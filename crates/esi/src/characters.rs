@@ -352,6 +352,17 @@ impl Characters {
     /// or it was revoked: run [`gate_login`](Self::gate_login) again. The
     /// character's status is about its tracking login and isn't changed.
     pub async fn gate_token(&self, character_id: u64) -> Result<AccessToken, TokenError> {
+        Ok(self.gate_token_expiring(character_id).await?.0)
+    }
+
+    /// [`gate_token`](Self::gate_token), with its `exp` in Unix seconds, so
+    /// a fresh one can be shown to peers before it expires. A token handed
+    /// out has over a minute left; one asked for later than that is a new
+    /// one.
+    pub async fn gate_token_expiring(
+        &self,
+        character_id: u64,
+    ) -> Result<(AccessToken, i64), TokenError> {
         if let Some((token, expires_at)) = self
             .lock()
             .get(&character_id)
@@ -360,7 +371,7 @@ impl Characters {
             .clone()
             && expires_at - EXPIRY_MARGIN > now_secs()
         {
-            return Ok(token);
+            return Ok((token, expires_at));
         }
         let keychain = self.keychain.clone();
         let stored = tokio::task::spawn_blocking(move || keychain.load_gate(character_id))
@@ -396,7 +407,7 @@ impl Characters {
             .get_mut(&character_id)
             .ok_or(TokenError::UnknownCharacter)?;
         entry.gate_access = Some((session.access_token.clone(), session.expires_at));
-        Ok(session.access_token)
+        Ok((session.access_token, session.expires_at))
     }
 
     /// Checks every character's refresh token with EVE SSO and updates its

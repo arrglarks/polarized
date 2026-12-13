@@ -72,6 +72,23 @@ async fn a_gate_login_hands_out_tokens_that_pass_a_peers_gate_check() {
 }
 
 #[tokio::test]
+async fn a_gate_token_comes_with_its_expiry_for_renewing_it_in_time() {
+    let setup = Setup::new().await;
+    let characters = setup.seven();
+    setup.sso.will_log_in(7, "Seven");
+    characters.gate_login(7).await.unwrap();
+
+    let (token, expires_at) = characters.gate_token_expiring(7).await.unwrap();
+
+    let verified = GateVerifier::new(&setup.sso.config())
+        .session()
+        .check(token.secret())
+        .await
+        .unwrap();
+    assert_eq!(expires_at, verified.expires_at);
+}
+
+#[tokio::test]
 async fn the_gate_login_is_stored_apart_from_the_tracking_login() {
     let setup = Setup::new().await;
     let tracking = setup.keychain.load(7).unwrap().unwrap();

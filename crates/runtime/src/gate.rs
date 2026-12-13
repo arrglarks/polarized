@@ -1,5 +1,6 @@
-//! The gate step of a gated map's handshake (spec #185 §4): this member's
-//! own gate tokens, and the check of a peer's.
+//! The gate of a gated map (spec #185 §4, §5): this member's own gate
+//! tokens, and the check of a peer's, at the handshake and during the
+//! session.
 //!
 //! The runtime has no ESI or SSO code. The app hands it both as
 //! [`GateServices`]: a gate token for each of this member's characters,
@@ -14,6 +15,12 @@
 //! - otherwise `Unverifiable` if any character failed only because ESI or
 //!   CCP's keys couldn't be reached and no grace applied;
 //! - otherwise `NotAllowed`.
+//!
+//! During the session ([`SessionGate`]), each side sends a fresh token for
+//! each of its gate characters [`GATE_RENEW_BEFORE`] its `exp`, sends a
+//! character just switched on (`GateToken`) or off (`GateForget`), and
+//! drops a peer's character whose token lapsed (past `exp` and
+//! [`GATE_TOKEN_SKEW`]) with no replacement.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,6 +32,7 @@ use crate::affiliation::{
 };
 use polarized_core::AccessPolicy;
 use polarized_net::{BoxFuture, GateReason, GateStep};
+use tokio::time::Instant;
 
 /// How long checking a peer's tokens may take before the peer counts as
 /// `Unverifiable`, well within the handshake's 30 s.
@@ -32,6 +40,37 @@ pub const GATE_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How long getting this member's own gate tokens may take.
 pub const GATE_TOKENS_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long before its own token's `exp` a member sends a fresh one. The
+/// app's token cache hands out a new token once the old one has under a
+/// minute left, so this must be less than that.
+pub const GATE_RENEW_BEFORE: Duration = Duration::from_secs(30);
+
+/// How long past its `exp` a peer's token still counts, as when it is
+/// verified (spec #185 §2.3). Past that, with no replacement, its character
+/// is dropped.
+pub const GATE_TOKEN_SKEW: Duration = Duration::from_secs(60);
+
+/// How long a member waits before asking again for a token it couldn't
+/// get (no gate login, or SSO unreachable).
+const GATE_TOKEN_RETRY: Duration = Duration::from_secs(60);
+
+/// One of this member's gate tokens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnToken {
+    pub token: String,
+    /// Its `exp`.
+    pub expires_at: SystemTime,
+}
+
+/// A peer's gate token that verified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifiedToken {
+    /// From its `sub`.
+    pub character_id: u64,
+    /// Its `exp`.
+    pub expires_at: SystemTime,
+}
 
 /// Why a gate token was turned down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,8 +85,8 @@ pub enum TokenRejected {
 /// Checks peers' gate tokens for one peer session
 /// (`polarized_esi::GateSession` in the app).
 pub trait GateTokenCheck: Send + Sync {
-    /// The character ID of a token that verifies.
-    fn check<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<u64, TokenRejected>>;
+    /// The character and expiry of a token that verifies.
+    fn check<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<VerifiedToken, TokenRejected>>;
 }
 
 /// What gated maps need from ESI and SSO, which the runtime can't reach
@@ -55,8 +94,10 @@ pub trait GateTokenCheck: Send + Sync {
 /// uses one that has no tokens and can't check any.
 pub trait GateServices: Send + Sync {
     /// A gate token for one of this member's characters, or `None` if it
-    /// has no gate login (or one can't be had right now).
-    fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<String>>;
+    /// has no gate login (or one can't be had right now). Asked for again
+    /// [`GATE_RENEW_BEFORE`] the last one's `expires_at`, so it must then
+    /// hand out a new one.
+    fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<OwnToken>>;
 
     /// A token check for one peer session.
     fn token_checker(&self) -> Box<dyn GateTokenCheck>;
@@ -64,7 +105,7 @@ pub trait GateServices: Send + Sync {
     /// ESI's `/characters/affiliation`.
     fn affiliations(&self) -> &dyn AffiliationLookup;
 
-    /// The wall-clock time, for the affiliation cache.
+    /// The wall-clock time, for the affiliation cache and token expiry.
     fn now(&self) -> SystemTime {
         SystemTime::now()
     }
@@ -77,7 +118,7 @@ pub(crate) struct NoGateServices;
 struct Unreachable;
 
 impl GateTokenCheck for Unreachable {
-    fn check<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<u64, TokenRejected>> {
+    fn check<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<VerifiedToken, TokenRejected>> {
         Box::pin(async { Err(TokenRejected::Unreachable) })
     }
 }
@@ -93,7 +134,7 @@ impl AffiliationLookup for Unreachable {
 }
 
 impl GateServices for NoGateServices {
-    fn own_token(&self, _: u64) -> BoxFuture<'_, Option<String>> {
+    fn own_token(&self, _: u64) -> BoxFuture<'_, Option<OwnToken>> {
         Box::pin(async { None })
     }
 
@@ -139,28 +180,63 @@ impl MapGate {
             map: self.clone(),
             checker: self.services.token_checker(),
             characters,
+            own: BTreeMap::new(),
+            verified: BTreeMap::new(),
             passing: Vec::new(),
+        }
+    }
+
+    /// Checks `characters` against the policy through the map's cache.
+    async fn check(&self, characters: &[u64]) -> Result<BTreeMap<u64, Checked>, GateReason> {
+        let now = self.services.now();
+        let mut slot = self.cache.lock().await;
+        if slot.is_none() {
+            let cache =
+                AffiliationCache::open(&self.map_dir).map_err(|_| GateReason::Unverifiable)?;
+            *slot = Some(cache);
+        }
+        let cache = slot.as_mut().expect("opened above");
+        cache
+            .check(self.services.affiliations(), &self.policy, characters, now)
+            .await
+            .map_err(|_| GateReason::Unverifiable)
+    }
+
+    /// When, by tokio's clock, the wall-clock time `at` comes.
+    fn instant_of(&self, at: SystemTime) -> Instant {
+        let now = Instant::now();
+        match at.duration_since(self.services.now()) {
+            Ok(ahead) => now + ahead,
+            Err(_) => now,
         }
     }
 }
 
-/// The gate side of one peer session: the handshake's gate step, and later
-/// (#193, #194) the session's renewals and re-checks, with the same token
-/// check so owners stay pinned.
+/// The gate side of one handshake: this member's tokens and the check of
+/// the peer's. It becomes the session's [`SessionGate`], with the same
+/// token check so owners stay pinned.
 pub(crate) struct PeerGate {
     map: MapGate,
     checker: Box<dyn GateTokenCheck>,
+    /// This member's gate characters shown at the handshake.
     characters: Vec<u64>,
+    /// When each of those characters' tokens sent expires (`None`: no
+    /// token could be had).
+    own: BTreeMap<u64, Option<SystemTime>>,
+    /// The peer's characters whose tokens verified, with their `exp`.
+    verified: BTreeMap<u64, SystemTime>,
     /// The peer's characters that passed the last check.
     passing: Vec<u64>,
 }
 
 impl PeerGate {
-    async fn own_tokens(&self) -> Vec<String> {
+    async fn own_tokens(&mut self) -> Vec<String> {
         let mut tokens = Vec::new();
         for &id in &self.characters {
-            if let Some(token) = self.map.services.own_token(id).await {
-                tokens.push(token);
+            let token = self.map.services.own_token(id).await;
+            self.own.insert(id, token.as_ref().map(|t| t.expires_at));
+            if let Some(token) = token {
+                tokens.push(token.token);
             }
         }
         tokens
@@ -171,36 +247,214 @@ impl PeerGate {
         let mut rejected = Vec::new();
         for token in &tokens {
             match self.checker.check(token).await {
-                Ok(id) => verified.push(id),
+                Ok(token) => {
+                    self.verified.insert(token.character_id, token.expires_at);
+                    verified.push(token.character_id);
+                }
                 Err(e) => rejected.push(e),
             }
         }
         let checked = if verified.is_empty() {
             BTreeMap::new()
         } else {
-            let now = self.map.services.now();
-            let mut slot = self.map.cache.lock().await;
-            if slot.is_none() {
-                let cache = AffiliationCache::open(&self.map.map_dir)
-                    .map_err(|_| GateReason::Unverifiable)?;
-                *slot = Some(cache);
-            }
-            let cache = slot.as_mut().expect("opened above");
-            cache
-                .check(
-                    self.map.services.affiliations(),
-                    &self.map.policy,
-                    &verified,
-                    now,
-                )
-                .await
-                .map_err(|_| GateReason::Unverifiable)?
+            self.map.check(&verified).await?
         };
         let verdict = decide(&rejected, &checked);
         if let Ok(passing) = &verdict {
             self.passing.clone_from(passing);
         }
         verdict
+    }
+
+    /// The gate side of the session that follows a successful handshake:
+    /// the peer's characters, and this member's.
+    pub fn into_session(self) -> (TheirCharacters, OwnCharacters) {
+        let now = Instant::now();
+        let own = self
+            .own
+            .iter()
+            .map(|(&id, expires)| (id, renewal(&self.map, *expires, now)))
+            .collect();
+        let passing = self
+            .passing
+            .iter()
+            .filter_map(|id| {
+                let expires = *self.verified.get(id)?;
+                Some((*id, self.map.instant_of(expires + GATE_TOKEN_SKEW)))
+            })
+            .collect();
+        let own = OwnCharacters {
+            map: self.map.clone(),
+            own,
+        };
+        let theirs = TheirCharacters {
+            map: self.map,
+            checker: self.checker,
+            passing,
+        };
+        (theirs, own)
+    }
+}
+
+/// When to send a fresh token for a character whose last one expires at
+/// `expires` (`None`: none could be had).
+fn renewal(map: &MapGate, expires: Option<SystemTime>, now: Instant) -> Instant {
+    let retry = now + GATE_TOKEN_RETRY;
+    match expires {
+        Some(expires) => {
+            let renew = map
+                .instant_of(expires)
+                .checked_sub(GATE_RENEW_BEFORE)
+                .unwrap_or(now);
+            // A token that is already due again (a clock off, or a cached
+            // token handed out twice) isn't asked for in a loop.
+            renew.max(now + GATE_RENEW_BEFORE.min(GATE_TOKEN_RETRY) / 2)
+        }
+        None => retry,
+    }
+}
+
+/// A live session's peer's gate characters in a gated map (spec #185
+/// §5), checked with the handshake's token check so owners stay pinned.
+pub(crate) struct TheirCharacters {
+    map: MapGate,
+    checker: Box<dyn GateTokenCheck>,
+    /// The peer's characters that currently pass, with when each one's
+    /// token lapses.
+    passing: BTreeMap<u64, Instant>,
+}
+
+/// This member's gate characters, as a live session in a gated map shows
+/// them to its peer.
+pub(crate) struct OwnCharacters {
+    map: MapGate,
+    /// The characters the peer has been shown, with when each one's token
+    /// is next renewed.
+    own: BTreeMap<u64, Instant>,
+}
+
+/// What this member sends its peer about its own gate characters.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Outgoing {
+    /// `GateToken` frames.
+    pub tokens: Vec<String>,
+    /// `GateForget` frames.
+    pub forget: Vec<u64>,
+}
+
+impl TheirCharacters {
+    /// Whether the peer's `character_id` currently passes: only its
+    /// presence is accepted.
+    pub fn passes(&self, character_id: u64) -> bool {
+        self.passing.contains_key(&character_id)
+    }
+
+    /// Whether none of the peer's characters pass any more.
+    pub fn none_pass(&self) -> bool {
+        self.passing.is_empty()
+    }
+
+    /// When a peer's character's token next lapses.
+    pub fn next_lapse(&self) -> Option<Instant> {
+        self.passing.values().min().copied()
+    }
+
+    /// Drops the peer's characters whose tokens lapsed with no
+    /// replacement. `true` if any did.
+    pub fn lapse(&mut self) -> bool {
+        let now = Instant::now();
+        let before = self.passing.len();
+        self.passing.retain(|_, lapses| *lapses > now);
+        self.passing.len() != before
+    }
+
+    /// The peer switched `character_id` off. `true` if it passed.
+    pub fn forget(&mut self, character_id: u64) -> bool {
+        self.passing.remove(&character_id).is_some()
+    }
+
+    /// A `GateToken` from the peer: renews a passing character's token, or
+    /// adds a character once it is looked up and passes the policy.
+    /// A token that doesn't verify changes nothing: the character it was
+    /// meant to renew lapses in time. `true` if a character was added.
+    pub async fn receive(&mut self, token: &str) -> bool {
+        let checked = tokio::time::timeout(GATE_CHECK_TIMEOUT, self.check_new(token)).await;
+        let Ok(Some((id, lapses))) = checked else {
+            return false;
+        };
+        self.passing.insert(id, lapses).is_none()
+    }
+
+    /// The character of a token that verifies, with when it lapses, if it
+    /// passes (a character not yet passing is looked up first).
+    async fn check_new(&self, token: &str) -> Option<(u64, Instant)> {
+        let token = self.checker.check(token).await.ok()?;
+        let id = token.character_id;
+        let lapses = self.map.instant_of(token.expires_at + GATE_TOKEN_SKEW);
+        if self.passing.contains_key(&id) {
+            return Some((id, lapses));
+        }
+        let checked = self.map.check(&[id]).await.ok()?;
+        (checked.get(&id)?.verdict == Verdict::Passes).then_some((id, lapses))
+    }
+}
+
+impl OwnCharacters {
+    /// When this member next renews one of its tokens.
+    pub fn next_renewal(&self) -> Option<Instant> {
+        self.own.values().min().copied()
+    }
+
+    /// Fresh tokens for this member's characters that are due.
+    pub async fn renew(&mut self) -> Outgoing {
+        let now = Instant::now();
+        let due: Vec<u64> = self
+            .own
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        let mut out = Outgoing::default();
+        for id in due {
+            self.send_token(id, &mut out).await;
+        }
+        out
+    }
+
+    /// This member's gate characters are now `characters`: a token for
+    /// each one switched on, and `GateForget` for each one switched off.
+    pub async fn switched(&mut self, characters: &[u64]) -> Outgoing {
+        let mut out = Outgoing::default();
+        let off: Vec<u64> = self
+            .own
+            .keys()
+            .filter(|id| !characters.contains(id))
+            .copied()
+            .collect();
+        for id in off {
+            self.own.remove(&id);
+            out.forget.push(id);
+        }
+        for &id in characters {
+            if !self.own.contains_key(&id) {
+                self.send_token(id, &mut out).await;
+            }
+        }
+        out
+    }
+
+    async fn send_token(&mut self, id: u64, out: &mut Outgoing) {
+        let services = &self.map.services;
+        let token = tokio::time::timeout(GATE_TOKENS_TIMEOUT, services.own_token(id))
+            .await
+            .ok()
+            .flatten();
+        let expires = token.as_ref().map(|t| t.expires_at);
+        self.own
+            .insert(id, renewal(&self.map, expires, Instant::now()));
+        if let Some(token) = token {
+            out.tokens.push(token.token);
+        }
     }
 }
 

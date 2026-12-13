@@ -161,6 +161,9 @@ struct NetShared {
     known: Mutex<Vec<OnionAddr>>,
     /// This member's own presence, sent to every peer.
     own_presence: watch::Sender<Vec<CharacterPresence>>,
+    /// The characters switched on by their own switch ([`Member::switched_on`]):
+    /// in a gated map, the gate characters each session shows its peer.
+    gate_characters: watch::Sender<Vec<u64>>,
     /// The peers' presence, kept by the network task.
     peer_presence: watch::Sender<Vec<PeerCharacter>>,
 }
@@ -217,6 +220,15 @@ impl Switches {
             set: record.switches.clone(),
             default: record.switch_default,
         }
+    }
+
+    /// The characters switched on by their own switch, in ID order.
+    fn switched_on(&self) -> Vec<u64> {
+        self.set
+            .iter()
+            .filter(|(_, on)| **on)
+            .map(|(id, _)| *id)
+            .collect()
     }
 }
 
@@ -405,29 +417,42 @@ impl Member {
     /// The characters switched on for this map by their own switch, in ID
     /// order. In a gated map, these are the gate characters (ADR 0014).
     pub fn switched_on(&self) -> Vec<u64> {
-        let switches = self.lock_switches();
-        switches
-            .set
-            .iter()
-            .filter(|(_, on)| **on)
-            .map(|(id, _)| *id)
-            .collect()
+        self.lock_switches().switched_on()
     }
 
     /// Switches `character_id` on or off for this map. The switch is in
     /// `map.json` when this returns, so it survives a restart.
+    ///
+    /// In a gated map, live peers are told (spec #185 §5.1): a character
+    /// switched on is shown to them with its gate token, and one switched
+    /// off is forgotten. Switching off the last one disconnects this member
+    /// from its peers until one is switched on again; it keeps its copy.
     pub async fn set_switch(&self, character_id: u64, on: bool) -> Result<(), MemberError> {
         let switches = self.switches.clone();
+        let net = self.net.clone();
         self.with_files(move |files| {
             let result = files.update_record(|r| {
                 r.switches.insert(character_id, on);
             });
             if result.is_ok() {
-                *switches.lock().unwrap_or_else(|e| e.into_inner()) = Switches::of(files.record());
+                let now = Switches::of(files.record());
+                let on = now.switched_on();
+                *switches.lock().unwrap_or_else(|e| e.into_inner()) = now;
+                net.gate_characters.send_if_modified(|was| {
+                    let changed = *was != on;
+                    *was = on;
+                    changed
+                });
             }
             result.map_err(MemberError::Store)
         })
         .await?
+    }
+
+    /// Follows [`switched_on`](Self::switched_on), for the network task and
+    /// its sessions.
+    pub(crate) fn gate_characters(&self) -> watch::Receiver<Vec<u64>> {
+        self.net.gate_characters.subscribe()
     }
 
     fn lock_switches(&self) -> MutexGuard<'_, Switches> {
@@ -1245,6 +1270,7 @@ pub(crate) fn spawn(
                 .collect(),
         ),
         own_presence: watch::Sender::new(Vec::new()),
+        gate_characters: watch::Sender::new(Switches::of(record).switched_on()),
         peer_presence: watch::Sender::new(Vec::new()),
     });
     let member = Member {
