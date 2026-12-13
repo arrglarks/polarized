@@ -1,0 +1,51 @@
+# Gated maps check every switched-on character against a fixed access policy
+
+A map can be **gated** when it is created: only members whose characters are in an allowed corporation or alliance can sync it. This closes two gaps that the map secret alone leaves open: a **leaked invite** lets an outsider in, and a member who **leaves or is kicked from the corp** keeps access until the group moves to a new map. The second gap is the main reason for gating. A gated map still has its map secret and the HMAC handshake (ADR 0006). The corp/alliance check is an extra step after both proofs. Ungated maps work exactly as before. See [Wayfinder: gate a map on corporation and alliance membership](https://github.com/arrglarks/polarized/issues/146).
+
+## What a gated map is
+
+- **The access policy** is an allow-list of 1–16 corporation and alliance IDs, in any mix. A character passes if its corp is listed, or its corp's alliance is.
+- **The policy is fixed for the map's life and is part of the map's identity.** It travels in the invite and is mixed into the handshake key, so members holding different policies fail the secret proof and never sync. It is kept only in each member's local map record, next to the secret, and never in the shared document, where any member could edit it (ADR 0004). Changing the policy, or gating an existing map, means moving to a new map. So **no admin key is needed**, and ADR 0004 is unchanged.
+- **Every character switched on for a gated map is a gate character**, and each one must pass the policy. A member needs at least one. A character outside the policy can't be switched on, even when another of the member's characters passes.
+- **Gated maps give up anonymity between members.** Each gate character is shown to every peer, so the app warns on create and join: "Every character you switch on for a gated map is shown to all its members and checked against these corps and alliances." Ungated maps keep ADR 0003's anonymity. **Shared character** and its prompt are unchanged.
+
+## How a gate character is proven
+
+CCP signs nothing that states a character's corp or alliance. A peer proves the character with a signed **EVE SSO access token**, and the verifier looks the corp and alliance up in ESI itself.
+
+- **The token comes from a gate login.** This is a second SSO login for the character, with **no scopes**, kept apart from the tracking login. EVE SSO issues it to the registered client as it stands, with no `scp` claim, and ESI refuses it everywhere (401). Showing peers the tracking token instead would let any of them read the character's location, ship and online status for 20 minutes.
+- **Checks on receipt:** the signature against CCP's JWKS; `iss` is `login.eveonline.com`; `aud` holds our registered client ID and `"EVE Online"`; `exp` is in the future, with 60 s of skew allowed; `scp` is absent (`""` and `[]` count as absent, and anything else is refused); then the character ID from `sub` is looked up against the policy. If a later token for the same character carries a different `owner` hash, the character changed hands, and it is refused.
+- **In the handshake**, after both HMAC proofs and before `Doc`/`Accept`, the listener sends its gate tokens and then the dialer sends its own. Either side may answer `Refuse(Gate(BadToken | NotAllowed | Unverifiable))`. Both sides have already proven the secret, so a reason gives nothing away.
+- **In the session**, each side sends a fresh token before the old one expires (about every 20 minutes), and sends a new character's token when it is switched on. A character whose token lapses with no replacement is dropped.
+
+## How membership is re-checked
+
+- **Each side looks up the other on its own timer.** It makes one batched `POST /characters/affiliation` per peer every 60 minutes, or later if ESI says its answer is still fresh. A new token doesn't force a lookup. Results are cached on disk per map as `character → (corp, alliance, checked_at)`, and a handshake whose characters were all checked within the last 60 minutes uses the cache. Someone who leaves the corp is noticed within about 2 hours: up to 1 hour for ESI's cache plus up to 1 hour until the next lookup.
+- **Checks are per character.** A character that fails is dropped on its own. The peer is refused or dropped only when **none** of its characters pass. A dropped member keeps its local copy but gets no new updates.
+- **When ESI is unreachable**, a character whose last good check is under **24 hours** old keeps passing. A character that was never verified is refused with `Unverifiable` (fail closed).
+- **Lookups and the JWKS fetch go over the clear net** through `crates/esi`, never over Tor. Each lookup covers one map, and lookups are never merged across maps.
+
+## Known peers after the gate
+
+In a gated map, a peer becomes a known peer only once it **passes the gate**, so an outsider with a leaked invite is never redialed or passed on. A dropped peer stays known, but is redialed at most hourly and is left out of invites and shared peer lists. It is forgotten after **7 days** of continuous `NotAllowed`. Being unreachable or `Unverifiable` doesn't advance that clock, and a pass resets it. Forgetting never locks a peer out: if it dials in, it gets a fresh lookup. The dropped side keeps all its peers and redials hourly, so it gets back in once its character rejoins an allowed corp.
+
+## Accepted risks
+
+- **Token replay for up to 20 minutes.** An SSO token can't be bound to a nonce, a session or a map. A secret-holder who has seen another member's token can show it as that character to a third peer until it expires. Only secret-holders ever see tokens, and a member every peer has dropped receives no fresh ones.
+- **CCP sees the roster.** Each affiliation lookup tells CCP, or anyone who can read its logs, "this IP's map contains these characters". CCP already knows corp rosters and already sees this IP polling its own characters. ESI's reachability over Tor is unconfirmed, and failing closed would turn a Tor block into a lockout.
+- **Up to 24 hours of access during an ESI outage.** Someone who leaves the corp while ESI is down keeps passing until their last good check is 24 hours old.
+- **Leaving dropped peers out of invites and peer lists is not a security measure.** A dropped peer still holds the secret and every member's address. Leaving it out only spares invitees dials that would be refused. The gate is what keeps it out.
+
+## Considered options
+
+- **Gating without the secret** (corp membership alone admits a member): rejected. Two checks are better than one, and the secret keeps non-members from ever seeing a character.
+- **An editable policy signed by an admin key:** rejected. It would bring back the admin key that ADR 0004 leaves out. Fixing the policy into the map's identity gets the same result by moving to a new map.
+- **Proving corp membership without naming a character** (a trusted server, zero-knowledge proofs): rejected. There is no server, and CCP signs nothing that zero-knowledge proofs could build on.
+- **One designated gate character per member**, with other characters left unchecked: rejected. A member could then put an out-of-corp scout on the map, and peers would have to trust the member's own app to enforce the rule.
+- **Showing the tracking token:** rejected, because of its location scopes (see above).
+- **Lookups over Tor:** rejected for now, for the reasons under Accepted risks.
+
+## Consequences
+
+- ADR 0006 is amended: invite v2 and `proto_version` 2 mean a gated map, and revocation takes a later version.
+- Revocation (moving members to a new map with the document carried over) is its own effort. Gating relies only on the rule that changing the policy means moving to a new map.
