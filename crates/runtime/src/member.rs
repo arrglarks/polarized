@@ -43,6 +43,20 @@ pub enum Status {
     /// This member and `peer` held exactly the same map at `at`. Sent each
     /// time a session with the peer settles after a change.
     Synced { peer: OnionAddr, at: Timestamp },
+    /// In a gated map, a re-check found that none of `peer`'s gate
+    /// characters pass any more, so this member closed the session with
+    /// `GateDrop(reason)` (spec #185 §5.4). The peer is
+    /// [`RefusalReason::TheirCharactersRefused`] from now on.
+    PeerDropped { peer: OnionAddr, reason: GateReason },
+    /// In a gated map, a re-check found that this member's own switched-on
+    /// character isn't in the access policy any more (spec #185 §7.2). The
+    /// app switches it off.
+    CharacterNotAllowed { character_id: u64 },
+    /// In a gated map, ESI couldn't be reached for a re-check, and
+    /// `characters` (this member's or its peers') keep passing on a check
+    /// under [`AFFILIATION_GRACE`](crate::AFFILIATION_GRACE) old (spec #185
+    /// §3.4). Sent once each time ESI goes from reachable to unreachable.
+    EsiUnreachableInGrace { characters: Vec<u64> },
 }
 
 /// How a member stands with one peer of its map.
@@ -1061,6 +1075,11 @@ impl Member {
             peer: peer.clone(),
             state,
         });
+    }
+
+    /// Sends `status` to the member's status stream.
+    pub(crate) fn report(&self, status: Status) {
+        let _ = self.status.send(status);
     }
 
     /// A session with `peer` started: it is now a known peer, and the most

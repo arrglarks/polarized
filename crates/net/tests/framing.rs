@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use polarized_core::SystemId;
 use polarized_net::{
-    CharacterPresence, FrameError, FrameReader, Location, MAX_PRESENCE_FRAME, MAX_SYNC_BYTES,
-    PeerMsg, PresenceSnapshot, write_msg,
+    CharacterPresence, FrameError, FrameReader, GateReason, Location, MAX_PRESENCE_FRAME,
+    MAX_SYNC_BYTES, PeerMsg, PresenceSnapshot, write_msg,
 };
 use tokio::io::{AsyncWriteExt, duplex};
 
@@ -53,6 +53,8 @@ async fn messages_round_trip() {
         PeerMsg::Sync(vec![1, 2, 3]),
         PeerMsg::Sync(Vec::new()),
         PeerMsg::Presence(PresenceSnapshot::default()),
+        PeerMsg::GateDrop(GateReason::NotAllowed),
+        PeerMsg::GateDrop(GateReason::Unverifiable),
     ];
     let sent = msgs.clone();
     tokio::spawn(async move {
@@ -100,6 +102,19 @@ async fn an_oversized_frame_header_is_refused_before_its_body_arrives() {
 }
 
 #[tokio::test]
+async fn a_gate_drop_is_a_small_frame_and_padding_is_refused() {
+    // The `GateDrop` tag, then `NotAllowed`, then one byte too many.
+    assert_eq!(
+        read_raw(frame(&[2, 1])).await.unwrap(),
+        PeerMsg::GateDrop(GateReason::NotAllowed)
+    );
+    assert!(matches!(
+        read_raw(frame(&[2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])).await,
+        Err(FrameError::TooLarge { .. })
+    ));
+}
+
+#[tokio::test]
 async fn presence_over_4_kib_is_refused() {
     let mut big = presence();
     big.characters[0].name = "x".repeat(MAX_PRESENCE_FRAME);
@@ -119,7 +134,7 @@ async fn presence_over_4_kib_is_refused() {
 
 #[tokio::test]
 async fn an_unknown_message_type_is_refused() {
-    for tag in [2u8, 9, 0x7f, 0x80] {
+    for tag in [3u8, 9, 0x7f, 0x80] {
         assert!(
             matches!(
                 read_raw(frame(&[tag, 0, 0])).await,

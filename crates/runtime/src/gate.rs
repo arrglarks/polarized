@@ -15,17 +15,19 @@
 //!   CCP's keys couldn't be reached and no grace applied;
 //! - otherwise `NotAllowed`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use polarized_core::AccessPolicy;
 use polarized_net::{BoxFuture, GateReason, GateStep};
+use polarized_store::StoreError;
 use tokio::sync::Mutex;
 
 use crate::affiliation::{
-    AffiliationCache, AffiliationLookup, Checked, LookedUp, LookupUnreachable, Verdict,
+    AFFILIATION_FRESH_FOR, AffiliationCache, AffiliationLookup, Checked, LookedUp,
+    LookupUnreachable, Verdict,
 };
 
 /// How long checking a peer's tokens may take before the peer counts as
@@ -135,27 +137,118 @@ impl MapGate {
         PeerGate {
             map: self.clone(),
             checker: self.services.token_checker(),
-            characters,
-            passing: Vec::new(),
+            own: characters,
+            passing: Passing::default(),
+            fresh_until: None,
         }
+    }
+
+    /// Checks `character_ids` against the policy in one batch for the map,
+    /// through its cache (spec #185 §3, §5.3). `None` if the cache can't be
+    /// opened or saved, or the check took over [`GATE_CHECK_TIMEOUT`].
+    pub async fn recheck(&self, character_ids: Vec<u64>) -> Option<Rechecked> {
+        let checked = tokio::time::timeout(GATE_CHECK_TIMEOUT, self.check(&character_ids))
+            .await
+            .ok()?
+            .ok()?;
+        let next_in = next_recheck_in(&checked, self.services.now());
+        Some(Rechecked { checked, next_in })
+    }
+
+    /// Checks `character_ids` through the map's cache, opening it first if
+    /// needed.
+    async fn check(&self, character_ids: &[u64]) -> Result<BTreeMap<u64, Checked>, StoreError> {
+        let now = self.services.now();
+        let mut slot = self.cache.lock().await;
+        if slot.is_none() {
+            *slot = Some(AffiliationCache::open(&self.map_dir)?);
+        }
+        let cache = slot.as_mut().expect("opened above");
+        cache
+            .check(
+                self.services.affiliations(),
+                &self.policy,
+                character_ids,
+                now,
+            )
+            .await
+    }
+
+    /// How long until a check whose entries are fresh until `fresh_until`
+    /// is due again.
+    pub fn due_in(&self, fresh_until: SystemTime) -> Duration {
+        fresh_until
+            .duration_since(self.services.now())
+            .unwrap_or_default()
+            .max(RECHECK_AT_MOST_EVERY)
     }
 }
 
+/// How soon a re-check runs again when ESI couldn't be reached for one.
+pub const RECHECK_RETRY: Duration = Duration::from_secs(5 * 60);
+
+/// The shortest time between two re-checks of a map.
+const RECHECK_AT_MOST_EVERY: Duration = Duration::from_secs(60);
+
+/// The result of one re-check of a map's characters.
+pub(crate) struct Rechecked {
+    pub checked: BTreeMap<u64, Checked>,
+    /// When the next re-check is due: once the first of these entries goes
+    /// stale, or after [`RECHECK_RETRY`] if any couldn't be checked.
+    pub next_in: Duration,
+}
+
+/// When the next re-check of `checked` (at `now`) is due.
+fn next_recheck_in(checked: &BTreeMap<u64, Checked>, now: SystemTime) -> Duration {
+    let unchecked = checked
+        .values()
+        .any(|c| c.in_grace || c.verdict == Verdict::Unverifiable);
+    if unchecked {
+        return RECHECK_RETRY;
+    }
+    checked
+        .values()
+        .filter_map(|c| c.affiliation)
+        .map(|a| a.fresh_until.duration_since(now).unwrap_or_default())
+        .min()
+        .unwrap_or(AFFILIATION_FRESH_FOR)
+        .max(RECHECK_AT_MOST_EVERY)
+}
+
+/// A peer's gate characters that pass, shared by its session and the
+/// map's network task: only their presence is taken (spec #185 §5.5).
+pub(crate) type Passing = Arc<std::sync::Mutex<BTreeSet<u64>>>;
+
 /// The gate side of one peer session: the handshake's gate step, and later
-/// (#193, #194) the session's renewals and re-checks, with the same token
-/// check so owners stay pinned.
+/// (#193) the session's renewals, with the same token check so owners stay
+/// pinned. The network task re-checks the passing characters (#194).
 pub(crate) struct PeerGate {
     map: MapGate,
     checker: Box<dyn GateTokenCheck>,
-    characters: Vec<u64>,
-    /// The peer's characters that passed the last check.
-    passing: Vec<u64>,
+    /// This member's characters shown to the peer.
+    own: Vec<u64>,
+    /// The peer's characters that pass.
+    passing: Passing,
+    /// When the first of the passing characters' checks goes stale.
+    fresh_until: Option<SystemTime>,
 }
 
 impl PeerGate {
+    /// The peer's passing characters, shared with the network task.
+    pub fn passing(&self) -> Passing {
+        self.passing.clone()
+    }
+
+    /// When the peer's characters are due for a re-check, from the
+    /// handshake's check.
+    pub fn due_in(&self) -> Duration {
+        self.fresh_until
+            .map_or(AFFILIATION_FRESH_FOR, |at| self.map.due_in(at))
+    }
+
     async fn own_tokens(&self) -> Vec<String> {
         let mut tokens = Vec::new();
-        for &id in &self.characters {
+        for &id in &self.own {
             if let Some(token) = self.map.services.own_token(id).await {
                 tokens.push(token);
             }
@@ -175,29 +268,46 @@ impl PeerGate {
         let checked = if verified.is_empty() {
             BTreeMap::new()
         } else {
-            let now = self.map.services.now();
-            let mut slot = self.map.cache.lock().await;
-            if slot.is_none() {
-                let cache = AffiliationCache::open(&self.map.map_dir)
-                    .map_err(|_| GateReason::Unverifiable)?;
-                *slot = Some(cache);
-            }
-            let cache = slot.as_mut().expect("opened above");
-            cache
-                .check(
-                    self.map.services.affiliations(),
-                    &self.map.policy,
-                    &verified,
-                    now,
-                )
+            self.map
+                .check(&verified)
                 .await
                 .map_err(|_| GateReason::Unverifiable)?
         };
         let verdict = decide(&rejected, &checked);
         if let Ok(passing) = &verdict {
-            self.passing.clone_from(passing);
+            *self.passing.lock().unwrap_or_else(|e| e.into_inner()) =
+                passing.iter().copied().collect();
+            self.fresh_until = passing
+                .iter()
+                .filter_map(|id| checked.get(id)?.affiliation)
+                .map(|a| a.fresh_until)
+                .min();
         }
         verdict
+    }
+}
+
+/// What a re-check means for one peer whose passing characters were
+/// `passing`: the characters that pass now, or why none do. Characters
+/// not in `checked` (switched on since the re-check started) keep passing.
+pub(crate) fn recheck_peer(
+    passing: &BTreeSet<u64>,
+    checked: &BTreeMap<u64, Checked>,
+) -> Result<BTreeSet<u64>, GateReason> {
+    let failing: BTreeMap<u64, Checked> = passing
+        .iter()
+        .filter_map(|id| Some((*id, *checked.get(id)?)))
+        .filter(|(_, c)| c.verdict != Verdict::Passes)
+        .collect();
+    let still: BTreeSet<u64> = passing
+        .iter()
+        .copied()
+        .filter(|id| !failing.contains_key(id))
+        .collect();
+    if still.is_empty() {
+        Err(decide(&[], &failing).expect_err("none of them pass"))
+    } else {
+        Ok(still)
     }
 }
 

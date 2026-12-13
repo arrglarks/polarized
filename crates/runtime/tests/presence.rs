@@ -140,7 +140,7 @@ impl FakePeer {
         loop {
             match self.reader.read().await {
                 Ok(PeerMsg::Presence(snapshot)) => return Some(snapshot),
-                Ok(PeerMsg::Sync(_)) => {}
+                Ok(PeerMsg::Sync(_) | PeerMsg::GateDrop(_)) => {}
                 Err(_) => return None,
             }
         }
