@@ -966,8 +966,8 @@ pub struct UnknownSystem {
     /// hole type's, else one a member set by hand (#171). `null` when
     /// neither gives one; a K162 leads back to wherever the hole at the
     /// other end came from, so it gives none.
-    pub leads_to: Option<String>,
-    /// Whether `leads_to` comes from the hole type, so it can't be set by
+    pub class: Option<String>,
+    /// Whether `class` comes from the hole type, so it can't be set by
     /// hand: the panel's class control is disabled.
     pub class_from_hole_type: bool,
     /// When the signature was first added: the wormhole's first seen.
@@ -1080,8 +1080,8 @@ impl From<SignatureGroup> for polarized_runtime::SignatureGroup {
 pub struct Static {
     /// The hole type, such as `N062`.
     pub code: String,
-    /// The short class it leads to, as in [`SystemCard::class`].
-    pub leads_to: Option<String>,
+    /// The short class it leads into, as in [`SystemCard::class`].
+    pub class: Option<String>,
 }
 
 /// A connection between two systems on the map.
@@ -1151,8 +1151,8 @@ pub struct HoleTypeDetails {
     pub max_mass_kg: Kilograms,
     /// The heaviest ship that fits through.
     pub max_jump_mass_kg: Kilograms,
-    /// The short class it leads to, as in [`SystemCard::class`].
-    pub leads_to: Option<String>,
+    /// The short class it leads into, as in [`SystemCard::class`].
+    pub class: Option<String>,
     /// The biggest ships it lets through, from `max_jump_mass_kg`.
     pub size: Size,
 }

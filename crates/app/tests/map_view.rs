@@ -163,7 +163,7 @@ async fn cards_show_what_static_data_says_about_each_system() {
     let statics: Vec<_> = j
         .statics
         .iter()
-        .map(|s| (s.code.as_str(), s.leads_to.as_deref()))
+        .map(|s| (s.code.as_str(), s.class.as_deref()))
         .collect();
     assert_eq!(statics, [("E545", Some("NS")), ("N062", Some("C5"))]);
     assert_eq!(j.effect, None);

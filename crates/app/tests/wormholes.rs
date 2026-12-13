@@ -122,7 +122,7 @@ async fn a_hole_type_gives_a_countdown_from_first_seen() {
     assert_eq!(details.lifetime_minutes, 24 * 60);
     assert_eq!(details.max_mass_kg.0, 3_300_000_000);
     assert_eq!(details.max_jump_mass_kg.0, 2_000_000_000);
-    assert_eq!(details.leads_to.as_deref(), Some("C5"));
+    assert_eq!(details.class.as_deref(), Some("C5"));
     shell.shutdown().await;
 }
 
@@ -191,7 +191,7 @@ async fn a_k162_takes_its_lifetime_from_the_other_end() {
     let k162 = both.a_wormhole.details.unwrap();
     assert_eq!(k162.lifetime_minutes, 24 * 60);
     // The K162 in J105443 leads back to J123555, a C2.
-    assert_eq!(k162.leads_to.as_deref(), Some("C2"));
+    assert_eq!(k162.class.as_deref(), Some("C2"));
     shell.shutdown().await;
 }
 
@@ -463,7 +463,7 @@ async fn an_unknown_systems_hole_type_and_reports_are_set_from_its_panel() {
 
     let u = unknown(&shell).await;
     assert_eq!(u.hole_type.as_deref(), Some("H296"));
-    assert_eq!(u.leads_to.as_deref(), Some("C5"));
+    assert_eq!(u.class.as_deref(), Some("C5"));
     let eol = u.reported.eol.expect("EOL was reported");
     assert_eq!(u.reported.mass.map(|m| m.mass), Some(MassState::Critical));
     // A reported EOL sets the lifetime to four hours from the report.
@@ -477,7 +477,7 @@ async fn an_unknown_systems_hole_type_and_reports_are_set_from_its_panel() {
         .unwrap();
     let u = unknown(&shell).await;
     assert_eq!(u.hole_type, None);
-    assert_eq!(u.leads_to, None);
+    assert_eq!(u.class, None);
     shell.shutdown().await;
 }
 
@@ -496,7 +496,7 @@ async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none(
 
     set_class(Some("C3")).await.unwrap();
     let u = unknown(&shell).await;
-    assert_eq!(u.leads_to.as_deref(), Some("C3"));
+    assert_eq!(u.class.as_deref(), Some("C3"));
     assert!(!u.class_from_hole_type);
     assert_eq!(u.estimate, None, "a hand-set class gives no estimate");
 
@@ -506,7 +506,7 @@ async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none(
         .await
         .unwrap();
     let u = unknown(&shell).await;
-    assert_eq!(u.leads_to.as_deref(), Some("C5"));
+    assert_eq!(u.class.as_deref(), Some("C5"));
     assert!(u.class_from_hole_type);
 
     // A K162 gives none, so the hand-set class counts again.
@@ -515,12 +515,12 @@ async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none(
         .await
         .unwrap();
     let u = unknown(&shell).await;
-    assert_eq!(u.leads_to.as_deref(), Some("C3"));
+    assert_eq!(u.class.as_deref(), Some("C3"));
     assert!(!u.class_from_hole_type);
 
     // "not known" clears it.
     set_class(None).await.unwrap();
-    assert_eq!(unknown(&shell).await.leads_to, None);
+    assert_eq!(unknown(&shell).await.class, None);
     shell.shutdown().await;
 }
 
@@ -539,7 +539,7 @@ async fn an_unknown_system_takes_only_real_classes_and_real_signatures() {
         .await
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::InvalidArgument);
-    assert_eq!(unknown(&shell).await.leads_to, None);
+    assert_eq!(unknown(&shell).await.class, None);
     shell.shutdown().await;
 }
 

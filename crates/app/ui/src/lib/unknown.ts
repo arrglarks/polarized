@@ -8,13 +8,13 @@ import { unknownKey } from "./layout";
 
 /** The badge: the class it leads into, or `?` if not known. */
 export function ghostBadge(u: UnknownSystem): string {
-  return u.leads_to ?? "?";
+  return u.class ?? "?";
 }
 
 /** The second line: the hole type (or `type ?`), then `→ <class>` if known. */
 export function ghostType(u: UnknownSystem): string {
   const type = u.hole_type ?? "type ?";
-  return u.leads_to === null ? type : `${type} → ${u.leads_to}`;
+  return u.class === null ? type : `${type} → ${u.class}`;
 }
 
 /**

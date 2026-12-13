@@ -135,7 +135,7 @@ describe("unknown systems", () => {
     system: NEXT,
     sig_id: "ABC-123",
     hole_type: null,
-    leads_to: null,
+    class: null,
     class_from_hole_type: false,
     first_seen: 0,
     expires_at: 1000,
