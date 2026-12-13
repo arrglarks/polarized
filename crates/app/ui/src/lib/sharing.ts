@@ -4,12 +4,14 @@
  * out here against the 1 s clock.
  */
 import { agoText } from "./ago";
+import { gatedWithoutCharacterText } from "./characters";
 import { nameOrId } from "./verdict";
 import type {
   EntityName,
   GateCharacterLine,
   GateStanding,
   MapEntry,
+  MapId,
   PeerLine,
   PeerRefusal,
   TorState,
@@ -48,7 +50,10 @@ export function peerStateText(state: PeerLine, now: number): string {
     case "Unreachable":
       return `unreachable since ${agoText(state.since, now)}`;
     case "Refused":
-      return `refused: ${refusalText(state.reason)}`;
+      // Not the peer's doing: this member had no gate token to show it.
+      return state.reason.kind === "NoGateToken"
+        ? `not synced: ${refusalText(state.reason)}`
+        : `refused: ${refusalText(state.reason)}`;
     case "Dropped": {
       const minutes = Math.ceil((state.retry_at - now) / 60_000);
       return minutes > 0
@@ -120,12 +125,32 @@ export function refusalText(refusal: PeerRefusal): string {
         case "Unverifiable":
           return "its characters couldn't be checked with EVE's servers";
       }
+    case "NoGateToken":
+      return "none of your characters switched on for this map could get a gate token from EVE's login server; trying again";
   }
 }
 
 /** Why some peer of a map won't sync, as a sentence for the map. */
 export function mapRefusalText(refusal: PeerRefusal): string {
-  return `A peer refused: ${refusalText(refusal)}.`;
+  const text = refusalText(refusal);
+  // Not a peer's doing, so not "A peer refused".
+  if (refusal.kind === "NoGateToken") return `${text[0].toUpperCase()}${text.slice(1)}.`;
+  return `A peer refused: ${text}.`;
+}
+
+/**
+ * The red line on a map's waiting screen, if any: a gated map with no
+ * character switched on (`gatedMapsWithoutCharacter`, from the `characters`
+ * topic) can't sync at all, so that comes before any peer's refusal.
+ */
+export function waitingTroubleText(
+  map: MapEntry,
+  gatedMapsWithoutCharacter: MapId[],
+): string | null {
+  if (gatedMapsWithoutCharacter.includes(map.map_id)) {
+    return gatedWithoutCharacterText(map.name);
+  }
+  return map.refusal ? mapRefusalText(map.refusal) : null;
 }
 
 /** When a peer last synced, such as "synced 2 min ago" or "not synced yet". */

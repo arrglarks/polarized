@@ -118,6 +118,11 @@ impl FakeEsi {
         self.world().no_gate_login.insert(character);
     }
 
+    /// `character`'s gate login hands out tokens again.
+    fn regain_gate_login(&self, character: u64) {
+        self.world().no_gate_login.remove(&character);
+    }
+
     fn move_clock_ahead(&self, by: Duration) {
         self.world().ahead += by;
     }
@@ -895,6 +900,85 @@ async fn switching_off_the_last_character_disconnects_and_switching_one_on_recon
     b.installation.shutdown().await.unwrap();
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_joiner_with_no_character_switched_on_does_not_dial_until_one_is() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[]).await;
+    let addr_a = address(&map_a).await;
+
+    tokio::time::sleep(REDIAL_INTERVAL * 3).await;
+    assert!(map_a.peers().is_empty(), "A never heard from B");
+    assert_eq!(refused(&map_b, &addr_a), None);
+
+    map_b.set_switch(BEE, true).await.unwrap();
+    wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
+    converge(&[&map_a, &map_b]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_member_that_starts_with_no_character_switched_on_neither_dials_nor_accepts_until_one_is()
+{
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = connected(&network, &dirs, &[BEE]).await;
+    let (addr_a, addr_b) = (address(&map_a).await, address(&map_b).await);
+    map_b.set_switch(BEE, false).await.unwrap();
+    wait_for_peer(&map_a, &addr_b, Kind::Unreachable).await;
+
+    // B restarts with no character switched on; A keeps dialing it.
+    let map_id = map_b.map_id();
+    b.installation.shutdown().await.unwrap();
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = b.installation.member(map_id).unwrap();
+    assert!(map_b.switched_on().is_empty());
+    add_system(&map_a, 31000002).await;
+    tokio::time::sleep(REDIAL_INTERVAL * 3).await;
+    // No handshake got as far as the gate step either way.
+    assert!(common::peer_is(&map_a, &addr_b, Kind::Unreachable));
+    assert_eq!(refused(&map_b, &addr_a), None);
+    assert_eq!(systems(&map_b).await, [31000001]);
+
+    map_b.set_switch(CEE, true).await.unwrap();
+    wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
+    converge(&[&map_a, &map_b]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_member_none_of_whose_characters_gets_a_gate_token_says_so_and_syncs_once_one_does() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    // As when BEE's gate login is revoked or EVE SSO can't be reached.
+    b.esi.lose_gate_login(BEE);
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    let addr_a = address(&map_a).await;
+
+    wait_for_refusal(&map_b, &addr_a, RefusalReason::NoGateToken).await;
+    // A was never shown an empty set of tokens, so it refused nobody.
+    tokio::time::sleep(REDIAL_INTERVAL * 2).await;
+    assert_eq!(refused(&map_b, &addr_a), Some(RefusalReason::NoGateToken));
+    assert!(
+        map_a
+            .peers()
+            .values()
+            .all(|p| !matches!(p.state, PeerState::Refused(_))),
+        "{:?}",
+        map_a.peers()
+    );
+
+    b.esi.regain_gate_login(BEE);
+    wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
+    converge(&[&map_a, &map_b]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
 // Gate tokens during the session (ADR 0014).
 
 /// One of a member's characters, online, as its presence.
@@ -1030,9 +1114,8 @@ async fn a_lapsed_token_drops_its_character_and_then_the_peer() {
     b.esi.lose_gate_login(BEE);
     tokio::time::sleep(TOKEN_LIFETIME + SKEW).await;
     let addr_b = address(&map_b).await;
-    let bad = RefusalReason::TheirCharactersRefused(GateReason::BadToken);
-    wait_for_refusal(&map_a, &addr_b, bad).await;
-    // Reported as a drop, as a re-check's drop is.
+    // Reported as a drop, as a re-check's drop is. (A's redials since then
+    // fail without a gate refusal: B has no token to show.)
     let dropped = common::next_matching(&mut status_a, "B to be dropped", |s| {
         matches!(s, Status::PeerDropped { .. })
     })

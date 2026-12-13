@@ -178,10 +178,10 @@ impl Network {
             .map(|gate| start + gate.timing().fresh_for());
         let mut in_grace = false;
         let mut switches = self.member.switches_changed();
-        // Switching off a gated map's last character disconnects this
-        // member from it (ADR 0014) until one is switched on again.
-        // (A member that never had one still dials, and is refused.)
-        let mut disconnected = false;
+        // A gated map's member with no character switched on for it is
+        // disconnected from it (ADR 0014) until one is switched on: from the
+        // start, or once it switches off its last one.
+        let mut disconnected = self.gate.is_some() && self.member.switched_on().is_empty();
         loop {
             let next_dial = peers.values().filter_map(|p| p.next_dial).min();
             tokio::select! {
@@ -1005,6 +1005,7 @@ impl From<Refusal> for RefusalReason {
             }
             Refusal::GateRefusedUs(reason) => RefusalReason::OurCharactersRefused(reason),
             Refusal::GateRefusedPeer(reason) => RefusalReason::TheirCharactersRefused(reason),
+            Refusal::NoGateToken => RefusalReason::NoGateToken,
         }
     }
 }

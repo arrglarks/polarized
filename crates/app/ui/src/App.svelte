@@ -4,6 +4,7 @@
     commands,
     events,
     type ActiveMapView,
+    type Characters,
     type Installation,
     type MapId,
     type Maps,
@@ -20,16 +21,22 @@
   import Notices from "./lib/Notices.svelte";
   import PeersMenu from "./lib/PeersMenu.svelte";
   import UndoToast from "./lib/UndoToast.svelte";
-  import { mapRefusalText, torHelp, torText } from "./lib/sharing";
+  import { torHelp, torText, waitingTroubleText } from "./lib/sharing";
   import { subscribe } from "./lib/topic";
 
   let installation = $state.raw<Installation | null>(null);
   let maps = $state.raw<Maps | null>(null);
   let mapView = $state.raw<ActiveMapView | null>(null);
+  let characters = $state.raw<Characters | null>(null);
   let dialog = $state<"create" | "rename" | "join" | "leave" | null>(null);
   let notices: Notices;
 
   const activeMap = $derived(maps?.maps.find((m) => m.active) ?? null);
+  const waitingTrouble = $derived(
+    activeMap
+      ? waitingTroubleText(activeMap, characters?.gated_maps_without_character ?? [])
+      : null,
+  );
 
   onMount(() => {
     const stops = [
@@ -44,6 +51,13 @@
         events.activeMapView,
         commands.getActiveMapView,
         (v) => (mapView = v),
+        failed,
+      ),
+      // Whether a gated map has no character switched on.
+      subscribe(
+        events.characters,
+        commands.getCharacters,
+        (v) => (characters = v),
         failed,
       ),
       // Tor's retry countdown.
@@ -120,8 +134,8 @@
             as one is online and Tor is connected. It can't be edited until
             then.
           </p>
-          {#if activeMap.refusal}
-            <p class="refusal">{mapRefusalText(activeMap.refusal)}</p>
+          {#if waitingTrouble}
+            <p class="refusal">{waitingTrouble}</p>
           {/if}
         </div>
       {:else if mapView?.map}

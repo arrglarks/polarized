@@ -243,6 +243,10 @@ pub enum PeerRefusal {
     /// In a gated map, this member refused every one of the peer's gate
     /// characters.
     TheirCharactersRefused { gate: GateRefusal },
+    /// In a gated map, none of this member's characters switched on for it
+    /// could get a gate token (a revoked gate login, or EVE SSO out of
+    /// reach), so it showed the peer none. Not the peer's doing.
+    NoGateToken,
 }
 
 /// Why a gated map's member refused all of a peer's gate characters.
@@ -281,6 +285,7 @@ impl From<polarized_runtime::RefusalReason> for PeerRefusal {
             RefusalReason::TheirCharactersRefused(r) => {
                 Self::TheirCharactersRefused { gate: r.into() }
             }
+            RefusalReason::NoGateToken => Self::NoGateToken,
         }
     }
 }

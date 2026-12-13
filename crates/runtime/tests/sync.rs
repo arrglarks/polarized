@@ -481,7 +481,7 @@ async fn an_invite_with_an_edited_policy_is_refused_as_not_a_member() {
     let a = Node::open(&network, &dirs, "a").await;
     let map_a = a
         .installation
-        .create_gated_map_for(name("Chain"), policy(98_000_001), &[])
+        .create_gated_map_for(name("Chain"), policy(98_000_001), &[90_000_001])
         .await
         .unwrap();
     let real = map_a.invite().await.unwrap();
@@ -496,7 +496,12 @@ async fn an_invite_with_an_edited_policy_is_refused_as_not_a_member() {
     .with_policy(policy(98_000_002));
 
     let b = Node::open(&network, &dirs, "b").await;
-    let map_b = b.installation.join(edited).await.unwrap();
+    // Each with a character switched on, or neither would sync (ADR 0014).
+    let map_b = b
+        .installation
+        .join_switched_on(edited, &[90_000_001])
+        .await
+        .unwrap();
     wait_for_peer(&map_b, &addr_a, Kind::Refused).await;
     assert_eq!(
         map_b.peers()[&addr_a].state,

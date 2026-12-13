@@ -782,6 +782,56 @@ async fn gate_refusals_do_not_make_the_listener_back_off() {
 }
 
 #[tokio::test]
+async fn a_dialer_with_no_gate_token_ends_the_handshake_without_showing_an_empty_set() {
+    let (d, mut l) = gated_pair().await;
+    let mut d_gate = FakeGate::with_tokens(Vec::new(), Ok(vec![2]));
+    let mut l_gate = FakeGate::passing(&[1]);
+    let e = epoch(1, 5);
+    let (dialed, accepted) =
+        gated_handshake(&d, &mut d_gate, Some(e), &mut l, &mut l_gate, Some(e)).await;
+    assert!(
+        matches!(
+            &dialed,
+            Err(HandshakeError::Refused { peer, refusal: Refusal::NoGateToken })
+                if peer == l.membership.onion_addr()
+        ),
+        "{dialed:?}"
+    );
+    // The listener sees an ordinary failed handshake, not a gate refusal.
+    assert!(
+        matches!(accepted, Err(HandshakeError::Frame(_))),
+        "{accepted:?}"
+    );
+    assert!(
+        l_gate.checked().is_empty(),
+        "no tokens reached the listener"
+    );
+}
+
+#[tokio::test]
+async fn a_listener_with_no_gate_token_ends_the_handshake_without_showing_an_empty_set() {
+    let (d, mut l) = gated_pair().await;
+    let mut d_gate = FakeGate::passing(&[1]);
+    let mut l_gate = FakeGate::with_tokens(Vec::new(), Ok(vec![2]));
+    let e = epoch(1, 5);
+    let (dialed, accepted) =
+        gated_handshake(&d, &mut d_gate, Some(e), &mut l, &mut l_gate, Some(e)).await;
+    assert!(
+        matches!(
+            &accepted,
+            Err(HandshakeError::Refused { peer, refusal: Refusal::NoGateToken })
+                if peer == d.membership.onion_addr()
+        ),
+        "{accepted:?}"
+    );
+    assert!(
+        matches!(dialed, Err(HandshakeError::Frame(_))),
+        "{dialed:?}"
+    );
+    assert!(d_gate.checked().is_empty(), "no tokens reached the dialer");
+}
+
+#[tokio::test]
 async fn a_member_with_the_most_characters_and_the_largest_tokens_shows_them_all() {
     let (d, mut l) = gated_pair().await;
     let tokens: Vec<String> = (0..MAX_GATE_CHARACTERS)
