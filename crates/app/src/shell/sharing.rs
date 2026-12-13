@@ -6,12 +6,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use polarized_net_arti::TorStatus;
-use polarized_runtime::{JoinError, LeaveError, MapId, Member, Offline, PeerState, Transport};
+use polarized_runtime::{
+    AFFILIATION_GRACE, Checked, GateReason, JoinError, LeaveError, MapId, Member, Offline,
+    PeerState, RefusalReason, Transport, Verdict,
+};
 use tokio::sync::watch;
 
+use super::names::EsiNames;
 use super::{Model, Shared, Shell, Sink};
 use crate::error::{CommandError, ErrorKind};
-use crate::topic::{self, MapEntry, Notice, PeerEntry, PeerLine, TorState, UiMapId};
+use crate::topic::{
+    self, CharacterId, EntityName, GateCharacterLine, GateStanding, MapEntry, Notice, PeerEntry,
+    PeerLine, PeersGate, PolicyKind, PolicyName, TorState, UiMapId,
+};
 
 /// How long [`Shell::copy_invite`] waits for the map's onion service to come
 /// up, since the invite starts with its address. Tor creates the address
@@ -180,8 +187,10 @@ impl<S: Sink> Shared<S> {
                     known_peers: 0,
                     last_synced_at: None,
                     refusal: None,
+                    gated: false,
                 };
                 if let Some(member) = self.installation.member(id) {
+                    entry.gated = member.policy().is_some();
                     let peers = member.peers();
                     entry.known_peers = count(member.known_peers().len());
                     entry.reachable_peers = count(
@@ -207,15 +216,21 @@ impl<S: Sink> Shared<S> {
     }
 
     /// The `active_map_peers` topic: the active map's known peers and any
-    /// other peer it has dealt with, by address.
+    /// other peer it has dealt with, by address, and for a gated map how it
+    /// is gated and each peer's gate characters. Names not known yet are
+    /// asked for, and the topic is pushed again once they arrive.
     pub(super) fn peers_topic(&self, model: &Model) -> topic::ActiveMapPeers {
         let Some(member) = model.active.and_then(|id| self.installation.member(id)) else {
             return topic::ActiveMapPeers {
                 map_id: model.active.map(Into::into),
                 peers: Vec::new(),
+                gate: None,
             };
         };
+        let mut names = self.esi_names();
         let statuses = member.peers();
+        let dropped = member.dropped_peers();
+        let mut gate_characters = member.peer_gate_characters();
         let mut addresses: BTreeSet<_> = member.known_peers().into_iter().collect();
         addresses.extend(statuses.keys().cloned());
         let peers = addresses
@@ -227,22 +242,68 @@ impl<S: Sink> Shared<S> {
                     Some(PeerState::Unreachable { since }) => PeerLine::Unreachable {
                         since: since.into(),
                     },
+                    Some(PeerState::Refused(RefusalReason::TheirCharactersRefused(
+                        GateReason::NotAllowed,
+                    ))) if dropped.contains_key(&address) => PeerLine::Dropped {
+                        retry_at: dropped[&address].retry_at.into(),
+                    },
                     Some(PeerState::Refused(reason)) => PeerLine::Refused {
                         reason: reason.into(),
                     },
+                    // Such as after a restart, until it is dialed again.
+                    _ if dropped.contains_key(&address) => PeerLine::Dropped {
+                        retry_at: dropped[&address].retry_at.into(),
+                    },
                     _ => PeerLine::Connecting,
                 };
+                let characters = gate_characters
+                    .remove(&address)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(id, checked)| gate_character(&mut names, id, checked))
+                    .collect();
                 PeerEntry {
                     short_address: short(address.as_str()),
                     address: address.as_str().to_owned(),
                     state,
                     synced_at: status.and_then(|s| s.synced_at).map(Into::into),
+                    characters,
                 }
             })
             .collect();
+        let gate = member.policy().map(|policy| {
+            let policy = policy
+                .corp_ids()
+                .iter()
+                .map(|id| (*id, PolicyKind::Corporation))
+                .chain(
+                    policy
+                        .alliance_ids()
+                        .iter()
+                        .map(|id| (*id, PolicyKind::Alliance)),
+                )
+                .map(|(id, kind)| PolicyName {
+                    id,
+                    kind,
+                    name: names.get(id.into()),
+                })
+                .collect();
+            let shown_as = self
+                .characters
+                .list()
+                .into_iter()
+                .filter(|c| member.is_switched_on(c.id))
+                .map(|c| c.name)
+                .collect();
+            PeersGate { policy, shown_as }
+        });
+        if names.waiting() {
+            self.names_wanted.notify_one();
+        }
         topic::ActiveMapPeers {
             map_id: Some(member.map_id().into()),
             peers,
+            gate,
         }
     }
 
@@ -265,6 +326,36 @@ pub(super) async fn push_tor<S: Sink>(shared: Arc<Shared<S>>, mut tor: watch::Re
             model.tor = state;
             shared.sink.emit(&model.installation());
         }
+    }
+}
+
+/// A peer's gate character `id` as this member last `checked` it, with
+/// the names known so far.
+fn gate_character(names: &mut EsiNames, id: u64, checked: Checked) -> GateCharacterLine {
+    let affiliation = checked.affiliation;
+    let mut entity = |id: u32| EntityName {
+        id,
+        name: names.get(id.into()),
+    };
+    let corporation = affiliation.map(|a| entity(a.corporation_id));
+    let alliance = affiliation.and_then(|a| a.alliance_id).map(entity);
+    let gate = match (checked.verdict, affiliation) {
+        (Verdict::Passes, Some(a)) if checked.in_grace => GateStanding::Grace {
+            checked_at: a.checked_at.into(),
+            until: (a.checked_at + AFFILIATION_GRACE).into(),
+        },
+        (Verdict::Passes, Some(a)) => GateStanding::Passes {
+            checked_at: a.checked_at.into(),
+        },
+        (Verdict::NotAllowed, _) => GateStanding::NotAllowed,
+        (Verdict::Passes | Verdict::Unverifiable, _) => GateStanding::Unverifiable,
+    };
+    GateCharacterLine {
+        character_id: CharacterId(id),
+        name: names.get(id),
+        corporation,
+        alliance,
+        gate,
     }
 }
 

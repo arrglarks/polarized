@@ -64,8 +64,9 @@ describe("switchRows", () => {
     known_peers: 0,
     last_synced_at: null,
     refusal: null,
+    gated: false,
   });
-  const maps = [entry("a", "Corp", false), entry("b", "Home", true)];
+  const maps =[entry("a", "Corp", false), entry("b", "Home", true)];
 
   test("names each map's switch, in the switcher's order", () => {
     const switches = [

@@ -46,14 +46,15 @@ pub struct Affiliations {
     pub expires: Option<SystemTime>,
 }
 
-/// Whether an [`Entity`] is a corporation or an alliance.
+/// Whether an [`Entity`] is a character, a corporation or an alliance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EntityKind {
+    Character,
     Corporation,
     Alliance,
 }
 
-/// A corporation or alliance with its name.
+/// A character, corporation or alliance with its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entity {
     pub id: u32,
@@ -117,7 +118,8 @@ impl Poller {
         Ok(result)
     }
 
-    /// The names of corporations and alliances `ids`. ESI refuses the whole
+    /// The names of characters, corporations and alliances `ids` (others,
+    /// such as systems, are left out). ESI refuses the whole
     /// request if any ID is unknown ([`PublicEsiError::Refused`]).
     pub async fn names(&self, ids: &[u32]) -> Result<Vec<Entity>, PublicEsiError> {
         #[derive(Deserialize)]
@@ -135,6 +137,7 @@ impl Poller {
             .into_iter()
             .filter_map(|n| {
                 let kind = match n.category.as_str() {
+                    "character" => EntityKind::Character,
                     "corporation" => EntityKind::Corporation,
                     "alliance" => EntityKind::Alliance,
                     _ => return None,

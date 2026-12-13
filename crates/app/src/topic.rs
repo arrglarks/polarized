@@ -121,6 +121,8 @@ pub struct MapEntry {
     /// Why some peer won't sync with this member, such as being on another
     /// epoch of the map.
     pub refusal: Option<PeerRefusal>,
+    /// Whether the map is gated (ADR 0014).
+    pub gated: bool,
 }
 
 /// Topic `active_map_peers`: every peer of the active map, by address.
@@ -129,6 +131,18 @@ pub struct ActiveMapPeers {
     /// The active map, or `null` when there are no maps.
     pub map_id: Option<UiMapId>,
     pub peers: Vec<PeerEntry>,
+    /// How the active map is gated, or `null` for an ungated map.
+    pub gate: Option<PeersGate>,
+}
+
+/// How a gated map is gated, as its Peers menu shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PeersGate {
+    /// The access policy, corporations first.
+    pub policy: Vec<PolicyName>,
+    /// The names of this installation's characters switched on for the map:
+    /// what every member is shown of this one. Empty while none is.
+    pub shown_as: Vec<String>,
 }
 
 /// One peer in the [`ActiveMapPeers`] topic.
@@ -141,6 +155,41 @@ pub struct PeerEntry {
     pub state: PeerLine,
     /// When the two last held the same map, since the app started.
     pub synced_at: Option<UtcMillis>,
+    /// In a gated map, the peer's gate characters, each with this member's
+    /// last check of it, in character ID order. Empty for an ungated map,
+    /// and until the peer has shown any.
+    pub characters: Vec<GateCharacterLine>,
+}
+
+/// One of a peer's gate characters, named if ESI could say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct GateCharacterLine {
+    pub character_id: CharacterId,
+    pub name: Option<String>,
+    /// `null` when it was never looked up.
+    pub corporation: Option<EntityName>,
+    pub alliance: Option<EntityName>,
+    pub gate: GateStanding,
+}
+
+/// Where a peer's gate character stands at the gate, as this member last
+/// checked it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum GateStanding {
+    /// It is in the access policy, as ESI said at `checked_at`.
+    Passes { checked_at: UtcMillis },
+    /// ESI can't be reached, so it passes on its check at `checked_at`
+    /// until `until`, the end of the grace period.
+    Grace {
+        checked_at: UtcMillis,
+        until: UtcMillis,
+    },
+    /// It isn't in the access policy: left out of the session.
+    NotAllowed,
+    /// It couldn't be checked: ESI can't be reached, and no recent check
+    /// applies. Left out of the session.
+    Unverifiable,
 }
 
 /// How this member stands with one peer.
@@ -156,6 +205,10 @@ pub enum PeerLine {
     Unreachable { since: UtcMillis },
     /// Reachable, but the two won't sync; `reason` says why.
     Refused { reason: PeerRefusal },
+    /// In a gated map, none of the peer's gate characters is allowed, so
+    /// this member dropped or refused it. It is tried again at `retry_at`,
+    /// and forgotten after 7 days of this.
+    Dropped { retry_at: UtcMillis },
 }
 
 /// Why a peer and this member won't sync. The UI words it.
@@ -308,11 +361,13 @@ pub enum PolicyKind {
     Alliance,
 }
 
-impl From<polarized_esi::EntityKind> for PolicyKind {
-    fn from(kind: polarized_esi::EntityKind) -> Self {
+impl PolicyKind {
+    /// What an ESI entity of `kind` is in a policy; `None` for a character.
+    pub fn of(kind: polarized_esi::EntityKind) -> Option<Self> {
         match kind {
-            polarized_esi::EntityKind::Corporation => Self::Corporation,
-            polarized_esi::EntityKind::Alliance => Self::Alliance,
+            polarized_esi::EntityKind::Character => None,
+            polarized_esi::EntityKind::Corporation => Some(Self::Corporation),
+            polarized_esi::EntityKind::Alliance => Some(Self::Alliance),
         }
     }
 }
@@ -394,13 +449,14 @@ impl From<polarized_runtime::Verdict> for CheckVerdict {
     }
 }
 
-impl From<polarized_esi::Entity> for PolicyEntity {
-    fn from(e: polarized_esi::Entity) -> Self {
-        Self {
+impl PolicyEntity {
+    /// ESI's entity `e` as a policy entry; `None` for a character.
+    pub fn of(e: polarized_esi::Entity) -> Option<Self> {
+        Some(Self {
             id: e.id,
-            kind: e.kind.into(),
+            kind: PolicyKind::of(e.kind)?,
             name: e.name,
-        }
+        })
     }
 }
 

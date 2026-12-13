@@ -182,6 +182,24 @@ async fn names_come_from_universe_names() {
 }
 
 #[tokio::test]
+async fn characters_are_named_too() {
+    let (sso, poller) = setup().await;
+    let arr = u32::try_from(ARR).unwrap();
+    sso.set_name(ARR, FakeCategory::Character, "Arr Glarks");
+
+    let names = poller.names(&[arr]).await.unwrap();
+
+    assert_eq!(
+        names,
+        vec![Entity {
+            id: arr,
+            kind: EntityKind::Character,
+            name: "Arr Glarks".into(),
+        }]
+    );
+}
+
+#[tokio::test]
 async fn an_exact_name_resolves_to_a_corporation_or_alliance() {
     let (sso, poller) = setup().await;
     sso.set_name(CORP.into(), FakeCategory::Corporation, "Hole Dwellers");

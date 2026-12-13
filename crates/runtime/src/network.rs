@@ -126,6 +126,7 @@ impl Network {
     /// aborted, or until the member's actor stops.
     pub async fn run(self) {
         let mut closing = self.closing.clone();
+        self.show_dropped_peers().await;
         let listen = async {
             loop {
                 match self.transport.listen(self.map_id, &self.nickname).await {
@@ -376,6 +377,8 @@ impl Network {
                     reason,
                 });
             }
+            self.member
+                .update_gate_characters(addr, |characters| characters.extend(before));
             let passing = lock(&live.passing);
             presence_changed |= book.keep_only(addr, |id| passing.contains(&id));
         }
@@ -477,6 +480,29 @@ impl Network {
             .map_or(soonest, |at| at.max(soonest))
     }
 
+    /// Shows each dropped peer's last gate characters, as the map's cache
+    /// has them, after a restart: they are shown until it is forgotten.
+    async fn show_dropped_peers(&self) {
+        let Some(gate) = &self.gate else {
+            return;
+        };
+        for (addr, dropped) in self.member.dropped_peers() {
+            let checked = gate.cached(&dropped.characters).await;
+            self.member
+                .update_gate_characters(&addr, |characters| characters.extend(checked));
+        }
+    }
+
+    /// Shows `peer`'s gate characters as a handshake's gate step checked
+    /// them, if it checked any.
+    fn checked_gate_characters(&self, peer: &OnionAddr, check: Option<&LastCheck>) {
+        let Some(check) = check.filter(|c| !c.checked.is_empty()) else {
+            return;
+        };
+        self.member
+            .update_gate_characters(peer, |characters| characters.clone_from(&check.checked));
+    }
+
     /// A gated map's gate side for one new handshake, showing the
     /// characters switched on right now.
     fn peer_gate(&self) -> Option<Box<PeerGate>> {
@@ -507,6 +533,7 @@ impl Network {
         let accepted = match result {
             Ok(accepted) => accepted,
             Err(HandshakeError::Refused { peer, refusal }) => {
+                self.checked_gate_characters(&peer, check.as_ref());
                 let state = PeerState::Refused(refusal.into());
                 self.failed(peers, &peer, state, was_dialed, check.as_ref())
                     .await;
@@ -559,6 +586,7 @@ impl Network {
             .await;
         match opened {
             SessionOutcome::Opened => {
+                self.checked_gate_characters(&peer, check.as_ref());
                 let (gate_close, closed) = oneshot::channel();
                 let entry = peers.entry(peer.clone()).or_default();
                 entry.live = Some(id);
@@ -740,7 +768,11 @@ async fn session(
                 msg = reader.read() => msg,
                 () = sleep_until(lapse) => {
                     let theirs = theirs.as_mut().expect("only gated sessions lapse");
-                    match theirs.lapse() {
+                    let (change, lapsed) = theirs.lapse();
+                    member.update_gate_characters(&peer, |characters| {
+                        characters.retain(|id, _| !lapsed.contains(id));
+                    });
+                    match change {
                         Change::NonePass => {
                             let reason = GateReason::BadToken;
                             return Some(RefusalReason::TheirCharactersRefused(reason));
@@ -776,10 +808,19 @@ async fn session(
                 }
                 Ok(PeerMsg::GateToken { token }) if gated => {
                     let theirs = theirs.as_mut().expect("gated");
-                    theirs.receive(&token).await
+                    let (change, looked_up) = theirs.receive(&token).await;
+                    if let Some((id, checked)) = looked_up {
+                        member.update_gate_characters(&peer, |characters| {
+                            characters.insert(id, checked);
+                        });
+                    }
+                    change
                 }
                 Ok(PeerMsg::GateForget { character_id }) if gated => {
                     let theirs = theirs.as_mut().expect("gated");
+                    member.update_gate_characters(&peer, |characters| {
+                        characters.remove(&character_id);
+                    });
                     theirs.forget(character_id)
                 }
                 // Includes an oversized presence frame, and a gate frame in

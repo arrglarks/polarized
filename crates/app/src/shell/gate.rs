@@ -53,7 +53,7 @@ impl<S: Sink> Shell<S> {
         if found.is_empty() {
             return Err(unknown());
         }
-        Ok(found.into_iter().map(Into::into).collect())
+        Ok(found.into_iter().filter_map(PolicyEntity::of).collect())
     }
 
     /// The corporations and alliances this installation's characters are in,
@@ -204,9 +204,12 @@ async fn look_up(poller: &Poller, characters: &[u64]) -> Result<LookedUp, Lookup
         .await
 }
 
-/// The names of corporations and alliances `ids`. An ID ESI doesn't know is
-/// left out.
-async fn names(poller: &Poller, ids: &[u32]) -> Result<BTreeMap<u32, String>, LookupUnreachable> {
+/// The names of characters, corporations and alliances `ids`. An ID ESI
+/// doesn't know is left out.
+pub(super) async fn names(
+    poller: &Poller,
+    ids: &[u32],
+) -> Result<BTreeMap<u32, String>, LookupUnreachable> {
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }

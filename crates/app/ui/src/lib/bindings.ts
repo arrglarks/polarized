@@ -273,6 +273,8 @@ export type ActiveMapPeers = {
 	/**  The active map, or `null` when there are no maps. */
 	map_id: MapId | null,
 	peers: PeerEntry[],
+	/**  How the active map is gated, or `null` for an ungated map. */
+	gate: PeersGate | null,
 };
 
 /**
@@ -530,6 +532,16 @@ export type FarSystem = {
 	home: boolean,
 };
 
+/**  One of a peer's gate characters, named if ESI could say. */
+export type GateCharacterLine = {
+	character_id: CharacterId,
+	name: string | null,
+	/**  `null` when it was never looked up. */
+	corporation: EntityName | null,
+	alliance: EntityName | null,
+	gate: GateStanding,
+};
+
 /**
  *  A gated invite's access policy and this installation's characters,
  *  each checked against it now.
@@ -557,6 +569,26 @@ export type GateRefusal =
  *  reached, and no recent check applied.
  */
 "Unverifiable";
+
+/**
+ *  Where a peer's gate character stands at the gate, as this member last
+ *  checked it.
+ */
+export type GateStanding = 
+/**  It is in the access policy, as ESI said at `checked_at`. */
+{ kind: "Passes"; checked_at: UtcMillis } | 
+/**
+ *  ESI can't be reached, so it passes on its check at `checked_at`
+ *  until `until`, the end of the grace period.
+ */
+{ kind: "Grace"; checked_at: UtcMillis; until: UtcMillis } | 
+/**  It isn't in the access policy: left out of the session. */
+{ kind: "NotAllowed" } | 
+/**
+ *  It couldn't be checked: ESI can't be reached, and no recent check
+ *  applies. Left out of the session.
+ */
+{ kind: "Unverifiable" };
 
 /**  A hole type's static data. */
 export type HoleTypeDetails = {
@@ -666,6 +698,8 @@ export type MapEntry = {
 	 *  epoch of the map.
 	 */
 	refusal: PeerRefusal | null,
+	/**  Whether the map is gated (ADR 0014). */
+	gated: boolean,
 };
 
 /**
@@ -879,6 +913,12 @@ export type PeerEntry = {
 	state: PeerLine,
 	/**  When the two last held the same map, since the app started. */
 	synced_at: UtcMillis | null,
+	/**
+	 *  In a gated map, the peer's gate characters, each with this member's
+	 *  last check of it, in character ID order. Empty for an ungated map,
+	 *  and until the peer has shown any.
+	 */
+	characters: GateCharacterLine[],
 };
 
 /**  How this member stands with one peer. */
@@ -893,7 +933,13 @@ export type PeerLine =
  */
 { kind: "Unreachable"; since: UtcMillis } | 
 /**  Reachable, but the two won't sync; `reason` says why. */
-{ kind: "Refused"; reason: PeerRefusal };
+{ kind: "Refused"; reason: PeerRefusal } | 
+/**
+ *  In a gated map, none of the peer's gate characters is allowed, so
+ *  this member dropped or refused it. It is tried again at `retry_at`,
+ *  and forgotten after 7 days of this.
+ */
+{ kind: "Dropped"; retry_at: UtcMillis };
 
 /**  Why a peer and this member won't sync. The UI words it. */
 export type PeerRefusal = 
@@ -923,6 +969,17 @@ export type PeerRefusal =
  *  characters.
  */
 { kind: "TheirCharactersRefused"; gate: GateRefusal };
+
+/**  How a gated map is gated, as its Peers menu shows it. */
+export type PeersGate = {
+	/**  The access policy, corporations first. */
+	policy: PolicyName[],
+	/**
+	 *  The names of this installation's characters switched on for the map:
+	 *  what every member is shown of this one. Empty while none is.
+	 */
+	shown_as: string[],
+};
 
 /**  A corporation or alliance with its name, as EVE reports it. */
 export type PolicyEntity = {
