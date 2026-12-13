@@ -144,7 +144,10 @@ pub fn now_secs() -> i64 {
 pub struct Claims {
     #[serde(skip)]
     pub kid: String,
-    pub scp: Vec<String>,
+    /// The scopes: a list in a tracking token, left out of a gate token.
+    /// Tests may set any JSON here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scp: Option<serde_json::Value>,
     pub jti: String,
     pub sub: String,
     pub azp: String,
@@ -169,7 +172,7 @@ impl Claims {
         let now = now_secs();
         Self {
             kid: KEY_ID.into(),
-            scp: crate::SCOPES.iter().map(|s| s.to_string()).collect(),
+            scp: Some(crate::SCOPES.as_slice().into()),
             jti: format!("jti-{character_id}-{now}"),
             sub: format!("CHARACTER:EVE:{character_id}"),
             azp: client_id.into(),
@@ -182,6 +185,14 @@ impl Claims {
             exp: now + i64::from(ACCESS_TOKEN_LIFETIME),
             iat: now,
             iss: crate::jwt::ISSUERS[0].into(),
+        }
+    }
+
+    /// A valid gate token's claims: as [`new`](Self::new), with no `scp`.
+    pub fn gate(client_id: &str, character_id: u64, name: &str) -> Self {
+        Self {
+            scp: None,
+            ..Self::new(client_id, character_id, name)
         }
     }
 

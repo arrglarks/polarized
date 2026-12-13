@@ -187,7 +187,7 @@ const DEFAULT_RETRY: Duration = Duration::from_secs(60);
 pub struct Sso {
     config: SsoConfig,
     http: reqwest::Client,
-    jwks: tokio::sync::Mutex<Option<Jwks>>,
+    jwks: JwksCache,
 }
 
 #[derive(Deserialize)]
@@ -208,16 +208,9 @@ enum TokenRequestError {
 
 impl Sso {
     pub fn new(config: SsoConfig) -> Self {
-        let http = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .timeout(Duration::from_secs(30))
-            .build()
-            .expect("the HTTP client builds");
-        Self {
-            config,
-            http,
-            jwks: tokio::sync::Mutex::new(None),
-        }
+        let http = http_client();
+        let jwks = JwksCache::new(http.clone(), config.jwks_url.clone());
+        Self { config, http, jwks }
     }
 
     pub fn config(&self) -> &SsoConfig {
@@ -349,32 +342,82 @@ impl Sso {
     /// Verifies an access token, fetching the JWKS when it isn't cached or
     /// doesn't have the token's key (CCP may have rotated it).
     async fn verify(&self, token: &str) -> Result<VerifiedToken, JwtError> {
-        let mut cached = self.jwks.lock().await;
-        if let Some(jwks) = cached.as_ref() {
-            match jwt::verify(token, jwks, &self.config.client_id) {
-                Err(JwtError::UnknownKey) => {}
-                result => return result,
-            }
+        self.jwks
+            .check(|jwks| jwt::verify(token, jwks, &self.config.client_id))
+            .await
+            .map_err(|e| match e {
+                JwksError::Jwt(e) => e,
+                JwksError::Fetch(why) => JwtError::Malformed(format!("JWKS fetch: {why}")),
+            })
+    }
+}
+
+/// The HTTP client for EVE SSO.
+pub(crate) fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(30))
+        .build()
+        .expect("the HTTP client builds")
+}
+
+/// CCP's JWKS, fetched when first needed and again when a token names a key
+/// it doesn't have (CCP may have rotated it).
+#[derive(Debug)]
+pub(crate) struct JwksCache {
+    http: reqwest::Client,
+    url: Url,
+    cached: tokio::sync::Mutex<Option<Jwks>>,
+}
+
+/// Why [`JwksCache::check`] failed.
+pub(crate) enum JwksError {
+    Jwt(JwtError),
+    /// The JWKS couldn't be fetched.
+    Fetch(String),
+}
+
+impl JwksCache {
+    pub(crate) fn new(http: reqwest::Client, url: Url) -> Self {
+        Self {
+            http,
+            url,
+            cached: tokio::sync::Mutex::new(None),
         }
-        let jwks = self.fetch_jwks().await?;
-        let result = jwt::verify(token, &jwks, &self.config.client_id);
-        *cached = Some(jwks);
-        result
     }
 
-    async fn fetch_jwks(&self) -> Result<Jwks, JwtError> {
-        let fetch_failed = |e: reqwest::Error| JwtError::Malformed(format!("JWKS fetch: {e}"));
+    /// Runs `check` against the cached JWKS, fetching it first if there is
+    /// none, or again if `check` says the key is unknown.
+    pub(crate) async fn check<T>(
+        &self,
+        check: impl Fn(&Jwks) -> Result<T, JwtError>,
+    ) -> Result<T, JwksError> {
+        let mut cached = self.cached.lock().await;
+        if let Some(jwks) = cached.as_ref() {
+            match check(jwks) {
+                Err(JwtError::UnknownKey) => {}
+                result => return result.map_err(JwksError::Jwt),
+            }
+        }
+        let jwks = self.fetch().await?;
+        let result = check(&jwks);
+        *cached = Some(jwks);
+        result.map_err(JwksError::Jwt)
+    }
+
+    async fn fetch(&self) -> Result<Jwks, JwksError> {
+        let failed = |e: reqwest::Error| JwksError::Fetch(without_url(e));
         let body = self
             .http
-            .get(self.config.jwks_url.clone())
+            .get(self.url.clone())
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
-            .map_err(fetch_failed)?
+            .map_err(failed)?
             .text()
             .await
-            .map_err(fetch_failed)?;
-        Jwks::parse(&body)
+            .map_err(failed)?;
+        Jwks::parse(&body).map_err(|e| JwksError::Fetch(e.to_string()))
     }
 }
 

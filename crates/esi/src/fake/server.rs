@@ -43,6 +43,7 @@ struct FakeState {
     /// Live access token -> character.
     access: BTreeMap<String, u64>,
     esi: EsiState,
+    jwks_fetches: usize,
 }
 
 impl FakeSso {
@@ -178,6 +179,11 @@ impl FakeSso {
         self.lock().down = down;
     }
 
+    /// How many times the JWKS has been fetched.
+    pub fn jwks_fetches(&self) -> usize {
+        self.lock().jwks_fetches
+    }
+
     /// Every refresh token issued so far, oldest first.
     pub fn refresh_tokens_issued(&self) -> Vec<String> {
         self.lock().issued.clone()
@@ -285,7 +291,10 @@ fn lock(state: &Mutex<FakeState>) -> MutexGuard<'_, FakeState> {
 
 fn serve(state: &Mutex<FakeState>, request: &http::Request) -> (&'static str, String) {
     match (request.method.as_str(), request.path()) {
-        ("GET", "/oauth/jwks") => ("200 OK", JWKS.to_string()),
+        ("GET", "/oauth/jwks") => {
+            lock(state).jwks_fetches += 1;
+            ("200 OK", JWKS.to_string())
+        }
         ("POST", "/v2/oauth/token") => token(&mut lock(state), &request.form()),
         ("POST", "/fake/will-log-in") => control(state, &request.form(), will_log_in),
         ("POST", "/fake/character") => control(state, &request.form(), put_character),

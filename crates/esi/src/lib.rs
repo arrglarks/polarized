@@ -51,6 +51,7 @@
 
 mod callback;
 mod characters;
+mod gate;
 mod http;
 pub mod jwt;
 mod keychain;
@@ -63,6 +64,7 @@ mod token;
 pub mod fake;
 
 pub use characters::{CharacterState, CharacterStatus, Characters, LoginPhase, TokenError};
+pub use gate::{GateSession, GateTokenError, GateVerifier};
 pub use keychain::{Keychain, KeychainError, OsKeychain};
 pub use poll::{
     COMPATIBILITY_DATE, DEFAULT_RETRY, DOCKED_LOCATION_INTERVAL, ERROR_LIMIT_FLOOR, EsiConfig,
