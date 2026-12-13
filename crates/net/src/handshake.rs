@@ -4,8 +4,10 @@
 //! D→L  Hello { proto_version, map_id, nonce_D, dialer_onion, dialed_onion }
 //! L→D  Challenge { nonce_L, proof_L }          (or Unsupported { min, max })
 //! D→L  Proof { proof_D }
+//! L→D  Gate { tokens }                          (gated maps only)
+//! D→L  Gate { tokens } | Refuse(Gate(reason))   (gated maps only)
 //! D→L  Doc { epoch: Option<Epoch> }
-//! L→D  Accept { epoch } | Refuse(EpochMismatch { epoch } | NoDocument)
+//! L→D  Accept { epoch } | Refuse(EpochMismatch { epoch } | NoDocument | Gate(reason))
 //! ```
 //!
 //! `K = HKDF-SHA256(ikm = secret, salt = map ID, info = "polarized/handshake/v1")`
@@ -20,6 +22,13 @@
 //! the other version with `Unsupported`. The listener proves first, and the epoch is only
 //! exchanged after both proofs. Frames use the same `u32` length prefix as
 //! [`PeerMsg`](crate::PeerMsg)s, capped at [`MAX_HANDSHAKE_FRAME`] bytes.
+//!
+//! After both proofs, a gated map's members show each other their gate
+//! tokens (spec #185 §4): the listener first, then the dialer once it has
+//! let the listener in. Each side checks the other's through its
+//! [`GateStep`], which this crate can't do itself (it never reaches ESI or
+//! SSO), and refuses with a [`GateReason`] when none of the peer's
+//! characters pass. `Gate` frames are capped at [`MAX_GATE_FRAME`] bytes.
 
 use std::fmt;
 use std::io;
@@ -35,7 +44,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::time::Instant;
 
 use crate::framing::{decode_exact, write_frame};
-use crate::{FrameError, MapSecret, OnionAddr};
+use crate::{BoxFuture, FrameError, MapSecret, OnionAddr};
 
 /// The protocol version of ungated maps. Invite v1 and `proto_version` 1 go
 /// together.
@@ -45,8 +54,11 @@ pub const PROTO_VERSION: u32 = 1;
 pub const GATED_PROTO_VERSION: u32 = 2;
 /// The whole handshake must finish within this, on both sides.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
-/// The largest frame body before `Accept`.
+/// The largest frame body before `Accept`, except for `Gate` frames.
 pub const MAX_HANDSHAKE_FRAME: usize = 512;
+/// The largest `Gate` frame body: room for about 30 gate tokens of 2 KB, one
+/// per switched-on character. A member with more sends the first that fit.
+pub const MAX_GATE_FRAME: usize = 64 * 1024;
 /// Handshakes a [`Gatekeeper`] runs at once before turning new ones away.
 pub const MAX_PENDING_HANDSHAKES: usize = 8;
 /// Consecutive failed handshakes a [`Gatekeeper`] allows before backing off.
@@ -82,12 +94,22 @@ enum ListenerMsg {
     Unsupported { min: u32, max: u32 },
     Accept { epoch: Epoch },
     Refuse(RefuseReason),
+    Gate { tokens: Vec<String> },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 enum DialerMsg {
-    Proof { proof: Proof },
-    Doc { epoch: Option<Epoch> },
+    Proof {
+        proof: Proof,
+    },
+    Doc {
+        epoch: Option<Epoch>,
+    },
+    Gate {
+        tokens: Vec<String>,
+    },
+    /// Only ever `Gate(reason)`.
+    Refuse(RefuseReason),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -97,6 +119,56 @@ enum RefuseReason {
         epoch: Epoch,
     },
     NoDocument,
+    Gate(GateReason),
+}
+
+/// Why a gated map's member refused all of a peer's gate characters
+/// (spec #185 §4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GateReason {
+    /// Every gate token failed verification.
+    BadToken,
+    /// No character is in the map's access policy.
+    NotAllowed,
+    /// Some character couldn't be checked because ESI or CCP's keys couldn't
+    /// be reached, and no recent check applied.
+    Unverifiable,
+}
+
+impl fmt::Display for GateReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            GateReason::BadToken => "no gate token verified",
+            GateReason::NotAllowed => "no character is in an allowed corporation or alliance",
+            GateReason::Unverifiable => "the characters couldn't be checked with EVE's servers",
+        })
+    }
+}
+
+/// One side's part in a gated map's gate step, for one handshake: the
+/// member's own gate tokens, and the check of the peer's. The runtime
+/// implements it on top of ESI and SSO; this crate only moves the tokens.
+pub trait GateStep: Send {
+    /// This member's gate tokens, one per gate character.
+    fn tokens(&mut self) -> BoxFuture<'_, Vec<String>>;
+
+    /// Checks the peer's gate tokens: the IDs of the characters that pass,
+    /// or why none does.
+    fn check(&mut self, tokens: Vec<String>) -> BoxFuture<'_, Result<Vec<u64>, GateReason>>;
+}
+
+/// The gate step of a gated member that was given none: it shows no tokens
+/// and can't check any.
+struct NoGate;
+
+impl GateStep for NoGate {
+    fn tokens(&mut self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { Vec::new() })
+    }
+
+    fn check(&mut self, _: Vec<String>) -> BoxFuture<'_, Result<Vec<u64>, GateReason>> {
+        Box::pin(async { Err(GateReason::Unverifiable) })
+    }
 }
 
 /// What one member brings to every handshake in one map: the map ID, the
@@ -248,6 +320,9 @@ pub struct Accepted<S> {
     pub peer: OnionAddr,
     /// The epoch both sides are on now. A side that had none adopts it.
     pub epoch: Epoch,
+    /// In a gated map, the peer's gate characters that passed this side's
+    /// check (at least one). Empty in an ungated map.
+    pub passing: Vec<u64>,
 }
 
 /// Why two members who both proved membership won't sync.
@@ -257,6 +332,10 @@ pub enum Refusal {
     NoDocument,
     /// The two sides are on different epochs.
     EpochMismatch { ours: Epoch, theirs: Epoch },
+    /// The peer refused every one of this member's gate characters.
+    GateRefusedUs(GateReason),
+    /// This member refused every one of the peer's gate characters.
+    GateRefusedPeer(GateReason),
 }
 
 impl Refusal {
@@ -310,6 +389,12 @@ impl fmt::Display for HandshakeError {
             HandshakeError::Refused { refusal, .. } => match refusal {
                 Refusal::NoDocument => f.write_str("neither side has the map yet"),
                 Refusal::EpochMismatch { .. } => f.write_str("the peer is on another epoch"),
+                Refusal::GateRefusedUs(reason) => {
+                    write!(f, "the peer refused our gate characters: {reason}")
+                }
+                Refusal::GateRefusedPeer(reason) => {
+                    write!(f, "we refused the peer's gate characters: {reason}")
+                }
             },
         }
     }
@@ -343,6 +428,11 @@ fn unexpected() -> HandshakeError {
 /// Reads one pre-auth frame body, refusing anything over
 /// [`MAX_HANDSHAKE_FRAME`] before reading it.
 async fn read_small<S: AsyncRead + Unpin>(s: &mut S) -> Result<Vec<u8>, HandshakeError> {
+    read_body(s, MAX_HANDSHAKE_FRAME).await
+}
+
+/// Reads one frame body, refusing anything over `max` before reading it.
+async fn read_body<S: AsyncRead + Unpin>(s: &mut S, max: usize) -> Result<Vec<u8>, HandshakeError> {
     let eof_is_closed = |e: io::Error| match e.kind() {
         io::ErrorKind::UnexpectedEof => FrameError::Closed,
         _ => FrameError::Io(e),
@@ -350,12 +440,8 @@ async fn read_small<S: AsyncRead + Unpin>(s: &mut S) -> Result<Vec<u8>, Handshak
     let mut header = [0u8; 4];
     s.read_exact(&mut header).await.map_err(eof_is_closed)?;
     let len = u32::from_be_bytes(header) as usize;
-    if len > MAX_HANDSHAKE_FRAME {
-        return Err(FrameError::TooLarge {
-            len,
-            max: MAX_HANDSHAKE_FRAME,
-        }
-        .into());
+    if len > max {
+        return Err(FrameError::TooLarge { len, max }.into());
     }
     if len == 0 {
         return Err(unexpected());
@@ -373,6 +459,15 @@ where
     Ok(decode_exact(&read_small(s).await?)?)
 }
 
+/// Reads one message that may be a `Gate` frame: only after both proofs.
+async fn read_gate_msg<S, T>(s: &mut S) -> Result<T, HandshakeError>
+where
+    S: AsyncRead + Unpin,
+    T: for<'de> Deserialize<'de>,
+{
+    Ok(decode_exact(&read_body(s, MAX_GATE_FRAME).await?)?)
+}
+
 async fn send<S, T>(s: &mut S, msg: &T) -> Result<(), HandshakeError>
 where
     S: AsyncWrite + Unpin,
@@ -383,9 +478,31 @@ where
     Ok(write_frame(s, &body).await?)
 }
 
+/// Sends this member's gate tokens, as many as fit in [`MAX_GATE_FRAME`].
+async fn send_gate<S, T>(
+    s: &mut S,
+    mut tokens: Vec<String>,
+    msg: impl Fn(Vec<String>) -> T,
+) -> Result<(), HandshakeError>
+where
+    S: AsyncWrite + Unpin,
+    T: Serialize,
+{
+    loop {
+        let body = postcard::to_allocvec(&msg(tokens.clone())).map_err(|_| unexpected())?;
+        if body.len() <= MAX_GATE_FRAME || tokens.is_empty() {
+            return Ok(write_frame(s, &body).await?);
+        }
+        tokens.pop();
+    }
+}
+
 /// Runs the dialer's side of the handshake on a stream to `peer`, within
 /// [`HANDSHAKE_TIMEOUT`]. `epoch` is `None` for a joiner with an empty
 /// document.
+///
+/// For an ungated map; a gated member uses [`dial_gated`]. (Given a gated
+/// membership, it shows no gate tokens and lets no peer in.)
 pub async fn dial<S>(
     stream: S,
     me: &Membership,
@@ -395,7 +512,22 @@ pub async fn dial<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    tokio::time::timeout(HANDSHAKE_TIMEOUT, dial_inner(stream, me, peer, epoch))
+    dial_gated(stream, me, peer, epoch, &mut NoGate).await
+}
+
+/// [`dial`] for a gated map's member, with `gate` for the gate step. An
+/// ungated membership never uses `gate`.
+pub async fn dial_gated<S>(
+    stream: S,
+    me: &Membership,
+    peer: &OnionAddr,
+    epoch: Option<Epoch>,
+    gate: &mut dyn GateStep,
+) -> Result<Accepted<S>, HandshakeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, dial_inner(stream, me, peer, epoch, gate))
         .await
         .unwrap_or(Err(HandshakeError::TimedOut))
 }
@@ -405,6 +537,7 @@ async fn dial_inner<S>(
     me: &Membership,
     peer: &OnionAddr,
     epoch: Option<Epoch>,
+    gate: &mut dyn GateStep,
 ) -> Result<Accepted<S>, HandshakeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -434,6 +567,27 @@ where
     };
     let proof = me.prove(me.dialer_label(), &transcript(me, &hello, &nonce_l));
     send(&mut stream, &DialerMsg::Proof { proof }).await?;
+
+    let mut passing = Vec::new();
+    if me.is_gated() {
+        // The listener only sends this once it has checked our proof.
+        let ListenerMsg::Gate { tokens } = read_gate_msg(&mut stream).await? else {
+            return Err(unexpected());
+        };
+        match gate.check(tokens).await {
+            Ok(ids) => passing = ids,
+            Err(reason) => {
+                let refuse = DialerMsg::Refuse(RefuseReason::Gate(reason));
+                send(&mut stream, &refuse).await?;
+                return Err(HandshakeError::Refused {
+                    peer: peer.clone(),
+                    refusal: Refusal::GateRefusedPeer(reason),
+                });
+            }
+        }
+        let tokens = gate.tokens().await;
+        send_gate(&mut stream, tokens, |tokens| DialerMsg::Gate { tokens }).await?;
+    }
     send(&mut stream, &DialerMsg::Doc { epoch }).await?;
 
     let refusal = match read_msg(&mut stream).await? {
@@ -445,7 +599,11 @@ where
                 stream,
                 peer: peer.clone(),
                 epoch: agreed,
+                passing,
             });
+        }
+        ListenerMsg::Refuse(RefuseReason::Gate(reason)) if me.is_gated() => {
+            Refusal::GateRefusedUs(reason)
         }
         ListenerMsg::Refuse(RefuseReason::NoDocument) if epoch.is_none() => Refusal::NoDocument,
         ListenerMsg::Refuse(RefuseReason::EpochMismatch { epoch: theirs }) => match epoch {
@@ -557,6 +715,10 @@ impl Gatekeeper {
     /// within [`HANDSHAKE_TIMEOUT`]. `epoch` is `None` while this member's
     /// document is still empty. Returns [`HandshakeError::Busy`] at once
     /// (dropping the stream) when over the limits.
+    ///
+    /// For an ungated map; a gated member uses
+    /// [`accept_gated`](Self::accept_gated). (Given a gated membership, it
+    /// shows no gate tokens and lets no peer in.)
     pub async fn accept<S>(
         &self,
         stream: S,
@@ -565,12 +727,29 @@ impl Gatekeeper {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
+        self.accept_gated(stream, epoch, &mut NoGate).await
+    }
+
+    /// [`accept`](Self::accept) for a gated map's member, with `gate` for
+    /// the gate step. An ungated membership never uses `gate`. A gate
+    /// refusal, either way, comes after both proofs, so like any
+    /// [`HandshakeError::Refused`] it doesn't count towards backing off.
+    pub async fn accept_gated<S>(
+        &self,
+        stream: S,
+        epoch: Option<Epoch>,
+        gate: &mut dyn GateStep,
+    ) -> Result<Accepted<S>, HandshakeError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
         let Some(admission) = self.admit() else {
             return Err(HandshakeError::Busy);
         };
-        let outcome = tokio::time::timeout(HANDSHAKE_TIMEOUT, listen(stream, &self.me, epoch))
-            .await
-            .unwrap_or(Err(HandshakeError::TimedOut));
+        let outcome =
+            tokio::time::timeout(HANDSHAKE_TIMEOUT, listen(stream, &self.me, epoch, gate))
+                .await
+                .unwrap_or(Err(HandshakeError::TimedOut));
         admission.finish(&outcome);
         outcome
     }
@@ -580,6 +759,7 @@ async fn listen<S>(
     mut stream: S,
     me: &Membership,
     epoch: Option<Epoch>,
+    gate: &mut dyn GateStep,
 ) -> Result<Accepted<S>, HandshakeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -623,11 +803,41 @@ where
     if !me.verify(me.dialer_label(), &t, &proof) {
         return Err(HandshakeError::BadProof);
     }
+    let peer = hello.dialer_onion;
+
+    let mut passing = Vec::new();
+    if me.is_gated() {
+        let tokens = gate.tokens().await;
+        send_gate(&mut stream, tokens, |tokens| ListenerMsg::Gate { tokens }).await?;
+        let tokens = match read_gate_msg(&mut stream).await? {
+            DialerMsg::Gate { tokens } => tokens,
+            DialerMsg::Refuse(RefuseReason::Gate(reason)) => {
+                return Err(HandshakeError::Refused {
+                    peer,
+                    refusal: Refusal::GateRefusedUs(reason),
+                });
+            }
+            _ => return Err(unexpected()),
+        };
+        match gate.check(tokens).await {
+            Ok(ids) => passing = ids,
+            Err(reason) => {
+                send(
+                    &mut stream,
+                    &ListenerMsg::Refuse(RefuseReason::Gate(reason)),
+                )
+                .await?;
+                return Err(HandshakeError::Refused {
+                    peer,
+                    refusal: Refusal::GateRefusedPeer(reason),
+                });
+            }
+        }
+    }
     let DialerMsg::Doc { epoch: theirs } = read_msg(&mut stream).await? else {
         return Err(unexpected());
     };
 
-    let peer = hello.dialer_onion;
     let (agreed, refusal) = match (epoch, theirs) {
         (None, None) => (None, Some((RefuseReason::NoDocument, Refusal::NoDocument))),
         (Some(e), None) | (None, Some(e)) => (Some(e), None),
@@ -650,6 +860,7 @@ where
         stream,
         peer,
         epoch,
+        passing,
     })
 }
 

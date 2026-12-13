@@ -20,9 +20,10 @@ pub use framing::{
     PeerMsg, PresenceSnapshot, write_msg,
 };
 pub use handshake::{
-    Accepted, FAILURES_BEFORE_BACKOFF, FIRST_BACKOFF, GATED_PROTO_VERSION, Gatekeeper,
-    HANDSHAKE_TIMEOUT, HandshakeError, MAX_BACKOFF, MAX_HANDSHAKE_FRAME, MAX_PENDING_HANDSHAKES,
-    Membership, PROTO_VERSION, Refusal, dial,
+    Accepted, FAILURES_BEFORE_BACKOFF, FIRST_BACKOFF, GATED_PROTO_VERSION, GateReason, GateStep,
+    Gatekeeper, HANDSHAKE_TIMEOUT, HandshakeError, MAX_BACKOFF, MAX_GATE_FRAME,
+    MAX_HANDSHAKE_FRAME, MAX_PENDING_HANDSHAKES, Membership, PROTO_VERSION, Refusal, dial,
+    dial_gated,
 };
 pub use invite::{Invite, InviteError, MAX_INVITE_ADDRESSES};
 pub use onion::{InvalidOnionAddr, OnionAddr};
