@@ -272,6 +272,16 @@ impl Node {
     }
 }
 
+/// The one map's `map.json` in installation `node`'s
+/// directory.
+fn map_json(dirs: &Dirs, node: &str) -> String {
+    let maps = dirs.path(node).join("maps");
+    let mut dirs = fs::read_dir(maps).unwrap();
+    let map_dir = dirs.next().unwrap().unwrap().path();
+    assert!(dirs.next().is_none(), "one map");
+    fs::read_to_string(map_dir.join("map.json")).unwrap()
+}
+
 /// A creates a gated map with one system and ARR switched on; B opens.
 async fn gated_map(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member, Node) {
     let a = Node::open(network, dirs, "a").await;
@@ -434,6 +444,30 @@ async fn an_outsider_in_the_wrong_corp_is_refused_and_never_becomes_a_known_peer
     let a = Node::open(&network, &dirs, "a").await;
     let map_a = a.installation.member(map_a.map_id()).unwrap();
     assert!(!map_a.known_peers().contains(&addr_b));
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn refusing_an_outsider_again_and_again_writes_nothing_to_the_map_record() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    // Once A is up, before anyone dials it.
+    let _ = map_a.invite().await.unwrap();
+    let before = map_json(&dirs, "a");
+
+    let map_b = join(&b, &map_a, &[OUTSIDER]).await;
+    let addr_b = only_peer(&map_a).await;
+    let refusal = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
+    wait_for_refusal(&map_a, &addr_b, refusal).await;
+    let dials = b.transport.dials();
+    // B dials a peer that refused it as not allowed about hourly.
+    tokio::time::sleep(Duration::from_secs(2 * 60 * 60 + 60)).await;
+
+    assert!(b.transport.dials() > dials, "B dialed A again");
+    assert_eq!(map_json(&dirs, "a"), before);
+    drop(map_b);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }
@@ -1215,6 +1249,15 @@ async fn a_peer_not_allowed_for_7_days_is_forgotten_not_counting_an_unreachable_
     // The dropped side never forgets, and keeps dialing about hourly.
     assert!(map_b.known_peers().contains(&addr_a));
     assert!(map_b.dropped_by().contains_key(&addr_a));
+
+    // Refusing the forgotten peer when it dials in writes nothing to A's
+    // `map.json`: it is no longer a known peer.
+    let before = map_json(&dirs, "a");
+    let dials = b.transport.dials();
+    tokio::time::sleep(HOUR + Duration::from_secs(60)).await;
+    common::eventually("B to redial A", || async { b.transport.dials() > dials }).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(map_json(&dirs, "a"), before);
 
     // Once BEE rejoins, B's next dial gets a fresh lookup, and B is a known
     // peer again.
