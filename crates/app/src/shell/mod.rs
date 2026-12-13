@@ -5,12 +5,14 @@
 //! The rest is split by concern: map edits (`edits`), the selected system,
 //! scanner pastes and the clipboard (`paste`), cascade removals and their
 //! preview (`removal`), characters, their logins and
-//! switches (`characters`), ESI polling and the `presence` topic
+//! switches (`characters`), gated maps' policy picker and invite preview
+//! (`gate`), ESI polling and the `presence` topic
 //! (`presence`), signature prompts (`prompts`), and sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`).
 
 mod characters;
 mod edits;
+mod gate;
 mod paste;
 mod presence;
 mod prompts;
@@ -66,8 +68,8 @@ use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
 use crate::map_view;
 use crate::topic::{
-    self, CharacterEntry, CharacterId, MapEntry, MapSwitch, Notice, PresenceEntry, SwitchOutcome,
-    SystemHit, TorState, UiMapId, UtcMillis,
+    self, CharacterEntry, CharacterId, MapEntry, MapSwitch, Notice, PolicyIds, PresenceEntry,
+    SwitchOutcome, SystemHit, TorState, UiMapId, UtcMillis,
 };
 
 /// How often [`Shell::start_polling`] polls ESI. Each poll asks only what
@@ -393,8 +395,38 @@ impl<S: Sink> Shell<S> {
             .installation
             .create_map_for(name.clone(), &switched_on)
             .await?;
+        Ok(self.created(&member, &name).await)
+    }
+
+    /// Creates a gated map named `name` (ADR 0014) whose access policy is
+    /// `policy`, and makes it the active map. No character is switched on
+    /// for it: each one is checked against the policy first. A
+    /// [`Notice::GatedMapCreated`] says so.
+    pub async fn create_gated_map(
+        &self,
+        name: String,
+        policy: PolicyIds,
+    ) -> Result<UiMapId, CommandError> {
+        let name = MapName::new(name)?;
+        let policy = gate::access_policy(policy)?;
+        let _switching = self.switching.lock().await;
+        let member = self
+            .shared
+            .installation
+            .create_gated_map_for(name.clone(), policy, &[])
+            .await?;
+        let id = self.created(&member, &name).await;
+        self.sink().emit(&Notice::GatedMapCreated {
+            map_id: id.clone(),
+            name: name.to_string(),
+        });
+        Ok(id)
+    }
+
+    /// Shows the map `member` just created as the active map.
+    async fn created(&self, member: &Member, name: &MapName) -> UiMapId {
         let id = member.map_id();
-        self.watch(&member);
+        self.watch(member);
         if let Err(e) = self.remember_active(id).await {
             // The map exists and is shown; only remembering it failed.
             self.sink().emit(&Notice::BackgroundFailure {
@@ -411,7 +443,7 @@ impl<S: Sink> Shell<S> {
         }
         self.shared.view_changed.notify_one();
         self.shared.presence_may_have_changed();
-        Ok(id.into())
+        id.into()
     }
 
     /// Makes `map_id` the active map and remembers it across restarts.

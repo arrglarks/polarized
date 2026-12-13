@@ -16,6 +16,22 @@ export const commands = {
 	setActiveMap: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_active_map", { mapId }, options),
 	/**  Creates a map named `name` (1 to 64 UTF-8 bytes) and makes it active. */
 	createMap: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<MapId>("create_map", { name }, options),
+	/**
+	 *  Creates a gated map named `name` whose access policy is `policy` (1 to 16
+	 *  corps and alliances) and makes it active. No character is switched on.
+	 */
+	createGatedMap: (name: string, policy: PolicyIds, options?: InvokeOptions) => __TAURI_INVOKE<MapId>("create_gated_map", { name, policy }, options),
+	/**
+	 *  The corporations and alliances EVE calls `name` exactly (ignoring case,
+	 *  tickers too). Fails with `InvalidArgument` if none, `EsiUnreachable` if
+	 *  ESI can't be asked.
+	 */
+	resolvePolicyName: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<PolicyEntity[]>("resolve_policy_name", { name }, options),
+	/**
+	 *  The corporations and alliances this installation's characters are in,
+	 *  NPC corporations left out.
+	 */
+	policySuggestions: (options?: InvokeOptions) => __TAURI_INVOKE<PolicyEntity[]>("policy_suggestions", undefined, options),
 	/**  Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes). */
 	renameMap: (mapId: MapId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_map", { mapId, name }, options),
 	/**  The `characters` topic's current value. */
@@ -213,6 +229,11 @@ export const commands = {
 	 */
 	copyInvite: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("copy_invite", { mapId }, options),
 	/**
+	 *  What a pasted invite is for, without joining it: the map's name and, if
+	 *  it is gated, its policy and each character checked against it.
+	 */
+	previewInvite: (invite: string, options?: InvokeOptions) => __TAURI_INVOKE<InvitePreview>("preview_invite", { invite }, options),
+	/**
 	 *  Joins the map an invite (as pasted) is for and makes it active. Fails
 	 *  with `InvalidArgument`, saying why, if the invite can't be used.
 	 */
@@ -252,6 +273,16 @@ export type ActiveMapPeers = {
 export type ActiveMapView = {
 	/**  `null` when there is no active map. */
 	map: MapView | null,
+};
+
+/**  One of this installation's characters checked against an access policy. */
+export type CharacterCheck = {
+	character_id: CharacterId,
+	name: string,
+	verdict: CheckVerdict,
+	/**  `null` when ESI couldn't say. */
+	corporation: EntityName | null,
+	alliance: EntityName | null,
 };
 
 /**  One character in the [`Characters`] topic. */
@@ -300,6 +331,13 @@ export type Characters = {
 	 */
 	login: LoginPhase | null,
 };
+
+/**  Whether a character passes an access policy. */
+export type CheckVerdict = "Passes" | 
+/**  Neither its corporation nor its alliance is in the policy. */
+"NotAllowed" | 
+/**  ESI couldn't be reached to check it. */
+"Unverifiable";
 
 /**  One of the connections claiming a conflicted signature. */
 export type Claimant = {
@@ -368,6 +406,12 @@ export type ConnectionPick =
 /**  A new connection, founded on the signature. */
 { kind: "New" };
 
+/**  A corporation or alliance, named if ESI could say. */
+export type EntityName = {
+	id: number,
+	name: string | null,
+};
+
 /**  A reported end of life: the stage seen, and when (ADR 0012). */
 export type EolReport = {
 	stage: EolStage,
@@ -413,7 +457,12 @@ export type ErrorKind =
  */
 "Network" | 
 /**  The system clipboard couldn't be used. */
-"Clipboard";
+"Clipboard" | 
+/**
+ *  ESI couldn't be reached for a lookup. Trying again in a moment may
+ *  work.
+ */
+"EsiUnreachable";
 
 /**
  *  A connection's estimate as absolute times. Before `eol4h_at` it is
@@ -459,6 +508,22 @@ export type FarSystem = {
 	home: boolean,
 };
 
+/**
+ *  A gated invite's access policy and this installation's characters,
+ *  each checked against it now.
+ */
+export type GatePreview = {
+	/**  Corporations first, then alliances. */
+	policy: PolicyName[],
+	/**  ESI couldn't be reached for the names, so some are missing. */
+	names_unreachable: boolean,
+	/**
+	 *  In the `characters` topic's order. Joining isn't blocked by any of
+	 *  these: they only say which character can be switched on afterwards.
+	 */
+	characters: CharacterCheck[],
+};
+
 /**  Why a gated map's member refused all of a peer's gate characters. */
 export type GateRefusal = 
 /**  No character is in an allowed corporation or alliance. */
@@ -494,6 +559,17 @@ export type Installation = {
 	 *  only reached once it is `Ready`.
 	 */
 	tor: TorState,
+};
+
+/**  What a pasted invite is for, shown in the join dialog before joining. */
+export type InvitePreview = {
+	/**  The map's name, as the invite has it. */
+	name: string,
+	/**
+	 *  What a gated map allows, and how this installation's characters fare;
+	 *  `null` for an ungated map.
+	 */
+	gate: GatePreview | null,
 };
 
 /**
@@ -683,7 +759,17 @@ missing: string[] } |
  *  How many systems and connections were marked removed, the
  *  starting connection included.
  */
-systems: number; connections: number };
+systems: number; connections: number } | 
+/**
+ *  A gated map was created. No character is switched on for it, so it
+ *  can't sync until the user switches one on in Characters.
+ */
+{ kind: "GatedMapCreated"; map_id: MapId; name: string } | 
+/**
+ *  A gated map was joined. It can't arrive until a character that passes
+ *  its access policy is switched on for it.
+ */
+{ kind: "GatedMapJoined"; map_id: MapId; name: string };
 
 /**
  *  A connection whose end in a signature's system is still open, offered
@@ -781,6 +867,33 @@ export type PeerRefusal =
  *  characters.
  */
 { kind: "TheirCharactersRefused"; gate: GateRefusal };
+
+/**  A corporation or alliance with its name, as EVE reports it. */
+export type PolicyEntity = {
+	id: number,
+	kind: PolicyKind,
+	name: string,
+};
+
+/**
+ *  The corporations and alliances of a gated map's access policy, as the UI
+ *  picks them for [`create_gated_map`](crate::Shell::create_gated_map). In
+ *  any order; Rust sorts them and checks that there are 1 to 16.
+ */
+export type PolicyIds = {
+	corp_ids: number[],
+	alliance_ids: number[],
+};
+
+/**  Whether an access policy's entry is a corporation or an alliance. */
+export type PolicyKind = "Corporation" | "Alliance";
+
+/**  An access policy's entry, named if ESI could say. */
+export type PolicyName = {
+	id: number,
+	kind: PolicyKind,
+	name: string | null,
+};
 
 /**
  *  Topic `presence`: who is where in the active map. Our own characters

@@ -6,9 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use polarized_net_arti::TorStatus;
-use polarized_runtime::{
-    Invite, InviteError, JoinError, LeaveError, MapId, Member, Offline, PeerState, Transport,
-};
+use polarized_runtime::{JoinError, LeaveError, MapId, Member, Offline, PeerState, Transport};
 use tokio::sync::watch;
 
 use super::{Model, Shared, Shell, Sink};
@@ -76,13 +74,9 @@ impl<S: Sink> Shell<S> {
     /// member; until then the `maps` topic shows it as not `arrived` and it
     /// can't be edited. Characters start switched off for it.
     pub async fn join_map(&self, invite: String) -> Result<UiMapId, CommandError> {
-        let invite: Invite = invite.parse().map_err(|e: InviteError| {
-            CommandError::new(
-                ErrorKind::InvalidArgument,
-                format!("this isn't a usable invite: {e}"),
-            )
-        })?;
+        let invite = super::gate::parse_invite(&invite)?;
         let name = invite.name().to_string();
+        let gated = invite.policy().is_some();
         let _switching = self.switching.lock().await;
         let member = self
             .shared
@@ -99,12 +93,20 @@ impl<S: Sink> Shell<S> {
         }
         {
             let mut model = self.model();
-            model.names.insert(id, name);
+            model.names.insert(id, name.clone());
             model.waiting.insert(id);
             model.set_active(Some(id));
             self.push_installation(&model);
             self.push_maps(&model);
             self.shared.push_characters(&model);
+        }
+        if gated {
+            // Characters start switched off, and only one that passes the
+            // policy can be switched on: until then the map can't arrive.
+            self.sink().emit(&Notice::GatedMapJoined {
+                map_id: id.into(),
+                name,
+            });
         }
         // In case it arrived before its status was watched.
         self.shared.map_changed(&member).await;
