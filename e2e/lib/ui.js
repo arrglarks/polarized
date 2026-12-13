@@ -247,9 +247,9 @@ export function panel(browser) {
 }
 
 /** Waits for the notice that contains `text`. */
-export async function waitForNotice(browser, text) {
+export async function waitForNotice(browser, text, timeout = 10000) {
   const notice = await browser.$(`//ul[contains(@class, "notices")]/li[contains(., "${text}")]`);
-  await notice.waitForDisplayed({ timeoutMsg: `no notice saying "${text}"` });
+  await notice.waitForDisplayed({ timeout, timeoutMsg: `no notice saying "${text}"` });
   return notice;
 }
 
@@ -273,9 +273,14 @@ export async function openCharacters(browser) {
   return browser.$(".menu .panel");
 }
 
+/** The peers button ("Peers: …", after a 🔒 on a gated map). */
+function peersButton(browser) {
+  return browser.$("//button[contains(normalize-space(.), 'Peers:')]");
+}
+
 /** Opens the active map's peers menu if it is closed, and returns its panel. */
 export async function openPeers(browser) {
-  const button = await browser.$("//button[starts-with(normalize-space(.), 'Peers:')]");
+  const button = await peersButton(browser);
   if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
   const panel = await browser.$(".peers-panel");
   await panel.waitForDisplayed();
@@ -283,7 +288,7 @@ export async function openPeers(browser) {
 }
 
 export async function closePeers(browser) {
-  const button = await browser.$("//button[starts-with(normalize-space(.), 'Peers:')]");
+  const button = await peersButton(browser);
   if ((await button.getAttribute("aria-expanded")) === "true") await button.click();
 }
 

@@ -33,6 +33,10 @@ pub struct OpenOptions {
     /// combined. [`COMBINE_WINDOW`] unless given; tests that can't rely on
     /// timing lengthen it.
     pub combine_window: Duration,
+    /// How often gated maps re-check their characters and their peers'.
+    /// [`RecheckTiming::Standard`] unless given; only the end-to-end tests
+    /// shorten it.
+    pub recheck: RecheckTiming,
 }
 
 impl Default for OpenOptions {
@@ -40,6 +44,7 @@ impl Default for OpenOptions {
         Self {
             network: Network::offline(),
             combine_window: COMBINE_WINDOW,
+            recheck: RecheckTiming::Standard,
         }
     }
 }
@@ -57,7 +62,7 @@ use polarized_esi::{
 };
 use polarized_runtime::{
     Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
-    MemberError, OpenError, SigId, Signature, Status, SystemId, Timestamp,
+    MemberError, OpenError, RecheckTiming, SigId, Signature, Status, SystemId, Timestamp,
     looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
@@ -288,6 +293,7 @@ impl<S: Sink> Shell<S> {
         let OpenOptions {
             network,
             combine_window,
+            recheck,
         } = options;
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
@@ -297,6 +303,7 @@ impl<S: Sink> Shell<S> {
             characters: gate_characters.clone(),
             verifier: GateVerifier::new(&login.config),
             affiliations: EsiAffiliations(poller.clone()),
+            recheck,
         };
         let installation = Installation::open_with_gate(data_dir, network.transport, gate).await?;
         let characters = Arc::new(Characters::new(

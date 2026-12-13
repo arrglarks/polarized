@@ -17,8 +17,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_esi::{Characters, GateSession, GateTokenError, GateVerifier, Poller};
 use polarized_runtime::{
-    AffiliationLookup, BoxFuture, GateServices, GateTokenCheck, OwnToken, TokenRejected,
-    VerifiedToken,
+    AffiliationLookup, BoxFuture, GateServices, GateTokenCheck, OwnToken, RecheckTiming,
+    TokenRejected, VerifiedToken,
 };
 
 use crate::affiliation::EsiAffiliations;
@@ -28,6 +28,8 @@ pub(crate) struct AppGate {
     pub characters: Arc<OnceLock<Arc<Characters>>>,
     pub verifier: GateVerifier,
     pub affiliations: EsiAffiliations<Arc<Poller>>,
+    /// Always [`RecheckTiming::Standard`], except in end-to-end tests.
+    pub recheck: RecheckTiming,
 }
 
 impl GateServices for AppGate {
@@ -49,6 +51,10 @@ impl GateServices for AppGate {
 
     fn affiliations(&self) -> &dyn AffiliationLookup {
         &self.affiliations
+    }
+
+    fn recheck_timing(&self) -> RecheckTiming {
+        self.recheck
     }
 }
 

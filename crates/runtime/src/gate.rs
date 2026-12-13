@@ -112,6 +112,11 @@ pub trait GateServices: Send + Sync {
     fn now(&self) -> SystemTime {
         SystemTime::now()
     }
+
+    /// How often gated maps re-check their characters and their peers'.
+    fn recheck_timing(&self) -> RecheckTiming {
+        RecheckTiming::Standard
+    }
 }
 
 /// Gate services for an installation with no ESI: no tokens, and every
@@ -208,8 +213,13 @@ impl MapGate {
             .await
             .ok()?
             .ok()?;
-        let next_in = next_recheck_in(&checked, self.services.now());
+        let next_in = next_recheck_in(&checked, self.services.now(), self.timing());
         Some(Rechecked { checked, next_in })
+    }
+
+    /// How often the map re-checks.
+    pub fn timing(&self) -> RecheckTiming {
+        self.services.recheck_timing()
     }
 
     /// Checks `character_ids` through the map's cache, without holding it
@@ -222,6 +232,7 @@ impl MapGate {
             &self.policy,
             character_ids,
             self.services.now(),
+            self.timing(),
         )
         .await
     }
@@ -260,7 +271,7 @@ impl MapGate {
         fresh_until
             .duration_since(self.services.now())
             .unwrap_or_default()
-            .max(RECHECK_AT_MOST_EVERY)
+            .max(self.timing().at_most_every())
     }
 }
 
@@ -270,29 +281,83 @@ pub const RECHECK_RETRY: Duration = Duration::from_secs(5 * 60);
 /// The shortest time between two re-checks of a map.
 const RECHECK_AT_MOST_EVERY: Duration = Duration::from_secs(60);
 
+/// How long an affiliation answer stays fresh, and so how often a gated
+/// map re-checks its characters and its peers' (ADR 0014). The app always
+/// uses [`Standard`](Self::Standard); only its end-to-end tests ask for
+/// [`Every`](Self::Every).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RecheckTiming {
+    /// An answer is fresh for [`AFFILIATION_FRESH_FOR`], or until ESI's
+    /// `Expires` if later. A re-check that couldn't reach ESI is retried
+    /// after [`RECHECK_RETRY`], and re-checks are at least a minute apart.
+    #[default]
+    Standard,
+    /// An answer is fresh for exactly this long, whatever ESI's `Expires`
+    /// says, so each re-check asks ESI again; a failed one is retried
+    /// after it too.
+    Every(Duration),
+}
+
+impl RecheckTiming {
+    /// How long an answer is fresh when ESI gave no `Expires`, and when a
+    /// map's first re-check is due.
+    pub(crate) fn fresh_for(self) -> Duration {
+        match self {
+            Self::Standard => AFFILIATION_FRESH_FOR,
+            Self::Every(interval) => interval,
+        }
+    }
+
+    /// Until when an answer given at `now`, with ESI's `expires`, is fresh.
+    pub(crate) fn fresh_until(self, now: SystemTime, expires: Option<SystemTime>) -> SystemTime {
+        let fresh_until = now + self.fresh_for();
+        match self {
+            Self::Standard => expires.map_or(fresh_until, |e| e.max(fresh_until)),
+            Self::Every(_) => fresh_until,
+        }
+    }
+
+    /// How soon a re-check that couldn't reach ESI runs again.
+    pub(crate) fn retry(self) -> Duration {
+        match self {
+            Self::Standard => RECHECK_RETRY,
+            Self::Every(interval) => interval,
+        }
+    }
+
+    /// The shortest time between two re-checks.
+    fn at_most_every(self) -> Duration {
+        RECHECK_AT_MOST_EVERY.min(self.fresh_for())
+    }
+}
+
 /// The result of one re-check of a map's characters.
 pub(crate) struct Rechecked {
     pub checked: BTreeMap<u64, Checked>,
     /// When the next re-check is due: once the first of these entries goes
-    /// stale, or after [`RECHECK_RETRY`] if any couldn't be checked.
+    /// stale, or after the retry interval if any couldn't be checked.
     pub next_in: Duration,
 }
 
 /// When the next re-check of `checked` (at `now`) is due.
-fn next_recheck_in(checked: &BTreeMap<u64, Checked>, now: SystemTime) -> Duration {
+fn next_recheck_in(
+    checked: &BTreeMap<u64, Checked>,
+    now: SystemTime,
+    timing: RecheckTiming,
+) -> Duration {
     let unchecked = checked
         .values()
         .any(|c| c.in_grace || c.verdict == Verdict::Unverifiable);
     if unchecked {
-        return RECHECK_RETRY;
+        return timing.retry();
     }
     checked
         .values()
         .filter_map(|c| c.affiliation)
         .map(|a| a.fresh_until.duration_since(now).unwrap_or_default())
         .min()
-        .unwrap_or(AFFILIATION_FRESH_FOR)
-        .max(RECHECK_AT_MOST_EVERY)
+        .unwrap_or(timing.fresh_for())
+        .max(timing.at_most_every())
 }
 
 /// A peer's gate characters that pass, shared by its session and the
@@ -348,7 +413,7 @@ impl PeerGate {
     /// handshake's check.
     pub fn due_in(&self) -> Duration {
         self.fresh_until
-            .map_or(AFFILIATION_FRESH_FOR, |at| self.map.due_in(at))
+            .map_or(self.map.timing().fresh_for(), |at| self.map.due_in(at))
     }
 
     async fn own_tokens(&mut self) -> Vec<String> {
@@ -606,7 +671,7 @@ impl TheirCharacters {
     /// meant to renew lapses in time.)
     ///
     /// A character whose check is `Unverifiable` is checked again
-    /// [`RECHECK_RETRY`] later (see [`due_retries`](Self::due_retries)),
+    /// the retry interval later (see [`due_retries`](Self::due_retries)),
     /// as a re-check would be, not only when its token is renewed.
     ///
     /// Also returns the check of a character it looked up, pass or fail.
@@ -621,7 +686,7 @@ impl TheirCharacters {
         let looked_up = checked.map(|c| (id, c));
         if let Some(c) = checked.filter(|c| c.verdict != Verdict::Passes) {
             if c.verdict == Verdict::Unverifiable {
-                let at = (Instant::now() + RECHECK_RETRY).min(lapses);
+                let at = (Instant::now() + self.map.timing().retry()).min(lapses);
                 self.retries.insert(id, (token, at));
             }
             return (Change::None, looked_up);

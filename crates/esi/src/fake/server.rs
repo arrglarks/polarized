@@ -344,6 +344,9 @@ fn serve(state: &Mutex<FakeState>, request: &http::Request) -> (&'static str, St
         ("POST", "/v2/oauth/token") => token(&mut lock(state), &request.form()),
         ("POST", "/fake/will-log-in") => control(state, &request.form(), will_log_in),
         ("POST", "/fake/character") => control(state, &request.form(), put_character),
+        ("POST", "/fake/affiliation") => control(state, &request.form(), put_affiliation),
+        ("POST", "/fake/name") => control(state, &request.form(), put_name),
+        ("POST", "/fake/public-down") => control(state, &request.form(), put_public_down),
         _ => ("404 Not Found", "{}".into()),
     }
 }
@@ -352,8 +355,9 @@ fn serve(state: &Mutex<FakeState>, request: &http::Request) -> (&'static str, St
 type Form<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// Runs a control route: a test in another process (the end-to-end tests)
-/// steering the fake as [`FakeSso::will_log_in`] and
-/// [`FakeSso::set_character`] do.
+/// steering the fake as [`FakeSso::will_log_in`],
+/// [`FakeSso::set_character`], [`FakeSso::set_affiliation`],
+/// [`FakeSso::set_name`] and [`FakeSso::set_public_down`] do.
 fn control(
     state: &Mutex<FakeState>,
     form: &[(String, String)],
@@ -384,6 +388,45 @@ fn put_character(state: &mut FakeState, get: Form) -> Result<(), String> {
     let mut character = FakeCharacter::in_space(parse_param(get, "system")?);
     character.online = get("online").is_none_or(|v| v != "false");
     state.esi.characters.insert(id, character);
+    Ok(())
+}
+
+/// `id`, `corporation` and optionally `alliance`: `/characters/affiliation`
+/// reports the character there.
+fn put_affiliation(state: &mut FakeState, get: Form) -> Result<(), String> {
+    let id = parse_param(get, "id")?;
+    let corporation = parse_param(get, "corporation")?;
+    let alliance = match get("alliance") {
+        None => None,
+        Some(_) => Some(parse_param(get, "alliance")?),
+    };
+    state
+        .public
+        .affiliations
+        .insert(id, (corporation, alliance));
+    Ok(())
+}
+
+/// `id`, `category` (`character`, `corporation` or `alliance`) and `name`:
+/// `/universe/names` and `/universe/ids` know the ID by that name. Several
+/// IDs may share one name.
+fn put_name(state: &mut FakeState, get: Form) -> Result<(), String> {
+    let id = parse_param(get, "id")?;
+    let category = match get("category").as_deref() {
+        Some("character") => FakeCategory::Character,
+        Some("corporation") => FakeCategory::Corporation,
+        Some("alliance") => FakeCategory::Alliance,
+        _ => return Err("no valid category".into()),
+    };
+    let name = get("name").ok_or("no name")?;
+    state.public.names.insert(id, (category, name));
+    Ok(())
+}
+
+/// `down` (`true` or `false`): while down, every public ESI route answers
+/// 503.
+fn put_public_down(state: &mut FakeState, get: Form) -> Result<(), String> {
+    state.public.down = parse_param(get, "down")?;
     Ok(())
 }
 

@@ -23,11 +23,11 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::affiliation::{AFFILIATION_FRESH_FOR, Verdict};
+use crate::affiliation::Verdict;
 use crate::dropped::{self, Contact};
 use crate::gate::{
-    Change, LastCheck, MapGate, Outgoing, OwnCharacters, Passing, PeerGate, RECHECK_RETRY,
-    Rechecked, TheirCharacters, TokenChecked, recheck_peer,
+    Change, LastCheck, MapGate, Outgoing, OwnCharacters, Passing, PeerGate, Rechecked,
+    TheirCharacters, TokenChecked, recheck_peer,
 };
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
 use crate::presence::{
@@ -170,9 +170,12 @@ impl Network {
         let (heard_tx, mut heard_rx) = mpsc::unbounded_channel::<Heard>();
         let mut book = PresenceBook::default();
         // A gated map re-checks its characters and its peers' (ADR 0014):
-        // the first time an hour after start, or sooner once a
-        // peer's checks go stale.
-        let mut next_recheck = self.gate.as_ref().map(|_| start + AFFILIATION_FRESH_FOR);
+        // the first time an hour after start (as its timing says), or
+        // sooner once a peer's checks go stale.
+        let mut next_recheck = self
+            .gate
+            .as_ref()
+            .map(|gate| start + gate.timing().fresh_for());
         let mut in_grace = false;
         let mut switches = self.member.switches_changed();
         // Switching off a gated map's last character disconnects this
@@ -287,7 +290,10 @@ impl Network {
                                     self.rechecked(&own, &rechecked, &mut peers, &mut book, &mut in_grace);
                                     rechecked.next_in
                                 }
-                                None => RECHECK_RETRY,
+                                None => self.gate.as_ref().map_or(
+                                    crate::gate::RECHECK_RETRY,
+                                    |gate| gate.timing().retry(),
+                                ),
                             };
                             next_recheck = Some(Instant::now() + next_in);
                         }

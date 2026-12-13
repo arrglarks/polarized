@@ -8,6 +8,24 @@
 //!   character.
 //! - `POST /fake/character` `id`, `system`[, `online`]: ESI reports the
 //!   character in space in that system.
+//! - `POST /fake/affiliation` `id`, `corporation`[, `alliance`]:
+//!   `/characters/affiliation` reports the character in that corporation
+//!   (and alliance). A character never put anywhere is an invalid ID there.
+//! - `POST /fake/name` `id`, `category` (`character`, `corporation` or
+//!   `alliance`), `name`: `/universe/names` and `/universe/ids` know the ID
+//!   by that name.
+//!   Several IDs may share a name, to test an exact name that matches more
+//!   than one.
+//! - `POST /fake/public-down` `down` (`true` or `false`): while down, the
+//!   public routes (`/characters/affiliation`, `/universe/names`,
+//!   `/universe/ids`) answer 503.
+//!
+//! A bad parameter gets a 400 with `{ "error": … }`.
+//!
+//! It also serves what gated maps need: the public routes above, the gate
+//! login (an authorization with no `scope` gets scopeless tokens) and
+//! `GET /oauth/jwks`. Every fake signs with the same test key, so a gate
+//! token from one app's fake verifies on another's.
 
 use std::io::Write;
 

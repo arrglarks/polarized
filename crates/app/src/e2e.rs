@@ -12,6 +12,10 @@
 //!   (TCP on 127.0.0.1, services found through files in `<dir>`) instead
 //!   of Tor, with Tor shown as ready. App instances given the same `<dir>`
 //!   reach each other. Without it the app uses Tor as usual.
+//! - `--e2e-recheck-after <secs>`: gated maps re-check their characters
+//!   and their peers' every `<secs>` seconds, asking the fake ESI each
+//!   time, and retry a re-check that couldn't reach it as often, instead
+//!   of hourly ([`RecheckTiming::Every`]).
 //!
 //! The release build never has this module, so it only ever talks to CCP,
 //! and to peers only over Tor.
@@ -20,8 +24,10 @@ mod transport;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use polarized_net_arti::TorStatus;
+use polarized_runtime::RecheckTiming;
 
 use polarized_esi::fake::{HttpBrowser, MemoryKeychain, esi_config_at, sso_config_at};
 
@@ -36,6 +42,7 @@ pub struct Overrides {
     pub data_dir: Option<PathBuf>,
     pub fake_eve: Option<url::Url>,
     pub network: Option<PathBuf>,
+    pub recheck_after: Option<Duration>,
 }
 
 impl Overrides {
@@ -54,6 +61,18 @@ impl Overrides {
                         .unwrap_or_else(|e| panic!("--e2e-fake-eve {value:?}: {e}"));
                     overrides.fake_eve = Some(url);
                 }
+                "--e2e-recheck-after" => {
+                    let value = args.next().unwrap_or_default();
+                    let secs: u64 =
+                        value
+                            .parse()
+                            .ok()
+                            .filter(|&secs| secs > 0)
+                            .unwrap_or_else(|| {
+                                panic!("--e2e-recheck-after {value:?}: not a number of seconds")
+                            });
+                    overrides.recheck_after = Some(Duration::from_secs(secs));
+                }
                 _ => {}
             }
         }
@@ -69,6 +88,12 @@ impl Overrides {
             keychain: Arc::new(MemoryKeychain::default()),
             browser: Arc::new(HttpBrowser),
         })
+    }
+
+    /// How often gated maps re-check: as asked, else as in production.
+    pub fn recheck(&self) -> RecheckTiming {
+        self.recheck_after
+            .map_or(RecheckTiming::Standard, RecheckTiming::Every)
     }
 
     /// The local test network, if one was given, with Tor shown as ready.
