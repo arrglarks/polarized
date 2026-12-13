@@ -19,7 +19,7 @@
 //!   same flow with `scope` left out, stored in its own keychain entry.
 //!   [`Characters::gate_token`] hands out its access tokens, refreshed
 //!   without the browser, for showing to peers, and [`GateVerifier`] checks
-//!   the ones peers show (spec #185 §2, ADR 0014).
+//!   the ones peers show (ADR 0014).
 //! - [`Characters::logout`] deletes the keychain entries, the gate login's
 //!   too.
 //! - [`Characters::check_all`] refreshes every character's token at start-up,

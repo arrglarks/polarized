@@ -50,21 +50,21 @@ pub enum Status {
     Synced { peer: OnionAddr, at: Timestamp },
     /// In a gated map, a re-check found that none of `peer`'s gate
     /// characters pass any more, so this member closed the session with
-    /// `GateDrop(reason)` (spec #185 §5.4). The peer is
+    /// `GateDrop(reason)` (ADR 0014). The peer is
     /// [`RefusalReason::TheirCharactersRefused`] from now on.
     PeerDropped { peer: OnionAddr, reason: GateReason },
     /// In a gated map, a re-check found that this member's own switched-on
-    /// character isn't in the access policy any more (spec #185 §7.2). The
+    /// character isn't in the access policy any more (ADR 0014). The
     /// app switches it off.
     CharacterNotAllowed { character_id: u64 },
     /// In a gated map, ESI couldn't be reached for a re-check, and
     /// `characters` (this member's or its peers') keep passing on a check
-    /// under [`AFFILIATION_GRACE`](crate::AFFILIATION_GRACE) old (spec #185
-    /// §3.4). Sent once each time ESI goes from reachable to unreachable.
+    /// under [`AFFILIATION_GRACE`](crate::AFFILIATION_GRACE) old (ADR 0014).
+    /// Sent once each time ESI goes from reachable to unreachable.
     EsiUnreachableInGrace { characters: Vec<u64> },
     /// In a gated map, `peer` had been `NotAllowed` for
     /// [`FORGET_AFTER`](crate::FORGET_AFTER) without a break, so it is no
-    /// longer a known peer (spec #185 §6.3). If it dials in, it is checked
+    /// longer a known peer (ADR 0014). If it dials in, it is checked
     /// afresh.
     PeerForgotten { peer: OnionAddr },
     /// In a gated map, `peer`'s gate characters or this member's checks of
@@ -104,7 +104,7 @@ pub enum RefusalReason {
     /// The peer speaks a protocol version this one doesn't.
     UnsupportedVersion,
     /// In a gated map, the peer refused every one of this member's gate
-    /// characters (spec #185 §4.2).
+    /// characters (ADR 0014).
     OurCharactersRefused(GateReason),
     /// In a gated map, this member refused every one of the peer's gate
     /// characters.
@@ -357,7 +357,7 @@ impl Member {
     }
 
     /// In a gated map, the known peers this member dropped or refused
-    /// because none of their characters is allowed (spec #185 §6.2), until
+    /// because none of their characters is allowed (ADR 0014), until
     /// they pass again or are forgotten ([`Status::PeerForgotten`]). They
     /// are left out of invites. Changes come with a [`Status::Peer`] event.
     pub fn dropped_peers(&self) -> BTreeMap<OnionAddr, DroppedPeer> {
@@ -402,7 +402,7 @@ impl Member {
     }
 
     /// In a gated map, the peers that dropped or refused this member's
-    /// characters as not allowed (spec #185 §6.4), with when this member
+    /// characters as not allowed (ADR 0014), with when this member
     /// dials each again, until one lets it back in.
     #[cfg(feature = "fixtures")]
     pub fn dropped_by(&self) -> BTreeMap<OnionAddr, SystemTime> {
@@ -439,8 +439,7 @@ impl Member {
             lock(&self.net.known)
                 .iter()
                 .filter(|a| **a != own)
-                // Dropped peers would refuse the invitee anyway (spec #185
-                // §6.2).
+                // Dropped peers would refuse the invitee anyway (ADR 0014).
                 .filter(|a| !dropped.contains_key(a.as_str()))
                 .take(MAX_INVITE_ADDRESSES - 1)
                 .cloned(),
@@ -514,10 +513,10 @@ impl Member {
     /// Switches `character_id` on or off for this map. The switch is in
     /// `map.json` when this returns, so it survives a restart.
     ///
-    /// In a gated map, live peers are told (spec #185 §5.1): a character
+    /// In a gated map, live peers are told (ADR 0014): a character
     /// switched on is shown to them with its gate token, and one switched
     /// off is forgotten. Switching off the last one disconnects this member
-    /// from its peers until one is switched on again (§7.3); it keeps its
+    /// from its peers until one is switched on again; it keeps its
     /// copy. At most [`MAX_GATE_CHARACTERS`] can be on at once: switching
     /// on one more fails with [`MemberError::TooManyCharacters`].
     pub async fn set_switch(&self, character_id: u64, on: bool) -> Result<(), MemberError> {

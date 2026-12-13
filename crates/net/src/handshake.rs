@@ -24,7 +24,7 @@
 //! [`PeerMsg`](crate::PeerMsg)s, capped at [`MAX_HANDSHAKE_FRAME`] bytes.
 //!
 //! After both proofs, a gated map's members show each other their gate
-//! tokens (spec #185 §4): the listener first, then the dialer once it has
+//! tokens (ADR 0014): the listener first, then the dialer once it has
 //! let the listener in. Each side checks the other's through its
 //! [`GateStep`], which this crate can't do itself (it never reaches ESI or
 //! SSO), and refuses with a [`GateReason`] when none of the peer's
@@ -128,7 +128,7 @@ enum RefuseReason {
 }
 
 /// Why a gated map's member refused all of a peer's gate characters
-/// (spec #185 §4.2).
+/// (ADR 0014).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GateReason {
     /// Every gate token failed verification.

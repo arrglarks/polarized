@@ -1,4 +1,4 @@
-//! Each map's affiliation cache (spec #185 §3): which corporation and
+//! Each map's affiliation cache (ADR 0014): which corporation and
 //! alliance its characters are in, kept on disk, and checked against the
 //! map's access policy each time it is used.
 //!

@@ -49,11 +49,11 @@ pub enum PeerMsg {
     /// [`MAX_PRESENCE_FRAME`] encoded. Rate limiting is the caller's job.
     Presence(PresenceSnapshot),
     /// In a gated map, none of the receiver's gate characters pass any more
-    /// (spec #185 §5.4): the sender closes the session after this.
+    /// (ADR 0014): the sender closes the session after this.
     GateDrop(GateReason),
     /// Gated maps only: a gate token for one of the sender's gate
     /// characters, renewing that character's token or adding a character
-    /// just switched on (spec #185 §5.1). At most [`MAX_GATE_TOKEN_BYTES`].
+    /// just switched on (ADR 0014). At most [`MAX_GATE_TOKEN_BYTES`].
     GateToken { token: String },
     /// Gated maps only: the sender switched `character_id` off.
     GateForget { character_id: u64 },

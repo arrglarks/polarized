@@ -561,7 +561,7 @@ async fn an_ungated_listener_answers_a_gated_dialer_with_unsupported() {
     );
 }
 
-// --- The gate step of a gated map (spec #185 §4) ---
+// --- The gate step of a gated map (ADR 0014) ---
 
 /// One side's gate step in a test: it shows `tokens` and lets a peer in
 /// when `verdict` says so, remembering every token list it checked.

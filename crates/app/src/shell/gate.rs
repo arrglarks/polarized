@@ -2,8 +2,8 @@
 //! policy a new map is created with, the policy picker's lookups, and what a
 //! pasted gated invite allows.
 //!
-//! Lookups go to ESI's public routes over the clear net, never Tor (spec
-//! #185 §3). Public ESI has no name search, so names are resolved exactly,
+//! Lookups go to ESI's public routes over the clear net, never Tor (ADR
+//! 0014). Public ESI has no name search, so names are resolved exactly,
 //! as ESI matches them (ignoring case, and tickers too).
 
 use std::collections::BTreeMap;

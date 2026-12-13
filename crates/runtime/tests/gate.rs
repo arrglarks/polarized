@@ -1,6 +1,6 @@
-//! The gate step of gated maps (spec #185 §4, §6.1): before syncing, both
+//! The gate step of gated maps (ADR 0014): before syncing, both
 //! members show each other their gate characters, and a member with no
-//! character in the access policy is refused. During the session (§5),
+//! character in the access policy is refused. During the session,
 //! tokens are renewed, characters switched on and off reach the peer, and
 //! only a peer's passing characters are shown.
 //!
@@ -575,7 +575,7 @@ async fn esi_down_past_the_grace_period_makes_a_character_unverifiable() {
     b.installation.shutdown().await.unwrap();
 }
 
-// The re-check (spec #185 §5.3, §5.4, §7.2).
+// The re-check (ADR 0014).
 
 /// Long enough for one re-check: every cached check has gone stale.
 const ONE_RECHECK: Duration = Duration::from_secs(AFFILIATION_FRESH_FOR.as_secs() + 60);
@@ -757,7 +757,7 @@ async fn switching_off_the_last_character_disconnects_and_switching_one_on_recon
     converge(&[&map_a, &map_b]).await;
     let (addr_a, addr_b) = (address(&map_a).await, address(&map_b).await);
 
-    // As the app does when BEE has left the allowed corps (spec #185 §7.3).
+    // As the app does when BEE has left the allowed corps (ADR 0014).
     map_b.set_switch(BEE, false).await.unwrap();
     wait_for_peer(&map_b, &addr_a, Kind::Unreachable).await;
     wait_for_peer(&map_a, &addr_b, Kind::Unreachable).await;
@@ -776,7 +776,7 @@ async fn switching_off_the_last_character_disconnects_and_switching_one_on_recon
     b.installation.shutdown().await.unwrap();
 }
 
-// Gate tokens during the session (spec #185 §5.1, §5.2, §5.5).
+// Gate tokens during the session (ADR 0014).
 
 /// One of a member's characters, online, as its presence.
 fn online(character_id: u64) -> CharacterPresence {
@@ -1049,7 +1049,7 @@ async fn a_slow_lookup_of_a_character_switched_on_mid_session_holds_up_nothing_e
     b.installation.shutdown().await.unwrap();
 }
 
-// Dropped peers (spec #185 §6.2-6.4).
+// Dropped peers (ADR 0014).
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -1267,7 +1267,7 @@ async fn a_peer_not_allowed_for_7_days_is_forgotten_not_counting_an_unreachable_
     b.installation.shutdown().await.unwrap();
 }
 
-// What a member shows of its peers' gate characters (#196, spec #185 §8.5).
+// What a member shows of its peers' gate characters (#196, ADR 0014).
 
 /// `member`'s last check of each of `peer`'s gate characters.
 fn checks_of(

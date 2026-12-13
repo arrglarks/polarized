@@ -1,4 +1,4 @@
-//! The gate of a gated map (spec #185 §4, §5): this member's own gate
+//! The gate of a gated map (ADR 0014): this member's own gate
 //! tokens, and the check of a peer's, at the handshake and during the
 //! session.
 //!
@@ -50,7 +50,7 @@ pub(crate) const GATE_TOKENS_TIMEOUT: Duration = Duration::from_secs(10);
 pub const GATE_RENEW_BEFORE: Duration = Duration::from_secs(30);
 
 /// How long past its `exp` a peer's token still counts, as when it is
-/// verified (spec #185 §2.3). Past that, with no replacement, its character
+/// verified (ADR 0014). Past that, with no replacement, its character
 /// is dropped.
 pub(crate) const GATE_TOKEN_SKEW: Duration = Duration::from_secs(60);
 
@@ -201,7 +201,7 @@ impl MapGate {
     }
 
     /// Checks `character_ids` against the policy in one batch for the map,
-    /// through its cache (spec #185 §3, §5.3). `None` if the cache can't be
+    /// through its cache (ADR 0014). `None` if the cache can't be
     /// opened or saved, or the check took over [`GATE_CHECK_TIMEOUT`].
     pub async fn recheck(&self, character_ids: Vec<u64>) -> Option<Rechecked> {
         let checked = tokio::time::timeout(GATE_CHECK_TIMEOUT, self.check(&character_ids))
@@ -296,7 +296,7 @@ fn next_recheck_in(checked: &BTreeMap<u64, Checked>, now: SystemTime) -> Duratio
 }
 
 /// A peer's gate characters that pass, shared by its session and the
-/// map's network task: only their presence is taken (spec #185 §5.5).
+/// map's network task: only their presence is taken (ADR 0014).
 pub(crate) type Passing = Arc<std::sync::Mutex<BTreeSet<u64>>>;
 
 /// The gate side of one peer session: the handshake's gate step, which
@@ -322,7 +322,7 @@ pub(crate) struct PeerGate {
 }
 
 /// The peer's characters a check looked at, whatever the verdict: what a
-/// refused peer is remembered by (spec #185 §6.2).
+/// refused peer is remembered by (ADR 0014).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LastCheck {
     /// Characters whose tokens verified.
@@ -466,7 +466,7 @@ fn renewal(map: &MapGate, expires: Option<SystemTime>, now: Instant) -> Instant 
     }
 }
 
-/// A live session's peer's gate characters in a gated map (spec #185 §5),
+/// A live session's peer's gate characters in a gated map (ADR 0014),
 /// checked with the handshake's token check so owners stay pinned. The
 /// passing set is shared with the network task, which re-checks it (#194).
 pub(crate) struct TheirCharacters {
@@ -498,7 +498,7 @@ impl TheirCharacters {
     }
 
     /// Drops the peer's characters whose tokens lapsed with no
-    /// replacement: they fail `BadToken` (spec #185 §5.2).
+    /// replacement: they fail `BadToken` (ADR 0014).
     /// Returns the lapsed characters too.
     pub fn lapse(&mut self) -> (Change, Vec<u64>) {
         let now = Instant::now();
@@ -760,7 +760,7 @@ pub(crate) fn recheck_peer(
     }
 }
 
-/// The peer's passing characters, or why none passed (spec #185 §4.2).
+/// The peer's passing characters, or why none passed (ADR 0014).
 /// `rejected` are the tokens that didn't verify; `checked` the verified
 /// characters' checks against the policy.
 fn decide(

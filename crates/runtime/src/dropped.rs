@@ -1,4 +1,4 @@
-//! A gated map's dropped peers (spec #185 §6.2-6.4, ADR 0014).
+//! A gated map's dropped peers (ADR 0014).
 //!
 //! A known peer refused or dropped because none of its characters is
 //! allowed (`NotAllowed`) stays a known peer, but:

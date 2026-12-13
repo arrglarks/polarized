@@ -85,7 +85,7 @@
 //! keeps passing a character checked under [`AFFILIATION_GRACE`] ago while
 //! ESI is down.
 //!
-//! The handshake's gate step (spec #185 §4) runs with the
+//! The handshake's gate step (ADR 0014) runs with the
 //! [`GateServices`] given to [`Installation::open_with_gate`] (ESI and SSO,
 //! from the app): each side shows a gate token for every character switched
 //! on for the map ([`Member::switched_on`]) and checks the other's, through
@@ -94,7 +94,7 @@
 //! [`RefusalReason::TheirCharactersRefused`] on ours) and never becomes a
 //! known peer. Before `Accept`, only the affiliation cache is written.
 //!
-//! During the session (spec #185 §5), each side renews its tokens before
+//! During the session (ADR 0014), each side renews its tokens before
 //! they expire, and a character switched on or off with
 //! [`Member::set_switch`] reaches live peers (`GateToken`, `GateForget`)
 //! without a reconnect. Only a peer's characters that currently pass are
