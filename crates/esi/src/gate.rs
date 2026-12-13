@@ -22,10 +22,7 @@ impl GateVerifier {
     pub fn new(config: &SsoConfig) -> Self {
         Self {
             client_id: config.client_id.clone(),
-            jwks: Arc::new(JwksCache::new(
-                sso::http_client(),
-                config.jwks_url.clone(),
-            )),
+            jwks: Arc::new(JwksCache::new(sso::http_client(), config.jwks_url.clone())),
         }
     }
 

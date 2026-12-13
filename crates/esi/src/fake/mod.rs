@@ -34,27 +34,42 @@ impl crate::Browser for NoBrowser {
 /// A refresh token store in memory, standing in for the OS keychain.
 #[derive(Debug, Default)]
 pub struct MemoryKeychain {
-    tokens: Mutex<BTreeMap<u64, RefreshToken>>,
+    /// Keyed by character, and whether it's the gate login's.
+    tokens: Mutex<BTreeMap<(u64, bool), RefreshToken>>,
 }
 
 impl Keychain for MemoryKeychain {
     fn load(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
-        Ok(self.lock().get(&character_id).cloned())
+        Ok(self.lock().get(&(character_id, false)).cloned())
     }
 
     fn save(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError> {
-        self.lock().insert(character_id, token.clone());
+        self.lock().insert((character_id, false), token.clone());
         Ok(())
     }
 
     fn delete(&self, character_id: u64) -> Result<(), KeychainError> {
-        self.lock().remove(&character_id);
+        self.lock().remove(&(character_id, false));
+        Ok(())
+    }
+
+    fn load_gate(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
+        Ok(self.lock().get(&(character_id, true)).cloned())
+    }
+
+    fn save_gate(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError> {
+        self.lock().insert((character_id, true), token.clone());
+        Ok(())
+    }
+
+    fn delete_gate(&self, character_id: u64) -> Result<(), KeychainError> {
+        self.lock().remove(&(character_id, true));
         Ok(())
     }
 }
 
 impl MemoryKeychain {
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, RefreshToken>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<(u64, bool), RefreshToken>> {
         self.tokens.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -118,6 +133,19 @@ impl Keychain for PromptingKeychain {
 
     fn delete(&self, character_id: u64) -> Result<(), KeychainError> {
         self.tokens.delete(character_id)
+    }
+
+    fn load_gate(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
+        self.tokens.load_gate(character_id)
+    }
+
+    /// Doesn't block: only tracking-login saves wait on the prompt.
+    fn save_gate(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError> {
+        self.tokens.save_gate(character_id, token)
+    }
+
+    fn delete_gate(&self, character_id: u64) -> Result<(), KeychainError> {
+        self.tokens.delete_gate(character_id)
     }
 }
 

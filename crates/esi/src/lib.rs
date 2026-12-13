@@ -15,7 +15,13 @@
 //!   installation data. [`Characters::login_phase`] says whether it is
 //!   waiting for the browser or for the keychain (which may be showing a
 //!   prompt), and [`Characters::cancel_login`] abandons it.
-//! - [`Characters::logout`] deletes the keychain entry.
+//! - [`Characters::gate_login`] logs in a character's **gate login**: the
+//!   same flow with `scope` left out, stored in its own keychain entry.
+//!   [`Characters::gate_token`] hands out its access tokens, refreshed
+//!   without the browser, for showing to peers, and [`GateVerifier`] checks
+//!   the ones peers show (spec #185 §2, ADR 0014).
+//! - [`Characters::logout`] deletes the keychain entries, the gate login's
+//!   too.
 //! - [`Characters::check_all`] refreshes every character's token at start-up,
 //!   which sets each status: `Ok`, or `TokenExpired` when the token is gone,
 //!   expired or revoked, or `EsiError { retry_at }` when SSO can't be reached.

@@ -116,6 +116,14 @@ pub enum LoginError {
     /// The refresh token couldn't be stored, so the character wasn't logged
     /// in.
     Keychain(KeychainError),
+    /// A gate login was asked for a character that isn't logged in.
+    UnknownCharacter,
+    /// A gate login for `expected` came back as another character, `got`:
+    /// the user picked the wrong one in the browser.
+    WrongCharacter {
+        expected: u64,
+        got: u64,
+    },
 }
 
 impl fmt::Display for LoginError {
@@ -137,6 +145,10 @@ impl fmt::Display for LoginError {
             Self::Denied(why) => write!(f, "EVE SSO refused the login: {why}"),
             Self::Token(why) => write!(f, "EVE SSO didn't issue tokens: {why}"),
             Self::Jwt(e) => e.fmt(f),
+            Self::UnknownCharacter => f.write_str("that character isn't logged in"),
+            Self::WrongCharacter { .. } => f.write_str(
+                "the gate login was for another character; log in as the same character again",
+            ),
             Self::Keychain(e) => {
                 let next = match e {
                     KeychainError::Unavailable(_) | KeychainError::Locked(_) => {
@@ -221,10 +233,21 @@ impl Sso {
     /// redirect to the loopback callback, exchanges the code (with the PKCE
     /// verifier) for tokens and verifies the access token.
     pub async fn login(&self, browser: &dyn Browser) -> Result<Session, LoginError> {
+        self.login_as(browser, Login::Tracking).await
+    }
+
+    /// Logs a character's gate login in: as [`login`](Self::login), but with
+    /// `scope` left out, so its access tokens grant nothing and carry no
+    /// `scp` (spec #185 §2.1).
+    pub async fn login_gate(&self, browser: &dyn Browser) -> Result<Session, LoginError> {
+        self.login_as(browser, Login::Gate).await
+    }
+
+    async fn login_as(&self, browser: &dyn Browser, login: Login) -> Result<Session, LoginError> {
         let listener = callback::Listener::bind(self.config.callback_port).await?;
         let pkce = Pkce::generate();
         let state = pkce::random_token();
-        let url = self.authorize_url(&listener.redirect_uri(), &pkce, &state);
+        let url = self.authorize_url(&listener.redirect_uri(), &pkce, &state, login);
         browser.open(&url).map_err(LoginError::Browser)?;
         let code = listener
             .wait_for_code(&state, self.config.login_timeout)
@@ -246,7 +269,7 @@ impl Sso {
                 TokenRequestError::Failed(why, _) => LoginError::Token(why),
             })?;
         let verified = self
-            .verify(&tokens.access_token)
+            .verify(&tokens.access_token, login)
             .await
             .map_err(LoginError::Jwt)?;
         Ok(session(verified, tokens))
@@ -255,6 +278,23 @@ impl Sso {
     /// Swaps `refresh_token` for new tokens. The response may carry a new
     /// refresh token, which replaces the old one.
     pub async fn refresh(&self, refresh_token: &RefreshToken) -> Result<Session, RefreshError> {
+        self.refresh_as(refresh_token, Login::Tracking).await
+    }
+
+    /// Swaps a gate login's `refresh_token` for new tokens, as
+    /// [`refresh`](Self::refresh) does; the access token must carry no scopes.
+    pub async fn refresh_gate(
+        &self,
+        refresh_token: &RefreshToken,
+    ) -> Result<Session, RefreshError> {
+        self.refresh_as(refresh_token, Login::Gate).await
+    }
+
+    async fn refresh_as(
+        &self,
+        refresh_token: &RefreshToken,
+        login: Login,
+    ) -> Result<Session, RefreshError> {
         let tokens = self
             .token_request(&[
                 ("grant_type", "refresh_token"),
@@ -281,26 +321,32 @@ impl Sso {
                     retry_after: retry_after.unwrap_or(DEFAULT_RETRY),
                 },
             })?;
-        let verified =
-            self.verify(&tokens.access_token)
-                .await
-                .map_err(|e| RefreshError::Failed {
-                    reason: e.to_string(),
-                    retry_after: DEFAULT_RETRY,
-                })?;
+        let verified = self
+            .verify(&tokens.access_token, login)
+            .await
+            .map_err(|e| RefreshError::Failed {
+                reason: e.to_string(),
+                retry_after: DEFAULT_RETRY,
+            })?;
         Ok(session(verified, tokens))
     }
 
-    fn authorize_url(&self, redirect_uri: &str, pkce: &Pkce, state: &str) -> Url {
+    fn authorize_url(&self, redirect_uri: &str, pkce: &Pkce, state: &str, login: Login) -> Url {
         let mut url = self.config.authorize_url.clone();
-        url.query_pairs_mut()
-            .append_pair("response_type", "code")
-            .append_pair("redirect_uri", redirect_uri)
-            .append_pair("client_id", &self.config.client_id)
-            .append_pair("scope", &SCOPES.join(" "))
-            .append_pair("code_challenge", pkce.challenge())
-            .append_pair("code_challenge_method", "S256")
-            .append_pair("state", state);
+        {
+            let mut query = url.query_pairs_mut();
+            query
+                .append_pair("response_type", "code")
+                .append_pair("redirect_uri", redirect_uri)
+                .append_pair("client_id", &self.config.client_id);
+            if login == Login::Tracking {
+                query.append_pair("scope", &SCOPES.join(" "));
+            }
+            query
+                .append_pair("code_challenge", pkce.challenge())
+                .append_pair("code_challenge_method", "S256")
+                .append_pair("state", state);
+        }
         url
     }
 
@@ -341,15 +387,31 @@ impl Sso {
 
     /// Verifies an access token, fetching the JWKS when it isn't cached or
     /// doesn't have the token's key (CCP may have rotated it).
-    async fn verify(&self, token: &str) -> Result<VerifiedToken, JwtError> {
+    async fn verify(&self, token: &str, login: Login) -> Result<VerifiedToken, JwtError> {
+        let client_id = &self.config.client_id;
         self.jwks
-            .check(|jwks| jwt::verify(token, jwks, &self.config.client_id))
+            .check(|jwks| {
+                let verified = jwt::verify(token, jwks, client_id)?;
+                if login == Login::Gate {
+                    jwt::verify_gate(token, jwks, client_id)?;
+                }
+                Ok(verified)
+            })
             .await
             .map_err(|e| match e {
                 JwksError::Jwt(e) => e,
                 JwksError::Fetch(why) => JwtError::Malformed(format!("JWKS fetch: {why}")),
             })
     }
+}
+
+/// Which of a character's two logins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Login {
+    /// With the location scopes in [`SCOPES`].
+    Tracking,
+    /// With no scopes.
+    Gate,
 }
 
 /// The HTTP client for EVE SSO.

@@ -78,7 +78,10 @@ fn a_gate_token_is_checked_like_any_token() {
 
     let verify = |token: String| jwt::verify_gate(&token, &jwks(), CLIENT_ID);
     assert!(verify(bare_issuer.sign()).is_ok());
-    assert_eq!(verify(wrong_issuer.sign()).unwrap_err(), JwtError::WrongIssuer);
+    assert_eq!(
+        verify(wrong_issuer.sign()).unwrap_err(),
+        JwtError::WrongIssuer
+    );
     assert_eq!(verify(not_eve.sign()).unwrap_err(), JwtError::WrongAudience);
     assert_eq!(
         verify(Claims::gate("someone-else", 1, "A").sign()).unwrap_err(),
