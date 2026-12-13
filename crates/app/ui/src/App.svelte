@@ -21,6 +21,14 @@
   import UndoToast from "./lib/UndoToast.svelte";
   import { mapRefusalText, torHelp, torText } from "./lib/sharing";
   import { subscribe } from "./lib/topic";
+  // PROTOTYPE (#181): gated maps.
+  import BadgeC from "./prototype/gated/C/BadgeC.svelte";
+  import ProtoCharacters from "./prototype/gated/ProtoCharacters.svelte";
+  import ProtoCreate from "./prototype/gated/ProtoCreate.svelte";
+  import ProtoJoin from "./prototype/gated/ProtoJoin.svelte";
+  import ProtoOverlay from "./prototype/gated/ProtoOverlay.svelte";
+  import ProtoPeers from "./prototype/gated/ProtoPeers.svelte";
+  import { proto } from "./prototype/gated/state.svelte";
 
   let installation = $state.raw<Installation | null>(null);
   let maps = $state.raw<Maps | null>(null);
@@ -97,20 +105,17 @@
         Rename
       </button>
       {#if activeMap}
-        <PeersMenu
-          map={activeMap}
-          onError={failed}
-          onInfo={(message) => notices.show(message, true)}
-          onLeave={() => (dialog = "leave")}
-        />
+        <ProtoPeers onLeave={() => (dialog = "leave")} />
+        {#if proto.variant === "C"}<BadgeC />{/if}
       {/if}
       <span class="spacer"></span>
       {@render tor()}
-      <CharactersMenu onError={failed} />
+      <ProtoCharacters />
       <button onclick={() => (dialog = "join")}>Join map</button>
       <button onclick={() => (dialog = "create")}>New map</button>
     </header>
     <main class="map">
+      <ProtoOverlay />
       {#if activeMap && !activeMap.arrived}
         <div class="waiting" role="status">
           <h1>Waiting for “{activeMap.name}” to arrive</h1>
@@ -136,16 +141,11 @@
 </div>
 
 {#if dialog === "join"}
-  <JoinDialog onClose={() => (dialog = null)} />
+  <ProtoJoin onClose={() => (dialog = null)} />
 {:else if dialog === "leave" && activeMap}
   <LeaveDialog map={activeMap} onClose={() => (dialog = null)} />
 {:else if dialog === "create"}
-  <MapNameDialog
-    title="Create a map"
-    submitLabel="Create"
-    onSubmit={(name) => commands.createMap(name)}
-    onClose={() => (dialog = null)}
-  />
+  <ProtoCreate onClose={() => (dialog = null)} />
 {:else if dialog === "rename" && activeMap}
   {@const mapId = activeMap.map_id}
   <MapNameDialog
@@ -185,6 +185,7 @@
   }
 
   main.map {
+    position: relative;
     padding: 0;
     min-height: 0;
   }

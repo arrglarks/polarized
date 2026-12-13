@@ -56,6 +56,23 @@ export function refusalText(refusal: PeerRefusal): string {
       return "it is on another epoch of the map";
     case "UnsupportedVersion":
       return "it runs an incompatible version";
+    // PROTOTYPE (#181): the gate's refusals.
+    default:
+      return protoGateText((refusal as { kind: string }).kind);
+  }
+}
+
+// PROTOTYPE (#181)
+function protoGateText(kind: string): string {
+  switch (kind) {
+    case "NotAllowed":
+      return "it found none of your switched-on characters in an allowed corp or alliance (EVE can take up to an hour to show a new member; it tries again then)";
+    case "BadToken":
+      return "it couldn't verify your gate login; log in for gating again";
+    case "Unverifiable":
+      return "it can't reach the EVE servers to check your characters, and hasn't checked them before; it tries again on its own";
+    default:
+      return kind;
   }
 }
 

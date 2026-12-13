@@ -8,7 +8,8 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "prototype:gated": "vite --host --open /prototype-gated.html"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.4",
