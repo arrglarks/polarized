@@ -120,11 +120,7 @@ impl Setup {
 
     /// How many affiliation lookups ESI has had, and the IDs of each.
     fn lookups(&self) -> Vec<Vec<u64>> {
-        self.sso
-            .public_requests()
-            .iter()
-            .map(|r| r.ids())
-            .collect()
+        self.sso.public_requests().iter().map(|r| r.ids()).collect()
     }
 }
 
@@ -160,7 +156,11 @@ async fn a_never_verified_character_is_looked_up_and_checked_against_the_policy(
             (CEE, Verdict::NotAllowed),
         ])
     );
-    assert_eq!(setup.lookups(), vec![vec![BEE, CEE, ARR]], "one lookup, by ID");
+    assert_eq!(
+        setup.lookups(),
+        vec![vec![BEE, CEE, ARR]],
+        "one lookup, by ID"
+    );
 }
 
 #[tokio::test]

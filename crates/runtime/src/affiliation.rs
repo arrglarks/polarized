@@ -167,11 +167,9 @@ impl AffiliationCache {
         if !stale.is_empty() {
             match lookup.look_up(&stale, now).await {
                 Ok(looked_up) => {
-                    let fresh_until = looked_up
-                        .expires
-                        .map_or(now + AFFILIATION_FRESH_FOR, |e| {
-                            e.max(now + AFFILIATION_FRESH_FOR)
-                        });
+                    let fresh_until = looked_up.expires.map_or(now + AFFILIATION_FRESH_FOR, |e| {
+                        e.max(now + AFFILIATION_FRESH_FOR)
+                    });
                     for found in looked_up.found {
                         if !wanted.contains(&found.character_id) {
                             continue;
