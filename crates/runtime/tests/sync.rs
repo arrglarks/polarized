@@ -354,6 +354,7 @@ async fn a_peer_on_another_epoch_is_reported_as_refused_and_nothing_is_exchanged
             switch_default: false,
             known_peers: vec![addr_a.as_str().to_owned()],
             policy: None,
+            gate_drops: Default::default(),
         };
         dir.create_map(&record, &doc.save()).unwrap();
     }

@@ -53,7 +53,7 @@ mod fsutil;
 mod map;
 
 pub use affiliations::{AffiliationRecord, read_affiliations, write_affiliations};
-pub use map::{MapFiles, MapRecord, MapSecret, StoredDocument};
+pub use map::{DroppedPeerRecord, GateDrops, MapFiles, MapRecord, MapSecret, StoredDocument};
 
 use fsutil::Access;
 

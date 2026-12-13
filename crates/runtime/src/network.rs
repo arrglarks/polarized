@@ -23,7 +23,8 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::affiliation::{AFFILIATION_FRESH_FOR, Verdict};
-use crate::gate::{MapGate, Passing, PeerGate, RECHECK_RETRY, Rechecked, recheck_peer};
+use crate::dropped::{self, Contact};
+use crate::gate::{LastCheck, MapGate, Passing, PeerGate, RECHECK_RETRY, Rechecked, recheck_peer};
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
 use crate::presence::{
     Admission, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PresenceBook, send_snapshot,
@@ -112,6 +113,9 @@ struct Peer {
     next_dial: Option<Instant>,
     /// In a gated map, the live session's gate side.
     gate: Option<LiveGate>,
+    /// In a gated map, the peer's characters when a re-check dropped it,
+    /// until its session has ended.
+    dropped_check: Option<LastCheck>,
 }
 
 impl Network {
@@ -141,11 +145,13 @@ impl Network {
         let start = Instant::now();
         for addr in self.member.known_peers() {
             if addr != me {
+                // A dropped peer still waits after a restart.
+                let next_dial = self.retry_instant(&addr).map_or(start, |at| at.max(start));
                 peers.insert(
                     addr,
                     Peer {
                         known: true,
-                        next_dial: Some(start),
+                        next_dial: Some(next_dial),
                         ..Peer::default()
                     },
                 );
@@ -297,10 +303,8 @@ impl Network {
                                     Some(reason) => PeerState::Refused(reason),
                                     None => PeerState::Unreachable { since: now() },
                                 };
-                                self.member.set_peer_state(&peer, state);
-                                if entry.known {
-                                    entry.next_dial = Some(Instant::now() + REDIAL_INTERVAL);
-                                }
+                                let check = entry.dropped_check.take();
+                                self.failed(&mut peers, &peer, state, false, check.as_ref()).await;
                             }
                         }
                     }
@@ -347,13 +351,18 @@ impl Network {
             let Some(live) = &mut peer.gate else {
                 continue;
             };
-            let outcome = {
+            let (outcome, before) = {
                 let mut passing = lock(&live.passing);
+                let before: BTreeMap<u64, _> = passing
+                    .iter()
+                    .filter_map(|id| Some((*id, *checked.get(id)?)))
+                    .collect();
                 let outcome = recheck_peer(&passing, checked);
                 *passing = outcome.clone().unwrap_or_default();
-                outcome
+                (outcome, before)
             };
             if let Err(reason) = outcome {
+                peer.dropped_check = Some(LastCheck::of(&before));
                 if let Some(close) = live.close.take() {
                     let _ = close.send(Close::Drop(reason));
                 }
@@ -392,6 +401,79 @@ impl Network {
         *in_grace = !grace.is_empty();
     }
 
+    /// A peer failed a handshake, or its session ended: records how it
+    /// stands, and when it is dialed again if it is known. `dialed` is
+    /// whether this member dialed it; `check` the peer's characters this
+    /// member checked, if it did.
+    async fn failed(
+        &self,
+        peers: &mut BTreeMap<OnionAddr, Peer>,
+        addr: &OnionAddr,
+        state: PeerState,
+        dialed: bool,
+        check: Option<&LastCheck>,
+    ) {
+        let peer = peers.entry(addr.clone()).or_default();
+        if peer.live.is_some() {
+            return;
+        }
+        if peer.known {
+            let contact = match state {
+                PeerState::Refused(RefusalReason::TheirCharactersRefused(
+                    GateReason::NotAllowed,
+                )) => {
+                    let check = check.cloned().unwrap_or_default();
+                    Contact::NotAllowed {
+                        characters: check.characters,
+                        fresh_until: check.fresh_until,
+                    }
+                }
+                PeerState::Refused(RefusalReason::OurCharactersRefused(GateReason::NotAllowed)) => {
+                    Contact::DroppedUs
+                }
+                _ => Contact::Other,
+            };
+            if self.contact(addr, contact, dialed).await {
+                // Forgotten: it is only checked again if it dials in.
+                peer.known = false;
+                peer.next_dial = None;
+                return;
+            }
+            peer.next_dial = Some(self.redial_at(addr));
+        }
+        self.member.set_peer_state(addr, state);
+    }
+
+    /// In a gated map, records a contact with a known peer for the
+    /// dropped-peer rules (spec #185 §6.2-6.4). `true` if the peer is now
+    /// forgotten.
+    async fn contact(&self, addr: &OnionAddr, contact: Contact, dialed: bool) -> bool {
+        let Some(gate) = &self.gate else {
+            return false;
+        };
+        let now = gate.services.now();
+        self.member
+            .update_gate_drops(addr, |drops| {
+                dropped::record(drops, addr.as_str(), contact, dialed, now)
+                    == dropped::Verdict::Forget
+            })
+            .await
+    }
+
+    /// When a dropped peer may be dialed again, if it is one.
+    fn retry_instant(&self, addr: &OnionAddr) -> Option<Instant> {
+        let now = self.gate.as_ref()?.services.now();
+        let at = dropped::retry_at(&self.member.gate_drops(), addr.as_str())?;
+        Some(Instant::now() + at.duration_since(now).unwrap_or_default())
+    }
+
+    /// When a known peer that just failed or disconnected is dialed again.
+    fn redial_at(&self, addr: &OnionAddr) -> Instant {
+        let soonest = Instant::now() + REDIAL_INTERVAL;
+        self.retry_instant(addr)
+            .map_or(soonest, |at| at.max(soonest))
+    }
+
     /// A gated map's gate side for one new handshake, showing the
     /// characters switched on right now.
     fn peer_gate(&self) -> Option<Box<PeerGate>> {
@@ -417,19 +499,14 @@ impl Network {
         heard: &mpsc::UnboundedSender<Heard>,
         next_recheck: &mut Option<Instant>,
     ) -> bool {
-        let failed = |peers: &mut BTreeMap<OnionAddr, Peer>, addr: &OnionAddr, state| {
-            let peer = peers.entry(addr.clone()).or_default();
-            if peer.live.is_none() {
-                self.member.set_peer_state(addr, state);
-                if peer.known {
-                    peer.next_dial = Some(Instant::now() + REDIAL_INTERVAL);
-                }
-            }
-        };
+        let was_dialed = dialed.is_some();
+        let check = gate.as_ref().map(|g| g.last_check().clone());
         let accepted = match result {
             Ok(accepted) => accepted,
             Err(HandshakeError::Refused { peer, refusal }) => {
-                failed(peers, &peer, PeerState::Refused(refusal.into()));
+                let state = PeerState::Refused(refusal.into());
+                self.failed(peers, &peer, state, was_dialed, check.as_ref())
+                    .await;
                 return false;
             }
             Err(e) => {
@@ -448,7 +525,7 @@ impl Network {
                             },
                         },
                     };
-                    failed(peers, &addr, state);
+                    self.failed(peers, &addr, state, true, None).await;
                 }
                 return false;
             }
@@ -493,6 +570,7 @@ impl Network {
                         close: Some(gate_close),
                     }
                 });
+                self.contact(&peer, Contact::Passed, was_dialed).await;
                 self.member.set_peer_state(&peer, PeerState::Connected);
                 self.member.connected_to(&peer).await;
                 tasks.spawn(session(
@@ -509,10 +587,12 @@ impl Network {
             }
             SessionOutcome::Duplicate => {}
             SessionOutcome::Refused(refusal) => {
-                failed(peers, &peer, PeerState::Refused(refusal.into()));
+                let state = PeerState::Refused(refusal.into());
+                self.failed(peers, &peer, state, was_dialed, None).await;
             }
             SessionOutcome::Failed => {
-                failed(peers, &peer, PeerState::Unreachable { since: now() });
+                let state = PeerState::Unreachable { since: now() };
+                self.failed(peers, &peer, state, was_dialed, None).await;
             }
             SessionOutcome::Stopped => return true,
         }

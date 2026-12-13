@@ -123,6 +123,7 @@ use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecre
 use tokio::task::JoinHandle;
 
 mod affiliation;
+mod dropped;
 mod gate;
 mod member;
 mod network;
@@ -133,6 +134,7 @@ pub use affiliation::{
     AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AffiliationCache, AffiliationLookup,
     CachedAffiliation, CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
 };
+pub use dropped::{DROPPED_REDIAL, DroppedPeer, FORGET_AFTER};
 pub use gate::{
     GATE_CHECK_TIMEOUT, GATE_TOKENS_TIMEOUT, GateServices, GateTokenCheck, TokenRejected,
 };
@@ -416,6 +418,7 @@ impl Installation {
             switch_default: false,
             known_peers: Vec::new(),
             policy,
+            gate_drops: Default::default(),
         };
         let snapshot = doc.save();
         let files = tokio::task::spawn_blocking(move || dir.create_map(&record, &snapshot))
@@ -472,6 +475,7 @@ impl Installation {
                 .map(|a| a.as_str().to_owned())
                 .collect(),
             policy: invite.policy().cloned(),
+            gate_drops: Default::default(),
         };
         let doc = member::not_yet_arrived(&record);
         let files = tokio::task::spawn_blocking(move || dir.join_map(&record))

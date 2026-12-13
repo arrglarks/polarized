@@ -144,6 +144,7 @@ impl MapGate {
             own: characters,
             passing: Passing::default(),
             fresh_until: None,
+            last_check: LastCheck::default(),
         }
     }
 
@@ -235,12 +236,29 @@ pub(crate) struct PeerGate {
     passing: Passing,
     /// When the first of the passing characters' checks goes stale.
     fresh_until: Option<SystemTime>,
+    /// The peer's characters the handshake checked, pass or fail.
+    last_check: LastCheck,
+}
+
+/// The peer's characters a check looked at, whatever the verdict: what a
+/// refused peer is remembered by (spec #185 §6.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LastCheck {
+    /// Characters whose tokens verified.
+    pub characters: Vec<u64>,
+    /// When the first of their cached checks goes stale, if any was cached.
+    pub fresh_until: Option<SystemTime>,
 }
 
 impl PeerGate {
     /// The peer's passing characters, shared with the network task.
     pub fn passing(&self) -> Passing {
         self.passing.clone()
+    }
+
+    /// The peer's characters the handshake checked.
+    pub fn last_check(&self) -> &LastCheck {
+        &self.last_check
     }
 
     /// When the peer's characters are due for a re-check, from the
@@ -277,6 +295,7 @@ impl PeerGate {
                 .await
                 .map_err(|_| GateReason::Unverifiable)?
         };
+        self.last_check = LastCheck::of(&checked);
         let verdict = decide(&rejected, &checked);
         if let Ok(passing) = &verdict {
             *self.passing.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -288,6 +307,19 @@ impl PeerGate {
                 .min();
         }
         verdict
+    }
+}
+
+impl LastCheck {
+    pub fn of(checked: &BTreeMap<u64, Checked>) -> Self {
+        Self {
+            characters: checked.keys().copied().collect(),
+            fresh_until: checked
+                .values()
+                .filter_map(|c| c.affiliation)
+                .map(|a| a.fresh_until)
+                .min(),
+        }
     }
 }
 
