@@ -1080,7 +1080,7 @@ impl From<SignatureGroup> for polarized_runtime::SignatureGroup {
 pub struct Static {
     /// The hole type, such as `N062`.
     pub code: String,
-    /// The short class it leads to, as in [`SystemCard::class`].
+    /// The short class it leads into, as in [`SystemCard::class`].
     pub class: Option<String>,
 }
 
@@ -1151,7 +1151,7 @@ pub struct HoleTypeDetails {
     pub max_mass_kg: Kilograms,
     /// The heaviest ship that fits through.
     pub max_jump_mass_kg: Kilograms,
-    /// The short class it leads to, as in [`SystemCard::class`].
+    /// The short class it leads into, as in [`SystemCard::class`].
     pub class: Option<String>,
     /// The biggest ships it lets through, from `max_jump_mass_kg`.
     pub size: Size,

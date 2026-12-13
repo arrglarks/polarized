@@ -606,7 +606,7 @@ export type HoleTypeDetails = {
 	max_mass_kg: Kilograms,
 	/**  The heaviest ship that fits through. */
 	max_jump_mass_kg: Kilograms,
-	/**  The short class it leads to, as in [`SystemCard::class`]. */
+	/**  The short class it leads into, as in [`SystemCard::class`]. */
 	class: string | null,
 	/**  The biggest ships it lets through, from `max_jump_mass_kg`. */
 	size: Size,
@@ -1244,7 +1244,7 @@ export type Size = "S" | "M" | "L" | "XL";
 export type Static = {
 	/**  The hole type, such as `N062`. */
 	code: string,
-	/**  The short class it leads to, as in [`SystemCard::class`]. */
+	/**  The short class it leads into, as in [`SystemCard::class`]. */
 	class: string | null,
 };
 
