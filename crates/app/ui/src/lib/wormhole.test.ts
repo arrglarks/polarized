@@ -71,8 +71,8 @@ describe("countdown", () => {
 });
 
 describe("connectionLabel", () => {
-  test("counts down to EOL while fresh, and to expiry in both EOL stages", () => {
-    expect(connectionLabel(line(), T0 + 18 * H)).toBe("EOL in 2h 00m");
+  test("shows no lifetime while fresh, and counts down to expiry in both EOL stages", () => {
+    expect(connectionLabel(line(), T0 + 18 * H)).toBe("");
     expect(connectionLabel(line(), T0 + 21 * H)).toBe("EOL · 3h 00m");
     expect(connectionLabel(line(), T0 + 23 * H + 30 * 60_000)).toBe(
       "EOL · 30m 00s",
@@ -84,7 +84,7 @@ describe("connectionLabel", () => {
     const crit = line({
       reported: { eol: null, mass: { mass: "Critical", at: T0 }, collapsed: null },
     });
-    expect(connectionLabel(crit, T0 + 18 * H)).toBe("EOL in 2h 00m · crit");
+    expect(connectionLabel(crit, T0 + 18 * H)).toBe("crit");
     const reduced = line({
       estimate: null,
       reported: { eol: null, mass: { mass: "Reduced", at: T0 }, collapsed: null },
@@ -97,22 +97,19 @@ describe("connectionLabel", () => {
   });
 });
 
+describe("connectionLabel reaching EOL 4h (#179)", () => {
+  test("never counts down to EOL, so reaching it doesn't read as a reset", () => {
+    for (const opts of [{}, { onMap: true }]) {
+      expect(connectionLabel(line(), T0 + 15 * H, opts)).toBe("");
+      expect(connectionLabel(line(), T0 + 20 * H - 1, opts)).toBe("");
+      expect(connectionLabel(line(), T0 + 20 * H, opts)).toBe("EOL · 4h 00m");
+      expect(connectionLabel(line(), T0 + 20 * H + 60_000, opts)).toBe("EOL · 3h 59m");
+    }
+  });
+});
+
 describe("connectionLabel on the map", () => {
   const onMap = { onMap: true };
-
-  test("leaves out the countdown while EOL is more than 4h away", () => {
-    const crit = line({
-      reported: { eol: null, mass: { mass: "Critical", at: T0 }, collapsed: null },
-    });
-    expect(connectionLabel(crit, T0 + 15 * H, onMap)).toBe("crit");
-    expect(connectionLabel(line(), T0 + 15 * H, onMap)).toBe("");
-    expect(connectionLabel(line(), T0 + 16 * H - 1, onMap)).toBe("");
-  });
-
-  test("shows the countdown once EOL is within 4h, boundary included", () => {
-    expect(connectionLabel(line(), T0 + 16 * H, onMap)).toBe("EOL in 4h 00m");
-    expect(connectionLabel(line(), T0 + 18 * H, onMap)).toBe("EOL in 2h 00m");
-  });
 
   test("doesn't change the EOL, likely expired or collapsed labels", () => {
     expect(connectionLabel(line(), T0 + 23 * H + 30 * 60_000, onMap)).toBe(
@@ -132,12 +129,12 @@ describe("connectionLabel on the map with a size", () => {
     expect(connectionLabel(xl({ estimate: null }), T0, onMap)).toBe("XL");
   });
 
-  test("puts the size before the countdown and the reported mass", () => {
+  test("puts the size before the EOL countdown and the reported mass", () => {
     const reduced = xl({
       reported: { eol: null, mass: { mass: "Reduced", at: T0 }, collapsed: null },
     });
     expect(connectionLabel(reduced, T0, onMap)).toBe("XL · reduced");
-    expect(connectionLabel(xl(), T0 + 18 * H, onMap)).toBe("XL · EOL in 2h 00m");
+    expect(connectionLabel(xl(), T0 + 18 * H, onMap)).toBe("XL");
     expect(connectionLabel(xl(), T0 + 21 * H, onMap)).toBe("XL · EOL · 3h 00m");
   });
 

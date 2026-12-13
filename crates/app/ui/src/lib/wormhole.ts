@@ -55,15 +55,13 @@ export function countdown(ms: number): string {
 
 const MASS: Record<MassState, string> = { Reduced: "reduced", Critical: "crit" };
 
-/** On the map, a line shows its "EOL in" countdown only this close to EOL. */
-const EOL_COUNTDOWN_MS = 4 * 60 * 60_000;
-
 /**
- * The short text for a connection's line at `now`. On the map (`onMap`), a
- * line starts with its size when known (#153), and leaves out its "EOL in"
- * countdown while EOL is more than 4h off (#93). The panels always show the
- * countdown, and show the size elsewhere: the connection panel with each
- * hole type's facts, the unknown system panel in its own row.
+ * The short text for a connection's line at `now`. A fresh hole shows no
+ * lifetime: a countdown to EOL handing over to one to expiry read as an EOL
+ * reset (#179). At EOL it counts down to expiry, then says likely expired.
+ * On the map (`onMap`), a line starts with its size when known (#153); the
+ * panels show the size elsewhere: the connection panel with each hole
+ * type's facts, the unknown system panel in its own row.
  */
 export function connectionLabel(
   line: Lifeline,
@@ -76,12 +74,9 @@ export function connectionLabel(
   if (onMap && line.size !== null) parts.push(line.size);
   const e = line.estimate;
   if (e !== null) {
-    if (state === "fresh") {
-      const left = e.eol4h_at - now;
-      if (!onMap || left <= EOL_COUNTDOWN_MS) parts.push(`EOL in ${countdown(left)}`);
-    } else if (state === "eol4h" || state === "eol1h") {
+    if (state === "eol4h" || state === "eol1h") {
       parts.push(`EOL · ${countdown(e.expires_at - now)}`);
-    } else {
+    } else if (state === "expired") {
       parts.push("likely expired");
     }
   }

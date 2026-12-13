@@ -1,8 +1,8 @@
 // #42: a connection's panel. A hole type gives an estimate, an EOL report
 // starts the countdown on the line, and the first seen moves it. End of life
-// starts a fixed 4 h before expiry (#140). The line shows "EOL in" only once
-// EOL is within 4 h (#93); the panel always does. EOL 4h shows in yellow,
-// EOL 1h in red (#141). EOL 1h can be reported too, and a newer report
+// starts a fixed 4 h before expiry (#140). A fresh hole shows no lifetime,
+// on the line or in the panel: no countdown to EOL (#179). EOL 4h shows in
+// yellow, EOL 1h in red (#141). EOL 1h can be reported too, and a newer report
 // replaces it whatever its stage (#137). The line's label starts with the
 // connection's size (#153).
 
@@ -47,11 +47,12 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   }
   await (await end.$(".//label[contains(., 'Type')]/input")).setValue("B274");
   await (await end.$("button=Save")).click();
-  await waitForText(browser, status, /^EOL in 19h 5\dm$/);
+  // Fresh, ~20 h before EOL: no countdown, in the panel or on the line.
+  await waitForText(browser, status, /^$/);
   // A B274 lets through up to 375M kg: size L (#153), on the line and with
   // the hole type's facts in the panel.
   assert.match(await end.getText(), /· jump 375M kg \(L\)/);
-  // EOL is ~20 h off, more than 4 h: the line shows only its size.
+  // Fresh: the line shows only its size.
   const label = await browser.$(".connection-label");
   await label.waitForExist({ timeoutMsg: "the line's size didn't appear" });
   await waitForText(browser, label, /^L$/);
@@ -95,20 +96,27 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   const reopenedStatus = await reopened.$("[role=status]");
 
   // Undoing the report (#113) puts the estimate back on the hole type:
-  // EOL ~20 h off again, so the line's countdown goes and its size stays.
+  // fresh again, so the line's countdown goes and its size stays.
   await (await reopened.$("button=Undo EOL")).click();
-  await waitForText(browser, reopenedStatus, /^EOL in 19h 5\dm$/);
+  await waitForText(browser, reopenedStatus, /^$/);
   assert.doesNotMatch(await reopened.getText(), /EOL \dh reported/);
   assert.equal(await (await reopened.$("button=Undo EOL")).isExisting(), false);
   await waitForText(browser, label, /^L$/);
   await app.shot("eol-cleared");
 
-  // First seen 17 h ago: EOL is ~3 h off, within 4 h, so the line counts
-  // down to it.
+  // First seen 21 h ago: at EOL by its type alone, it counts down to expiry.
+  await setFirstSeen(browser, reopened, 21 * 60);
+  await waitForText(browser, reopenedStatus, /^EOL · (2h 5\d|3h 00)m$/);
+  await waitForText(browser, label, /^L · EOL · (2h 5\d|3h 00)m$/);
+  await app.shot("eol-by-type");
+
+  // First seen 17 h ago: EOL is ~3 h off, but the hole is still fresh, so
+  // nothing counts down to EOL (#179).
   await setFirstSeen(browser, reopened, 17 * 60);
-  await waitForText(browser, reopenedStatus, /^EOL in (2h 5\d|3h 00)m$/);
-  await waitForText(browser, label, /^L · EOL in (2h 5\d|3h 00)m$/);
-  await app.shot("eol-within-4-hours");
+  await waitForText(browser, reopenedStatus, /^$/);
+  await waitForText(browser, label, /^L$/);
+  assert.doesNotMatch(await reopened.getText(), /EOL in/);
+  await app.shot("fresh-near-eol");
 
   // First seen 23 h 30 m ago: the hole is at end of life by its type alone,
   // and in the last hour the countdown shows seconds.
