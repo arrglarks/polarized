@@ -46,6 +46,51 @@ pub async fn create_map(shell: AppShell<'_>, name: String) -> Result<UiMapId, Co
     shell.create_map(name).await
 }
 
+/// Creates a gated map named `name` whose access policy is `policy` (1 to 16
+/// corps and alliances) and makes it active. No character is switched on.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_gated_map(
+    shell: AppShell<'_>,
+    name: String,
+    policy: topic::PolicyIds,
+) -> Result<UiMapId, CommandError> {
+    shell.create_gated_map(name, policy).await
+}
+
+/// The corporations and alliances EVE calls `name` exactly (ignoring case,
+/// tickers too). Fails with `InvalidArgument` if none, `EsiUnreachable` if
+/// ESI can't be asked.
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_policy_name(
+    shell: AppShell<'_>,
+    name: String,
+) -> Result<Vec<topic::PolicyEntity>, CommandError> {
+    shell.resolve_policy_name(name).await
+}
+
+/// The corporations and alliances this installation's characters are in,
+/// NPC corporations left out.
+#[tauri::command]
+#[specta::specta]
+pub async fn policy_suggestions(
+    shell: AppShell<'_>,
+) -> Result<Vec<topic::PolicyEntity>, CommandError> {
+    shell.policy_suggestions().await
+}
+
+/// What a pasted invite is for, without joining it: the map's name and, if
+/// it is gated, its policy and each character checked against it.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_invite(
+    shell: AppShell<'_>,
+    invite: String,
+) -> Result<topic::InvitePreview, CommandError> {
+    shell.preview_invite(invite).await
+}
+
 /// Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes).
 #[tauri::command]
 #[specta::specta]

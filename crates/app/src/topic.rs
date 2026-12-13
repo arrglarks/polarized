@@ -224,6 +224,124 @@ pub enum Notice {
         systems: u32,
         connections: u32,
     },
+    /// A gated map was created. No character is switched on for it, so it
+    /// can't sync until the user switches one on in Characters.
+    GatedMapCreated { map_id: UiMapId, name: String },
+    /// A gated map was joined. It can't arrive until a character that passes
+    /// its access policy is switched on for it.
+    GatedMapJoined { map_id: UiMapId, name: String },
+}
+
+/// The corporations and alliances of a gated map's access policy, as the UI
+/// picks them for [`create_gated_map`](crate::Shell::create_gated_map). In
+/// any order; Rust sorts them and checks that there are 1 to 16.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PolicyIds {
+    pub corp_ids: Vec<u32>,
+    pub alliance_ids: Vec<u32>,
+}
+
+/// Whether an access policy's entry is a corporation or an alliance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
+pub enum PolicyKind {
+    Corporation,
+    Alliance,
+}
+
+impl From<polarized_esi::EntityKind> for PolicyKind {
+    fn from(kind: polarized_esi::EntityKind) -> Self {
+        match kind {
+            polarized_esi::EntityKind::Corporation => Self::Corporation,
+            polarized_esi::EntityKind::Alliance => Self::Alliance,
+        }
+    }
+}
+
+/// A corporation or alliance with its name, as EVE reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PolicyEntity {
+    pub id: u32,
+    pub kind: PolicyKind,
+    pub name: String,
+}
+
+/// What a pasted invite is for, shown in the join dialog before joining.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct InvitePreview {
+    /// The map's name, as the invite has it.
+    pub name: String,
+    /// What a gated map allows, and how this installation's characters fare;
+    /// `null` for an ungated map.
+    pub gate: Option<GatePreview>,
+}
+
+/// A gated invite's access policy and this installation's characters,
+/// each checked against it now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct GatePreview {
+    /// Corporations first, then alliances.
+    pub policy: Vec<PolicyName>,
+    /// ESI couldn't be reached for the names, so some are missing.
+    pub names_unreachable: bool,
+    /// In the `characters` topic's order. Joining isn't blocked by any of
+    /// these: they only say which character can be switched on afterwards.
+    pub characters: Vec<CharacterCheck>,
+}
+
+/// An access policy's entry, named if ESI could say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PolicyName {
+    pub id: u32,
+    pub kind: PolicyKind,
+    pub name: Option<String>,
+}
+
+/// A corporation or alliance, named if ESI could say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct EntityName {
+    pub id: u32,
+    pub name: Option<String>,
+}
+
+/// One of this installation's characters checked against an access policy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CharacterCheck {
+    pub character_id: CharacterId,
+    pub name: String,
+    pub verdict: CheckVerdict,
+    /// `null` when ESI couldn't say.
+    pub corporation: Option<EntityName>,
+    pub alliance: Option<EntityName>,
+}
+
+/// Whether a character passes an access policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum CheckVerdict {
+    Passes,
+    /// Neither its corporation nor its alliance is in the policy.
+    NotAllowed,
+    /// ESI couldn't be reached to check it.
+    Unverifiable,
+}
+
+impl From<polarized_runtime::Verdict> for CheckVerdict {
+    fn from(verdict: polarized_runtime::Verdict) -> Self {
+        match verdict {
+            polarized_runtime::Verdict::Passes => Self::Passes,
+            polarized_runtime::Verdict::NotAllowed => Self::NotAllowed,
+            polarized_runtime::Verdict::Unverifiable => Self::Unverifiable,
+        }
+    }
+}
+
+impl From<polarized_esi::Entity> for PolicyEntity {
+    fn from(e: polarized_esi::Entity) -> Self {
+        Self {
+            id: e.id,
+            kind: e.kind.into(),
+            name: e.name,
+        }
+    }
 }
 
 /// What [`set_character_switch`](crate::Shell::set_character_switch) did.
