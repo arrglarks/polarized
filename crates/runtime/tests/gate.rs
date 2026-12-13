@@ -22,7 +22,7 @@ use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AffiliationLookup, BoxFuture, CharacterAffiliation,
     CharacterPresence, CreateMapError, GateReason, GateServices, GateTokenCheck, Installation,
     LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OwnToken,
-    PeerState, REDIAL_INTERVAL, RefusalReason, Status, TokenRejected, VerifiedToken,
+    PeerState, REDIAL_INTERVAL, RefusalReason, Status, TokenRejected, Verdict, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -947,6 +947,35 @@ async fn switching_on_more_characters_than_a_gated_map_allows_is_refused() {
         ungated.set_switch(id, true).await.unwrap();
     }
     a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_character_switched_on_while_esi_is_down_is_checked_again_before_its_token_is_renewed() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = connected(&network, &dirs, &[BEE]).await;
+    map_b.set_presence(vec![online(BEE), online(CEE)]);
+    wait_until_shown(&map_a, &[BEE]).await;
+
+    // A has never checked CEE, and can't now.
+    a.esi.set_esi_down(true);
+    map_b.set_switch(CEE, true).await.unwrap();
+    eventually("A to try CEE", || async { a.esi.failed_lookups() > 0 }).await;
+    let addr_b = address(&map_b).await;
+    eventually("CEE to show as unverifiable", || async {
+        map_a.peer_gate_characters()[&addr_b]
+            .get(&CEE)
+            .is_some_and(|c| c.verdict == Verdict::Unverifiable)
+    })
+    .await;
+    a.esi.set_esi_down(false);
+
+    // Checked again within minutes (ESI's retry, 5 min), not only when B
+    // renews CEE's token near the end of its 20 minutes.
+    tokio::time::sleep(Duration::from_secs(6 * 60)).await;
+    assert_eq!(shown(&map_a), [BEE, CEE]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]

@@ -389,6 +389,7 @@ impl PeerGate {
             checker: Arc::from(self.checker),
             passing: self.passing,
             lapses,
+            retries: BTreeMap::new(),
         };
         (theirs, own)
     }
@@ -474,6 +475,9 @@ pub(crate) struct TheirCharacters {
     passing: Passing,
     /// When each passing character's token lapses.
     lapses: BTreeMap<u64, Instant>,
+    /// Characters whose first check came out `Unverifiable` (ESI couldn't
+    /// be reached), with their last token and when it is checked again.
+    retries: BTreeMap<u64, (String, Instant)>,
 }
 
 /// What became of a peer's gate characters.
@@ -509,7 +513,29 @@ impl TheirCharacters {
 
     /// The peer switched `character_id` off.
     pub fn forget(&mut self, character_id: u64) -> Change {
+        self.retries.remove(&character_id);
         self.remove(&[character_id])
+    }
+
+    /// When an `Unverifiable` character is next checked again.
+    pub fn next_retry(&self) -> Option<Instant> {
+        self.retries.values().map(|(_, at)| *at).min()
+    }
+
+    /// The tokens of the `Unverifiable` characters due to be checked again
+    /// (through [`check_token`](Self::check_token)).
+    pub fn due_retries(&mut self) -> Vec<String> {
+        let now = Instant::now();
+        let due: Vec<u64> = self
+            .retries
+            .iter()
+            .filter(|(_, (_, at))| *at <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        due.into_iter()
+            .filter_map(|id| self.retries.remove(&id))
+            .map(|(token, _)| token)
+            .collect()
     }
 
     fn remove(&mut self, characters: &[u64]) -> Change {
@@ -547,12 +573,13 @@ impl TheirCharacters {
         let map = self.map.clone();
         let passing = self.passing.clone();
         let check = async move {
-            let token = checker.check(&token).await.ok()?;
-            let id = token.character_id;
-            let lapses = map.instant_of(token.expires_at + GATE_TOKEN_SKEW);
+            let verified = checker.check(&token).await.ok()?;
+            let id = verified.character_id;
+            let lapses = map.instant_of(verified.expires_at + GATE_TOKEN_SKEW);
             if lock(&passing).contains(&id) {
                 return Some(TokenChecked {
                     id,
+                    token,
                     lapses,
                     checked: None,
                 });
@@ -560,6 +587,7 @@ impl TheirCharacters {
             let checked = map.check(&[id]).await.ok()?;
             Some(TokenChecked {
                 id,
+                token,
                 lapses,
                 checked: Some(*checked.get(&id)?),
             })
@@ -577,15 +605,25 @@ impl TheirCharacters {
     /// token that didn't verify changes nothing: the character it was
     /// meant to renew lapses in time.)
     ///
+    /// A character whose check is `Unverifiable` is checked again
+    /// [`RECHECK_RETRY`] later (see [`due_retries`](Self::due_retries)),
+    /// as a re-check would be, not only when its token is renewed.
+    ///
     /// Also returns the check of a character it looked up, pass or fail.
     pub fn apply(&mut self, token: TokenChecked) -> (Change, Option<(u64, Checked)>) {
         let TokenChecked {
             id,
+            token,
             lapses,
             checked,
         } = token;
+        self.retries.remove(&id);
         let looked_up = checked.map(|c| (id, c));
-        if checked.is_some_and(|c| c.verdict != Verdict::Passes) {
+        if let Some(c) = checked.filter(|c| c.verdict != Verdict::Passes) {
+            if c.verdict == Verdict::Unverifiable {
+                let at = (Instant::now() + RECHECK_RETRY).min(lapses);
+                self.retries.insert(id, (token, at));
+            }
             return (Change::None, looked_up);
         }
         // Still passing, unless a re-check dropped it meanwhile.
@@ -604,9 +642,10 @@ impl TheirCharacters {
 }
 
 /// A peer's `GateToken` that verified ([`TheirCharacters::check_token`]).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct TokenChecked {
     id: u64,
+    token: String,
     /// When the token lapses.
     lapses: Instant,
     /// The character's check, if it wasn't passing already.

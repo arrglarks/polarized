@@ -767,8 +767,18 @@ async fn session(
         let mut checking: JoinSet<Option<TokenChecked>> = JoinSet::new();
         loop {
             let lapse = theirs.as_ref().and_then(TheirCharacters::next_lapse);
+            let retry = theirs.as_ref().and_then(TheirCharacters::next_retry);
             let msg = tokio::select! {
                 msg = reader.read() => msg,
+                () = sleep_until(retry) => {
+                    let theirs = theirs.as_mut().expect("only gated sessions retry");
+                    for token in theirs.due_retries() {
+                        if checking.len() < MAX_GATE_CHARACTERS {
+                            checking.spawn(theirs.check_token(token));
+                        }
+                    }
+                    continue;
+                }
                 Some(done) = checking.join_next(), if !checking.is_empty() => {
                     let theirs = theirs.as_mut().expect("only gated sessions check tokens");
                     let Ok(Some(token)) = done else {
