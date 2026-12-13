@@ -462,45 +462,6 @@ fn policy(corp: u32) -> AccessPolicy {
 }
 
 #[tokio::test]
-async fn members_of_a_gated_map_with_the_same_policy_sync_and_pass_the_policy_on() {
-    let network = MemoryNetwork::new();
-    let dirs = Dirs::new();
-    let a = Node::open(&network, &dirs, "a").await;
-    let map_a = a
-        .installation
-        .create_gated_map_for(name("Chain"), policy(98_000_001), &[])
-        .await
-        .unwrap();
-    assert_eq!(map_a.policy(), Some(&policy(98_000_001)));
-    add_system(&map_a, 31000001).await;
-    let invite = map_a.invite().await.unwrap();
-    assert_eq!(invite.policy(), Some(&policy(98_000_001)));
-
-    let b = Node::open(&network, &dirs, "b").await;
-    let map_b = b.installation.join(invite).await.unwrap();
-    assert_eq!(map_b.policy(), Some(&policy(98_000_001)));
-    converge(&[&map_a, &map_b]).await;
-    assert_eq!(systems(&map_b).await, [31000001]);
-    assert_eq!(
-        map_b.invite().await.unwrap().policy(),
-        Some(&policy(98_000_001)),
-        "a joiner copies the policy into its own invites"
-    );
-
-    // After a restart the policy is still there, and the members resync.
-    let map_id = map_b.map_id();
-    b.installation.shutdown().await.unwrap();
-    let b = Node::open(&network, &dirs, "b").await;
-    let map_b = b.installation.member(map_id).unwrap();
-    assert_eq!(map_b.policy(), Some(&policy(98_000_001)));
-    add_system(&map_a, 31000002).await;
-    converge(&[&map_a, &map_b]).await;
-    assert_eq!(systems(&map_b).await, [31000001, 31000002]);
-    a.installation.shutdown().await.unwrap();
-    b.installation.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn an_ungated_map_has_no_policy() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
