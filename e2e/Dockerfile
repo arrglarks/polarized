@@ -6,8 +6,10 @@
 # job's list, and ci.yml's lists point back here. It builds for the host's
 # architecture (aarch64 under OrbStack on Apple silicon); CI builds x86_64.
 
-# ubuntu-latest on GitHub's runners.
-FROM ubuntu:24.04
+# What ubuntu-latest is on GitHub's runners (26.04 since late 2026). Move
+# with it: package names differ between releases (24.04 calls
+# webkitgtk-webdriver webkit2gtk-driver).
+FROM ubuntu:26.04
 
 # scripts/e2e-linux.sh passes the ISO week, so the apt packages and Rust's
 # stable toolchain are refreshed weekly, like CI's floating `stable`.
