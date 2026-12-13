@@ -14,7 +14,6 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-cd "$repo"
 
 mode=e2e
 case "${1:-}" in
@@ -27,6 +26,11 @@ esac
 if [ "$mode" != ci ] && [ $# -gt 0 ]; then
   echo "e2e-linux.sh: unexpected argument $1 (try --help)" >&2; exit 2
 fi
+
+# Before the cd, so a relative path is taken from where the script was run.
+shots=${E2E_SCREENSHOTS:-$repo/e2e/screenshots}
+case "$shots" in /*) ;; *) shots=$PWD/$shots ;; esac
+cd "$repo"
 
 command -v docker >/dev/null 2>&1 || {
   echo "e2e-linux.sh: docker not found. On a Mac, install OrbStack (brew install orbstack, or https://orbstack.dev) and start it; elsewhere, install Docker." >&2
@@ -49,7 +53,8 @@ if [ "$mode" = clean ]; then
   for volume in $(docker volume ls -q --filter "label=$label"); do
     checkout=$(docker volume inspect -f "{{ index .Labels \"$label\" }}" "$volume")
     if [ "$checkout" = "$repo" ] || [ ! -d "$checkout" ]; then
-      docker volume rm "$volume"
+      # One a running container uses can't go: docker says so, and we carry on.
+      docker volume rm "$volume" || true
     fi
   done
   exit 0
@@ -61,9 +66,7 @@ docker build --build-arg "REFRESH=$(date +%G-W%V)" -t "$image" - < e2e/Dockerfil
 
 docker volume create --label "$label=$repo" "$work" >/dev/null
 
-shots=${E2E_SCREENSHOTS:-$repo/e2e/screenshots}
 mkdir -p "$shots"
-shots=$(cd "$shots" && pwd -P)
 
 tty=()
 if [ -t 0 ] && [ -t 1 ]; then tty=(-it); fi
@@ -87,11 +90,12 @@ docker run --rm --init ${tty[@]+"${tty[@]}"} \
   -w /work \
   "$image" bash -euo pipefail -c '
     # Preserving mtimes keeps cargo from rebuilding unchanged code. Excluded
-    # paths are also kept from --delete, so the Linux target/ and
-    # node_modules survive between runs.
+    # paths (.git and what the .gitignore files list) are also kept from
+    # --delete, so the Linux builds and node_modules survive between runs.
     rsync -a --delete \
       --exclude=/.git --exclude=/.claude/worktrees --exclude=/target \
       --exclude=node_modules --exclude=/e2e/screenshots \
+      --exclude=/crates/app/gen/schemas --exclude=/crates/app/ui/dist \
       /src/ /work/
     if [ "$0" = ci ]; then exec scripts/ci.sh "$@"; fi
     npm ci --prefix crates/app/ui

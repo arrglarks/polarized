@@ -15,8 +15,9 @@ ARG REFRESH=unset
 
 ENV DEBIAN_FRONTEND=noninteractive
 # Same list as the `end-to-end` job in .github/workflows/ci.yml, plus
-# ca-certificates and rsync, which the image itself needs.
-RUN echo "refresh: $REFRESH" && apt-get update && apt-get install -y --no-install-recommends \
+# ca-certificates and rsync, which the image itself needs. Recommends too, as
+# in CI: xvfb-run needs xauth, which xvfb only recommends.
+RUN echo "refresh: $REFRESH" && apt-get update && apt-get install -y \
       libwebkit2gtk-4.1-dev build-essential curl wget file \
       libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
       xvfb webkitgtk-webdriver \
