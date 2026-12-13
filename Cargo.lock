@@ -4808,6 +4808,7 @@ version = "0.2.0"
 dependencies = [
  "getrandom 0.4.4",
  "polarized-core",
+ "polarized-esi",
  "polarized-net",
  "polarized-runtime",
  "polarized-store",

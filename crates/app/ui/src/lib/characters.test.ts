@@ -1,10 +1,17 @@
 import { describe, expect, test } from "vitest";
 import type { MapEntry } from "./bindings";
 import {
+  GATE_LOGIN_WAITING,
+  checkMark,
+  checkingText,
+  gateLoginText,
+  gatedWithoutCharacterText,
   loginText,
+  menuNeedsAttention,
   needsAttention,
   sharedCharacterQuestion,
   statusText,
+  switchNote,
   switchRows,
 } from "./characters";
 
@@ -57,22 +64,25 @@ describe("switchRows", () => {
     known_peers: 0,
     last_synced_at: null,
     refusal: null,
+    gated: false,
   });
-  const maps = [entry("a", "Corp", false), entry("b", "Home", true)];
+  const maps =[entry("a", "Corp", false), entry("b", "Home", true)];
 
   test("names each map's switch, in the switcher's order", () => {
     const switches = [
-      { map_id: "b", on: false },
-      { map_id: "a", on: true },
+      { map_id: "b", on: false, gated: true, check: "NotAllowed" as const },
+      { map_id: "a", on: true, gated: false, check: null },
     ];
     expect(switchRows(switches, maps)).toEqual([
-      { mapId: "a", name: "Corp", on: true },
-      { mapId: "b", name: "Home", on: false },
+      { mapId: "a", name: "Corp", on: true, gated: false, check: null },
+      { mapId: "b", name: "Home", on: false, gated: true, check: "NotAllowed" },
     ]);
   });
 
   test("leaves out switches for maps not in the switcher yet", () => {
-    expect(switchRows([{ map_id: "c", on: true }], maps)).toEqual([]);
+    expect(
+      switchRows([{ map_id: "c", on: true, gated: false, check: null }], maps),
+    ).toEqual([]);
   });
 });
 
@@ -103,5 +113,95 @@ describe("loginText", () => {
       button: "Saving to your keychain…",
       hint: "Check for a keychain prompt; it may be behind other windows.",
     });
+  });
+});
+
+describe("gated switches", () => {
+  test("marks a character's check against a gated map's policy", () => {
+    expect(checkMark("Passes")).toBe("✓");
+    expect(checkMark("NotAllowed")).toBe("✗");
+    expect(checkMark("Unverifiable")).toBe("?");
+    expect(checkMark(null)).toBe("");
+  });
+
+  test("says the character is being checked while switching on", () => {
+    expect(checkingText("Arr Glarks")).toBe(
+      "Checking Arr Glarks's corp and alliance…",
+    );
+  });
+
+  test("words a refused switch-on as an inline red line", () => {
+    expect(
+      switchNote({ kind: "NotAllowed", character: "Scout", map: "Night Ops" }),
+    ).toEqual({
+      kind: "failure",
+      text: "Scout isn't in an allowed corp or alliance of Night Ops.",
+    });
+    expect(
+      switchNote({
+        kind: "Unverifiable",
+        character: "Scout",
+        map: "Night Ops",
+      }),
+    ).toEqual({
+      kind: "failure",
+      text: "Can't check Scout: the EVE servers are unreachable. Try again later.",
+    });
+  });
+
+  test("explains the gate login a passing character needs", () => {
+    expect(
+      switchNote({
+        kind: "NeedsGateLogin",
+        character: "Arr",
+        map: "Night Ops",
+      }),
+    ).toEqual({
+      kind: "gateLogin",
+      text:
+        "Arr passes. Members of Night Ops check it themselves, so it needs a gate login: " +
+        "a second EVE login that proves who it is and grants no access.",
+    });
+    expect(GATE_LOGIN_WAITING).toBe("Finish the gate login in your browser…");
+  });
+
+  test("asks before the last character on a gated map is switched off", () => {
+    expect(
+      switchNote({
+        kind: "NeedsLastOffConfirmation",
+        character: "Arr",
+        map: "Night Ops",
+      }),
+    ).toEqual({
+      kind: "lastOff",
+      text:
+        "Arr is your last character on Night Ops. Switching it off disconnects you: " +
+        "you keep your copy, but get no new updates.",
+    });
+  });
+
+  test("has nothing to say once switched", () => {
+    expect(switchNote({ kind: "Switched" })).toBeNull();
+    expect(
+      switchNote({
+        kind: "NeedsConfirmation",
+        character: "Arr",
+        maps: ["A", "B"],
+      }),
+    ).toBeNull();
+  });
+
+  test("shows a held gate login in the status line", () => {
+    expect(gateLoginText(true)).toBe("gate login ✓");
+    expect(gateLoginText(false)).toBeNull();
+  });
+
+  test("flags the menu when a gated map has no character on", () => {
+    expect(menuNeedsAttention([{ kind: "Ok" }], [])).toBe(false);
+    expect(menuNeedsAttention([{ kind: "Ok" }], ["m"])).toBe(true);
+    expect(menuNeedsAttention([{ kind: "TokenExpired" }], [])).toBe(true);
+    expect(gatedWithoutCharacterText("Night Ops")).toBe(
+      "Night Ops is gated and none of your characters is switched on for it, so it can't sync.",
+    );
   });
 });

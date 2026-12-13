@@ -1,0 +1,301 @@
+//! Two installations sync a gated map through the handshake's gate step,
+//! with the app's own gate services: gate tokens from each character's gate
+//! login, checked against a fake EVE SSO's keys, and affiliations from its
+//! fake ESI.
+
+use std::any::Any;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use polarized_app::topic::{
+    CharacterId, EntityName, GateStanding, PeerLine, PeersGate, PolicyIds, PolicyKind, PolicyName,
+    SwitchOutcome, UiMapId,
+};
+use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
+use polarized_esi::fake::{FakeCategory, FakeSso, MemoryKeychain};
+use polarized_runtime::MemoryNetwork;
+use tokio::sync::watch;
+
+const ARR: u64 = 2112625428;
+const BEE: u64 = 2112000001;
+const SCOUT: u64 = 2112000002;
+
+const CORP: u32 = 109299958;
+const OTHER_CORP: u32 = 98388312;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+#[derive(Default)]
+struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
+
+impl Sink for Recorder {
+    fn emit<E: UiEvent>(&self, event: &E) {
+        self.0
+            .lock()
+            .unwrap()
+            .push((E::NAME, Box::new(event.clone())));
+    }
+}
+
+#[derive(Clone, Default)]
+struct FakeClipboard(Arc<Mutex<Option<String>>>);
+
+impl Clipboard for FakeClipboard {
+    fn read_text(&mut self) -> Result<Option<String>, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn write_text(&mut self, text: &str) -> Result<(), String> {
+        *self.0.lock().unwrap() = Some(text.to_owned());
+        Ok(())
+    }
+}
+
+struct Setup {
+    sso: FakeSso,
+    network: MemoryNetwork,
+}
+
+/// One installation: its data directory and its keychain, kept across
+/// restarts.
+struct Node {
+    dir: tempfile::TempDir,
+    keychain: Arc<MemoryKeychain>,
+}
+
+impl Setup {
+    async fn new() -> Self {
+        let sso = FakeSso::start().await;
+        sso.set_affiliation(ARR, CORP, None);
+        sso.set_affiliation(BEE, CORP, None);
+        sso.set_affiliation(SCOUT, OTHER_CORP, None);
+        Self {
+            sso,
+            network: MemoryNetwork::new(),
+        }
+    }
+
+    async fn open(&self, node: &Node) -> Shell<Recorder> {
+        let (_, tor) = watch::channel(TorStatus::Ready);
+        let options = OpenOptions {
+            network: Network {
+                transport: Arc::new(self.network.transport()),
+                tor,
+            },
+            ..OpenOptions::default()
+        };
+        let login = Login {
+            config: self.sso.config(),
+            esi: self.sso.esi_config(),
+            keychain: node.keychain.clone(),
+            browser: Arc::new(self.sso.browser()),
+        };
+        Shell::open_with(node.dir.path(), Recorder::default(), login, options)
+            .await
+            .unwrap()
+    }
+
+    /// Logs `character` in, with its gate login.
+    async fn log_in(&self, shell: &Shell<Recorder>, character: u64, name: &str) {
+        self.sso.will_log_in(character, name);
+        shell.login_character().await.unwrap();
+        self.sso.will_log_in(character, name);
+        shell
+            .gate_login_character(CharacterId(character))
+            .await
+            .unwrap();
+    }
+}
+
+fn node() -> Node {
+    Node {
+        dir: tempfile::tempdir().unwrap(),
+        keychain: Arc::new(MemoryKeychain::default()),
+    }
+}
+
+async fn switch_on(shell: &Shell<Recorder>, character: u64, map: &UiMapId) {
+    let outcome = shell
+        .set_character_switch(CharacterId(character), map.clone(), true)
+        .await
+        .unwrap();
+    assert_eq!(outcome, SwitchOutcome::Switched);
+}
+
+async fn invite(shell: &Shell<Recorder>, map: &UiMapId) -> String {
+    let clipboard = FakeClipboard::default();
+    shell.watch_clipboard_every(clipboard.clone(), Duration::from_millis(10));
+    shell.copy_invite(map.clone()).await.unwrap();
+    let text = clipboard.0.lock().unwrap().clone();
+    text.expect("the invite is on the clipboard")
+}
+
+async fn eventually<F: Future<Output = bool>>(what: &str, mut check: impl FnMut() -> F) {
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    while !check().await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "gave up waiting for {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn arrived(shell: &Shell<Recorder>, map: &UiMapId) -> bool {
+    shell
+        .list_maps()
+        .into_iter()
+        .any(|m| m.map_id == *map && m.arrived)
+}
+
+/// B joins a gated map, then switches a passing character on: it dials at
+/// once, without waiting for the redial interval or a restart.
+async fn join_with(setup: &Setup, b: &Node, invite: String, character: u64) -> Shell<Recorder> {
+    let shell = setup.open(b).await;
+    setup.log_in(&shell, character, "Joiner").await;
+    let map = shell.join_map(invite).await.unwrap();
+    shell.confirm_shared_characters().await.unwrap();
+    let _ = shell
+        .set_character_switch(CharacterId(character), map, true)
+        .await
+        .unwrap();
+    shell
+}
+
+#[tokio::test]
+async fn members_whose_characters_pass_sync_a_gated_map() {
+    let setup = Setup::new().await;
+    let (a_node, b_node) = (node(), node());
+    let a = setup.open(&a_node).await;
+    setup.log_in(&a, ARR, "Arr Glarks").await;
+    let map = a
+        .create_gated_map(
+            "Night Ops".into(),
+            PolicyIds {
+                corp_ids: vec![CORP],
+                alliance_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    switch_on(&a, ARR, &map).await;
+    let invite = invite(&a, &map).await;
+
+    let b = join_with(&setup, &b_node, invite, BEE).await;
+
+    eventually("the gated map to arrive", || async { arrived(&b, &map) }).await;
+}
+
+#[tokio::test]
+async fn a_member_whose_character_fails_never_gets_a_gated_map() {
+    let setup = Setup::new().await;
+    let (a_node, b_node) = (node(), node());
+    let a = setup.open(&a_node).await;
+    setup.log_in(&a, ARR, "Arr Glarks").await;
+    let map = a
+        .create_gated_map(
+            "Night Ops".into(),
+            PolicyIds {
+                corp_ids: vec![CORP],
+                alliance_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    switch_on(&a, ARR, &map).await;
+    let invite = invite(&a, &map).await;
+    // The scout passes on B's side (its cache says so), but A looks it up.
+    setup.sso.set_affiliation(SCOUT, CORP, None);
+    let b = setup.open(&b_node).await;
+    setup.log_in(&b, SCOUT, "Scout").await;
+    let joined = b.join_map(invite).await.unwrap();
+    b.confirm_shared_characters().await.unwrap();
+    switch_on(&b, SCOUT, &joined).await;
+    setup.sso.set_affiliation(SCOUT, OTHER_CORP, None);
+    b.shutdown().await;
+    drop(b);
+
+    let b = setup.open(&b_node).await;
+
+    eventually("A to refuse the scout", || async {
+        b.list_maps()
+            .into_iter()
+            .any(|m| m.map_id == map && m.refusal.is_some())
+    })
+    .await;
+    assert!(!arrived(&b, &map));
+}
+
+#[tokio::test]
+async fn the_peers_menu_shows_the_policy_who_you_are_shown_as_and_each_peers_gate_characters() {
+    let setup = Setup::new().await;
+    setup
+        .sso
+        .set_name(CORP.into(), FakeCategory::Corporation, "Night Owls");
+    setup
+        .sso
+        .set_name(BEE, FakeCategory::Character, "Bee Joiner");
+    let (a_node, b_node) = (node(), node());
+    let a = setup.open(&a_node).await;
+    setup.log_in(&a, ARR, "Arr Glarks").await;
+    let map = a
+        .create_gated_map(
+            "Night Ops".into(),
+            PolicyIds {
+                corp_ids: vec![CORP],
+                alliance_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    switch_on(&a, ARR, &map).await;
+    let invite = invite(&a, &map).await;
+    assert!(a.list_maps()[0].gated, "the map button shows the lock");
+
+    let b = join_with(&setup, &b_node, invite, BEE).await;
+    eventually("the gated map to arrive", || async { arrived(&b, &map) }).await;
+
+    eventually("A to show BEE by name", || async {
+        let peers = a.get_active_map_peers();
+        peers.peers.first().is_some_and(|p| {
+            p.characters.first().is_some_and(|c| {
+                c.name.is_some() && c.corporation.as_ref().is_some_and(|e| e.name.is_some())
+            })
+        })
+    })
+    .await;
+    let peers = a.get_active_map_peers();
+    assert_eq!(
+        peers.gate,
+        Some(PeersGate {
+            policy: vec![PolicyName {
+                id: CORP,
+                kind: PolicyKind::Corporation,
+                name: Some("Night Owls".into()),
+            }],
+            shown_as: vec!["Arr Glarks".into()],
+        })
+    );
+    let peer = &peers.peers[0];
+    assert_eq!(peer.state, PeerLine::Connected);
+    let [bee] = peer.characters.as_slice() else {
+        panic!("one gate character: {:?}", peer.characters);
+    };
+    assert_eq!(bee.character_id, CharacterId(BEE));
+    assert_eq!(bee.name.as_deref(), Some("Bee Joiner"));
+    assert_eq!(
+        bee.corporation,
+        Some(EntityName {
+            id: CORP,
+            name: Some("Night Owls".into()),
+        })
+    );
+    assert_eq!(bee.alliance, None);
+    assert!(
+        matches!(bee.gate, GateStanding::Passes { .. }),
+        "{:?}",
+        bee.gate
+    );
+    assert!(!bee.left_out, "it passes, so it is in the session");
+}

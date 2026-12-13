@@ -5,15 +5,19 @@
 //! The rest is split by concern: map edits (`edits`), the selected system,
 //! scanner pastes and the clipboard (`paste`), cascade removals and their
 //! preview (`removal`), characters, their logins and
-//! switches (`characters`), ESI polling and the `presence` topic
+//! switches (`characters`), gated maps' policy picker and invite preview
+//! (`gate`), names from ESI for the Peers menu (`names`), ESI polling and the `presence` topic
 //! (`presence`), signature prompts (`prompts`), and sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`).
 
 mod characters;
 mod edits;
+mod gate;
+mod names;
 mod paste;
 mod presence;
 mod prompts;
+mod recheck;
 mod removal;
 mod sharing;
 mod undo;
@@ -44,12 +48,12 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_esi::{
-    Browser, CharacterStatus, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig,
-    SystemBrowser,
+    Browser, CharacterStatus, Characters, EsiConfig, GateVerifier, Keychain, OsKeychain, Poller,
+    SsoConfig, SystemBrowser,
 };
 use polarized_runtime::{
     Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
@@ -61,13 +65,15 @@ use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
+use crate::affiliation::EsiAffiliations;
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
+use crate::gate_services::AppGate;
 use crate::map_view;
 use crate::topic::{
-    self, CharacterEntry, CharacterId, MapEntry, MapSwitch, Notice, PresenceEntry, SwitchOutcome,
-    SystemHit, TorState, UiMapId, UtcMillis,
+    self, CharacterEntry, CharacterId, MapEntry, MapSwitch, Notice, PolicyIds, PresenceEntry,
+    SwitchOutcome, SystemHit, TorState, UiMapId, UtcMillis,
 };
 
 /// How often [`Shell::start_polling`] polls ESI. Each poll asks only what
@@ -145,8 +151,11 @@ pub struct Shell<S> {
 /// What the background tasks share with the commands.
 struct Shared<S> {
     installation: Installation,
-    characters: Characters,
-    poller: Poller,
+    /// Shared with the gated maps' gate services (`gate_services`), which
+    /// hand out the characters' gate tokens.
+    characters: Arc<Characters>,
+    /// Shared with the gated maps' gate services, for affiliation lookups.
+    poller: Arc<Poller>,
     /// The user has confirmed that characters may be switched on in more
     /// than one map (shared characters).
     sharing_confirmed: AtomicBool,
@@ -160,6 +169,10 @@ struct Shared<S> {
     clipboard_seen: Mutex<Seen>,
     /// Wakes the presence pusher: the `presence` topic may have changed.
     presence_changed: Notify,
+    /// Names from ESI that topics show (see [`names`]).
+    esi_names: Mutex<names::EsiNames>,
+    /// Wakes the name resolver: a topic is waiting for names.
+    names_wanted: Notify,
 }
 
 #[derive(Debug, Default)]
@@ -196,6 +209,11 @@ struct Model {
     undo: Option<undo::UndoRecord>,
     /// The last undo token handed out.
     undo_tokens: u32,
+    /// Each character's last check against each gated map's access policy,
+    /// by map and character.
+    gate_checks: BTreeMap<(MapId, u64), topic::CheckVerdict>,
+    /// The characters known to hold a gate login.
+    gate_logins: BTreeSet<u64>,
 }
 
 /// A selection picked by hand. It lasts until a character switched on for
@@ -271,8 +289,17 @@ impl<S: Sink> Shell<S> {
             network,
             combine_window,
         } = options;
-        let installation = Installation::open(data_dir, network.transport).await?;
-        let characters = Characters::new(
+        let poller = Arc::new(Poller::new(login.esi));
+        // The characters are listed in installation data, so they can only
+        // be handed to the gate services once the installation is open.
+        let gate_characters = Arc::new(OnceLock::new());
+        let gate = AppGate {
+            characters: gate_characters.clone(),
+            verifier: GateVerifier::new(&login.config),
+            affiliations: EsiAffiliations(poller.clone()),
+        };
+        let installation = Installation::open_with_gate(data_dir, network.transport, gate).await?;
+        let characters = Arc::new(Characters::new(
             login.config,
             login.keychain,
             login.browser,
@@ -280,7 +307,8 @@ impl<S: Sink> Shell<S> {
                 .characters()
                 .into_iter()
                 .map(|c| (c.id, c.name)),
-        );
+        ));
+        let _ = gate_characters.set(characters.clone());
         let mut model = Model {
             tor: TorState::from(*network.tor.borrow()),
             ..Model::default()
@@ -317,13 +345,15 @@ impl<S: Sink> Shell<S> {
         let shared = Arc::new(Shared {
             installation,
             characters,
-            poller: Poller::new(login.esi),
+            poller,
             sharing_confirmed,
             sink,
             model: Mutex::new(model),
             view_changed: Notify::new(),
             clipboard_seen: Mutex::default(),
             presence_changed: Notify::new(),
+            esi_names: Mutex::default(),
+            names_wanted: Notify::new(),
         });
         {
             let mut model = shared.model();
@@ -334,6 +364,7 @@ impl<S: Sink> Shell<S> {
             tokio::spawn(presence::push_presence(shared.clone())),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
             tokio::spawn(characters::push_login_phase(shared.clone())),
+            tokio::spawn(names::resolve_names(shared.clone())),
         ];
         let watchers = members
             .into_iter()
@@ -393,8 +424,40 @@ impl<S: Sink> Shell<S> {
             .installation
             .create_map_for(name.clone(), &switched_on)
             .await?;
+        Ok(self.created(&member, &name).await)
+    }
+
+    /// Creates a gated map named `name` (ADR 0014) whose access policy is
+    /// `policy`, and makes it the active map. No character is switched on
+    /// for it: each one is checked against the policy first. A
+    /// [`Notice::GatedMapCreated`] says so.
+    pub async fn create_gated_map(
+        &self,
+        name: String,
+        policy: PolicyIds,
+    ) -> Result<UiMapId, CommandError> {
+        let name = MapName::new(name)?;
+        let policy = gate::access_policy(policy)?;
+        let _switching = self.switching.lock().await;
+        let member = self
+            .shared
+            .installation
+            .create_gated_map_for(name.clone(), policy, &[])
+            .await?;
+        let id = self.created(&member, &name).await;
+        self.check_gate_characters(&member, &self.character_ids())
+            .await;
+        self.sink().emit(&Notice::GatedMapCreated {
+            map_id: id.clone(),
+            name: name.to_string(),
+        });
+        Ok(id)
+    }
+
+    /// Shows the map `member` just created as the active map.
+    async fn created(&self, member: &Member, name: &MapName) -> UiMapId {
         let id = member.map_id();
-        self.watch(&member);
+        self.watch(member);
         if let Err(e) = self.remember_active(id).await {
             // The map exists and is shown; only remembering it failed.
             self.sink().emit(&Notice::BackgroundFailure {
@@ -411,7 +474,7 @@ impl<S: Sink> Shell<S> {
         }
         self.shared.view_changed.notify_one();
         self.shared.presence_may_have_changed();
-        Ok(id.into())
+        id.into()
     }
 
     /// Makes `map_id` the active map and remembers it across restarts.
@@ -558,6 +621,11 @@ impl<S: Sink> Shared<S> {
         self.model.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Never held while taking the model's lock.
+    fn esi_names(&self) -> MutexGuard<'_, names::EsiNames> {
+        self.esi_names.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The view of map `active`, read now.
     async fn view(
         &self,
@@ -669,6 +737,14 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
             };
             match received {
                 Ok(Status::Changed { .. }) => shared.map_changed(&member).await,
+                Ok(
+                    status @ (Status::PeerDropped { .. }
+                    | Status::CharacterNotAllowed { .. }
+                    | Status::EsiUnreachableInGrace { .. }),
+                ) => {
+                    shared.gate_status(&member, &status).await;
+                    shared.peers_changed(&member);
+                }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     shared.map_changed(&member).await;
                     shared.peers_changed(&member);

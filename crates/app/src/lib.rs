@@ -37,16 +37,19 @@ use std::path::{Path, PathBuf};
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
+mod affiliation;
 mod args;
 mod clipboard;
 mod commands;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod error;
+mod gate_services;
 mod map_view;
 mod shell;
 pub mod topic;
 
+pub use affiliation::EsiAffiliations;
 pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
 pub use polarized_net_arti::TorStatus;
@@ -61,18 +64,25 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         // Topics and notices only travel from Rust to the UI, so one shape
         // per type is enough.
         .disable_serde_phases()
+        // The most corporations and alliances an access policy holds.
+        .constant("POLICY_MAX", polarized_runtime::AccessPolicy::MAX_IDS)
         .commands(tauri_specta::collect_commands![
             commands::get_installation,
             commands::get_maps,
             commands::list_maps,
             commands::set_active_map,
             commands::create_map,
+            commands::create_gated_map,
+            commands::resolve_policy_name,
+            commands::policy_suggestions,
             commands::rename_map,
             commands::get_characters,
             commands::login_character,
             commands::cancel_login,
             commands::logout_character,
             commands::set_character_switch,
+            commands::switch_off_last_character,
+            commands::gate_login_character,
             commands::confirm_shared_characters,
             commands::get_presence,
             commands::get_active_map_view,
@@ -113,6 +123,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::forget_undo,
             commands::get_active_map_peers,
             commands::copy_invite,
+            commands::preview_invite,
             commands::join_map,
             commands::leave_map,
         ])

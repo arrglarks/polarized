@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use polarized_core::{ActorId, Epoch, MapId};
+use polarized_core::{AccessPolicy, ActorId, Epoch, MapId};
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil::{self, Access};
@@ -53,6 +53,58 @@ pub struct MapRecord {
     /// most recently connected come first, so invites can list them first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_peers: Vec<String>,
+    /// A gated map's access policy (ADR 0014), set on create or join and
+    /// copied into every invite this member makes. It is never written to
+    /// the shared document. `None` for an ungated map, as for every record
+    /// written before gating existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<AccessPolicy>,
+    /// In a gated map, the known peers dropped or refused `NotAllowed`, on
+    /// either side (ADR 0014). Kept here so the redial wait and
+    /// the 7-day forget clock survive restarts.
+    #[serde(default, skip_serializing_if = "GateDrops::is_empty")]
+    pub gate_drops: GateDrops,
+}
+
+/// A gated map's known peers that are dropped or refused `NotAllowed`, by
+/// onion address. Times are Unix milliseconds of the member's wall clock.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateDrops {
+    /// Peers this member dropped or refused because none of their
+    /// characters is allowed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dropped: BTreeMap<String, DroppedPeerRecord>,
+    /// Peers that dropped or refused this member's characters as not
+    /// allowed: when this member dials each again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dropped_by: BTreeMap<String, u64>,
+}
+
+impl GateDrops {
+    pub fn is_empty(&self) -> bool {
+        self.dropped.is_empty() && self.dropped_by.is_empty()
+    }
+}
+
+/// One peer this member dropped or refused `NotAllowed`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DroppedPeerRecord {
+    /// The peer's gate characters when it was last refused.
+    #[serde(default)]
+    pub characters: Vec<u64>,
+    /// When this member dials it again.
+    pub retry_at: u64,
+    /// When it was last refused `NotAllowed`.
+    pub not_allowed_at: u64,
+    /// How long it has been `NotAllowed` without a break, in milliseconds:
+    /// the time between two `NotAllowed` refusals counts only if nothing
+    /// else (unreachable, `Unverifiable`) came between them.
+    #[serde(default)]
+    pub not_allowed_for: u64,
+    /// Whether the last outcome with the peer was `NotAllowed`, so the
+    /// time until the next one counts.
+    #[serde(default)]
+    pub counting: bool,
 }
 
 impl MapRecord {

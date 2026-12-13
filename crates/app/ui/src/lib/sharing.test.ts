@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { MapEntry } from "./bindings";
+import type { GateCharacterLine, MapEntry } from "./bindings";
 import {
+  affiliationText,
   canJoin,
+  gateStandingText,
   mapRefusalText,
   peerCountText,
   peerStateText,
   refusalText,
+  shownAsText,
   syncedText,
   torText,
 } from "./sharing";
@@ -22,6 +25,7 @@ function map(reachable: number, known: number): MapEntry {
     known_peers: known,
     last_synced_at: null,
     refusal: null,
+    gated: false,
   };
 }
 
@@ -67,6 +71,32 @@ describe("refusalText", () => {
     expect(refusalText({ kind: "NewerEpoch" })).toBe("it is on a newer epoch of the map");
   });
 
+  it("says why a gated map's peer refused this member's characters", () => {
+    const ours = (gate: "NotAllowed" | "BadToken" | "Unverifiable") =>
+      mapRefusalText({ kind: "OurCharactersRefused", gate });
+    expect(ours("NotAllowed")).toBe(
+      "A peer refused: none of your characters switched on for this map is in an allowed corporation or alliance.",
+    );
+    expect(ours("BadToken")).toBe(
+      "A peer refused: it couldn't verify your characters' gate logins.",
+    );
+    expect(ours("Unverifiable")).toBe(
+      "A peer refused: it couldn't check your characters with EVE's servers; trying again.",
+    );
+  });
+
+  it("says why this member refused a gated map's peer", () => {
+    expect(refusalText({ kind: "TheirCharactersRefused", gate: "NotAllowed" })).toBe(
+      "none of its characters is in an allowed corporation or alliance",
+    );
+    expect(refusalText({ kind: "TheirCharactersRefused", gate: "BadToken" })).toBe(
+      "its characters' gate logins didn't verify",
+    );
+    expect(refusalText({ kind: "TheirCharactersRefused", gate: "Unverifiable" })).toBe(
+      "its characters couldn't be checked with EVE's servers",
+    );
+  });
+
   it("makes a sentence for the map", () => {
     expect(mapRefusalText({ kind: "UnsupportedVersion" })).toBe(
       "A peer refused: it runs an incompatible version.",
@@ -93,5 +123,60 @@ describe("canJoin", () => {
   it("needs some text", () => {
     expect(canJoin("  \n")).toBe(false);
     expect(canJoin("polarized:abc")).toBe(true);
+  });
+});
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+describe("a gated map's peers", () => {
+  it("says when a dropped peer is tried again", () => {
+    expect(peerStateText({ kind: "Dropped", retry_at: NOW + 60 * MIN }, NOW)).toBe(
+      "dropped: no character allowed, tried again in 60 min",
+    );
+    expect(peerStateText({ kind: "Dropped", retry_at: NOW + 59_500 }, NOW)).toBe(
+      "dropped: no character allowed, tried again in 1 min",
+    );
+    expect(peerStateText({ kind: "Dropped", retry_at: NOW - 1 }, NOW)).toBe(
+      "dropped: no character allowed, trying again",
+    );
+  });
+
+  it("words where each gate character stands", () => {
+    expect(
+      gateStandingText({ kind: "Passes", checked_at: NOW - 12 * MIN }, NOW),
+    ).toBe("passes · checked 12 min ago");
+    expect(
+      gateStandingText(
+        { kind: "Grace", checked_at: NOW - 3 * HOUR, until: NOW + 21 * HOUR },
+        NOW,
+      ),
+    ).toBe("ESI unreachable, passing on the check from 3 h ago, 21 h left");
+    expect(gateStandingText({ kind: "NotAllowed" }, NOW)).toBe("not allowed");
+    expect(gateStandingText({ kind: "Unverifiable" }, NOW)).toBe(
+      "can't be checked: ESI unreachable",
+    );
+  });
+
+  it("shows a character's corp and alliance, or their IDs until ESI names them", () => {
+    const line: GateCharacterLine = {
+      character_id: 90000002,
+      name: "Bee",
+      corporation: { id: 98000001, name: "Night Owls" },
+      alliance: { id: 99000001, name: null },
+      gate: { kind: "NotAllowed" },
+      left_out: true,
+    };
+    expect(affiliationText(line)).toBe("Night Owls · #99000001");
+    expect(affiliationText({ ...line, corporation: null, alliance: null })).toBe("");
+  });
+
+  it("says who you are shown as", () => {
+    expect(shownAsText(["Arr Glarks", "Scout"])).toBe(
+      "You're shown as Arr Glarks, Scout",
+    );
+    expect(shownAsText([])).toBe(
+      "You're shown as nobody yet: switch a character on in Characters",
+    );
   });
 });

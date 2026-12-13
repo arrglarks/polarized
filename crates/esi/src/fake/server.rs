@@ -10,6 +10,7 @@ use tokio::task::JoinHandle;
 use url::Url;
 
 use super::esi::{self, EsiRequest, EsiState, FakeCharacter, Scripted};
+use super::public::{self, FakeCategory, PublicRequest, PublicState};
 use super::{ACCESS_TOKEN_LIFETIME, Claims, JWKS};
 use crate::http;
 use crate::pkce::{self, Pkce};
@@ -28,10 +29,12 @@ pub struct FakeSso {
 #[derive(Default)]
 struct FakeState {
     next_login: Option<(u64, String)>,
-    /// Authorization code -> character, name and PKCE challenge.
-    codes: BTreeMap<String, (u64, String, String)>,
-    /// Live refresh token -> character and name.
-    refresh: BTreeMap<String, (u64, String)>,
+    /// Authorization code -> character, name, PKCE challenge, and whether
+    /// it's a gate login (one asking for no scopes).
+    codes: BTreeMap<String, (u64, String, String, bool)>,
+    /// Live refresh token -> character, name, and whether it's a gate
+    /// login's.
+    refresh: BTreeMap<String, (u64, String, bool)>,
     issued: Vec<String>,
     opened: Vec<Url>,
     /// The status and page a fake browser got back from each callback.
@@ -43,6 +46,8 @@ struct FakeState {
     /// Live access token -> character.
     access: BTreeMap<String, u64>,
     esi: EsiState,
+    jwks_fetches: usize,
+    public: PublicState,
 }
 
 impl FakeSso {
@@ -74,8 +79,13 @@ impl FakeSso {
                         }
                         let response = {
                             let mut state = lock(&state);
+                            let error_limit = state.esi.error_limit;
                             let access = state.access.clone();
-                            esi::serve(&mut state.esi, &request, |token| access.get(token).copied())
+                            public::serve(&mut state.public, &request, error_limit).or_else(|| {
+                                esi::serve(&mut state.esi, &request, |token| {
+                                    access.get(token).copied()
+                                })
+                            })
                         };
                         if let Some(r) = response {
                             let _ = http::respond_with(&mut stream, r.status, &r.headers, &r.body)
@@ -157,6 +167,41 @@ impl FakeSso {
         self.lock().esi.requests.clear();
     }
 
+    /// Puts `character_id` in `corporation_id` (and `alliance_id`), as
+    /// `/characters/affiliation` will report it. A character never put
+    /// anywhere is an invalid ID there.
+    pub fn set_affiliation(
+        &self,
+        character_id: u64,
+        corporation_id: u32,
+        alliance_id: Option<u32>,
+    ) {
+        self.lock()
+            .public
+            .affiliations
+            .insert(character_id, (corporation_id, alliance_id));
+    }
+
+    /// Names `id`, for `/universe/names` and `/universe/ids`.
+    pub fn set_name(&self, id: u64, category: FakeCategory, name: &str) {
+        self.lock().public.names.insert(id, (category, name.into()));
+    }
+
+    /// While down, every public ESI route answers 503.
+    pub fn set_public_down(&self, down: bool) {
+        self.lock().public.down = down;
+    }
+
+    /// The next public ESI request is answered with `status` instead.
+    pub fn fail_next_public(&self, status: u16) {
+        self.lock().public.scripted.push_back(status);
+    }
+
+    /// Every public ESI request received so far, oldest first.
+    pub fn public_requests(&self) -> Vec<PublicRequest> {
+        self.lock().public.requests.clone()
+    }
+
     /// The next login through a fake browser logs in this character.
     pub fn will_log_in(&self, character_id: u64, name: &str) {
         self.lock().next_login = Some((character_id, name.into()));
@@ -164,7 +209,9 @@ impl FakeSso {
 
     /// Revokes every refresh token issued for the character.
     pub fn revoke(&self, character_id: u64) {
-        self.lock().refresh.retain(|_, (id, _)| *id != character_id);
+        self.lock()
+            .refresh
+            .retain(|_, (id, _, _)| *id != character_id);
     }
 
     /// Access tokens issued from now live `secs`. Under a minute, every use
@@ -176,6 +223,11 @@ impl FakeSso {
     /// While down, the token endpoint answers 503.
     pub fn set_down(&self, down: bool) {
         self.lock().down = down;
+    }
+
+    /// How many times the JWKS has been fetched.
+    pub fn jwks_fetches(&self) -> usize {
+        self.lock().jwks_fetches
     }
 
     /// Every refresh token issued so far, oldest first.
@@ -285,7 +337,10 @@ fn lock(state: &Mutex<FakeState>) -> MutexGuard<'_, FakeState> {
 
 fn serve(state: &Mutex<FakeState>, request: &http::Request) -> (&'static str, String) {
     match (request.method.as_str(), request.path()) {
-        ("GET", "/oauth/jwks") => ("200 OK", JWKS.to_string()),
+        ("GET", "/oauth/jwks") => {
+            lock(state).jwks_fetches += 1;
+            ("200 OK", JWKS.to_string())
+        }
         ("POST", "/v2/oauth/token") => token(&mut lock(state), &request.form()),
         ("POST", "/fake/will-log-in") => control(state, &request.form(), will_log_in),
         ("POST", "/fake/character") => control(state, &request.form(), put_character),
@@ -377,33 +432,47 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
     if get("client_id") != FakeSso::CLIENT_ID {
         return refused("invalid_client");
     }
-    let (id, name) = match get("grant_type") {
+    let (id, name, gate, old_refresh) = match get("grant_type") {
         "authorization_code" => {
-            let Some((id, name, challenge)) = state.codes.remove(get("code")) else {
+            let Some((id, name, challenge, gate)) = state.codes.remove(get("code")) else {
                 return refused("invalid_grant");
             };
             if Pkce::from_verifier(get("code_verifier").into()).challenge() != challenge {
                 return refused("invalid_grant");
             }
-            (id, name)
+            (id, name, gate, None)
         }
         "refresh_token" => match state.refresh.remove(get("refresh_token")) {
-            Some(found) => found,
+            Some((id, name, gate)) => (id, name, gate, Some(get("refresh_token").to_string())),
             None => return refused("invalid_grant"),
         },
         _ => return refused("unsupported_grant_type"),
     };
-    // Refresh tokens rotate on every use, so callers must keep the new one.
-    let refresh_token = format!("fake-refresh-{}", pkce::random_token());
+    // A tracking login's refresh token rotates on every use, so callers must
+    // keep the new one. A gate login's doesn't.
+    let refresh_token = match old_refresh {
+        Some(old) if gate => old,
+        _ => {
+            let new = format!("fake-refresh-{}", pkce::random_token());
+            state.issued.push(new.clone());
+            new
+        }
+    };
     state
         .refresh
-        .insert(refresh_token.clone(), (id, name.clone()));
-    state.issued.push(refresh_token.clone());
-    let mut claims = Claims::new(FakeSso::CLIENT_ID, id, &name);
+        .insert(refresh_token.clone(), (id, name.clone(), gate));
+    let mut claims = if gate {
+        Claims::gate(FakeSso::CLIENT_ID, id, &name)
+    } else {
+        Claims::new(FakeSso::CLIENT_ID, id, &name)
+    };
     let lifetime = state.access_lifetime.unwrap_or(ACCESS_TOKEN_LIFETIME);
     claims.exp = claims.iat + i64::from(lifetime);
     let access_token = claims.sign();
-    state.access.insert(access_token.clone(), id);
+    if !gate {
+        // A gate token grants nothing, so ESI refuses it.
+        state.access.insert(access_token.clone(), id);
+    }
     let body = serde_json::json!({
         "access_token": access_token,
         "expires_in": lifetime - 1,
@@ -488,9 +557,10 @@ fn authorize(state: &mut FakeState, url: &Url, act: Act) -> Result<Vec<Url>, Str
                 .take()
                 .ok_or("the test didn't say who logs in")?;
             let code = pkce::random_token();
+            let gate = !query.contains_key("scope");
             state
                 .codes
-                .insert(code.clone(), (id, name, param("code_challenge")));
+                .insert(code.clone(), (id, name, param("code_challenge"), gate));
             callbacks.push(callback(&[("code", &code), ("state", &param("state"))]));
         }
     }

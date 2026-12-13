@@ -8,21 +8,28 @@
 //! Presence never goes near the actor: sessions send the member's own
 //! snapshot, and the network task keeps the peers' snapshots.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use polarized_core::MapId;
 use polarized_net::{
-    Accepted, BoxedStream, FrameError, FrameReader, Gatekeeper, HandshakeError, MapSecret,
-    Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal, Transport, write_msg,
+    Accepted, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper, HandshakeError,
+    MAX_GATE_CHARACTERS, MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal,
+    Transport, write_msg,
 };
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::member::{Member, SessionOutcome, SessionStart};
+use crate::affiliation::{AFFILIATION_FRESH_FOR, Verdict};
+use crate::dropped::{self, Contact};
+use crate::gate::{
+    Change, LastCheck, MapGate, Outgoing, OwnCharacters, Passing, PeerGate, RECHECK_RETRY,
+    Rechecked, TheirCharacters, TokenChecked, recheck_peer,
+};
+use crate::member::{Member, SessionOutcome, SessionStart, Status};
 use crate::presence::{
     Admission, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PresenceBook, send_snapshot,
 };
@@ -41,6 +48,9 @@ pub(crate) struct Network {
     pub map_id: MapId,
     pub nickname: String,
     pub secret: MapSecret,
+    /// A gated map's access policy and gate services; `None` for an
+    /// ungated map.
+    pub gate: Option<MapGate>,
     pub transport: Arc<dyn Transport>,
     pub member: Member,
     /// Turns `true` when the map stops: each session sends an empty
@@ -62,11 +72,39 @@ enum Event {
     Handshake {
         dialed: Option<OnionAddr>,
         result: Result<Accepted<BoxedStream>, HandshakeError>,
+        /// A gated map's gate side for the peer, kept for the session.
+        gate: Option<Box<PeerGate>>,
     },
     SessionEnded {
         peer: OnionAddr,
         id: u64,
+        /// Why it ended, if a `GateDrop` ended it, sent or received.
+        refusal: Option<RefusalReason>,
     },
+    /// A re-check of a gated map's characters ended: `own` were this
+    /// member's switched-on characters among them. `None` if it failed.
+    Rechecked {
+        own: Vec<u64>,
+        result: Option<Rechecked>,
+    },
+}
+
+/// A live session's gate side, as the network task keeps it.
+#[derive(Debug)]
+struct LiveGate {
+    passing: Passing,
+    /// Closes the session.
+    close: Option<oneshot::Sender<Close>>,
+}
+
+/// Why the network task closes a gated map's session.
+#[derive(Debug, Clone, Copy)]
+enum Close {
+    /// None of the peer's characters pass: `GateDrop(reason)`.
+    Drop(GateReason),
+    /// This member has no character switched on any more (ADR 0014):
+    /// it says goodbye and keeps its copy.
+    Disconnect,
 }
 
 #[derive(Debug, Default)]
@@ -77,6 +115,11 @@ struct Peer {
     live: Option<u64>,
     dialing: bool,
     next_dial: Option<Instant>,
+    /// In a gated map, the live session's gate side.
+    gate: Option<LiveGate>,
+    /// In a gated map, the peer's characters when a re-check dropped it,
+    /// until its session has ended.
+    dropped_check: Option<LastCheck>,
 }
 
 impl Network {
@@ -84,6 +127,7 @@ impl Network {
     /// aborted, or until the member's actor stops.
     pub async fn run(self) {
         let mut closing = self.closing.clone();
+        self.show_dropped_peers().await;
         let listen = async {
             loop {
                 match self.transport.listen(self.map_id, &self.nickname).await {
@@ -97,19 +141,22 @@ impl Network {
             () = until_closing(&mut closing) => return,
         };
         let me = listener.onion_addr().clone();
-        let membership = Membership::new(self.map_id, &self.secret, me.clone());
-        let gate = Arc::new(Gatekeeper::new(membership.clone()));
+        let policy = self.gate.as_ref().map(|g| &g.policy);
+        let membership = Membership::for_map(self.map_id, &self.secret, policy, me.clone());
+        let gatekeeper = Arc::new(Gatekeeper::new(membership.clone()));
         self.member.set_own_addr(me.clone());
 
         let mut peers: BTreeMap<OnionAddr, Peer> = BTreeMap::new();
         let start = Instant::now();
         for addr in self.member.known_peers() {
             if addr != me {
+                // A dropped peer still waits after a restart.
+                let next_dial = self.retry_instant(&addr).map_or(start, |at| at.max(start));
                 peers.insert(
                     addr,
                     Peer {
                         known: true,
-                        next_dial: Some(start),
+                        next_dial: Some(next_dial),
                         ..Peer::default()
                     },
                 );
@@ -122,6 +169,16 @@ impl Network {
         let mut relisten_at = None;
         let (heard_tx, mut heard_rx) = mpsc::unbounded_channel::<Heard>();
         let mut book = PresenceBook::default();
+        // A gated map re-checks its characters and its peers' (ADR 0014):
+        // the first time an hour after start, or sooner once a
+        // peer's checks go stale.
+        let mut next_recheck = self.gate.as_ref().map(|_| start + AFFILIATION_FRESH_FOR);
+        let mut in_grace = false;
+        let mut switches = self.member.switches_changed();
+        // Switching off a gated map's last character disconnects this
+        // member from it (ADR 0014) until one is switched on again.
+        // (A member that never had one still dials, and is refused.)
+        let mut disconnected = false;
         loop {
             let next_dial = peers.values().filter_map(|p| p.next_dial).min();
             tokio::select! {
@@ -139,12 +196,38 @@ impl Network {
                     book.expire();
                     self.member.publish_presence(book.view());
                 }
+                () = sleep_until(next_recheck) => {
+                    next_recheck = None;
+                    self.recheck(&peers, &mut tasks);
+                }
+                Ok(()) = switches.changed(), if self.gate.is_some() => {
+                    disconnected = self.member.switched_on().is_empty();
+                    let now = Instant::now();
+                    for peer in peers.values_mut() {
+                        if disconnected {
+                            if let Some(close) = peer.gate.as_mut().and_then(|g| g.close.take()) {
+                                let _ = close.send(Close::Disconnect);
+                            }
+                        } else if peer.known && peer.live.is_none() && !peer.dialing {
+                            // Back with a character: dial at once.
+                            peer.next_dial = Some(now);
+                        }
+                    }
+                }
                 incoming = listener.accept(), if listening => match incoming {
+                    // With no character switched on for a gated map, this
+                    // member is disconnected from it.
+                    Some(_) if disconnected => {}
                     Some(stream) => {
-                        let gate = gate.clone();
+                        let gatekeeper = gatekeeper.clone();
                         let epoch = self.member.epoch();
+                        let mut gate = self.peer_gate();
                         tasks.spawn(async move {
-                            Event::Handshake { dialed: None, result: gate.accept(stream, epoch).await }
+                            let result = match &mut gate {
+                                Some(gate) => gatekeeper.accept_gated(stream, epoch, gate.as_mut()).await,
+                                None => gatekeeper.accept(stream, epoch).await,
+                            };
+                            Event::Handshake { dialed: None, result, gate }
                         });
                     }
                     None => {
@@ -164,7 +247,8 @@ impl Network {
                     for (addr, peer) in &mut peers {
                         if peer.next_dial.is_some_and(|t| t <= now) {
                             peer.next_dial = None;
-                            if peer.live.is_some() || peer.dialing {
+                            // Dialed again once a character is switched on.
+                            if peer.live.is_some() || peer.dialing || disconnected {
                                 continue;
                             }
                             peer.dialing = true;
@@ -177,6 +261,7 @@ impl Network {
                                 membership.clone(),
                                 addr.clone(),
                                 self.member.epoch(),
+                                self.peer_gate(),
                             ));
                         }
                     }
@@ -184,19 +269,29 @@ impl Network {
                 Some(joined) = tasks.join_next(), if !tasks.is_empty() => {
                     let Ok(event) = joined else { continue };
                     match event {
-                        Event::Handshake { dialed, result } => {
+                        Event::Handshake { dialed, result, gate } => {
                             if let Some(addr) = &dialed {
                                 peers.entry(addr.clone()).or_default().dialing = false;
                             }
                             let stopped = self.handshaken(
-                                &me, dialed, result, &mut peers, &mut tasks, &mut next_session,
-                                &heard_tx,
+                                &me, dialed, result, gate, &mut peers, &mut tasks,
+                                &mut next_session, &heard_tx, &mut next_recheck,
                             ).await;
                             if stopped {
                                 return;
                             }
                         }
-                        Event::SessionEnded { peer, id } => {
+                        Event::Rechecked { own, result } => {
+                            let next_in = match result {
+                                Some(rechecked) => {
+                                    self.rechecked(&own, &rechecked, &mut peers, &mut book, &mut in_grace);
+                                    rechecked.next_in
+                                }
+                                None => RECHECK_RETRY,
+                            };
+                            next_recheck = Some(Instant::now() + next_in);
+                        }
+                        Event::SessionEnded { peer, id, refusal } => {
                             // What the session took before it ended (such
                             // as a goodbye) counts, before the disconnect.
                             while let Ok(heard) = heard_rx.try_recv() {
@@ -206,12 +301,15 @@ impl Network {
                             let entry = peers.entry(peer.clone()).or_default();
                             if entry.live == Some(id) {
                                 entry.live = None;
+                                entry.gate = None;
                                 book.disconnected(&peer);
                                 self.member.publish_presence(book.view());
-                                self.member.set_peer_state(&peer, PeerState::Unreachable { since: now() });
-                                if entry.known {
-                                    entry.next_dial = Some(Instant::now() + REDIAL_INTERVAL);
-                                }
+                                let state = match refusal {
+                                    Some(reason) => PeerState::Refused(reason),
+                                    None => PeerState::Unreachable { since: now() },
+                                };
+                                let check = entry.dropped_check.take();
+                                self.failed(&mut peers, &peer, state, false, check.as_ref()).await;
                             }
                         }
                     }
@@ -220,32 +318,225 @@ impl Network {
         }
     }
 
+    /// Starts a re-check of this member's switched-on characters and every
+    /// live peer's passing ones, in one batch for the map (ADR 0014).
+    /// Runs as a task: ESI is never awaited here.
+    fn recheck(&self, peers: &BTreeMap<OnionAddr, Peer>, tasks: &mut JoinSet<Event>) {
+        let Some(gate) = self.gate.clone() else {
+            return;
+        };
+        let own = self.member.switched_on();
+        let mut ids: BTreeSet<u64> = own.iter().copied().collect();
+        for peer in peers.values() {
+            if let Some(live) = &peer.gate {
+                ids.extend(lock(&live.passing).iter());
+            }
+        }
+        tasks.spawn(async move {
+            let result = gate.recheck(ids.into_iter().collect()).await;
+            Event::Rechecked { own, result }
+        });
+    }
+
+    /// Acts on a re-check (ADR 0014): drops each peer's
+    /// characters that fail, and closes the session with `GateDrop` when
+    /// none pass; reports this member's own characters that fail, and ESI
+    /// being unreachable within the grace period.
+    fn rechecked(
+        &self,
+        own: &[u64],
+        rechecked: &Rechecked,
+        peers: &mut BTreeMap<OnionAddr, Peer>,
+        book: &mut PresenceBook,
+        in_grace: &mut bool,
+    ) {
+        let checked = &rechecked.checked;
+        let mut presence_changed = false;
+        for (addr, peer) in peers.iter_mut() {
+            let Some(live) = &mut peer.gate else {
+                continue;
+            };
+            let (outcome, before) = {
+                let mut passing = lock(&live.passing);
+                let before: BTreeMap<u64, _> = passing
+                    .iter()
+                    .filter_map(|id| Some((*id, *checked.get(id)?)))
+                    .collect();
+                let outcome = recheck_peer(&passing, checked);
+                *passing = outcome.clone().unwrap_or_default();
+                (outcome, before)
+            };
+            if let Err(reason) = outcome {
+                peer.dropped_check = Some(LastCheck::of(&before));
+                if let Some(close) = live.close.take() {
+                    let _ = close.send(Close::Drop(reason));
+                }
+                let state = PeerState::Refused(RefusalReason::TheirCharactersRefused(reason));
+                self.member.set_peer_state(addr, state);
+                self.member.report(Status::PeerDropped {
+                    peer: addr.clone(),
+                    reason,
+                });
+            }
+            self.member
+                .update_gate_characters(addr, |characters| characters.extend(before));
+            let passing = lock(&live.passing);
+            presence_changed |= book.keep_only(addr, |id| passing.contains(&id));
+        }
+        if presence_changed {
+            self.member.publish_presence(book.view());
+        }
+        for &id in own {
+            let fails = checked
+                .get(&id)
+                .is_some_and(|c| c.verdict == Verdict::NotAllowed);
+            if fails && self.member.is_switched_on(id) {
+                self.member
+                    .report(Status::CharacterNotAllowed { character_id: id });
+            }
+        }
+        let grace: Vec<u64> = checked
+            .iter()
+            .filter(|(_, c)| c.in_grace)
+            .map(|(id, _)| *id)
+            .collect();
+        if !grace.is_empty() && !*in_grace {
+            self.member.report(Status::EsiUnreachableInGrace {
+                characters: grace.clone(),
+            });
+        }
+        *in_grace = !grace.is_empty();
+    }
+
+    /// A peer failed a handshake, or its session ended: records how it
+    /// stands, and when it is dialed again if it is known. `dialed` is
+    /// whether this member dialed it; `check` the peer's characters this
+    /// member checked, if it did.
+    async fn failed(
+        &self,
+        peers: &mut BTreeMap<OnionAddr, Peer>,
+        addr: &OnionAddr,
+        state: PeerState,
+        dialed: bool,
+        check: Option<&LastCheck>,
+    ) {
+        let peer = peers.entry(addr.clone()).or_default();
+        if peer.live.is_some() {
+            return;
+        }
+        if peer.known {
+            let contact = match state {
+                PeerState::Refused(RefusalReason::TheirCharactersRefused(
+                    GateReason::NotAllowed,
+                )) => {
+                    let check = check.cloned().unwrap_or_default();
+                    Contact::NotAllowed {
+                        characters: check.characters,
+                        fresh_until: check.fresh_until,
+                    }
+                }
+                PeerState::Refused(RefusalReason::OurCharactersRefused(GateReason::NotAllowed)) => {
+                    Contact::DroppedUs
+                }
+                _ => Contact::Other,
+            };
+            if self.contact(addr, contact, dialed).await {
+                // Forgotten: it is only checked again if it dials in.
+                peer.known = false;
+                peer.next_dial = None;
+                return;
+            }
+            peer.next_dial = Some(self.redial_at(addr));
+        }
+        self.member.set_peer_state(addr, state);
+    }
+
+    /// In a gated map, records a contact with a known peer for the
+    /// dropped-peer rules (ADR 0014). `true` if the peer is now
+    /// forgotten.
+    async fn contact(&self, addr: &OnionAddr, contact: Contact, dialed: bool) -> bool {
+        let Some(gate) = &self.gate else {
+            return false;
+        };
+        let now = gate.services.now();
+        self.member
+            .update_gate_drops(addr, |drops| {
+                dropped::record(drops, addr.as_str(), contact, dialed, now) == dropped::Fate::Forget
+            })
+            .await
+    }
+
+    /// When a dropped peer may be dialed again, if it is one.
+    fn retry_instant(&self, addr: &OnionAddr) -> Option<Instant> {
+        let now = self.gate.as_ref()?.services.now();
+        let at = dropped::retry_at(&self.member.gate_drops(), addr.as_str())?;
+        Some(Instant::now() + at.duration_since(now).unwrap_or_default())
+    }
+
+    /// When a known peer that just failed or disconnected is dialed again.
+    fn redial_at(&self, addr: &OnionAddr) -> Instant {
+        let soonest = Instant::now() + REDIAL_INTERVAL;
+        self.retry_instant(addr)
+            .map_or(soonest, |at| at.max(soonest))
+    }
+
+    /// Shows each dropped peer's last gate characters, as the map's cache
+    /// has them, after a restart: they are shown until it is forgotten.
+    async fn show_dropped_peers(&self) {
+        let Some(gate) = &self.gate else {
+            return;
+        };
+        for (addr, dropped) in self.member.dropped_peers() {
+            let checked = gate.cached(&dropped.characters).await;
+            self.member
+                .update_gate_characters(&addr, |characters| characters.extend(checked));
+        }
+    }
+
+    /// Shows `peer`'s gate characters as a handshake's gate step checked
+    /// them, if it checked any.
+    fn checked_gate_characters(&self, peer: &OnionAddr, check: Option<&LastCheck>) {
+        let Some(check) = check.filter(|c| !c.checked.is_empty()) else {
+            return;
+        };
+        self.member
+            .update_gate_characters(peer, |characters| characters.clone_from(&check.checked));
+    }
+
+    /// A gated map's gate side for one new handshake, showing the
+    /// characters switched on right now.
+    fn peer_gate(&self) -> Option<Box<PeerGate>> {
+        let gate = self.gate.as_ref()?;
+        Some(Box::new(gate.peer(self.member.switched_on())))
+    }
+
     /// Deals with a finished handshake. Returns `true` if the actor has
     /// stopped.
+    ///
+    /// In a gated map, a handshake only succeeds once the peer has passed
+    /// the gate, so a peer becomes a known peer only then (ADR 0014).
     #[allow(clippy::too_many_arguments)]
     async fn handshaken(
         &self,
         me: &OnionAddr,
         dialed: Option<OnionAddr>,
         result: Result<Accepted<BoxedStream>, HandshakeError>,
+        gate: Option<Box<PeerGate>>,
         peers: &mut BTreeMap<OnionAddr, Peer>,
         tasks: &mut JoinSet<Event>,
         next_session: &mut u64,
         heard: &mpsc::UnboundedSender<Heard>,
+        next_recheck: &mut Option<Instant>,
     ) -> bool {
-        let failed = |peers: &mut BTreeMap<OnionAddr, Peer>, addr: &OnionAddr, state| {
-            let peer = peers.entry(addr.clone()).or_default();
-            if peer.live.is_none() {
-                self.member.set_peer_state(addr, state);
-                if peer.known {
-                    peer.next_dial = Some(Instant::now() + REDIAL_INTERVAL);
-                }
-            }
-        };
+        let was_dialed = dialed.is_some();
+        let check = gate.as_ref().map(|g| g.last_check().clone());
         let accepted = match result {
             Ok(accepted) => accepted,
             Err(HandshakeError::Refused { peer, refusal }) => {
-                failed(peers, &peer, PeerState::Refused(refusal.into()));
+                self.checked_gate_characters(&peer, check.as_ref());
+                let state = PeerState::Refused(refusal.into());
+                self.failed(peers, &peer, state, was_dialed, check.as_ref())
+                    .await;
                 return false;
             }
             Err(e) => {
@@ -264,7 +555,7 @@ impl Network {
                             },
                         },
                     };
-                    failed(peers, &addr, state);
+                    self.failed(peers, &addr, state, true, None).await;
                 }
                 return false;
             }
@@ -295,10 +586,22 @@ impl Network {
             .await;
         match opened {
             SessionOutcome::Opened => {
+                self.checked_gate_characters(&peer, check.as_ref());
+                let (gate_close, closed) = oneshot::channel();
                 let entry = peers.entry(peer.clone()).or_default();
                 entry.live = Some(id);
                 entry.next_dial = None;
                 entry.known = true;
+                entry.gate = gate.as_ref().map(|gate| {
+                    // Re-checked once the handshake's checks go stale.
+                    let due = Instant::now() + gate.due_in();
+                    *next_recheck = Some(next_recheck.map_or(due, |t| t.min(due)));
+                    LiveGate {
+                        passing: gate.passing(),
+                        close: Some(gate_close),
+                    }
+                });
+                self.contact(&peer, Contact::Passed, was_dialed).await;
                 self.member.set_peer_state(&peer, PeerState::Connected);
                 self.member.connected_to(&peer).await;
                 tasks.spawn(session(
@@ -309,14 +612,18 @@ impl Network {
                     id,
                     heard.clone(),
                     self.closing.clone(),
+                    gate,
+                    closed,
                 ));
             }
             SessionOutcome::Duplicate => {}
             SessionOutcome::Refused(refusal) => {
-                failed(peers, &peer, PeerState::Refused(refusal.into()));
+                let state = PeerState::Refused(refusal.into());
+                self.failed(peers, &peer, state, was_dialed, None).await;
             }
             SessionOutcome::Failed => {
-                failed(peers, &peer, PeerState::Unreachable { since: now() });
+                let state = PeerState::Unreachable { since: now() };
+                self.failed(peers, &peer, state, was_dialed, None).await;
             }
             SessionOutcome::Stopped => return true,
         }
@@ -327,13 +634,25 @@ impl Network {
 /// Records a snapshot a session took, if that session is still the peer's
 /// live one. `true` if it was recorded.
 fn take_heard(peers: &BTreeMap<OnionAddr, Peer>, book: &mut PresenceBook, heard: Heard) -> bool {
-    let live = peers
-        .get(&heard.peer)
-        .is_some_and(|p| p.live == Some(heard.id));
-    if live {
-        book.heard(heard.peer, heard.snapshot);
+    let Some(peer) = peers.get(&heard.peer).filter(|p| p.live == Some(heard.id)) else {
+        return false;
+    };
+    let mut snapshot = heard.snapshot;
+    if let Some(gate) = &peer.gate {
+        // Only the peer's characters that pass (ADR 0014).
+        let passing = lock(&gate.passing);
+        snapshot
+            .characters
+            .retain(|c| passing.contains(&c.character_id));
     }
-    live
+    book.heard(heard.peer, snapshot);
+    true
+}
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Waits until the map is stopping. Never returns if the map can no longer
@@ -349,7 +668,7 @@ async fn until_closing(closing: &mut watch::Receiver<bool>) {
 async fn say_goodbye(peers: &mut BTreeMap<OnionAddr, Peer>, tasks: &mut JoinSet<Event>) {
     while peers.values().any(|p| p.live.is_some()) {
         match tasks.join_next().await {
-            Some(Ok(Event::SessionEnded { peer, id })) => {
+            Some(Ok(Event::SessionEnded { peer, id, .. })) => {
                 if let Some(p) = peers.get_mut(&peer).filter(|p| p.live == Some(id)) {
                     p.live = None;
                 }
@@ -373,14 +692,21 @@ async fn dial(
     membership: Membership,
     peer: OnionAddr,
     epoch: Option<polarized_core::Epoch>,
+    mut gate: Option<Box<PeerGate>>,
 ) -> Event {
     let result = match transport.dial(map_id, &peer).await {
-        Ok(stream) => polarized_net::dial(stream, &membership, &peer, epoch).await,
+        Ok(stream) => match &mut gate {
+            Some(gate) => {
+                polarized_net::dial_gated(stream, &membership, &peer, epoch, gate.as_mut()).await
+            }
+            None => polarized_net::dial(stream, &membership, &peer, epoch).await,
+        },
         Err(e) => Err(HandshakeError::Frame(FrameError::Io(e))),
     };
     Event::Handshake {
         dialed: Some(peer),
         result,
+        gate,
     }
 }
 
@@ -393,6 +719,21 @@ async fn dial(
 /// [`PRESENCE_HEARTBEAT`], and an empty snapshot when the map stops. Takes
 /// the peer's snapshots in order and at the allowed rate, and drops the
 /// rest.
+///
+/// In a gated map, `gate` is the peer's gate side from the handshake, held
+/// for the whole session so its token check keeps owners pinned (ADR 0014):
+/// - the peer's `GateToken`s renew its characters' tokens, or add a
+///   character once it is looked up; its `GateForget`s remove one; a
+///   character whose token lapses is dropped, and when that leaves none,
+///   the session closes with `GateDrop(BadToken)`. The network task takes
+///   presence only for the characters that pass.
+/// - this member's tokens are renewed before they expire, and its
+///   characters switched on and off are sent as they change.
+///
+/// `close` closes the session: with `GateDrop` (ADR 0014), or with a
+/// goodbye when this member has disconnected. A `GateDrop` from the peer
+/// closes it too.
+#[allow(clippy::too_many_arguments)]
 async fn session(
     stream: BoxedStream,
     mut out: mpsc::UnboundedReceiver<Vec<u8>>,
@@ -401,29 +742,136 @@ async fn session(
     id: u64,
     heard: mpsc::UnboundedSender<Heard>,
     mut closing: watch::Receiver<bool>,
+    gate: Option<Box<PeerGate>>,
+    mut close: oneshot::Receiver<Close>,
 ) -> Event {
+    let gated = gate.is_some();
+    let (mut theirs, mut ours) = gate.map(|g| g.into_session()).unzip();
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = FrameReader::new(reader);
     let read = async {
         let mut admission = Admission::default();
+        // The peer's last snapshot, sent again to the network task when
+        // which of its characters pass changes (it keeps only those).
+        let mut last: Option<PresenceSnapshot> = None;
+        let take = |snapshot: PresenceSnapshot| {
+            let _ = heard.send(Heard {
+                peer: peer.clone(),
+                id,
+                snapshot,
+            });
+        };
+        // The peer's tokens being checked: lookups run here, off the loop,
+        // so sync, presence and lapses carry on meanwhile.
+        let mut checking: JoinSet<Option<TokenChecked>> = JoinSet::new();
         loop {
-            match reader.read().await {
+            let lapse = theirs.as_ref().and_then(TheirCharacters::next_lapse);
+            let retry = theirs.as_ref().and_then(TheirCharacters::next_retry);
+            let msg = tokio::select! {
+                msg = reader.read() => msg,
+                () = sleep_until(retry) => {
+                    let theirs = theirs.as_mut().expect("only gated sessions retry");
+                    for token in theirs.due_retries() {
+                        if checking.len() < MAX_GATE_CHARACTERS {
+                            checking.spawn(theirs.check_token(token));
+                        }
+                    }
+                    continue;
+                }
+                Some(done) = checking.join_next(), if !checking.is_empty() => {
+                    let theirs = theirs.as_mut().expect("only gated sessions check tokens");
+                    let Ok(Some(token)) = done else {
+                        continue;
+                    };
+                    let (change, looked_up) = theirs.apply(token);
+                    if let Some((id, checked)) = looked_up {
+                        member.update_gate_characters(&peer, |characters| {
+                            characters.insert(id, checked);
+                        });
+                    }
+                    if change == Change::Passing
+                        && let Some(last) = &last
+                    {
+                        take(last.clone());
+                    }
+                    continue;
+                }
+                () = sleep_until(lapse) => {
+                    let theirs = theirs.as_mut().expect("only gated sessions lapse");
+                    let (change, lapsed) = theirs.lapse();
+                    member.update_gate_characters(&peer, |characters| {
+                        characters.retain(|id, _| !lapsed.contains(id));
+                    });
+                    match change {
+                        Change::NonePass => {
+                            let reason = GateReason::BadToken;
+                            member.report(Status::PeerDropped {
+                                peer: peer.clone(),
+                                reason,
+                            });
+                            return Some(RefusalReason::TheirCharactersRefused(reason));
+                        }
+                        Change::Passing => {
+                            if let Some(last) = &last {
+                                take(last.clone());
+                            }
+                        }
+                        Change::None => {}
+                    }
+                    continue;
+                }
+            };
+            let change = match msg {
                 Ok(PeerMsg::Sync(bytes)) => {
                     if !member.receive(peer.clone(), id, bytes).await {
-                        return;
+                        return None;
                     }
+                    Change::None
+                }
+                Ok(PeerMsg::GateDrop(reason)) if gated => {
+                    return Some(RefusalReason::OurCharactersRefused(reason));
                 }
                 Ok(PeerMsg::Presence(snapshot)) => {
                     if admission.admit(&snapshot) {
-                        let _ = heard.send(Heard {
-                            peer: peer.clone(),
-                            id,
-                            snapshot,
-                        });
+                        if gated {
+                            last = Some(snapshot.clone());
+                        }
+                        take(snapshot);
+                    }
+                    Change::None
+                }
+                Ok(PeerMsg::GateToken { token }) if gated => {
+                    let theirs = theirs.as_ref().expect("gated");
+                    // A peer has at most one token per character in flight;
+                    // any more are left unchecked.
+                    if checking.len() < MAX_GATE_CHARACTERS {
+                        checking.spawn(theirs.check_token(token));
+                    }
+                    Change::None
+                }
+                Ok(PeerMsg::GateForget { character_id }) if gated => {
+                    let theirs = theirs.as_mut().expect("gated");
+                    member.update_gate_characters(&peer, |characters| {
+                        characters.remove(&character_id);
+                    });
+                    theirs.forget(character_id)
+                }
+                // Includes an oversized presence frame, and a gate frame in
+                // an ungated map.
+                Ok(
+                    PeerMsg::GateDrop(_) | PeerMsg::GateToken { .. } | PeerMsg::GateForget { .. },
+                )
+                | Err(_) => return None,
+            };
+            match change {
+                // It switched its last character off: it is disconnecting.
+                Change::NonePass => return None,
+                Change::Passing => {
+                    if let Some(last) = &last {
+                        take(last.clone());
                     }
                 }
-                // Includes an oversized presence frame.
-                Err(_) => return,
+                Change::None => {}
             }
         }
     };
@@ -431,18 +879,24 @@ async fn session(
         enum Next {
             Sync(Vec<u8>),
             Presence,
+            Gate(Outgoing),
             Goodbye,
+            Close(Close),
             Done,
         }
         let mut own = member.own_presence();
+        let mut switches = member.switches_changed();
         let mut seq = 1;
         // Presence goes before the first sync message.
         let first = own.borrow_and_update().clone();
         if send_snapshot(&mut writer, seq, first).await.is_err() {
-            return;
+            return None;
         }
         let mut sent_at = Instant::now();
         let mut changed = false;
+        let mut close_open = gated;
+        // Characters switched on or off since the handshake are sent first.
+        let mut switched = gated;
         loop {
             let due = sent_at
                 + if changed {
@@ -450,9 +904,31 @@ async fn session(
                 } else {
                     PRESENCE_HEARTBEAT
                 };
+            let renewal = ours.as_ref().and_then(OwnCharacters::next_renewal);
             let next = tokio::select! {
                 biased;
                 () = until_closing(&mut closing) => Next::Goodbye,
+                closed = &mut close, if close_open => match closed {
+                    Ok(how) => Next::Close(how),
+                    Err(_) => {
+                        close_open = false;
+                        continue;
+                    }
+                },
+                () = std::future::ready(()), if switched => {
+                    switched = false;
+                    let characters = member.switched_on();
+                    let ours = ours.as_mut().expect("only gated sessions switch");
+                    Next::Gate(ours.switched(&characters).await)
+                }
+                Ok(()) = switches.changed(), if gated => {
+                    switched = true;
+                    continue;
+                }
+                () = sleep_until(renewal) => {
+                    let ours = ours.as_mut().expect("only gated sessions renew");
+                    Next::Gate(ours.renew().await)
+                }
                 Ok(()) = own.changed(), if !changed => {
                     changed = true;
                     continue;
@@ -469,23 +945,49 @@ async fn session(
                     let characters = own.borrow_and_update().clone();
                     send_snapshot(&mut writer, seq, characters).await
                 }
-                Next::Goodbye => {
+                Next::Gate(outgoing) => send_gate(&mut writer, outgoing).await,
+                Next::Close(Close::Drop(reason)) => {
+                    let _ = write_msg(&mut writer, &PeerMsg::GateDrop(reason)).await;
+                    let _ = writer.shutdown().await;
+                    return Some(RefusalReason::TheirCharactersRefused(reason));
+                }
+                Next::Close(Close::Disconnect) | Next::Goodbye => {
                     let _ = send_snapshot(&mut writer, seq + 1, Vec::new()).await;
                     break;
                 }
                 Next::Done => break,
             };
             if written.is_err() {
-                return;
+                return None;
             }
         }
         let _ = writer.shutdown().await;
+        None
     };
-    tokio::select! {
-        () = read => {}
-        () = write => {}
+    let (refusal, from_read) = tokio::select! {
+        refusal = read => (refusal, true),
+        refusal = write => (refusal, false),
+    };
+    if from_read && let Some(RefusalReason::TheirCharactersRefused(reason)) = refusal {
+        // The peer's last token lapsed.
+        let _ = write_msg(&mut writer, &PeerMsg::GateDrop(reason)).await;
+        let _ = writer.shutdown().await;
     }
-    Event::SessionEnded { peer, id }
+    Event::SessionEnded { peer, id, refusal }
+}
+
+/// Sends this member's gate characters' forgets and tokens.
+async fn send_gate<W>(writer: &mut W, outgoing: Outgoing) -> Result<(), FrameError>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    for character_id in outgoing.forget {
+        write_msg(writer, &PeerMsg::GateForget { character_id }).await?;
+    }
+    for token in outgoing.tokens {
+        write_msg(writer, &PeerMsg::GateToken { token }).await?;
+    }
+    Ok(())
 }
 
 impl From<Refusal> for RefusalReason {
@@ -495,6 +997,8 @@ impl From<Refusal> for RefusalReason {
             Refusal::EpochMismatch { ours, theirs } => {
                 RefusalReason::EpochMismatch { ours, theirs }
             }
+            Refusal::GateRefusedUs(reason) => RefusalReason::OurCharactersRefused(reason),
+            Refusal::GateRefusedPeer(reason) => RefusalReason::TheirCharactersRefused(reason),
         }
     }
 }

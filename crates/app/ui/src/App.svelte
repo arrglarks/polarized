@@ -9,6 +9,7 @@
     type Maps,
   } from "./lib/bindings";
   import CharactersMenu from "./lib/CharactersMenu.svelte";
+  import CreateMapDialog from "./lib/CreateMapDialog.svelte";
   import { clock, useClock } from "./lib/clock.svelte";
   import { errorMessage } from "./lib/errors";
   import JoinDialog from "./lib/JoinDialog.svelte";
@@ -140,12 +141,7 @@
 {:else if dialog === "leave" && activeMap}
   <LeaveDialog map={activeMap} onClose={() => (dialog = null)} />
 {:else if dialog === "create"}
-  <MapNameDialog
-    title="Create a map"
-    submitLabel="Create"
-    onSubmit={(name) => commands.createMap(name)}
-    onClose={() => (dialog = null)}
-  />
+  <CreateMapDialog onClose={() => (dialog = null)} />
 {:else if dialog === "rename" && activeMap}
   {@const mapId = activeMap.map_id}
   <MapNameDialog

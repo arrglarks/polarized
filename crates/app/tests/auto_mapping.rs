@@ -177,7 +177,9 @@ async fn a_switch_turned_off_stops_auto_mapping_and_stays_off_after_a_restart() 
         switches(&shell, ARR),
         vec![MapSwitch {
             map_id: home.clone(),
-            on: true
+            on: true,
+            gated: false,
+            check: None,
         }],
         "on by default in a map created here"
     );
@@ -189,6 +191,8 @@ async fn a_switch_turned_off_stops_auto_mapping_and_stays_off_after_a_restart() 
     let off = vec![MapSwitch {
         map_id: home.clone(),
         on: false,
+        gated: false,
+        check: None,
     }];
     let pushed = shell.sink().last::<topic::Characters>().unwrap();
     assert_eq!(pushed.characters[0].switches, off);

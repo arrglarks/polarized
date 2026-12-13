@@ -10,6 +10,8 @@
 //!   maps/<map_id>/
 //!     map.json               map ID, current epoch, onion nickname, actor ID,
 //!                            map secret, switches, known peers (0600 on Unix)
+//!     affiliations.json      the affiliation cache: each character's corp,
+//!                            alliance and when ESI last said so
 //!     epochs/<seq>-<id>/
 //!       snapshot.am          a saved MapDocument
 //!       changes/             one file per change since the snapshot
@@ -46,10 +48,12 @@ use std::sync::{Arc, Mutex};
 use polarized_core::MapId;
 use serde::{Deserialize, Serialize};
 
+mod affiliations;
 mod fsutil;
 mod map;
 
-pub use map::{MapFiles, MapRecord, MapSecret, StoredDocument};
+pub use affiliations::{AffiliationRecord, read_affiliations, write_affiliations};
+pub use map::{DroppedPeerRecord, GateDrops, MapFiles, MapRecord, MapSecret, StoredDocument};
 
 use fsutil::Access;
 

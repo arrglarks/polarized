@@ -18,6 +18,13 @@ pub trait Keychain: Send + Sync + 'static {
     fn save(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError>;
     /// Removes the character's refresh token. Removing none is fine.
     fn delete(&self, character_id: u64) -> Result<(), KeychainError>;
+    /// The refresh token of the character's gate login, a separate entry
+    /// from its tracking login's; `None` if there is none.
+    fn load_gate(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError>;
+    /// Stores the gate login's refresh token, replacing any earlier one.
+    fn save_gate(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError>;
+    /// Removes the gate login's refresh token. Removing none is fine.
+    fn delete_gate(&self, character_id: u64) -> Result<(), KeychainError>;
 }
 
 /// The keychain couldn't be used.
@@ -67,7 +74,8 @@ impl std::error::Error for KeychainError {}
 /// Windows, the Secret Service (GNOME Keyring, KWallet, KeePassXC) elsewhere.
 ///
 /// Entries are under the service `io.github.arrglarks.polarized`, one per
-/// character, with the user name `character-<id>`.
+/// character, with the user name `character-<id>`, and one per gate login,
+/// with the user name `gate-character-<id>`.
 ///
 /// The store is opened on first use and kept once it opens. If it can't be
 /// opened, for example because no Secret Service provider is running yet,
@@ -109,7 +117,7 @@ impl OsKeychain {
         }
     }
 
-    fn entry(&self, character_id: u64) -> Result<Entry, KeychainError> {
+    fn entry(&self, account: &str) -> Result<Entry, KeychainError> {
         let store = {
             let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
             match &*store {
@@ -118,7 +126,7 @@ impl OsKeychain {
             }
         };
         store
-            .build(&self.service, &format!("character-{character_id}"), None)
+            .build(&self.service, account, None)
             .map_err(|e| self.failed(e))
     }
 
@@ -135,26 +143,60 @@ impl OsKeychain {
     }
 }
 
-impl Keychain for OsKeychain {
-    fn load(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
-        match self.entry(character_id)?.get_password() {
+impl OsKeychain {
+    fn load_account(&self, account: &str) -> Result<Option<RefreshToken>, KeychainError> {
+        match self.entry(account)?.get_password() {
             Ok(secret) => Ok(Some(RefreshToken::new(secret))),
             Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(e) => Err(self.failed(e)),
         }
     }
 
-    fn save(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError> {
-        self.entry(character_id)?
+    fn save_account(&self, account: &str, token: &RefreshToken) -> Result<(), KeychainError> {
+        self.entry(account)?
             .set_password(token.secret())
             .map_err(|e| self.failed(e))
     }
 
-    fn delete(&self, character_id: u64) -> Result<(), KeychainError> {
-        match self.entry(character_id)?.delete_credential() {
+    fn delete_account(&self, account: &str) -> Result<(), KeychainError> {
+        match self.entry(account)?.delete_credential() {
             Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
             Err(e) => Err(self.failed(e)),
         }
+    }
+}
+
+fn tracking_account(character_id: u64) -> String {
+    format!("character-{character_id}")
+}
+
+fn gate_account(character_id: u64) -> String {
+    format!("gate-character-{character_id}")
+}
+
+impl Keychain for OsKeychain {
+    fn load(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
+        self.load_account(&tracking_account(character_id))
+    }
+
+    fn save(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError> {
+        self.save_account(&tracking_account(character_id), token)
+    }
+
+    fn delete(&self, character_id: u64) -> Result<(), KeychainError> {
+        self.delete_account(&tracking_account(character_id))
+    }
+
+    fn load_gate(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
+        self.load_account(&gate_account(character_id))
+    }
+
+    fn save_gate(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError> {
+        self.save_account(&gate_account(character_id), token)
+    }
+
+    fn delete_gate(&self, character_id: u64) -> Result<(), KeychainError> {
+        self.delete_account(&gate_account(character_id))
     }
 }
 

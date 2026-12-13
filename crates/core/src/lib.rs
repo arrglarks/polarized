@@ -50,6 +50,7 @@ pub use hole::{
     with_merged_twin, with_merged_twins,
 };
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
+pub use policy::{AccessPolicy, InvalidAccessPolicy};
 pub use scan::{
     ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,
 };
@@ -73,6 +74,7 @@ pub mod connection;
 pub mod document;
 pub mod hole;
 pub mod map;
+pub mod policy;
 pub mod scan;
 pub mod signature;
 pub mod system;

@@ -75,6 +75,36 @@
 //!   asks the transport to forget it and deletes `maps/<map_id>/`. Nothing is
 //!   announced to the other members, apart from an empty presence snapshot.
 //!
+//! # Gated maps
+//!
+//! Each gated map keeps a cache of its characters' corporations and
+//! alliances (ADR 0014), in `maps/<map_id>/affiliations.json`.
+//! [`Member::check_affiliations`] tests characters against the access
+//! policy ([`AccessPolicy`]) through it, asking the [`AffiliationLookup`]
+//! (ESI, from the app) only about characters without a fresh entry, and
+//! keeps passing a character checked under [`AFFILIATION_GRACE`] ago while
+//! ESI is down.
+//!
+//! The handshake's gate step (ADR 0014) runs with the
+//! [`GateServices`] given to [`Installation::open_with_gate`] (ESI and SSO,
+//! from the app): each side shows a gate token for every character switched
+//! on for the map ([`Member::switched_on`]) and checks the other's, through
+//! the cache. A peer none of whose characters pass is refused
+//! ([`RefusalReason::OurCharactersRefused`] on its side,
+//! [`RefusalReason::TheirCharactersRefused`] on ours) and never becomes a
+//! known peer. Before `Accept`, only the affiliation cache is written.
+//!
+//! During the session (ADR 0014), each side renews its tokens before
+//! they expire, and a character switched on or off with
+//! [`Member::set_switch`] reaches live peers (`GateToken`, `GateForget`)
+//! without a reconnect. Only a peer's characters that currently pass are
+//! shown in [`Member::presence`]; one whose token lapses is dropped, and a
+//! peer left with none is disconnected. Switching off a member's last gate
+//! character disconnects it from the map's peers, and it neither dials nor
+//! accepts them until one is switched on again; it keeps its copy. A peer's
+//! jumps reach the map as ordinary sync, with no character on them, so
+//! they can't be told apart per character.
+//!
 //! # Presence
 //!
 //! Members show each other their characters (Decide: presence, #30), in
@@ -104,21 +134,35 @@ use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, ReadError};
 use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecret};
 use tokio::task::JoinHandle;
 
+mod affiliation;
+mod dropped;
+mod gate;
 mod member;
 mod network;
 mod offline;
 mod presence;
+mod unix_millis;
 
+#[cfg(feature = "fixtures")]
+pub use affiliation::AffiliationCache;
+pub use affiliation::{
+    AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AffiliationLookup, CachedAffiliation,
+    CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
+};
+pub use dropped::{DroppedPeer, FORGET_AFTER};
+pub use gate::{
+    GATE_RENEW_BEFORE, GateServices, GateTokenCheck, OwnToken, TokenRejected, VerifiedToken,
+};
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::REDIAL_INTERVAL;
 pub use offline::Offline;
 pub use polarized_core::{
-    Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError, EolStage, Epoch,
-    Estimate, GateGraph, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId, InvalidHoleType,
-    InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, MapId, MapName, MapState,
-    MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade, PasteScope, Removal, Removed,
-    Repoint, Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine,
-    Space, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal,
+    AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
+    EolStage, Epoch, Estimate, GateGraph, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId,
+    InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, MapId, MapName,
+    MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade, PasteScope, Removal,
+    Removed, Repoint, Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size,
+    SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal,
     cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by, classify,
     conflict_cascade, conflict_losers, connection_size, effective_class, end_candidates, estimate,
     founded_on, hole_type_class, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates,
@@ -127,8 +171,8 @@ pub use polarized_core::{
     signature_size, sparing_signatures, unknown_systems,
 };
 pub use polarized_net::{
-    BoxFuture, BoxedStream, CharacterPresence, Invite, InviteError, Listener, Location,
-    MemoryNetwork, MemoryTransport, OnionAddr, Transport,
+    BoxFuture, BoxedStream, CharacterPresence, GateReason, Invite, InviteError, Listener, Location,
+    MAX_GATE_CHARACTERS, MemoryNetwork, MemoryTransport, OnionAddr, Transport,
 };
 pub use polarized_store::{Character, Settings, StoreError};
 pub use presence::{
@@ -148,6 +192,7 @@ pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Installation {
     state: Mutex<State>,
     transport: Arc<dyn Transport>,
+    gate: Arc<dyn GateServices>,
 }
 
 impl fmt::Debug for Installation {
@@ -212,11 +257,25 @@ impl Installation {
     /// without waiting for the transport. Fails if another installation has
     /// the directory open ([`OpenError::Locked`]) or it was written by a newer
     /// version ([`OpenError::NewerFormat`]).
+    ///
+    /// Gated maps' members can't pass the gate: see
+    /// [`open_with_gate`](Self::open_with_gate).
     pub async fn open(
         data_dir: impl Into<PathBuf>,
         transport: impl Transport,
     ) -> Result<Self, OpenError> {
+        Self::open_with_gate(data_dir, transport, gate::NoGateServices).await
+    }
+
+    /// [`open`](Self::open), with `gate` to show this member's gate
+    /// characters to a gated map's peers and to check theirs.
+    pub async fn open_with_gate(
+        data_dir: impl Into<PathBuf>,
+        transport: impl Transport,
+        gate: impl GateServices + 'static,
+    ) -> Result<Self, OpenError> {
         let transport: Arc<dyn Transport> = Arc::new(transport);
+        let gate: Arc<dyn GateServices> = Arc::new(gate);
         let root = data_dir.into();
         let (dir, maps) = tokio::task::spawn_blocking(move || {
             let dir = DataDir::open(root)?;
@@ -233,7 +292,7 @@ impl Installation {
         let members = maps
             .into_iter()
             .map(|(doc, files)| {
-                let running = start(doc, files, &transport);
+                let running = start(doc, files, &transport, &gate);
                 (running.member.map_id(), running)
             })
             .collect();
@@ -244,6 +303,7 @@ impl Installation {
                 members,
             }),
             transport,
+            gate,
         })
     }
 
@@ -330,6 +390,33 @@ impl Installation {
         name: MapName,
         characters: &[u64],
     ) -> Result<Member, CreateMapError> {
+        self.create(name, characters, None).await
+    }
+
+    /// [`create_map_for`](Self::create_map_for) for a gated map
+    /// (ADR 0014): `policy` is kept in the map's record, copied into every
+    /// invite, and bound into the handshake key, so only members holding the
+    /// same policy sync.
+    pub async fn create_gated_map_for(
+        &self,
+        name: MapName,
+        policy: AccessPolicy,
+        characters: &[u64],
+    ) -> Result<Member, CreateMapError> {
+        self.create(name, characters, Some(policy)).await
+    }
+
+    async fn create(
+        &self,
+        name: MapName,
+        characters: &[u64],
+        policy: Option<AccessPolicy>,
+    ) -> Result<Member, CreateMapError> {
+        if policy.is_some() && characters.len() > MAX_GATE_CHARACTERS {
+            return Err(CreateMapError::TooManyCharacters {
+                max: MAX_GATE_CHARACTERS,
+            });
+        }
         let dir = self
             .lock()
             .data_dir
@@ -350,6 +437,8 @@ impl Installation {
             // never switched on in a second map unasked.
             switch_default: false,
             known_peers: Vec::new(),
+            policy,
+            gate_drops: Default::default(),
         };
         let snapshot = doc.save();
         let files = tokio::task::spawn_blocking(move || dir.create_map(&record, &snapshot))
@@ -369,6 +458,21 @@ impl Installation {
     /// fail with [`MemberError::Read`] and edits with
     /// [`EditError::NotInitialised`]. Characters start switched off.
     pub async fn join(&self, invite: Invite) -> Result<Member, JoinError> {
+        self.join_with(invite, &[]).await
+    }
+
+    /// [`join`](Self::join) with `characters` switched on from the start,
+    /// without waiting for the app to switch them on (tests only).
+    #[cfg(feature = "fixtures")]
+    pub async fn join_switched_on(
+        &self,
+        invite: Invite,
+        characters: &[u64],
+    ) -> Result<Member, JoinError> {
+        self.join_with(invite, characters).await
+    }
+
+    async fn join_with(&self, invite: Invite, characters: &[u64]) -> Result<Member, JoinError> {
         let map_id = invite.map_id();
         let dir = {
             let state = self.lock();
@@ -383,13 +487,15 @@ impl Installation {
             onion_nickname: onion_nickname(),
             actor_id: ActorId(random::<16>().to_vec()),
             secret: MapSecret(invite.secret().0),
-            switches: BTreeMap::new(),
+            switches: characters.iter().map(|&c| (c, true)).collect(),
             switch_default: false,
             known_peers: invite
                 .addresses()
                 .iter()
                 .map(|a| a.as_str().to_owned())
                 .collect(),
+            policy: invite.policy().cloned(),
+            gate_drops: Default::default(),
         };
         let doc = member::not_yet_arrived(&record);
         let files = tokio::task::spawn_blocking(move || dir.join_map(&record))
@@ -402,7 +508,7 @@ impl Installation {
     /// maps. `None` if the installation shut down meanwhile; the map is on
     /// disk and starts with the next open.
     async fn register(&self, doc: MapDocument, files: MapFiles) -> Option<Member> {
-        let running = start(doc, files, &self.transport);
+        let running = start(doc, files, &self.transport, &self.gate);
         let member = running.member.clone();
         let shut_down = {
             let mut state = self.lock();
@@ -505,17 +611,28 @@ impl Installation {
 }
 
 /// Starts a map's actor and its network task.
-fn start(doc: MapDocument, files: MapFiles, transport: &Arc<dyn Transport>) -> Running {
+fn start(
+    doc: MapDocument,
+    files: MapFiles,
+    transport: &Arc<dyn Transport>,
+    gate: &Arc<dyn GateServices>,
+) -> Running {
     let record = files.record();
     let nickname = record.onion_nickname.clone();
     let map_id = record.map_id;
     let secret = polarized_net::MapSecret(record.secret.0);
+    let policy = record.policy.clone();
+    let map_dir = files.dir().to_owned();
     let (member, task) = member::spawn(doc, files);
+    let gate = policy.map(|policy| {
+        gate::MapGate::new(gate.clone(), policy, map_dir, member.affiliation_cache())
+    });
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
     let network = network::Network {
         map_id,
         nickname: nickname.clone(),
         secret,
+        gate,
         transport: transport.clone(),
         member: member.clone(),
         closing: closing_rx,
@@ -645,6 +762,11 @@ pub enum CreateMapError {
     /// The installation has been shut down.
     ShutDown,
     Store(StoreError),
+    /// A gated map can't have more than `max` characters switched on
+    /// ([`MAX_GATE_CHARACTERS`]). Nothing was written.
+    TooManyCharacters {
+        max: usize,
+    },
 }
 
 impl From<StoreError> for CreateMapError {
@@ -658,6 +780,7 @@ impl fmt::Display for CreateMapError {
         match self {
             Self::ShutDown => f.write_str("the installation has been shut down"),
             Self::Store(e) => write!(f, "the map couldn't be written: {e}"),
+            Self::TooManyCharacters { max } => too_many_characters(f, *max),
         }
     }
 }
@@ -666,7 +789,7 @@ impl std::error::Error for CreateMapError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Store(e) => Some(e),
-            Self::ShutDown => None,
+            Self::ShutDown | Self::TooManyCharacters { .. } => None,
         }
     }
 }
@@ -715,6 +838,18 @@ pub enum MemberError {
     /// The change couldn't be written to disk. It is in memory and is saved
     /// with the next successful write or compaction.
     Store(StoreError),
+    /// A gated map already has `max` characters switched on
+    /// ([`MAX_GATE_CHARACTERS`]), so no other can be. Nothing was written.
+    TooManyCharacters {
+        max: usize,
+    },
+}
+
+fn too_many_characters(f: &mut fmt::Formatter<'_>, max: usize) -> fmt::Result {
+    write!(
+        f,
+        "a gated map can have at most {max} characters switched on; switch one off first"
+    )
 }
 
 impl fmt::Display for MemberError {
@@ -724,6 +859,7 @@ impl fmt::Display for MemberError {
             Self::Edit(e) => e.fmt(f),
             Self::Read(e) => e.fmt(f),
             Self::Store(e) => write!(f, "the change couldn't be saved: {e}"),
+            Self::TooManyCharacters { max } => too_many_characters(f, *max),
         }
     }
 }
@@ -734,7 +870,7 @@ impl std::error::Error for MemberError {
             Self::Edit(e) => Some(e),
             Self::Read(e) => Some(e),
             Self::Store(e) => Some(e),
-            Self::Stopped => None,
+            Self::Stopped | Self::TooManyCharacters { .. } => None,
         }
     }
 }

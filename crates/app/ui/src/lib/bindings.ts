@@ -16,6 +16,22 @@ export const commands = {
 	setActiveMap: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_active_map", { mapId }, options),
 	/**  Creates a map named `name` (1 to 64 UTF-8 bytes) and makes it active. */
 	createMap: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<MapId>("create_map", { name }, options),
+	/**
+	 *  Creates a gated map named `name` whose access policy is `policy` (1 to 16
+	 *  corps and alliances) and makes it active. No character is switched on.
+	 */
+	createGatedMap: (name: string, policy: PolicyIds, options?: InvokeOptions) => __TAURI_INVOKE<MapId>("create_gated_map", { name, policy }, options),
+	/**
+	 *  The corporations and alliances EVE calls `name` exactly (ignoring case,
+	 *  tickers too). Fails with `InvalidArgument` if none, `EsiUnreachable` if
+	 *  ESI can't be asked.
+	 */
+	resolvePolicyName: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<PolicyEntity[]>("resolve_policy_name", { name }, options),
+	/**
+	 *  The corporations and alliances this installation's characters are in,
+	 *  NPC corporations left out.
+	 */
+	policySuggestions: (options?: InvokeOptions) => __TAURI_INVOKE<PolicyEntity[]>("policy_suggestions", undefined, options),
 	/**  Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes). */
 	renameMap: (mapId: MapId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_map", { mapId, name }, options),
 	/**  The `characters` topic's current value. */
@@ -43,6 +59,17 @@ export const commands = {
 	 *  outcome is `NeedsConfirmation`.
 	 */
 	setCharacterSwitch: (characterId: CharacterId, mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<SwitchOutcome>("set_character_switch", { characterId, mapId, on }, options),
+	/**
+	 *  Switches a character off for a gated map though it is the last one on
+	 *  there, after the user said yes to `NeedsLastOffConfirmation`.
+	 */
+	switchOffLastCharacter: (characterId: CharacterId, mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<SwitchOutcome>("switch_off_last_character", { characterId, mapId }, options),
+	/**
+	 *  Runs a character's gate login: a second EVE SSO login with no scopes,
+	 *  which proves the character to members of gated maps. Asked for by a
+	 *  `NeedsGateLogin`; switch the character on again afterwards.
+	 */
+	gateLoginCharacter: (characterId: CharacterId, options?: InvokeOptions) => __TAURI_INVOKE<null>("gate_login_character", { characterId }, options),
 	/**
 	 *  Records that the user is fine with characters switched on in more than
 	 *  one map (shared characters). Asked once, after a `NeedsConfirmation`.
@@ -213,6 +240,11 @@ export const commands = {
 	 */
 	copyInvite: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("copy_invite", { mapId }, options),
 	/**
+	 *  What a pasted invite is for, without joining it: the map's name and, if
+	 *  it is gated, its policy and each character checked against it.
+	 */
+	previewInvite: (invite: string, options?: InvokeOptions) => __TAURI_INVOKE<InvitePreview>("preview_invite", { invite }, options),
+	/**
 	 *  Joins the map an invite (as pasted) is for and makes it active. Fails
 	 *  with `InvalidArgument`, saying why, if the invite can't be used.
 	 */
@@ -235,12 +267,17 @@ export const events = {
 	presence: makeEvent<Presence, Presence>("presence"),
 };
 
+/* Constants */
+export const POLICY_MAX = 16 as const;
+
 /* Types */
 /**  Topic `active_map_peers`: every peer of the active map, by address. */
 export type ActiveMapPeers = {
 	/**  The active map, or `null` when there are no maps. */
 	map_id: MapId | null,
 	peers: PeerEntry[],
+	/**  How the active map is gated, or `null` for an ungated map. */
+	gate: PeersGate | null,
 };
 
 /**
@@ -254,6 +291,16 @@ export type ActiveMapView = {
 	map: MapView | null,
 };
 
+/**  One of this installation's characters checked against an access policy. */
+export type CharacterCheck = {
+	character_id: CharacterId,
+	name: string,
+	verdict: CheckVerdict,
+	/**  `null` when ESI couldn't say. */
+	corporation: EntityName | null,
+	alliance: EntityName | null,
+};
+
 /**  One character in the [`Characters`] topic. */
 export type CharacterEntry = {
 	character_id: CharacterId,
@@ -264,6 +311,12 @@ export type CharacterEntry = {
 	 *  character's jumps are auto-mapped into that map.
 	 */
 	switches: MapSwitch[],
+	/**
+	 *  Whether the character holds a gate login (ADR 0014), the second EVE
+	 *  login that proves it to members of gated maps. Only looked for once
+	 *  it is switched on, or about to be, for a gated map.
+	 */
+	gate_login: boolean,
 };
 
 /**
@@ -299,7 +352,19 @@ export type Characters = {
 	 *  running.
 	 */
 	login: LoginPhase | null,
+	/**
+	 *  Gated maps with no character switched on, in the `maps` topic's
+	 *  order: they can't sync until one is.
+	 */
+	gated_maps_without_character: MapId[],
 };
+
+/**  Whether a character passes an access policy. */
+export type CheckVerdict = "Passes" | 
+/**  Neither its corporation nor its alliance is in the policy. */
+"NotAllowed" | 
+/**  ESI couldn't be reached to check it. */
+"Unverifiable";
 
 /**  One of the connections claiming a conflicted signature. */
 export type Claimant = {
@@ -368,6 +433,12 @@ export type ConnectionPick =
 /**  A new connection, founded on the signature. */
 { kind: "New" };
 
+/**  A corporation or alliance, named if ESI could say. */
+export type EntityName = {
+	id: number,
+	name: string | null,
+};
+
 /**  A reported end of life: the stage seen, and when (ADR 0012). */
 export type EolReport = {
 	stage: EolStage,
@@ -413,7 +484,12 @@ export type ErrorKind =
  */
 "Network" | 
 /**  The system clipboard couldn't be used. */
-"Clipboard";
+"Clipboard" | 
+/**
+ *  ESI couldn't be reached for a lookup. Trying again in a moment may
+ *  work.
+ */
+"EsiUnreachable";
 
 /**
  *  A connection's estimate as absolute times. Before `eol4h_at` it is
@@ -459,6 +535,69 @@ export type FarSystem = {
 	home: boolean,
 };
 
+/**  One of a peer's gate characters, named if ESI could say. */
+export type GateCharacterLine = {
+	character_id: CharacterId,
+	name: string | null,
+	/**  `null` when it was never looked up. */
+	corporation: EntityName | null,
+	alliance: EntityName | null,
+	gate: GateStanding,
+	/**
+	 *  It doesn't pass, so it is left out of the session (its presence
+	 *  isn't shown).
+	 */
+	left_out: boolean,
+};
+
+/**
+ *  A gated invite's access policy and this installation's characters,
+ *  each checked against it now.
+ */
+export type GatePreview = {
+	/**  Corporations first, then alliances. */
+	policy: PolicyName[],
+	/**  ESI couldn't be reached for the names, so some are missing. */
+	names_unreachable: boolean,
+	/**
+	 *  In the `characters` topic's order. Joining isn't blocked by any of
+	 *  these: they only say which character can be switched on afterwards.
+	 */
+	characters: CharacterCheck[],
+};
+
+/**  Why a gated map's member refused all of a peer's gate characters. */
+export type GateRefusal = 
+/**  No character is in an allowed corporation or alliance. */
+"NotAllowed" | 
+/**  No gate token verified. */
+"BadToken" | 
+/**
+ *  The characters couldn't be checked: EVE's servers couldn't be
+ *  reached, and no recent check applied.
+ */
+"Unverifiable";
+
+/**
+ *  Where a peer's gate character stands at the gate, as this member last
+ *  checked it.
+ */
+export type GateStanding = 
+/**  It is in the access policy, as ESI said at `checked_at`. */
+{ kind: "Passes"; checked_at: UtcMillis } | 
+/**
+ *  ESI can't be reached, so it passes on its check at `checked_at`
+ *  until `until`, the end of the grace period.
+ */
+{ kind: "Grace"; checked_at: UtcMillis; until: UtcMillis } | 
+/**  It isn't in the access policy: left out of the session. */
+{ kind: "NotAllowed" } | 
+/**
+ *  It couldn't be checked: ESI can't be reached, and no recent check
+ *  applies. Left out of the session.
+ */
+{ kind: "Unverifiable" };
+
 /**  A hole type's static data. */
 export type HoleTypeDetails = {
 	/**  How long the wormhole lives after it spawns. */
@@ -482,6 +621,17 @@ export type Installation = {
 	 *  only reached once it is `Ready`.
 	 */
 	tor: TorState,
+};
+
+/**  What a pasted invite is for, shown in the join dialog before joining. */
+export type InvitePreview = {
+	/**  The map's name, as the invite has it. */
+	name: string,
+	/**
+	 *  What a gated map allows, and how this installation's characters fare;
+	 *  `null` for an ungated map.
+	 */
+	gate: GatePreview | null,
 };
 
 /**
@@ -556,6 +706,8 @@ export type MapEntry = {
 	 *  epoch of the map.
 	 */
 	refusal: PeerRefusal | null,
+	/**  Whether the map is gated (ADR 0014). */
+	gated: boolean,
 };
 
 /**
@@ -569,6 +721,17 @@ export type MapId = string;
 export type MapSwitch = {
 	map_id: MapId,
 	on: boolean,
+	/**
+	 *  Whether the map is gated: the character is checked against its
+	 *  access policy before it can be switched on.
+	 */
+	gated: boolean,
+	/**
+	 *  For a gated map, the character's last check against its policy, from
+	 *  the map's affiliation cache; `null` until it has been checked, and
+	 *  for an ungated map.
+	 */
+	check: CheckVerdict | null,
 };
 
 /**  One map as the map view draws it. */
@@ -671,7 +834,40 @@ missing: string[] } |
  *  How many systems and connections were marked removed, the
  *  starting connection included.
  */
-systems: number; connections: number };
+systems: number; connections: number } | 
+/**
+ *  A gated map was created. No character is switched on for it, so it
+ *  can't sync until the user switches one on in Characters.
+ */
+{ kind: "GatedMapCreated"; map_id: MapId; name: string } | 
+/**
+ *  A gated map was joined. It can't arrive until a character that passes
+ *  its access policy is switched on for it.
+ */
+{ kind: "GatedMapJoined"; map_id: MapId; name: string } | 
+/**
+ *  In gated map `map`, a re-check found that none of a peer's
+ *  characters pass any more, so it was dropped (#194).
+ */
+{ kind: "PeerDropped"; map_id: MapId; map: string; 
+/**  The start of the peer's address. */
+peer: string; gate: GateRefusal } | 
+/**
+ *  This installation's `character` has left gated map `map`'s allowed
+ *  corporations and alliances, so it was switched off for it (#194).
+ */
+{ kind: "CharacterSwitchedOff"; map_id: MapId; map: string; character: string } | 
+/**
+ *  As [`CharacterSwitchedOff`](Self::CharacterSwitchedOff), and it was
+ *  the last character switched on for `map`: this installation is
+ *  disconnected from it, and keeps its copy.
+ */
+{ kind: "LastCharacterGone"; map_id: MapId; map: string; character: string } | 
+/**
+ *  EVE's servers couldn't be reached to re-check gated map `map`'s
+ *  characters. Those checked in the last 24 h keep passing.
+ */
+{ kind: "EsiUnreachableInGrace"; map_id: MapId; map: string };
 
 /**
  *  A connection whose end in a signature's system is still open, offered
@@ -725,6 +921,12 @@ export type PeerEntry = {
 	state: PeerLine,
 	/**  When the two last held the same map, since the app started. */
 	synced_at: UtcMillis | null,
+	/**
+	 *  In a gated map, the peer's gate characters, each with this member's
+	 *  last check of it, in character ID order. Empty for an ungated map,
+	 *  and until the peer has shown any.
+	 */
+	characters: GateCharacterLine[],
 };
 
 /**  How this member stands with one peer. */
@@ -739,7 +941,13 @@ export type PeerLine =
  */
 { kind: "Unreachable"; since: UtcMillis } | 
 /**  Reachable, but the two won't sync; `reason` says why. */
-{ kind: "Refused"; reason: PeerRefusal };
+{ kind: "Refused"; reason: PeerRefusal } | 
+/**
+ *  In a gated map, none of the peer's gate characters is allowed, so
+ *  this member dropped or refused it. It is tried again at `retry_at`,
+ *  and forgotten after 7 days of this.
+ */
+{ kind: "Dropped"; retry_at: UtcMillis };
 
 /**  Why a peer and this member won't sync. The UI words it. */
 export type PeerRefusal = 
@@ -758,7 +966,55 @@ export type PeerRefusal =
 /**  The two are on different epochs, and neither is newer. */
 { kind: "OtherEpoch" } | 
 /**  The peer speaks a protocol version this member doesn't. */
-{ kind: "UnsupportedVersion" };
+{ kind: "UnsupportedVersion" } | 
+/**
+ *  In a gated map, the peer refused every one of this member's gate
+ *  characters (such as a joiner refused on the waiting screen).
+ */
+{ kind: "OurCharactersRefused"; gate: GateRefusal } | 
+/**
+ *  In a gated map, this member refused every one of the peer's gate
+ *  characters.
+ */
+{ kind: "TheirCharactersRefused"; gate: GateRefusal };
+
+/**  How a gated map is gated, as its Peers menu shows it. */
+export type PeersGate = {
+	/**  The access policy, corporations first. */
+	policy: PolicyName[],
+	/**
+	 *  The names of this installation's characters switched on for the map:
+	 *  what every member is shown of this one. Empty while none is.
+	 */
+	shown_as: string[],
+};
+
+/**  A corporation or alliance with its name, as EVE reports it. */
+export type PolicyEntity = {
+	id: number,
+	kind: PolicyKind,
+	name: string,
+};
+
+/**
+ *  The corporations and alliances of a gated map's access policy, as the UI
+ *  picks them for [`create_gated_map`](crate::Shell::create_gated_map). In
+ *  any order; Rust sorts them and checks that there are 1 to 16.
+ */
+export type PolicyIds = {
+	corp_ids: number[],
+	alliance_ids: number[],
+};
+
+/**  Whether an access policy's entry is a corporation or an alliance. */
+export type PolicyKind = "Corporation" | "Alliance";
+
+/**  An access policy's entry, named if ESI could say. */
+export type PolicyName = {
+	id: number,
+	kind: PolicyKind,
+	name: string | null,
+};
 
 /**
  *  Topic `presence`: who is where in the active map. Our own characters
@@ -1003,7 +1259,30 @@ export type SwitchOutcome =
  *  could tell they are the same installation's (ADR 0003). Ask, and on
  *  yes call `confirm_shared_characters` and switch again.
  */
-{ kind: "NeedsConfirmation"; character: string; maps: string[] };
+{ kind: "NeedsConfirmation"; character: string; maps: string[] } | 
+/**
+ *  Nothing changed: `character` isn't in a corporation or alliance the
+ *  gated map `map` (by name) allows, so it can't be switched on.
+ */
+{ kind: "NotAllowed"; character: string; map: string } | 
+/**
+ *  Nothing changed: `character` couldn't be checked against the gated
+ *  map `map`'s policy, because ESI can't be reached and no recent check
+ *  applies. Trying again later may work.
+ */
+{ kind: "Unverifiable"; character: string; map: string } | 
+/**
+ *  Nothing changed: `character` passes the gated map `map`'s policy, but
+ *  has no gate login yet. Run `gate_login_character`, then switch again.
+ */
+{ kind: "NeedsGateLogin"; character: string; map: string } | 
+/**
+ *  Nothing changed: `character` is the last one switched on for the
+ *  gated map `map`, and switching it off disconnects this member from
+ *  it (the local copy is kept). Ask, and on yes call
+ *  `switch_off_last_character`.
+ */
+{ kind: "NeedsLastOffConfirmation"; character: string; map: string };
 
 /**  What a system's card shows. */
 export type SystemCard = {

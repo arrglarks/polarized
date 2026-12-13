@@ -28,6 +28,8 @@ fn joined_record(n: u8) -> MapRecord {
         switches: BTreeMap::new(),
         switch_default: false,
         known_peers: vec![PEER_A.to_owned()],
+        policy: None,
+        gate_drops: Default::default(),
     }
 }
 

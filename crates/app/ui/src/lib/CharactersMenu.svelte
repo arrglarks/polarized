@@ -10,14 +10,23 @@
   } from "./bindings";
   import { clock, useClock } from "./clock.svelte";
   import {
+    GATE_LOGIN_WAITING,
+    checkMark,
+    checkingText,
+    gateLoginText,
+    gatedWithoutCharacterText,
     loginText,
+    menuNeedsAttention,
     needsAttention,
     sharedCharacterQuestion,
     statusText,
+    switchNote,
     switchRows,
+    type SwitchNote,
   } from "./characters";
   import { isCommandError } from "./errors";
   import { subscribe } from "./topic";
+  import { verdictTitle } from "./verdict";
 
   let { onError }: { onError: (e: unknown) => void } = $props();
 
@@ -29,11 +38,33 @@
   let asking = $state.raw<{
     id: CharacterId;
     mapId: string;
+    gated: boolean;
     question: string;
   } | null>(null);
 
+  /**
+   * A gated switch row's state while it is worked on, by `character:map`:
+   * being checked, its gate login open in the browser, or what Rust said.
+   */
+  type Pending = { kind: "checking" } | { kind: "browser" } | SwitchNote;
+  let pending = $state.raw<Record<string, Pending>>({});
+  const key = (id: CharacterId, mapId: string) => `${id}:${mapId}`;
+  function setPending(id: CharacterId, mapId: string, value: Pending | null) {
+    const next = { ...pending };
+    if (value === null) delete next[key(id, mapId)];
+    else next[key(id, mapId)] = value;
+    pending = next;
+  }
+
   const list = $derived(characters?.characters ?? []);
-  const trouble = $derived(list.some((c) => needsAttention(c.status)));
+  const gatedWithoutCharacter = $derived(characters?.gated_maps_without_character ?? []);
+  const trouble = $derived(
+    menuNeedsAttention(
+      list.map((c) => c.status),
+      gatedWithoutCharacter,
+    ),
+  );
+  const mapName = (mapId: string) => maps?.maps.find((m) => m.map_id === mapId)?.name ?? "";
   /** The last phase the topic showed for the login this menu started. */
   let lastPhase = $state<LoginPhase | null>(null);
   // The topic says how far the login has got. Before its first push, a login
@@ -85,13 +116,46 @@
     }
   }
 
-  async function setSwitch(id: CharacterId, mapId: string, on: boolean) {
+  async function setSwitch(id: CharacterId, mapId: string, on: boolean, gated = false) {
     asking = null;
+    setPending(id, mapId, gated && on ? { kind: "checking" } : null);
     try {
       const outcome = await commands.setCharacterSwitch(id, mapId, on);
       if (outcome.kind === "NeedsConfirmation") {
-        asking = { id, mapId, question: sharedCharacterQuestion(outcome.character, outcome.maps) };
+        asking = {
+          id,
+          mapId,
+          gated,
+          question: sharedCharacterQuestion(outcome.character, outcome.maps) };
       }
+      setPending(id, mapId, switchNote(outcome));
+    } catch (e) {
+      setPending(id, mapId, null);
+      onError(e);
+    }
+  }
+
+  async function gateLogin(id: CharacterId, mapId: string) {
+    setPending(id, mapId, { kind: "browser" });
+    try {
+      await commands.gateLoginCharacter(id);
+    } catch (e) {
+      setPending(id, mapId, null);
+      if (!(isCommandError(e) && e.kind === "Cancelled")) onError(e);
+      return;
+    }
+    await setSwitch(id, mapId, true, true);
+  }
+
+  async function cancelGateLogin(id: CharacterId, mapId: string) {
+    setPending(id, mapId, null);
+    await cancelLogin();
+  }
+
+  async function switchOffLast(id: CharacterId, mapId: string) {
+    setPending(id, mapId, null);
+    try {
+      await commands.switchOffLastCharacter(id, mapId);
     } catch (e) {
       onError(e);
     }
@@ -99,7 +163,7 @@
 
   async function confirmSharing() {
     if (asking === null) return;
-    const { id, mapId } = asking;
+    const { id, mapId, gated } = asking;
     try {
       await commands.confirmSharedCharacters();
     } catch (e) {
@@ -107,7 +171,7 @@
       onError(e);
       return;
     }
-    await setSwitch(id, mapId, true);
+    await setSwitch(id, mapId, true, gated);
   }
 
   async function logout(id: CharacterId) {
@@ -139,6 +203,9 @@
           </div>
         </div>
       {/if}
+      {#each gatedWithoutCharacter as mapId (mapId)}
+        <p class="trouble">{gatedWithoutCharacterText(mapName(mapId))}</p>
+      {/each}
       {#if list.length === 0}
         <p class="muted">
           Log in your EVE characters so their jumps can be mapped.
@@ -149,24 +216,78 @@
             <li>
               <span class="name">{character.name}</span>
               <span class="status" class:trouble={needsAttention(character.status)}>
-                {statusText(character.status, clock.now)}
+                {statusText(character.status, clock.now)}{#if gateLoginText(character.gate_login)}<span
+                    title="A separate login that proves this character to members of gated maps. It grants no access to your character."
+                  > · {gateLoginText(character.gate_login)}</span
+                  >{/if}
               </span>
               <button onclick={() => logout(character.character_id)}>Log out</button>
               {#each switchRows(character.switches, maps?.maps ?? []) as row (row.mapId)}
+                {@const state = pending[key(character.character_id, row.mapId)]}
                 <label class="switch" title="Map this character's jumps into {row.name}">
                   <input
                     type="checkbox"
                     checked={row.on}
+                    disabled={state?.kind === "checking" || state?.kind === "browser"}
                     onchange={(e) => {
                       const on = e.currentTarget.checked;
                       // The checkbox shows the topic: it changes when a push
                       // says the switch did, not before (it may need asking).
                       e.currentTarget.checked = row.on;
-                      setSwitch(character.character_id, row.mapId, on);
+                      setSwitch(character.character_id, row.mapId, on, row.gated);
                     }}
                   />
+                  {#if row.gated}<span title="Gated map">🔒</span>{/if}
                   {row.name}
+                  {#if row.gated && row.check !== null}
+                    <span
+                      class="check"
+                      class:trouble={row.check !== "Passes"}
+                      title={verdictTitle(row.check)}
+                      >{checkMark(row.check)}</span
+                    >
+                  {/if}
                 </label>
+                {#if state?.kind === "checking"}
+                  <p class="row-note muted" role="status">{checkingText(character.name)}</p>
+                {:else if state?.kind === "browser"}
+                  <div class="row-note">
+                    <p class="muted" role="status">{GATE_LOGIN_WAITING}</p>
+                    <button onclick={() => cancelGateLogin(character.character_id, row.mapId)}
+                      >Cancel</button
+                    >
+                  </div>
+                {:else if state?.kind === "failure"}
+                  <p class="row-note trouble" role="alert">{state.text}</p>
+                {:else if state?.kind === "gateLogin"}
+                  <div class="row-note ask" role="alertdialog" aria-label="Gate login">
+                    <p>{state.text}</p>
+                    <div class="ask-buttons">
+                      <button onclick={() => setPending(character.character_id, row.mapId, null)}
+                        >Cancel</button
+                      >
+                      <button
+                        class="primary"
+                        onclick={() => gateLogin(character.character_id, row.mapId)}
+                        >Log in for gating</button
+                      >
+                    </div>
+                  </div>
+                {:else if state?.kind === "lastOff"}
+                  <div class="row-note ask" role="alertdialog" aria-label="Switch off the last character">
+                    <p>{state.text}</p>
+                    <div class="ask-buttons">
+                      <button onclick={() => setPending(character.character_id, row.mapId, null)}
+                        >Cancel</button
+                      >
+                      <button
+                        class="danger"
+                        onclick={() => switchOffLast(character.character_id, row.mapId)}
+                        >Switch off</button
+                      >
+                    </div>
+                  </div>
+                {/if}
               {/each}
             </li>
           {/each}
@@ -246,6 +367,33 @@
 
   .trouble {
     color: var(--danger);
+  }
+
+  .row-note {
+    grid-column: 1 / span 2;
+    margin: 0;
+    font-size: 0.9rem;
+  }
+
+  div.row-note:not(.ask) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .check {
+    font-weight: 700;
+  }
+
+  .danger {
+    border-color: var(--danger);
+    background: var(--danger);
+    color: var(--surface);
+  }
+
+  p.trouble {
+    margin: 0;
   }
 
   button.trouble {

@@ -121,6 +121,8 @@ pub struct MapEntry {
     /// Why some peer won't sync with this member, such as being on another
     /// epoch of the map.
     pub refusal: Option<PeerRefusal>,
+    /// Whether the map is gated (ADR 0014).
+    pub gated: bool,
 }
 
 /// Topic `active_map_peers`: every peer of the active map, by address.
@@ -129,6 +131,18 @@ pub struct ActiveMapPeers {
     /// The active map, or `null` when there are no maps.
     pub map_id: Option<UiMapId>,
     pub peers: Vec<PeerEntry>,
+    /// How the active map is gated, or `null` for an ungated map.
+    pub gate: Option<PeersGate>,
+}
+
+/// How a gated map is gated, as its Peers menu shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PeersGate {
+    /// The access policy, corporations first.
+    pub policy: Vec<PolicyName>,
+    /// The names of this installation's characters switched on for the map:
+    /// what every member is shown of this one. Empty while none is.
+    pub shown_as: Vec<String>,
 }
 
 /// One peer in the [`ActiveMapPeers`] topic.
@@ -141,6 +155,51 @@ pub struct PeerEntry {
     pub state: PeerLine,
     /// When the two last held the same map, since the app started.
     pub synced_at: Option<UtcMillis>,
+    /// In a gated map, the peer's gate characters, each with this member's
+    /// last check of it, in character ID order. Empty for an ungated map,
+    /// and until the peer has shown any.
+    pub characters: Vec<GateCharacterLine>,
+}
+
+/// One of a peer's gate characters, named if ESI could say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct GateCharacterLine {
+    pub character_id: CharacterId,
+    pub name: Option<String>,
+    /// `null` when it was never looked up.
+    pub corporation: Option<EntityName>,
+    pub alliance: Option<EntityName>,
+    pub gate: GateStanding,
+    /// It doesn't pass, so it is left out of the session (its presence
+    /// isn't shown).
+    pub left_out: bool,
+}
+
+/// Where a peer's gate character stands at the gate, as this member last
+/// checked it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum GateStanding {
+    /// It is in the access policy, as ESI said at `checked_at`.
+    Passes { checked_at: UtcMillis },
+    /// ESI can't be reached, so it passes on its check at `checked_at`
+    /// until `until`, the end of the grace period.
+    Grace {
+        checked_at: UtcMillis,
+        until: UtcMillis,
+    },
+    /// It isn't in the access policy: left out of the session.
+    NotAllowed,
+    /// It couldn't be checked: ESI can't be reached, and no recent check
+    /// applies. Left out of the session.
+    Unverifiable,
+}
+
+impl GateStanding {
+    /// Whether a character standing so is left out of the session.
+    pub fn left_out(&self) -> bool {
+        matches!(self, Self::NotAllowed | Self::Unverifiable)
+    }
 }
 
 /// How this member stands with one peer.
@@ -156,6 +215,10 @@ pub enum PeerLine {
     Unreachable { since: UtcMillis },
     /// Reachable, but the two won't sync; `reason` says why.
     Refused { reason: PeerRefusal },
+    /// In a gated map, none of the peer's gate characters is allowed, so
+    /// this member dropped or refused it. It is tried again at `retry_at`,
+    /// and forgotten after 7 days of this.
+    Dropped { retry_at: UtcMillis },
 }
 
 /// Why a peer and this member won't sync. The UI words it.
@@ -174,6 +237,35 @@ pub enum PeerRefusal {
     OtherEpoch,
     /// The peer speaks a protocol version this member doesn't.
     UnsupportedVersion,
+    /// In a gated map, the peer refused every one of this member's gate
+    /// characters (such as a joiner refused on the waiting screen).
+    OurCharactersRefused { gate: GateRefusal },
+    /// In a gated map, this member refused every one of the peer's gate
+    /// characters.
+    TheirCharactersRefused { gate: GateRefusal },
+}
+
+/// Why a gated map's member refused all of a peer's gate characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum GateRefusal {
+    /// No character is in an allowed corporation or alliance.
+    NotAllowed,
+    /// No gate token verified.
+    BadToken,
+    /// The characters couldn't be checked: EVE's servers couldn't be
+    /// reached, and no recent check applied.
+    Unverifiable,
+}
+
+impl From<polarized_runtime::GateReason> for GateRefusal {
+    fn from(reason: polarized_runtime::GateReason) -> Self {
+        use polarized_runtime::GateReason;
+        match reason {
+            GateReason::NotAllowed => Self::NotAllowed,
+            GateReason::BadToken => Self::BadToken,
+            GateReason::Unverifiable => Self::Unverifiable,
+        }
+    }
 }
 
 impl From<polarized_runtime::RefusalReason> for PeerRefusal {
@@ -185,6 +277,10 @@ impl From<polarized_runtime::RefusalReason> for PeerRefusal {
             RefusalReason::EpochMismatch { .. } if reason.we_are_stale() => Self::NewerEpoch,
             RefusalReason::EpochMismatch { .. } => Self::OtherEpoch,
             RefusalReason::UnsupportedVersion => Self::UnsupportedVersion,
+            RefusalReason::OurCharactersRefused(r) => Self::OurCharactersRefused { gate: r.into() },
+            RefusalReason::TheirCharactersRefused(r) => {
+                Self::TheirCharactersRefused { gate: r.into() }
+            }
         }
     }
 }
@@ -224,6 +320,154 @@ pub enum Notice {
         systems: u32,
         connections: u32,
     },
+    /// A gated map was created. No character is switched on for it, so it
+    /// can't sync until the user switches one on in Characters.
+    GatedMapCreated { map_id: UiMapId, name: String },
+    /// A gated map was joined. It can't arrive until a character that passes
+    /// its access policy is switched on for it.
+    GatedMapJoined { map_id: UiMapId, name: String },
+    /// In gated map `map`, a re-check found that none of a peer's
+    /// characters pass any more, so it was dropped (#194).
+    PeerDropped {
+        map_id: UiMapId,
+        map: String,
+        /// The start of the peer's address.
+        peer: String,
+        gate: GateRefusal,
+    },
+    /// This installation's `character` has left gated map `map`'s allowed
+    /// corporations and alliances, so it was switched off for it (#194).
+    CharacterSwitchedOff {
+        map_id: UiMapId,
+        map: String,
+        character: String,
+    },
+    /// As [`CharacterSwitchedOff`](Self::CharacterSwitchedOff), and it was
+    /// the last character switched on for `map`: this installation is
+    /// disconnected from it, and keeps its copy.
+    LastCharacterGone {
+        map_id: UiMapId,
+        map: String,
+        character: String,
+    },
+    /// EVE's servers couldn't be reached to re-check gated map `map`'s
+    /// characters. Those checked in the last 24 h keep passing.
+    EsiUnreachableInGrace { map_id: UiMapId, map: String },
+}
+
+/// The corporations and alliances of a gated map's access policy, as the UI
+/// picks them for [`create_gated_map`](crate::Shell::create_gated_map). In
+/// any order; Rust sorts them and checks that there are 1 to 16.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PolicyIds {
+    pub corp_ids: Vec<u32>,
+    pub alliance_ids: Vec<u32>,
+}
+
+/// Whether an access policy's entry is a corporation or an alliance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
+pub enum PolicyKind {
+    Corporation,
+    Alliance,
+}
+
+impl PolicyKind {
+    /// What an ESI entity of `kind` is in a policy; `None` for a character.
+    pub fn of(kind: polarized_esi::EntityKind) -> Option<Self> {
+        match kind {
+            polarized_esi::EntityKind::Character => None,
+            polarized_esi::EntityKind::Corporation => Some(Self::Corporation),
+            polarized_esi::EntityKind::Alliance => Some(Self::Alliance),
+        }
+    }
+}
+
+/// A corporation or alliance with its name, as EVE reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PolicyEntity {
+    pub id: u32,
+    pub kind: PolicyKind,
+    pub name: String,
+}
+
+/// What a pasted invite is for, shown in the join dialog before joining.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct InvitePreview {
+    /// The map's name, as the invite has it.
+    pub name: String,
+    /// What a gated map allows, and how this installation's characters fare;
+    /// `null` for an ungated map.
+    pub gate: Option<GatePreview>,
+}
+
+/// A gated invite's access policy and this installation's characters,
+/// each checked against it now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct GatePreview {
+    /// Corporations first, then alliances.
+    pub policy: Vec<PolicyName>,
+    /// ESI couldn't be reached for the names, so some are missing.
+    pub names_unreachable: bool,
+    /// In the `characters` topic's order. Joining isn't blocked by any of
+    /// these: they only say which character can be switched on afterwards.
+    pub characters: Vec<CharacterCheck>,
+}
+
+/// An access policy's entry, named if ESI could say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PolicyName {
+    pub id: u32,
+    pub kind: PolicyKind,
+    pub name: Option<String>,
+}
+
+/// A corporation or alliance, named if ESI could say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct EntityName {
+    pub id: u32,
+    pub name: Option<String>,
+}
+
+/// One of this installation's characters checked against an access policy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct CharacterCheck {
+    pub character_id: CharacterId,
+    pub name: String,
+    pub verdict: CheckVerdict,
+    /// `null` when ESI couldn't say.
+    pub corporation: Option<EntityName>,
+    pub alliance: Option<EntityName>,
+}
+
+/// Whether a character passes an access policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum CheckVerdict {
+    Passes,
+    /// Neither its corporation nor its alliance is in the policy.
+    NotAllowed,
+    /// ESI couldn't be reached to check it.
+    Unverifiable,
+}
+
+impl From<polarized_runtime::Verdict> for CheckVerdict {
+    fn from(verdict: polarized_runtime::Verdict) -> Self {
+        match verdict {
+            polarized_runtime::Verdict::Passes => Self::Passes,
+            polarized_runtime::Verdict::NotAllowed => Self::NotAllowed,
+            polarized_runtime::Verdict::Unverifiable => Self::Unverifiable,
+        }
+    }
+}
+
+impl PolicyEntity {
+    /// ESI's entity `e` as a policy entry; `None` for a character.
+    pub fn of(e: polarized_esi::Entity) -> Option<Self> {
+        Some(Self {
+            id: e.id,
+            kind: PolicyKind::of(e.kind)?,
+            name: e.name,
+        })
+    }
 }
 
 /// What [`set_character_switch`](crate::Shell::set_character_switch) did.
@@ -241,6 +485,21 @@ pub enum SwitchOutcome {
         character: String,
         maps: Vec<String>,
     },
+    /// Nothing changed: `character` isn't in a corporation or alliance the
+    /// gated map `map` (by name) allows, so it can't be switched on.
+    NotAllowed { character: String, map: String },
+    /// Nothing changed: `character` couldn't be checked against the gated
+    /// map `map`'s policy, because ESI can't be reached and no recent check
+    /// applies. Trying again later may work.
+    Unverifiable { character: String, map: String },
+    /// Nothing changed: `character` passes the gated map `map`'s policy, but
+    /// has no gate login yet. Run `gate_login_character`, then switch again.
+    NeedsGateLogin { character: String, map: String },
+    /// Nothing changed: `character` is the last one switched on for the
+    /// gated map `map`, and switching it off disconnects this member from
+    /// it (the local copy is kept). Ask, and on yes call
+    /// `switch_off_last_character`.
+    NeedsLastOffConfirmation { character: String, map: String },
 }
 
 /// An EVE character ID. A `number` in TypeScript: IDs are far below 2^53.
@@ -293,6 +552,9 @@ pub struct Characters {
     /// How far the login in progress has got, or `null` when none is
     /// running.
     pub login: Option<LoginPhase>,
+    /// Gated maps with no character switched on, in the `maps` topic's
+    /// order: they can't sync until one is.
+    pub gated_maps_without_character: Vec<UiMapId>,
 }
 
 /// How far a character's login has got, in the [`Characters`] topic.
@@ -323,6 +585,10 @@ pub struct CharacterEntry {
     /// One per map, in the `maps` topic's order. While a switch is on, the
     /// character's jumps are auto-mapped into that map.
     pub switches: Vec<MapSwitch>,
+    /// Whether the character holds a gate login (ADR 0014), the second EVE
+    /// login that proves it to members of gated maps. Only looked for once
+    /// it is switched on, or about to be, for a gated map.
+    pub gate_login: bool,
 }
 
 /// A character's switch for one map.
@@ -330,6 +596,13 @@ pub struct CharacterEntry {
 pub struct MapSwitch {
     pub map_id: UiMapId,
     pub on: bool,
+    /// Whether the map is gated: the character is checked against its
+    /// access policy before it can be switched on.
+    pub gated: bool,
+    /// For a gated map, the character's last check against its policy, from
+    /// the map's affiliation cache; `null` until it has been checked, and
+    /// for an ungated map.
+    pub check: Option<CheckVerdict>,
 }
 
 /// How a character is doing. Trouble is state, not a notice, so it stays
@@ -1045,4 +1318,22 @@ pub struct SystemHit {
     pub name: String,
     pub class: Option<String>,
     pub region: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gate_character_that_does_not_pass_is_left_out_of_the_session() {
+        let at = UtcMillis(1);
+        assert!(!GateStanding::Passes { checked_at: at }.left_out());
+        let grace = GateStanding::Grace {
+            checked_at: at,
+            until: at,
+        };
+        assert!(!grace.left_out(), "it passes on its last check");
+        assert!(GateStanding::NotAllowed.left_out());
+        assert!(GateStanding::Unverifiable.left_out());
+    }
 }

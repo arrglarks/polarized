@@ -86,6 +86,36 @@ struct Known {
     name: String,
     status: CharacterStatus,
     access: Option<(AccessToken, i64)>,
+    /// The gate login's access token, once one has been had.
+    gate_access: Option<(AccessToken, i64)>,
+}
+
+/// Which of a character's two logins a keychain call is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Tracking,
+    Gate,
+}
+
+impl Kind {
+    fn save(
+        self,
+        keychain: &dyn Keychain,
+        id: u64,
+        token: &RefreshToken,
+    ) -> Result<(), KeychainError> {
+        match self {
+            Self::Tracking => keychain.save(id, token),
+            Self::Gate => keychain.save_gate(id, token),
+        }
+    }
+
+    fn delete(self, keychain: &dyn Keychain, id: u64) -> Result<(), KeychainError> {
+        match self {
+            Self::Tracking => keychain.delete(id),
+            Self::Gate => keychain.delete_gate(id),
+        }
+    }
 }
 
 impl Characters {
@@ -106,6 +136,7 @@ impl Characters {
                         name,
                         status: CharacterStatus::Ok,
                         access: None,
+                        gate_access: None,
                     },
                 )
             })
@@ -144,6 +175,58 @@ impl Characters {
     ///
     /// [`login_phase`](Self::login_phase) says how far it has got meanwhile.
     pub async fn login(&self) -> Result<CharacterState, LoginError> {
+        let (session, _writes) = self.run_login(Kind::Tracking, None).await?;
+        let state = CharacterState {
+            id: session.character_id,
+            name: session.name.clone(),
+            status: CharacterStatus::Ok,
+        };
+        let mut known = self.lock();
+        let gate_access = known
+            .remove(&session.character_id)
+            .and_then(|k| k.gate_access);
+        known.insert(
+            session.character_id,
+            Known {
+                name: session.name,
+                status: CharacterStatus::Ok,
+                access: Some((session.access_token, session.expires_at)),
+                gate_access,
+            },
+        );
+        Ok(state)
+    }
+
+    /// Logs in the gate login of `character_id`, which must be logged in:
+    /// a second EVE SSO login with no scopes, whose refresh token is kept
+    /// in the keychain apart from the tracking login's (ADR 0014). It
+    /// shares the callback port, [`login_phase`](Self::login_phase) and
+    /// [`cancel_login`](Self::cancel_login) with [`login`](Self::login).
+    /// Logging it in again replaces it.
+    pub async fn gate_login(&self, character_id: u64) -> Result<(), LoginError> {
+        if !self.lock().contains_key(&character_id) {
+            return Err(LoginError::UnknownCharacter);
+        }
+        let (session, _writes) = self.run_login(Kind::Gate, Some(character_id)).await?;
+        if let Some(known) = self.lock().get_mut(&character_id) {
+            known.gate_access = Some((session.access_token, session.expires_at));
+            return Ok(());
+        }
+        // Logged out while the browser was open: take the token out again.
+        let keychain = self.keychain.clone();
+        let _ = tokio::task::spawn_blocking(move || keychain.delete_gate(character_id)).await;
+        Err(LoginError::UnknownCharacter)
+    }
+
+    /// Runs a login through EVE SSO and stores its refresh token, holding
+    /// the keychain writes until the caller has listed the result. When
+    /// `expect` is given, a login as any other character is refused before
+    /// anything is stored.
+    async fn run_login(
+        &self,
+        kind: Kind,
+        expect: Option<u64>,
+    ) -> Result<(Session, tokio::sync::OwnedMutexGuard<()>), LoginError> {
         let (cancel_tx, mut cancel_rx) = oneshot::channel();
         let number = {
             let mut current = self.lock_current();
@@ -159,11 +242,25 @@ impl Characters {
             number,
         };
         let _login = self.login.lock().await;
+        let browser = self.browser.as_ref();
         let session = tokio::select! {
             biased;
             _ = &mut cancel_rx => return Err(LoginError::Cancelled),
-            session = self.sso.login(self.browser.as_ref()) => session?,
+            session = async {
+                match kind {
+                    Kind::Tracking => self.sso.login(browser).await,
+                    Kind::Gate => self.sso.login_gate(browser).await,
+                }
+            } => session?,
         };
+        if let Some(expected) = expect
+            && session.character_id != expected
+        {
+            return Err(LoginError::WrongCharacter {
+                expected,
+                got: session.character_id,
+            });
+        }
         self.set_phase(number, LoginPhase::SavingToKeychain);
         let writes = tokio::select! {
             biased;
@@ -173,7 +270,8 @@ impl Characters {
         let id = session.character_id;
         let keychain = self.keychain.clone();
         let token = session.refresh_token.clone();
-        let mut save = tokio::task::spawn_blocking(move || keychain.save(id, &token));
+        let mut save =
+            tokio::task::spawn_blocking(move || kind.save(keychain.as_ref(), id, &token));
         let saved = tokio::select! {
             saved = &mut save => saved.expect("the keychain panicked"),
             _ = &mut cancel_rx => {
@@ -182,26 +280,14 @@ impl Characters {
                     writes,
                     self.keychain.clone(),
                     self.known.clone(),
+                    kind,
                     id,
                 ));
                 return Err(LoginError::Cancelled);
             }
         };
         saved.map_err(LoginError::Keychain)?;
-        let state = CharacterState {
-            id: session.character_id,
-            name: session.name.clone(),
-            status: CharacterStatus::Ok,
-        };
-        self.lock().insert(
-            session.character_id,
-            Known {
-                name: session.name,
-                status: CharacterStatus::Ok,
-                access: Some((session.access_token, session.expires_at)),
-            },
-        );
-        Ok(state)
+        Ok((session, writes))
     }
 
     /// How far the login in progress has got, or `None` when no login is
@@ -237,15 +323,91 @@ impl Characters {
         }
     }
 
-    /// Logs `character_id` out and removes its refresh token from the
-    /// keychain. `false` if it wasn't logged in.
+    /// Logs `character_id` out and removes its refresh tokens, its gate
+    /// login's too, from the keychain. `false` if it wasn't logged in.
     pub async fn logout(&self, character_id: u64) -> Result<bool, KeychainError> {
         let _writes = self.writes.lock().await;
         let keychain = self.keychain.clone();
-        tokio::task::spawn_blocking(move || keychain.delete(character_id))
-            .await
-            .expect("the keychain panicked")?;
+        tokio::task::spawn_blocking(move || {
+            keychain.delete(character_id)?;
+            keychain.delete_gate(character_id)
+        })
+        .await
+        .expect("the keychain panicked")?;
         Ok(self.lock().remove(&character_id).is_some())
+    }
+
+    /// Whether `character_id` has a gate login in the keychain.
+    pub async fn has_gate_login(&self, character_id: u64) -> Result<bool, KeychainError> {
+        let keychain = self.keychain.clone();
+        tokio::task::spawn_blocking(move || keychain.load_gate(character_id))
+            .await
+            .expect("the keychain panicked")
+            .map(|token| token.is_some())
+    }
+
+    /// An access token from `character_id`'s gate login, for showing to
+    /// peers. It is refreshed first if it's missing or about to expire,
+    /// with no browser. [`TokenError::Expired`] means there is no gate login
+    /// or it was revoked: run [`gate_login`](Self::gate_login) again. The
+    /// character's status is about its tracking login and isn't changed.
+    pub async fn gate_token(&self, character_id: u64) -> Result<AccessToken, TokenError> {
+        Ok(self.gate_token_expiring(character_id).await?.0)
+    }
+
+    /// [`gate_token`](Self::gate_token), with its `exp` in Unix seconds, so
+    /// a fresh one can be shown to peers before it expires. A token handed
+    /// out has over a minute left; one asked for later than that is a new
+    /// one.
+    pub async fn gate_token_expiring(
+        &self,
+        character_id: u64,
+    ) -> Result<(AccessToken, i64), TokenError> {
+        if let Some((token, expires_at)) = self
+            .lock()
+            .get(&character_id)
+            .ok_or(TokenError::UnknownCharacter)?
+            .gate_access
+            .clone()
+            && expires_at - EXPIRY_MARGIN > now_secs()
+        {
+            return Ok((token, expires_at));
+        }
+        let keychain = self.keychain.clone();
+        let stored = tokio::task::spawn_blocking(move || keychain.load_gate(character_id))
+            .await
+            .expect("the keychain panicked")
+            .map_err(|e| TokenError::Failed(e.to_string()))?
+            .ok_or(TokenError::Expired)?;
+        let session = match self.sso.refresh_gate(&stored).await {
+            Ok(session) if session.character_id == character_id => session,
+            Ok(_) => {
+                return Err(TokenError::Failed(
+                    "EVE SSO answered for another character".into(),
+                ));
+            }
+            Err(RefreshError::Revoked) => return Err(TokenError::Expired),
+            Err(RefreshError::Failed { reason, .. }) => return Err(TokenError::Failed(reason)),
+        };
+        let _writes = self.writes.lock().await;
+        if !self.lock().contains_key(&character_id) {
+            // Logged out meanwhile.
+            return Err(TokenError::UnknownCharacter);
+        }
+        if session.refresh_token != stored {
+            let keychain = self.keychain.clone();
+            let token = session.refresh_token.clone();
+            tokio::task::spawn_blocking(move || keychain.save_gate(character_id, &token))
+                .await
+                .expect("the keychain panicked")
+                .map_err(|e| TokenError::Failed(e.to_string()))?;
+        }
+        let mut known = self.lock();
+        let entry = known
+            .get_mut(&character_id)
+            .ok_or(TokenError::UnknownCharacter)?;
+        entry.gate_access = Some((session.access_token.clone(), session.expires_at));
+        Ok((session.access_token, session.expires_at))
     }
 
     /// Checks every character's refresh token with EVE SSO and updates its
@@ -389,6 +551,7 @@ async fn abandon_save(
     _writes: tokio::sync::OwnedMutexGuard<()>,
     keychain: Arc<dyn Keychain>,
     known: Arc<Mutex<BTreeMap<u64, Known>>>,
+    kind: Kind,
     id: u64,
 ) {
     if !matches!(save.await, Ok(Ok(()))) {
@@ -401,7 +564,7 @@ async fn abandon_save(
     {
         return;
     }
-    let _ = tokio::task::spawn_blocking(move || keychain.delete(id)).await;
+    let _ = tokio::task::spawn_blocking(move || kind.delete(keychain.as_ref(), id)).await;
 }
 
 /// Ends a login's phase, and forgets how to cancel it, however the login

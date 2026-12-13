@@ -158,6 +158,16 @@ impl PresenceBook {
         }
     }
 
+    /// Keeps only `peer`'s characters that `keep`. `true` if any went.
+    pub fn keep_only(&mut self, peer: &OnionAddr, keep: impl Fn(u64) -> bool) -> bool {
+        let Some(heard) = self.peers.get_mut(peer) else {
+            return false;
+        };
+        let before = heard.characters.len();
+        heard.characters.retain(|c| keep(c.character_id));
+        heard.characters.len() != before
+    }
+
     /// When the view next changes by itself (a peer going stale or expiring).
     pub fn next_deadline(&self) -> Option<Instant> {
         let now = Instant::now();

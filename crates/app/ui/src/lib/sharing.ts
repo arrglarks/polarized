@@ -4,7 +4,16 @@
  * out here against the 1 s clock.
  */
 import { agoText } from "./ago";
-import type { MapEntry, PeerLine, PeerRefusal, TorState } from "./bindings";
+import { nameOrId } from "./verdict";
+import type {
+  EntityName,
+  GateCharacterLine,
+  GateStanding,
+  MapEntry,
+  PeerLine,
+  PeerRefusal,
+  TorState,
+} from "./bindings";
 
 /** Tor's progress for the header, such as "Tor 40 %". */
 export function torText(tor: TorState, now: number): string {
@@ -40,7 +49,44 @@ export function peerStateText(state: PeerLine, now: number): string {
       return `unreachable since ${agoText(state.since, now)}`;
     case "Refused":
       return `refused: ${refusalText(state.reason)}`;
+    case "Dropped": {
+      const minutes = Math.ceil((state.retry_at - now) / 60_000);
+      return minutes > 0
+        ? `dropped: no character allowed, tried again in ${minutes} min`
+        : "dropped: no character allowed, trying again";
+    }
   }
+}
+
+/** Where a peer's gate character stands, as this member last checked it. */
+export function gateStandingText(gate: GateStanding, now: number): string {
+  switch (gate.kind) {
+    case "Passes":
+      return `passes · checked ${agoText(gate.checked_at, now)}`;
+    case "Grace": {
+      const left = Math.max(0, Math.ceil((gate.until - now) / 3_600_000));
+      return `ESI unreachable, passing on the check from ${agoText(gate.checked_at, now)}, ${left} h left`;
+    }
+    case "NotAllowed":
+      return "not allowed";
+    case "Unverifiable":
+      return "can't be checked: ESI unreachable";
+  }
+}
+
+/** A gate character's "corp · alliance", with raw IDs ESI hasn't named yet. */
+export function affiliationText(line: GateCharacterLine): string {
+  return [line.corporation, line.alliance]
+    .filter((e): e is EntityName => e !== null)
+    .map(nameOrId)
+    .join(" · ");
+}
+
+/** Which of your characters a gated map's members see. */
+export function shownAsText(names: string[]): string {
+  return names.length === 0
+    ? "You're shown as nobody yet: switch a character on in Characters"
+    : `You're shown as ${names.join(", ")}`;
 }
 
 /** Why a peer won't sync, such as "it is on another epoch of the map". */
@@ -56,6 +102,24 @@ export function refusalText(refusal: PeerRefusal): string {
       return "it is on another epoch of the map";
     case "UnsupportedVersion":
       return "it runs an incompatible version";
+    case "OurCharactersRefused":
+      switch (refusal.gate) {
+        case "NotAllowed":
+          return "none of your characters switched on for this map is in an allowed corporation or alliance";
+        case "BadToken":
+          return "it couldn't verify your characters' gate logins";
+        case "Unverifiable":
+          return "it couldn't check your characters with EVE's servers; trying again";
+      }
+    case "TheirCharactersRefused":
+      switch (refusal.gate) {
+        case "NotAllowed":
+          return "none of its characters is in an allowed corporation or alliance";
+        case "BadToken":
+          return "its characters' gate logins didn't verify";
+        case "Unverifiable":
+          return "its characters couldn't be checked with EVE's servers";
+      }
   }
 }
 

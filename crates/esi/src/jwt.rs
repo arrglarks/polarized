@@ -58,6 +58,12 @@ pub enum JwtError {
     Expired,
     /// The subject isn't `CHARACTER:EVE:<id>`.
     NotACharacter,
+    /// A gate token carries scopes, so it isn't from a gate login: it could
+    /// be a tracking token, which must never be shown to peers.
+    Scoped,
+    /// A gate token's `owner` differs from the one seen earlier for its
+    /// character: the character changed hands.
+    OwnerChanged,
 }
 
 impl fmt::Display for JwtError {
@@ -73,6 +79,8 @@ impl fmt::Display for JwtError {
             Self::WrongAudience => f.write_str("the access token is for another application"),
             Self::Expired => f.write_str("the access token has expired"),
             Self::NotACharacter => f.write_str("the access token isn't for a character"),
+            Self::Scoped => f.write_str("the gate token carries scopes"),
+            Self::OwnerChanged => f.write_str("the character changed hands"),
         }
     }
 }
@@ -85,6 +93,10 @@ struct Claims {
     name: String,
     exp: i64,
     aud: Audience,
+    #[serde(default)]
+    owner: Option<String>,
+    #[serde(default)]
+    scp: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +117,53 @@ impl Audience {
 
 /// Verifies `token` against `jwks` for our `client_id`.
 pub fn verify(token: &str, jwks: &Jwks, client_id: &str) -> Result<VerifiedToken, JwtError> {
+    let (character_id, claims) = decode(token, jwks, client_id)?;
+    Ok(VerifiedToken {
+        character_id,
+        name: claims.name,
+        expires_at: claims.exp,
+    })
+}
+
+/// What a verified gate token says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateIdentity {
+    pub character_id: u64,
+    /// The owner hash, which changes when the character changes hands.
+    pub owner: String,
+    /// Unix seconds.
+    pub expires_at: i64,
+}
+
+/// Verifies a gate token: as [`verify`] does, and it must carry no scopes.
+pub fn verify_gate(token: &str, jwks: &Jwks, client_id: &str) -> Result<GateIdentity, JwtError> {
+    let (character_id, claims) = decode(token, jwks, client_id)?;
+    if !no_scopes(claims.scp.as_ref()) {
+        return Err(JwtError::Scoped);
+    }
+    let owner = claims
+        .owner
+        .ok_or_else(|| JwtError::Malformed("no owner".into()))?;
+    Ok(GateIdentity {
+        character_id,
+        owner,
+        expires_at: claims.exp,
+    })
+}
+
+/// Whether `scp` grants nothing: absent, `""` or `[]`.
+fn no_scopes(scp: Option<&serde_json::Value>) -> bool {
+    match scp {
+        None => true,
+        Some(serde_json::Value::String(s)) => s.is_empty(),
+        Some(serde_json::Value::Array(a)) => a.is_empty(),
+        Some(_) => false,
+    }
+}
+
+/// Checks everything both kinds of token share, and returns the character
+/// ID and the claims.
+fn decode(token: &str, jwks: &Jwks, client_id: &str) -> Result<(u64, Claims), JwtError> {
     let header =
         jsonwebtoken::decode_header(token).map_err(|e| JwtError::Malformed(e.to_string()))?;
     if !ALGORITHMS.contains(&header.alg) {
@@ -136,9 +195,5 @@ pub fn verify(token: &str, jwks: &Jwks, client_id: &str) -> Result<VerifiedToken
         .strip_prefix("CHARACTER:EVE:")
         .and_then(|id| id.parse().ok())
         .ok_or(JwtError::NotACharacter)?;
-    Ok(VerifiedToken {
-        character_id,
-        name: claims.name,
-        expires_at: claims.exp,
-    })
+    Ok((character_id, claims))
 }
