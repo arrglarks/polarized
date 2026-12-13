@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
+mod affiliation;
 mod args;
 mod clipboard;
 mod commands;
@@ -47,6 +48,7 @@ mod map_view;
 mod shell;
 pub mod topic;
 
+pub use affiliation::EsiAffiliations;
 pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
 pub use polarized_net_arti::TorStatus;
@@ -67,6 +69,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::list_maps,
             commands::set_active_map,
             commands::create_map,
+            commands::create_gated_map,
+            commands::resolve_policy_name,
+            commands::policy_suggestions,
             commands::rename_map,
             commands::get_characters,
             commands::login_character,
@@ -113,6 +118,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::forget_undo,
             commands::get_active_map_peers,
             commands::copy_invite,
+            commands::preview_invite,
             commands::join_map,
             commands::leave_map,
         ])

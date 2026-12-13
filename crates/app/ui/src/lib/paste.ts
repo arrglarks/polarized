@@ -24,6 +24,10 @@ export function noticeText(notice: Notice): string {
       return `Scan ignored: ${notice.reason}`;
     case "Removed":
       return removedText(notice);
+    case "GatedMapCreated":
+      return `Switch on a character for ${notice.name} in Characters to start syncing.`;
+    case "GatedMapJoined":
+      return `Switch on a character for ${notice.name} in Characters: the map can't arrive until one passes.`;
   }
 }
 

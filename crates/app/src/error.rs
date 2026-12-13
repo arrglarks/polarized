@@ -45,6 +45,9 @@ pub enum ErrorKind {
     Network,
     /// The system clipboard couldn't be used.
     Clipboard,
+    /// ESI couldn't be reached for a lookup. Trying again in a moment may
+    /// work.
+    EsiUnreachable,
 }
 
 impl CommandError {
