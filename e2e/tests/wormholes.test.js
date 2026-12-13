@@ -57,8 +57,9 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   await waitForText(browser, label, /^L$/);
   await app.shot("hole-type");
 
-  // A reported EOL expires 4 h after the report, well before the B274's
-  // lifetime runs out, and the line's countdown appears after the size.
+  // A reported EOL gives the hole 4 h from the report, in place of the
+  // B274's estimate (ADR 0013), and the line's countdown appears after the
+  // size.
   await (await connectionPanel.$("button=EOL 4h")).click();
   await waitForText(browser, status, /^EOL · 3h 59m$/);
   await waitForText(browser, label, /^L · EOL · 3h 59m$/);
@@ -93,12 +94,12 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   });
   const reopenedStatus = await reopened.$("[role=status]");
 
-  // Clearing the report (#113) puts the estimate back on the hole type:
+  // Undoing the report (#113) puts the estimate back on the hole type:
   // EOL ~20 h off again, so the line's countdown goes and its size stays.
-  await (await reopened.$("button=Clear EOL")).click();
+  await (await reopened.$("button=Undo EOL")).click();
   await waitForText(browser, reopenedStatus, /^EOL in 19h 5\dm$/);
   assert.doesNotMatch(await reopened.getText(), /EOL \dh reported/);
-  assert.equal(await (await reopened.$("button=Clear EOL")).isExisting(), false);
+  assert.equal(await (await reopened.$("button=Undo EOL")).isExisting(), false);
   await waitForText(browser, label, /^L$/);
   await app.shot("eol-cleared");
 

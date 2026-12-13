@@ -699,10 +699,10 @@ pub struct UnknownSystem {
     pub class_from_hole_type: bool,
     /// When the signature was first added: the wormhole's first seen.
     pub first_seen: UtcMillis,
-    /// When the signature expires: the earliest of first seen plus its hole
-    /// type's lifetime (the longest of any type when none is known) and an
-    /// EOL report's time plus what its stage allows (four hours or one
-    /// hour), exactly (spec #100 §2). From then on
+    /// When the signature expires: an EOL report's time plus what its stage
+    /// allows (four hours or one hour) or, with no report, first seen plus
+    /// its hole type's lifetime (the longest of any type when none is
+    /// known), exactly (spec #100 §2, ADR 0013). From then on
     /// the unknown system is hidden: no ghost card, no line. Like
     /// [`EstimateTimes`], the UI compares it with its clock.
     pub expires_at: UtcMillis,

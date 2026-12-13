@@ -172,7 +172,7 @@
         <button onclick={() => reportEol("Eol1h")}>EOL 1h</button>
         {#if line.reported.eol !== null}
           <button onclick={() => run(() => commands.clearEol(mapId, line.id))}>
-            Clear EOL
+            Undo EOL
           </button>
         {/if}
         <button onclick={() => reportMass("Reduced")}>Mass reduced</button>
