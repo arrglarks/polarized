@@ -597,11 +597,12 @@ fn start(
     let nickname = record.onion_nickname.clone();
     let map_id = record.map_id;
     let secret = polarized_net::MapSecret(record.secret.0);
-    let gate = record
-        .policy
-        .clone()
-        .map(|policy| gate::MapGate::new(gate.clone(), policy, files.dir().to_owned()));
+    let policy = record.policy.clone();
+    let map_dir = files.dir().to_owned();
     let (member, task) = member::spawn(doc, files);
+    let gate = policy.map(|policy| {
+        gate::MapGate::new(gate.clone(), policy, map_dir, member.affiliation_cache())
+    });
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
     let network = network::Network {
         map_id,

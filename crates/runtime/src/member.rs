@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::SystemTime;
 
 use polarized_core::{
     AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, EolStage,
@@ -18,6 +20,7 @@ use polarized_net::{
 use polarized_store::{MapFiles, MapRecord, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
+use crate::affiliation::{AffiliationCache, AffiliationLookup, Checked, SharedCache};
 use crate::presence::{PeerCharacter, tidy};
 use crate::{MemberError, now};
 
@@ -142,6 +145,11 @@ struct NetShared {
     secret: MapSecret,
     /// A gated map's access policy, copied into every invite.
     policy: Option<AccessPolicy>,
+    /// A gated map's affiliation cache, opened from `map_dir` on first use,
+    /// shared with the network task's gate step.
+    affiliations: SharedCache,
+    /// The map's directory, where its affiliation cache is kept.
+    map_dir: PathBuf,
     /// This member's onion address, once its service is up.
     own_addr: watch::Sender<Option<OnionAddr>>,
     /// The epoch of the member's document: `None` until a joiner's first
@@ -286,6 +294,30 @@ impl Member {
         self.net.policy.as_ref()
     }
 
+    /// Checks `character_ids` against a gated map's access policy at `now`,
+    /// through the map's own [`AffiliationCache`]: fresh entries without
+    /// asking `lookup`, and an entry within the grace period while it can't
+    /// be reached. `None` for an ungated map, which has no policy.
+    pub async fn check_affiliations(
+        &self,
+        lookup: &dyn AffiliationLookup,
+        character_ids: &[u64],
+        now: SystemTime,
+    ) -> Result<Option<BTreeMap<u64, Checked>>, MemberError> {
+        let Some(policy) = &self.net.policy else {
+            return Ok(None);
+        };
+        let mut cache = self.net.affiliations.lock().await;
+        let cache = match &mut *cache {
+            Some(cache) => cache,
+            empty => {
+                empty.insert(AffiliationCache::open(&self.net.map_dir).map_err(MemberError::Store)?)
+            }
+        };
+        let checked = cache.check(lookup, policy, character_ids, now).await;
+        Ok(Some(checked.map_err(MemberError::Store)?))
+    }
+
     pub fn known_peers(&self) -> Vec<OnionAddr> {
         lock(&self.net.known).clone()
     }
@@ -400,6 +432,11 @@ impl Member {
 
     fn lock_switches(&self) -> MutexGuard<'_, Switches> {
         self.switches.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The map's affiliation cache, for the network task's gate step.
+    pub(crate) fn affiliation_cache(&self) -> SharedCache {
+        self.net.affiliations.clone()
     }
 
     /// The map's current state: a plain snapshot, not a live view.
@@ -1195,6 +1232,8 @@ pub(crate) fn spawn(
     let net = Arc::new(NetShared {
         secret: MapSecret(record.secret.0),
         policy: record.policy.clone(),
+        affiliations: SharedCache::default(),
+        map_dir: files.dir().to_owned(),
         own_addr: watch::Sender::new(None),
         epoch: watch::Sender::new(record.epoch),
         peers: Mutex::default(),
