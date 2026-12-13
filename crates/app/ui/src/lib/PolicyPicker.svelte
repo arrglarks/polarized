@@ -2,12 +2,15 @@
   // Choosing a gated map's corps and alliances. Public ESI has no name
   // search, so a name must be exact (as EVE matches it: any case, or a
   // ticker); your own characters' corps and alliances are offered first.
+  // A name that matches several is offered as a choice.
   import { onMount } from "svelte";
   import { commands, type PolicyEntity } from "./bindings";
   import { errorMessage } from "./errors";
   import {
     addToPolicy,
+    choiceText,
     kindLabel,
+    lookedUp,
     POLICY_MAX,
     policyCountText,
     suggestionsToShow,
@@ -19,6 +22,8 @@
   let text = $state("");
   let busy = $state(false);
   let problem = $state<string | null>(null);
+  /** The last name's matches, when it had several. */
+  let choices = $state.raw<PolicyEntity[]>([]);
 
   const offered = $derived(suggestionsToShow(suggestions, policy));
   const full = $derived(policy.length >= POLICY_MAX);
@@ -40,14 +45,22 @@
     if (name === "" || busy) return;
     busy = true;
     problem = null;
+    choices = [];
     try {
-      policy = addToPolicy(policy, await commands.resolvePolicyName(name));
+      const found = lookedUp(policy, await commands.resolvePolicyName(name));
+      policy = found.policy;
+      choices = found.choices;
       text = "";
     } catch (e) {
       problem = errorMessage(e);
     } finally {
       busy = false;
     }
+  }
+
+  function choose(entity: PolicyEntity) {
+    policy = addToPolicy(policy, [entity]);
+    choices = [];
   }
 
   function remove(entity: PolicyEntity) {
@@ -91,6 +104,16 @@
       {busy ? "Looking up…" : "Add"}
     </button>
   </div>
+  {#if choices.length > 0}
+    <div class="suggest" role="group" aria-label="Which one?">
+      <span>Which one?</span>
+      {#each choices as e (`${e.kind}:${e.id}`)}
+        <button type="button" disabled={full} onclick={() => choose(e)}>
+          + {choiceText(e)}
+        </button>
+      {/each}
+    </div>
+  {/if}
   <p class="count" class:error={problem !== null} role={problem ? "alert" : undefined}>
     {problem ?? policyCountText(policy.length)}
   </p>

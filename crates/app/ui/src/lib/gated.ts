@@ -42,6 +42,25 @@ export function addToPolicy(
   return next;
 }
 
+/**
+ * What a name lookup's `found` matches do to `policy`. EVE matches a name in
+ * any case, and tickers too, so one name can find a corp and an alliance:
+ * one match is added at once, and several are offered as `choices` (those
+ * not listed yet) for the user to pick.
+ */
+export function lookedUp(
+  policy: PolicyEntity[],
+  found: PolicyEntity[],
+): { policy: PolicyEntity[]; choices: PolicyEntity[] } {
+  if (found.length === 1) return { policy: addToPolicy(policy, found), choices: [] };
+  return { policy, choices: found.filter((f) => !policy.some((p) => same(p, f))) };
+}
+
+/** One of several matches, as the picker offers it: "corp Hard Knocks Inc.". */
+export function choiceText(e: PolicyEntity): string {
+  return `${kindLabel(e.kind).toLowerCase()} ${e.name}`;
+}
+
 /** The policy as `create_gated_map` takes it. */
 export function policyIds(policy: PolicyEntity[]): PolicyIds {
   return {
