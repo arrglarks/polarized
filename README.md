@@ -92,8 +92,10 @@ cd crates/app
 npm --prefix ui exec -- tauri dev
 ```
 
-End-to-end tests in `e2e/` drive the real app (Linux only). They need Xvfb, `webkitgtk-webdriver` (older releases: `webkit2gtk-driver`) and `cargo install tauri-driver --version 2.1.0 --locked`; then `npm ci --prefix e2e && npm --prefix e2e run e2e` builds the app with the test-only `e2e` feature and runs them, saving screenshots to `e2e/screenshots/` (or `$E2E_SCREENSHOTS`).
+End-to-end tests in `e2e/` drive the real app on Linux (on a Mac, see `scripts/e2e-linux.sh` below). They need Xvfb, `webkitgtk-webdriver` (older releases: `webkit2gtk-driver`) and `cargo install tauri-driver --version 2.1.0 --locked`; then `npm ci --prefix e2e && npm --prefix e2e run e2e` builds the app with the test-only `e2e` feature and runs them, saving screenshots to `e2e/screenshots/` (or `$E2E_SCREENSHOTS`).
 
 `scripts/ci.sh` runs both Linux CI jobs locally, in CI's order, end-to-end tests included (`--no-e2e` skips them).
+
+On a Mac, run them in a Linux container instead: with [OrbStack](https://orbstack.dev) installed and running, `scripts/e2e-linux.sh` builds an image with CI's end-to-end toolchain (`e2e/Dockerfile`), builds the app in it and runs the tests, saving screenshots to `e2e/screenshots/`. `scripts/e2e-linux.sh --ci` runs `scripts/ci.sh` there instead. The checkout is copied into a Docker volume, so the Mac's `target/` and `node_modules` are left alone; Rust builds, the cargo registry and the npm cache persist in volumes between runs. The image is native arm64 on Apple silicon, while CI builds x86_64. `scripts/e2e-linux.sh --clean` deletes the checkout's build volume, and those of checkouts that no longer exist.
 
 The UI's TypeScript bindings, `crates/app/ui/src/lib/bindings.ts`, are generated from the Rust commands and events and committed. After changing any of them, regenerate the file with `POLARIZED_UPDATE_BINDINGS=1 cargo test -p polarized-app --test bindings`; CI fails while it is out of date.

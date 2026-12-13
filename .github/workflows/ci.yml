@@ -67,6 +67,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # e2e/Dockerfile installs the same list, for scripts/e2e-linux.sh.
       - name: Install Tauri's system libraries, Xvfb and WebKitWebDriver
         run: |
           sudo apt-get update
@@ -79,6 +80,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Lint the e2e seam
         run: cargo clippy -p polarized-app --all-targets --features e2e -- -D warnings
+      # Same version as e2e/Dockerfile.
       - name: Install tauri-driver
         run: cargo install tauri-driver --version 2.1.0 --locked
       - uses: actions/setup-node@v4
