@@ -17,10 +17,11 @@ use polarized_core::{
 use polarized_net::{
     CharacterPresence, GateReason, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
 };
-use polarized_store::{MapFiles, MapRecord, StoreError};
+use polarized_store::{GateDrops, MapFiles, MapRecord, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::affiliation::{AffiliationCache, AffiliationLookup, Checked, SharedCache};
+use crate::dropped::{self, DroppedPeer};
 use crate::presence::{PeerCharacter, tidy};
 use crate::{MemberError, now};
 
@@ -60,6 +61,11 @@ pub enum Status {
     /// under [`AFFILIATION_GRACE`](crate::AFFILIATION_GRACE) old (spec #185
     /// §3.4). Sent once each time ESI goes from reachable to unreachable.
     EsiUnreachableInGrace { characters: Vec<u64> },
+    /// In a gated map, `peer` had been `NotAllowed` for
+    /// [`FORGET_AFTER`](crate::FORGET_AFTER) without a break, so it is no
+    /// longer a known peer (spec #185 §6.3). If it dials in, it is checked
+    /// afresh.
+    PeerForgotten { peer: OnionAddr },
 }
 
 /// How a member stands with one peer of its map.
@@ -179,6 +185,9 @@ struct NetShared {
     peer_presence: watch::Sender<Vec<PeerCharacter>>,
     /// Ticks each time a switch is written, for the network task.
     switched: watch::Sender<()>,
+    /// In a gated map, the known peers dropped or refused `NotAllowed` on
+    /// either side, as in `map.json`. Written by the network task.
+    gate_drops: Mutex<GateDrops>,
 }
 
 /// The outcome of handing the actor a connection that passed the handshake.
@@ -338,6 +347,29 @@ impl Member {
         lock(&self.net.known).clone()
     }
 
+    /// In a gated map, the known peers this member dropped or refused
+    /// because none of their characters is allowed (spec #185 §6.2), until
+    /// they pass again or are forgotten ([`Status::PeerForgotten`]). They
+    /// are left out of invites. Changes come with a [`Status::Peer`] event.
+    pub fn dropped_peers(&self) -> BTreeMap<OnionAddr, DroppedPeer> {
+        lock(&self.net.gate_drops)
+            .dropped
+            .iter()
+            .filter_map(|(addr, record)| Some((addr.parse().ok()?, DroppedPeer::from(record))))
+            .collect()
+    }
+
+    /// In a gated map, the peers that dropped or refused this member's
+    /// characters as not allowed (spec #185 §6.4), with when this member
+    /// dials each again, until one lets it back in.
+    pub fn dropped_by(&self) -> BTreeMap<OnionAddr, SystemTime> {
+        lock(&self.net.gate_drops)
+            .dropped_by
+            .iter()
+            .filter_map(|(addr, &at)| Some((addr.parse().ok()?, dropped::from_millis(at))))
+            .collect()
+    }
+
     /// An invite to this map: anyone who has it can join (ADR 0006). It
     /// lists this member's own address first, then its known peers, the
     /// most recently connected first (remembered across restarts), up to
@@ -357,10 +389,14 @@ impl Member {
         };
         let name = self.state().await?.meta.name;
         let mut addresses = vec![own.clone()];
+        let dropped = lock(&self.net.gate_drops).dropped.clone();
         addresses.extend(
             lock(&self.net.known)
                 .iter()
                 .filter(|a| **a != own)
+                // Dropped peers would refuse the invitee anyway (spec #185
+                // §6.2).
+                .filter(|a| !dropped.contains_key(a.as_str()))
                 .take(MAX_INVITE_ADDRESSES - 1)
                 .cloned(),
         );
@@ -1169,6 +1205,53 @@ impl Member {
         }
     }
 
+    /// The dropped-peer bookkeeping (see [`dropped`]), for the network task.
+    pub(crate) fn gate_drops(&self) -> GateDrops {
+        lock(&self.net.gate_drops).clone()
+    }
+
+    /// Changes the dropped-peer bookkeeping for `peer` with `f`, and saves
+    /// it in `map.json` if it changed. If `f` returns `true`, `peer` stops
+    /// being a known peer and [`Status::PeerForgotten`] is sent. Returns
+    /// what `f` did.
+    pub(crate) async fn update_gate_drops(
+        &self,
+        peer: &OnionAddr,
+        f: impl FnOnce(&mut GateDrops) -> bool,
+    ) -> bool {
+        let (forget, changed) = {
+            let mut drops = lock(&self.net.gate_drops);
+            let before = drops.clone();
+            let forget = f(&mut drops);
+            (forget, *drops != before)
+        };
+        if forget {
+            lock(&self.net.known).retain(|a| a != peer);
+            lock(&self.net.peers).remove(peer);
+        }
+        if changed || forget {
+            let net = self.net.clone();
+            let addr = peer.as_str().to_owned();
+            // Best effort, like `connected_to`. Each write takes the latest
+            // state, so a failed one is put right by the next.
+            let _ = self
+                .with_files(move |files| {
+                    let drops = lock(&net.gate_drops).clone();
+                    files.update_record(|r| {
+                        r.gate_drops = drops;
+                        if forget {
+                            r.known_peers.retain(|a| *a != addr);
+                        }
+                    })
+                })
+                .await;
+        }
+        if forget {
+            self.report(Status::PeerForgotten { peer: peer.clone() });
+        }
+        forget
+    }
+
     pub(crate) async fn open_session(&self, session: SessionStart) -> SessionOutcome {
         let (reply, rx) = oneshot::channel();
         if self
@@ -1289,6 +1372,7 @@ pub(crate) fn spawn(
         own_presence: watch::Sender::new(Vec::new()),
         peer_presence: watch::Sender::new(Vec::new()),
         switched: watch::Sender::new(()),
+        gate_drops: Mutex::new(record.gate_drops.clone()),
     });
     let member = Member {
         map_id: record.map_id,

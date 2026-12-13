@@ -59,6 +59,8 @@ struct World {
     ahead: Duration,
     /// Lookups tried while ESI was down.
     failed_lookups: usize,
+    /// Lookups ESI answered.
+    lookups: usize,
 }
 
 /// One installation's ESI and SSO. A gate token is
@@ -77,6 +79,7 @@ impl FakeEsi {
             started: (SystemTime::now(), tokio::time::Instant::now()),
             ahead: Duration::ZERO,
             failed_lookups: 0,
+            lookups: 0,
         })));
         esi.set_affiliation(ARR, CORP, None);
         esi.set_affiliation(BEE, 98_000_009, Some(ALLIANCE));
@@ -116,6 +119,10 @@ impl FakeEsi {
         self.world().failed_lookups
     }
 
+    fn lookups(&self) -> usize {
+        self.world().lookups
+    }
+
     fn wall_clock(&self) -> SystemTime {
         let world = self.world();
         let (wall, tokio) = world.started;
@@ -135,6 +142,7 @@ impl AffiliationLookup for FakeEsi {
                 world.failed_lookups += 1;
                 return Err(LookupUnreachable);
             }
+            world.lookups += 1;
             let mut looked_up = LookedUp::default();
             for &id in character_ids {
                 match world.affiliations.get(&id) {
@@ -220,8 +228,13 @@ struct Node {
 
 impl Node {
     async fn open(network: &MemoryNetwork, dirs: &Dirs, name: &str) -> Self {
+        Self::open_with(network, dirs, name, FakeEsi::new()).await
+    }
+
+    /// Opens an installation with `esi`, such as the one it had before a
+    /// restart.
+    async fn open_with(network: &MemoryNetwork, dirs: &Dirs, name: &str, esi: FakeEsi) -> Self {
         let transport = TestTransport::new(network);
-        let esi = FakeEsi::new();
         let installation =
             Installation::open_with_gate(dirs.path(name), transport.clone(), esi.clone())
                 .await
@@ -845,6 +858,215 @@ async fn a_lapsed_token_drops_its_character_and_then_the_peer() {
     let addr_b = address(&map_b).await;
     let bad = RefusalReason::TheirCharactersRefused(GateReason::BadToken);
     wait_for_refusal(&map_a, &addr_b, bad).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+// Dropped peers (spec #185 §6.2-6.4).
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A and B sync, with BEE switched on for B; then BEE leaves for a
+/// corporation outside the policy (as A's ESI sees it), and A drops B at
+/// its next re-check. Returns once both sides know, with tokio's clock
+/// within a second of the drop.
+async fn dropped_pair(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member, Node, Member) {
+    let (a, map_a, b) = gated_map(network, dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let (addr_a, addr_b) = (address(&map_a).await, address(&map_b).await);
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+
+    a.esi.set_affiliation(BEE, OTHER_CORP, None);
+    let deadline = tokio::time::Instant::now() + ONE_RECHECK;
+    while refused(&map_a, &addr_b).is_none() {
+        assert!(tokio::time::Instant::now() < deadline, "B wasn't dropped");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let not_allowed = GateReason::NotAllowed;
+    assert_eq!(
+        refused(&map_a, &addr_b),
+        Some(RefusalReason::TheirCharactersRefused(not_allowed))
+    );
+    wait_for_refusal(
+        &map_b,
+        &addr_a,
+        RefusalReason::OurCharactersRefused(not_allowed),
+    )
+    .await;
+    (a, map_a, b, map_b)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_peer_is_redialed_only_once_its_checks_go_stale_and_refused_from_the_cache_before_then()
+ {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = dropped_pair(&network, &dirs).await;
+    let dropped_at = tokio::time::Instant::now();
+    let addr_a = address(&map_a).await;
+    let addr_b = address(&map_b).await;
+    let lookups = a.esi.lookups();
+
+    // B dials in early (switching a character on dials at once): A refuses
+    // it from its cache, without asking ESI.
+    let dials_b = b.transport.dials();
+    map_b.set_switch(BEE, false).await.unwrap();
+    map_b.set_switch(BEE, true).await.unwrap();
+    common::eventually("B to dial A", || async { b.transport.dials() > dials_b }).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let not_allowed = GateReason::NotAllowed;
+    wait_for_refusal(
+        &map_b,
+        &addr_a,
+        RefusalReason::OurCharactersRefused(not_allowed),
+    )
+    .await;
+    assert_eq!(a.esi.lookups(), lookups, "refused from the cache");
+    assert!(map_a.known_peers().contains(&addr_b), "B stays known");
+    assert!(map_b.known_peers().contains(&addr_a));
+
+    // Neither side dials the other again within the hour.
+    let (dials_a, dials_b) = (a.transport.dials(), b.transport.dials());
+    tokio::time::sleep_until(dropped_at + HOUR - Duration::from_secs(60)).await;
+    assert_eq!(
+        a.transport.dials(),
+        dials_a,
+        "A waits for its checks to go stale"
+    );
+    assert_eq!(b.transport.dials(), dials_b, "B waits an hour");
+
+    // Then A dials B and looks BEE up again. (B, refused once more, waits
+    // another hour.)
+    tokio::time::sleep_until(dropped_at + HOUR + Duration::from_secs(60)).await;
+    common::eventually("A to redial", || async { a.transport.dials() > dials_a }).await;
+    common::eventually("A to look BEE up again", || async {
+        a.esi.lookups() > lookups
+    })
+    .await;
+    assert!(refused(&map_a, &addr_b).is_some());
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_member_is_left_out_of_invites_and_gets_back_in_once_its_character_rejoins() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = dropped_pair(&network, &dirs).await;
+    let (addr_a, addr_b) = (address(&map_a).await, address(&map_b).await);
+    let invite = map_a.invite().await.unwrap();
+    assert!(!invite.addresses().contains(&addr_b), "left out of invites");
+    assert_eq!(map_a.dropped_peers()[&addr_b].characters, [BEE]);
+    assert!(map_b.dropped_by().contains_key(&addr_a));
+
+    // BEE rejoins an allowed alliance. Within the hour, the two meet
+    // again, and BEE passes a fresh lookup.
+    a.esi.set_affiliation(BEE, 98_000_009, Some(ALLIANCE));
+    tokio::time::sleep(HOUR + Duration::from_secs(60)).await;
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+    wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
+    add_system(&map_a, 31000002).await;
+    converge(&[&map_a, &map_b]).await;
+    assert!(map_a.dropped_peers().is_empty());
+    assert!(map_b.dropped_by().is_empty());
+    let invite = map_a.invite().await.unwrap();
+    assert!(invite.addresses().contains(&addr_b), "back in invites");
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+/// Moves A's and B's wall clocks on by `by` (together, so their tokens
+/// stay good to each other), then lets tokio's clock (which the wall clocks
+/// follow) run past A's next redial of B, and returns once A has been in
+/// touch with B again.
+async fn one_redial(a: &Node, b: &Node, by: Duration) {
+    let dials = a.transport.dials();
+    a.esi.move_clock_ahead(by);
+    b.esi.move_clock_ahead(by);
+    tokio::time::sleep(HOUR + Duration::from_secs(60)).await;
+    common::eventually("A to redial B", || async { a.transport.dials() > dials }).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+}
+
+fn not_allowed_for(member: &Member, peer: &polarized_runtime::OnionAddr) -> Duration {
+    member.dropped_peers()[peer].not_allowed_for
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_not_allowed_for_7_days_is_forgotten_not_counting_an_unreachable_stretch() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = dropped_pair(&network, &dirs).await;
+    let (addr_a, addr_b) = (address(&map_a).await, address(&map_b).await);
+    let map_id = map_a.map_id();
+
+    // Three days of `NotAllowed`, refused about once a day (each step is a
+    // day and an hour).
+    for _ in 0..3 {
+        one_redial(&a, &b, DAY).await;
+    }
+    let three_days = not_allowed_for(&map_a, &addr_b);
+    assert!(
+        three_days >= 3 * DAY && three_days < 3 * DAY + 4 * HOUR,
+        "{three_days:?}"
+    );
+
+    // Then five days in which the two can't reach each other: they don't
+    // count.
+    a.transport.set_blocked(true);
+    b.transport.set_blocked(true);
+    one_redial(&a, &b, 5 * DAY).await;
+    assert_eq!(not_allowed_for(&map_a, &addr_b), three_days);
+
+    // The clock survives a restart.
+    let esi = a.esi.clone();
+    a.installation.shutdown().await.unwrap();
+    let a = Node::open_with(&network, &dirs, "a", esi).await;
+    let map_a = a.installation.member(map_id).unwrap();
+    assert_eq!(not_allowed_for(&map_a, &addr_b), three_days);
+    b.transport.set_blocked(false);
+    one_redial(&a, &b, HOUR).await;
+    let counted = not_allowed_for(&map_a, &addr_b);
+    assert!(
+        counted < 4 * DAY,
+        "the unreachable stretch counted: {counted:?}"
+    );
+    assert!(map_a.known_peers().contains(&addr_b));
+
+    // Three more days: still known. A fourth: forgotten.
+    for _ in 0..3 {
+        one_redial(&a, &b, DAY).await;
+    }
+    assert!(map_a.known_peers().contains(&addr_b));
+    let mut status_a = map_a.status();
+    one_redial(&a, &b, DAY + HOUR).await;
+    let forgotten = common::next_matching(&mut status_a, "B to be forgotten", |s| {
+        matches!(s, Status::PeerForgotten { .. })
+    })
+    .await;
+    assert_eq!(
+        forgotten,
+        Status::PeerForgotten {
+            peer: addr_b.clone()
+        }
+    );
+    assert!(!map_a.known_peers().contains(&addr_b));
+    assert!(map_a.dropped_peers().is_empty());
+
+    // The dropped side never forgets, and keeps dialing about hourly.
+    assert!(map_b.known_peers().contains(&addr_a));
+    assert!(map_b.dropped_by().contains_key(&addr_a));
+
+    // Once BEE rejoins, B's next dial gets a fresh lookup, and B is a known
+    // peer again.
+    a.esi.set_affiliation(BEE, 98_000_009, Some(ALLIANCE));
+    tokio::time::sleep(HOUR + Duration::from_secs(60)).await;
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+    assert!(map_a.known_peers().contains(&addr_b));
+    add_system(&map_a, 31000002).await;
+    converge(&[&map_a, &map_b]).await;
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }

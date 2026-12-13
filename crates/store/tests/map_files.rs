@@ -19,6 +19,7 @@ fn record(n: u8) -> MapRecord {
         switch_default: true,
         known_peers: Vec::new(),
         policy: None,
+        gate_drops: Default::default(),
     }
 }
 
