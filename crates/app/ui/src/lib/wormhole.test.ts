@@ -106,9 +106,12 @@ describe("connectionLabel reaching EOL 4h (#179)", () => {
       expect(connectionLabel(line(), T0 + 20 * H + 60_000, opts)).toBe("EOL · 3h 59m");
     }
   });
+});
 
-  test("doesn't change the EOL, likely expired or collapsed labels on the map", () => {
-    const onMap = { onMap: true };
+describe("connectionLabel on the map", () => {
+  const onMap = { onMap: true };
+
+  test("doesn't change the EOL, likely expired or collapsed labels", () => {
     expect(connectionLabel(line(), T0 + 23 * H + 30 * 60_000, onMap)).toBe(
       "EOL · 30m 00s",
     );
