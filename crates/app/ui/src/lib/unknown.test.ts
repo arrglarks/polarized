@@ -56,13 +56,14 @@ describe("the line to an unknown system", () => {
     expect(connectionLabel(u, T0 + 23 * H)).toBe("EOL · 1h 00m · crit");
   });
 
-  test("on the map, hides its countdown until EOL is within 4h", () => {
+  test("shows no countdown to EOL while fresh (#179)", () => {
     const u = unknown({
       estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
     expect(connectionLabel(u, T0 + 15 * H, { onMap: true })).toBe("reduced");
-    expect(connectionLabel(u, T0 + 16 * H, { onMap: true })).toBe("EOL in 4h 00m · reduced");
+    expect(connectionLabel(u, T0 + 19 * H, { onMap: true })).toBe("reduced");
+    expect(connectionLabel(u, T0 + 19 * H)).toBe("reduced");
   });
 
   test("on the map, starts with its signature's size", () => {
