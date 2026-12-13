@@ -140,6 +140,7 @@ mod member;
 mod network;
 mod offline;
 mod presence;
+mod unix_millis;
 
 pub use affiliation::{
     AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AffiliationCache, AffiliationLookup,

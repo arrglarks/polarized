@@ -439,3 +439,64 @@ async fn an_ungated_map_has_no_affiliations_to_check() {
     assert_eq!(checked, None);
     assert!(setup.lookups().is_empty());
 }
+
+/// A lookup that answers for some characters and leaves the rest out of
+/// both `found` and `invalid`.
+struct Partial(Vec<CharacterAffiliation>);
+
+impl AffiliationLookup for Partial {
+    fn look_up<'a>(
+        &'a self,
+        _character_ids: &'a [u64],
+        _now: SystemTime,
+    ) -> BoxFuture<'a, Result<LookedUp, LookupUnreachable>> {
+        Box::pin(async move {
+            Ok(LookedUp {
+                found: self.0.clone(),
+                invalid: vec![],
+                expires: None,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_character_missing_from_esi_s_answer_is_judged_as_if_esi_were_down() {
+    let setup = Setup::new().await;
+    setup.sso.set_affiliation(ARR, CORP, None);
+    setup.sso.set_affiliation(BEE, CORP, None);
+    let mut cache = setup.cache();
+    setup
+        .check_at(&mut cache, &corp_policy(), &[ARR, BEE], mins(0))
+        .await;
+    let only_cee = Partial(vec![CharacterAffiliation {
+        character_id: CEE,
+        corporation_id: CORP,
+        alliance_id: None,
+    }]);
+
+    let recent = cache
+        .check(
+            &only_cee,
+            &corp_policy(),
+            &[ARR, CEE],
+            setup.start + hours(2),
+        )
+        .await
+        .unwrap();
+    let old = cache
+        .check(
+            &only_cee,
+            &corp_policy(),
+            &[BEE, CEE],
+            setup.start + AFFILIATION_GRACE,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(recent[&ARR].verdict, Verdict::Passes, "a check 2 h old");
+    assert!(recent[&ARR].in_grace, "it rests on the old check");
+    assert_eq!(recent[&CEE].verdict, Verdict::Passes);
+    assert!(!recent[&CEE].in_grace);
+    assert_eq!(old[&BEE].verdict, Verdict::Unverifiable, "a check 24 h old");
+}

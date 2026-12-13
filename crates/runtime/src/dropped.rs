@@ -21,12 +21,13 @@
 //! The state is kept in `map.json` ([`GateDrops`]) so it survives restarts.
 //! Times are the gate services' wall clock, in Unix milliseconds.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use polarized_store::{DroppedPeerRecord, GateDrops};
 
 use crate::affiliation::AFFILIATION_FRESH_FOR;
 use crate::network::REDIAL_INTERVAL;
+use crate::unix_millis::{from_millis, millis, millis_of};
 
 /// How long a dropped peer waits before it is dialed again: until its
 /// characters' checks go stale, and at most once this often.
@@ -79,7 +80,7 @@ pub(crate) enum Contact {
 
 /// What a contact means for the peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Verdict {
+pub(crate) enum Fate {
     /// Keep it.
     Keep,
     /// It has been `NotAllowed` for [`FORGET_AFTER`]: forget it.
@@ -94,7 +95,7 @@ pub(crate) fn record(
     contact: Contact,
     dialed: bool,
     now: SystemTime,
-) -> Verdict {
+) -> Fate {
     let now_ms = millis(now);
     let in_an_hour = millis(now + DROPPED_REDIAL);
     match contact {
@@ -119,7 +120,7 @@ pub(crate) fn record(
             entry.retry_at = stale_at.max(millis(now + REDIAL_INTERVAL));
             if entry.not_allowed_for >= millis_of(FORGET_AFTER) {
                 drops.dropped.remove(peer);
-                return Verdict::Forget;
+                return Fate::Forget;
             }
         }
         Contact::DroppedUs => {
@@ -140,7 +141,7 @@ pub(crate) fn record(
             }
         }
     }
-    Verdict::Keep
+    Fate::Keep
 }
 
 /// When `peer` may be dialed again, if it is dropped on either side.
@@ -148,17 +149,4 @@ pub(crate) fn retry_at(drops: &GateDrops, peer: &str) -> Option<SystemTime> {
     let dropped = drops.dropped.get(peer).map(|d| d.retry_at);
     let dropped_by = drops.dropped_by.get(peer).copied();
     dropped.max(dropped_by).map(from_millis)
-}
-
-fn millis(at: SystemTime) -> u64 {
-    at.duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-fn millis_of(d: Duration) -> u64 {
-    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
-}
-
-pub(crate) fn from_millis(ms: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_millis(ms)
 }

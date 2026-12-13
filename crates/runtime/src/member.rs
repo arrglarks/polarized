@@ -21,7 +21,7 @@ use polarized_store::{GateDrops, MapFiles, MapRecord, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::affiliation::{AffiliationCache, AffiliationLookup, Checked, SharedCache};
-use crate::dropped::{self, DroppedPeer};
+use crate::dropped::DroppedPeer;
 use crate::presence::{PeerCharacter, tidy};
 use crate::{MemberError, now};
 
@@ -406,7 +406,9 @@ impl Member {
         lock(&self.net.gate_drops)
             .dropped_by
             .iter()
-            .filter_map(|(addr, &at)| Some((addr.parse().ok()?, dropped::from_millis(at))))
+            .filter_map(|(addr, &at)| {
+                Some((addr.parse().ok()?, crate::unix_millis::from_millis(at)))
+            })
             .collect()
     }
 

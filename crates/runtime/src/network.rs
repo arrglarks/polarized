@@ -460,8 +460,7 @@ impl Network {
         let now = gate.services.now();
         self.member
             .update_gate_drops(addr, |drops| {
-                dropped::record(drops, addr.as_str(), contact, dialed, now)
-                    == dropped::Verdict::Forget
+                dropped::record(drops, addr.as_str(), contact, dialed, now) == dropped::Fate::Forget
             })
             .await
     }
