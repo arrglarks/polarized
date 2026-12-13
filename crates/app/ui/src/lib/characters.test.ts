@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
-import type { MapEntry } from "./bindings";
+import type { CharacterEntry, MapEntry } from "./bindings";
 import {
   GATE_LOGIN_WAITING,
   checkMark,
   checkingText,
+  gateLoginExpiredText,
   gateLoginText,
   gatedWithoutCharacterText,
   loginText,
@@ -197,11 +198,48 @@ describe("gated switches", () => {
   });
 
   test("flags the menu when a gated map has no character on", () => {
-    expect(menuNeedsAttention([{ kind: "Ok" }], [])).toBe(false);
-    expect(menuNeedsAttention([{ kind: "Ok" }], ["m"])).toBe(true);
-    expect(menuNeedsAttention([{ kind: "TokenExpired" }], [])).toBe(true);
+    expect(menuNeedsAttention([character({})], [])).toBe(false);
+    expect(menuNeedsAttention([character({})], ["m"])).toBe(true);
+    expect(menuNeedsAttention([character({ status: { kind: "TokenExpired" } })], [])).toBe(true);
     expect(gatedWithoutCharacterText("Night Ops")).toBe(
       "Night Ops is gated and none of your characters is switched on for it, so it can't sync.",
     );
   });
 });
+
+describe("a character on for a gated map without a gate login", () => {
+  const gated = { map_id: "g", on: true, gated: true, check: "Passes" as const };
+  const ungated = { map_id: "u", on: true, gated: false, check: null };
+
+  test("flags the menu and its row", () => {
+    const arr = character({ gate_login: false, switches: [ungated, gated] });
+    expect(menuNeedsAttention([arr], [])).toBe(true);
+    expect(gateLoginExpiredText(arr)).toBe("Gate login expired: log in again");
+  });
+
+  test("is fine when only on for ungated maps", () => {
+    const arr = character({
+      gate_login: false,
+      switches: [ungated, { ...gated, on: false }],
+    });
+    expect(menuNeedsAttention([arr], [])).toBe(false);
+    expect(gateLoginExpiredText(arr)).toBeNull();
+  });
+
+  test("is fine once it holds a gate login", () => {
+    const arr = character({ gate_login: true, switches: [gated] });
+    expect(menuNeedsAttention([arr], [])).toBe(false);
+    expect(gateLoginExpiredText(arr)).toBeNull();
+  });
+});
+
+function character(fields: Partial<CharacterEntry>): CharacterEntry {
+  return {
+    character_id: 1,
+    name: "Arr",
+    status: { kind: "Ok" },
+    switches: [],
+    gate_login: false,
+    ...fields,
+  };
+}

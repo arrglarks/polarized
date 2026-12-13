@@ -214,6 +214,12 @@ impl FakeSso {
             .retain(|_, (id, _, _)| *id != character_id);
     }
 
+    /// Revokes every gate login refresh token issued for the character,
+    /// leaving its tracking login's.
+    pub fn revoke_gate(&self, character_id: u64) {
+        revoke_gate(&mut self.lock(), character_id);
+    }
+
     /// Access tokens issued from now live `secs`. Under a minute, every use
     /// refreshes first, so a [`revoke`](Self::revoke) shows at once.
     pub fn set_access_token_lifetime(&self, secs: u32) {
@@ -347,6 +353,8 @@ fn serve(state: &Mutex<FakeState>, request: &http::Request) -> (&'static str, St
         ("POST", "/fake/affiliation") => control(state, &request.form(), put_affiliation),
         ("POST", "/fake/name") => control(state, &request.form(), put_name),
         ("POST", "/fake/public-down") => control(state, &request.form(), put_public_down),
+        ("POST", "/fake/revoke-gate") => control(state, &request.form(), put_revoke_gate),
+        ("POST", "/fake/access-lifetime") => control(state, &request.form(), put_access_lifetime),
         _ => ("404 Not Found", "{}".into()),
     }
 }
@@ -357,7 +365,8 @@ type Form<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// Runs a control route: a test in another process (the end-to-end tests)
 /// steering the fake as [`FakeSso::will_log_in`],
 /// [`FakeSso::set_character`], [`FakeSso::set_affiliation`],
-/// [`FakeSso::set_name`] and [`FakeSso::set_public_down`] do.
+/// [`FakeSso::set_name`], [`FakeSso::set_public_down`],
+/// [`FakeSso::revoke_gate`] and [`FakeSso::set_access_token_lifetime`] do.
 fn control(
     state: &Mutex<FakeState>,
     form: &[(String, String)],
@@ -428,6 +437,26 @@ fn put_name(state: &mut FakeState, get: Form) -> Result<(), String> {
 fn put_public_down(state: &mut FakeState, get: Form) -> Result<(), String> {
     state.public.down = parse_param(get, "down")?;
     Ok(())
+}
+
+/// `id`: revokes the character's gate login, as
+/// [`FakeSso::revoke_gate`] does.
+fn put_revoke_gate(state: &mut FakeState, get: Form) -> Result<(), String> {
+    revoke_gate(state, parse_param(get, "id")?);
+    Ok(())
+}
+
+/// `secs`: access tokens issued from now live that long, as
+/// [`FakeSso::set_access_token_lifetime`] does.
+fn put_access_lifetime(state: &mut FakeState, get: Form) -> Result<(), String> {
+    state.access_lifetime = Some(parse_param(get, "secs")?);
+    Ok(())
+}
+
+fn revoke_gate(state: &mut FakeState, character_id: u64) {
+    state
+        .refresh
+        .retain(|_, (id, _, gate)| !(*gate && *id == character_id));
 }
 
 fn parse_param<T: std::str::FromStr>(get: Form, name: &str) -> Result<T, String> {

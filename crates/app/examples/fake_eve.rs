@@ -19,6 +19,10 @@
 //! - `POST /fake/public-down` `down` (`true` or `false`): while down, the
 //!   public routes (`/characters/affiliation`, `/universe/names`,
 //!   `/universe/ids`) answer 503.
+//! - `POST /fake/revoke-gate` `id`: revokes the character's gate login; its
+//!   tracking login stays.
+//! - `POST /fake/access-lifetime` `secs`: access tokens issued from now
+//!   live that long, so gate tokens are renewed sooner.
 //!
 //! A bad parameter gets a 400 with `{ "error": … }`.
 //!

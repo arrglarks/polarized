@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::topic::CheckVerdict;
+use polarized_esi::KeychainError;
 
 impl<S: Sink> Shell<S> {
     /// The `characters` topic's current value.
@@ -90,7 +91,7 @@ impl<S: Sink> Shell<S> {
                         });
                     }
                 }
-                if !self.has_gate_login(id).await? {
+                if !self.shared.has_gate_login(id).await? {
                     return Ok(SwitchOutcome::NeedsGateLogin {
                         character: name,
                         map,
@@ -227,25 +228,9 @@ impl<S: Sink> Shell<S> {
         for id in characters {
             if gated.iter().any(|m| m.is_switched_on(*id)) {
                 // Keychain trouble shows when the gate login is next needed.
-                let _ = self.has_gate_login(*id).await;
+                let _ = self.shared.has_gate_login(*id).await;
             }
         }
-    }
-
-    /// Whether `id` holds a gate login, as the keychain says. Remembered
-    /// for the `characters` topic.
-    async fn has_gate_login(&self, id: u64) -> Result<bool, CommandError> {
-        let has = self.shared.characters.has_gate_login(id).await?;
-        let mut model = self.model();
-        let changed = if has {
-            model.gate_logins.insert(id)
-        } else {
-            model.gate_logins.remove(&id)
-        };
-        if changed {
-            self.shared.push_characters(&model);
-        }
-        Ok(has)
     }
 
     /// Records, for good, that the user is fine with characters switched on
@@ -425,6 +410,22 @@ impl<S: Sink> Shared<S> {
         Ok(())
     }
 
+    /// Whether `id` holds a gate login, as the keychain says. Remembered
+    /// for the `characters` topic, which is pushed if that changed.
+    pub(super) async fn has_gate_login(&self, id: u64) -> Result<bool, KeychainError> {
+        let has = self.characters.has_gate_login(id).await?;
+        let mut model = self.model();
+        let changed = if has {
+            model.gate_logins.insert(id)
+        } else {
+            model.gate_logins.remove(&id)
+        };
+        if changed {
+            self.push_characters(&model);
+        }
+        Ok(has)
+    }
+
     /// The `characters` topic, with switches in the order of `model`'s maps.
     pub(super) fn characters_topic(&self, model: &Model) -> topic::Characters {
         let characters = self.characters.list();
@@ -486,6 +487,30 @@ pub(super) async fn push_login_phase<S: Sink>(shared: Arc<Shared<S>>) {
     let mut phase = shared.characters.watch_login_phase();
     while phase.changed().await.is_ok() {
         shared.push_characters(&shared.model());
+    }
+}
+
+/// Forgets each gate login that was found revoked when a gated map asked
+/// for a gate token, and pushes the `characters` topic: the character stays
+/// switched on, and the Characters menu asks for its gate login again.
+///
+/// The keychain is asked rather than trusted blindly, as the character may
+/// have logged in again since. Keychain trouble shows when the gate login is
+/// next needed.
+pub(super) async fn forget_revoked_gate_logins<S: Sink>(shared: Arc<Shared<S>>) {
+    let mut revoked = shared.characters.watch_gate_logins_revoked();
+    loop {
+        let ids: Vec<u64> = match revoked.recv().await {
+            Ok(id) => vec![id],
+            // Some were missed: ask about every one.
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                shared.model().gate_logins.iter().copied().collect()
+            }
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        for id in ids {
+            let _ = shared.has_gate_login(id).await;
+        }
     }
 }
 

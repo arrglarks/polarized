@@ -171,6 +171,19 @@ export class FakeEve {
     );
   }
 
+  /** This fake revokes the character's gate login; its tracking login stays. */
+  revokeGate(id) {
+    return this.#post("fake/revoke-gate", { id });
+  }
+
+  /**
+   * Access tokens this fake issues from now live `secs`. Under a minute, a
+   * gated map renews its gate tokens within seconds.
+   */
+  setAccessTokenLifetime(secs) {
+    return this.#post("fake/access-lifetime", { secs });
+  }
+
   /** This fake alone answers its public ESI routes with 503 while `down`. */
   setPublicDown(down) {
     return this.#post("fake/public-down", { down });

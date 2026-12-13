@@ -191,3 +191,40 @@ async fn a_gate_login_needs_a_logged_in_character() {
     assert!(matches!(err, LoginError::UnknownCharacter), "{err:?}");
     assert_eq!(setup.sso.opened_urls().len(), 1, "only the tracking login");
 }
+
+#[tokio::test]
+async fn a_revoked_gate_login_is_forgotten() {
+    let setup = Setup::new().await;
+    setup.sso.will_log_in(7, "Seven");
+    setup.seven().gate_login(7).await.unwrap();
+    let characters = setup.seven();
+    setup.sso.revoke_gate(7);
+
+    assert_eq!(
+        characters.gate_token_expiring(7).await.unwrap_err(),
+        TokenError::Expired
+    );
+
+    assert!(!characters.has_gate_login(7).await.unwrap());
+    assert!(setup.keychain.load_gate(7).unwrap().is_none());
+    // The tracking login is another login, and stays.
+    assert!(characters.access_token(7).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_gate_login_is_kept_while_sso_is_unreachable() {
+    let setup = Setup::new().await;
+    setup.sso.will_log_in(7, "Seven");
+    setup.seven().gate_login(7).await.unwrap();
+    let characters = setup.seven();
+    setup.sso.set_down(true);
+
+    assert!(matches!(
+        characters.gate_token_expiring(7).await.unwrap_err(),
+        TokenError::Failed(_)
+    ));
+
+    assert!(characters.has_gate_login(7).await.unwrap());
+    setup.sso.set_down(false);
+    assert!(characters.gate_token(7).await.is_ok());
+}

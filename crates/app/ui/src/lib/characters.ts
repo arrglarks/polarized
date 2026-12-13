@@ -1,4 +1,5 @@
 import type {
+  CharacterEntry,
   CharacterStatus,
   CheckVerdict,
   LoginPhase,
@@ -98,15 +99,34 @@ export function sharedCharacterQuestion(character: string, maps: string[]): stri
 }
 
 /**
- * Whether the Characters menu gets its ! badge: a character needs attention,
- * or a gated map has no character switched on (`gatedMapsWithoutCharacter`,
- * from the `characters` topic).
+ * Whether the character is switched on for a gated map but holds no gate
+ * login (it was revoked, say), so it can't be shown to that map's peers.
+ */
+function needsGateLogin(character: CharacterEntry): boolean {
+  return !character.gate_login && character.switches.some((s) => s.on && s.gated);
+}
+
+/**
+ * Whether the Characters menu gets its ! badge: a character needs attention
+ * or a gate login, or a gated map has no character switched on
+ * (`gatedMapsWithoutCharacter`, from the `characters` topic).
  */
 export function menuNeedsAttention(
-  statuses: CharacterStatus[],
+  characters: CharacterEntry[],
   gatedMapsWithoutCharacter: string[],
 ): boolean {
-  return statuses.some(needsAttention) || gatedMapsWithoutCharacter.length > 0;
+  return (
+    characters.some((c) => needsAttention(c.status) || needsGateLogin(c)) ||
+    gatedMapsWithoutCharacter.length > 0
+  );
+}
+
+/**
+ * The row's red line for a character switched on for a gated map without a
+ * gate login, or `null` when it doesn't need one.
+ */
+export function gateLoginExpiredText(character: CharacterEntry): string | null {
+  return needsGateLogin(character) ? "Gate login expired: log in again" : null;
 }
 
 /** The red line for a gated map with no character switched on. */

@@ -1,8 +1,9 @@
-// #201 and #203: gated maps (ADR 0014). Creating one with the policy
+// #201, #203 and #211: gated maps (ADR 0014). Creating one with the policy
 // picker, joining from a gated invite, switching characters on through
 // their gate login, two members syncing through the gate, an outsider
 // refused, a character dropped at the re-check once it leaves the allowed
-// corp, and what shows while ESI's public routes are down.
+// corp, a revoked gate login flagged and logged in again, and what shows
+// while ESI's public routes are down.
 //
 // What ESI says about who is where is set on every app's fake at once
 // (`setUpEve`, `setAffiliation`), so the members agree.
@@ -45,6 +46,7 @@ import {
 } from "../lib/ui.js";
 
 const JITA = 30000142;
+const AMARR = 30002187;
 const MAP = "Gated chain";
 
 /** The words shown wherever a gated map is created or joined. */
@@ -293,6 +295,54 @@ sharedTest(
     await b.shot("switched-off");
   },
   { recheckAfter: 5 },
+);
+
+sharedTest(
+  "a revoked gate login is flagged in the Characters menu, and logging in again syncs once more",
+  "gated-revoked",
+  async (a, b) => {
+    const [ba, bb] = [a.browser, b.browser];
+    await setUpEve(a);
+    const invite = await gatedMapWithArr(a);
+    await joinWith(b, invite);
+    await logIn(b, BEE);
+    // B's gate tokens are renewed within seconds, so a revocation shows soon.
+    await b.eve.setAccessTokenLifetime(40);
+    await switchOnWithGateLogin(b, BEE, MAP);
+    await closeCharacters(bb);
+    await waitForSyncedCard(bb, JITA);
+
+    await b.eve.revokeGate(BEE.id);
+
+    // The next renewal finds it revoked: the badge, and the row says so.
+    const badge = await bb.$("//button[starts-with(normalize-space(.), 'Characters')]/span[contains(@class, 'badge')]");
+    await badge.waitForDisplayed({ timeout: 60000, timeoutMsg: "the menu never got its ! badge" });
+    await waitInRow(
+      bb,
+      BEE,
+      "[role=alert]",
+      "Gate login expired: log in again",
+      "BEE's row never said its gate login expired",
+    );
+    const panel = await openCharacters(bb);
+    let row = await characterRow(panel, BEE.name);
+    assert.doesNotMatch(await (await row.$(".status")).getText(), /gate login ✓/);
+    assert.equal(await (await mapSwitch(row, MAP)).isSelected(), true, "BEE stays switched on");
+    await b.shot("gate-login-expired");
+
+    // Logging in again, right from the row, clears the flag.
+    await b.eve.willLogIn(BEE.id, BEE.name);
+    await (await row.$("button=Log in for gating")).click();
+    row = await characterRow(panel, BEE.name);
+    await waitForText(bb, await row.$(".status"), /gate login ✓/);
+    await badge.waitForExist({ reverse: true, timeoutMsg: "the badge stayed" });
+    assert.equal(await (await row.$("[role=alert]")).isExisting(), false, "the red line is gone");
+    await closeCharacters(bb);
+
+    // The two sync again.
+    await addHome(ba, "Amarr", AMARR);
+    await waitForSyncedCard(bb, AMARR);
+  },
 );
 
 /**
