@@ -400,7 +400,10 @@ fn put_affiliation(state: &mut FakeState, get: Form) -> Result<(), String> {
         None => None,
         Some(_) => Some(parse_param(get, "alliance")?),
     };
-    state.public.affiliations.insert(id, (corporation, alliance));
+    state
+        .public
+        .affiliations
+        .insert(id, (corporation, alliance));
     Ok(())
 }
 

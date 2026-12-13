@@ -22,8 +22,8 @@ use polarized_store::{GateDrops, MapFiles, MapRecord, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::affiliation::{self, AffiliationLookup, Checked, SharedCache};
-use crate::gate::RecheckTiming;
 use crate::dropped::DroppedPeer;
+use crate::gate::RecheckTiming;
 use crate::presence::{PeerCharacter, tidy};
 use crate::{MemberError, now};
 

@@ -126,8 +126,14 @@ pub(crate) async fn check_shared(
     } else {
         Some(lookup.look_up(&stale, to_the_millisecond(now)).await)
     };
-    opened(&mut *cache.lock().await, map_dir)?
-        .settle(policy, character_ids, &stale, answer, now, timing)
+    opened(&mut *cache.lock().await, map_dir)?.settle(
+        policy,
+        character_ids,
+        &stale,
+        answer,
+        now,
+        timing,
+    )
 }
 
 /// The cache in `slot`, opened from `map_dir` first if it isn't yet (or a

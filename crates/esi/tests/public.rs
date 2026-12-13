@@ -294,7 +294,11 @@ async fn the_name_route_names_an_id_for_universe_names_and_ids() {
     let alliance = ALLIANCE.to_string();
 
     for (id, category) in [(&corp, "corporation"), (&alliance, "alliance")] {
-        let form = [("id", id.as_str()), ("category", category), ("name", "Holes")];
+        let form = [
+            ("id", id.as_str()),
+            ("category", category),
+            ("name", "Holes"),
+        ];
         assert_eq!(steer(&sso, "fake/name", &form).await.0, 200);
     }
     let named = poller.names(&[CORP, ALLIANCE]).await.unwrap();
@@ -321,7 +325,11 @@ async fn the_name_route_names_a_character_too() {
     let (sso, poller) = setup().await;
     let bee = BEE.to_string();
 
-    let form = [("id", bee.as_str()), ("category", "character"), ("name", "Bee")];
+    let form = [
+        ("id", bee.as_str()),
+        ("category", "character"),
+        ("name", "Bee"),
+    ];
     assert_eq!(steer(&sso, "fake/name", &form).await.0, 200);
     let named = poller.names(&[BEE as u32]).await.unwrap();
 
@@ -346,7 +354,9 @@ async fn the_public_down_route_takes_the_public_routes_down_and_back_up() {
     );
     let down = poller.affiliations(&[ARR], SystemTime::now()).await;
     assert_eq!(
-        steer(&sso, "fake/public-down", &[("down", "false")]).await.0,
+        steer(&sso, "fake/public-down", &[("down", "false")])
+            .await
+            .0,
         200
     );
     let up = poller.affiliations(&[ARR], SystemTime::now()).await;
@@ -368,7 +378,11 @@ async fn a_control_route_refuses_a_bad_parameter_with_why() {
         ),
         (
             "fake/affiliation",
-            vec![("id", "1"), ("corporation", corp.as_str()), ("alliance", "x")],
+            vec![
+                ("id", "1"),
+                ("corporation", corp.as_str()),
+                ("alliance", "x"),
+            ],
             "no valid alliance",
         ),
         (

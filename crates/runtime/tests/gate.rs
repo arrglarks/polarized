@@ -806,8 +806,7 @@ async fn with_a_fixed_recheck_interval_a_character_that_leaves_is_dropped_within
 async fn without_a_fixed_recheck_interval_a_character_that_leaves_waits_for_the_hourly_recheck() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
-    let (a, map_a, b, _map_b) =
-        bee_on_a_gated_map(&network, &dirs, RecheckTiming::default()).await;
+    let (a, map_a, b, _map_b) = bee_on_a_gated_map(&network, &dirs, RecheckTiming::default()).await;
     let mut status_a = map_a.status();
 
     a.esi.set_affiliation(BEE, OTHER_CORP, None);

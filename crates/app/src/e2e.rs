@@ -63,13 +63,14 @@ impl Overrides {
                 }
                 "--e2e-recheck-after" => {
                     let value = args.next().unwrap_or_default();
-                    let secs: u64 = value
-                        .parse()
-                        .ok()
-                        .filter(|&secs| secs > 0)
-                        .unwrap_or_else(|| {
-                            panic!("--e2e-recheck-after {value:?}: not a number of seconds")
-                        });
+                    let secs: u64 =
+                        value
+                            .parse()
+                            .ok()
+                            .filter(|&secs| secs > 0)
+                            .unwrap_or_else(|| {
+                                panic!("--e2e-recheck-after {value:?}: not a number of seconds")
+                            });
                     overrides.recheck_after = Some(Duration::from_secs(secs));
                 }
                 _ => {}
