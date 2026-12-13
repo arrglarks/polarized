@@ -1082,6 +1082,14 @@ impl Member {
         let _ = self.status.send(status);
     }
 
+    /// Test fixture: sends `status` on the member's status stream, as if
+    /// the member had found it, such as a re-check's findings. Built only
+    /// with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub fn inject_status(&self, status: Status) {
+        self.report(status);
+    }
+
     /// A session with `peer` started: it is now a known peer, and the most
     /// recently connected one (both saved in `map.json`).
     pub(crate) async fn connected_to(&self, peer: &OnionAddr) {

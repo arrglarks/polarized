@@ -8,14 +8,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use polarized_app::topic::{
-    CharacterCheck, CharacterId, CheckVerdict, EntityName, GatePreview, InvitePreview, Notice,
-    PolicyEntity, PolicyIds, PolicyKind, PolicyName, UiMapId,
+    CharacterCheck, CharacterId, CheckVerdict, EntityName, GatePreview, GateRefusal, InvitePreview,
+    Notice, PolicyEntity, PolicyIds, PolicyKind, PolicyName, UiMapId,
 };
 use polarized_app::{
     Clipboard, ErrorKind, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent,
 };
 use polarized_esi::fake::{FakeCategory, FakeSso, MemoryKeychain};
-use polarized_runtime::{AccessPolicy, Invite, MemoryNetwork};
+use polarized_runtime::{AccessPolicy, GateReason, Invite, MemoryNetwork, Status};
 use tokio::sync::watch;
 
 const ARR: u64 = 2112625428;
@@ -471,4 +471,128 @@ async fn joining_a_gated_map_says_to_switch_on_a_character_that_passes() {
         map_id: map,
         name: "Night Ops".into(),
     }));
+}
+
+// The re-check (#194). The runtime re-checks each gated map's characters
+// hourly and reports what it finds on the map's status stream; these tests
+// hand the shell those reports directly.
+
+/// Whether `character` is switched on for `map`.
+fn is_on(shell: &Shell<Recorder>, character: u64, map: &UiMapId) -> bool {
+    shell
+        .get_characters()
+        .characters
+        .iter()
+        .find(|c| c.character_id == CharacterId(character))
+        .and_then(|c| c.switches.iter().find(|s| s.map_id == *map))
+        .is_some_and(|s| s.on)
+}
+
+/// Waits until `shell` has given `notice`.
+async fn wait_for_notice(shell: &Shell<Recorder>, notice: &Notice) {
+    for _ in 0..400 {
+        if shell.sink().all::<Notice>().contains(notice) {
+            return;
+        }
+        tokio::time::sleep(FAST).await;
+    }
+    panic!("no notice {notice:?}: {:?}", shell.sink().all::<Notice>());
+}
+
+/// A gated map "Night Ops" that ARR and BEE (both in NPC_CORP's policy
+/// here) are switched on for.
+async fn night_ops_with_two_characters(setup: &Setup, dir: &Path) -> (Shell<Recorder>, UiMapId) {
+    let shell = setup
+        .open(dir, &[(ARR, "Arr Glarks"), (BEE, "Bee Scout")])
+        .await;
+    let map = shell
+        .create_gated_map("Night Ops".into(), policy(&[CORP, NPC_CORP], &[]))
+        .await
+        .unwrap();
+    for character in [ARR, BEE] {
+        shell
+            .set_character_switch(CharacterId(character), map.clone(), true)
+            .await
+            .unwrap();
+    }
+    (shell, map)
+}
+
+#[tokio::test]
+async fn your_character_that_left_the_allowed_corps_is_switched_off_with_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, map) = night_ops_with_two_characters(&setup, dir.path()).await;
+
+    shell.report_status(&map, Status::CharacterNotAllowed { character_id: BEE });
+    wait_for_notice(
+        &shell,
+        &Notice::CharacterSwitchedOff {
+            map_id: map.clone(),
+            map: "Night Ops".into(),
+            character: "Bee Scout".into(),
+        },
+    )
+    .await;
+    assert!(!is_on(&shell, BEE, &map));
+    assert!(is_on(&shell, ARR, &map), "ARR still passes");
+
+    // The last one: disconnected, with the local copy kept.
+    shell.report_status(&map, Status::CharacterNotAllowed { character_id: ARR });
+    wait_for_notice(
+        &shell,
+        &Notice::LastCharacterGone {
+            map_id: map.clone(),
+            map: "Night Ops".into(),
+            character: "Arr Glarks".into(),
+        },
+    )
+    .await;
+    assert!(!is_on(&shell, ARR, &map));
+    assert!(
+        shell.get_installation().active_map == Some(map),
+        "the map is kept"
+    );
+}
+
+#[tokio::test]
+async fn a_peer_dropped_and_esi_unreachable_within_the_grace_period_each_give_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, map) = night_ops_with_two_characters(&setup, dir.path()).await;
+    let peer = MemoryNetwork::address_of("peer");
+    let short = format!("{}…", &peer.as_str()[..10]);
+
+    shell.report_status(
+        &map,
+        Status::PeerDropped {
+            peer,
+            reason: GateReason::NotAllowed,
+        },
+    );
+    wait_for_notice(
+        &shell,
+        &Notice::PeerDropped {
+            map_id: map.clone(),
+            map: "Night Ops".into(),
+            peer: short,
+            gate: GateRefusal::NotAllowed,
+        },
+    )
+    .await;
+
+    shell.report_status(
+        &map,
+        Status::EsiUnreachableInGrace {
+            characters: vec![ARR],
+        },
+    );
+    wait_for_notice(
+        &shell,
+        &Notice::EsiUnreachableInGrace {
+            map_id: map.clone(),
+            map: "Night Ops".into(),
+        },
+    )
+    .await;
 }

@@ -263,6 +263,33 @@ pub enum Notice {
     /// A gated map was joined. It can't arrive until a character that passes
     /// its access policy is switched on for it.
     GatedMapJoined { map_id: UiMapId, name: String },
+    /// In gated map `map`, a re-check found that none of a peer's
+    /// characters pass any more, so it was dropped (#194).
+    PeerDropped {
+        map_id: UiMapId,
+        map: String,
+        /// The start of the peer's address.
+        peer: String,
+        gate: GateRefusal,
+    },
+    /// This installation's `character` has left gated map `map`'s allowed
+    /// corporations and alliances, so it was switched off for it (#194).
+    CharacterSwitchedOff {
+        map_id: UiMapId,
+        map: String,
+        character: String,
+    },
+    /// As [`CharacterSwitchedOff`](Self::CharacterSwitchedOff), and it was
+    /// the last character switched on for `map`: this installation is
+    /// disconnected from it, and keeps its copy.
+    LastCharacterGone {
+        map_id: UiMapId,
+        map: String,
+        character: String,
+    },
+    /// EVE's servers couldn't be reached to re-check gated map `map`'s
+    /// characters. Those checked in the last 24 h keep passing.
+    EsiUnreachableInGrace { map_id: UiMapId, map: String },
 }
 
 /// The corporations and alliances of a gated map's access policy, as the UI

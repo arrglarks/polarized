@@ -273,7 +273,7 @@ pub(super) fn unnamed(id: MapId) -> String {
 }
 
 /// The start of an onion address, for showing.
-fn short(address: &str) -> String {
+pub(super) fn short(address: &str) -> String {
     format!("{}…", address.get(..10).unwrap_or(address))
 }
 
