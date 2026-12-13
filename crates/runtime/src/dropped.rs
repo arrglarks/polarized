@@ -31,7 +31,7 @@ use crate::unix_millis::{from_millis, millis, millis_of};
 
 /// How long a dropped peer waits before it is dialed again: until its
 /// characters' checks go stale, and at most once this often.
-pub const DROPPED_REDIAL: Duration = AFFILIATION_FRESH_FOR;
+pub(crate) const DROPPED_REDIAL: Duration = AFFILIATION_FRESH_FOR;
 
 /// How long a known peer stays known while `NotAllowed` without a break.
 pub const FORGET_AFTER: Duration = Duration::from_secs(7 * 24 * 60 * 60);

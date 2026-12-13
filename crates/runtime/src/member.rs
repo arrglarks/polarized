@@ -328,7 +328,7 @@ impl Member {
     }
 
     /// Checks `character_ids` against a gated map's access policy at `now`,
-    /// through the map's own [`AffiliationCache`]: fresh entries without
+    /// through the map's own affiliation cache: fresh entries without
     /// asking `lookup`, and an entry within the grace period while it can't
     /// be reached. `None` for an ungated map, which has no policy.
     pub async fn check_affiliations(
@@ -404,6 +404,7 @@ impl Member {
     /// In a gated map, the peers that dropped or refused this member's
     /// characters as not allowed (spec #185 §6.4), with when this member
     /// dials each again, until one lets it back in.
+    #[cfg(feature = "fixtures")]
     pub fn dropped_by(&self) -> BTreeMap<OnionAddr, SystemTime> {
         lock(&self.net.gate_drops)
             .dropped_by

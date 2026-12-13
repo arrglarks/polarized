@@ -182,6 +182,10 @@ impl AffiliationCache {
     /// Checks `character_ids` against `policy` at `now`: from the cache for
     /// fresh entries, and from one call to `lookup` for the rest. New
     /// answers are saved before this returns; the error is a failed save.
+    ///
+    /// The map's own checks go through [`check_shared`], which doesn't hold
+    /// the cache while ESI is asked.
+    #[cfg(feature = "fixtures")]
     pub async fn check(
         &mut self,
         lookup: &dyn AffiliationLookup,

@@ -77,12 +77,13 @@
 //!
 //! # Gated maps
 //!
-//! [`AffiliationCache`] is a map's cache of its characters' corporations and
-//! alliances (spec #185 §3), in `maps/<map_id>/affiliations.json`. Its
-//! [`check`](AffiliationCache::check) tests characters against the access
-//! policy ([`AccessPolicy`]), asking the [`AffiliationLookup`] (ESI, from the
-//! app) only about characters without a fresh entry, and keeps passing a
-//! character checked under [`AFFILIATION_GRACE`] ago while ESI is down.
+//! Each gated map keeps a cache of its characters' corporations and
+//! alliances (ADR 0014), in `maps/<map_id>/affiliations.json`.
+//! [`Member::check_affiliations`] tests characters against the access
+//! policy ([`AccessPolicy`]) through it, asking the [`AffiliationLookup`]
+//! (ESI, from the app) only about characters without a fresh entry, and
+//! keeps passing a character checked under [`AFFILIATION_GRACE`] ago while
+//! ESI is down.
 //!
 //! The handshake's gate step (spec #185 §4) runs with the
 //! [`GateServices`] given to [`Installation::open_with_gate`] (ESI and SSO,
@@ -142,14 +143,15 @@ mod offline;
 mod presence;
 mod unix_millis;
 
+#[cfg(feature = "fixtures")]
+pub use affiliation::AffiliationCache;
 pub use affiliation::{
-    AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AffiliationCache, AffiliationLookup,
-    CachedAffiliation, CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
+    AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AffiliationLookup, CachedAffiliation,
+    CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
 };
-pub use dropped::{DROPPED_REDIAL, DroppedPeer, FORGET_AFTER};
+pub use dropped::{DroppedPeer, FORGET_AFTER};
 pub use gate::{
-    GATE_CHECK_TIMEOUT, GATE_RENEW_BEFORE, GATE_TOKEN_SKEW, GATE_TOKENS_TIMEOUT, GateServices,
-    GateTokenCheck, OwnToken, TokenRejected, VerifiedToken,
+    GATE_RENEW_BEFORE, GateServices, GateTokenCheck, OwnToken, TokenRejected, VerifiedToken,
 };
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::REDIAL_INTERVAL;

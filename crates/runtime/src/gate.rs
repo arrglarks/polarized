@@ -39,10 +39,10 @@ use crate::affiliation::{
 
 /// How long checking a peer's tokens may take before the peer counts as
 /// `Unverifiable`, well within the handshake's 30 s.
-pub const GATE_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const GATE_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How long getting this member's own gate tokens may take.
-pub const GATE_TOKENS_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const GATE_TOKENS_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long before its own token's `exp` a member sends a fresh one. The
 /// app's token cache hands out a new token once the old one has under a
@@ -52,7 +52,7 @@ pub const GATE_RENEW_BEFORE: Duration = Duration::from_secs(30);
 /// How long past its `exp` a peer's token still counts, as when it is
 /// verified (spec #185 §2.3). Past that, with no replacement, its character
 /// is dropped.
-pub const GATE_TOKEN_SKEW: Duration = Duration::from_secs(60);
+pub(crate) const GATE_TOKEN_SKEW: Duration = Duration::from_secs(60);
 
 /// How long a member waits before asking again for a token it couldn't
 /// get (no gate login, or SSO unreachable).
