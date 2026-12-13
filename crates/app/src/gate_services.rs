@@ -13,10 +13,12 @@
 //! they exist. Until then no character has a token.
 
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_esi::{Characters, GateSession, GateTokenError, GateVerifier, Poller};
 use polarized_runtime::{
-    AffiliationLookup, BoxFuture, GateServices, GateTokenCheck, TokenRejected,
+    AffiliationLookup, BoxFuture, GateServices, GateTokenCheck, OwnToken, TokenRejected,
+    VerifiedToken,
 };
 
 use crate::affiliation::EsiAffiliations;
@@ -29,12 +31,15 @@ pub(crate) struct AppGate {
 }
 
 impl GateServices for AppGate {
-    fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<String>> {
+    fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<OwnToken>> {
         Box::pin(async move {
             let characters = self.characters.get()?;
             // No gate login, or it can't be refreshed now: no token.
-            let token = characters.gate_token(character_id).await.ok()?;
-            Some(token.secret().to_owned())
+            let (token, expires_at) = characters.gate_token_expiring(character_id).await.ok()?;
+            Some(OwnToken {
+                token: token.secret().to_owned(),
+                expires_at: unix(expires_at),
+            })
         })
     }
 
@@ -51,13 +56,21 @@ impl GateServices for AppGate {
 struct SessionCheck(GateSession);
 
 impl GateTokenCheck for SessionCheck {
-    fn check<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<u64, TokenRejected>> {
+    fn check<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<VerifiedToken, TokenRejected>> {
         Box::pin(async move {
             match self.0.check(token).await {
-                Ok(identity) => Ok(identity.character_id),
+                Ok(identity) => Ok(VerifiedToken {
+                    character_id: identity.character_id,
+                    expires_at: unix(identity.expires_at),
+                }),
                 Err(GateTokenError::BadToken(_)) => Err(TokenRejected::Bad),
                 Err(GateTokenError::Unreachable(_)) => Err(TokenRejected::Unreachable),
             }
         })
     }
+}
+
+/// Unix seconds as a wall-clock time.
+fn unix(secs: i64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(secs.max(0).unsigned_abs())
 }

@@ -1,6 +1,8 @@
 //! The gate step of gated maps (spec #185 §4, §6.1): before syncing, both
 //! members show each other their gate characters, and a member with no
-//! character in the access policy is refused.
+//! character in the access policy is refused. During the session (§5),
+//! tokens are renewed, characters switched on and off reach the peer, and
+//! only a peer's passing characters are shown.
 //!
 //! Each installation gets its own fake ESI and SSO (`FakeEsi`): the same
 //! corporations, but its own reachability and clock.
@@ -10,16 +12,17 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{
-    Dirs, Kind, TestTransport, add_system, address, converge, name, systems, wait_for_peer,
+    Dirs, Kind, TestTransport, add_system, address, converge, eventually, name, systems,
+    wait_for_peer,
 };
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AffiliationLookup, BoxFuture, CharacterAffiliation,
     CharacterPresence, GateReason, GateServices, GateTokenCheck, Installation, LookedUp,
-    LookupUnreachable, Member, MemoryNetwork, PeerState, REDIAL_INTERVAL, RefusalReason, Status,
-    TokenRejected,
+    LookupUnreachable, Member, MemoryNetwork, OwnToken, PeerState, REDIAL_INTERVAL, RefusalReason,
+    Status, TokenRejected, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -32,31 +35,49 @@ const OUTSIDER: u64 = 90_000_003;
 /// BEE's alt, in the allowed corporation.
 const CEE: u64 = 90_000_004;
 
+/// How long the fake SSO's gate tokens last, as EVE SSO's do.
+const TOKEN_LIFETIME: Duration = Duration::from_secs(20 * 60);
+/// How long past its `exp` a token is still accepted.
+const SKEW: Duration = Duration::from_secs(60);
+
 fn policy() -> AccessPolicy {
     AccessPolicy::new(vec![CORP], vec![ALLIANCE]).unwrap()
 }
 
-#[derive(Default)]
 struct World {
     /// Every character's corporation and alliance, as ESI has it.
     affiliations: BTreeMap<u64, (u32, Option<u32>)>,
     /// Characters whose gate login hands out a token with scopes.
     scoped: BTreeSet<u64>,
+    /// Characters whose gate login is gone: no more tokens.
+    no_gate_login: BTreeSet<u64>,
     esi_down: bool,
-    /// How far this installation's wall clock is ahead of the real one.
+    /// The wall clock when this fake was made, and tokio's clock then: the
+    /// wall clock moves on with tokio's, so paused tests move it too.
+    started: (SystemTime, tokio::time::Instant),
+    /// How far this installation's wall clock is ahead of that.
     ahead: Duration,
     /// Lookups tried while ESI was down.
     failed_lookups: usize,
 }
 
-/// One installation's ESI and SSO. A gate token is `gate:<character>`, or
-/// `scoped:<character>` for a token with scopes, which never verifies.
-#[derive(Clone, Default)]
+/// One installation's ESI and SSO. A gate token is
+/// `gate:<character>:<exp>`, with `exp` in Unix seconds, or `scoped:…` for
+/// a token with scopes, which never verifies.
+#[derive(Clone)]
 struct FakeEsi(Arc<Mutex<World>>);
 
 impl FakeEsi {
     fn new() -> Self {
-        let esi = Self::default();
+        let esi = Self(Arc::new(Mutex::new(World {
+            affiliations: BTreeMap::new(),
+            scoped: BTreeSet::new(),
+            no_gate_login: BTreeSet::new(),
+            esi_down: false,
+            started: (SystemTime::now(), tokio::time::Instant::now()),
+            ahead: Duration::ZERO,
+            failed_lookups: 0,
+        })));
         esi.set_affiliation(ARR, CORP, None);
         esi.set_affiliation(BEE, 98_000_009, Some(ALLIANCE));
         esi.set_affiliation(OUTSIDER, OTHER_CORP, None);
@@ -82,12 +103,23 @@ impl FakeEsi {
         self.world().scoped.insert(character);
     }
 
+    /// `character`'s gate login stops handing out tokens.
+    fn lose_gate_login(&self, character: u64) {
+        self.world().no_gate_login.insert(character);
+    }
+
     fn move_clock_ahead(&self, by: Duration) {
         self.world().ahead += by;
     }
 
     fn failed_lookups(&self) -> usize {
         self.world().failed_lookups
+    }
+
+    fn wall_clock(&self) -> SystemTime {
+        let world = self.world();
+        let (wall, tokio) = world.started;
+        wall + tokio.elapsed() + world.ahead
     }
 }
 
@@ -121,33 +153,53 @@ impl AffiliationLookup for FakeEsi {
     }
 }
 
-struct FakeChecker;
+/// Checks tokens by this installation's clock: one past `exp` and the
+/// skew fails, as with EVE SSO.
+struct FakeChecker(FakeEsi);
 
 impl GateTokenCheck for FakeChecker {
-    fn check<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<u64, TokenRejected>> {
+    fn check<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<VerifiedToken, TokenRejected>> {
         Box::pin(async move {
-            token
+            let (id, exp) = token
                 .strip_prefix("gate:")
-                .and_then(|id| id.parse().ok())
-                .ok_or(TokenRejected::Bad)
+                .and_then(|rest| rest.split_once(':'))
+                .ok_or(TokenRejected::Bad)?;
+            let character_id = id.parse().map_err(|_| TokenRejected::Bad)?;
+            let exp: u64 = exp.parse().map_err(|_| TokenRejected::Bad)?;
+            let expires_at = UNIX_EPOCH + Duration::from_secs(exp);
+            if expires_at + SKEW < self.0.wall_clock() {
+                return Err(TokenRejected::Bad);
+            }
+            Ok(VerifiedToken {
+                character_id,
+                expires_at,
+            })
         })
     }
 }
 
 impl GateServices for FakeEsi {
-    fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<String>> {
-        let scoped = self.world().scoped.contains(&character_id);
+    fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<OwnToken>> {
+        let world = self.world();
+        let scoped = world.scoped.contains(&character_id);
+        let gone = world.no_gate_login.contains(&character_id);
+        drop(world);
+        let expires_at = self.wall_clock() + TOKEN_LIFETIME;
+        let exp = expires_at.duration_since(UNIX_EPOCH).unwrap().as_secs();
         Box::pin(async move {
-            Some(if scoped {
-                format!("scoped:{character_id}")
-            } else {
-                format!("gate:{character_id}")
+            if gone {
+                return None;
+            }
+            let kind = if scoped { "scoped" } else { "gate" };
+            Some(OwnToken {
+                token: format!("{kind}:{character_id}:{exp}"),
+                expires_at: UNIX_EPOCH + Duration::from_secs(exp),
             })
         })
     }
 
     fn token_checker(&self) -> Box<dyn GateTokenCheck> {
-        Box::new(FakeChecker)
+        Box::new(FakeChecker(self.clone()))
     }
 
     fn affiliations(&self) -> &dyn AffiliationLookup {
@@ -155,7 +207,7 @@ impl GateServices for FakeEsi {
     }
 
     fn now(&self) -> SystemTime {
-        SystemTime::now() + self.world().ahead
+        self.wall_clock()
     }
 }
 
@@ -402,8 +454,9 @@ async fn a_character_never_checked_is_unverifiable_while_esi_is_down() {
     b.installation.shutdown().await.unwrap();
 }
 
-/// A and B have synced; then A's ESI goes down, A's clock moves `ahead`,
-/// and the connection drops. Returns once B has dialed A again.
+/// A and B have synced; then A's ESI goes down, both clocks move `ahead`
+/// (B's too, or A would see B's tokens as long expired), and the
+/// connection drops. Returns once B has dialed A again.
 async fn reconnect_with_esi_down(dirs: &Dirs, ahead: Duration) -> (Node, Member, Node, Member) {
     let network = MemoryNetwork::new();
     let (a, map_a, b) = gated_map(&network, dirs).await;
@@ -414,6 +467,7 @@ async fn reconnect_with_esi_down(dirs: &Dirs, ahead: Duration) -> (Node, Member,
 
     a.esi.set_esi_down(true);
     a.esi.move_clock_ahead(ahead);
+    b.esi.move_clock_ahead(ahead);
     a.transport.cut();
     b.transport.cut();
     wait_for_peer(&map_b, &addr_a, Kind::Unreachable).await;
@@ -650,6 +704,147 @@ async fn switching_off_the_last_character_disconnects_and_switching_one_on_recon
     map_b.set_switch(CEE, true).await.unwrap();
     wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
     converge(&[&map_a, &map_b]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+// Gate tokens during the session (spec #185 §5.1, §5.2, §5.5).
+
+/// One of a member's characters, online, as its presence.
+fn online(character_id: u64) -> CharacterPresence {
+    CharacterPresence {
+        character_id,
+        name: format!("pilot {character_id}"),
+        online: true,
+        location: None,
+    }
+}
+
+/// The characters `member` shows of its peers.
+fn shown(member: &Member) -> Vec<u64> {
+    member
+        .presence()
+        .borrow()
+        .iter()
+        .map(|c| c.character.character_id)
+        .collect()
+}
+
+async fn wait_until_shown(member: &Member, characters: &[u64]) {
+    eventually(&format!("{characters:?} to be shown"), || async {
+        shown(member) == characters
+    })
+    .await;
+}
+
+/// Whether the status stream said a peer disconnected or was refused.
+fn lost_a_peer(status: &mut tokio::sync::broadcast::Receiver<Status>) -> bool {
+    let mut lost = false;
+    while let Ok(event) = status.try_recv() {
+        if let Status::Peer { state, .. } = event
+            && state != PeerState::Connected
+        {
+            lost = true;
+        }
+    }
+    lost
+}
+
+/// A and B are connected in a gated map, B with `characters` switched on.
+async fn connected(
+    network: &MemoryNetwork,
+    dirs: &Dirs,
+    characters: &[u64],
+) -> (Node, Member, Node, Member) {
+    let (a, map_a, b) = gated_map(network, dirs).await;
+    let map_b = join(&b, &map_a, characters).await;
+    converge(&[&map_a, &map_b]).await;
+    let addr_b = address(&map_b).await;
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+    (a, map_a, b, map_b)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_outlives_several_token_lifetimes() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = connected(&network, &dirs, &[BEE]).await;
+    map_b.set_presence(vec![online(BEE)]);
+    wait_until_shown(&map_a, &[BEE]).await;
+    let mut status_a = map_a.status();
+    let mut status_b = map_b.status();
+
+    tokio::time::sleep(TOKEN_LIFETIME * 5).await;
+    assert!(!lost_a_peer(&mut status_a), "A kept B");
+    assert!(!lost_a_peer(&mut status_b), "B kept A");
+    assert_eq!(shown(&map_a), [BEE]);
+    add_system(&map_b, 31000002).await;
+    converge(&[&map_a, &map_b]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn presence_is_shown_only_for_a_peers_passing_characters() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = connected(&network, &dirs, &[BEE, OUTSIDER]).await;
+    // CEE isn't switched on, and OUTSIDER failed the gate.
+    map_b.set_presence(vec![online(BEE), online(OUTSIDER), online(CEE)]);
+    wait_until_shown(&map_a, &[BEE]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_character_switched_on_and_off_mid_session_reaches_the_peer() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = connected(&network, &dirs, &[BEE]).await;
+    map_b.set_presence(vec![online(BEE), online(CEE)]);
+    wait_until_shown(&map_a, &[BEE]).await;
+    let mut status_a = map_a.status();
+
+    map_b.set_switch(CEE, true).await.unwrap();
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+
+    map_b.set_switch(CEE, false).await.unwrap();
+    wait_until_shown(&map_a, &[BEE]).await;
+    assert!(!lost_a_peer(&mut status_a), "without reconnecting");
+
+    // A character that fails the policy is checked, and never shown.
+    map_b.set_presence(vec![online(BEE), online(OUTSIDER)]);
+    map_b.set_switch(OUTSIDER, true).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(shown(&map_a), [BEE]);
+    assert!(!lost_a_peer(&mut status_a));
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lapsed_token_drops_its_character_and_then_the_peer() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = connected(&network, &dirs, &[BEE, CEE]).await;
+    map_b.set_presence(vec![online(BEE), online(CEE)]);
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+    let mut status_a = map_a.status();
+
+    // CEE's token isn't renewed: it lapses past `exp` and the skew.
+    b.esi.lose_gate_login(CEE);
+    tokio::time::sleep(TOKEN_LIFETIME - Duration::from_secs(5)).await;
+    assert_eq!(shown(&map_a), [BEE, CEE], "not before it lapses");
+    tokio::time::sleep(SKEW + Duration::from_secs(10)).await;
+    assert_eq!(shown(&map_a), [BEE]);
+    assert!(!lost_a_peer(&mut status_a), "B still has BEE");
+
+    // Then BEE's too: B has no passing character left.
+    b.esi.lose_gate_login(BEE);
+    tokio::time::sleep(TOKEN_LIFETIME + SKEW).await;
+    let addr_b = address(&map_b).await;
+    let bad = RefusalReason::TheirCharactersRefused(GateReason::BadToken);
+    wait_for_refusal(&map_a, &addr_b, bad).await;
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }

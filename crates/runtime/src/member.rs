@@ -432,6 +432,12 @@ impl Member {
 
     /// Switches `character_id` on or off for this map. The switch is in
     /// `map.json` when this returns, so it survives a restart.
+    ///
+    /// In a gated map, live peers are told (spec #185 §5.1): a character
+    /// switched on is shown to them with its gate token, and one switched
+    /// off is forgotten. Switching off the last one disconnects this member
+    /// from its peers until one is switched on again (§7.3); it keeps its
+    /// copy.
     pub async fn set_switch(&self, character_id: u64, on: bool) -> Result<(), MemberError> {
         let switches = self.switches.clone();
         self.with_files(move |files| {

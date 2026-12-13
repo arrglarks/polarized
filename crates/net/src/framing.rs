@@ -23,6 +23,13 @@ pub const MAX_SYNC_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_PRESENCE_FRAME: usize = 4 * 1024;
 /// Type byte, plus at most 5 bytes of varint length, plus the bytes.
 const MAX_SYNC_FRAME: usize = 1 + 5 + MAX_SYNC_BYTES;
+/// The largest gate token in a [`PeerMsg::GateToken`]. EVE SSO's tokens
+/// are 1–2 KB.
+pub const MAX_GATE_TOKEN_BYTES: usize = 8 * 1024;
+/// Type byte, 2 bytes of varint length, and the token.
+const MAX_GATE_TOKEN_FRAME: usize = 1 + 2 + MAX_GATE_TOKEN_BYTES;
+/// Type byte and a `u64` varint.
+const MAX_GATE_FORGET_FRAME: usize = 1 + 10;
 
 /// The largest frame body carrying a [`PeerMsg::GateDrop`].
 const MAX_GATE_DROP_FRAME: usize = 16;
@@ -30,6 +37,8 @@ const MAX_GATE_DROP_FRAME: usize = 16;
 const TAG_SYNC: u8 = 0;
 const TAG_PRESENCE: u8 = 1;
 const TAG_GATE_DROP: u8 = 2;
+const TAG_GATE_TOKEN: u8 = 3;
+const TAG_GATE_FORGET: u8 = 4;
 
 /// A message between two members after the handshake.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -42,6 +51,12 @@ pub enum PeerMsg {
     /// In a gated map, none of the receiver's gate characters pass any more
     /// (spec #185 §5.4): the sender closes the session after this.
     GateDrop(GateReason),
+    /// Gated maps only: a gate token for one of the sender's gate
+    /// characters, renewing that character's token or adding a character
+    /// just switched on (spec #185 §5.1). At most [`MAX_GATE_TOKEN_BYTES`].
+    GateToken { token: String },
+    /// Gated maps only: the sender switched `character_id` off.
+    GateForget { character_id: u64 },
 }
 
 /// All the characters a member has switched on for the map (Decide:
@@ -121,6 +136,8 @@ fn max_for(tag: u8) -> Option<usize> {
         TAG_SYNC => Some(MAX_SYNC_FRAME),
         TAG_PRESENCE => Some(MAX_PRESENCE_FRAME),
         TAG_GATE_DROP => Some(MAX_GATE_DROP_FRAME),
+        TAG_GATE_TOKEN => Some(MAX_GATE_TOKEN_FRAME),
+        TAG_GATE_FORGET => Some(MAX_GATE_FORGET_FRAME),
         _ => None,
     }
 }

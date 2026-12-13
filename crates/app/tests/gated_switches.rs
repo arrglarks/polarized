@@ -324,3 +324,22 @@ async fn a_gated_map_with_no_character_on_is_flagged() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn a_character_logging_in_is_never_switched_on_in_a_gated_map_unchecked() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(dir.path(), &[(ARR, "Arr Glarks")]).await;
+    let open = shell.create_map("Chain".into()).await.unwrap();
+    // The gated map is now the active one.
+    let map = gated_map(&shell).await;
+
+    setup.sso.will_log_in(BEE, "Bee");
+    shell.login_character().await.unwrap();
+
+    assert!(!switch(&shell, BEE, &map).on, "not without its check");
+    assert!(
+        switch(&shell, BEE, &open).on,
+        "on in the ungated map instead"
+    );
+}

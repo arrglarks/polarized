@@ -23,7 +23,10 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::affiliation::{AFFILIATION_FRESH_FOR, Verdict};
-use crate::gate::{MapGate, Passing, PeerGate, RECHECK_RETRY, Rechecked, recheck_peer};
+use crate::gate::{
+    Change, MapGate, Outgoing, OwnCharacters, Passing, PeerGate, RECHECK_RETRY, Rechecked,
+    TheirCharacters, recheck_peer,
+};
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
 use crate::presence::{
     Admission, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PresenceBook, send_snapshot,
@@ -610,10 +613,19 @@ async fn dial(
 /// rest.
 ///
 /// In a gated map, `gate` is the peer's gate side from the handshake, held
-/// for the whole session so its token check keeps owners pinned. `close`
-/// closes the session: with `GateDrop` (spec #185 §5.4), or with a goodbye
-/// when this member has disconnected. A `GateDrop` from the peer closes it
-/// too.
+/// for the whole session so its token check keeps owners pinned (spec #185
+/// §5):
+/// - the peer's `GateToken`s renew its characters' tokens, or add a
+///   character once it is looked up; its `GateForget`s remove one; a
+///   character whose token lapses is dropped, and when that leaves none,
+///   the session closes with `GateDrop(BadToken)`. The network task takes
+///   presence only for the characters that pass.
+/// - this member's tokens are renewed before they expire, and its
+///   characters switched on and off are sent as they change.
+///
+/// `close` closes the session: with `GateDrop` (spec #185 §5.4), or with a
+/// goodbye when this member has disconnected. A `GateDrop` from the peer
+/// closes it too.
 #[allow(clippy::too_many_arguments)]
 async fn session(
     stream: BoxedStream,
@@ -627,33 +639,85 @@ async fn session(
     mut close: oneshot::Receiver<Close>,
 ) -> Event {
     let gated = gate.is_some();
-    let _gate = gate;
+    let (mut theirs, mut ours) = gate.map(|g| g.into_session()).unzip();
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = FrameReader::new(reader);
     let read = async {
         let mut admission = Admission::default();
+        // The peer's last snapshot, sent again to the network task when
+        // which of its characters pass changes (it keeps only those).
+        let mut last: Option<PresenceSnapshot> = None;
+        let take = |snapshot: PresenceSnapshot| {
+            let _ = heard.send(Heard {
+                peer: peer.clone(),
+                id,
+                snapshot,
+            });
+        };
         loop {
-            match reader.read().await {
+            let lapse = theirs.as_ref().and_then(TheirCharacters::next_lapse);
+            let msg = tokio::select! {
+                msg = reader.read() => msg,
+                () = sleep_until(lapse) => {
+                    let theirs = theirs.as_mut().expect("only gated sessions lapse");
+                    match theirs.lapse() {
+                        Change::NonePass => {
+                            let reason = GateReason::BadToken;
+                            return Some(RefusalReason::TheirCharactersRefused(reason));
+                        }
+                        Change::Passing => {
+                            if let Some(last) = &last {
+                                take(last.clone());
+                            }
+                        }
+                        Change::None => {}
+                    }
+                    continue;
+                }
+            };
+            let change = match msg {
                 Ok(PeerMsg::Sync(bytes)) => {
                     if !member.receive(peer.clone(), id, bytes).await {
                         return None;
                     }
+                    Change::None
                 }
                 Ok(PeerMsg::GateDrop(reason)) if gated => {
                     return Some(RefusalReason::OurCharactersRefused(reason));
                 }
                 Ok(PeerMsg::Presence(snapshot)) => {
                     if admission.admit(&snapshot) {
-                        let _ = heard.send(Heard {
-                            peer: peer.clone(),
-                            id,
-                            snapshot,
-                        });
+                        if gated {
+                            last = Some(snapshot.clone());
+                        }
+                        take(snapshot);
+                    }
+                    Change::None
+                }
+                Ok(PeerMsg::GateToken { token }) if gated => {
+                    let theirs = theirs.as_mut().expect("gated");
+                    theirs.receive(&token).await
+                }
+                Ok(PeerMsg::GateForget { character_id }) if gated => {
+                    let theirs = theirs.as_mut().expect("gated");
+                    theirs.forget(character_id)
+                }
+                // Includes an oversized presence frame, and a gate frame in
+                // an ungated map.
+                Ok(
+                    PeerMsg::GateDrop(_) | PeerMsg::GateToken { .. } | PeerMsg::GateForget { .. },
+                )
+                | Err(_) => return None,
+            };
+            match change {
+                // It switched its last character off: it is disconnecting.
+                Change::NonePass => return None,
+                Change::Passing => {
+                    if let Some(last) = &last {
+                        take(last.clone());
                     }
                 }
-                // Includes an oversized presence frame, and a `GateDrop`
-                // in an ungated map.
-                Ok(PeerMsg::GateDrop(_)) | Err(_) => return None,
+                Change::None => {}
             }
         }
     };
@@ -661,11 +725,13 @@ async fn session(
         enum Next {
             Sync(Vec<u8>),
             Presence,
+            Gate(Outgoing),
             Goodbye,
             Close(Close),
             Done,
         }
         let mut own = member.own_presence();
+        let mut switches = member.switches_changed();
         let mut seq = 1;
         // Presence goes before the first sync message.
         let first = own.borrow_and_update().clone();
@@ -675,6 +741,8 @@ async fn session(
         let mut sent_at = Instant::now();
         let mut changed = false;
         let mut close_open = gated;
+        // Characters switched on or off since the handshake are sent first.
+        let mut switched = gated;
         loop {
             let due = sent_at
                 + if changed {
@@ -682,6 +750,7 @@ async fn session(
                 } else {
                     PRESENCE_HEARTBEAT
                 };
+            let renewal = ours.as_ref().and_then(OwnCharacters::next_renewal);
             let next = tokio::select! {
                 biased;
                 () = until_closing(&mut closing) => Next::Goodbye,
@@ -692,6 +761,20 @@ async fn session(
                         continue;
                     }
                 },
+                () = std::future::ready(()), if switched => {
+                    switched = false;
+                    let characters = member.switched_on();
+                    let ours = ours.as_mut().expect("only gated sessions switch");
+                    Next::Gate(ours.switched(&characters).await)
+                }
+                Ok(()) = switches.changed(), if gated => {
+                    switched = true;
+                    continue;
+                }
+                () = sleep_until(renewal) => {
+                    let ours = ours.as_mut().expect("only gated sessions renew");
+                    Next::Gate(ours.renew().await)
+                }
                 Ok(()) = own.changed(), if !changed => {
                     changed = true;
                     continue;
@@ -708,6 +791,7 @@ async fn session(
                     let characters = own.borrow_and_update().clone();
                     send_snapshot(&mut writer, seq, characters).await
                 }
+                Next::Gate(outgoing) => send_gate(&mut writer, outgoing).await,
                 Next::Close(Close::Drop(reason)) => {
                     let _ = write_msg(&mut writer, &PeerMsg::GateDrop(reason)).await;
                     let _ = writer.shutdown().await;
@@ -726,11 +810,34 @@ async fn session(
         let _ = writer.shutdown().await;
         None
     };
-    let refusal = tokio::select! {
-        refusal = read => refusal,
-        refusal = write => refusal,
+    let (refusal, from_read) = tokio::select! {
+        refusal = read => (refusal, true),
+        refusal = write => (refusal, false),
     };
+    if from_read && let Some(RefusalReason::TheirCharactersRefused(reason)) = refusal {
+        // The peer's last token lapsed.
+        let _ = write_msg(&mut writer, &PeerMsg::GateDrop(reason)).await;
+        let _ = writer.shutdown().await;
+    }
     Event::SessionEnded { peer, id, refusal }
+}
+
+/// Sends this member's gate characters' forgets and tokens.
+async fn send_gate<W>(writer: &mut W, outgoing: Outgoing) -> Result<(), FrameError>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    for character_id in outgoing.forget {
+        write_msg(writer, &PeerMsg::GateForget { character_id }).await?;
+    }
+    for token in outgoing.tokens {
+        match write_msg(writer, &PeerMsg::GateToken { token }).await {
+            // A token too big to send is left out, and lapses in time.
+            Err(FrameError::TooLarge { .. }) | Ok(()) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 impl From<Refusal> for RefusalReason {
