@@ -208,9 +208,9 @@
               <button
                 onclick={() =>
                   run(() => commands.clearSignatureEol(mapId, card.id, sig.sig_id))}
-                aria-label="Clear EOL on {sig.sig_id}"
+                aria-label="Undo EOL on {sig.sig_id}"
               >
-                Clear
+                Undo
               </button>
             </div>
           {/if}

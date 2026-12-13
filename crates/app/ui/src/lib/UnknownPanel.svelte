@@ -152,7 +152,7 @@
               commands.clearSignatureEol(mapId, unknown.system, unknown.sig_id),
             )}
         >
-          Clear EOL
+          Undo EOL
         </button>
       {/if}
       <button onclick={() => reportMass("Reduced")}>Mass reduced</button>

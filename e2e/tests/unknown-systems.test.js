@@ -100,7 +100,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   // An EOL report is cleared from the panel (#113).
   await (await unknownPanel.$("button=EOL 4h")).click();
   await waitForText(browser, unknownPanel, /EOL 4h reported/);
-  await (await unknownPanel.$("button=Clear EOL")).click();
+  await (await unknownPanel.$("button=Undo EOL")).click();
   await waitForText(browser, unknownPanel, /EOL\s+not reported/);
   // Reported EOL 1h, the hole is EOL 1h at once (#137): red.
   await (await unknownPanel.$("button=EOL 1h")).click();
@@ -132,7 +132,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   // expired the ghost and its panel can't be opened (#113).
   const row = await signatureRow(browser, "ABC-123");
   await waitForText(browser, row, /EOL 4h reported/);
-  await (await row.$("button[aria-label='Clear EOL on ABC-123']")).click();
+  await (await row.$("button[aria-label='Undo EOL on ABC-123']")).click();
   await browser.waitUntil(async () => !/EOL \dh reported/.test(await row.getText()), {
     timeoutMsg: "the row still shows the EOL report",
   });

@@ -95,15 +95,15 @@ The last part of a wormhole's life, four hours or less, in two stages the game s
 _Avoid_: EOL threshold (EOL starts at fixed times set by the game, not by a setting)
 
 **EOL 4h**:
-The first stage of end of life, when a wormhole has four hours or less left. An EOL report of this stage puts it here.
+The first stage of end of life, when a wormhole has four hours or less left. An EOL report of this stage gives it four hours from the report.
 
 **EOL 1h**:
-The second stage of end of life, when a wormhole has one hour or less left. An EOL report of this stage puts it here.
+The second stage of end of life, when a wormhole has one hour or less left. An EOL report of this stage gives it one hour from the report.
 _Avoid_: Critical (that is a mass state)
 
 **EOL report**:
-A member's report that a wormhole was at EOL 4h or EOL 1h when they saw it. A wormhole or signature has at most one: a newer report replaces it, whatever its stage.
-_Avoid_: EOL 1h report and EOL 4h report as separate things
+A member's report that a wormhole was at EOL 4h or EOL 1h when they saw it. It sets how long the wormhole has left, its stage's four hours or one hour from the report, in place of the estimate from first seen, whatever its hole type. A wormhole or signature has at most one: a newer report replaces it, whatever its stage. Undoing it puts the wormhole back on its estimate.
+_Avoid_: EOL 1h report and EOL 4h report as separate things, EOL as a flag apart from how long the wormhole has left
 
 **Mass reduced**:
 The mass state of a wormhole with under half its mass left.
@@ -113,7 +113,7 @@ The mass state of a wormhole with under a tenth of its mass left.
 _Avoid_: Critical alone, when it could be read as end of life
 
 **Expired**:
-The state of a wormhole whose estimate says it can no longer exist, because the hole type's lifetime has passed since it was first seen, or the time its EOL report's stage allows (four hours or one hour) has passed since the report.
+The state of a wormhole that can no longer exist by its remaining lifetime: the time its EOL report's stage allows (four hours or one hour) has passed since the report or, with no EOL report, the hole type's lifetime has passed since it was first seen.
 _Avoid_: Collapsed (a member reports a collapse; expiry is only estimated), dead
 
 **Collapsed**:

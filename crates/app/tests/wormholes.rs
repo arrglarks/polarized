@@ -246,7 +246,7 @@ async fn overriding_first_seen_moves_the_countdown_and_survives_a_restart() {
 }
 
 #[tokio::test]
-async fn reporting_eol_caps_expiry_at_report_time_plus_four_hours() {
+async fn reporting_eol_sets_expiry_at_report_time_plus_four_hours() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;
     shell
@@ -466,7 +466,7 @@ async fn an_unknown_systems_hole_type_and_reports_are_set_from_its_panel() {
     assert_eq!(u.leads_to.as_deref(), Some("C5"));
     let eol = u.reported.eol.expect("EOL was reported");
     assert_eq!(u.reported.mass.map(|m| m.mass), Some(MassState::Critical));
-    // A reported EOL caps the 24 h lifetime at four hours from the report.
+    // A reported EOL sets the lifetime to four hours from the report.
     assert_eq!(eol.stage, EolStage::Eol4h);
     assert_eq!(u.estimate.unwrap().expires_at.0, eol.at.0 + 4 * HOUR);
 
