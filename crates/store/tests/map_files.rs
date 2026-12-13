@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use polarized_core::{ActorId, Epoch, MapId};
+use polarized_core::{AccessPolicy, ActorId, Epoch, MapId};
 use polarized_store::{DataDir, MAX_CHANGE_FILES, MapFiles, MapRecord, MapSecret};
 
 fn record(n: u8) -> MapRecord {
@@ -18,6 +18,7 @@ fn record(n: u8) -> MapRecord {
         switches: BTreeMap::from([(90000001, true)]),
         switch_default: true,
         known_peers: Vec::new(),
+        policy: None,
     }
 }
 
@@ -237,4 +238,40 @@ fn a_map_json_from_before_switch_defaults_switches_characters_on() {
 
     let (_dir, map) = reopen_only_map(tmp.path());
     assert!(map.record().switch_default);
+}
+
+#[test]
+fn a_gated_maps_policy_is_kept_next_to_the_secret() {
+    let tmp = tempfile::tempdir().unwrap();
+    let policy = AccessPolicy::new(vec![98_000_001], vec![99_000_001]).unwrap();
+    let gated = MapRecord {
+        policy: Some(policy.clone()),
+        ..record(1)
+    };
+    let path = {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        dir.join_map(&gated).unwrap().dir().join("map.json")
+    };
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        json["policy"],
+        serde_json::json!({"corp_ids": [98_000_001], "alliance_ids": [99_000_001]})
+    );
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    assert_eq!(map.record().policy, Some(policy));
+}
+
+#[test]
+fn an_ungated_map_json_has_no_policy_and_older_ones_load_as_ungated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        dir.create_map(&record(1), b"snap").unwrap().dir().join("map.json")
+    };
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(json.get("policy").is_none(), "{json}");
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    assert_eq!(map.record().policy, None);
 }

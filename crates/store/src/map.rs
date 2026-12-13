@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use polarized_core::{ActorId, Epoch, MapId};
+use polarized_core::{AccessPolicy, ActorId, Epoch, MapId};
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil::{self, Access};
@@ -53,6 +53,12 @@ pub struct MapRecord {
     /// most recently connected come first, so invites can list them first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_peers: Vec<String>,
+    /// A gated map's access policy (ADR 0014), set on create or join and
+    /// copied into every invite this member makes. It is never written to
+    /// the shared document. `None` for an ungated map, as for every record
+    /// written before gating existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<AccessPolicy>,
 }
 
 impl MapRecord {
