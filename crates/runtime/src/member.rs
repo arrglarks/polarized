@@ -177,6 +177,8 @@ struct NetShared {
     own_presence: watch::Sender<Vec<CharacterPresence>>,
     /// The peers' presence, kept by the network task.
     peer_presence: watch::Sender<Vec<PeerCharacter>>,
+    /// Ticks each time a switch is written, for the network task.
+    switched: watch::Sender<()>,
 }
 
 /// The outcome of handing the actor a connection that passed the handshake.
@@ -441,7 +443,14 @@ impl Member {
             }
             result.map_err(MemberError::Store)
         })
-        .await?
+        .await??;
+        self.net.switched.send_replace(());
+        Ok(())
+    }
+
+    /// Changes each time a switch is written.
+    pub(crate) fn switches_changed(&self) -> watch::Receiver<()> {
+        self.net.switched.subscribe()
     }
 
     fn lock_switches(&self) -> MutexGuard<'_, Switches> {
@@ -1273,6 +1282,7 @@ pub(crate) fn spawn(
         ),
         own_presence: watch::Sender::new(Vec::new()),
         peer_presence: watch::Sender::new(Vec::new()),
+        switched: watch::Sender::new(()),
     });
     let member = Member {
         map_id: record.map_id,

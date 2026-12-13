@@ -625,3 +625,31 @@ async fn esi_down_on_a_recheck_within_the_grace_period_keeps_the_peer_and_says_s
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn switching_off_the_last_character_disconnects_and_switching_one_on_reconnects() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let (addr_a, addr_b) = (address(&map_a).await, address(&map_b).await);
+
+    // As the app does when BEE has left the allowed corps (spec #185 §7.3).
+    map_b.set_switch(BEE, false).await.unwrap();
+    wait_for_peer(&map_b, &addr_a, Kind::Unreachable).await;
+    wait_for_peer(&map_a, &addr_b, Kind::Unreachable).await;
+    // B neither redials A nor lets A back in, and keeps its copy.
+    add_system(&map_a, 31000002).await;
+    tokio::time::sleep(REDIAL_INTERVAL * 3).await;
+    assert!(common::peer_is(&map_b, &addr_a, Kind::Unreachable));
+    assert!(common::peer_is(&map_a, &addr_b, Kind::Unreachable));
+    assert_eq!(systems(&map_b).await, [31000001]);
+
+    // A character switched on again: B dials at once.
+    map_b.set_switch(CEE, true).await.unwrap();
+    wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
+    converge(&[&map_a, &map_b]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
