@@ -170,7 +170,7 @@ pub use polarized_core::{
 };
 pub use polarized_net::{
     BoxFuture, BoxedStream, CharacterPresence, GateReason, Invite, InviteError, Listener, Location,
-    MemoryNetwork, MemoryTransport, OnionAddr, Transport,
+    MAX_GATE_CHARACTERS, MemoryNetwork, MemoryTransport, OnionAddr, Transport,
 };
 pub use polarized_store::{Character, Settings, StoreError};
 pub use presence::{
@@ -410,6 +410,11 @@ impl Installation {
         characters: &[u64],
         policy: Option<AccessPolicy>,
     ) -> Result<Member, CreateMapError> {
+        if policy.is_some() && characters.len() > MAX_GATE_CHARACTERS {
+            return Err(CreateMapError::TooManyCharacters {
+                max: MAX_GATE_CHARACTERS,
+            });
+        }
         let dir = self
             .lock()
             .data_dir
@@ -755,6 +760,11 @@ pub enum CreateMapError {
     /// The installation has been shut down.
     ShutDown,
     Store(StoreError),
+    /// A gated map can't have more than `max` characters switched on
+    /// ([`MAX_GATE_CHARACTERS`]). Nothing was written.
+    TooManyCharacters {
+        max: usize,
+    },
 }
 
 impl From<StoreError> for CreateMapError {
@@ -768,6 +778,7 @@ impl fmt::Display for CreateMapError {
         match self {
             Self::ShutDown => f.write_str("the installation has been shut down"),
             Self::Store(e) => write!(f, "the map couldn't be written: {e}"),
+            Self::TooManyCharacters { max } => too_many_characters(f, *max),
         }
     }
 }
@@ -776,7 +787,7 @@ impl std::error::Error for CreateMapError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Store(e) => Some(e),
-            Self::ShutDown => None,
+            Self::ShutDown | Self::TooManyCharacters { .. } => None,
         }
     }
 }
@@ -825,6 +836,18 @@ pub enum MemberError {
     /// The change couldn't be written to disk. It is in memory and is saved
     /// with the next successful write or compaction.
     Store(StoreError),
+    /// A gated map already has `max` characters switched on
+    /// ([`MAX_GATE_CHARACTERS`]), so no other can be. Nothing was written.
+    TooManyCharacters {
+        max: usize,
+    },
+}
+
+fn too_many_characters(f: &mut fmt::Formatter<'_>, max: usize) -> fmt::Result {
+    write!(
+        f,
+        "a gated map can have at most {max} characters switched on; switch one off first"
+    )
 }
 
 impl fmt::Display for MemberError {
@@ -834,6 +857,7 @@ impl fmt::Display for MemberError {
             Self::Edit(e) => e.fmt(f),
             Self::Read(e) => e.fmt(f),
             Self::Store(e) => write!(f, "the change couldn't be saved: {e}"),
+            Self::TooManyCharacters { max } => too_many_characters(f, *max),
         }
     }
 }
@@ -844,7 +868,7 @@ impl std::error::Error for MemberError {
             Self::Edit(e) => Some(e),
             Self::Read(e) => Some(e),
             Self::Store(e) => Some(e),
-            Self::Stopped => None,
+            Self::Stopped | Self::TooManyCharacters { .. } => None,
         }
     }
 }

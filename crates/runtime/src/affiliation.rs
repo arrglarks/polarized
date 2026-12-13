@@ -105,6 +105,39 @@ pub struct Checked {
 /// read and write the same entries.
 pub(crate) type SharedCache = std::sync::Arc<tokio::sync::Mutex<Option<AffiliationCache>>>;
 
+/// Checks `character_ids` against `policy` at `now` through a map's
+/// shared `cache`, opening it from `map_dir` first if needed. The cache is
+/// held only to read and to record entries, never while ESI is asked, so
+/// other checks of the map go on meanwhile.
+pub(crate) async fn check_shared(
+    cache: &SharedCache,
+    map_dir: &Path,
+    lookup: &dyn AffiliationLookup,
+    policy: &AccessPolicy,
+    character_ids: &[u64],
+    now: SystemTime,
+) -> Result<BTreeMap<u64, Checked>, StoreError> {
+    let stale = opened(&mut *cache.lock().await, map_dir)?.stale(character_ids, now);
+    let answer = if stale.is_empty() {
+        None
+    } else {
+        Some(lookup.look_up(&stale, to_the_millisecond(now)).await)
+    };
+    opened(&mut *cache.lock().await, map_dir)?.settle(policy, character_ids, &stale, answer, now)
+}
+
+/// The cache in `slot`, opened from `map_dir` first if it isn't yet (or a
+/// last open failed).
+pub(crate) fn opened<'a>(
+    slot: &'a mut Option<AffiliationCache>,
+    map_dir: &Path,
+) -> Result<&'a mut AffiliationCache, StoreError> {
+    match slot {
+        Some(cache) => Ok(cache),
+        empty => Ok(empty.insert(AffiliationCache::open(map_dir)?)),
+    }
+}
+
 /// One map's affiliation cache, in `maps/<map_id>/affiliations.json`.
 #[derive(Debug)]
 pub struct AffiliationCache {

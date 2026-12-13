@@ -20,9 +20,9 @@ use common::{
 };
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AffiliationLookup, BoxFuture, CharacterAffiliation,
-    CharacterPresence, GateReason, GateServices, GateTokenCheck, Installation, LookedUp,
-    LookupUnreachable, Member, MemoryNetwork, OwnToken, PeerState, REDIAL_INTERVAL, RefusalReason,
-    Status, TokenRejected, VerifiedToken,
+    CharacterPresence, CreateMapError, GateReason, GateServices, GateTokenCheck, Installation,
+    LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OwnToken,
+    PeerState, REDIAL_INTERVAL, RefusalReason, Status, TokenRejected, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -61,6 +61,10 @@ struct World {
     failed_lookups: usize,
     /// Lookups ESI answered.
     lookups: usize,
+    /// While set, lookups wait for a permit from it before answering.
+    stall: Option<Arc<tokio::sync::Semaphore>>,
+    /// Lookups that started waiting on `stall`.
+    stalled_lookups: usize,
 }
 
 /// One installation's ESI and SSO. A gate token is
@@ -80,6 +84,8 @@ impl FakeEsi {
             ahead: Duration::ZERO,
             failed_lookups: 0,
             lookups: 0,
+            stall: None,
+            stalled_lookups: 0,
         })));
         esi.set_affiliation(ARR, CORP, None);
         esi.set_affiliation(BEE, 98_000_009, Some(ALLIANCE));
@@ -115,6 +121,17 @@ impl FakeEsi {
         self.world().ahead += by;
     }
 
+    /// Lookups wait from now on, until the semaphore returned gets permits.
+    fn stall_lookups(&self) -> Arc<tokio::sync::Semaphore> {
+        let stall = Arc::new(tokio::sync::Semaphore::new(0));
+        self.world().stall = Some(stall.clone());
+        stall
+    }
+
+    fn stalled_lookups(&self) -> usize {
+        self.world().stalled_lookups
+    }
+
     fn failed_lookups(&self) -> usize {
         self.world().failed_lookups
     }
@@ -137,6 +154,14 @@ impl AffiliationLookup for FakeEsi {
         _now: SystemTime,
     ) -> BoxFuture<'a, Result<LookedUp, LookupUnreachable>> {
         Box::pin(async move {
+            let stall = {
+                let mut world = self.world();
+                world.stalled_lookups += usize::from(world.stall.is_some());
+                world.stall.clone()
+            };
+            if let Some(stall) = stall {
+                let _permit = stall.acquire().await;
+            }
             let mut world = self.world();
             if world.esi_down {
                 world.failed_lookups += 1;
@@ -870,6 +895,97 @@ async fn a_lapsed_token_drops_its_character_and_then_the_peer() {
             reason: GateReason::BadToken,
         }
     );
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn switching_on_more_characters_than_a_gated_map_allows_is_refused() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Node::open(&network, &dirs, "a").await;
+    let ids: Vec<u64> = (1..=MAX_GATE_CHARACTERS as u64)
+        .map(|i| 91_000_000 + i)
+        .collect();
+    let gated = a
+        .installation
+        .create_gated_map_for(name("Gated"), policy(), &ids)
+        .await
+        .unwrap();
+    let one_more = 92_000_000;
+
+    let refused = gated.set_switch(one_more, true).await;
+    assert!(
+        matches!(
+            refused,
+            Err(MemberError::TooManyCharacters {
+                max: MAX_GATE_CHARACTERS
+            })
+        ),
+        "{refused:?}"
+    );
+    assert!(!gated.is_switched_on(one_more));
+    // One already on can be switched on again, and once one is off, another
+    // can go on.
+    gated.set_switch(ids[0], true).await.unwrap();
+    gated.set_switch(ids[0], false).await.unwrap();
+    gated.set_switch(one_more, true).await.unwrap();
+    // A gated map can't be created with too many either.
+    let too_many: Vec<u64> = (0..=MAX_GATE_CHARACTERS as u64).collect();
+    let created = a
+        .installation
+        .create_gated_map_for(name("Too many"), policy(), &too_many)
+        .await;
+    assert!(
+        matches!(created, Err(CreateMapError::TooManyCharacters { .. })),
+        "{:?}",
+        created.err()
+    );
+    // An ungated map has no such limit.
+    let ungated = a.installation.create_map(name("Open")).await.unwrap();
+    for id in too_many {
+        ungated.set_switch(id, true).await.unwrap();
+    }
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_lookup_of_a_character_switched_on_mid_session_holds_up_nothing_else() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = connected(&network, &dirs, &[BEE]).await;
+    map_b.set_presence(vec![online(BEE), online(CEE)]);
+    wait_until_shown(&map_a, &[BEE]).await;
+    let mut status_a = map_a.status();
+
+    // A's lookup of CEE hangs.
+    let release = a.esi.stall_lookups();
+    map_b.set_switch(CEE, true).await.unwrap();
+    eventually("A to look CEE up", || async {
+        a.esi.stalled_lookups() == 1
+    })
+    .await;
+
+    // Meanwhile the session syncs, and A's cache answers from fresh entries.
+    add_system(&map_b, 31000002).await;
+    tokio::time::timeout(Duration::from_secs(5), converge(&[&map_a, &map_b]))
+        .await
+        .expect("sync goes on during the lookup");
+    let now = a.esi.wall_clock();
+    let checked = tokio::time::timeout(
+        Duration::from_secs(1),
+        map_a.check_affiliations(&a.esi, &[BEE], now),
+    )
+    .await
+    .expect("the cache isn't held during the lookup")
+    .unwrap()
+    .unwrap();
+    assert!(checked.contains_key(&BEE));
+
+    // The lookup's answer is applied when it comes.
+    release.add_permits(10);
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+    assert!(!lost_a_peer(&mut status_a));
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }

@@ -15,12 +15,13 @@ use polarized_core::{
     should_map_jump, signature_cascade,
 };
 use polarized_net::{
-    CharacterPresence, GateReason, Invite, MAX_INVITE_ADDRESSES, MapSecret, OnionAddr, Refusal,
+    CharacterPresence, GateReason, Invite, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES, MapSecret,
+    OnionAddr, Refusal,
 };
 use polarized_store::{GateDrops, MapFiles, MapRecord, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
-use crate::affiliation::{AffiliationCache, AffiliationLookup, Checked, SharedCache};
+use crate::affiliation::{self, AffiliationLookup, Checked, SharedCache};
 use crate::dropped::DroppedPeer;
 use crate::presence::{PeerCharacter, tidy};
 use crate::{MemberError, now};
@@ -339,14 +340,15 @@ impl Member {
         let Some(policy) = &self.net.policy else {
             return Ok(None);
         };
-        let mut cache = self.net.affiliations.lock().await;
-        let cache = match &mut *cache {
-            Some(cache) => cache,
-            empty => {
-                empty.insert(AffiliationCache::open(&self.net.map_dir).map_err(MemberError::Store)?)
-            }
-        };
-        let checked = cache.check(lookup, policy, character_ids, now).await;
+        let checked = affiliation::check_shared(
+            &self.net.affiliations,
+            &self.net.map_dir,
+            lookup,
+            policy,
+            character_ids,
+            now,
+        )
+        .await;
         Ok(Some(checked.map_err(MemberError::Store)?))
     }
 
@@ -515,10 +517,23 @@ impl Member {
     /// switched on is shown to them with its gate token, and one switched
     /// off is forgotten. Switching off the last one disconnects this member
     /// from its peers until one is switched on again (§7.3); it keeps its
-    /// copy.
+    /// copy. At most [`MAX_GATE_CHARACTERS`] can be on at once: switching
+    /// on one more fails with [`MemberError::TooManyCharacters`].
     pub async fn set_switch(&self, character_id: u64, on: bool) -> Result<(), MemberError> {
         let switches = self.switches.clone();
+        let gated = self.net.policy.is_some();
         self.with_files(move |files| {
+            let others_on = files
+                .record()
+                .switches
+                .iter()
+                .filter(|(id, on)| **on && **id != character_id)
+                .count();
+            if gated && on && others_on >= MAX_GATE_CHARACTERS {
+                return Err(MemberError::TooManyCharacters {
+                    max: MAX_GATE_CHARACTERS,
+                });
+            }
             let result = files.update_record(|r| {
                 r.switches.insert(character_id, on);
             });

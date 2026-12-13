@@ -15,7 +15,8 @@ use std::time::Duration;
 use polarized_core::MapId;
 use polarized_net::{
     Accepted, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper, HandshakeError,
-    MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal, Transport, write_msg,
+    MAX_GATE_CHARACTERS, MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal,
+    Transport, write_msg,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -26,7 +27,7 @@ use crate::affiliation::{AFFILIATION_FRESH_FOR, Verdict};
 use crate::dropped::{self, Contact};
 use crate::gate::{
     Change, LastCheck, MapGate, Outgoing, OwnCharacters, Passing, PeerGate, RECHECK_RETRY,
-    Rechecked, TheirCharacters, recheck_peer,
+    Rechecked, TheirCharacters, TokenChecked, recheck_peer,
 };
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
 use crate::presence::{
@@ -761,10 +762,31 @@ async fn session(
                 snapshot,
             });
         };
+        // The peer's tokens being checked: lookups run here, off the loop,
+        // so sync, presence and lapses carry on meanwhile.
+        let mut checking: JoinSet<Option<TokenChecked>> = JoinSet::new();
         loop {
             let lapse = theirs.as_ref().and_then(TheirCharacters::next_lapse);
             let msg = tokio::select! {
                 msg = reader.read() => msg,
+                Some(done) = checking.join_next(), if !checking.is_empty() => {
+                    let theirs = theirs.as_mut().expect("only gated sessions check tokens");
+                    let Ok(Some(token)) = done else {
+                        continue;
+                    };
+                    let (change, looked_up) = theirs.apply(token);
+                    if let Some((id, checked)) = looked_up {
+                        member.update_gate_characters(&peer, |characters| {
+                            characters.insert(id, checked);
+                        });
+                    }
+                    if change == Change::Passing
+                        && let Some(last) = &last
+                    {
+                        take(last.clone());
+                    }
+                    continue;
+                }
                 () = sleep_until(lapse) => {
                     let theirs = theirs.as_mut().expect("only gated sessions lapse");
                     let (change, lapsed) = theirs.lapse();
@@ -810,14 +832,13 @@ async fn session(
                     Change::None
                 }
                 Ok(PeerMsg::GateToken { token }) if gated => {
-                    let theirs = theirs.as_mut().expect("gated");
-                    let (change, looked_up) = theirs.receive(&token).await;
-                    if let Some((id, checked)) = looked_up {
-                        member.update_gate_characters(&peer, |characters| {
-                            characters.insert(id, checked);
-                        });
+                    let theirs = theirs.as_ref().expect("gated");
+                    // A peer has at most one token per character in flight;
+                    // any more are left unchecked.
+                    if checking.len() < MAX_GATE_CHARACTERS {
+                        checking.spawn(theirs.check_token(token));
                     }
-                    change
+                    Change::None
                 }
                 Ok(PeerMsg::GateForget { character_id }) if gated => {
                     let theirs = theirs.as_mut().expect("gated");
@@ -955,11 +976,7 @@ where
         write_msg(writer, &PeerMsg::GateForget { character_id }).await?;
     }
     for token in outgoing.tokens {
-        match write_msg(writer, &PeerMsg::GateToken { token }).await {
-            // A token too big to send is left out, and lapses in time.
-            Err(FrameError::TooLarge { .. }) | Ok(()) => {}
-            Err(e) => return Err(e),
-        }
+        write_msg(writer, &PeerMsg::GateToken { token }).await?;
     }
     Ok(())
 }
