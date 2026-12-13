@@ -22,6 +22,7 @@ use polarized_store::{GateDrops, MapFiles, MapRecord, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::affiliation::{self, AffiliationLookup, Checked, SharedCache};
+use crate::gate::RecheckTiming;
 use crate::dropped::DroppedPeer;
 use crate::presence::{PeerCharacter, tidy};
 use crate::{MemberError, now};
@@ -173,6 +174,8 @@ struct NetShared {
     /// A gated map's affiliation cache, opened from `map_dir` on first use,
     /// shared with the network task's gate step.
     affiliations: SharedCache,
+    /// How long that cache's answers stay fresh.
+    timing: RecheckTiming,
     /// The map's directory, where its affiliation cache is kept.
     map_dir: PathBuf,
     /// This member's onion address, once its service is up.
@@ -347,6 +350,7 @@ impl Member {
             policy,
             character_ids,
             now,
+            self.net.timing,
         )
         .await;
         Ok(Some(checked.map_err(MemberError::Store)?))
@@ -1407,10 +1411,12 @@ pub(crate) fn not_yet_arrived(record: &MapRecord) -> MapDocument {
 /// Starts the actor for one map and returns its handle and task.
 ///
 /// `doc` must hold everything in `files` (or be [`not_yet_arrived`] if the
-/// map has no epoch yet).
+/// map has no epoch yet). A gated map's affiliation answers stay fresh as
+/// `timing` says.
 pub(crate) fn spawn(
     doc: MapDocument,
     files: MapFiles,
+    timing: RecheckTiming,
 ) -> (Member, tokio::task::JoinHandle<Result<(), StoreError>>) {
     let (commands, rx) = mpsc::channel(COMMAND_QUEUE);
     let (status, _) = broadcast::channel(STATUS_QUEUE);
@@ -1419,6 +1425,7 @@ pub(crate) fn spawn(
         secret: MapSecret(record.secret.0),
         policy: record.policy.clone(),
         affiliations: SharedCache::default(),
+        timing,
         map_dir: files.dir().to_owned(),
         own_addr: watch::Sender::new(None),
         epoch: watch::Sender::new(record.epoch),

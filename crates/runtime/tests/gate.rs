@@ -19,7 +19,8 @@ use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AffiliationLookup, BoxFuture, CharacterAffiliation,
     CharacterPresence, CreateMapError, GateReason, GateServices, GateTokenCheck, LookedUp,
     LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OwnToken,
-    PeerState, REDIAL_INTERVAL, RefusalReason, Status, TokenRejected, Verdict, VerifiedToken,
+    PeerState, REDIAL_INTERVAL, RecheckTiming, RefusalReason, Status, TokenRejected, Verdict,
+    VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -62,6 +63,8 @@ struct World {
     stall: Option<Arc<tokio::sync::Semaphore>>,
     /// Lookups that started waiting on `stall`.
     stalled_lookups: usize,
+    /// How often the installation re-checks its gated maps.
+    timing: RecheckTiming,
 }
 
 /// One installation's ESI and SSO. A gate token is
@@ -83,6 +86,7 @@ impl FakeEsi {
             lookups: 0,
             stall: None,
             stalled_lookups: 0,
+            timing: RecheckTiming::default(),
         })));
         esi.set_affiliation(ARR, CORP, None);
         esi.set_affiliation(BEE, 98_000_009, Some(ALLIANCE));
@@ -239,6 +243,10 @@ impl GateServices for FakeEsi {
     fn now(&self) -> SystemTime {
         self.wall_clock()
     }
+
+    fn recheck_timing(&self) -> RecheckTiming {
+        self.world().timing
+    }
 }
 
 /// One installation on the test network, with its own fake ESI.
@@ -280,14 +288,24 @@ fn map_json(dirs: &Dirs, node: &str) -> String {
 
 /// A creates a gated map with one system and ARR switched on; B opens.
 async fn gated_map(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member, Node) {
-    let a = Node::open(network, dirs, "a").await;
+    gated_map_with(network, dirs, FakeEsi::new(), FakeEsi::new()).await
+}
+
+/// As [`gated_map`], with each installation's own fake ESI.
+async fn gated_map_with(
+    network: &MemoryNetwork,
+    dirs: &Dirs,
+    esi_a: FakeEsi,
+    esi_b: FakeEsi,
+) -> (Node, Member, Node) {
+    let a = Node::open_with(network, dirs, "a", esi_a).await;
     let map_a = a
         .installation
         .create_gated_map_for(name("Chain"), policy(), &[ARR])
         .await
         .unwrap();
     add_system(&map_a, 31000001).await;
-    let b = Node::open(network, dirs, "b").await;
+    let b = Node::open_with(network, dirs, "b", esi_b).await;
     (a, map_a, b)
 }
 
@@ -715,6 +733,108 @@ async fn a_members_own_character_that_leaves_is_reported_on_the_recheck() {
     })
     .await;
     assert_eq!(reported, Status::CharacterNotAllowed { character_id: BEE });
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+/// A short re-check interval, as the end-to-end tests ask for.
+const SHORT_RECHECK: Duration = Duration::from_secs(30);
+
+/// A and B share a gated map, B with BEE switched on, both re-checking on
+/// `timing`; B's presence shows on A.
+async fn bee_on_a_gated_map(
+    network: &MemoryNetwork,
+    dirs: &Dirs,
+    timing: RecheckTiming,
+) -> (Node, Member, Node, Member) {
+    let esi = || {
+        let esi = FakeEsi::new();
+        esi.world().timing = timing;
+        esi
+    };
+    let (a, map_a, b) = gated_map_with(network, dirs, esi(), esi()).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    map_b.set_presence(vec![pilot(BEE, false)]);
+    common::eventually("A to show BEE", || async { seen(&map_a, BEE).is_some() }).await;
+    (a, map_a, b, map_b)
+}
+
+/// The first `PeerDropped` on `status` within `within`, if any.
+async fn dropped_within(
+    status: &mut tokio::sync::broadcast::Receiver<Status>,
+    within: Duration,
+) -> Option<Status> {
+    use tokio::sync::broadcast::error::RecvError;
+    let wait = async {
+        loop {
+            match status.recv().await {
+                Ok(s @ Status::PeerDropped { .. }) => return s,
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => panic!("status closed"),
+            }
+        }
+    };
+    tokio::time::timeout(within, wait).await.ok()
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_a_fixed_recheck_interval_a_character_that_leaves_is_dropped_within_it() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) =
+        bee_on_a_gated_map(&network, &dirs, RecheckTiming::Every(SHORT_RECHECK)).await;
+    let addr_b = address(&map_b).await;
+    let mut status_a = map_a.status();
+
+    // Only the fake ESI changes: no wall clock is moved on.
+    a.esi.set_affiliation(BEE, OTHER_CORP, None);
+    let dropped = dropped_within(&mut status_a, SHORT_RECHECK + Duration::from_secs(5)).await;
+
+    assert_eq!(
+        dropped,
+        Some(Status::PeerDropped {
+            peer: addr_b,
+            reason: GateReason::NotAllowed
+        })
+    );
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_fixed_recheck_interval_a_character_that_leaves_waits_for_the_hourly_recheck() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, _map_b) =
+        bee_on_a_gated_map(&network, &dirs, RecheckTiming::default()).await;
+    let mut status_a = map_a.status();
+
+    a.esi.set_affiliation(BEE, OTHER_CORP, None);
+    let dropped = dropped_within(&mut status_a, Duration::from_secs(10 * 60)).await;
+
+    assert_eq!(dropped, None, "not re-checked before the hour is up");
+    assert!(seen(&map_a, BEE).is_some());
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_a_fixed_recheck_interval_a_recheck_that_cant_reach_esi_is_retried_on_it() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, _map_a, b, _map_b) =
+        bee_on_a_gated_map(&network, &dirs, RecheckTiming::Every(SHORT_RECHECK)).await;
+
+    a.esi.set_esi_down(true);
+    // A re-check fails within one interval, and is retried an interval later.
+    tokio::time::sleep(SHORT_RECHECK * 2 + Duration::from_secs(5)).await;
+
+    assert!(
+        a.esi.failed_lookups() >= 2,
+        "{} failed lookups",
+        a.esi.failed_lookups()
+    );
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }

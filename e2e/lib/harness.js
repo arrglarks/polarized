@@ -103,16 +103,33 @@ async function waitForDriver(port, driver) {
   throw new Error("tauri-driver didn't start");
 }
 
-/** The fake EVE SSO and ESI, steered over HTTP. */
+/** The running fakes on each test network directory, for fan-out. */
+const fakesOn = new Map();
+
+/**
+ * The fake EVE SSO and ESI, steered over HTTP. Each app has its own; what
+ * ESI says about who is where (affiliations and names) is set on every fake
+ * on the same test network, so its members agree.
+ */
 export class FakeEve {
-  static async start() {
+  /** Starts a fake for an app on test network directory `network`. */
+  static async start(network) {
     const child = start(FAKE_EVE, []);
-    return new FakeEve(child, await firstLine(child));
+    const eve = new FakeEve(child, await firstLine(child), network);
+    if (!fakesOn.has(network)) fakesOn.set(network, new Set());
+    fakesOn.get(network).add(eve);
+    return eve;
   }
 
-  constructor(child, url) {
+  constructor(child, url, network) {
     this.child = child;
     this.url = url;
+    this.network = network;
+  }
+
+  /** Every running fake on this one's test network, this one included. */
+  #everyFake() {
+    return [...(fakesOn.get(this.network) ?? [this])];
   }
 
   async #post(path, form) {
@@ -133,7 +150,35 @@ export class FakeEve {
     return this.#post("fake/character", { id, system });
   }
 
+  /**
+   * Every fake on the test network reports the character in `corporation`
+   * (and `alliance`, if given). A character never put anywhere is an
+   * invalid ID to ESI.
+   */
+  setAffiliation(id, corporation, alliance = null) {
+    const form = alliance === null ? { id, corporation } : { id, corporation, alliance };
+    return Promise.all(this.#everyFake().map((eve) => eve.#post("fake/affiliation", form)));
+  }
+
+  /**
+   * Every fake on the test network knows `id` by `name`, as a `category`
+   * ("character", "corporation" or "alliance"). Several IDs may share a
+   * name.
+   */
+  setName(id, category, name) {
+    return Promise.all(
+      this.#everyFake().map((eve) => eve.#post("fake/name", { id, category, name })),
+    );
+  }
+
+  /** This fake alone answers its public ESI routes with 503 while `down`. */
+  setPublicDown(down) {
+    return this.#post("fake/public-down", { down });
+  }
+
   stop() {
+    fakesOn.get(this.network)?.delete(this);
+    if (fakesOn.get(this.network)?.size === 0) fakesOn.delete(this.network);
     return stop(this.child);
   }
 }
@@ -146,12 +191,14 @@ export class Harness {
   /**
    * Starts the fake EVE and tauri-driver; call `open()` next. Apps given the
    * same `network` directory can share maps; by default each has its own.
+   * `recheckAfter` (seconds) makes gated maps re-check that often instead
+   * of hourly.
    */
-  static async start(name, network = null) {
+  static async start(name, network = null, { recheckAfter = null } = {}) {
     const dataDir = mkdtempSync(join(tmpdir(), "polarized-e2e-"));
     const ownNetwork = network === null;
     network ??= mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
-    const eve = await FakeEve.start();
+    const eve = await FakeEve.start(network);
     const port = await freePort();
     const nativePort = await freePort();
     const driver = start(TAURI_DRIVER, ["--port", String(port), "--native-port", String(nativePort)], {
@@ -161,17 +208,18 @@ export class Harness {
       await waitForDriver(port, driver);
     } catch (e) {
       // Nothing else will stop these, and they'd keep the run alive.
-      await Promise.all([stop(driver), stop(eve.child)]);
+      await Promise.all([stop(driver), eve.stop()]);
       throw e;
     }
-    return new Harness(name, dataDir, eve, driver, port, network, ownNetwork);
+    return new Harness(name, dataDir, eve, driver, port, network, ownNetwork, recheckAfter);
   }
 
-  constructor(name, dataDir, eve, driver, port, network, ownNetwork) {
+  constructor(name, dataDir, eve, driver, port, network, ownNetwork, recheckAfter) {
     this.name = name;
     this.dataDir = dataDir;
     this.network = network;
     this.ownNetwork = ownNetwork;
+    this.recheckAfter = recheckAfter;
     this.eve = eve;
     this.driver = driver;
     this.port = port;
@@ -198,6 +246,7 @@ export class Harness {
             this.eve.url,
             "--e2e-network",
             this.network,
+            ...(this.recheckAfter === null ? [] : ["--e2e-recheck-after", String(this.recheckAfter)]),
           ],
         },
       },
@@ -294,10 +343,11 @@ export class Harness {
 /**
  * A test against its own fresh app: `body` gets the opened harness.
  * Everything is stopped afterwards; a failure leaves a screenshot.
+ * `options` are `Harness.start`'s.
  */
-export function appTest(title, name, body) {
+export function appTest(title, name, body, options = {}) {
   test(title, async () => {
-    const harness = await Harness.start(name);
+    const harness = await Harness.start(name, null, options);
     try {
       await harness.open();
       await body(harness, harness.browser);
@@ -311,19 +361,22 @@ export function appTest(title, name, body) {
 }
 
 /**
- * A test with two fresh apps, A and B, on one test network: `body` gets both
- * opened harnesses. Everything is stopped afterwards; a failure leaves a
- * screenshot of each.
+ * A test with fresh apps A and B (and C, ... with `apps`) on one test
+ * network: `body` gets every opened harness, in order. Everything is
+ * stopped afterwards; a failure leaves a screenshot of each. Other
+ * `options` are `Harness.start`'s, for every app.
  */
-export function sharedTest(title, name, body) {
+export function sharedTest(title, name, body, { apps = 2, ...options } = {}) {
   test(title, async () => {
     const network = mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
     const started = [];
     try {
-      started.push(await Harness.start(`${name}-a`, network));
-      started.push(await Harness.start(`${name}-b`, network));
+      for (let i = 0; i < apps; i++) {
+        const letter = String.fromCharCode("a".charCodeAt(0) + i);
+        started.push(await Harness.start(`${name}-${letter}`, network, options));
+      }
       for (const harness of started) await harness.open();
-      await body(started[0], started[1]);
+      await body(...started);
     } catch (e) {
       for (const harness of started) await harness.shot("failed").catch(() => {});
       throw e;

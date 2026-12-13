@@ -153,6 +153,8 @@ struct Setup {
     network: Network,
     /// The Tor client, to bootstrap once the maps are open.
     tor: Tor,
+    /// How often gated maps re-check.
+    recheck: polarized_runtime::RecheckTiming,
 }
 
 /// The OS data directory, the real EVE SSO and ESI, and Tor.
@@ -164,6 +166,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         login: Login::system(),
         network,
         tor,
+        recheck: polarized_runtime::RecheckTiming::Standard,
     })
 }
 
@@ -182,6 +185,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         login,
         network,
         tor,
+        recheck: overrides.recheck(),
     })
 }
 
@@ -250,9 +254,11 @@ pub fn run() {
                     login,
                     network,
                     tor,
+                    recheck,
                 } = setup(os_data_dir).await?;
                 let options = OpenOptions {
                     network,
+                    recheck,
                     ..OpenOptions::default()
                 };
                 let shell = Shell::open_with(data_dir, handle, login, options).await?;

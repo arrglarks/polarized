@@ -232,6 +232,159 @@ async fn an_exact_name_resolves_to_a_corporation_or_alliance() {
     assert_eq!(sso.public_requests()[0].path, "/universe/ids");
 }
 
+// The control routes another process (the end-to-end tests) steers the
+// fake's public routes with.
+
+/// Posts `form` to the fake's control route `path`, and returns its status
+/// and body.
+async fn steer(sso: &FakeSso, path: &str, form: &[(&str, &str)]) -> (u16, serde_json::Value) {
+    let response = reqwest::Client::new()
+        .post(sso.url().join(path).unwrap())
+        .form(form)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap())
+}
+
+#[tokio::test]
+async fn the_affiliation_route_moves_a_character_to_a_corporation_and_alliance() {
+    let (sso, poller) = setup().await;
+    let arr = ARR.to_string();
+    let corp = CORP.to_string();
+    let alliance = ALLIANCE.to_string();
+    let bee = BEE.to_string();
+    let other_corp = OTHER_CORP.to_string();
+
+    let with_alliance = [
+        ("id", arr.as_str()),
+        ("corporation", corp.as_str()),
+        ("alliance", alliance.as_str()),
+    ];
+    assert_eq!(steer(&sso, "fake/affiliation", &with_alliance).await.0, 200);
+    let without = [("id", bee.as_str()), ("corporation", other_corp.as_str())];
+    assert_eq!(steer(&sso, "fake/affiliation", &without).await.0, 200);
+    let found = poller
+        .affiliations(&[ARR, BEE], SystemTime::now())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        found.found,
+        vec![
+            Affiliation {
+                character_id: ARR,
+                corporation_id: CORP,
+                alliance_id: Some(ALLIANCE),
+            },
+            Affiliation {
+                character_id: BEE,
+                corporation_id: OTHER_CORP,
+                alliance_id: None,
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_name_route_names_an_id_for_universe_names_and_ids() {
+    let (sso, poller) = setup().await;
+    let corp = CORP.to_string();
+    let alliance = ALLIANCE.to_string();
+
+    for (id, category) in [(&corp, "corporation"), (&alliance, "alliance")] {
+        let form = [("id", id.as_str()), ("category", category), ("name", "Holes")];
+        assert_eq!(steer(&sso, "fake/name", &form).await.0, 200);
+    }
+    let named = poller.names(&[CORP, ALLIANCE]).await.unwrap();
+    let resolved = poller.resolve_name("Holes").await.unwrap();
+
+    let both = vec![
+        Entity {
+            id: CORP,
+            kind: EntityKind::Corporation,
+            name: "Holes".into(),
+        },
+        Entity {
+            id: ALLIANCE,
+            kind: EntityKind::Alliance,
+            name: "Holes".into(),
+        },
+    ];
+    assert_eq!(named, both);
+    assert_eq!(resolved, both, "one name, given to two IDs, matches both");
+}
+
+#[tokio::test]
+async fn the_name_route_names_a_character_too() {
+    let (sso, poller) = setup().await;
+    let bee = BEE.to_string();
+
+    let form = [("id", bee.as_str()), ("category", "character"), ("name", "Bee")];
+    assert_eq!(steer(&sso, "fake/name", &form).await.0, 200);
+    let named = poller.names(&[BEE as u32]).await.unwrap();
+
+    assert_eq!(
+        named,
+        vec![Entity {
+            id: BEE as u32,
+            kind: EntityKind::Character,
+            name: "Bee".into(),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn the_public_down_route_takes_the_public_routes_down_and_back_up() {
+    let (sso, poller) = setup().await;
+    sso.set_affiliation(ARR, CORP, None);
+
+    assert_eq!(
+        steer(&sso, "fake/public-down", &[("down", "true")]).await.0,
+        200
+    );
+    let down = poller.affiliations(&[ARR], SystemTime::now()).await;
+    assert_eq!(
+        steer(&sso, "fake/public-down", &[("down", "false")]).await.0,
+        200
+    );
+    let up = poller.affiliations(&[ARR], SystemTime::now()).await;
+
+    assert!(matches!(down, Err(PublicEsiError::Unreachable { .. })));
+    assert_eq!(up.unwrap().found.len(), 1);
+}
+
+#[tokio::test]
+async fn a_control_route_refuses_a_bad_parameter_with_why() {
+    let (sso, _poller) = setup().await;
+    let corp = CORP.to_string();
+
+    let cases = [
+        (
+            "fake/affiliation",
+            vec![("id", "x"), ("corporation", corp.as_str())],
+            "no valid id",
+        ),
+        (
+            "fake/affiliation",
+            vec![("id", "1"), ("corporation", corp.as_str()), ("alliance", "x")],
+            "no valid alliance",
+        ),
+        (
+            "fake/name",
+            vec![("id", "1"), ("category", "system"), ("name", "Jita")],
+            "no valid category",
+        ),
+        ("fake/public-down", vec![("down", "maybe")], "no valid down"),
+    ];
+    for (path, form, why) in cases {
+        let (status, body) = steer(&sso, path, &form).await;
+        assert_eq!(status, 400, "{path} {form:?}");
+        assert_eq!(body["error"], why, "{path} {form:?}");
+    }
+}
+
 #[tokio::test]
 async fn name_lookups_fail_as_unreachable_when_esi_is_down() {
     let (sso, poller) = setup().await;

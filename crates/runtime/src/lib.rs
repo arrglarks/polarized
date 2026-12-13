@@ -151,7 +151,8 @@ pub use affiliation::{
 };
 pub use dropped::{DroppedPeer, FORGET_AFTER};
 pub use gate::{
-    GATE_RENEW_BEFORE, GateServices, GateTokenCheck, OwnToken, TokenRejected, VerifiedToken,
+    GATE_RENEW_BEFORE, GateServices, GateTokenCheck, OwnToken, RecheckTiming, TokenRejected,
+    VerifiedToken,
 };
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::REDIAL_INTERVAL;
@@ -623,7 +624,7 @@ fn start(
     let secret = polarized_net::MapSecret(record.secret.0);
     let policy = record.policy.clone();
     let map_dir = files.dir().to_owned();
-    let (member, task) = member::spawn(doc, files);
+    let (member, task) = member::spawn(doc, files, gate.recheck_timing());
     let gate = policy.map(|policy| {
         gate::MapGate::new(gate.clone(), policy, map_dir, member.affiliation_cache())
     });
