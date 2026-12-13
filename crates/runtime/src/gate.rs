@@ -23,11 +23,10 @@ use std::time::{Duration, SystemTime};
 use polarized_core::AccessPolicy;
 use polarized_net::{BoxFuture, GateReason, GateStep};
 use polarized_store::StoreError;
-use tokio::sync::Mutex;
 
 use crate::affiliation::{
     AFFILIATION_FRESH_FOR, AffiliationCache, AffiliationLookup, Checked, LookedUp,
-    LookupUnreachable, Verdict,
+    LookupUnreachable, SharedCache, Verdict,
 };
 
 /// How long checking a peer's tokens may take before the peer counts as
@@ -117,17 +116,22 @@ pub(crate) struct MapGate {
     pub policy: AccessPolicy,
     map_dir: Arc<PathBuf>,
     /// The map's affiliation cache, opened on first use (and again after a
-    /// failed open).
-    cache: Arc<Mutex<Option<AffiliationCache>>>,
+    /// failed open), shared with its member.
+    cache: SharedCache,
 }
 
 impl MapGate {
-    pub fn new(services: Arc<dyn GateServices>, policy: AccessPolicy, map_dir: PathBuf) -> Self {
+    pub fn new(
+        services: Arc<dyn GateServices>,
+        policy: AccessPolicy,
+        map_dir: PathBuf,
+        cache: SharedCache,
+    ) -> Self {
         Self {
             services,
             policy,
             map_dir: Arc::new(map_dir),
-            cache: Arc::default(),
+            cache,
         }
     }
 

@@ -1,4 +1,11 @@
-import type { CharacterStatus, LoginPhase, MapEntry, MapSwitch } from "./bindings";
+import type {
+  CharacterStatus,
+  CheckVerdict,
+  LoginPhase,
+  MapEntry,
+  MapSwitch,
+  SwitchOutcome,
+} from "./bindings";
 
 /** Whether the status is trouble the user should see without looking. */
 export function needsAttention(status: CharacterStatus): boolean {
@@ -47,8 +54,17 @@ export function loginText(phase: LoginPhase | null): { button: string; hint: str
   }
 }
 
-/** One map's switch for a character, ready to show. */
-export type SwitchRow = { mapId: string; name: string; on: boolean };
+/**
+ * One map's switch for a character, ready to show. For a gated map, `check`
+ * is Rust's last check of the character against its policy.
+ */
+export type SwitchRow = {
+  mapId: string;
+  name: string;
+  on: boolean;
+  gated: boolean;
+  check: CheckVerdict | null;
+};
 
 /**
  * A character's switches named by map, in the map switcher's order. A switch
@@ -57,7 +73,9 @@ export type SwitchRow = { mapId: string; name: string; on: boolean };
 export function switchRows(switches: MapSwitch[], maps: MapEntry[]): SwitchRow[] {
   return maps.flatMap((map) => {
     const found = switches.find((s) => s.map_id === map.map_id);
-    return found ? [{ mapId: map.map_id, name: map.name, on: found.on }] : [];
+    return found
+      ? [{ mapId: map.map_id, name: map.name, on: found.on, gated: found.gated, check: found.check }]
+      : [];
   });
 }
 
@@ -76,4 +94,87 @@ export function sharedCharacterQuestion(character: string, maps: string[]): stri
     `Switch ${character} on in ${listInWords(maps)}? Anyone in two of these maps ` +
     "could tell they are yours. You're only asked this once."
   );
+}
+
+/**
+ * Whether the Characters menu gets its ! badge: a character needs attention,
+ * or a gated map has no character switched on (`gatedMapsWithoutCharacter`,
+ * from the `characters` topic).
+ */
+export function menuNeedsAttention(
+  statuses: CharacterStatus[],
+  gatedMapsWithoutCharacter: string[],
+): boolean {
+  return statuses.some(needsAttention) || gatedMapsWithoutCharacter.length > 0;
+}
+
+/** The red line for a gated map with no character switched on. */
+export function gatedWithoutCharacterText(map: string): string {
+  return `${map} is gated and none of your characters is switched on for it, so it can't sync.`;
+}
+
+/** A gated switch row's mark for the character's check against the policy. */
+export function checkMark(check: CheckVerdict | null): string {
+  switch (check) {
+    case "Passes":
+      return "✓";
+    case "NotAllowed":
+      return "✗";
+    case "Unverifiable":
+      return "?";
+    case null:
+      return "";
+  }
+}
+
+/** What a character's status line adds when it holds a gate login. */
+export function gateLoginText(gateLogin: boolean): string | null {
+  return gateLogin ? "gate login ✓" : null;
+}
+
+/** Shown in the row while a gated switch-on is being checked. */
+export function checkingText(character: string): string {
+  return `Checking ${character}'s corp and alliance…`;
+}
+
+/** Shown in the row while the gate login is open in the browser. */
+export const GATE_LOGIN_WAITING = "Finish the gate login in your browser…";
+
+/**
+ * What a gated switch row shows after `set_character_switch` answered: a
+ * red `failure` line, the `gateLogin` box, or the `lastOff` question.
+ */
+export type SwitchNote = { kind: "failure" | "gateLogin" | "lastOff"; text: string };
+
+/** The row's note for `outcome`, or `null` when there's nothing to show. */
+export function switchNote(outcome: SwitchOutcome): SwitchNote | null {
+  switch (outcome.kind) {
+    case "Switched":
+    case "NeedsConfirmation":
+      return null;
+    case "NotAllowed":
+      return {
+        kind: "failure",
+        text: `${outcome.character} isn't in an allowed corp or alliance of ${outcome.map}.`,
+      };
+    case "Unverifiable":
+      return {
+        kind: "failure",
+        text: `Can't check ${outcome.character}: the EVE servers are unreachable. Try again later.`,
+      };
+    case "NeedsGateLogin":
+      return {
+        kind: "gateLogin",
+        text:
+          `${outcome.character} passes. Members of ${outcome.map} check it themselves, ` +
+          "so it needs a gate login: a second EVE login that proves who it is and grants no access.",
+      };
+    case "NeedsLastOffConfirmation":
+      return {
+        kind: "lastOff",
+        text:
+          `${outcome.character} is your last character on ${outcome.map}. ` +
+          "Switching it off disconnects you: you keep your copy, but get no new updates.",
+      };
+  }
 }

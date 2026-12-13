@@ -419,6 +419,21 @@ pub enum SwitchOutcome {
         character: String,
         maps: Vec<String>,
     },
+    /// Nothing changed: `character` isn't in a corporation or alliance the
+    /// gated map `map` (by name) allows, so it can't be switched on.
+    NotAllowed { character: String, map: String },
+    /// Nothing changed: `character` couldn't be checked against the gated
+    /// map `map`'s policy, because ESI can't be reached and no recent check
+    /// applies. Trying again later may work.
+    Unverifiable { character: String, map: String },
+    /// Nothing changed: `character` passes the gated map `map`'s policy, but
+    /// has no gate login yet. Run `gate_login_character`, then switch again.
+    NeedsGateLogin { character: String, map: String },
+    /// Nothing changed: `character` is the last one switched on for the
+    /// gated map `map`, and switching it off disconnects this member from
+    /// it (the local copy is kept). Ask, and on yes call
+    /// `switch_off_last_character`.
+    NeedsLastOffConfirmation { character: String, map: String },
 }
 
 /// An EVE character ID. A `number` in TypeScript: IDs are far below 2^53.
@@ -471,6 +486,9 @@ pub struct Characters {
     /// How far the login in progress has got, or `null` when none is
     /// running.
     pub login: Option<LoginPhase>,
+    /// Gated maps with no character switched on, in the `maps` topic's
+    /// order: they can't sync until one is.
+    pub gated_maps_without_character: Vec<UiMapId>,
 }
 
 /// How far a character's login has got, in the [`Characters`] topic.
@@ -501,6 +519,10 @@ pub struct CharacterEntry {
     /// One per map, in the `maps` topic's order. While a switch is on, the
     /// character's jumps are auto-mapped into that map.
     pub switches: Vec<MapSwitch>,
+    /// Whether the character holds a gate login (ADR 0014), the second EVE
+    /// login that proves it to members of gated maps. Only looked for once
+    /// it is switched on, or about to be, for a gated map.
+    pub gate_login: bool,
 }
 
 /// A character's switch for one map.
@@ -508,6 +530,13 @@ pub struct CharacterEntry {
 pub struct MapSwitch {
     pub map_id: UiMapId,
     pub on: bool,
+    /// Whether the map is gated: the character is checked against its
+    /// access policy before it can be switched on.
+    pub gated: bool,
+    /// For a gated map, the character's last check against its policy, from
+    /// the map's affiliation cache; `null` until it has been checked, and
+    /// for an ungated map.
+    pub check: Option<CheckVerdict>,
 }
 
 /// How a character is doing. Trouble is state, not a notice, so it stays

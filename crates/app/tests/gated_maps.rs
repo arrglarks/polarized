@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use polarized_app::topic::{
     CharacterCheck, CharacterId, CheckVerdict, EntityName, GatePreview, GateRefusal, InvitePreview,
-    Notice, PolicyEntity, PolicyIds, PolicyKind, PolicyName, UiMapId,
+    Notice, PolicyEntity, PolicyIds, PolicyKind, PolicyName, SwitchOutcome, UiMapId,
 };
 use polarized_app::{
     Clipboard, ErrorKind, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent,
@@ -509,11 +509,17 @@ async fn night_ops_with_two_characters(setup: &Setup, dir: &Path) -> (Shell<Reco
         .create_gated_map("Night Ops".into(), policy(&[CORP, NPC_CORP], &[]))
         .await
         .unwrap();
-    for character in [ARR, BEE] {
+    for (character, name) in [(ARR, "Arr Glarks"), (BEE, "Bee Scout")] {
+        setup.sso.will_log_in(character, name);
         shell
+            .gate_login_character(CharacterId(character))
+            .await
+            .unwrap();
+        let outcome = shell
             .set_character_switch(CharacterId(character), map.clone(), true)
             .await
             .unwrap();
+        assert_eq!(outcome, SwitchOutcome::Switched);
     }
     (shell, map)
 }

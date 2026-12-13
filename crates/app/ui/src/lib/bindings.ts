@@ -60,6 +60,17 @@ export const commands = {
 	 */
 	setCharacterSwitch: (characterId: CharacterId, mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<SwitchOutcome>("set_character_switch", { characterId, mapId, on }, options),
 	/**
+	 *  Switches a character off for a gated map though it is the last one on
+	 *  there, after the user said yes to `NeedsLastOffConfirmation`.
+	 */
+	switchOffLastCharacter: (characterId: CharacterId, mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<SwitchOutcome>("switch_off_last_character", { characterId, mapId }, options),
+	/**
+	 *  Runs a character's gate login: a second EVE SSO login with no scopes,
+	 *  which proves the character to members of gated maps. Asked for by a
+	 *  `NeedsGateLogin`; switch the character on again afterwards.
+	 */
+	gateLoginCharacter: (characterId: CharacterId, options?: InvokeOptions) => __TAURI_INVOKE<null>("gate_login_character", { characterId }, options),
+	/**
 	 *  Records that the user is fine with characters switched on in more than
 	 *  one map (shared characters). Asked once, after a `NeedsConfirmation`.
 	 */
@@ -295,6 +306,12 @@ export type CharacterEntry = {
 	 *  character's jumps are auto-mapped into that map.
 	 */
 	switches: MapSwitch[],
+	/**
+	 *  Whether the character holds a gate login (ADR 0014), the second EVE
+	 *  login that proves it to members of gated maps. Only looked for once
+	 *  it is switched on, or about to be, for a gated map.
+	 */
+	gate_login: boolean,
 };
 
 /**
@@ -330,6 +347,11 @@ export type Characters = {
 	 *  running.
 	 */
 	login: LoginPhase | null,
+	/**
+	 *  Gated maps with no character switched on, in the `maps` topic's
+	 *  order: they can't sync until one is.
+	 */
+	gated_maps_without_character: MapId[],
 };
 
 /**  Whether a character passes an access policy. */
@@ -657,6 +679,17 @@ export type MapId = string;
 export type MapSwitch = {
 	map_id: MapId,
 	on: boolean,
+	/**
+	 *  Whether the map is gated: the character is checked against its
+	 *  access policy before it can be switched on.
+	 */
+	gated: boolean,
+	/**
+	 *  For a gated map, the character's last check against its policy, from
+	 *  the map's affiliation cache; `null` until it has been checked, and
+	 *  for an ungated map.
+	 */
+	check: CheckVerdict | null,
 };
 
 /**  One map as the map view draws it. */
@@ -1161,7 +1194,30 @@ export type SwitchOutcome =
  *  could tell they are the same installation's (ADR 0003). Ask, and on
  *  yes call `confirm_shared_characters` and switch again.
  */
-{ kind: "NeedsConfirmation"; character: string; maps: string[] };
+{ kind: "NeedsConfirmation"; character: string; maps: string[] } | 
+/**
+ *  Nothing changed: `character` isn't in a corporation or alliance the
+ *  gated map `map` (by name) allows, so it can't be switched on.
+ */
+{ kind: "NotAllowed"; character: string; map: string } | 
+/**
+ *  Nothing changed: `character` couldn't be checked against the gated
+ *  map `map`'s policy, because ESI can't be reached and no recent check
+ *  applies. Trying again later may work.
+ */
+{ kind: "Unverifiable"; character: string; map: string } | 
+/**
+ *  Nothing changed: `character` passes the gated map `map`'s policy, but
+ *  has no gate login yet. Run `gate_login_character`, then switch again.
+ */
+{ kind: "NeedsGateLogin"; character: string; map: string } | 
+/**
+ *  Nothing changed: `character` is the last one switched on for the
+ *  gated map `map`, and switching it off disconnects this member from
+ *  it (the local copy is kept). Ask, and on yes call
+ *  `switch_off_last_character`.
+ */
+{ kind: "NeedsLastOffConfirmation"; character: string; map: string };
 
 /**  What a system's card shows. */
 export type SystemCard = {
