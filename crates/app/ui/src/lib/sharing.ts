@@ -11,6 +11,7 @@ import type {
   GateCharacterLine,
   GateStanding,
   MapEntry,
+  MapId,
   PeerLine,
   PeerRefusal,
   TorState,
@@ -144,7 +145,7 @@ export function mapRefusalText(refusal: PeerRefusal): string {
  */
 export function waitingTroubleText(
   map: MapEntry,
-  gatedMapsWithoutCharacter: string[],
+  gatedMapsWithoutCharacter: MapId[],
 ): string | null {
   if (gatedMapsWithoutCharacter.includes(map.map_id)) {
     return gatedWithoutCharacterText(map.name);

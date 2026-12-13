@@ -30,7 +30,7 @@
 //! SSO), and refuses with a [`GateReason`] when none of the peer's
 //! characters pass. `Gate` frames are capped at [`MAX_GATE_FRAME`] bytes.
 //! A side with no token to show never shows an empty set: it ends the
-//! handshake there ([`Refusal::NoGateTokens`] on its side), and the peer
+//! handshake there ([`Refusal::NoGateToken`] on its side), and the peer
 //! sees an ordinary failed handshake.
 
 use std::fmt;
@@ -158,7 +158,7 @@ impl fmt::Display for GateReason {
 /// implements it on top of ESI and SSO; this crate only moves the tokens.
 pub trait GateStep: Send {
     /// This member's gate tokens, one per gate character that could get
-    /// one. None ends the handshake with [`Refusal::NoGateTokens`] before
+    /// one. None ends the handshake with [`Refusal::NoGateToken`] before
     /// any is shown.
     fn tokens(&mut self) -> BoxFuture<'_, Vec<String>>;
 
@@ -348,7 +348,7 @@ pub enum Refusal {
     GateRefusedPeer(GateReason),
     /// This member had no gate token to show, so it ended the handshake
     /// before showing any. The peer isn't told why.
-    NoGateTokens,
+    NoGateToken,
 }
 
 impl Refusal {
@@ -408,7 +408,7 @@ impl fmt::Display for HandshakeError {
                 Refusal::GateRefusedPeer(reason) => {
                     write!(f, "we refused the peer's gate characters: {reason}")
                 }
-                Refusal::NoGateTokens => f.write_str("we had no gate token to show"),
+                Refusal::NoGateToken => f.write_str("we had no gate token to show"),
             },
         }
     }
@@ -493,7 +493,7 @@ where
 }
 
 /// This member's gate tokens for a handshake with `peer`, or
-/// [`Refusal::NoGateTokens`] if it has none to show.
+/// [`Refusal::NoGateToken`] if it has none to show.
 async fn own_tokens(
     gate: &mut dyn GateStep,
     peer: OnionAddr,
@@ -502,7 +502,7 @@ async fn own_tokens(
     if tokens.is_empty() {
         return Err(HandshakeError::Refused {
             peer,
-            refusal: Refusal::NoGateTokens,
+            refusal: Refusal::NoGateToken,
         });
     }
     Ok(tokens)

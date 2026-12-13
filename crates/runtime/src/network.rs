@@ -1005,7 +1005,7 @@ impl From<Refusal> for RefusalReason {
             }
             Refusal::GateRefusedUs(reason) => RefusalReason::OurCharactersRefused(reason),
             Refusal::GateRefusedPeer(reason) => RefusalReason::TheirCharactersRefused(reason),
-            Refusal::NoGateTokens => RefusalReason::NoGateToken,
+            Refusal::NoGateToken => RefusalReason::NoGateToken,
         }
     }
 }

@@ -792,7 +792,7 @@ async fn a_dialer_with_no_gate_token_ends_the_handshake_without_showing_an_empty
     assert!(
         matches!(
             &dialed,
-            Err(HandshakeError::Refused { peer, refusal: Refusal::NoGateTokens })
+            Err(HandshakeError::Refused { peer, refusal: Refusal::NoGateToken })
                 if peer == l.membership.onion_addr()
         ),
         "{dialed:?}"
@@ -819,7 +819,7 @@ async fn a_listener_with_no_gate_token_ends_the_handshake_without_showing_an_emp
     assert!(
         matches!(
             &accepted,
-            Err(HandshakeError::Refused { peer, refusal: Refusal::NoGateTokens })
+            Err(HandshakeError::Refused { peer, refusal: Refusal::NoGateToken })
                 if peer == d.membership.onion_addr()
         ),
         "{accepted:?}"
