@@ -3,7 +3,6 @@
 //! is shared between maps.
 
 use super::*;
-use crate::affiliation::EsiAffiliations;
 use crate::topic::CheckVerdict;
 
 impl<S: Sink> Shell<S> {
@@ -189,7 +188,7 @@ impl<S: Sink> Shell<S> {
         if characters.is_empty() {
             return BTreeMap::new();
         }
-        let lookup = EsiAffiliations(&self.shared.poller);
+        let lookup = EsiAffiliations(&*self.shared.poller);
         let checked = match member
             .check_affiliations(&lookup, characters, SystemTime::now())
             .await

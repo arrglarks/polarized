@@ -46,12 +46,12 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_esi::{
-    Browser, CharacterStatus, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig,
-    SystemBrowser,
+    Browser, CharacterStatus, Characters, EsiConfig, GateVerifier, Keychain, OsKeychain, Poller,
+    SsoConfig, SystemBrowser,
 };
 use polarized_runtime::{
     Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
@@ -63,9 +63,11 @@ use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
+use crate::affiliation::EsiAffiliations;
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
+use crate::gate_services::AppGate;
 use crate::map_view;
 use crate::topic::{
     self, CharacterEntry, CharacterId, MapEntry, MapSwitch, Notice, PolicyIds, PresenceEntry,
@@ -147,8 +149,11 @@ pub struct Shell<S> {
 /// What the background tasks share with the commands.
 struct Shared<S> {
     installation: Installation,
-    characters: Characters,
-    poller: Poller,
+    /// Shared with the gated maps' gate services (`gate_services`), which
+    /// hand out the characters' gate tokens.
+    characters: Arc<Characters>,
+    /// Shared with the gated maps' gate services, for affiliation lookups.
+    poller: Arc<Poller>,
     /// The user has confirmed that characters may be switched on in more
     /// than one map (shared characters).
     sharing_confirmed: AtomicBool,
@@ -278,8 +283,17 @@ impl<S: Sink> Shell<S> {
             network,
             combine_window,
         } = options;
-        let installation = Installation::open(data_dir, network.transport).await?;
-        let characters = Characters::new(
+        let poller = Arc::new(Poller::new(login.esi));
+        // The characters are listed in installation data, so they can only
+        // be handed to the gate services once the installation is open.
+        let gate_characters = Arc::new(OnceLock::new());
+        let gate = AppGate {
+            characters: gate_characters.clone(),
+            verifier: GateVerifier::new(&login.config),
+            affiliations: EsiAffiliations(poller.clone()),
+        };
+        let installation = Installation::open_with_gate(data_dir, network.transport, gate).await?;
+        let characters = Arc::new(Characters::new(
             login.config,
             login.keychain,
             login.browser,
@@ -287,7 +301,8 @@ impl<S: Sink> Shell<S> {
                 .characters()
                 .into_iter()
                 .map(|c| (c.id, c.name)),
-        );
+        ));
+        let _ = gate_characters.set(characters.clone());
         let mut model = Model {
             tor: TorState::from(*network.tor.borrow()),
             ..Model::default()
@@ -324,7 +339,7 @@ impl<S: Sink> Shell<S> {
         let shared = Arc::new(Shared {
             installation,
             characters,
-            poller: Poller::new(login.esi),
+            poller,
             sharing_confirmed,
             sink,
             model: Mutex::new(model),

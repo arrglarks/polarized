@@ -44,6 +44,7 @@ mod commands;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod error;
+mod gate_services;
 mod map_view;
 mod shell;
 pub mod topic;
