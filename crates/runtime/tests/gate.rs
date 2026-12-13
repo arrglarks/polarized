@@ -858,6 +858,18 @@ async fn a_lapsed_token_drops_its_character_and_then_the_peer() {
     let addr_b = address(&map_b).await;
     let bad = RefusalReason::TheirCharactersRefused(GateReason::BadToken);
     wait_for_refusal(&map_a, &addr_b, bad).await;
+    // Reported as a drop, as a re-check's drop is.
+    let dropped = common::next_matching(&mut status_a, "B to be dropped", |s| {
+        matches!(s, Status::PeerDropped { .. })
+    })
+    .await;
+    assert_eq!(
+        dropped,
+        Status::PeerDropped {
+            peer: addr_b.clone(),
+            reason: GateReason::BadToken,
+        }
+    );
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }

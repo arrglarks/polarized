@@ -774,6 +774,10 @@ async fn session(
                     match change {
                         Change::NonePass => {
                             let reason = GateReason::BadToken;
+                            member.report(Status::PeerDropped {
+                                peer: peer.clone(),
+                                reason,
+                            });
                             return Some(RefusalReason::TheirCharactersRefused(reason));
                         }
                         Change::Passing => {
