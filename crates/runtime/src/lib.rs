@@ -75,6 +75,15 @@
 //!   asks the transport to forget it and deletes `maps/<map_id>/`. Nothing is
 //!   announced to the other members, apart from an empty presence snapshot.
 //!
+//! # Gated maps
+//!
+//! [`AffiliationCache`] is a map's cache of its characters' corporations and
+//! alliances (spec #185 §3), in `maps/<map_id>/affiliations.json`. Its
+//! [`check`](AffiliationCache::check) tests characters against the access
+//! policy ([`AccessCheck`]), asking the [`AffiliationLookup`] (ESI, from the
+//! app) only about characters without a fresh entry, and keeps passing a
+//! character checked under [`AFFILIATION_GRACE`] ago while ESI is down.
+//!
 //! # Presence
 //!
 //! Members show each other their characters (Decide: presence, #30), in
@@ -104,11 +113,16 @@ use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, ReadError};
 use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecret};
 use tokio::task::JoinHandle;
 
+mod affiliation;
 mod member;
 mod network;
 mod offline;
 mod presence;
 
+pub use affiliation::{
+    AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AccessCheck, AffiliationCache, AffiliationLookup,
+    CachedAffiliation, CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
+};
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::REDIAL_INTERVAL;
 pub use offline::Offline;
