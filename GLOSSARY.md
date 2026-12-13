@@ -151,12 +151,28 @@ A member as seen from the network: the other end of a sync session.
 _Avoid_: Node, client (when meaning a member)
 
 **Known peer**:
-A member that another member will try to reach for a map: one listed in its invite, or one it has already connected to.
+A member that another member will try to reach for a map: one listed in its invite, or one it has already connected to (in a gated map, connected to and seen pass the gate).
 _Avoid_: Contact, bootstrap node
 
 **Invite**:
 The text a member sends privately to let someone join a map. It contains the map's secret, so anyone who sees it can join until the members move to a new map.
 _Avoid_: Link, code, token
+
+**Gated map**:
+A map whose members must each show characters in an allowed corporation or alliance, as well as hold its secret. Whether a map is gated, and what it allows, is fixed when the map is created.
+_Avoid_: Private map, restricted map, corp map
+
+**Access policy**:
+The corporations and alliances a gated map allows. It is part of the map's identity, so changing it means moving to a new map.
+_Avoid_: Allow-list (when meaning the policy as a whole), ACL, whitelist
+
+**Gate character**:
+A character switched on for a gated map. It must be in the map's access policy, and it is shown to every member and proven to each of them.
+_Avoid_: Main, proof character
+
+**Gate login**:
+A character's second EVE login, which proves to peers who the character is and grants no access to anything. It is separate from the login the app tracks the character with.
+_Avoid_: Auth token, gate token (when meaning the login rather than one token from it)
 
 **Membership handshake**:
 The exchange at the start of every connection where both peers prove they hold the map's secret without revealing it, and check they are on the same epoch, before any part of the map is sent.
