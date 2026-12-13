@@ -78,6 +78,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::cancel_login,
             commands::logout_character,
             commands::set_character_switch,
+            commands::switch_off_last_character,
+            commands::gate_login_character,
             commands::confirm_shared_characters,
             commands::get_presence,
             commands::get_active_map_view,

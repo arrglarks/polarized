@@ -3,6 +3,8 @@
 //! is shared between maps.
 
 use super::*;
+use crate::affiliation::EsiAffiliations;
+use crate::topic::CheckVerdict;
 
 impl<S: Sink> Shell<S> {
     /// The `characters` topic's current value.
@@ -19,6 +21,16 @@ impl<S: Sink> Shell<S> {
     /// [`confirm_shared_characters`](Self::confirm_shared_characters)),
     /// nothing changes and [`SwitchOutcome::NeedsConfirmation`] says which
     /// maps it would be on in.
+    ///
+    /// For a gated map (ADR 0014, spec #185 §7), switching on first checks
+    /// the character against the map's access policy through the map's
+    /// affiliation cache, so a recent check still counts while ESI is down,
+    /// and then needs the character's gate login: until both pass, nothing
+    /// changes and the outcome says why ([`SwitchOutcome::NotAllowed`],
+    /// [`SwitchOutcome::Unverifiable`], [`SwitchOutcome::NeedsGateLogin`]).
+    /// Switching off the last character on a gated map disconnects from it,
+    /// so it is only asked about ([`SwitchOutcome::NeedsLastOffConfirmation`]);
+    /// [`switch_off_last_character`](Self::switch_off_last_character) does it.
     pub async fn set_character_switch(
         &self,
         character_id: CharacterId,
@@ -58,11 +70,186 @@ impl<S: Sink> Shell<S> {
                 });
             }
         }
+        if member.policy().is_some() && on != member.is_switched_on(id) {
+            let map = self.model().names.get(&member.map_id()).cloned();
+            let map = map.unwrap_or_default();
+            let name = character.name;
+            if on {
+                let verdicts = self.check_gate_characters(&member, &[id]).await;
+                match verdicts.get(&id) {
+                    Some(CheckVerdict::Passes) => {}
+                    Some(CheckVerdict::NotAllowed) => {
+                        return Ok(SwitchOutcome::NotAllowed {
+                            character: name,
+                            map,
+                        });
+                    }
+                    Some(CheckVerdict::Unverifiable) | None => {
+                        return Ok(SwitchOutcome::Unverifiable {
+                            character: name,
+                            map,
+                        });
+                    }
+                }
+                if !self.has_gate_login(id).await? {
+                    return Ok(SwitchOutcome::NeedsGateLogin {
+                        character: name,
+                        map,
+                    });
+                }
+            } else if self.is_last_on(&member, id) {
+                return Ok(SwitchOutcome::NeedsLastOffConfirmation {
+                    character: name,
+                    map,
+                });
+            }
+        }
+        self.switch(&member, id, on).await
+    }
+
+    /// Switches `character_id` off for the gated map `map_id` though it is
+    /// the last character switched on there, once the user has said yes to
+    /// [`SwitchOutcome::NeedsLastOffConfirmation`]. This member then keeps
+    /// its copy of the map but gets no new updates.
+    pub async fn switch_off_last_character(
+        &self,
+        character_id: CharacterId,
+        map_id: UiMapId,
+    ) -> Result<SwitchOutcome, CommandError> {
+        let CharacterId(id) = character_id;
+        let member = self.member(&map_id)?;
+        if !self.character_ids().contains(&id) {
+            return Err(unknown_character(id));
+        }
+        self.switch(&member, id, false).await
+    }
+
+    /// Runs `character_id`'s gate login (ADR 0014): a second EVE SSO login
+    /// with no scopes, which proves the character to members of gated maps
+    /// and grants no access. It is kept in the OS keychain apart from the
+    /// character's tracking login. The `characters` topic's `login` follows
+    /// it like any login.
+    pub async fn gate_login_character(
+        &self,
+        character_id: CharacterId,
+    ) -> Result<(), CommandError> {
+        let CharacterId(id) = character_id;
+        if !self.character_ids().contains(&id) {
+            return Err(unknown_character(id));
+        }
+        self.shared.characters.gate_login(id).await?;
+        let mut model = self.model();
+        model.gate_logins.insert(id);
+        self.shared.push_characters(&model);
+        Ok(())
+    }
+
+    /// Sets the switch and tells the UI.
+    async fn switch(
+        &self,
+        member: &Member,
+        id: u64,
+        on: bool,
+    ) -> Result<SwitchOutcome, CommandError> {
         member.set_switch(id, on).await?;
         self.push_characters();
         self.shared.view_changed.notify_one();
         self.shared.presence_may_have_changed();
         Ok(SwitchOutcome::Switched)
+    }
+
+    /// Whether `id` is the only listed character switched on for `member`'s
+    /// map.
+    fn is_last_on(&self, member: &Member, id: u64) -> bool {
+        self.character_ids()
+            .into_iter()
+            .filter(|c| member.is_switched_on(*c))
+            .all(|c| c == id)
+    }
+
+    /// The IDs of the characters logged in on this installation.
+    pub(super) fn character_ids(&self) -> Vec<u64> {
+        self.shared
+            .characters
+            .list()
+            .into_iter()
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// Checks `characters` against gated map `member`'s access policy now,
+    /// through its affiliation cache, and shows the verdicts in the
+    /// `characters` topic. Empty for an ungated map, or if the cache can't
+    /// be read or saved (reported as a background failure).
+    pub(super) async fn check_gate_characters(
+        &self,
+        member: &Member,
+        characters: &[u64],
+    ) -> BTreeMap<u64, CheckVerdict> {
+        if characters.is_empty() {
+            return BTreeMap::new();
+        }
+        let lookup = EsiAffiliations(&self.shared.poller);
+        let checked = match member
+            .check_affiliations(&lookup, characters, SystemTime::now())
+            .await
+        {
+            Ok(Some(checked)) => checked,
+            Ok(None) => return BTreeMap::new(),
+            Err(e) => {
+                self.sink().emit(&Notice::BackgroundFailure {
+                    message: format!("characters couldn't be checked for a gated map: {e}"),
+                });
+                return BTreeMap::new();
+            }
+        };
+        let verdicts: BTreeMap<u64, CheckVerdict> = checked
+            .into_iter()
+            .map(|(id, c)| (id, c.verdict.into()))
+            .collect();
+        let mut model = self.model();
+        for (id, verdict) in &verdicts {
+            model.gate_checks.insert((member.map_id(), *id), *verdict);
+        }
+        self.shared.push_characters(&model);
+        verdicts
+    }
+
+    /// Checks `characters` against every gated map's access policy, and
+    /// finds which of those switched on for one hold a gate login.
+    async fn check_all_gated(&self, characters: &[u64]) {
+        let gated: Vec<Member> = self
+            .shared
+            .installation
+            .members()
+            .into_iter()
+            .filter(|m| m.policy().is_some())
+            .collect();
+        for member in &gated {
+            self.check_gate_characters(member, characters).await;
+        }
+        for id in characters {
+            if gated.iter().any(|m| m.is_switched_on(*id)) {
+                // Keychain trouble shows when the gate login is next needed.
+                let _ = self.has_gate_login(*id).await;
+            }
+        }
+    }
+
+    /// Whether `id` holds a gate login, as the keychain says. Remembered
+    /// for the `characters` topic.
+    async fn has_gate_login(&self, id: u64) -> Result<bool, CommandError> {
+        let has = self.shared.characters.has_gate_login(id).await?;
+        let mut model = self.model();
+        let changed = if has {
+            model.gate_logins.insert(id)
+        } else {
+            model.gate_logins.remove(&id)
+        };
+        if changed {
+            self.shared.push_characters(&model);
+        }
+        Ok(has)
     }
 
     /// Records, for good, that the user is fine with characters switched on
@@ -129,6 +316,7 @@ impl<S: Sink> Shell<S> {
         if !listed {
             self.switch_on_in_one_map(logged_in.id).await?;
         }
+        self.check_all_gated(&[logged_in.id]).await;
         let entry = {
             let model = self.model();
             self.shared.push_characters(&model);
@@ -162,6 +350,8 @@ impl<S: Sink> Shell<S> {
             let mut model = self.model();
             model.heard.remove(&id);
             model.last_jump.remove(&id);
+            model.gate_logins.remove(&id);
+            model.gate_checks.retain(|(_, c), _| *c != id);
             self.shared.push_characters(&model);
         }
         self.shared.view_changed.notify_one();
@@ -181,6 +371,7 @@ impl<S: Sink> Shell<S> {
         self.push_characters();
         // A login found expired is no longer shared with peers (#61).
         self.shared.presence_may_have_changed();
+        self.check_all_gated(&self.character_ids()).await;
     }
 
     /// Leaves `character` switched on in exactly one map, if there are any:
@@ -216,14 +407,22 @@ impl<S: Sink> Shell<S> {
 impl<S: Sink> Shared<S> {
     /// The `characters` topic, with switches in the order of `model`'s maps.
     pub(super) fn characters_topic(&self, model: &Model) -> topic::Characters {
+        let characters = self.characters.list();
+        let gated_maps_without_character = model
+            .in_order()
+            .into_iter()
+            .filter_map(|(id, _)| self.installation.member(id))
+            .filter(|m| m.policy().is_some())
+            .filter(|m| !characters.iter().any(|c| m.is_switched_on(c.id)))
+            .map(|m| m.map_id().into())
+            .collect();
         topic::Characters {
-            characters: self
-                .characters
-                .list()
+            characters: characters
                 .into_iter()
                 .map(|c| self.entry(model, c))
                 .collect(),
             login: self.characters.login_phase().map(Into::into),
+            gated_maps_without_character,
         }
     }
 
@@ -233,14 +432,22 @@ impl<S: Sink> Shared<S> {
             .into_iter()
             .filter_map(|(id, _)| {
                 let member = self.installation.member(id)?;
+                let gated = member.policy().is_some();
                 Some(MapSwitch {
                     map_id: id.into(),
                     on: member.is_switched_on(c.id),
+                    gated,
+                    check: model
+                        .gate_checks
+                        .get(&(id, c.id))
+                        .copied()
+                        .filter(|_| gated),
                 })
             })
             .collect();
         CharacterEntry {
             character_id: CharacterId(c.id),
+            gate_login: model.gate_logins.contains(&c.id),
             name: c.name,
             status: c.status.into(),
             switches,

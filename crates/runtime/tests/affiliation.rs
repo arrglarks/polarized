@@ -11,7 +11,8 @@ use polarized_esi::Poller;
 use polarized_esi::fake::FakeSso;
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AccessPolicy, AffiliationCache, AffiliationLookup,
-    BoxFuture, CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
+    BoxFuture, CharacterAffiliation, Checked, Installation, LookedUp, LookupUnreachable, Offline,
+    Verdict,
 };
 
 const ARR: u64 = 2112625428;
@@ -381,4 +382,60 @@ async fn an_entry_stays_fresh_until_esi_s_expires_if_that_is_later() {
     );
     assert!(cache.is_fresh(ARR, now + mins(90)));
     assert!(!cache.is_fresh(BEE, now + mins(90)));
+}
+
+/// A gated map's member checks characters through its own cache, so a later
+/// check made while ESI is down rests on the earlier one.
+#[tokio::test]
+async fn a_gated_map_checks_characters_through_its_own_cache() {
+    let setup = Setup::new().await;
+    setup.sso.set_affiliation(ARR, CORP, None);
+    setup.sso.set_affiliation(BEE, OTHER_CORP, None);
+    let data = tempfile::tempdir().unwrap();
+    let installation = Installation::open(data.path(), Offline).await.unwrap();
+    let member = installation
+        .create_gated_map_for(
+            polarized_runtime::MapName::new("Chain".to_owned()).unwrap(),
+            corp_policy(),
+            &[],
+        )
+        .await
+        .unwrap();
+
+    let first = member
+        .check_affiliations(&setup.esi, &[ARR, BEE], setup.start)
+        .await
+        .unwrap()
+        .unwrap();
+    setup.sso.set_public_down(true);
+    let later = member
+        .check_affiliations(&setup.esi, &[ARR], setup.start + hours(5))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(first[&ARR].verdict, Verdict::Passes);
+    assert_eq!(first[&BEE].verdict, Verdict::NotAllowed);
+    assert_eq!(later[&ARR].verdict, Verdict::Passes);
+    assert!(later[&ARR].in_grace, "ESI was down: the 5 h old check");
+    assert_eq!(setup.lookups().len(), 2);
+}
+
+#[tokio::test]
+async fn an_ungated_map_has_no_affiliations_to_check() {
+    let setup = Setup::new().await;
+    let data = tempfile::tempdir().unwrap();
+    let installation = Installation::open(data.path(), Offline).await.unwrap();
+    let member = installation
+        .create_map(polarized_runtime::MapName::new("Chain".to_owned()).unwrap())
+        .await
+        .unwrap();
+
+    let checked = member
+        .check_affiliations(&setup.esi, &[ARR], setup.start)
+        .await
+        .unwrap();
+
+    assert_eq!(checked, None);
+    assert!(setup.lookups().is_empty());
 }

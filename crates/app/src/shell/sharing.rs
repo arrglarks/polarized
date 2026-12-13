@@ -101,6 +101,8 @@ impl<S: Sink> Shell<S> {
             self.shared.push_characters(&model);
         }
         if gated {
+            self.check_gate_characters(&member, &self.character_ids())
+                .await;
             // Characters start switched off, and only one that passes the
             // policy can be switched on: until then the map can't arrive.
             self.sink().emit(&Notice::GatedMapJoined {

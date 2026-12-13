@@ -198,6 +198,11 @@ struct Model {
     undo: Option<undo::UndoRecord>,
     /// The last undo token handed out.
     undo_tokens: u32,
+    /// Each character's last check against each gated map's access policy,
+    /// by map and character.
+    gate_checks: BTreeMap<(MapId, u64), topic::CheckVerdict>,
+    /// The characters known to hold a gate login.
+    gate_logins: BTreeSet<u64>,
 }
 
 /// A selection picked by hand. It lasts until a character switched on for
@@ -416,6 +421,8 @@ impl<S: Sink> Shell<S> {
             .create_gated_map_for(name.clone(), policy, &[])
             .await?;
         let id = self.created(&member, &name).await;
+        self.check_gate_characters(&member, &self.character_ids())
+            .await;
         self.sink().emit(&Notice::GatedMapCreated {
             map_id: id.clone(),
             name: name.to_string(),
