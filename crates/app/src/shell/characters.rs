@@ -150,10 +150,7 @@ impl<S: Sink> Shell<S> {
         id: u64,
         on: bool,
     ) -> Result<SwitchOutcome, CommandError> {
-        member.set_switch(id, on).await?;
-        self.push_characters();
-        self.shared.view_changed.notify_one();
-        self.shared.presence_may_have_changed();
+        self.shared.set_switch(member, id, on).await?;
         Ok(SwitchOutcome::Switched)
     }
 
@@ -404,6 +401,22 @@ impl<S: Sink> Shell<S> {
 }
 
 impl<S: Sink> Shared<S> {
+    /// Switches `character` on or off for `member`'s map and pushes what
+    /// that changes: the one local switch path, for the command and for a
+    /// character a gated map's re-check found outside its policy.
+    pub(super) async fn set_switch(
+        &self,
+        member: &Member,
+        character: u64,
+        on: bool,
+    ) -> Result<(), MemberError> {
+        member.set_switch(character, on).await?;
+        self.push_characters(&self.model());
+        self.view_changed.notify_one();
+        self.presence_may_have_changed();
+        Ok(())
+    }
+
     /// The `characters` topic, with switches in the order of `model`'s maps.
     pub(super) fn characters_topic(&self, model: &Model) -> topic::Characters {
         let characters = self.characters.list();

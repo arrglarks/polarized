@@ -1,5 +1,4 @@
-//! Framing of peer messages after `Accept` (`proto_version` 1, and 2 for
-//! gated maps, which add the gate frames).
+//! Framing of peer messages after `Accept` (`proto_version` 1 and 2).
 //!
 //! Each frame is a big-endian `u32` body length, then the body: a postcard
 //! encoded [`PeerMsg`]. Every incoming frame is untrusted (security invariant
@@ -14,6 +13,8 @@ use std::io;
 use polarized_core::SystemId;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+use crate::GateReason;
 
 /// The largest Automerge sync message (Automerge may send the whole document
 /// in one message).
@@ -30,10 +31,14 @@ const MAX_GATE_TOKEN_FRAME: usize = 1 + 2 + MAX_GATE_TOKEN_BYTES;
 /// Type byte and a `u64` varint.
 const MAX_GATE_FORGET_FRAME: usize = 1 + 10;
 
+/// The largest frame body carrying a [`PeerMsg::GateDrop`].
+const MAX_GATE_DROP_FRAME: usize = 16;
+
 const TAG_SYNC: u8 = 0;
 const TAG_PRESENCE: u8 = 1;
-const TAG_GATE_TOKEN: u8 = 2;
-const TAG_GATE_FORGET: u8 = 3;
+const TAG_GATE_DROP: u8 = 2;
+const TAG_GATE_TOKEN: u8 = 3;
+const TAG_GATE_FORGET: u8 = 4;
 
 /// A message between two members after the handshake.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,6 +48,9 @@ pub enum PeerMsg {
     /// The sender's presence, replacing its previous snapshot. At most
     /// [`MAX_PRESENCE_FRAME`] encoded. Rate limiting is the caller's job.
     Presence(PresenceSnapshot),
+    /// In a gated map, none of the receiver's gate characters pass any more
+    /// (spec #185 §5.4): the sender closes the session after this.
+    GateDrop(GateReason),
     /// Gated maps only: a gate token for one of the sender's gate
     /// characters, renewing that character's token or adding a character
     /// just switched on (spec #185 §5.1). At most [`MAX_GATE_TOKEN_BYTES`].
@@ -127,6 +135,7 @@ fn max_for(tag: u8) -> Option<usize> {
     match tag {
         TAG_SYNC => Some(MAX_SYNC_FRAME),
         TAG_PRESENCE => Some(MAX_PRESENCE_FRAME),
+        TAG_GATE_DROP => Some(MAX_GATE_DROP_FRAME),
         TAG_GATE_TOKEN => Some(MAX_GATE_TOKEN_FRAME),
         TAG_GATE_FORGET => Some(MAX_GATE_FORGET_FRAME),
         _ => None,

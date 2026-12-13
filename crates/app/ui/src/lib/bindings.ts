@@ -802,7 +802,30 @@ systems: number; connections: number } |
  *  A gated map was joined. It can't arrive until a character that passes
  *  its access policy is switched on for it.
  */
-{ kind: "GatedMapJoined"; map_id: MapId; name: string };
+{ kind: "GatedMapJoined"; map_id: MapId; name: string } | 
+/**
+ *  In gated map `map`, a re-check found that none of a peer's
+ *  characters pass any more, so it was dropped (#194).
+ */
+{ kind: "PeerDropped"; map_id: MapId; map: string; 
+/**  The start of the peer's address. */
+peer: string; gate: GateRefusal } | 
+/**
+ *  This installation's `character` has left gated map `map`'s allowed
+ *  corporations and alliances, so it was switched off for it (#194).
+ */
+{ kind: "CharacterSwitchedOff"; map_id: MapId; map: string; character: string } | 
+/**
+ *  As [`CharacterSwitchedOff`](Self::CharacterSwitchedOff), and it was
+ *  the last character switched on for `map`: this installation is
+ *  disconnected from it, and keeps its copy.
+ */
+{ kind: "LastCharacterGone"; map_id: MapId; map: string; character: string } | 
+/**
+ *  EVE's servers couldn't be reached to re-check gated map `map`'s
+ *  characters. Those checked in the last 24 h keep passing.
+ */
+{ kind: "EsiUnreachableInGrace"; map_id: MapId; map: string };
 
 /**
  *  A connection whose end in a signature's system is still open, offered

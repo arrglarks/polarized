@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use polarized_core::SystemId;
 use polarized_net::{
-    CharacterPresence, FrameError, FrameReader, Location, MAX_GATE_TOKEN_BYTES, MAX_PRESENCE_FRAME,
-    MAX_SYNC_BYTES, PeerMsg, PresenceSnapshot, write_msg,
+    CharacterPresence, FrameError, FrameReader, GateReason, Location, MAX_GATE_TOKEN_BYTES,
+    MAX_PRESENCE_FRAME, MAX_SYNC_BYTES, PeerMsg, PresenceSnapshot, write_msg,
 };
 use tokio::io::{AsyncWriteExt, duplex};
 
@@ -53,6 +53,8 @@ async fn messages_round_trip() {
         PeerMsg::Sync(vec![1, 2, 3]),
         PeerMsg::Sync(Vec::new()),
         PeerMsg::Presence(PresenceSnapshot::default()),
+        PeerMsg::GateDrop(GateReason::NotAllowed),
+        PeerMsg::GateDrop(GateReason::Unverifiable),
         PeerMsg::GateToken {
             token: "eyJ.a.b".into(),
         },
@@ -106,6 +108,19 @@ async fn an_oversized_frame_header_is_refused_before_its_body_arrives() {
 }
 
 #[tokio::test]
+async fn a_gate_drop_is_a_small_frame_and_padding_is_refused() {
+    // The `GateDrop` tag, then `NotAllowed`, then one byte too many.
+    assert_eq!(
+        read_raw(frame(&[2, 1])).await.unwrap(),
+        PeerMsg::GateDrop(GateReason::NotAllowed)
+    );
+    assert!(matches!(
+        read_raw(frame(&[2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])).await,
+        Err(FrameError::TooLarge { .. })
+    ));
+}
+
+#[tokio::test]
 async fn presence_over_4_kib_is_refused() {
     let mut big = presence();
     big.characters[0].name = "x".repeat(MAX_PRESENCE_FRAME);
@@ -146,7 +161,7 @@ async fn gate_tokens_of_a_few_kib_go_through_and_bigger_ones_are_refused() {
 
     // A reader refuses an oversized one from its header and tag alone.
     let mut bytes = ((MAX_GATE_TOKEN_BYTES + 64) as u32).to_be_bytes().to_vec();
-    bytes.push(2); // GateToken tag, then nothing more
+    bytes.push(3); // GateToken tag, then nothing more
     assert!(matches!(
         read_raw(bytes).await,
         Err(FrameError::TooLarge { .. })
@@ -155,7 +170,7 @@ async fn gate_tokens_of_a_few_kib_go_through_and_bigger_ones_are_refused() {
 
 #[tokio::test]
 async fn an_unknown_message_type_is_refused() {
-    for tag in [9u8, 0x7f, 0x80] {
+    for tag in [5u8, 9, 0x7f, 0x80] {
         assert!(
             matches!(
                 read_raw(frame(&[tag, 0, 0])).await,
