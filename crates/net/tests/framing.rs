@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use polarized_core::SystemId;
 use polarized_net::{
-    CharacterPresence, FrameError, FrameReader, GateReason, Location, MAX_PRESENCE_FRAME,
-    MAX_SYNC_BYTES, PeerMsg, PresenceSnapshot, write_msg,
+    CharacterPresence, FrameError, FrameReader, GateReason, Location, MAX_GATE_TOKEN_BYTES,
+    MAX_PRESENCE_FRAME, MAX_SYNC_BYTES, PeerMsg, PresenceSnapshot, write_msg,
 };
 use tokio::io::{AsyncWriteExt, duplex};
 
@@ -55,6 +55,12 @@ async fn messages_round_trip() {
         PeerMsg::Presence(PresenceSnapshot::default()),
         PeerMsg::GateDrop(GateReason::NotAllowed),
         PeerMsg::GateDrop(GateReason::Unverifiable),
+        PeerMsg::GateToken {
+            token: "eyJ.a.b".into(),
+        },
+        PeerMsg::GateForget {
+            character_id: 2_112_000_001,
+        },
     ];
     let sent = msgs.clone();
     tokio::spawn(async move {
@@ -133,8 +139,38 @@ async fn presence_over_4_kib_is_refused() {
 }
 
 #[tokio::test]
+async fn gate_tokens_of_a_few_kib_go_through_and_bigger_ones_are_refused() {
+    let (mut a, b) = duplex(1 << 16);
+    let token = PeerMsg::GateToken {
+        token: "t".repeat(MAX_GATE_TOKEN_BYTES),
+    };
+    let sent = token.clone();
+    let writer = tokio::spawn(async move {
+        write_msg(&mut a, &sent).await.unwrap();
+        let too_big = PeerMsg::GateToken {
+            token: "t".repeat(MAX_GATE_TOKEN_BYTES + 1),
+        };
+        write_msg(&mut a, &too_big).await
+    });
+    let mut r = FrameReader::new(b);
+    assert_eq!(r.read().await.unwrap(), token);
+    assert!(matches!(
+        writer.await.unwrap(),
+        Err(FrameError::TooLarge { .. })
+    ));
+
+    // A reader refuses an oversized one from its header and tag alone.
+    let mut bytes = ((MAX_GATE_TOKEN_BYTES + 64) as u32).to_be_bytes().to_vec();
+    bytes.push(3); // GateToken tag, then nothing more
+    assert!(matches!(
+        read_raw(bytes).await,
+        Err(FrameError::TooLarge { .. })
+    ));
+}
+
+#[tokio::test]
 async fn an_unknown_message_type_is_refused() {
-    for tag in [3u8, 9, 0x7f, 0x80] {
+    for tag in [5u8, 9, 0x7f, 0x80] {
         assert!(
             matches!(
                 read_raw(frame(&[tag, 0, 0])).await,

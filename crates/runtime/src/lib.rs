@@ -93,6 +93,17 @@
 //! [`RefusalReason::TheirCharactersRefused`] on ours) and never becomes a
 //! known peer. Before `Accept`, only the affiliation cache is written.
 //!
+//! During the session (spec #185 §5), each side renews its tokens before
+//! they expire, and a character switched on or off with
+//! [`Member::set_switch`] reaches live peers (`GateToken`, `GateForget`)
+//! without a reconnect. Only a peer's characters that currently pass are
+//! shown in [`Member::presence`]; one whose token lapses is dropped, and a
+//! peer left with none is disconnected. Switching off a member's last gate
+//! character disconnects it from the map's peers, and it neither dials nor
+//! accepts them until one is switched on again; it keeps its copy. A peer's
+//! jumps reach the map as ordinary sync, with no character on them, so
+//! they can't be told apart per character.
+//!
 //! # Presence
 //!
 //! Members show each other their characters (Decide: presence, #30), in
@@ -136,7 +147,8 @@ pub use affiliation::{
 };
 pub use dropped::{DROPPED_REDIAL, DroppedPeer, FORGET_AFTER};
 pub use gate::{
-    GATE_CHECK_TIMEOUT, GATE_TOKENS_TIMEOUT, GateServices, GateTokenCheck, TokenRejected,
+    GATE_CHECK_TIMEOUT, GATE_RENEW_BEFORE, GATE_TOKEN_SKEW, GATE_TOKENS_TIMEOUT, GateServices,
+    GateTokenCheck, OwnToken, TokenRejected, VerifiedToken,
 };
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::REDIAL_INTERVAL;

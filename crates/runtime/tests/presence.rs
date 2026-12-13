@@ -134,13 +134,13 @@ impl FakePeer {
         }
     }
 
-    /// The next message, skipping sync. `None` once the member closed the
+    /// The next presence snapshot, skipping the rest. `None` once the member closed the
     /// stream.
     async fn next_presence(&mut self) -> Option<PresenceSnapshot> {
         loop {
             match self.reader.read().await {
                 Ok(PeerMsg::Presence(snapshot)) => return Some(snapshot),
-                Ok(PeerMsg::Sync(_) | PeerMsg::GateDrop(_)) => {}
+                Ok(_) => {}
                 Err(_) => return None,
             }
         }
