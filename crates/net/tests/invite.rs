@@ -1,4 +1,4 @@
-use polarized_core::{MapId, MapName};
+use polarized_core::{AccessPolicy, InvalidAccessPolicy, MapId, MapName};
 use polarized_net::{Invite, InviteError, MapSecret, OnionAddr};
 
 fn addr(n: u8) -> OnionAddr {
@@ -97,7 +97,7 @@ fn matches_the_documented_layout() {
 
 #[test]
 fn rejects_an_unknown_version() {
-    for version in [0, 2, 255] {
+    for version in [0, 3, 255] {
         assert_eq!(
             encode_raw(&payload(version, b"Wolves chain", 1)).parse::<Invite>(),
             Err(InviteError::UnknownVersion(version))
@@ -191,4 +191,76 @@ fn rejects_trailing_bytes_and_other_text() {
 fn debug_does_not_show_the_secret() {
     let shown = format!("{:?}", invite(1));
     assert!(!shown.contains("9, 9"), "{shown}");
+}
+
+fn policy() -> AccessPolicy {
+    AccessPolicy::new(vec![98_000_001, 98_000_002], vec![99_000_001]).unwrap()
+}
+
+/// A v2 payload: the v1 fields with `policy` (raw bytes) after the name.
+fn payload_v2(policy: &[u8], addresses: u8) -> Vec<u8> {
+    let name = b"Wolves chain";
+    let mut p = vec![2];
+    p.extend_from_slice(&[7; 16]);
+    p.extend_from_slice(&[9; 32]);
+    p.push(name.len() as u8);
+    p.extend_from_slice(name);
+    p.extend_from_slice(policy);
+    p.push(addresses);
+    for n in 1..=addresses {
+        p.extend_from_slice(&addr(n).public_key());
+    }
+    p
+}
+
+#[test]
+fn an_ungated_invite_has_no_policy_and_is_v1() {
+    let text = invite(1).to_string();
+    assert_eq!(text.parse::<Invite>().unwrap().policy(), None);
+    assert_eq!(text, encode_raw(&payload(1, b"Wolves chain", 1)));
+}
+
+#[test]
+fn a_gated_invite_is_v2_with_the_policy_after_the_name() {
+    let gated = invite(2).with_policy(policy());
+    assert_eq!(gated.policy(), Some(&policy()));
+    let text = gated.to_string();
+    assert_eq!(text, encode_raw(&payload_v2(&policy().to_bytes(), 2)));
+    assert_eq!(text.parse::<Invite>().unwrap(), gated);
+}
+
+#[test]
+fn a_full_policy_adds_about_106_characters() {
+    let full = AccessPolicy::new((1..=16).collect(), vec![]).unwrap();
+    let ungated = invite(3).to_string().len();
+    let gated = invite(3).with_policy(full).to_string().len();
+    assert!((105..=107).contains(&(gated - ungated)), "{ungated} -> {gated}");
+}
+
+#[test]
+fn a_v2_reader_rejects_a_non_canonical_policy() {
+    let cases: [(&[u8], InvalidAccessPolicy); 4] = [
+        // Unsorted corps.
+        (&[2, 0, 0, 0, 2, 0, 0, 0, 1, 0], InvalidAccessPolicy::NotCanonical),
+        // A duplicated alliance.
+        (&[0, 2, 0, 0, 0, 1, 0, 0, 0, 1], InvalidAccessPolicy::NotCanonical),
+        // Empty.
+        (&[0, 0], InvalidAccessPolicy::Empty),
+        // 17 IDs.
+        (
+            &[
+                16, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0,
+                0, 7, 0, 0, 0, 8, 0, 0, 0, 9, 0, 0, 0, 10, 0, 0, 0, 11, 0, 0, 0, 12, 0, 0, 0, 13,
+                0, 0, 0, 14, 0, 0, 0, 15, 0, 0, 0, 16, 1, 0, 0, 0, 1,
+            ],
+            InvalidAccessPolicy::TooMany(17),
+        ),
+    ];
+    for (bytes, why) in cases {
+        assert_eq!(
+            encode_raw(&payload_v2(bytes, 1)).parse::<Invite>(),
+            Err(InviteError::BadPolicy(why)),
+            "{bytes:?}"
+        );
+    }
 }

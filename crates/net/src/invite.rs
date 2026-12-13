@@ -4,13 +4,16 @@ use std::fmt;
 use std::str::FromStr;
 
 use data_encoding::{BASE32_NOPAD, DecodeKind};
-use polarized_core::{MapId, MapName};
+use polarized_core::{AccessPolicy, InvalidAccessPolicy, MapId, MapName};
 use sha2::{Digest, Sha256};
 
 use crate::{MapSecret, OnionAddr};
 
 const PREFIX: &str = "polarized:";
+/// Ungated maps' invites.
 const VERSION: u8 = 1;
+/// Gated maps' invites: v1 plus the access policy (ADR 0006 amendment).
+const GATED_VERSION: u8 = 2;
 const CHECKSUM_LEN: usize = 4;
 /// The most onion addresses an invite carries.
 pub const MAX_INVITE_ADDRESSES: usize = 8;
@@ -22,10 +25,11 @@ const MAX_NAME_LEN: usize = MapName::MAX_BYTES;
 ///
 /// | bytes | field |
 /// |---|---|
-/// | 1 | version (1) |
+/// | 1 | version (1, or 2 for a gated map) |
 /// | 16 | map ID |
 /// | 32 | map secret |
 /// | 1 + n | name length, then the name (1..=64 UTF-8 bytes) |
+/// | 2 + 4·m | v2 only: the [`AccessPolicy`] in its canonical byte form |
 /// | 1 + 32·k | address count (0..=8), then each onion address's public key |
 /// | 4 | first 4 bytes of SHA-256 over everything before |
 ///
@@ -40,6 +44,8 @@ pub struct Invite {
     secret: MapSecret,
     name: MapName,
     addresses: Vec<OnionAddr>,
+    /// `Some` for a gated map, written as v2.
+    policy: Option<AccessPolicy>,
 }
 
 /// Why an invite couldn't be made or read.
@@ -63,6 +69,8 @@ pub enum InviteError {
     InvalidName,
     /// Bytes left over after the last address.
     TrailingBytes,
+    /// A v2 invite's access policy isn't in its one canonical form.
+    BadPolicy(InvalidAccessPolicy),
 }
 
 impl fmt::Display for InviteError {
@@ -91,6 +99,7 @@ impl fmt::Display for InviteError {
             InviteError::NameTooLong => f.write_str("the map name is longer than 64 bytes"),
             InviteError::InvalidName => f.write_str("the map name is empty or not valid text"),
             InviteError::TrailingBytes => f.write_str("the invite has unexpected data at the end"),
+            InviteError::BadPolicy(e) => write!(f, "the invite's access policy is invalid: {e}"),
         }
     }
 }
@@ -113,7 +122,19 @@ impl Invite {
             secret,
             name,
             addresses,
+            policy: None,
         })
+    }
+
+    /// The same invite for a gated map with `policy`: it is written as v2.
+    pub fn with_policy(mut self, policy: AccessPolicy) -> Self {
+        self.policy = Some(policy);
+        self
+    }
+
+    /// The map's access policy, if it is gated.
+    pub fn policy(&self) -> Option<&AccessPolicy> {
+        self.policy.as_ref()
     }
 
     pub fn map_id(&self) -> MapId {
@@ -136,11 +157,18 @@ impl Invite {
     fn payload(&self) -> Vec<u8> {
         let name = self.name.as_str().as_bytes();
         let mut p = Vec::with_capacity(52 + name.len() + 32 * self.addresses.len() + CHECKSUM_LEN);
-        p.push(VERSION);
+        p.push(if self.policy.is_some() {
+            GATED_VERSION
+        } else {
+            VERSION
+        });
         p.extend_from_slice(&self.map_id.0);
         p.extend_from_slice(&self.secret.0);
         p.push(name.len() as u8);
         p.extend_from_slice(name);
+        if let Some(policy) = &self.policy {
+            p.extend_from_slice(&policy.to_bytes());
+        }
         p.push(self.addresses.len() as u8);
         for a in &self.addresses {
             p.extend_from_slice(&a.public_key());
@@ -170,6 +198,7 @@ impl fmt::Debug for Invite {
             .field("secret", &self.secret)
             .field("name", &self.name)
             .field("addresses", &self.addresses)
+            .field("policy", &self.policy)
             .finish()
     }
 }
@@ -193,8 +222,9 @@ impl FromStr for Invite {
         if bytes.len() < 1 + CHECKSUM_LEN {
             return Err(InviteError::Truncated);
         }
-        if bytes[0] != VERSION {
-            return Err(InviteError::UnknownVersion(bytes[0]));
+        let version = bytes[0];
+        if version != VERSION && version != GATED_VERSION {
+            return Err(InviteError::UnknownVersion(version));
         }
         let (payload, sum) = bytes.split_at(bytes.len() - CHECKSUM_LEN);
         if checksum(payload) != sum {
@@ -209,6 +239,16 @@ impl FromStr for Invite {
         }
         let name = std::str::from_utf8(r.take(name_len)?).map_err(|_| InviteError::InvalidName)?;
         let name = MapName::new(name.to_owned()).map_err(|_| InviteError::InvalidName)?;
+        let policy = if version == GATED_VERSION {
+            let (policy, rest) = AccessPolicy::read_prefix(r.0).map_err(|e| match e {
+                InvalidAccessPolicy::Truncated => InviteError::Truncated,
+                e => InviteError::BadPolicy(e),
+            })?;
+            r.0 = rest;
+            Some(policy)
+        } else {
+            None
+        };
         let count = r.byte()? as usize;
         if count > MAX_INVITE_ADDRESSES {
             return Err(InviteError::TooManyAddresses);
@@ -219,7 +259,11 @@ impl FromStr for Invite {
         if !r.0.is_empty() {
             return Err(InviteError::TrailingBytes);
         }
-        Invite::new(map_id, secret, name, addresses)
+        let invite = Invite::new(map_id, secret, name, addresses)?;
+        Ok(match policy {
+            Some(policy) => invite.with_policy(policy),
+            None => invite,
+        })
     }
 }
 
