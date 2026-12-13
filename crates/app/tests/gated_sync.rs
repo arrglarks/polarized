@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use polarized_app::topic::{
-    CharacterId, EntityName, GateStanding, PeerLine, PeersGate, PolicyIds, PolicyKind, PolicyName,
-    SwitchOutcome, UiMapId,
+    CharacterId, Characters, EntityName, GateStanding, PeerLine, PeersGate, PolicyIds, PolicyKind,
+    PolicyName, SwitchOutcome, UiMapId,
 };
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
+use polarized_esi::Keychain;
 use polarized_esi::fake::{FakeCategory, FakeSso, MemoryKeychain};
 use polarized_runtime::MemoryNetwork;
 use tokio::sync::watch;
@@ -35,6 +36,18 @@ impl Sink for Recorder {
             .lock()
             .unwrap()
             .push((E::NAME, Box::new(event.clone())));
+    }
+}
+
+impl Recorder {
+    fn last<E: UiEvent>(&self) -> Option<E> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(name, _)| *name == E::NAME)
+            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
     }
 }
 
@@ -185,6 +198,55 @@ async fn members_whose_characters_pass_sync_a_gated_map() {
     let b = join_with(&setup, &b_node, invite, BEE).await;
 
     eventually("the gated map to arrive", || async { arrived(&b, &map) }).await;
+}
+
+#[tokio::test]
+async fn a_gate_login_revoked_during_a_session_is_forgotten_and_the_character_stays_on() {
+    let setup = Setup::new().await;
+    // Gate tokens live under a minute, so they are renewed within seconds.
+    setup.sso.set_access_token_lifetime(40);
+    let (a_node, b_node) = (node(), node());
+    let a = setup.open(&a_node).await;
+    setup.log_in(&a, ARR, "Arr Glarks").await;
+    let map = a
+        .create_gated_map(
+            "Night Ops".into(),
+            PolicyIds {
+                corp_ids: vec![CORP],
+                alliance_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    switch_on(&a, ARR, &map).await;
+    let invite = invite(&a, &map).await;
+    let b = join_with(&setup, &b_node, invite, BEE).await;
+    eventually("the gated map to arrive", || async { arrived(&b, &map) }).await;
+    let bee = |topic: Characters| {
+        topic
+            .characters
+            .into_iter()
+            .find(|c| c.character_id == CharacterId(BEE))
+            .unwrap()
+    };
+    assert!(bee(b.get_characters()).gate_login);
+
+    setup.sso.revoke_gate(BEE);
+
+    eventually("B to forget BEE's gate login", || async {
+        b.sink()
+            .last::<Characters>()
+            .is_some_and(|t| !bee(t).gate_login)
+    })
+    .await;
+    let pushed = bee(b.sink().last::<Characters>().unwrap());
+    let switch = pushed.switches.iter().find(|s| s.map_id == map).unwrap();
+    assert!(switch.on && switch.gated, "it stays switched on");
+    assert!(node_has_no_gate_login(&b_node, BEE));
+}
+
+fn node_has_no_gate_login(node: &Node, character: u64) -> bool {
+    node.keychain.load_gate(character).unwrap().is_none()
 }
 
 #[tokio::test]

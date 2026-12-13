@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{broadcast, oneshot, watch};
 
 use crate::keychain::{Keychain, KeychainError};
 use crate::sso::{Browser, LoginError, RefreshError, Session, Sso, SsoConfig};
@@ -72,6 +72,8 @@ pub struct Characters {
     /// Held while writing to the keychain, so a refresh that finishes after
     /// a logout can't put the token back.
     writes: Arc<tokio::sync::Mutex<()>>,
+    /// Tells of each gate login found revoked and deleted.
+    gate_revoked: broadcast::Sender<u64>,
 }
 
 /// The newest login: its number (counting from 1), and how to cancel it
@@ -150,6 +152,7 @@ impl Characters {
             current: Mutex::default(),
             phase: watch::Sender::new(None),
             writes: Arc::default(),
+            gate_revoked: broadcast::Sender::new(16),
         }
     }
 
@@ -349,7 +352,9 @@ impl Characters {
     /// An access token from `character_id`'s gate login, for showing to
     /// peers. It is refreshed first if it's missing or about to expire,
     /// with no browser. [`TokenError::Expired`] means there is no gate login
-    /// or it was revoked: run [`gate_login`](Self::gate_login) again. The
+    /// or it was revoked: run [`gate_login`](Self::gate_login) again. A
+    /// revoked one is deleted from the keychain, so
+    /// [`has_gate_login`](Self::has_gate_login) is `false` from then on. The
     /// character's status is about its tracking login and isn't changed.
     pub async fn gate_token(&self, character_id: u64) -> Result<AccessToken, TokenError> {
         Ok(self.gate_token_expiring(character_id).await?.0)
@@ -386,7 +391,10 @@ impl Characters {
                     "EVE SSO answered for another character".into(),
                 ));
             }
-            Err(RefreshError::Revoked) => return Err(TokenError::Expired),
+            Err(RefreshError::Revoked) => {
+                self.forget_gate_login(character_id, stored).await;
+                return Err(TokenError::Expired);
+            }
             Err(RefreshError::Failed { reason, .. }) => return Err(TokenError::Failed(reason)),
         };
         let _writes = self.writes.lock().await;
@@ -408,6 +416,39 @@ impl Characters {
             .ok_or(TokenError::UnknownCharacter)?;
         entry.gate_access = Some((session.access_token.clone(), session.expires_at));
         Ok((session.access_token, session.expires_at))
+    }
+
+    /// Deletes `character_id`'s gate login, which EVE SSO said is revoked,
+    /// as logging out does, and tells
+    /// [`watch_gate_logins_revoked`](Self::watch_gate_logins_revoked). A
+    /// gate login stored meanwhile (logged in again) is another one, and
+    /// stays. If the keychain fails, the gate login is kept.
+    async fn forget_gate_login(&self, character_id: u64, revoked: RefreshToken) {
+        let _writes = self.writes.lock().await;
+        let keychain = self.keychain.clone();
+        let deleted = tokio::task::spawn_blocking(move || {
+            if keychain.load_gate(character_id)? != Some(revoked) {
+                return Ok(false);
+            }
+            keychain.delete_gate(character_id).map(|()| true)
+        })
+        .await
+        .expect("the keychain panicked");
+        if !matches!(deleted, Ok(true)) {
+            return;
+        }
+        if let Some(known) = self.lock().get_mut(&character_id) {
+            known.gate_access = None;
+        }
+        let _ = self.gate_revoked.send(character_id);
+    }
+
+    /// Hears the ID of each character whose gate login was found revoked
+    /// and deleted, whenever a gate token was asked for. It has no gate
+    /// login from then on, until [`gate_login`](Self::gate_login) runs
+    /// again. A receiver that falls behind is told how many it missed.
+    pub fn watch_gate_logins_revoked(&self) -> broadcast::Receiver<u64> {
+        self.gate_revoked.subscribe()
     }
 
     /// Checks every character's refresh token with EVE SSO and updates its
