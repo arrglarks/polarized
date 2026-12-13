@@ -8,12 +8,13 @@ import { unknownKey } from "./layout";
 
 /** The badge: the class it leads into, or `?` if not known. */
 export function ghostBadge(u: UnknownSystem): string {
-  return u.leads_to ?? "?";
+  return u.class ?? "?";
 }
 
 /** The second line: the hole type (or `type ?`), then `→ <class>` if known. */
-export function ghostType(u: UnknownSystem): string {
-  return holeTypeText(u.hole_type, u.leads_to);
+export function ghostType(u: Pick<UnknownSystem, "hole_type" | "class">): string {
+  const type = u.hole_type ?? "type ?";
+  return u.class === null ? type : `${type} → ${u.class}`;
 }
 
 /**
@@ -23,14 +24,7 @@ export function ghostType(u: UnknownSystem): string {
  * bare `type ?` adds nothing to a row that already says "Wormhole".
  */
 export function rowHoleType(sig: Pick<SignatureLine, "hole_type" | "class">): string | null {
-  return sig.hole_type === null && sig.class === null
-    ? null
-    : holeTypeText(sig.hole_type, sig.class);
-}
-
-function holeTypeText(holeType: string | null, cls: string | null): string {
-  const type = holeType ?? "type ?";
-  return cls === null ? type : `${type} → ${cls}`;
+  return sig.hole_type === null && sig.class === null ? null : ghostType(sig);
 }
 
 /**

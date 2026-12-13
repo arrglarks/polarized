@@ -11,7 +11,7 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
     system: 31000007,
     sig_id: "ABC-123",
     hole_type: null,
-    leads_to: null,
+    class: null,
     class_from_hole_type: false,
     first_seen: T0,
     expires_at: T0 + 48 * H,
@@ -24,21 +24,21 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
 
 describe("the ghost card", () => {
   test("shows the class its hole type leads to, or ? without one", () => {
-    expect(ghostBadge(unknown({ hole_type: "H296", leads_to: "C5" }))).toBe("C5");
+    expect(ghostBadge(unknown({ hole_type: "H296", class: "C5" }))).toBe("C5");
     expect(ghostBadge(unknown())).toBe("?");
     expect(ghostBadge(unknown({ hole_type: "K162" }))).toBe("?");
   });
 
   test("names the hole type and where it leads on its second line", () => {
-    expect(ghostType(unknown({ hole_type: "H296", leads_to: "C5" }))).toBe("H296 → C5");
+    expect(ghostType(unknown({ hole_type: "H296", class: "C5" }))).toBe("H296 → C5");
     expect(ghostType(unknown({ hole_type: "K162" }))).toBe("K162");
     expect(ghostType(unknown())).toBe("type ?");
   });
 
   test("shows a class set by hand like one from the hole type", () => {
-    expect(ghostBadge(unknown({ leads_to: "C3" }))).toBe("C3");
-    expect(ghostType(unknown({ leads_to: "C3" }))).toBe("type ? → C3");
-    expect(ghostType(unknown({ hole_type: "K162", leads_to: "HS" }))).toBe("K162 → HS");
+    expect(ghostBadge(unknown({ class: "C3" }))).toBe("C3");
+    expect(ghostType(unknown({ class: "C3" }))).toBe("type ? → C3");
+    expect(ghostType(unknown({ hole_type: "K162", class: "HS" }))).toBe("K162 → HS");
   });
 });
 
@@ -56,13 +56,13 @@ describe("an unclaimed signature's row", () => {
   });
 
   test("agrees with the ghost card", () => {
-    for (const [hole_type, leads_to] of [
+    for (const [hole_type, cls] of [
       ["H296", "C5"],
       [null, "C3"],
       ["K162", null],
     ] as const) {
-      expect(rowHoleType(row(hole_type, leads_to))).toBe(
-        ghostType(unknown({ hole_type, leads_to })),
+      expect(rowHoleType(row(hole_type, cls))).toBe(
+        ghostType(unknown({ hole_type, class: cls })),
       );
     }
   });
@@ -72,7 +72,7 @@ describe("the line to an unknown system", () => {
   test("counts down like a connection's", () => {
     const u = unknown({
       hole_type: "H296",
-      leads_to: "C5",
+      class: "C5",
       estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
       reported: { eol: null, mass: { mass: "Critical", at: T0 } },
     });

@@ -922,7 +922,7 @@ pub struct SignatureLine {
     /// claimed one shows its hole type in [`FarEnd::hole_type`].
     pub hole_type: Option<String>,
     /// For an unclaimed Wormhole-group signature, the short class it leads
-    /// into, as [`UnknownSystem::leads_to`]. `null` for any other signature.
+    /// into, as [`UnknownSystem::class`]. `null` for any other signature.
     pub class: Option<String>,
     /// For a conflicting claim (spec #100 §9): every visible connection
     /// claiming it, ordered by connection ID, a hole the view merges once.
@@ -974,8 +974,8 @@ pub struct UnknownSystem {
     /// hole type's, else one a member set by hand (#171). `null` when
     /// neither gives one; a K162 leads back to wherever the hole at the
     /// other end came from, so it gives none.
-    pub leads_to: Option<String>,
-    /// Whether `leads_to` comes from the hole type, so it can't be set by
+    pub class: Option<String>,
+    /// Whether `class` comes from the hole type, so it can't be set by
     /// hand: the panel's class control is disabled.
     pub class_from_hole_type: bool,
     /// When the signature was first added: the wormhole's first seen.
@@ -1088,8 +1088,8 @@ impl From<SignatureGroup> for polarized_runtime::SignatureGroup {
 pub struct Static {
     /// The hole type, such as `N062`.
     pub code: String,
-    /// The short class it leads to, as in [`SystemCard::class`].
-    pub leads_to: Option<String>,
+    /// The short class it leads into, as in [`SystemCard::class`].
+    pub class: Option<String>,
 }
 
 /// A connection between two systems on the map.
@@ -1159,8 +1159,8 @@ pub struct HoleTypeDetails {
     pub max_mass_kg: Kilograms,
     /// The heaviest ship that fits through.
     pub max_jump_mass_kg: Kilograms,
-    /// The short class it leads to, as in [`SystemCard::class`].
-    pub leads_to: Option<String>,
+    /// The short class it leads into, as in [`SystemCard::class`].
+    pub class: Option<String>,
     /// The biggest ships it lets through, from `max_jump_mass_kg`.
     pub size: Size,
 }

@@ -52,7 +52,7 @@
     {#if card.statics.length > 0}
       <br />Statics:
       {card.statics
-        .map((s) => (s.leads_to ? `${s.code} → ${s.leads_to}` : s.code))
+        .map((s) => (s.class ? `${s.code} → ${s.class}` : s.code))
         .join(", ")}
     {/if}
   </p>
