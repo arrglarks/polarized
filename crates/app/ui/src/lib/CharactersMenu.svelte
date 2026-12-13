@@ -218,7 +218,7 @@
               <span class="status" class:trouble={needsAttention(character.status)}>
                 {statusText(character.status, clock.now)}{#if gateLoginText(character.gate_login)}<span
                     title="A separate login that proves this character to members of gated maps. It grants no access to your character."
-                  > · {gateLoginText(character.gate_login)}</span
+                  >{" · "}{gateLoginText(character.gate_login)}</span
                   >{/if}
               </span>
               <button onclick={() => logout(character.character_id)}>Log out</button>

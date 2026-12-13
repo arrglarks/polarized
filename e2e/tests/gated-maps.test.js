@@ -187,7 +187,7 @@ sharedTest(
     // BEE passes, and is switched on through its gate login.
     await waitForCheckMark(bb, await characterRow(panel, BEE.name), MAP, "✓");
     const bee = await switchOnWithGateLogin(b, BEE, MAP);
-    assert.match(await (await bee.$(".status")).getText(), /^Logged in.*· gate login ✓$/);
+    assert.match(await (await bee.$(".status")).getText(), /^Logged in · gate login ✓$/);
     await b.shot("gate-login");
     await closeCharacters(bb);
 
