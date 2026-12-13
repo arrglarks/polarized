@@ -34,27 +34,42 @@ impl crate::Browser for NoBrowser {
 /// A refresh token store in memory, standing in for the OS keychain.
 #[derive(Debug, Default)]
 pub struct MemoryKeychain {
-    tokens: Mutex<BTreeMap<u64, RefreshToken>>,
+    /// Keyed by character, and whether it's the gate login's.
+    tokens: Mutex<BTreeMap<(u64, bool), RefreshToken>>,
 }
 
 impl Keychain for MemoryKeychain {
     fn load(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
-        Ok(self.lock().get(&character_id).cloned())
+        Ok(self.lock().get(&(character_id, false)).cloned())
     }
 
     fn save(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError> {
-        self.lock().insert(character_id, token.clone());
+        self.lock().insert((character_id, false), token.clone());
         Ok(())
     }
 
     fn delete(&self, character_id: u64) -> Result<(), KeychainError> {
-        self.lock().remove(&character_id);
+        self.lock().remove(&(character_id, false));
+        Ok(())
+    }
+
+    fn load_gate(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
+        Ok(self.lock().get(&(character_id, true)).cloned())
+    }
+
+    fn save_gate(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError> {
+        self.lock().insert((character_id, true), token.clone());
+        Ok(())
+    }
+
+    fn delete_gate(&self, character_id: u64) -> Result<(), KeychainError> {
+        self.lock().remove(&(character_id, true));
         Ok(())
     }
 }
 
 impl MemoryKeychain {
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, RefreshToken>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<(u64, bool), RefreshToken>> {
         self.tokens.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -119,6 +134,19 @@ impl Keychain for PromptingKeychain {
     fn delete(&self, character_id: u64) -> Result<(), KeychainError> {
         self.tokens.delete(character_id)
     }
+
+    fn load_gate(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
+        self.tokens.load_gate(character_id)
+    }
+
+    /// Doesn't block: only tracking-login saves wait on the prompt.
+    fn save_gate(&self, character_id: u64, token: &RefreshToken) -> Result<(), KeychainError> {
+        self.tokens.save_gate(character_id, token)
+    }
+
+    fn delete_gate(&self, character_id: u64) -> Result<(), KeychainError> {
+        self.tokens.delete_gate(character_id)
+    }
 }
 
 /// A JWKS holding the public half of the key [`Claims::sign`] uses.
@@ -144,7 +172,10 @@ pub fn now_secs() -> i64 {
 pub struct Claims {
     #[serde(skip)]
     pub kid: String,
-    pub scp: Vec<String>,
+    /// The scopes: a list in a tracking token, left out of a gate token.
+    /// Tests may set any JSON here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scp: Option<serde_json::Value>,
     pub jti: String,
     pub sub: String,
     pub azp: String,
@@ -169,7 +200,7 @@ impl Claims {
         let now = now_secs();
         Self {
             kid: KEY_ID.into(),
-            scp: crate::SCOPES.iter().map(|s| s.to_string()).collect(),
+            scp: Some(crate::SCOPES.as_slice().into()),
             jti: format!("jti-{character_id}-{now}"),
             sub: format!("CHARACTER:EVE:{character_id}"),
             azp: client_id.into(),
@@ -182,6 +213,14 @@ impl Claims {
             exp: now + i64::from(ACCESS_TOKEN_LIFETIME),
             iat: now,
             iss: crate::jwt::ISSUERS[0].into(),
+        }
+    }
+
+    /// A valid gate token's claims: as [`new`](Self::new), with no `scp`.
+    pub fn gate(client_id: &str, character_id: u64, name: &str) -> Self {
+        Self {
+            scp: None,
+            ..Self::new(client_id, character_id, name)
         }
     }
 
