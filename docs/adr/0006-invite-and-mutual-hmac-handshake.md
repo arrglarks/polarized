@@ -42,7 +42,7 @@ Onion services authenticate only the listener, so the dialer is anonymous to Tor
 
 **A dialer's claimed address is trusted as its identity.** On an incoming connection, the peer's onion address is the one the dialer claimed. Its proof covers the claim, so nobody in between can change it, but nothing checks that the dialer owns that address. The runtime keys known peers, each peer's saved sync state (`sync/<peer>.bin`) and the one-session-per-peer rule by that address. So a member can claim another member's address: it would then be saved as a known peer under that address, could replace that member's live session with its own, and would resume from (and overwrite) the sync state kept for it. That is within the trust model: every member already holds the secret and can edit or vandalise the whole map (ADR 0004), and the worst outcome is slower sync, never a non-member getting in. Proving the address (rejected above) would close it.
 
-## Amendment: invite v2 and `proto_version` 2 are gated maps (ADR 0013)
+## Amendment: invite v2 and `proto_version` 2 are gated maps (ADR 0014)
 
 Invite v2 is now taken by gated maps, not by revocation's admin key, and revocation will take a later version. Ungated maps keep invite v1, `proto_version` 1 and `polarized/handshake/v1` unchanged. Readers accept both versions.
 
