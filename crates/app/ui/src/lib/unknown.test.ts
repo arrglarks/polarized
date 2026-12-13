@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { UnknownSystem } from "./bindings";
-import { expiredKeys, ghostBadge, ghostType, isExpired, sameKeys } from "./unknown";
+import { expiredKeys, ghostBadge, ghostType, isExpired, rowHoleType, sameKeys } from "./unknown";
 import { connectionLabel, lifeState } from "./wormhole";
 
 const H = 60 * 60 * 1000;
@@ -39,6 +39,32 @@ describe("the ghost card", () => {
     expect(ghostBadge(unknown({ class: "C3" }))).toBe("C3");
     expect(ghostType(unknown({ class: "C3" }))).toBe("type ? → C3");
     expect(ghostType(unknown({ hole_type: "K162", class: "HS" }))).toBe("K162 → HS");
+  });
+});
+
+describe("an unclaimed signature's row", () => {
+  const row = (hole_type: string | null, cls: string | null) => ({ hole_type, class: cls });
+
+  test("names the hole type and class as its ghost card does", () => {
+    expect(rowHoleType(row("H296", "C5"))).toBe("H296 → C5");
+    expect(rowHoleType(row(null, "C3"))).toBe("type ? → C3");
+    expect(rowHoleType(row("K162", null))).toBe("K162");
+  });
+
+  test("says nothing when neither is known", () => {
+    expect(rowHoleType(row(null, null))).toBeNull();
+  });
+
+  test("agrees with the ghost card", () => {
+    for (const [hole_type, cls] of [
+      ["H296", "C5"],
+      [null, "C3"],
+      ["K162", null],
+    ] as const) {
+      expect(rowHoleType(row(hole_type, cls))).toBe(
+        ghostType(unknown({ hole_type, class: cls })),
+      );
+    }
   });
 });
 

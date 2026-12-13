@@ -443,6 +443,18 @@ async fn unknown(shell: &Shell<Recorder>) -> UnknownSystem {
     view(shell).await.unknowns.into_iter().next().unwrap()
 }
 
+/// The class on the row of the signature `unknown` stands for (#175).
+async fn row_class(shell: &Shell<Recorder>) -> Option<String> {
+    let view = view(shell).await;
+    let card = view.systems.iter().find(|s| s.id == J123555).unwrap();
+    let row = card
+        .signatures
+        .iter()
+        .find(|l| l.sig_id == "ABC-123")
+        .unwrap();
+    row.class.clone()
+}
+
 #[tokio::test]
 async fn an_unknown_systems_hole_type_and_reports_are_set_from_its_panel() {
     let tmp = tempfile::tempdir().unwrap();
@@ -499,6 +511,8 @@ async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none(
     assert_eq!(u.class.as_deref(), Some("C3"));
     assert!(!u.class_from_hole_type);
     assert_eq!(u.estimate, None, "a hand-set class gives no estimate");
+    // Its signature's row shows it too (#175).
+    assert_eq!(row_class(&shell).await.as_deref(), Some("C3"));
 
     // The hole type's class wins while it gives one.
     shell
@@ -521,6 +535,7 @@ async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none(
     // "not known" clears it.
     set_class(None).await.unwrap();
     assert_eq!(unknown(&shell).await.class, None);
+    assert_eq!(row_class(&shell).await, None);
     shell.shutdown().await;
 }
 

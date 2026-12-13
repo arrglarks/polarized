@@ -1200,6 +1200,18 @@ export type SignatureLine = {
 	 */
 	eol_reported: EolReport | null,
 	/**
+	 *  For an unclaimed Wormhole-group signature, its hole type, as
+	 *  [`UnknownSystem::hole_type`]: the row shows it as its ghost card
+	 *  does (#175), even once expired. `null` for any other signature; a
+	 *  claimed one shows its hole type in [`FarEnd::hole_type`].
+	 */
+	hole_type: string | null,
+	/**
+	 *  For an unclaimed Wormhole-group signature, the short class it leads
+	 *  into, as [`UnknownSystem::class`]. `null` for any other signature.
+	 */
+	class: string | null,
+	/**
 	 *  For a conflicting claim (spec #100 §9): every visible connection
 	 *  claiming it, ordered by connection ID, a hole the view merges once.
 	 *  The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
