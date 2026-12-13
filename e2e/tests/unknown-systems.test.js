@@ -97,7 +97,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await (await unknownPanel.$("button=Save")).click();
   await waitForText(browser, meta, /^B274 → HS$/);
 
-  // An EOL report is cleared from the panel (#113).
+  // An EOL report is undone from the panel (#113).
   await (await unknownPanel.$("button=EOL 4h")).click();
   await waitForText(browser, unknownPanel, /EOL 4h reported/);
   await (await unknownPanel.$("button=Undo EOL")).click();
@@ -128,7 +128,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await (await unknownPanel.$("button=Jita")).click();
   await systemPanel.waitForDisplayed();
 
-  // The signature's row offers the clear too, for when its report has
+  // The signature's row offers the undo too, for when its report has
   // expired the ghost and its panel can't be opened (#113).
   const row = await signatureRow(browser, "ABC-123");
   await waitForText(browser, row, /EOL 4h reported/);
