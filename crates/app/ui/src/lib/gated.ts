@@ -14,6 +14,7 @@ import {
   type PolicyName,
 } from "./bindings";
 import { mapNameProblem } from "./mapName";
+import { nameOrId, verdictMark, verdictText } from "./verdict";
 
 /** Shown wherever a gated map is created or joined (ADR 0014). */
 export const ANONYMITY_WARNING =
@@ -90,10 +91,6 @@ export function suggestionsToShow(
   return suggestions.filter((s) => !policy.some((p) => same(p, s)));
 }
 
-function nameOrId(e: { id: number; name: string | null }): string {
-  return e.name ?? `#${e.id}`;
-}
-
 /** A policy entry's name, or its raw ID when ESI couldn't say. */
 export function policyNameText(entry: PolicyName): string {
   return nameOrId(entry);
@@ -104,10 +101,6 @@ export function checkText(check: CharacterCheck): { mark: string; text: string }
   const parts = [check.corporation, check.alliance]
     .filter((e): e is EntityName => e !== null)
     .map(nameOrId);
-  if (check.verdict === "NotAllowed") parts.push("not allowed");
-  if (check.verdict === "Unverifiable") parts.push("can't check now");
-  return {
-    mark: check.verdict === "Passes" ? "✓" : "✗",
-    text: parts.join(" · "),
-  };
+  if (check.verdict !== "Passes") parts.push(verdictText(check.verdict));
+  return { mark: verdictMark(check.verdict), text: parts.join(" · ") };
 }

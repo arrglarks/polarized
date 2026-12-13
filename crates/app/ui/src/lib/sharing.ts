@@ -4,6 +4,7 @@
  * out here against the 1 s clock.
  */
 import { agoText } from "./ago";
+import { nameOrId } from "./verdict";
 import type {
   EntityName,
   GateCharacterLine,
@@ -77,7 +78,7 @@ export function gateStandingText(gate: GateStanding, now: number): string {
 export function affiliationText(line: GateCharacterLine): string {
   return [line.corporation, line.alliance]
     .filter((e): e is EntityName => e !== null)
-    .map((e) => e.name ?? `#${e.id}`)
+    .map(nameOrId)
     .join(" · ");
 }
 

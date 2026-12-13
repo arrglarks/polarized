@@ -26,6 +26,7 @@
   } from "./characters";
   import { isCommandError } from "./errors";
   import { subscribe } from "./topic";
+  import { verdictTitle } from "./verdict";
 
   let { onError }: { onError: (e: unknown) => void } = $props();
 
@@ -242,11 +243,7 @@
                     <span
                       class="check"
                       class:trouble={row.check !== "Passes"}
-                      title={row.check === "Passes"
-                        ? "In an allowed corp or alliance"
-                        : row.check === "NotAllowed"
-                          ? "Not in an allowed corp or alliance"
-                          : "Can't be checked: the EVE servers are unreachable"}
+                      title={verdictTitle(row.check)}
                       >{checkMark(row.check)}</span
                     >
                   {/if}

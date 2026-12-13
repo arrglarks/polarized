@@ -128,14 +128,14 @@ describe("checkText", () => {
   it("crosses one that isn't allowed", () => {
     expect(checkText(check({ verdict: "NotAllowed", alliance: null }))).toEqual({
       mark: "✗",
-      text: "Hard Knocks Inc. · not allowed",
+      text: "Hard Knocks Inc. · not in an allowed corp or alliance",
     });
   });
 
-  it("crosses one that can't be checked, with raw IDs for missing names", () => {
+  it("marks one that can't be checked, with raw IDs for missing names", () => {
     expect(
       checkText(check({ verdict: "Unverifiable", corporation: null, alliance: null })),
-    ).toEqual({ mark: "✗", text: "can't check now" });
+    ).toEqual({ mark: "?", text: "can't be checked: the EVE servers are unreachable" });
     expect(
       checkText(check({ corporation: { id: 7, name: null }, alliance: null })).text,
     ).toBe("#7");
