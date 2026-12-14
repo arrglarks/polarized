@@ -13,6 +13,7 @@ import {
   withOutline,
   withRemoval,
   type ConnectionPath,
+  type GroupNode,
   type SystemNode,
 } from "./flow";
 
@@ -80,6 +81,7 @@ const view: MapView = {
   removal: null,
   prompts: [],
   classes: [],
+  dead_ends: [],
   eve_scout_import: { on: true, changed_at: null },
 };
 
@@ -116,6 +118,21 @@ describe("flowGraph", () => {
     ]);
     expect(edges[0].class).toContain("collapsed");
     expect(edges[1].class ?? "").not.toContain("collapsed");
+  });
+
+  test("a folded group is one card past its hub, on a line nobody can click", () => {
+    const group = { hub: NEXT, systems: [], hs: 1, ls: 0, ns: 0, wh: 2 };
+    const { nodes, edges } = flowGraph(view, null, null, undefined, [group]);
+    const node = nodes.find((n) => n.type === "deadEnds") as GroupNode;
+    const x = (id: string) => nodes.find((n) => n.id === id)!.position.x;
+
+    expect(node.id).toBe(`group:${NEXT}`);
+    expect(node.data.group).toBe(group);
+    expect(node.draggable).toBe(false);
+    expect(x(node.id)).toBeGreaterThan(x(String(NEXT)));
+    const line = edges.find((e) => e.type === "deadEnds")!;
+    expect([line.source, line.target]).toEqual([String(NEXT), node.id]);
+    expect(line.selectable).toBe(false);
   });
 
   test("each connection edge carries its whole line, for its countdown", () => {
@@ -295,6 +312,31 @@ describe("withRemoval", () => {
     expect(classes(collapsed.class)).toEqual(["collapsed", "removing"]);
   });
 
+  test("a folded group goes with any of its dead ends", () => {
+    const group = { hub: NEXT, systems: [40, 41], hs: 2, ls: 0, ns: 0, wh: 0 };
+    const graph = flowGraph(view, null, null, undefined, [group]);
+    const preview = (systems: number[]) =>
+      withRemoval(graph.nodes, graph.edges, {
+        connection: `${NEXT}:${HOME}`,
+        from: HOME,
+        to: NEXT,
+        sig_id: null,
+        systems,
+        connections: [],
+        lone_pins: [],
+        keep: null,
+        paste: null,
+        repoint: null,
+      });
+    const id = `group:${NEXT}`;
+
+    const taken = preview([41]);
+    expect(classes(taken.nodes.find((n) => n.id === id)!.class)).toEqual(["removing"]);
+    expect(classes(taken.edges.find((e) => e.id === id)!.class)).toEqual(["removing"]);
+    const kept = preview([JITA]);
+    expect(classes(kept.nodes.find((n) => n.id === id)!.class)).toEqual([]);
+  });
+
   test("keeps an outline, and clears the marks when the preview ends", () => {
     const graph = flowGraph(view, null);
     const outlined = withOutline(graph.nodes, graph.edges, {
@@ -409,6 +451,19 @@ describe("withImports", () => {
     expect(edge(`${NEXT}:${THERA}`)).toContain("near-selected");
     expect(node(HOME)).not.toContain("near-selected");
     expect(edge(`${NEXT}:${HOME}`)).not.toContain("near-selected");
+  });
+
+  test("selecting a hub brings its folded dead ends' card forward too", () => {
+    const group = { hub: THERA, systems: [DEAD_END], hs: 1, ls: 0, ns: 0, wh: 0 };
+    const rest = { ...map, systems: map.systems.slice(0, 3), connections: map.connections.slice(0, 2) };
+    const g = flowGraph(rest, THERA, null, undefined, [group]);
+    const marked = withImports(g.nodes, g.edges, THERA);
+    const id = `group:${THERA}`;
+
+    expect(marked.nodes.find((n) => n.id === id)!.class).toContain("near-selected");
+    expect(marked.edges.find((e) => e.id === id)!.class).toContain("near-selected");
+    const none = withImports(g.nodes, g.edges, null);
+    expect(none.nodes.find((n) => n.id === id)!.class ?? "").not.toContain("near-selected");
   });
 
   test("with nothing selected nothing is near the selection", () => {

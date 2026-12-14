@@ -450,6 +450,27 @@ export type ConnectionPick =
 /**  A new connection, founded on the signature. */
 { kind: "New" };
 
+/**
+ *  One hub's dead ends: the import-only systems (see
+ *  [`SystemCard::import_only`]) whose one connection on the view goes to
+ *  that hub. A hub with none has no group.
+ */
+export type DeadEnds = {
+	/**  The hub, as in [`SystemCard::id`]. */
+	hub: number,
+	/**  The dead ends, ordered by ID. Never empty. */
+	systems: number[],
+	/**
+	 *  How many of them are high-sec, low-sec, null-sec (Pochven counts
+	 *  as null-sec) and wormhole space (any other class): together, all
+	 *  of them.
+	 */
+	hs: number,
+	ls: number,
+	ns: number,
+	wh: number,
+};
+
 /**  A corporation or alliance, named if ESI could say. */
 export type EntityName = {
 	id: number,
@@ -848,6 +869,13 @@ export type MapView = {
 	 *  `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
 	 */
 	classes: string[],
+	/**
+	 *  Each EVE-Scout hub's dead ends, ordered by hub (spec #131 §12.3).
+	 *  Folded into one group card per hub is the shared default, the same
+	 *  for every member; a viewer may unfold one on their own screen only,
+	 *  like pan and zoom, which changes nothing in the map.
+	 */
+	dead_ends: DeadEnds[],
 	/**
 	 *  The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
 	 *  menu's checkbox, and the header chip reads "off" while it is off.

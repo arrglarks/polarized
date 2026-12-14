@@ -6,6 +6,7 @@
 import type { Edge, Node } from "@xyflow/svelte";
 import type {
   ConnectionLine,
+  DeadEnds,
   MapView,
   PresenceEntry,
   RemovalPreview,
@@ -19,7 +20,9 @@ import { isExpired } from "./unknown";
 export type SystemNode = Node<{ card: SystemCard; characters?: PresenceEntry[] }, "system">;
 /** An unknown system's ghost card (#102). */
 export type UnknownNode = Node<{ unknown: UnknownSystem }, "unknown">;
-export type MapNode = SystemNode | UnknownNode;
+/** One hub's dead ends folded into a card (spec #131 §12.3). */
+export type GroupNode = Node<{ group: DeadEnds }, "deadEnds">;
+export type MapNode = SystemNode | UnknownNode | GroupNode;
 
 export type ConnectionPath = Edge<
   { collapsed: boolean; crossLink: boolean; line: ConnectionLine },
@@ -27,7 +30,14 @@ export type ConnectionPath = Edge<
 >;
 /** The dashed line from a system to one of its unknown systems, drawn like a connection. */
 export type UnknownPath = Edge<{ unknown: UnknownSystem }, "unknown">;
-export type MapEdge = ConnectionPath | UnknownPath;
+/** The line from a hub to its folded dead ends' card: not clickable. */
+export type GroupPath = Edge<{ group: DeadEnds }, "deadEnds">;
+export type MapEdge = ConnectionPath | UnknownPath | GroupPath;
+
+/** The Svelte Flow node ID of `hub`'s folded dead ends' card. */
+export function groupNodeId(hub: number): string {
+  return `group:${hub}`;
+}
 
 /** The Svelte Flow node (and line) ID of unknown system `u`. */
 export function unknownNodeId(u: UnknownSystem): string {
@@ -40,16 +50,28 @@ export function unknownNodeId(u: UnknownSystem): string {
  * open. Both show as selected: opening an unknown system doesn't change the
  * selected system. Unknown systems expired at `now` are left out, card and
  * line, and take no room in the layout; `now` defaults to before anything
- * expires.
+ * expires. Each of `groups` is a card past its hub, laid out like a dead
+ * end (see `folded`, which leaves its systems out of `view`).
  */
 export function flowGraph(
   view: MapView,
   selected: number | null,
   openUnknown: string | null = null,
   now: number = Number.NEGATIVE_INFINITY,
+  groups: DeadEnds[] = [],
 ): { nodes: MapNode[]; edges: MapEdge[] } {
   const live = view.unknowns.filter((u) => !isExpired(u, now));
-  const laid = layout({ ...view, unknowns: live });
+  // A group takes the place of its dead ends in the layout, under an ID no
+  // system has: minus its hub's.
+  const laid = layout({
+    ...view,
+    systems: [...view.systems, ...groups.map((g) => ({ id: -g.hub }))],
+    connections: [
+      ...view.connections,
+      ...groups.map((g) => ({ id: groupNodeId(g.hub), a: g.hub, b: -g.hub, collapsed: false })),
+    ],
+    unknowns: live,
+  });
   const fixed = { draggable: false, connectable: false, deletable: false };
   const systems = view.systems.map(
     (card): SystemNode => ({
@@ -72,8 +94,30 @@ export function flowGraph(
       selected: unknownKey(unknown) === openUnknown,
     }),
   );
+  const folds = groups.map(
+    (group): GroupNode => ({
+      id: groupNodeId(group.hub),
+      type: "deadEnds",
+      position: laid.positions[-group.hub],
+      data: { group },
+      ...fixed,
+    }),
+  );
+  const foldLines = groups.map(
+    (group): GroupPath => ({
+      id: groupNodeId(group.hub),
+      type: "deadEnds",
+      source: String(group.hub),
+      target: groupNodeId(group.hub),
+      data: { group },
+      ariaLabel: "Line to dead ends from EVE-Scout",
+      selectable: false,
+      deletable: false,
+      focusable: false,
+    }),
+  );
   const lines = new Map(view.connections.map((c) => [c.id, c]));
-  const connections = laid.edges.map(
+  const connections = laid.edges.filter((e) => lines.has(e.id)).map(
     (e): ConnectionPath => ({
       id: e.id,
       type: "connection",
@@ -106,12 +150,27 @@ export function flowGraph(
       focusable: false,
     }),
   );
-  return { nodes: [...systems, ...ghosts], edges: [...connections, ...ghostLines] };
+  return {
+    nodes: [...systems, ...folds, ...ghosts],
+    edges: [...connections, ...foldLines, ...ghostLines],
+  };
 }
 
-/** The system `n` is (for a system card) or hangs off (for a ghost card). */
-function systemOf(n: MapNode): number {
-  return n.type === "unknown" ? n.data.unknown.system : n.data.card.id;
+/**
+ * The systems `n` stands for: its own (for a system card), the one it
+ * hangs off (for a ghost card), or the folded dead ends (for a group card).
+ */
+function systemsOf(n: MapNode | MapEdge): number[] {
+  switch (n.type) {
+    case "system":
+      return [n.data!.card.id];
+    case "unknown":
+      return [n.data!.unknown.system];
+    case "deadEnds":
+      return n.data!.group.systems;
+    default:
+      return [];
+  }
 }
 
 /** A connection and the system at its far end, outlined on the map. */
@@ -154,8 +213,8 @@ export function withOutline(
 /**
  * `nodes` and `edges` with a previewed cascade removal on them: what it
  * takes is `removing` (struck out), and a pin it leaves alone is
- * `lone-pin`. The unknown systems of a system it takes go with it. `null`
- * clears both. Leaves the layout and other classes alone.
+ * `lone-pin`. The unknown systems of a system it takes go with it, and a
+ * group card with any of its dead ends. `null` clears both. Leaves the layout and other classes alone.
  */
 export function withRemoval(
   nodes: MapNode[],
@@ -167,9 +226,9 @@ export function withRemoval(
   const connections = new Set(removal?.connections ?? []);
   return {
     nodes: nodes.map((n) => {
-      const id = systemOf(n);
-      const removing = toggled(n.class, "removing", systems.has(id));
-      const lonePin = n.type === "system" && pins.has(id);
+      const ids = systemsOf(n);
+      const removing = toggled(n.class, "removing", ids.some((id) => systems.has(id)));
+      const lonePin = n.type === "system" && pins.has(ids[0]);
       return { ...n, class: toggled(removing, "lone-pin", lonePin) };
     }),
     edges: edges.map((e) => ({
@@ -177,7 +236,9 @@ export function withRemoval(
       class: toggled(
         e.class,
         "removing",
-        e.type === "unknown" ? systems.has(e.data!.unknown.system) : connections.has(e.id),
+        e.type === "connection"
+          ? connections.has(e.id)
+          : systemsOf(e).some((id) => systems.has(id)),
       ),
     })),
   };
@@ -187,8 +248,8 @@ export function withRemoval(
  * `nodes` and `edges` marked for EVE-Scout's imports (spec #131 §12.2), as
  * the view says: `imported` connections, `import-only` systems and `hub`s.
  * Next to the `selected` system, cards and lines are `near-selected`, so
- * selecting a hub brings its whole fan forward. Leaves the layout and
- * other classes alone.
+ * selecting a hub brings its whole fan forward, its folded dead ends' card
+ * too. Leaves the layout and other classes alone.
  */
 export function withImports(
   nodes: MapNode[],
@@ -197,12 +258,13 @@ export function withImports(
 ): { nodes: MapNode[]; edges: MapEdge[] } {
   const at = String(selected);
   const touches = (e: MapEdge) =>
-    e.type === "connection" && selected !== null && (e.source === at || e.target === at);
+    e.type !== "unknown" && selected !== null && (e.source === at || e.target === at);
   const near = new Set(
     edges.filter(touches).map((e) => (e.source === at ? e.target : e.source)),
   );
   return {
     nodes: nodes.map((n) => {
+      if (n.type === "deadEnds") return { ...n, class: toggled(n.class, "near-selected", near.has(n.id)) };
       if (n.type !== "system") return n;
       const card = n.data.card;
       const classes = toggled(toggled(n.class, "import-only", card.import_only), "hub", card.hub);

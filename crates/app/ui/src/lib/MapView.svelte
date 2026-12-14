@@ -28,9 +28,13 @@
     withRemoval,
     type MapEdge,
     type MapNode,
+    type GroupNode,
     type Outline,
     type UnknownNode,
   } from "./flow";
+  import { folded, unfoldedHubs } from "./folding";
+  import GroupCard from "./GroupCard.svelte";
+  import GroupPathLine from "./GroupPath.svelte";
   import { unknownKey } from "./layout";
   import { isTextEntry } from "./paste";
   import { placePresence } from "./presence";
@@ -70,11 +74,36 @@
   // once per map: the canvas is rebuilt when the map changes.
   const savedViewport = $derived(viewports.get(view.map_id));
 
-  const nodeTypes: NodeTypes = { system: SystemNodeCard, unknown: UnknownCard };
+  const nodeTypes: NodeTypes = {
+    system: SystemNodeCard,
+    unknown: UnknownCard,
+    deadEnds: GroupCard,
+  };
   const edgeTypes: EdgeTypes = {
     connection: ConnectionPathLine,
     unknown: UnknownPathLine,
+    deadEnds: GroupPathLine,
   };
+
+  // Each EVE-Scout hub's dead ends are folded into one card, the same for
+  // every member (spec #131 §12.3). The hubs unfolded are this screen's
+  // own, like pan and zoom, kept per map while the window is open.
+  let foldChanges = $state(0);
+  const unfolded = $derived.by(() => {
+    void foldChanges;
+    return unfoldedHubs.of(view.map_id);
+  });
+  const fold = $derived(folded(view, unfolded));
+
+  function unfold(hub: number) {
+    unfoldedHubs.unfold(view.map_id, hub);
+    foldChanges++;
+  }
+
+  function foldAgain(hub: number) {
+    unfoldedHubs.fold(view.map_id, hub);
+    foldChanges++;
+  }
 
   // One local 1 s tick drives every countdown on the map.
   onMount(useClock);
@@ -125,7 +154,7 @@
   const placed = $derived(
     placePresence(
       presence?.map_id === view.map_id ? presence.characters : [],
-      view.systems.map((s) => s.id),
+      fold.view.systems.map((s) => s.id),
     ),
   );
 
@@ -142,7 +171,13 @@
   $effect(() => {
     void expired;
     const now = untrack(() => clock.now);
-    const laid = flowGraph(view, selected, unknown ? openUnknown : null, now);
+    const laid = flowGraph(
+      fold.view,
+      selected,
+      unknown ? openUnknown : null,
+      now,
+      fold.groups,
+    );
     const graph = withImports(laid.nodes, laid.edges, selected);
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
@@ -299,6 +334,15 @@
         {onError}
       />
     {/if}
+    {#if fold.unfolded.length > 0}
+      <div class="folds">
+        {#each fold.unfolded as g (g.hub)}
+          <button onclick={() => foldAgain(g.hub)}>
+            Fold {nameOf(g.hub)}'s {g.systems.length} dead ends
+          </button>
+        {/each}
+      </div>
+    {/if}
     <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
     {#if view.systems.length === 0}
       <p class="hint">
@@ -325,7 +369,9 @@
           multiSelectionKey={null}
           proOptions={{ hideAttribution: true }}
           onnodeclick={({ node }) => {
-            if (node.type === "unknown") {
+            if (node.type === "deadEnds") {
+              unfold((node as GroupNode).data.group.hub);
+            } else if (node.type === "unknown") {
               openConnection = null;
               openUnknown = unknownKey((node as UnknownNode).data.unknown);
             } else {
@@ -471,6 +517,16 @@
     min-height: 0;
   }
 
+  /* "Fold Thera's N dead ends", one per hub unfolded on this screen. */
+  .folds {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 5;
+    display: grid;
+    gap: 4px;
+  }
+
   .hint {
     padding: 1rem;
     color: var(--muted);
@@ -530,14 +586,33 @@
     opacity: 0.3;
   }
 
-  .canvas :global(.svelte-flow__node.import-only:not(.selected):not(.near-selected)) {
+  .canvas :global(.svelte-flow__node.import-only:not(.selected):not(.near-selected)),
+  .canvas :global(.svelte-flow__node-deadEnds:not(.near-selected)) {
     opacity: 0.45;
+  }
+
+  .canvas :global(.svelte-flow__edge-deadEnds:not(.near-selected)) {
+    opacity: 0.3;
   }
 
   .canvas :global(.svelte-flow__edge.imported:hover),
   .canvas :global(.connection-label.imported:hover),
-  .canvas :global(.svelte-flow__node.import-only:hover) {
+  .canvas :global(.svelte-flow__node.import-only:hover),
+  .canvas :global(.svelte-flow__node-deadEnds:hover) {
     opacity: 1;
+  }
+
+  /* The line to a hub's folded dead ends: thick, in EVE-Scout's blue, and
+     not clickable. */
+  .canvas :global(.svelte-flow__edge-path.group-line) {
+    --xy-edge-stroke: var(--es);
+    stroke-width: 6;
+    opacity: 0.5;
+  }
+
+  .canvas :global(.svelte-flow__edge-deadEnds) {
+    cursor: default;
+    pointer-events: none;
   }
 
   /* A hovered signature row's connection and far system. */
