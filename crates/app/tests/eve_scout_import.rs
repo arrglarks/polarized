@@ -105,7 +105,7 @@ async fn a_good_fetch_imports_the_entries_that_touch_a_map() {
     assert_eq!(view.connections.len(), 1);
     let line = &view.connections[0];
     assert_eq!((line.a, line.b), (THERA, J150625));
-    assert_eq!(line.source.as_deref(), Some("eve-scout/1"));
+    assert_eq!(line.eve_scout_entry.as_deref(), Some("1"));
     assert!(view_of(&shell, &elsewhere).await.connections.is_empty());
     shell.shutdown().await;
 }
@@ -144,7 +144,29 @@ async fn a_gated_map_takes_imports_only_with_a_passing_gate_character_on() {
 
     let view = view_of(&shell, &map).await;
     assert_eq!(view.connections.len(), 1);
-    assert_eq!(view.connections[0].source.as_deref(), Some("eve-scout/1"));
+    assert_eq!(view.connections[0].eve_scout_entry.as_deref(), Some("1"));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn no_fetch_while_only_gated_maps_this_member_may_not_import_into_are_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(dir.path()).await;
+    setup.sso.will_log_in(ARR, "Arr Glarks");
+    shell.login_character().await.unwrap();
+    let map = shell
+        .create_gated_map("Night Ops".into(), gated_policy())
+        .await
+        .unwrap();
+    shell.add_home(map.clone(), J150625).await.unwrap();
+
+    setup.poll_with_entry_into(&shell, J150625).await;
+
+    assert!(
+        setup.eve_scout.requests().is_empty(),
+        "no gate character is switched on"
+    );
     shell.shutdown().await;
 }
 
@@ -269,6 +291,25 @@ async fn turning_the_import_off_retires_it_and_on_again_restores_it() {
     let view = view_of(&shell, &map).await;
     assert!(view.eve_scout_import.on);
     assert_eq!(view.connections.len(), 1, "restored: still listed");
-    assert_eq!(view.connections[0].source.as_deref(), Some("eve-scout/1"));
+    assert_eq!(view.connections[0].eve_scout_entry.as_deref(), Some("1"));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_import_whose_entry_is_listed_but_skipped_is_not_retired_by_absence() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let at = now();
+    let (shell, map) = imported(&setup, dir.path(), at).await;
+
+    // A scout's typo in the far signature: the newer copy still lists the
+    // entry, but skips it.
+    let mut typo = FakeEntry::new(1, J150625, at);
+    typo.in_signature = "XYZ-1".into();
+    let later = at + polarized_eve_scout::POLL_INTERVAL;
+    setup.eve_scout.list(&[typo], later);
+    shell.poll_eve_scout_at(later).await;
+
+    assert_eq!(view_of(&shell, &map).await.connections.len(), 1);
     shell.shutdown().await;
 }

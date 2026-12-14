@@ -198,7 +198,7 @@ struct Model {
     active: Option<MapId>,
     tor: TorState,
     /// How fresh EVE-Scout's feed is, as last pushed.
-    eve_scout: topic::EveScoutState,
+    eve_scout: topic::EveScoutFeed,
     /// Each map's selected system, where it was picked by hand: where
     /// scanner pastes go. A map that isn't here follows its characters (see
     /// [`Shared::followed_system`]). A UI idea, not part of the map, so it

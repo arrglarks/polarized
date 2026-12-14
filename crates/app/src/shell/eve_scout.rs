@@ -12,7 +12,8 @@
 //!
 //! Each map has a shared switch (§9, #240). While a map has it off, its
 //! imports are retired with `/source_off_at` by the clock pass, and
-//! nothing is imported into it. While no map has it on, nothing is
+//! nothing is imported into it. While no map has it on (counting a gated
+//! map only while this installation may import into it), nothing is
 //! fetched at all.
 
 use std::sync::{Arc, MutexGuard};
@@ -24,7 +25,7 @@ use polarized_sde::Sde;
 
 use super::{POLL_TICK, Shared, Shell, Sink, timestamp};
 use crate::affiliation::EsiAffiliations;
-use crate::topic::{EveScoutState, Notice};
+use crate::topic::{EveScoutFeed, Notice};
 
 impl<S: Sink> Shell<S> {
     /// Fetches EVE-Scout's feed as at `at`, if it is due (once every
@@ -120,30 +121,31 @@ impl<S: Sink> Shared<S> {
             .await
         {
             Ok(retired) if !retired.is_empty() => eprintln!(
-                "retired {} EVE-Scout connection(s) in map {}",
+                "retired {} imported connection(s) in map {}",
                 retired.len(),
                 member.map_id()
             ),
             Ok(_) => {}
             // Silent (§7.4): no notice, as for every other retirement.
             Err(e) => eprintln!(
-                "couldn't retire EVE-Scout connections in map {}: {e}",
+                "couldn't retire imported connections in map {}: {e}",
                 member.map_id()
             ),
         }
     }
 
     async fn poll_eve_scout(&self, at: SystemTime) {
-        // No fetch at all while no map takes the feed (§1.2): the next
-        // tick after one turns it on fetches, being due.
-        if !self.any_map_imports().await {
+        // No fetch at all while no map takes the feed (§1.2, §11.2): the
+        // next tick after one turns it on, or a gate character passes,
+        // fetches, being due.
+        if !self.any_map_imports(at).await {
             return;
         }
         let polled = self.eve_scout.poll(at).await;
         if polled == Polled::NotDue {
             return;
         }
-        let state = EveScoutState::from(self.eve_scout.freshness());
+        let state = EveScoutFeed::from(self.eve_scout.freshness());
         {
             let mut model = self.model();
             if model.eve_scout != state {
@@ -157,10 +159,13 @@ impl<S: Sink> Shared<S> {
     }
 
     /// Whether any map of the installation has the import on (spec #131
-    /// §9.1). A map that hasn't arrived yet can't take imports.
-    async fn any_map_imports(&self) -> bool {
+    /// §9.1) and this installation may import into it (§11.2). A map that
+    /// hasn't arrived yet can't take imports.
+    async fn any_map_imports(&self, at: SystemTime) -> bool {
         for member in self.installation.members() {
-            if member.state().await.is_ok_and(|state| import_on(&state)) {
+            if member.state().await.is_ok_and(|state| import_on(&state))
+                && self.may_import(&member, at).await
+            {
                 return true;
             }
         }
@@ -175,7 +180,8 @@ impl<S: Sink> Shared<S> {
         let entries: Arc<[Entry]> = copy.entries.clone().into();
         let listings = {
             let mut retiring = self.retiring();
-            Arc::make_mut(&mut retiring.listings).record(copy.generated_at, &copy.entries);
+            Arc::make_mut(&mut retiring.listings)
+                .record(copy.generated_at, copy.listed.iter().copied());
             retiring.listings.clone()
         };
         for member in self.installation.members() {
@@ -191,13 +197,13 @@ impl<S: Sink> Shared<S> {
                     let created = plan.created().count();
                     if created > 0 {
                         eprintln!(
-                            "imported {created} EVE-Scout connection(s) into map {}",
+                            "added {created} imported connection(s) to map {}",
                             member.map_id()
                         );
                     }
                 }
                 Err(e) => self.sink.emit(&Notice::BackgroundFailure {
-                    message: format!("EVE-Scout's connections couldn't be imported: {e}"),
+                    message: format!("Imported connections couldn't be added from EVE-Scout: {e}"),
                 }),
             }
             self.retire(&member, at, Some((copy.generated_at, listings.clone())))

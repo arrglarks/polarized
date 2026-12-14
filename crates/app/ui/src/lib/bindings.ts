@@ -424,15 +424,11 @@ export type ConnectionLine = {
 	 */
 	size: Size | null,
 	/**
-	 *  Where an imported connection came from: `"eve-scout/<id>"` for
-	 *  EVE-Scout entry `<id>` (spec #131 §4.2). `null` for a member's own
-	 *  connection, including one a member re-pointed or added again.
-	 */
-	source: string | null,
-	/**
 	 *  The EVE-Scout entry an imported connection came from, such as
 	 *  `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
 	 *  blue (spec #131 §12.2), with a Source row in its panel (§12.7).
+	 *  `null` for a member's own connection, including one a member
+	 *  re-pointed or added again.
 	 */
 	eve_scout_entry: string | null,
 };
@@ -549,6 +545,21 @@ export type EstimateTimes = {
 };
 
 /**
+ *  EVE-Scout's feed on this installation, in the [`Installation`] topic:
+ *  how fresh it is, and whether the header chip shows that as a danger
+ *  (spec #131 §12.4). On a map with the import off the chip reads "off"
+ *  and is never a danger, whatever this says.
+ */
+export type EveScoutFeed = {
+	state: EveScoutState,
+	/**
+	 *  The feed isn't reached: every fetch since launch failed, or the last
+	 *  good one is 2 or more missed polls ago.
+	 */
+	danger: boolean,
+};
+
+/**
  *  Whether the map imports EVE-Scout's feed, shared by every member.
  *  `set_eve_scout_import(map_id, on)` flips it for everyone.
  */
@@ -561,10 +572,7 @@ export type EveScoutImport = {
 	changed_at: UtcMillis | null,
 };
 
-/**
- *  How fresh EVE-Scout's feed is, in the [`Installation`] topic. The
- *  danger states are `NotReached` and `Stale`.
- */
+/**  How fresh EVE-Scout's feed is, in [`EveScoutFeed`]. */
 export type EveScoutState = 
 /**  No fetch has finished since launch. */
 { kind: "Checking" } | 
@@ -709,7 +717,7 @@ export type Installation = {
 	 *  How fresh EVE-Scout's feed is on this installation, for the header
 	 *  chip. Local: never stored in a map.
 	 */
-	eve_scout: EveScoutState,
+	eve_scout: EveScoutFeed,
 };
 
 /**  What a pasted invite is for, shown in the join dialog before joining. */

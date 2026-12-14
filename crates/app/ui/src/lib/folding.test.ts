@@ -50,7 +50,6 @@ function link(a: number, b: number): ConnectionLine {
     reported: { eol: null, mass: null, collapsed: null },
     estimate: null,
     size: null,
-    source: null,
     eve_scout_entry: null,
   };
 }

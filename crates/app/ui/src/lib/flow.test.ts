@@ -62,7 +62,6 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     reported: { eol: null, mass: null, collapsed: collapsed ? 1 : null },
     estimate: null,
     size: null,
-    source: null,
     eve_scout_entry: null,
   };
 }
@@ -402,7 +401,6 @@ describe("withImports", () => {
   const DEAD_END = 30002187;
   const imported = (a: number, b: number, entry: string): ConnectionLine => ({
     ...link(a, b, false),
-    source: `eve-scout/${entry}`,
     eve_scout_entry: entry,
   });
   const map: MapView = {
@@ -464,6 +462,18 @@ describe("withImports", () => {
     expect(marked.edges.find((e) => e.id === id)!.class).toContain("near-selected");
     const none = withImports(g.nodes, g.edges, null);
     expect(none.nodes.find((n) => n.id === id)!.class ?? "").not.toContain("near-selected");
+  });
+
+  test("a line's label comes forward with it next to the selection", () => {
+    const g = flowGraph(map, THERA);
+    const marked = withImports(g.nodes, g.edges, THERA);
+    const near = (id: string) => {
+      const e = marked.edges.find((e) => e.id === id)!;
+      return e.type === "connection" && e.data!.nearSelected;
+    };
+
+    expect(near(`${NEXT}:${THERA}`)).toBe(true);
+    expect(near(`${NEXT}:${HOME}`)).toBe(false);
   });
 
   test("with nothing selected nothing is near the selection", () => {

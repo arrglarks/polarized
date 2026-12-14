@@ -51,7 +51,6 @@ function line(a: boolean, b: boolean): ConnectionLine {
     reported: { eol: null, mass: null, collapsed: null },
     estimate: null,
     size: null,
-    source: null,
     eve_scout_entry: null,
   };
 }

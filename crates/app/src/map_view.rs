@@ -433,10 +433,13 @@ fn dead_ends(systems: &[SystemCard], shown: &[Connection]) -> Vec<DeadEnds> {
             wh: 0,
         });
         group.systems.push(card.id);
-        *match card.class.as_deref() {
-            Some("HS") => &mut group.hs,
-            Some("LS") => &mut group.ls,
-            Some("NS" | "Pochven") => &mut group.ns,
+        let class = Sde::embedded()
+            .system(SystemId(card.id))
+            .and_then(|s| s.class);
+        *match class {
+            Some(TargetClass::HighSec) => &mut group.hs,
+            Some(TargetClass::LowSec) => &mut group.ls,
+            Some(TargetClass::NullSec | TargetClass::Pochven) => &mut group.ns,
             _ => &mut group.wh,
         } += 1;
     }
@@ -478,7 +481,6 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
         },
         estimate,
         size: polarized_runtime::connection_size(c, Sde::embedded()).map(Size::from),
-        source: c.source.clone(),
         eve_scout_entry: entry_of(c).map(|id| id.to_string()),
     }
 }

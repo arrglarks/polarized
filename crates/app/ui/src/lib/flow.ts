@@ -25,7 +25,13 @@ export type GroupNode = Node<{ group: DeadEnds }, "deadEnds">;
 export type MapNode = SystemNode | UnknownNode | GroupNode;
 
 export type ConnectionPath = Edge<
-  { collapsed: boolean; crossLink: boolean; line: ConnectionLine },
+  {
+    collapsed: boolean;
+    crossLink: boolean;
+    line: ConnectionLine;
+    /** Next to the selected system, so its label lights up with it. */
+    nearSelected?: boolean;
+  },
   "connection"
 >;
 /** The dashed line from a system to one of its unknown systems, drawn like a connection. */
@@ -249,7 +255,8 @@ export function withRemoval(
  * the view says: `imported` connections, `import-only` systems and `hub`s.
  * Next to the `selected` system, cards and lines are `near-selected`, so
  * selecting a hub brings its whole fan forward, its folded dead ends' card
- * too. Leaves the layout and other classes alone.
+ * too, and each line's label with it (`nearSelected`, as labels are drawn
+ * apart from their line). Leaves the layout and other classes alone.
  */
 export function withImports(
   nodes: MapNode[],
@@ -271,8 +278,14 @@ export function withImports(
       return { ...n, class: toggled(classes, "near-selected", near.has(n.id)) };
     }),
     edges: edges.map((e) => {
-      const imported = e.type === "connection" && e.data!.line.eve_scout_entry !== null;
-      return { ...e, class: toggled(toggled(e.class, "imported", imported), "near-selected", touches(e)) };
+      const near = touches(e);
+      if (e.type !== "connection") return { ...e, class: toggled(e.class, "near-selected", near) };
+      const imported = e.data!.line.eve_scout_entry !== null;
+      return {
+        ...e,
+        class: toggled(toggled(e.class, "imported", imported), "near-selected", near),
+        data: { ...e.data!, nearSelected: near },
+      };
     }),
   };
 }

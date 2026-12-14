@@ -60,11 +60,33 @@ pub struct Installation {
     pub tor: TorState,
     /// How fresh EVE-Scout's feed is on this installation, for the header
     /// chip. Local: never stored in a map.
-    pub eve_scout: EveScoutState,
+    pub eve_scout: EveScoutFeed,
 }
 
-/// How fresh EVE-Scout's feed is, in the [`Installation`] topic. The
-/// danger states are `NotReached` and `Stale`.
+/// EVE-Scout's feed on this installation, in the [`Installation`] topic:
+/// how fresh it is, and whether the header chip shows that as a danger
+/// (spec #131 §12.4). On a map with the import off the chip reads "off"
+/// and is never a danger, whatever this says.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Type)]
+pub struct EveScoutFeed {
+    pub state: EveScoutState,
+    /// The feed isn't reached: every fetch since launch failed, or the last
+    /// good one is 2 or more missed polls ago.
+    pub danger: bool,
+}
+
+impl From<polarized_eve_scout::Freshness> for EveScoutFeed {
+    fn from(freshness: polarized_eve_scout::Freshness) -> Self {
+        let state = EveScoutState::from(freshness);
+        let danger = matches!(
+            state,
+            EveScoutState::NotReached { .. } | EveScoutState::Stale { .. }
+        );
+        Self { state, danger }
+    }
+}
+
+/// How fresh EVE-Scout's feed is, in [`EveScoutFeed`].
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum EveScoutState {
@@ -1246,13 +1268,11 @@ pub struct ConnectionLine {
     /// The biggest ships it lets through, from the end that isn't a K162.
     /// `null` when collapsed or when no such end's hole type is known.
     pub size: Option<Size>,
-    /// Where an imported connection came from: `"eve-scout/<id>"` for
-    /// EVE-Scout entry `<id>` (spec #131 §4.2). `null` for a member's own
-    /// connection, including one a member re-pointed or added again.
-    pub source: Option<String>,
     /// The EVE-Scout entry an imported connection came from, such as
     /// `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
     /// blue (spec #131 §12.2), with a Source row in its panel (§12.7).
+    /// `null` for a member's own connection, including one a member
+    /// re-pointed or added again.
     pub eve_scout_entry: Option<String>,
 }
 
