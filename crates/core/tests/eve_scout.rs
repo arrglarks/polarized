@@ -134,6 +134,7 @@ fn an_entry_into_the_chain_becomes_an_imported_connection() {
             collapsed: None,
             removed_at: None,
             source: Some("eve-scout/4242".into()),
+            source_dismissed_at: None,
             source_eol_at: None,
             markers: SourceMarkers {
                 updated_at: Some(t(2_000)),
