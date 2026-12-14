@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use polarized_app::topic::{CharacterId, MapView, PolicyIds, SwitchOutcome, UiMapId};
 use polarized_app::{Login, OpenOptions, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
-use polarized_eve_scout::fake::{FakeEntry, FakeEveScout};
+use polarized_eve_scout::fake::{FakeAnswer, FakeEntry, FakeEveScout};
 
 /// J150625, a C4.
 const J150625: u32 = 31_001_827;
@@ -143,5 +143,79 @@ async fn a_gated_map_takes_imports_only_with_a_passing_gate_character_on() {
     let view = view_of(&shell, &map).await;
     assert_eq!(view.connections.len(), 1);
     assert_eq!(view.connections[0].source.as_deref(), Some("eve-scout/1"));
+    shell.shutdown().await;
+}
+
+/// A shell with a map whose home is J150625, and one import from Thera
+/// into it, fetched at `at`.
+async fn imported(setup: &Setup, dir: &Path, at: SystemTime) -> (Shell<Quiet>, UiMapId) {
+    let shell = setup.open(dir).await;
+    let map = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(map.clone(), J150625).await.unwrap();
+    setup.eve_scout.list(&[FakeEntry::new(1, J150625, at)], at);
+    shell.poll_eve_scout_at(at).await;
+    assert_eq!(view_of(&shell, &map).await.connections.len(), 1);
+    (shell, map)
+}
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+#[tokio::test]
+async fn an_expired_import_is_retired_by_the_clock_after_time_offline_with_no_fetch() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let at = now();
+    let (shell, map) = imported(&setup, dir.path(), at).await;
+    shell.shutdown().await;
+    // Two days offline, then the map loads, before any fetch.
+    let shell = setup.open(dir.path()).await;
+    let fetches = setup.eve_scout.requests().len();
+
+    shell.retire_eve_scout_at(at + 48 * HOUR).await;
+
+    assert!(view_of(&shell, &map).await.connections.is_empty());
+    assert_eq!(setup.eve_scout.requests().len(), fetches, "no fetch");
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_import_missing_from_a_newer_copy_is_retired() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let at = now();
+    let (shell, map) = imported(&setup, dir.path(), at).await;
+
+    let later = at + polarized_eve_scout::POLL_INTERVAL;
+    setup
+        .eve_scout
+        .list(&[FakeEntry::new(2, J105443, at)], later);
+    shell.poll_eve_scout_at(later).await;
+
+    assert!(view_of(&shell, &map).await.connections.is_empty());
+    // A stale copy that still lists it doesn't bring it back.
+    let stale = later + polarized_eve_scout::POLL_INTERVAL;
+    setup.eve_scout.list(&[FakeEntry::new(1, J150625, at)], at);
+    shell.poll_eve_scout_at(stale).await;
+    assert!(view_of(&shell, &map).await.connections.is_empty());
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_run_of_failed_polls_retires_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let at = now();
+    let (shell, map) = imported(&setup, dir.path(), at).await;
+
+    setup.eve_scout.list(&[], at + HOUR);
+    for poll in 1..=4 {
+        shell
+            .poll_eve_scout_at(at + polarized_eve_scout::POLL_INTERVAL * poll)
+            .await;
+    }
+    setup.eve_scout.answer(FakeAnswer::Status(503));
+    shell.poll_eve_scout_at(at + 2 * HOUR).await;
+
+    assert_eq!(view_of(&shell, &map).await.connections.len(), 1);
     shell.shutdown().await;
 }
