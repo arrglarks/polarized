@@ -9,12 +9,17 @@
 //! copy, against the newest copy this installation has seen listing each
 //! connection ([`Listings`], kept in memory only). A failed poll retires
 //! nothing.
+//!
+//! Each map has a shared switch (§9, #240). While a map has it off, its
+//! imports are retired with `/source_off_at` by the clock pass, and
+//! nothing is imported into it. While no map has it on, nothing is
+//! fetched at all.
 
 use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use polarized_eve_scout::{Entry, FeedCopy, Polled};
-use polarized_runtime::{Listings, Member, Timestamp, Verdict};
+use polarized_runtime::{Listings, Member, Timestamp, Verdict, import_on};
 use polarized_sde::Sde;
 
 use super::{POLL_TICK, Shared, Shell, Sink, timestamp};
@@ -129,6 +134,11 @@ impl<S: Sink> Shared<S> {
     }
 
     async fn poll_eve_scout(&self, at: SystemTime) {
+        // No fetch at all while no map takes the feed (§1.2): the next
+        // tick after one turns it on fetches, being due.
+        if !self.any_map_imports().await {
+            return;
+        }
         let polled = self.eve_scout.poll(at).await;
         if polled == Polled::NotDue {
             return;
@@ -144,6 +154,17 @@ impl<S: Sink> Shared<S> {
         if let Polled::Fetched(copy) = polled {
             self.import_eve_scout(&copy, at).await;
         }
+    }
+
+    /// Whether any map of the installation has the import on (spec #131
+    /// §9.1). A map that hasn't arrived yet can't take imports.
+    async fn any_map_imports(&self) -> bool {
+        for member in self.installation.members() {
+            if member.state().await.is_ok_and(|state| import_on(&state)) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Imports `copy` into every map this installation may import into,

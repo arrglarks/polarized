@@ -807,6 +807,9 @@ pub struct MapView {
     /// for every member; a viewer may unfold one on their own screen only,
     /// like pan and zoom, which changes nothing in the map.
     pub dead_ends: Vec<DeadEnds>,
+    /// The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
+    /// menu's checkbox, and the header chip reads "off" while it is off.
+    pub eve_scout_import: EveScoutImport,
 }
 
 /// One hub's dead ends: the import-only systems (see
@@ -825,6 +828,16 @@ pub struct DeadEnds {
     pub ls: u32,
     pub ns: u32,
     pub wh: u32,
+}
+
+/// Whether the map imports EVE-Scout's feed, shared by every member.
+/// `set_eve_scout_import(map_id, on)` flips it for everyone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct EveScoutImport {
+    pub on: bool,
+    /// When a member last flipped it ("Turned off 2 h ago"); `null` if
+    /// nobody ever has (it is on).
+    pub changed_at: Option<UtcMillis>,
 }
 
 /// A non-blocking question about which signature is the hole of a

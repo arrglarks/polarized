@@ -82,6 +82,7 @@ const view: MapView = {
   prompts: [],
   classes: [],
   dead_ends: [],
+  eve_scout_import: { on: true, changed_at: null },
 };
 
 describe("flowGraph", () => {

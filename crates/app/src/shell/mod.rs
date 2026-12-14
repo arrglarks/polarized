@@ -530,6 +530,22 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Turns the EVE-Scout import on or off for every member of `map_id`
+    /// (spec #131 §9). Turning it off retires every import on the map in
+    /// the same edit; turning it on again restores them on the next good
+    /// fetch. Any member can flip it.
+    pub async fn set_eve_scout_import(
+        &self,
+        map_id: UiMapId,
+        on: bool,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .set_eve_scout_import(on, timestamp(SystemTime::now()))
+            .await?;
+        Ok(())
+    }
+
     /// Up to 20 solar systems whose name starts with `query`, ignoring case.
     pub fn search_systems(&self, query: String) -> Vec<SystemHit> {
         map_view::search(&query)

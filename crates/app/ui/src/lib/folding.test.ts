@@ -80,6 +80,7 @@ const view: MapView = {
   prompts: [],
   classes: [],
   dead_ends: [turnur, thera],
+  eve_scout_import: { on: true, changed_at: null },
 };
 
 const ids = (v: MapView) => v.systems.map((s) => s.id);

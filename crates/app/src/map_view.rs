@@ -15,10 +15,10 @@ use polarized_runtime::{
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
-    Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, FarEnd, FarSystem,
-    HoleTypeDetails, KeepChoice, Kilograms, MapView, MassReport, OpenConnection, PastePreview,
-    RemovalPreview, RepointPreview, Reported, SeenReports, SignatureLine, Size, Static, SystemCard,
-    SystemHit, UnknownSystem, UtcMillis, WormholeLine,
+    Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, EveScoutImport, FarEnd,
+    FarSystem, HoleTypeDetails, KeepChoice, Kilograms, MapView, MassReport, OpenConnection,
+    PastePreview, RemovalPreview, RepointPreview, Reported, SeenReports, SignatureLine, Size,
+    Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -122,6 +122,10 @@ pub(crate) fn build(
         prompts: Vec::new(),
         classes: TargetClass::all().map(TargetClass::short_name).collect(),
         dead_ends,
+        eve_scout_import: EveScoutImport {
+            on: state.eve_scout_import.on,
+            changed_at: state.eve_scout_import.changed_at.map(UtcMillis::from),
+        },
     }
 }
 

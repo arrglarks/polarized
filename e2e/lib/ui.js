@@ -12,9 +12,10 @@ export async function createMap(browser, name) {
   await submitName(browser, name, "Create");
 }
 
-/** Renames the active map through the header's button. */
+/** Renames the active map through the header's Map menu. */
 export async function renameActiveMap(browser, name) {
-  await (await browser.$("button=Rename")).click();
+  await (await browser.$("button=Map")).click();
+  await (await browser.$("button=Rename…")).click();
   await submitName(browser, name, "Rename");
 }
 
