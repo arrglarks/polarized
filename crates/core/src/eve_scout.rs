@@ -65,13 +65,28 @@
 //! A collapsed import is frozen ([`Skip::Collapsed`]). A member's re-point,
 //! or adding a removed import again, leaves a connection with no `/source`,
 //! and the entry is skipped from then on.
+//!
+//! # Bringing imports back (§8)
+//!
+//! A removed import is added again, as ADR 0011's new hole
+//! ([`EntryAction::Create`]), when its entry touches and either re-lists it
+//! under a greater `id`, or the removal took it only as collateral (its
+//! `/source_dismissed_at` isn't its `removed_at`): a member's direct
+//! removal and a retirement stand. Its far system's mark blocks unless the
+//! same removal wrote it. A shown import adopts a re-listing under a
+//! greater `id` ([`EntryAction::Adopt`]); a smaller `id` changes nothing
+//! ([`Skip::Relisted`]). A removed hub never blocks: a touch from the far
+//! side adds it again, and the hub's stale signatures go in the same edit
+//! ([`ImportPlan::stale_signatures`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
 use crate::cascade::{is_shown, reached_from_homes};
 use crate::hole::{merged_connection, merged_twin};
+use crate::signature::{ScanGroup, Signature, SignatureGroup};
+use crate::unknown::holds_claim;
 use crate::wormhole::EOL_4H_LIFETIME;
 use crate::wormhole::{HoleTypes, LifeStatus, estimate};
 use crate::{
@@ -222,9 +237,11 @@ pub enum Skip {
     /// A shown connection without this entry's `/source` already claims
     /// one of its signatures, or is its connection (§2.3).
     ClaimedElsewhere(ConnectionId),
-    /// Its connection, far system or hub carries `removed_at` (§2.4). A
-    /// removed hub blocks too, until a far-side touch can add it again
-    /// (§8.3, #239).
+    /// Its connection or far system carries `removed_at` (§2.4), and §8
+    /// doesn't bring it back: a member removed it directly or it was
+    /// retired (`/source_dismissed_at` is its `removed_at`), or the copy
+    /// lists it under the `id` it already had. A removed hub never blocks:
+    /// a touch adds it again (§8.3).
     Removed,
     /// Neither its hub nor its far system is reached from a home (§2.5).
     NotTouching,
@@ -234,7 +251,8 @@ pub enum Skip {
     /// Its imported connection is collapsed: frozen, so the feed writes
     /// nothing onto it until the collapse is undone (§6.4).
     Collapsed,
-    /// The copy lists the same connection under a greater `id` too.
+    /// The copy, or the map's `/source`, holds the same connection under a
+    /// greater `id` (§8.1).
     Relisted,
 }
 
@@ -242,8 +260,14 @@ pub enum Skip {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EntryAction {
     /// Write it as a new imported connection (§4), with an EOL 4h report
-    /// if a scout reported it EOL (§5.2).
+    /// if a scout reported it EOL (§5.2). A removed import of it is added
+    /// again this way, as ADR 0011's new hole (§8.1, §8.2): first seen at
+    /// its `created_at`, reports cleared, markers reset, its removed ends
+    /// added again.
     Create(Entry),
+    /// It re-lists its shown imported connection under a greater `id`
+    /// (§8.1): rewrite `/source`, and follow the fields [`Changes`] names.
+    Adopt(Entry, Changes),
     /// Follow a scout's edit on its imported connection (§6.1, §6.2):
     /// rewrite the fields [`Changes`] names, and the markers.
     Follow(Entry, Changes),
@@ -276,10 +300,16 @@ pub struct Changes {
 }
 
 /// What importing a copy's entries into a map does: one action per entry,
-/// in the copy's order.
+/// in the copy's order, and the stale signatures of the hubs it adds again.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ImportPlan {
     pub actions: Vec<EntryAction>,
+    /// The signatures of each removed hub it adds again that only removed
+    /// imported connections claim, that it doesn't claim again and that
+    /// are still as an import wrote them: deleted in the same edit
+    /// (§8.4). Signatures members pasted or edited, or that anything else
+    /// claims, stay.
+    pub stale_signatures: BTreeSet<SignatureKey>,
 }
 
 impl ImportPlan {
@@ -320,6 +350,9 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
                 Decision::Follow(changes) => {
                     *action = Some(EntryAction::Follow(entry.clone(), changes));
                 }
+                Decision::Adopt(changes) => {
+                    *action = Some(EntryAction::Adopt(entry.clone(), changes));
+                }
                 Decision::Repoint(from) => {
                     planned.connections.remove(&from);
                     add_planned(&mut planned, entry);
@@ -348,12 +381,64 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
             break;
         }
     }
-    let actions = entries
+    let actions: Vec<EntryAction> = entries
         .iter()
         .zip(actions)
         .map(|(entry, action)| action.unwrap_or(EntryAction::Skip(entry.id, Skip::NotTouching)))
         .collect();
-    ImportPlan { actions }
+    let stale_signatures = stale_hub_signatures(state, &actions);
+    ImportPlan {
+        actions,
+        stale_signatures,
+    }
+}
+
+/// The signatures of the removed hubs `actions` add again that are stale
+/// (§8.4): see [`ImportPlan::stale_signatures`].
+fn stale_hub_signatures(state: &MapState, actions: &[EntryAction]) -> BTreeSet<SignatureKey> {
+    let created = || {
+        actions.iter().filter_map(|a| match a {
+            EntryAction::Create(entry) => Some(entry),
+            _ => None,
+        })
+    };
+    let removed = |system: &SystemId| {
+        state
+            .systems
+            .get(system)
+            .is_some_and(|s| s.removed_at.is_some())
+    };
+    let hubs: BTreeSet<SystemId> = created().map(|e| e.hub).filter(removed).collect();
+    let claimed_again: BTreeSet<SignatureKey> = created().map(Entry::hub_key).collect();
+    state
+        .signatures
+        .values()
+        .filter(|sig| hubs.contains(&sig.system_id) && !claimed_again.contains(&sig.key()))
+        .filter(|sig| as_imported(sig))
+        .map(Signature::key)
+        .filter(|key| {
+            let mut claimants = state
+                .connections
+                .values()
+                .filter(|c| holds_claim(state, c, key))
+                .peekable();
+            claimants.peek().is_some()
+                && claimants.all(|c| c.removed_at.is_some() && entry_of(c).is_some())
+        })
+        .collect()
+}
+
+/// Whether `sig` is still as the import writes a new signature (§4.3): no
+/// member pasted over it or edited it.
+fn as_imported(sig: &Signature) -> bool {
+    sig.scan_group == ScanGroup::CosmicSignature
+        && sig.group == SignatureGroup::Wormhole
+        && sig.name.is_none()
+        && sig.signal_strength >= 100.0
+        && sig.hole_type.is_none()
+        && sig.class.is_none()
+        && sig.eol.is_none()
+        && sig.mass.is_none()
 }
 
 enum Decision {
@@ -365,6 +450,8 @@ enum Decision {
     /// Add it, if it touches the map.
     Add,
     Follow(Changes),
+    /// Adopt it on its imported connection, listed under a smaller `id`.
+    Adopt(Changes),
     Repoint(ConnectionId),
 }
 
@@ -374,12 +461,16 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
         return Decision::Skip(Skip::Expired);
     }
     let id = entry.connection_id();
-    let source = source_of(entry.id);
-    let ours = |c: &Connection| c.source.as_deref() == Some(source.as_str());
+    // An import of the hole this entry stands for: founded on its hub
+    // signature, under this entry's `id` or another listing's (§8.1).
+    // Where the far system leads may have moved since.
+    let hub_key = entry.hub_key();
+    let listing =
+        |c: &Connection| entry_of(c).filter(|_| c.id.founding_signature() == Some(&hub_key));
     let keys = [entry.hub_key(), entry.far_key()];
     if let Some(other) = state.connections.values().find(|c| {
         is_shown(state, c)
-            && !ours(c)
+            && listing(c).is_none()
             && (c.id == id
                 || keys.iter().any(|k| {
                     c.wormhole_in(k.system_id)
@@ -388,28 +479,22 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
     }) {
         return Decision::Skip(Skip::ClaimedElsewhere(other.id));
     }
-    let removed = |system: SystemId| {
-        state
-            .systems
-            .get(&system)
-            .is_some_and(|s| s.removed_at.is_some())
-    };
-    // Its imported connection: founded on the hub signature, carrying its
-    // `/source`. Where the far system leads may have moved since.
-    let hub_key = entry.hub_key();
-    let imported = |c: &&Connection| ours(c) && c.id.founding_signature() == Some(&hub_key);
-    if let Some(current) = state
+    let removed_at = |system: SystemId| state.systems.get(&system).and_then(|s| s.removed_at);
+    if let Some((current, listed)) = state
         .connections
         .values()
-        .filter(imported)
-        .find(|c| is_shown(state, c))
+        .filter(|c| is_shown(state, c))
+        .find_map(|c| Some((c, listing(c)?)))
     {
-        // Frozen (§6.4): no follow-up, EOL report or re-point.
+        if listed > entry.id {
+            return Decision::Skip(Skip::Relisted);
+        }
+        // Frozen (§6.4): no follow-up, EOL report, re-point or adoption.
         if current.is_collapsed() {
             return Decision::Skip(Skip::Collapsed);
         }
-        return match (
-            follow(current, entry, removed(entry.far)),
+        let decision = match (
+            follow(current, entry, removed_at(entry.far).is_some()),
             scout_eol(current, entry),
         ) {
             // A scout's EOL bumps `updated_at` too: both are applied.
@@ -422,9 +507,31 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
             (Decision::Skip(Skip::Imported), eol) => eol,
             (decision, _) => decision,
         };
+        if listed == entry.id {
+            return decision;
+        }
+        // A re-listing under a greater `id` (§8.1): adopted, along with
+        // whatever else the scout changed. A re-point writes `/source` anew.
+        return match decision {
+            Decision::Follow(changes) => Decision::Adopt(changes),
+            Decision::ScoutEol { report } => Decision::Adopt(Changes {
+                scout_eol: Some(report),
+                ..Changes::default()
+            }),
+            Decision::Skip(Skip::Imported) => Decision::Adopt(Changes::default()),
+            decision => decision,
+        };
     }
-    if state.connections.values().any(|c| imported(&c)) {
-        // Hidden: a removal, or a removed end, stands (§2.4, §6.3).
+    if let Some((hidden, listed)) = state
+        .connections
+        .get(&id)
+        .and_then(|c| Some((c, listing(c)?)))
+    {
+        return bring_back(hidden, listed, entry, removed_at(entry.far));
+    }
+    if state.connections.values().any(|c| listing(c).is_some()) {
+        // Hidden under another pair: a removal, or a removed end, stands
+        // (§2.4, §6.3).
         return Decision::Skip(Skip::Removed);
     }
     match state.connections.get(&id) {
@@ -432,10 +539,37 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
         Some(_) => return Decision::Skip(Skip::Imported),
         None => {}
     }
-    if removed(entry.far) || removed(entry.hub) {
+    // A removed hub doesn't block: a far-side touch adds it again (§8.3).
+    if removed_at(entry.far).is_some() {
         return Decision::Skip(Skip::Removed);
     }
     Decision::Add
+}
+
+/// Whether `entry` adds `hidden`, its hidden import listed under `listed`,
+/// again (§8.1, §8.2), if it touches: when `entry` re-lists it under a
+/// greater `id`, or when the removal took it only as collateral (its
+/// `/source_dismissed_at` isn't its `removed_at`). A far system removed
+/// other than by the same removal (`far_removed_at` isn't its mark) still
+/// blocks; a removed hub never does (§8.3).
+fn bring_back(
+    hidden: &Connection,
+    listed: EntryId,
+    entry: &Entry,
+    far_removed_at: Option<Timestamp>,
+) -> Decision {
+    if listed > entry.id {
+        return Decision::Skip(Skip::Relisted);
+    }
+    let Some(mark) = hidden.removed_at else {
+        return Decision::Skip(Skip::Removed);
+    };
+    let collateral = hidden.source_dismissed_at != Some(mark);
+    if (listed < entry.id || collateral) && far_removed_at.is_none_or(|at| at == mark) {
+        Decision::Add
+    } else {
+        Decision::Skip(Skip::Removed)
+    }
 }
 
 /// What following `entry` writes on `current`, its shown, open imported
@@ -483,13 +617,15 @@ fn millis(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
-/// Adds `entry`'s connection and systems to `state`, as writing it would.
+/// Adds `entry`'s connection and systems to `state`, as writing it would:
+/// a removed one comes back.
 fn add_planned(state: &mut MapState, entry: &Entry) {
     for system in [entry.hub, entry.far] {
         state
             .systems
             .entry(system)
-            .or_insert_with(|| crate::System::new(system, entry.created_at));
+            .or_insert_with(|| crate::System::new(system, entry.created_at))
+            .removed_at = None;
     }
     let id = entry.connection_id();
     let mut connection =

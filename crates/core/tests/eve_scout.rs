@@ -357,8 +357,16 @@ fn a_removed_connection_or_far_system_blocks_its_entry() {
         entry(2, THERA, "THE-002", J2, "JJJ-002"),
     ];
     a.import_eve_scout(&feed[..1], NOW).unwrap();
-    a.mark_connection_removed(feed[0].connection_id(), t(3_000))
-        .unwrap();
+    // A member removes the import itself: it is dismissed (spec #131 §8.2).
+    let state = a.state().unwrap();
+    let cascade =
+        polarized_core::cascade::cascade_removal(&state, feed[0].connection_id(), None).unwrap();
+    a.remove_dismissing(
+        &cascade.starts,
+        &cascade.removing_connection(&state),
+        t(3_000),
+    )
+    .unwrap();
     a.put_system(&System::new(J2, t(10))).unwrap();
     a.mark_system_removed(J2, t(3_000)).unwrap();
     let before = a.heads();
