@@ -802,6 +802,29 @@ pub struct MapView {
     /// in the order offered, as in [`SystemCard::class`]: `HS`, `LS`, `NS`,
     /// `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
     pub classes: Vec<String>,
+    /// Each EVE-Scout hub's dead ends, ordered by hub (spec #131 §12.3).
+    /// Folded into one group card per hub is the shared default, the same
+    /// for every member; a viewer may unfold one on their own screen only,
+    /// like pan and zoom, which changes nothing in the map.
+    pub dead_ends: Vec<DeadEnds>,
+}
+
+/// One hub's dead ends: the import-only systems (see
+/// [`SystemCard::import_only`]) whose one connection on the view goes to
+/// that hub. A hub with none has no group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct DeadEnds {
+    /// The hub, as in [`SystemCard::id`].
+    pub hub: u32,
+    /// The dead ends, ordered by ID. Never empty.
+    pub systems: Vec<u32>,
+    /// How many of them are high-sec, low-sec, null-sec (Pochven counts
+    /// as null-sec) and wormhole space (any other class): together, all
+    /// of them.
+    pub hs: u32,
+    pub ls: u32,
+    pub ns: u32,
+    pub wh: u32,
 }
 
 /// A non-blocking question about which signature is the hole of a
