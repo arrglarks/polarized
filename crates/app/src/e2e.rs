@@ -17,6 +17,9 @@
 //!   time, and retry a re-check that couldn't reach it as often, instead
 //!   of hourly ([`RecheckTiming::Every`]).
 //!
+//! EVE-Scout's feed is never fetched from the live API: it points at a
+//! closed local port, so the header chip says it wasn't reached.
+//!
 //! The release build never has this module, so it only ever talks to CCP,
 //! and to peers only over Tor.
 
@@ -35,6 +38,15 @@ use crate::{Login, Network};
 
 #[cfg(not(debug_assertions))]
 compile_error!("the `e2e` feature is for end-to-end tests of debug builds only");
+
+/// EVE-Scout's feed at a local port nothing listens on, so no end-to-end
+/// test calls the live API.
+pub fn eve_scout() -> polarized_eve_scout::EveScoutConfig {
+    polarized_eve_scout::EveScoutConfig {
+        base_url: url::Url::parse("http://127.0.0.1:9/").expect("a valid URL"),
+        timeout: Duration::from_secs(5),
+    }
+}
 
 /// What the command line asked to override.
 #[derive(Debug, Default)]

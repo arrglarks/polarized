@@ -4718,6 +4718,7 @@ dependencies = [
  "polarized-app",
  "polarized-core",
  "polarized-esi",
+ "polarized-eve-scout",
  "polarized-net",
  "polarized-net-arti",
  "polarized-runtime",
@@ -4766,6 +4767,23 @@ dependencies = [
  "windows-native-keyring-store",
  "zbus",
  "zbus-secret-service-keyring-store",
+]
+
+[[package]]
+name = "polarized-eve-scout"
+version = "0.3.0"
+dependencies = [
+ "httpdate",
+ "humantime",
+ "polarized-core",
+ "polarized-esi",
+ "polarized-eve-scout",
+ "polarized-sde",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]

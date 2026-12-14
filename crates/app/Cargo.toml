@@ -31,6 +31,7 @@ tauri-build = { version = "2", features = [] }
 # where the compositor allows it; elsewhere arboard falls back to X11 (#13).
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 polarized-esi = { path = "../esi" }
+polarized-eve-scout = { path = "../eve-scout" }
 polarized-net-arti = { path = "../net-arti" }
 polarized-runtime = { path = "../runtime" }
 polarized-sde = { path = "../sde" }
@@ -48,6 +49,7 @@ url = { version = "2.5", optional = true }
 polarized-app = { path = ".", features = ["fixtures"] }
 polarized-core = { path = "../core", features = ["fixtures"] }
 polarized-esi = { path = "../esi", features = ["fake"] }
+polarized-eve-scout = { path = "../eve-scout", features = ["fake"] }
 polarized-net = { path = "../net" }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }

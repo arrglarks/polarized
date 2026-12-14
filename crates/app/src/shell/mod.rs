@@ -7,11 +7,12 @@
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), gated maps' policy picker and invite preview
 //! (`gate`), names from ESI for the Peers menu (`names`), ESI polling and the `presence` topic
-//! (`presence`), signature prompts (`prompts`), and sharing maps: Tor status, invites, joining, leaving and
+//! (`presence`), EVE-Scout's feed (`eve_scout`), signature prompts (`prompts`), and sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`).
 
 mod characters;
 mod edits;
+mod eve_scout;
 mod gate;
 mod names;
 mod paste;
@@ -37,6 +38,9 @@ pub struct OpenOptions {
     /// [`RecheckTiming::Standard`] unless given; only the end-to-end tests
     /// shorten it.
     pub recheck: RecheckTiming,
+    /// Where EVE-Scout's feed is. The real one unless given; it is only
+    /// fetched once [`Shell::start_polling`] runs, or a test polls it.
+    pub eve_scout: EveScoutConfig,
 }
 
 impl Default for OpenOptions {
@@ -45,6 +49,7 @@ impl Default for OpenOptions {
             network: Network::offline(),
             combine_window: COMBINE_WINDOW,
             recheck: RecheckTiming::Standard,
+            eve_scout: EveScoutConfig::eve_scout(),
         }
     }
 }
@@ -60,6 +65,7 @@ use polarized_esi::{
     Browser, CharacterStatus, Characters, EsiConfig, GateVerifier, Keychain, OsKeychain, Poller,
     SsoConfig, SystemBrowser,
 };
+use polarized_eve_scout::{EveScoutConfig, Feed};
 use polarized_runtime::{
     Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
     MemberError, OpenError, RecheckTiming, SigId, Signature, Status, SystemId, Timestamp,
@@ -161,6 +167,8 @@ struct Shared<S> {
     characters: Arc<Characters>,
     /// Shared with the gated maps' gate services, for affiliation lookups.
     poller: Arc<Poller>,
+    /// EVE-Scout's feed: one for the installation, whatever its maps.
+    eve_scout: Feed,
     /// The user has confirmed that characters may be switched on in more
     /// than one map (shared characters).
     sharing_confirmed: AtomicBool,
@@ -187,6 +195,8 @@ struct Model {
     waiting: BTreeSet<MapId>,
     active: Option<MapId>,
     tor: TorState,
+    /// How fresh EVE-Scout's feed is, as last pushed.
+    eve_scout: topic::EveScoutState,
     /// Each map's selected system, where it was picked by hand: where
     /// scanner pastes go. A map that isn't here follows its characters (see
     /// [`Shared::followed_system`]). A UI idea, not part of the map, so it
@@ -251,6 +261,7 @@ impl Model {
         topic::Installation {
             active_map: self.active.map(UiMapId::from),
             tor: self.tor,
+            eve_scout: self.eve_scout.clone(),
         }
     }
 
@@ -294,6 +305,7 @@ impl<S: Sink> Shell<S> {
             network,
             combine_window,
             recheck,
+            eve_scout,
         } = options;
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
@@ -353,6 +365,7 @@ impl<S: Sink> Shell<S> {
             installation,
             characters,
             poller,
+            eve_scout: Feed::new(eve_scout, Sde::embedded()),
             sharing_confirmed,
             sink,
             model: Mutex::new(model),
