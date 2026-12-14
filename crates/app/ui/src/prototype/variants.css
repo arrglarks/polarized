@@ -1,6 +1,8 @@
 /* PROTOTYPE (#227), throwaway. EVE-Scout's mark colour: teal. */
 :root {
-  --es: #39c5bb;
+  /* EVE-Scout blue, from its brand guide (Corp/Alliance Brand Guidelines,
+     27 Oct YC127). Its green #35B667 would read as high-sec here. */
+  --es: #347bb7;
 }
 
 /* ---------- A: line style + map-corner credit ---------- */
@@ -58,18 +60,6 @@ body[data-variant="A"] .svelte-flow__node.import-only .card {
 }
 
 /* ---------- B: badged hub + grouped dead ends + header credit ---------- */
-.hub-badge {
-  position: absolute;
-  top: -9px;
-  right: 6px;
-  padding: 0 5px;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 14px;
-  border-radius: 7px;
-  background: var(--es);
-  color: #0d1117;
-}
 body[data-variant="B"] .svelte-flow__node.hub .card {
   overflow: visible;
   position: relative;
@@ -126,6 +116,48 @@ body[data-variant="B"] .svelte-flow__edge.group-line path.svelte-flow__edge-path
 }
 .proto-source-row a {
   color: var(--es);
+}
+
+/* ---------- B: logo ---------- */
+.hub-dog {
+  position: absolute;
+  top: -15px;
+  right: -12px;
+  width: 32px;
+  height: 32px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+.group-card .badge .dog {
+  width: 26px;
+  height: 26px;
+}
+.proto-header-credit .dog {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---------- B and C: dimmed layer ---------- */
+body[data-variant="B"] .svelte-flow__edge.imported:not(.near-selected),
+body[data-variant="B"] .svelte-flow__edge.group-line:not(.near-selected) {
+  opacity: 0.3;
+}
+body[data-variant="B"] .svelte-flow__edge.imported path.svelte-flow__edge-path {
+  stroke: var(--es);
+}
+body[data-variant="B"] .svelte-flow__edge.imported:hover,
+body[data-variant="B"] .svelte-flow__edge.group-line:hover {
+  opacity: 1;
+}
+body[data-variant="B"] .connection-label.imported {
+  opacity: 0.35;
+}
+body[data-variant="B"] .svelte-flow__node.import-only:not(.selected):not(.near-selected),
+body[data-variant="B"] .svelte-flow__node.group:not(.near-selected) {
+  opacity: 0.45;
+}
+body[data-variant="B"] .svelte-flow__node.import-only:hover,
+body[data-variant="B"] .svelte-flow__node.group:hover {
+  opacity: 1;
 }
 
 /* ---------- C: dimmed layer + legend ---------- */

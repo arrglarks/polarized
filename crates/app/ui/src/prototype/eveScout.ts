@@ -14,7 +14,7 @@ export const VARIANTS = ["A", "B", "C"] as const;
 export type Variant = (typeof VARIANTS)[number];
 export const VARIANT_NAMES: Record<Variant, string> = {
   A: "Line style + map-corner credit",
-  B: "Badged hub + grouped leaves + header credit",
+  B: "Dog-badged hubs + grouped dead ends + dimmed layer",
   C: "Dimmed layer + legend",
 };
 

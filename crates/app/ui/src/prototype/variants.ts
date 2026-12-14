@@ -9,6 +9,8 @@ export function importOnly(view: MapView): Set<number> {
   for (const s of view.systems) {
     if (s.home || s.pinned) continue;
     const lines = view.connections.filter((c) => c.a === s.id || c.b === s.id);
+    // Hubs never count: they carry the EVE-Scout badge and stay bright.
+    if (HUBS.has(s.id)) continue;
     if (lines.length > 0 && lines.every((c) => sourceOf(c) !== null)) out.add(s.id);
   }
   return out;
@@ -100,6 +102,12 @@ export function marked(
 ): { nodes: MapNode[]; edges: MapEdge[] } {
   const only = importOnly(view);
   const byId = new Map(view.connections.map((c) => [c.id, c]));
+  const neighbours = (id: number) =>
+    new Set(
+      view.connections
+        .filter((c) => c.a === id || c.b === id)
+        .map((c) => (c.a === id ? c.b : c.a)),
+    );
   const add = (cls: unknown, more: string[]) =>
     [String(cls ?? ""), ...more].filter((c) => c !== "").join(" ");
   return {
@@ -110,6 +118,7 @@ export function marked(
       if (only.has(id)) more.push("import-only");
       if (HUBS.has(id)) more.push("hub");
       if (id < 0) more.push("group");
+      if (selected !== null && neighbours(id).has(selected)) more.push("near-selected");
       return { ...n, class: add(n.class, more) };
     }),
     edges: edges.map((e) => {
@@ -117,7 +126,8 @@ export function marked(
       const more = [];
       if (line && sourceOf(line)) more.push("imported");
       if (e.id.startsWith("group:")) more.push("group-line");
-      if (line && selected !== null && (line.a === selected || line.b === selected))
+      const ends = line ?? null;
+      if (ends && selected !== null && (ends.a === selected || ends.b === selected))
         more.push("near-selected");
       return { ...e, class: add(e.class, more) };
     }),
