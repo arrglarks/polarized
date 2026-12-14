@@ -36,6 +36,10 @@ _Avoid_: Home
 The link between two systems through a wormhole pair. It joins the two systems regardless of direction, and two systems can be joined by more than one connection, each with its own wormholes. It is marked collapsed rather than deleted when the hole dies.
 _Avoid_: Edge, link, jump
 
+**Imported connection**:
+A connection a map took from an outside source, today EVE-Scout, and that still carries that source. In every other way it is an ordinary connection.
+_Avoid_: EVE-Scout connection, overlay, external connection
+
 **Cascade removal**:
 Taking a connection off the map together with everything beyond it that no home still reaches, as one confirmed action. It starts when a member removes a claimed signature or the connection itself.
 _Avoid_: Cascade delete, prune, subtree (what it takes need not be a tree)
