@@ -167,13 +167,30 @@ fn arrived(shell: &Shell<Recorder>, map: &UiMapId) -> bool {
 async fn join_with(setup: &Setup, b: &Node, invite: String, character: u64) -> Shell<Recorder> {
     let shell = setup.open(b).await;
     setup.log_in(&shell, character, "Joiner").await;
+    join(&shell, invite, character).await;
+    shell
+}
+
+/// `shell` joins a gated map and switches `character` on.
+async fn join(shell: &Shell<Recorder>, invite: String, character: u64) {
     let map = shell.join_map(invite).await.unwrap();
     shell.confirm_shared_characters().await.unwrap();
-    let _ = shell
-        .set_character_switch(CharacterId(character), map, true)
-        .await
-        .unwrap();
-    shell
+    switch_on(shell, character, &map).await;
+}
+
+/// Waits for `map` to arrive at `b`. On a timeout it says how B stands
+/// with its peers, such as why a handshake was refused (#216).
+async fn wait_for_arrival(b: &Shell<Recorder>, map: &UiMapId) {
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    while !arrived(b, map) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "gave up waiting for the gated map to arrive\nB's maps: {:#?}\nB's peers: {:#?}",
+            b.list_maps(),
+            b.get_active_map_peers(),
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test]
@@ -197,14 +214,12 @@ async fn members_whose_characters_pass_sync_a_gated_map() {
 
     let b = join_with(&setup, &b_node, invite, BEE).await;
 
-    eventually("the gated map to arrive", || async { arrived(&b, &map) }).await;
+    wait_for_arrival(&b, &map).await;
 }
 
 #[tokio::test]
 async fn a_gate_login_revoked_during_a_session_is_forgotten_and_the_character_stays_on() {
     let setup = Setup::new().await;
-    // Gate tokens live under a minute, so they are renewed within seconds.
-    setup.sso.set_access_token_lifetime(40);
     let (a_node, b_node) = (node(), node());
     let a = setup.open(&a_node).await;
     setup.log_in(&a, ARR, "Arr Glarks").await;
@@ -220,8 +235,17 @@ async fn a_gate_login_revoked_during_a_session_is_forgotten_and_the_character_st
         .unwrap();
     switch_on(&a, ARR, &map).await;
     let invite = invite(&a, &map).await;
-    let b = join_with(&setup, &b_node, invite, BEE).await;
-    eventually("the gated map to arrive", || async { arrived(&b, &map) }).await;
+    let b = setup.open(&b_node).await;
+    setup.sso.will_log_in(BEE, "Joiner");
+    b.login_character().await.unwrap();
+    // Only BEE's gate token lives under a minute, so B renews it within
+    // seconds of the handshake. A's tokens keep their usual lifetime, as in
+    // the end-to-end test, so A's side of the handshake refreshes nothing.
+    setup.sso.set_access_token_lifetime(40);
+    setup.sso.will_log_in(BEE, "Joiner");
+    b.gate_login_character(CharacterId(BEE)).await.unwrap();
+    join(&b, invite, BEE).await;
+    wait_for_arrival(&b, &map).await;
     let bee = |topic: Characters| {
         topic
             .characters
@@ -316,7 +340,7 @@ async fn the_peers_menu_shows_the_policy_who_you_are_shown_as_and_each_peers_gat
     assert!(a.list_maps()[0].gated, "the map button shows the lock");
 
     let b = join_with(&setup, &b_node, invite, BEE).await;
-    eventually("the gated map to arrive", || async { arrived(&b, &map) }).await;
+    wait_for_arrival(&b, &map).await;
 
     eventually("A to show BEE by name", || async {
         let peers = a.get_active_map_peers();
