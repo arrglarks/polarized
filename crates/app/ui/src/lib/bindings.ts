@@ -505,6 +505,23 @@ export type EstimateTimes = {
 	expires_at: UtcMillis,
 };
 
+/**
+ *  How fresh EVE-Scout's feed is, in the [`Installation`] topic. The
+ *  danger states are `NotReached` and `Stale`.
+ */
+export type EveScoutState = 
+/**  No fetch has finished since launch. */
+{ kind: "Checking" } | 
+/**  The last good fetch was at `fetched_at`. */
+{ kind: "Fresh"; fetched_at: UtcMillis } | 
+/**  Every fetch since launch failed; `failure` is the last one's. */
+{ kind: "NotReached"; failure: FeedFailure } | 
+/**
+ *  The last good fetch, at `fetched_at`, is 2 or more missed polls ago.
+ *  `failure` is the last one's. Other members may still be importing.
+ */
+{ kind: "Stale"; fetched_at: UtcMillis; failure: FeedFailure };
+
 /**  The far end of a claimed signature's connection. */
 export type FarEnd = {
 	/**  The connection, as in [`ConnectionLine::id`]. */
@@ -534,6 +551,17 @@ export type FarSystem = {
 	label: string | null,
 	home: boolean,
 };
+
+/**  Why a fetch of EVE-Scout's feed failed. */
+export type FeedFailure = { kind: "TimedOut" } | 
+/**  The connection failed. */
+{ kind: "Unreachable" } | 
+/**  A non-2xx status. */
+{ kind: "Status"; code: number } | 
+/**  Not the entry list. */
+{ kind: "Junk" } | 
+/**  An empty list. */
+{ kind: "Empty" };
 
 /**  One of a peer's gate characters, named if ESI could say. */
 export type GateCharacterLine = {
@@ -621,6 +649,11 @@ export type Installation = {
 	 *  only reached once it is `Ready`.
 	 */
 	tor: TorState,
+	/**
+	 *  How fresh EVE-Scout's feed is on this installation, for the header
+	 *  chip. Local: never stored in a map.
+	 */
+	eve_scout: EveScoutState,
 };
 
 /**  What a pasted invite is for, shown in the join dialog before joining. */

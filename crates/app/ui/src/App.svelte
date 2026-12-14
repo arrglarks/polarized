@@ -11,6 +11,7 @@
   } from "./lib/bindings";
   import CharactersMenu from "./lib/CharactersMenu.svelte";
   import CreateMapDialog from "./lib/CreateMapDialog.svelte";
+  import EveScoutChip from "./lib/EveScoutChip.svelte";
   import { clock, useClock } from "./lib/clock.svelte";
   import { errorMessage } from "./lib/errors";
   import JoinDialog from "./lib/JoinDialog.svelte";
@@ -60,7 +61,7 @@
         (v) => (characters = v),
         failed,
       ),
-      // Tor's retry countdown.
+      // Tor's retry countdown and the EVE-Scout chip's age.
       useClock(),
     ];
     return () => stops.forEach((stop) => stop());
@@ -119,6 +120,7 @@
           onLeave={() => (dialog = "leave")}
         />
       {/if}
+      <EveScoutChip state={installation.eve_scout} />
       <span class="spacer"></span>
       {@render tor()}
       <CharactersMenu onError={failed} />

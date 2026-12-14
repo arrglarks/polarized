@@ -58,6 +58,81 @@ pub struct Installation {
     /// How far Tor has got. Maps work offline whatever it says; peers are
     /// only reached once it is `Ready`.
     pub tor: TorState,
+    /// How fresh EVE-Scout's feed is on this installation, for the header
+    /// chip. Local: never stored in a map.
+    pub eve_scout: EveScoutState,
+}
+
+/// How fresh EVE-Scout's feed is, in the [`Installation`] topic. The
+/// danger states are `NotReached` and `Stale`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum EveScoutState {
+    /// No fetch has finished since launch.
+    #[default]
+    Checking,
+    /// The last good fetch was at `fetched_at`.
+    Fresh { fetched_at: UtcMillis },
+    /// Every fetch since launch failed; `failure` is the last one's.
+    NotReached { failure: FeedFailure },
+    /// The last good fetch, at `fetched_at`, is 2 or more missed polls ago.
+    /// `failure` is the last one's. Other members may still be importing.
+    Stale {
+        fetched_at: UtcMillis,
+        failure: FeedFailure,
+    },
+}
+
+/// Why a fetch of EVE-Scout's feed failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum FeedFailure {
+    TimedOut,
+    /// The connection failed.
+    Unreachable,
+    /// A non-2xx status.
+    Status {
+        code: u16,
+    },
+    /// Not the entry list.
+    Junk,
+    /// An empty list.
+    Empty,
+}
+
+impl From<polarized_eve_scout::PollFailure> for FeedFailure {
+    fn from(failure: polarized_eve_scout::PollFailure) -> Self {
+        use polarized_eve_scout::PollFailure;
+        match failure {
+            PollFailure::TimedOut => Self::TimedOut,
+            PollFailure::Unreachable => Self::Unreachable,
+            PollFailure::Status(code) => Self::Status { code },
+            PollFailure::Junk => Self::Junk,
+            PollFailure::Empty => Self::Empty,
+        }
+    }
+}
+
+impl From<polarized_eve_scout::Freshness> for EveScoutState {
+    fn from(freshness: polarized_eve_scout::Freshness) -> Self {
+        use polarized_eve_scout::Freshness;
+        match freshness {
+            Freshness::Checking => Self::Checking,
+            Freshness::Fresh { fetched_at } => Self::Fresh {
+                fetched_at: fetched_at.into(),
+            },
+            Freshness::NotReached { failure } => Self::NotReached {
+                failure: failure.into(),
+            },
+            Freshness::Stale {
+                fetched_at,
+                failure,
+            } => Self::Stale {
+                fetched_at: fetched_at.into(),
+                failure: failure.into(),
+            },
+        }
+    }
 }
 
 /// Tor's progress, in the [`Installation`] topic.

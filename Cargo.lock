@@ -4718,6 +4718,7 @@ dependencies = [
  "polarized-app",
  "polarized-core",
  "polarized-esi",
+ "polarized-eve-scout",
  "polarized-net",
  "polarized-net-arti",
  "polarized-runtime",
