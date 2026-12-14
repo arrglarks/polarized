@@ -125,7 +125,10 @@ async fn the_chip_checks_until_the_first_fetch_then_shows_its_time() {
     assert_eq!(chip(&shell), fresh);
     assert!(!danger(&shell));
     let pushed = shell.sink().all::<topic::Installation>();
-    assert_eq!(pushed.last().map(|i| i.eve_scout.state.clone()), Some(fresh));
+    assert_eq!(
+        pushed.last().map(|i| i.eve_scout.state.clone()),
+        Some(fresh)
+    );
     shell.shutdown().await;
 }
 
