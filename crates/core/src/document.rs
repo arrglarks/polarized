@@ -1492,7 +1492,8 @@ impl MapDocument {
         for action in &plan.actions {
             match action {
                 EntryAction::Create(entry) => self.write_import(&state, entry)?,
-                EntryAction::Follow(entry, changes) => {
+                // Following writes `/source` anew too, so it adopts.
+                EntryAction::Follow(entry, changes) | EntryAction::Adopt(entry, changes) => {
                     // As the map is now: an earlier action may have moved
                     // a claim.
                     let state = self.state().map_err(|_| EditError::NotInitialised)?;
@@ -1503,6 +1504,9 @@ impl MapDocument {
                 EntryAction::Restore(entry) => self.write_restore(&state, entry)?,
                 EntryAction::Skip(..) => {}
             }
+        }
+        for key in &plan.stale_signatures {
+            self.remove_signature(key)?;
         }
         Ok(plan)
     }
