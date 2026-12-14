@@ -340,6 +340,12 @@ pub struct Connection {
     /// EVE-Scout entry (spec #131 §4.2). `None` for a member's own.
     #[serde(default)]
     pub source: Option<String>,
+    /// When a cascade removal that started from this imported connection
+    /// took it off the map: a member's or a retirement's (spec #131 §7.1).
+    /// Equal to `removed_at` while that removal stands, so the import won't
+    /// add the connection again (§8.2).
+    #[serde(default)]
+    pub source_dismissed_at: Option<Timestamp>,
 }
 
 impl Connection {
@@ -356,6 +362,7 @@ impl Connection {
             collapsed: None,
             removed_at: None,
             source: None,
+            source_dismissed_at: None,
         })
     }
 

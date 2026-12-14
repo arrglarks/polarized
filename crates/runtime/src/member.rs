@@ -1,6 +1,6 @@
 //! A [`Member`]: one installation's place in one map, run by one actor task.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -9,10 +9,11 @@ use std::time::SystemTime;
 use polarized_core::{
     AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
     EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, Homes, ImportPlan, LastHome, LedTo,
-    MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope, PeerSyncState,
-    Removal, Removed, Repoint, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
-    SkippedLine, System, SystemClasses, SystemId, TargetClass, Timestamp, cascade_removal, merge,
-    missing_cascade, parse_scan, should_map_jump, signature_cascade,
+    Listings, MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope,
+    PeerSyncState, Removal, Removed, Repoint, Retirement, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses, SystemId, TargetClass,
+    Timestamp, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
+    signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES, MapSecret,
@@ -596,6 +597,25 @@ impl Member {
             .await
     }
 
+    /// Retires the imports whose entry has left EVE-Scout's feed as at
+    /// `now` (spec #131 §7), in one edit: by the map's clock, and by
+    /// absence from `copy` (a new good copy's generation time, and this
+    /// installation's [`Listings`] that have noted it). See
+    /// [`MapDocument::retire_eve_scout`]. Returns what it retired; nothing
+    /// to retire writes nothing.
+    pub async fn retire_eve_scout(
+        &self,
+        hole_types: &'static (impl HoleTypes + Sync),
+        now: Timestamp,
+        copy: Option<(Timestamp, Arc<Listings>)>,
+    ) -> Result<Vec<Retirement>, MemberError> {
+        self.edit(move |doc| {
+            let copy = copy.as_ref().map(|(at, listings)| (*at, &**listings));
+            doc.retire_eve_scout(hole_types, now, copy)
+        })
+        .await
+    }
+
     /// Renames the map for every member.
     pub async fn rename(&self, name: MapName) -> Result<(), MemberError> {
         self.edit(move |doc| doc.rename(name)).await
@@ -902,7 +922,8 @@ impl Member {
         at: Timestamp,
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
         self.write_removal(at, move |state| {
-            Ok(cascade_removal(state, id, keep)?.removing_connection(state))
+            let cascade = cascade_removal(state, id, keep)?;
+            Ok((cascade.removing_connection(state), cascade.starts))
         })
         .await
     }
@@ -922,7 +943,8 @@ impl Member {
         at: Timestamp,
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
         self.write_removal(at, move |state| {
-            Ok(signature_cascade(state, &key)?.removing_signature(key))
+            let cascade = signature_cascade(state, &key)?;
+            Ok((cascade.removing_signature(key), cascade.starts))
         })
         .await
     }
@@ -943,7 +965,8 @@ impl Member {
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
         self.write_removal(at, move |state| {
             let sig_ids = scope.signatures(state, system, &sig_ids.into_iter().collect());
-            Ok(missing_cascade(state, system, &sig_ids)?.removal())
+            let missing = missing_cascade(state, system, &sig_ids)?;
+            Ok((missing.removal(), missing.cascade.starts))
         })
         .await
     }
@@ -977,20 +1000,24 @@ impl Member {
             .await
     }
 
-    /// Writes the [`Removal`] that `plan` works out from the current map, in
-    /// one commit. Every cascade removal trigger goes through here; a
-    /// `plan` that refuses writes nothing.
+    /// Writes the [`Removal`] that `plan` works out from the current map,
+    /// with the connections it starts from, in one commit. Every cascade
+    /// removal trigger goes through here; a `plan` that refuses writes
+    /// nothing. An imported connection it starts from is dismissed (see
+    /// [`MapDocument::remove_dismissing`]).
     async fn write_removal(
         &self,
         at: Timestamp,
-        plan: impl FnOnce(&MapState) -> Result<Removal, CascadeError> + Send + 'static,
+        plan: impl FnOnce(&MapState) -> Result<(Removal, BTreeSet<ConnectionId>), CascadeError>
+        + Send
+        + 'static,
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
         self.edit(move |doc| {
-            let removal = match plan(&read(doc)?) {
-                Ok(removal) => removal,
+            let (removal, starts) = match plan(&read(doc)?) {
+                Ok(planned) => planned,
                 Err(refused) => return Ok(Err(refused)),
             };
-            doc.remove(&removal, at).map(Ok)
+            doc.remove_dismissing(&starts, &removal, at).map(Ok)
         })
         .await
     }

@@ -18,7 +18,8 @@
 //!                         "/low_sig" "/low_hole" "/high_sig" "/high_hole" Str,
 //!                         "/eol" "/mass" "/collapsed" Bytes (an encoded report),
 //!                         "/removed_at" Int, "/source" Str (an import's
-//!                         source: `eve-scout/<id>`, spec #131 §4.2)
+//!                         source: `eve-scout/<id>`, spec #131 §4.2),
+//!                         "/source_dismissed_at" Int (§7.1)
 //! signatures   Map        "<system>:<sig>/<field>", one scalar per field:
 //!                         "/created_at" "/updated_at" Int, "/scan_group" "/group"
 //!                         "/name" Str, "/signal" F64, and what was seen of its
@@ -60,11 +61,15 @@ use crate::actor::ActorId;
 use crate::cascade::{
     AddedConnection, AddedFrom, AddedSystem, CascadeError, Mark, Marked, Removal, Removed,
     ReplacedEol, conflict_cascade, conflict_losers, founded_on, is_shown, repoint_cascade,
+    retirement_cascade,
 };
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, Wormhole,
 };
-use crate::eve_scout::{Entry, EntryAction, ImportPlan, plan_import, source_of};
+use crate::eve_scout::{
+    Entry, EntryAction, ImportPlan, Listings, Retirement, entry_of, plan_import, plan_retirement,
+    source_of,
+};
 use crate::hole::{
     hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
 };
@@ -949,7 +954,7 @@ impl MapDocument {
             connections: cascade.connections,
             signatures: Default::default(),
         };
-        let mut removed = self.remove(&removal, at)?;
+        let mut removed = self.remove_dismissing(&cascade.starts, &removal, at)?;
         removed.old_hole = cascade.starts.iter().copied().collect();
         match repoint {
             Repoint::Unknown => {
@@ -1055,7 +1060,8 @@ impl MapDocument {
             });
         };
         let mut removed = match conflict_cascade(&state, key, keep) {
-            Ok(cascade) => self.remove(
+            Ok(cascade) => self.remove_dismissing(
+                &cascade.starts,
                 &Removal {
                     systems: cascade.systems,
                     connections: cascade.connections,
@@ -1468,6 +1474,77 @@ impl MapDocument {
             }
         }
         Ok(plan)
+    }
+
+    /// Retires the imported connections whose entry has left EVE-Scout's
+    /// feed as at `now` (spec #131 §7), in this one edit: those
+    /// [`plan_retirement`] picks, by the clock or by absence from `copy` (a
+    /// good copy's generation time and the [`Listings`] that have noted it;
+    /// `None` with no new copy). Each, earliest first, gets ADR 0011's
+    /// removal ([`retirement_cascade`]) at its instant, with
+    /// `/source_dismissed_at`. One an earlier retirement already took is
+    /// dismissed at the mark it got. Returns the plan.
+    pub fn retire_eve_scout(
+        &mut self,
+        hole_types: &impl HoleTypes,
+        now: Timestamp,
+        copy: Option<(Timestamp, &Listings)>,
+    ) -> Result<Vec<Retirement>, EditError> {
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let plan = plan_retirement(&state, hole_types, now, copy);
+        for retirement in &plan {
+            let state = self.state().map_err(|_| EditError::NotInitialised)?;
+            let Some(connection) = state.connections.get(&retirement.connection) else {
+                continue;
+            };
+            if is_shown(&state, connection) {
+                let Ok(cascade) = retirement_cascade(&state, retirement.connection) else {
+                    continue;
+                };
+                let removal = Removal {
+                    systems: cascade.systems,
+                    connections: cascade.connections,
+                    signatures: Default::default(),
+                };
+                self.remove_dismissing(&cascade.starts, &removal, retirement.at)?;
+            } else if let Some(at) = connection.removed_at {
+                self.dismiss_imports(&state, [retirement.connection], at)?;
+            }
+        }
+        Ok(plan)
+    }
+
+    /// [`MapDocument::remove`], for a cascade removal starting from
+    /// `starts`: each of them that is an imported connection also gets
+    /// `/source_dismissed_at` = `at` (spec #131 §7.1), so the import won't
+    /// add it again. Every cascade removal trigger writes through here.
+    pub fn remove_dismissing(
+        &mut self,
+        starts: &BTreeSet<ConnectionId>,
+        removal: &Removal,
+        at: Timestamp,
+    ) -> Result<Removed, EditError> {
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let removed = self.remove(removal, at)?;
+        self.dismiss_imports(&state, starts.iter().copied(), at)?;
+        Ok(removed)
+    }
+
+    /// Writes `/source_dismissed_at` = `at` on each of `ids` that `state`
+    /// shows to be an imported connection.
+    fn dismiss_imports(
+        &mut self,
+        state: &MapState,
+        ids: impl IntoIterator<Item = ConnectionId>,
+        at: Timestamp,
+    ) -> Result<(), EditError> {
+        let connections = self.collection(CONNECTIONS)?;
+        for id in ids {
+            if state.connections.get(&id).and_then(entry_of).is_some() {
+                self.put_if_changed(&connections, &format!("{id}/source_dismissed_at"), at.0);
+            }
+        }
+        Ok(())
     }
 
     /// Writes `entry` as a new imported connection (spec #131 §4, §5.1):
@@ -2292,6 +2369,7 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
         collapsed: read_report(fields, "collapsed"),
         removed_at: int(fields, REMOVED_AT).map(Timestamp),
         source: text(fields, "source").map(str::to_owned),
+        source_dismissed_at: int(fields, "source_dismissed_at").map(Timestamp),
     })
 }
 

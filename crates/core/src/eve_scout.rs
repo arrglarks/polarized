@@ -33,10 +33,23 @@
 //! its hub or far system is reached from a home over open connections
 //! (the walk cascade removal uses). Imports carry reach, so touch repeats
 //! to a fixed point.
-
+//!
+//! # Retirement (§7)
+//!
+//! [`plan_retirement`] picks the imports whose entry has left the feed: by
+//! the map's own clock (Expired), or by absence from a copy generated after
+//! the newest one this installation saw listing it ([`Listings`]);
+//! [`MapDocument::retire_eve_scout`] writes ADR 0011's removal for each,
+//! with `/source_dismissed_at`. The import never clears a `removed_at`, so
+//! a stale copy can't bring a retired import back.
+//!
+//! [`MapDocument::retire_eve_scout`]: crate::MapDocument::retire_eve_scout
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::cascade::{is_shown, reached_from_homes};
+use crate::hole::{merged_connection, merged_twin};
+use crate::wormhole::{HoleTypes, LifeStatus, estimate};
 use crate::{
     Connection, ConnectionId, HoleType, MapState, SigId, SignatureKey, SystemId, Timestamp,
     Wormhole,
@@ -290,4 +303,125 @@ fn add_planned(state: &mut MapState, entry: &Entry) {
     connection.high_wormhole = entry.wormhole_in(id.high());
     connection.source = Some(source_of(entry.id));
     state.connections.insert(id, connection);
+}
+
+/// How long [`Listings`] remembers a connection after the newest copy that
+/// listed it: the longest wormhole lifetime plus the feed's 1 h margin. No
+/// entry is listed longer than that.
+const LISTINGS_KEPT: i64 = 49 * HOUR;
+
+const HOUR: i64 = 3_600_000;
+
+/// For each imported connection, the newest copy of the feed this
+/// installation has seen listing it, by generation time (spec #131 §7.2).
+/// Local to the installation and never stored in a map: retirement by
+/// absence compares a copy against it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listings {
+    newest: BTreeMap<ConnectionId, Timestamp>,
+}
+
+impl Listings {
+    /// Notes a good copy generated at `generated_at` listing `entries`.
+    /// Copies can arrive out of order: an older one changes nothing for an
+    /// entry a newer one listed. Forgets connections no copy has listed for
+    /// [`LISTINGS_KEPT`].
+    pub fn record(&mut self, generated_at: Timestamp, entries: &[Entry]) {
+        for entry in entries {
+            self.newest
+                .entry(entry.connection_id())
+                .and_modify(|at| *at = (*at).max(generated_at))
+                .or_insert(generated_at);
+        }
+        let newest = self.newest.values().copied().max().unwrap_or(generated_at);
+        self.newest
+            .retain(|_, at| at.0 > newest.0.max(generated_at.0) - LISTINGS_KEPT);
+    }
+
+    /// The generation time of the newest copy seen listing `connection`
+    /// (under any entry `id`), if any.
+    pub fn newest(&self, connection: &ConnectionId) -> Option<Timestamp> {
+        self.newest.get(connection).copied()
+    }
+
+    /// Whether a copy generated at `generated_at` that this installation
+    /// has noted ([`Listings::record`]) leaves `connection` out, first seen
+    /// at `first_seen`: it was generated after the newest copy listing it,
+    /// or, with none seen, at least 1 h after `first_seen`.
+    pub fn misses(
+        &self,
+        connection: &ConnectionId,
+        first_seen: Timestamp,
+        generated_at: Timestamp,
+    ) -> bool {
+        match self.newest(connection) {
+            Some(listed) => generated_at > listed,
+            None => generated_at.0 >= first_seen.0 + HOUR,
+        }
+    }
+}
+
+/// Why an imported connection is retired (spec #131 §7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retire {
+    /// The map's own lifetime model judges it Expired: retired at its
+    /// expiry instant, the same for every member.
+    Expired,
+    /// A copy generated after the newest one listing it leaves it out:
+    /// retired at that copy's generation time.
+    Absent,
+}
+
+/// One imported connection to retire, and when it left the feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retirement {
+    pub connection: ConnectionId,
+    /// Its `removed_at` (and `/source_dismissed_at`).
+    pub at: Timestamp,
+    pub why: Retire,
+}
+
+/// Which imported connections in `state` to retire at `now` (spec #131
+/// §7.2), earliest first: every shown one the map's lifetime model judges
+/// Expired (collapsed ones have no estimate), and, with `copy` (a good
+/// copy's generation time and this installation's [`Listings`], which
+/// have noted it), every shown one that copy leaves out. When both apply,
+/// the clock's instant wins, as every member works out the same one.
+pub fn plan_retirement(
+    state: &MapState,
+    hole_types: &impl HoleTypes,
+    now: Timestamp,
+    copy: Option<(Timestamp, &Listings)>,
+) -> Vec<Retirement> {
+    let mut retirements: Vec<Retirement> = state
+        .connections
+        .values()
+        .filter(|c| entry_of(c).is_some() && is_shown(state, c))
+        .filter_map(|c| {
+            // The hole as the view shows it: with a member's jump-mapped
+            // twin, its reports count too.
+            let shown = merged_twin(state, &c.id)
+                .and_then(|twin| state.connections.get(&twin))
+                .map(|twin| merged_connection(c, twin));
+            let expired = estimate(shown.as_ref().unwrap_or(c), hole_types, now)
+                .filter(|e| e.status == LifeStatus::Expired)
+                .map(|e| Retirement {
+                    connection: c.id,
+                    at: e.expires_at,
+                    why: Retire::Expired,
+                });
+            expired.or_else(|| {
+                let (generated_at, listings) = copy?;
+                listings
+                    .misses(&c.id, c.first_seen, generated_at)
+                    .then_some(Retirement {
+                        connection: c.id,
+                        at: generated_at,
+                        why: Retire::Absent,
+                    })
+            })
+        })
+        .collect();
+    retirements.sort_by_key(|r| (r.at, r.connection));
+    retirements
 }

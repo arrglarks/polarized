@@ -2,12 +2,20 @@
 //! tick for the whole installation, its freshness pushed in the
 //! `installation` topic for the header chip. Each good copy is imported
 //! into every map (§2.3–§5.1, §11.2, #235), as imported connections.
+//!
+//! Imports whose entry has left the feed are retired (§7, #236), silently:
+//! by each map's own clock, on launch before the first fetch and every
+//! [`CLOCK_TICK`] after, through any outage; and by absence from each good
+//! copy, against the newest copy this installation has seen listing each
+//! connection ([`Listings`], kept in memory only). A failed poll retires
+//! nothing.
 
-use std::sync::Arc;
-use std::time::SystemTime;
+use std::sync::{Arc, MutexGuard};
+use std::time::{Duration, SystemTime};
 
 use polarized_eve_scout::{Entry, FeedCopy, Polled};
-use polarized_runtime::{Member, Verdict};
+use polarized_runtime::{Listings, Member, Timestamp, Verdict};
+use polarized_sde::Sde;
 
 use super::{POLL_TICK, Shared, Shell, Sink, timestamp};
 use crate::affiliation::EsiAffiliations;
@@ -24,13 +32,26 @@ impl<S: Sink> Shell<S> {
         self.shared.poll_eve_scout(at).await
     }
 
+    /// Retires, in every map, the imports the map's own clock judges
+    /// Expired as at `at` (spec #131 §7.2), with no fetch.
+    /// [`start_eve_scout`](Self::start_eve_scout) does this on launch and
+    /// every [`CLOCK_TICK`].
+    pub async fn retire_eve_scout_at(&self, at: SystemTime) {
+        self.shared.retire_by_clock(at).await
+    }
+
     /// Polls EVE-Scout's feed every [`POLL_TICK`] until shutdown. Each poll
-    /// fetches only when due.
+    /// fetches only when due. Retires expired imports first, so on launch
+    /// before any fetch, and then every [`CLOCK_TICK`].
     pub fn start_eve_scout(&self) {
         let shared = self.shared.clone();
         self.tasks().push(tokio::spawn(async move {
             loop {
-                shared.poll_eve_scout(SystemTime::now()).await;
+                let now = SystemTime::now();
+                if shared.retiring().clock_due(now) {
+                    shared.retire_by_clock(now).await;
+                }
+                shared.poll_eve_scout(now).await;
                 tokio::time::sleep(POLL_TICK).await;
             }
         }));
@@ -43,7 +64,70 @@ impl<S: Sink> Shell<S> {
     }
 }
 
+/// How often each map's clock is checked for expired imports.
+pub const CLOCK_TICK: Duration = Duration::from_secs(60);
+
+/// What retiring imports remembers on this installation, never in a map.
+#[derive(Debug, Default)]
+pub(super) struct Retiring {
+    /// The newest copy seen listing each imported connection.
+    listings: Arc<Listings>,
+    /// When the clock was last checked.
+    clock_checked: Option<SystemTime>,
+}
+
+impl Retiring {
+    /// Whether the clock is due a check at `now`, noting it as checked.
+    fn clock_due(&mut self, now: SystemTime) -> bool {
+        let due = self
+            .clock_checked
+            .and_then(|at| now.duration_since(at).ok())
+            .is_none_or(|since| since >= CLOCK_TICK);
+        if due {
+            self.clock_checked = Some(now);
+        }
+        due
+    }
+}
+
 impl<S: Sink> Shared<S> {
+    fn retiring(&self) -> MutexGuard<'_, Retiring> {
+        self.retiring.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Retires every map's imports its clock judges Expired at `at`.
+    async fn retire_by_clock(&self, at: SystemTime) {
+        for member in self.installation.members() {
+            self.retire(&member, at, None).await;
+        }
+    }
+
+    /// Retires `member`'s imports that have left the feed as at `at`: by
+    /// the clock, and by absence from `copy` if given (spec #131 §7).
+    async fn retire(
+        &self,
+        member: &Member,
+        at: SystemTime,
+        copy: Option<(Timestamp, Arc<Listings>)>,
+    ) {
+        match member
+            .retire_eve_scout(Sde::embedded(), timestamp(at), copy)
+            .await
+        {
+            Ok(retired) if !retired.is_empty() => eprintln!(
+                "retired {} EVE-Scout connection(s) in map {}",
+                retired.len(),
+                member.map_id()
+            ),
+            Ok(_) => {}
+            // Silent (§7.4): no notice, as for every other retirement.
+            Err(e) => eprintln!(
+                "couldn't retire EVE-Scout connections in map {}: {e}",
+                member.map_id()
+            ),
+        }
+    }
+
     async fn poll_eve_scout(&self, at: SystemTime) {
         let polled = self.eve_scout.poll(at).await;
         if polled == Polled::NotDue {
@@ -62,12 +146,20 @@ impl<S: Sink> Shared<S> {
         }
     }
 
-    /// Imports `copy` into every map this installation may import into.
-    /// A written import reaches the view through the map's status watcher.
+    /// Imports `copy` into every map this installation may import into,
+    /// then retires what the copy leaves out there (spec #131 §7.2). Other
+    /// maps are only retired by their clock. A written import reaches the
+    /// view through the map's status watcher.
     async fn import_eve_scout(&self, copy: &FeedCopy, at: SystemTime) {
         let entries: Arc<[Entry]> = copy.entries.clone().into();
+        let listings = {
+            let mut retiring = self.retiring();
+            Arc::make_mut(&mut retiring.listings).record(copy.generated_at, &copy.entries);
+            retiring.listings.clone()
+        };
         for member in self.installation.members() {
             if !self.may_import(&member, at).await {
+                self.retire(&member, at, None).await;
                 continue;
             }
             match member
@@ -87,6 +179,8 @@ impl<S: Sink> Shared<S> {
                     message: format!("EVE-Scout's connections couldn't be imported: {e}"),
                 }),
             }
+            self.retire(&member, at, Some((copy.generated_at, listings.clone())))
+                .await;
         }
     }
 

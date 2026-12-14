@@ -410,3 +410,68 @@ async fn signatures_that_take_systems_only_together_are_not_all_spared() {
     assert!(state.signatures.contains_key(&key(A, "BBB-222")));
     installation.shutdown().await.unwrap();
 }
+
+/// Imports an EVE-Scout entry `id` from Thera's `hub_sig` into `far`'s
+/// `far_sig` (spec #131), and returns its connection.
+async fn import(
+    member: &Member,
+    id: u64,
+    hub_sig: &str,
+    far: SystemId,
+    far_sig: &str,
+) -> ConnectionId {
+    let entry = polarized_core::Entry {
+        id: polarized_core::EntryId(id),
+        hub: SystemId(31000005),
+        hub_sig: SigId::parse(hub_sig).unwrap(),
+        far,
+        far_sig: SigId::parse(far_sig).unwrap(),
+        wh_type: polarized_core::HoleType::parse("Q063").unwrap(),
+        exits_outward: true,
+        created_at: Timestamp(2),
+        updated_at: Timestamp(2),
+        expires_at: Timestamp(100_000_000),
+    };
+    member
+        .import_eve_scout(vec![entry.clone()].into(), Timestamp(3))
+        .await
+        .unwrap();
+    entry.connection_id()
+}
+
+#[tokio::test]
+async fn a_member_removing_an_imports_signature_dismisses_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    let id = import(&member, 7, "THE-001", H, "HHH-001").await;
+
+    member
+        .remove_claimed_signature(key(H, "HHH-001"), Timestamp(9))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let c = &member.state().await.unwrap().connections[&id];
+    assert_eq!(c.removed_at, Some(Timestamp(9)));
+    assert_eq!(c.source_dismissed_at, Some(Timestamp(9)), "spec #131 §7.1");
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_import_taken_by_a_members_removal_is_not_dismissed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    let way = member.connect(H, A, Timestamp(1)).await.unwrap();
+    let id = import(&member, 8, "THE-002", A, "AAA-002").await;
+
+    member
+        .remove_connection(way, None, Timestamp(9))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let c = &member.state().await.unwrap().connections[&id];
+    assert_eq!(c.removed_at, Some(Timestamp(9)), "taken with A");
+    assert_eq!(c.source_dismissed_at, None);
+    installation.shutdown().await.unwrap();
+}

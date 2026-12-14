@@ -169,6 +169,8 @@ struct Shared<S> {
     poller: Arc<Poller>,
     /// EVE-Scout's feed: one for the installation, whatever its maps.
     eve_scout: Feed,
+    /// What retiring imports needs to remember locally (see [`eve_scout`]).
+    retiring: Mutex<eve_scout::Retiring>,
     /// The user has confirmed that characters may be switched on in more
     /// than one map (shared characters).
     sharing_confirmed: AtomicBool,
@@ -366,6 +368,7 @@ impl<S: Sink> Shell<S> {
             characters,
             poller,
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
+            retiring: Mutex::default(),
             sharing_confirmed,
             sink,
             model: Mutex::new(model),
