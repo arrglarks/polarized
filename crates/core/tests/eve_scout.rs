@@ -127,6 +127,7 @@ fn an_entry_into_the_chain_becomes_an_imported_connection() {
             collapsed: None,
             removed_at: None,
             source: Some("eve-scout/4242".into()),
+            source_dismissed_at: None,
         }
     );
     assert_eq!(state.systems[&THERA], System::new(THERA, t(1_000)));

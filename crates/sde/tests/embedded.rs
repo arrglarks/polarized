@@ -146,6 +146,7 @@ fn estimates_use_the_real_hole_types() {
         collapsed: None,
         removed_at: None,
         source: None,
+        source_dismissed_at: None,
     };
 
     let e = estimate(&connection, sde(), at(1)).unwrap();
