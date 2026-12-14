@@ -9,6 +9,7 @@ import type {
 import {
   flowGraph,
   withCharacters,
+  withImports,
   withOutline,
   withRemoval,
   type ConnectionPath,
@@ -31,6 +32,8 @@ function card(id: number, extra: Partial<SystemCard> = {}): SystemCard {
     notes: null,
     home: false,
     pinned: false,
+    hub: false,
+    import_only: false,
     signatures: [],
     offered_for_removal: [],
     ...extra,
@@ -59,6 +62,7 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     estimate: null,
     size: null,
     source: null,
+    eve_scout_entry: null,
   };
 }
 
@@ -347,5 +351,78 @@ describe("withCharacters", () => {
       nodes.find((n) => n.id === String(HOME))!.position,
     );
     expect(system(JITA).data.characters).toEqual([]);
+  });
+});
+
+describe("withImports", () => {
+  const THERA = 31000005;
+  const DEAD_END = 30002187;
+  const imported = (a: number, b: number, entry: string): ConnectionLine => ({
+    ...link(a, b, false),
+    source: `eve-scout/${entry}`,
+    eve_scout_entry: entry,
+  });
+  const map: MapView = {
+    ...view,
+    systems: [
+      card(HOME, { home: true }),
+      card(NEXT),
+      card(THERA, { hub: true }),
+      card(DEAD_END, { import_only: true }),
+    ],
+    connections: [
+      link(NEXT, HOME, false),
+      imported(NEXT, THERA, "7"),
+      imported(DEAD_END, THERA, "8"),
+    ],
+  };
+  const classesOf = (selected: number | null) => {
+    const g = flowGraph(map, selected);
+    const marked = withImports(g.nodes, g.edges, selected);
+    const node = (id: number) =>
+      String(marked.nodes.find((n) => n.id === String(id))!.class ?? "").split(" ");
+    const edge = (id: string) =>
+      String(marked.edges.find((e) => e.id === id)!.class ?? "").split(" ");
+    return { node, edge };
+  };
+
+  test("imports, hubs and import-only systems are marked as Rust says", () => {
+    const { node, edge } = classesOf(null);
+
+    expect(edge(`${NEXT}:${THERA}`)).toContain("imported");
+    expect(edge(`${DEAD_END}:${THERA}`)).toContain("imported");
+    expect(edge(`${NEXT}:${HOME}`)).not.toContain("imported");
+    expect(node(THERA)).toContain("hub");
+    expect(node(THERA)).not.toContain("import-only");
+    expect(node(DEAD_END)).toContain("import-only");
+    expect(node(NEXT)).not.toContain("import-only");
+    expect(node(HOME)).not.toContain("hub");
+  });
+
+  test("selecting a hub brings its whole fan forward", () => {
+    const { node, edge } = classesOf(THERA);
+
+    expect(node(DEAD_END)).toContain("near-selected");
+    expect(node(NEXT)).toContain("near-selected");
+    expect(edge(`${DEAD_END}:${THERA}`)).toContain("near-selected");
+    expect(edge(`${NEXT}:${THERA}`)).toContain("near-selected");
+    expect(node(HOME)).not.toContain("near-selected");
+    expect(edge(`${NEXT}:${HOME}`)).not.toContain("near-selected");
+  });
+
+  test("with nothing selected nothing is near the selection", () => {
+    const { node, edge } = classesOf(null);
+
+    expect(node(DEAD_END)).not.toContain("near-selected");
+    expect(edge(`${DEAD_END}:${THERA}`)).not.toContain("near-selected");
+  });
+
+  test("keeps the classes already there", () => {
+    const g = flowGraph({ ...map, connections: [...map.connections, link(DEAD_END, NEXT, true)] }, null);
+    const marked = withImports(g.nodes, g.edges, null);
+
+    expect(marked.edges.find((e) => e.id === `${DEAD_END}:${NEXT}`)!.class).toContain(
+      "collapsed",
+    );
   });
 });

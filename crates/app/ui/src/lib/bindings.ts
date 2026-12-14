@@ -424,6 +424,12 @@ export type ConnectionLine = {
 	 *  connection, including one a member re-pointed or added again.
 	 */
 	source: string | null,
+	/**
+	 *  The EVE-Scout entry an imported connection came from, such as
+	 *  `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
+	 *  blue (spec #131 §12.2), with a Source row in its panel (§12.7).
+	 */
+	eve_scout_entry: string | null,
 };
 
 /**  Which connection "Leads to" writes a signature onto (spec #100 §5.2). */
@@ -1360,6 +1366,18 @@ export type SystemCard = {
 	notes: string | null,
 	home: boolean,
 	pinned: boolean,
+	/**
+	 *  Whether an imported connection on the view is founded on one of its
+	 *  signatures: an EVE-Scout hub, such as Thera or Turnur, or any hub
+	 *  the feed adds (spec #131 §12.1). Never dimmed, and badged.
+	 */
+	hub: boolean,
+	/**
+	 *  Whether it is on the map only through imports: every connection the
+	 *  view shows at it is imported, and it isn't a home, a pin or a hub.
+	 *  Dimmed with the imports (spec #131 §12.2).
+	 */
+	import_only: boolean,
 	/**  The system's signatures, ordered by sig ID. */
 	signatures: SignatureLine[],
 	/**

@@ -144,6 +144,7 @@
         {#key mapView.map.map_id}
           <MapView
             view={mapView.map}
+            eveScout={installation.eve_scout}
             onError={failed}
           />
         {/key}

@@ -52,6 +52,7 @@ function line(a: boolean, b: boolean): ConnectionLine {
     estimate: null,
     size: null,
     source: null,
+    eve_scout_entry: null,
   };
 }
 

@@ -10,13 +10,20 @@
   } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { onMount, untrack } from "svelte";
-  import { commands, events, type MapView, type Presence } from "./bindings";
+  import {
+    commands,
+    events,
+    type EveScoutState,
+    type MapView,
+    type Presence,
+  } from "./bindings";
   import { clock, useClock } from "./clock.svelte";
   import ConnectionPathLine from "./ConnectionPath.svelte";
   import ConnectionPanel from "./ConnectionPanel.svelte";
   import {
     flowGraph,
     withCharacters,
+    withImports,
     withOutline,
     withRemoval,
     type MapEdge,
@@ -50,9 +57,12 @@
 
   let {
     view,
+    eveScout,
     onError,
   }: {
     view: MapView;
+    /** How fresh EVE-Scout's feed is here, for an import's Checked row. */
+    eveScout: EveScoutState;
     onError: (e: unknown) => void;
   } = $props();
 
@@ -132,7 +142,8 @@
   $effect(() => {
     void expired;
     const now = untrack(() => clock.now);
-    const graph = flowGraph(view, selected, unknown ? openUnknown : null, now);
+    const laid = flowGraph(view, selected, unknown ? openUnknown : null, now);
+    const graph = withImports(laid.nodes, laid.edges, selected);
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
       const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
@@ -361,6 +372,7 @@
       <ConnectionPanel
         mapId={view.map_id}
         line={connectionLine}
+        {eveScout}
         {nameOf}
         onSelectSystem={(id) => select(id)}
         onClose={() => (openConnection = null)}
@@ -503,6 +515,29 @@
 
   .canvas :global(.svelte-flow__edge) {
     cursor: pointer;
+  }
+
+  /* EVE-Scout's imports (spec #131 §12.2): drawn in its blue, unless their
+     life state has a colour, and dimmed with the systems on the map only
+     through them. Each lights up on hover or next to the selected system.
+     Hubs are never dimmed. */
+  .canvas :global(.svelte-flow__edge.imported .svelte-flow__edge-path) {
+    --xy-edge-stroke: var(--life-colour, var(--es));
+  }
+
+  .canvas :global(.svelte-flow__edge.imported:not(.near-selected)),
+  .canvas :global(.connection-label.imported) {
+    opacity: 0.3;
+  }
+
+  .canvas :global(.svelte-flow__node.import-only:not(.selected):not(.near-selected)) {
+    opacity: 0.45;
+  }
+
+  .canvas :global(.svelte-flow__edge.imported:hover),
+  .canvas :global(.connection-label.imported:hover),
+  .canvas :global(.svelte-flow__node.import-only:hover) {
+    opacity: 1;
   }
 
   /* A hovered signature row's connection and far system. */

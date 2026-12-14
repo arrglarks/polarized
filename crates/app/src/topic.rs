@@ -958,6 +958,14 @@ pub struct SystemCard {
     pub notes: Option<String>,
     pub home: bool,
     pub pinned: bool,
+    /// Whether an imported connection on the view is founded on one of its
+    /// signatures: an EVE-Scout hub, such as Thera or Turnur, or any hub
+    /// the feed adds (spec #131 §12.1). Never dimmed, and badged.
+    pub hub: bool,
+    /// Whether it is on the map only through imports: every connection the
+    /// view shows at it is imported, and it isn't a home, a pin or a hub.
+    /// Dimmed with the imports (spec #131 §12.2).
+    pub import_only: bool,
     /// The system's signatures, ordered by sig ID.
     pub signatures: Vec<SignatureLine>,
     /// Sig IDs the last scan pasted here didn't contain, offered for removal
@@ -1206,6 +1214,10 @@ pub struct ConnectionLine {
     /// EVE-Scout entry `<id>` (spec #131 §4.2). `null` for a member's own
     /// connection, including one a member re-pointed or added again.
     pub source: Option<String>,
+    /// The EVE-Scout entry an imported connection came from, such as
+    /// `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
+    /// blue (spec #131 §12.2), with a Source row in its panel (§12.7).
+    pub eve_scout_entry: Option<String>,
 }
 
 /// One end of a connection: the wormhole in one system.

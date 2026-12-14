@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EveScoutState } from "./bindings";
-import { eveScoutDanger, eveScoutHelp, eveScoutText } from "./eveScout";
+import { checkedText, eveScoutDanger, eveScoutHelp, eveScoutText } from "./eveScout";
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -57,6 +57,25 @@ describe("the EVE-Scout chip", () => {
   it("credits EVE-Scout while all is well", () => {
     expect(eveScoutHelp({ kind: "Fresh", fetched_at: NOW })).toBe(
       "Thera and Turnur connections from EVE-Scout's public feed.",
+    );
+  });
+});
+
+describe("an import's Checked row", () => {
+  it("is when this installation last fetched the feed", () => {
+    expect(checkedText({ kind: "Fresh", fetched_at: NOW - 4 * MIN }, NOW)).toBe("4 min ago");
+    expect(
+      checkedText(
+        { kind: "Stale", fetched_at: NOW - 20 * MIN, failure: { kind: "Junk" } },
+        NOW,
+      ),
+    ).toBe("20 min ago");
+  });
+
+  it("says so before any good fetch since launch", () => {
+    expect(checkedText({ kind: "Checking" }, NOW)).toBe("checking…");
+    expect(checkedText({ kind: "NotReached", failure: { kind: "TimedOut" } }, NOW)).toBe(
+      "not reached",
     );
   });
 });

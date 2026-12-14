@@ -9,6 +9,9 @@
   --danger: #b3261e;
   --eol-4h: #b86e00;
   --eol-1h: #d4380d;
+  /* EVE-Scout blue, from its brand guide: imported connections (spec #131
+     §12.1). The same in both themes. */
+  --es: #347bb7;
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
   font-size: 15px;

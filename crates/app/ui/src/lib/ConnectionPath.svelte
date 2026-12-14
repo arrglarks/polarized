@@ -41,6 +41,8 @@
   // A sig on this line is claimed for another connection too (spec #100 §9).
   const conflict = $derived(isConflicted(line));
   const label = $derived([conflict ? "⚠" : "", text].filter((p) => p !== "").join(" "));
+  // An import's label dims with it (spec #131 §12.2).
+  const imported = $derived(line.eve_scout_entry !== null);
 </script>
 
 <BaseEdge
@@ -52,7 +54,7 @@
   <EdgeLabel
     x={geometry[1]}
     y={geometry[2]}
-    class={["connection-label", "life-" + life, conflict && "conflict"]}
+    class={["connection-label", "life-" + life, conflict && "conflict", imported && "imported"]}
   >
     {label}
   </EdgeLabel>

@@ -184,6 +184,38 @@ export function withRemoval(
 }
 
 /**
+ * `nodes` and `edges` marked for EVE-Scout's imports (spec #131 §12.2), as
+ * the view says: `imported` connections, `import-only` systems and `hub`s.
+ * Next to the `selected` system, cards and lines are `near-selected`, so
+ * selecting a hub brings its whole fan forward. Leaves the layout and
+ * other classes alone.
+ */
+export function withImports(
+  nodes: MapNode[],
+  edges: MapEdge[],
+  selected: number | null,
+): { nodes: MapNode[]; edges: MapEdge[] } {
+  const at = String(selected);
+  const touches = (e: MapEdge) =>
+    e.type === "connection" && selected !== null && (e.source === at || e.target === at);
+  const near = new Set(
+    edges.filter(touches).map((e) => (e.source === at ? e.target : e.source)),
+  );
+  return {
+    nodes: nodes.map((n) => {
+      if (n.type !== "system") return n;
+      const card = n.data.card;
+      const classes = toggled(toggled(n.class, "import-only", card.import_only), "hub", card.hub);
+      return { ...n, class: toggled(classes, "near-selected", near.has(n.id)) };
+    }),
+    edges: edges.map((e) => {
+      const imported = e.type === "connection" && e.data!.line.eve_scout_entry !== null;
+      return { ...e, class: toggled(toggled(e.class, "imported", imported), "near-selected", touches(e)) };
+    }),
+  };
+}
+
+/**
  * `nodes` with the characters in each system on its card. Leaves the layout
  * and ghost cards alone.
  */
