@@ -272,3 +272,22 @@ async fn turning_the_import_off_retires_it_and_on_again_restores_it() {
     assert_eq!(view.connections[0].source.as_deref(), Some("eve-scout/1"));
     shell.shutdown().await;
 }
+
+#[tokio::test]
+async fn an_import_whose_entry_is_listed_but_skipped_is_not_retired_by_absence() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let at = now();
+    let (shell, map) = imported(&setup, dir.path(), at).await;
+
+    // A scout's typo in the far signature: the newer copy still lists the
+    // entry, but skips it.
+    let mut typo = FakeEntry::new(1, J150625, at);
+    typo.in_signature = "XYZ-1".into();
+    let later = at + polarized_eve_scout::POLL_INTERVAL;
+    setup.eve_scout.list(&[typo], later);
+    shell.poll_eve_scout_at(later).await;
+
+    assert_eq!(view_of(&shell, &map).await.connections.len(), 1);
+    shell.shutdown().await;
+}

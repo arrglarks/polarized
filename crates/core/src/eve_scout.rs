@@ -728,6 +728,31 @@ const HOUR: i64 = 3_600_000;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listings {
     newest: BTreeMap<ConnectionId, Timestamp>,
+    /// The same, by the entry `id` a copy listed: an imported connection
+    /// whose entry a copy lists but skips (a scout's typo, an unknown
+    /// system) still counts as listed through its `/source`.
+    by_entry: BTreeMap<EntryId, Timestamp>,
+}
+
+/// What one entry a copy lists identifies, whether or not it passed the
+/// checks (spec #131 §7.2): an entry skipped as malformed or expired is
+/// still listed, so absence doesn't retire its import (an expired one is
+/// left to the clock).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Listed {
+    /// Its `id`, if that parses.
+    pub id: Option<EntryId>,
+    /// Its connection, if its two systems and hub signature parse.
+    pub connection: Option<ConnectionId>,
+}
+
+impl From<&Entry> for Listed {
+    fn from(entry: &Entry) -> Self {
+        Self {
+            id: Some(entry.id),
+            connection: Some(entry.connection_id()),
+        }
+    }
 }
 
 impl Listings {
@@ -735,35 +760,55 @@ impl Listings {
     /// Copies can arrive out of order: an older one changes nothing for an
     /// entry a newer one listed. Forgets connections no copy has listed for
     /// [`LISTINGS_KEPT`].
-    pub fn record(&mut self, generated_at: Timestamp, entries: &[Entry]) {
-        for entry in entries {
-            self.newest
-                .entry(entry.connection_id())
-                .and_modify(|at| *at = (*at).max(generated_at))
-                .or_insert(generated_at);
+    pub fn record<L: Into<Listed>>(
+        &mut self,
+        generated_at: Timestamp,
+        listed: impl IntoIterator<Item = L>,
+    ) {
+        fn note<K: Ord>(map: &mut BTreeMap<K, Timestamp>, key: K, at: Timestamp) {
+            map.entry(key)
+                .and_modify(|newest| *newest = (*newest).max(at))
+                .or_insert(at);
         }
-        let newest = self.newest.values().copied().max().unwrap_or(generated_at);
-        self.newest
-            .retain(|_, at| at.0 > newest.0.max(generated_at.0) - LISTINGS_KEPT);
+        for listed in listed {
+            let listed = listed.into();
+            if let Some(connection) = listed.connection {
+                note(&mut self.newest, connection, generated_at);
+            }
+            if let Some(id) = listed.id {
+                note(&mut self.by_entry, id, generated_at);
+            }
+        }
+        let newest = (self.newest.values().chain(self.by_entry.values()))
+            .copied()
+            .max()
+            .unwrap_or(generated_at);
+        let kept = |at: &mut Timestamp| at.0 > newest.0.max(generated_at.0) - LISTINGS_KEPT;
+        self.newest.retain(|_, at| kept(at));
+        self.by_entry.retain(|_, at| kept(at));
     }
 
     /// The generation time of the newest copy seen listing `connection`
-    /// (under any entry `id`), if any.
-    pub fn newest(&self, connection: &ConnectionId) -> Option<Timestamp> {
-        self.newest.get(connection).copied()
+    /// (under any entry `id`), or listing `entry` (whatever it identified
+    /// as its connection), if any.
+    pub fn newest(&self, connection: &ConnectionId, entry: Option<EntryId>) -> Option<Timestamp> {
+        let by_entry = entry.and_then(|id| self.by_entry.get(&id));
+        self.newest.get(connection).max(by_entry).copied()
     }
 
     /// Whether a copy generated at `generated_at` that this installation
-    /// has noted ([`Listings::record`]) leaves `connection` out, first seen
-    /// at `first_seen`: it was generated after the newest copy listing it,
-    /// or, with none seen, at least 1 h after `first_seen`.
+    /// has noted ([`Listings::record`]) leaves `connection` (imported from
+    /// `entry`) out, first seen at `first_seen`: it was generated after the
+    /// newest copy listing it, or, with none seen, at least 1 h after
+    /// `first_seen`.
     pub fn misses(
         &self,
         connection: &ConnectionId,
+        entry: Option<EntryId>,
         first_seen: Timestamp,
         generated_at: Timestamp,
     ) -> bool {
-        match self.newest(connection) {
+        match self.newest(connection, entry) {
             Some(listed) => generated_at > listed,
             None => generated_at.0 >= first_seen.0 + HOUR,
         }
@@ -828,7 +873,7 @@ pub fn plan_retirement(
             expired.or_else(|| {
                 let (generated_at, listings) = copy?;
                 listings
-                    .misses(&c.id, c.first_seen, generated_at)
+                    .misses(&c.id, entry_of(c), c.first_seen, generated_at)
                     .then_some(Retirement {
                         connection: c.id,
                         at: generated_at,

@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, ConnectionId, Entry, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes, Listings,
+    ActorId, ConnectionId, Entry, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes, Listed, Listings,
     MapDocument, MapId, MapName, PeerSyncState, Retire, SigId, SignatureKey, System, SystemId,
     Timestamp,
 };
@@ -187,6 +187,27 @@ fn an_import_missing_from_a_newer_copy_is_retired_at_its_generation_time() {
     assert_eq!(retired[0].why, Retire::Absent);
     assert_eq!(removed_at(&a, id), Some(t(4 * HOUR)));
     assert_eq!(dismissed_at(&a, id), Some(t(4 * HOUR)));
+}
+
+#[test]
+fn an_import_whose_entry_a_newer_copy_lists_but_skips_is_not_retired_by_absence() {
+    let (mut a, _, e) = two_members();
+    let mut listings = seen(t(3 * HOUR), std::slice::from_ref(&e));
+    // A newer copy lists the entry under its id, but with a far system
+    // the static data doesn't know: it names no connection of the map.
+    let skipped = Listed {
+        id: Some(e.id),
+        connection: None,
+    };
+    listings.record(t(4 * HOUR), [skipped]);
+    let before = a.heads();
+
+    let retired = a
+        .retire_eve_scout(&Holes, t(4 * HOUR + 60_000), Some((t(4 * HOUR), &listings)))
+        .unwrap();
+
+    assert!(retired.is_empty());
+    assert_eq!(a.heads(), before);
 }
 
 #[test]

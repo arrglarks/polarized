@@ -175,7 +175,7 @@ impl<S: Sink> Shared<S> {
         let entries: Arc<[Entry]> = copy.entries.clone().into();
         let listings = {
             let mut retiring = self.retiring();
-            Arc::make_mut(&mut retiring.listings).record(copy.generated_at, &copy.entries);
+            Arc::make_mut(&mut retiring.listings).record(copy.generated_at, copy.listed.iter().copied());
             retiring.listings.clone()
         };
         for member in self.installation.members() {

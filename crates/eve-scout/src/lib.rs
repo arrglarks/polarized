@@ -49,8 +49,10 @@ use std::time::{Duration, SystemTime};
 
 /// An entry as a good copy lists it, and its ID: defined in core, where
 /// the import into a map works from them.
-pub use polarized_core::{Entry, EntryId};
-use polarized_core::{HoleType, SigId, Space, SystemId, Timestamp, classify};
+pub use polarized_core::{Entry, EntryId, Listed};
+use polarized_core::{
+    ConnectionId, HoleType, SigId, SignatureKey, Space, SystemId, Timestamp, classify,
+};
 use polarized_sde::Sde;
 use reqwest::header::EXPIRES;
 use serde::Deserialize;
@@ -99,6 +101,10 @@ pub struct FeedCopy {
     pub generated_at: Timestamp,
     /// The entries that passed the checks, in the feed's order.
     pub entries: Vec<Entry>,
+    /// What every entry it lists identifies, skipped ones included:
+    /// retirement by absence counts an entry the copy lists but skips as
+    /// still listed.
+    pub listed: Vec<Listed>,
 }
 
 /// Why a poll failed.
@@ -269,6 +275,7 @@ impl Feed {
             return Err(PollFailure::Empty);
         }
         let generated_at = expires.checked_sub(MAX_AGE).unwrap_or(expires);
+        let listed = raw.iter().map(listed).collect();
         let entries = raw
             .into_iter()
             .filter_map(|value| match check(value, self.sde, timestamp(at)) {
@@ -282,6 +289,7 @@ impl Feed {
         Ok(FeedCopy {
             generated_at: timestamp(generated_at),
             entries,
+            listed,
         })
     }
 
@@ -336,6 +344,34 @@ impl fmt::Display for Skipped {
             None => f.write_str(&self.why),
         }
     }
+}
+
+/// What `value` identifies, as far as its `id`, systems and hub signature
+/// parse, without the checks: a skipped entry is still listed.
+fn listed(value: &serde_json::Value) -> Listed {
+    let id = match &value["id"] {
+        serde_json::Value::String(text) => text.trim().parse().ok(),
+        serde_json::Value::Number(n) => n.as_u64(),
+        _ => None,
+    }
+    .map(EntryId);
+    let system = |field: &str| {
+        value[field]
+            .as_u64()
+            .and_then(|id| u32::try_from(id).ok())
+            .map(SystemId)
+    };
+    let connection = (|| {
+        let hub = system("out_system_id")?;
+        let far = system("in_system_id")?;
+        let sig_id = SigId::parse(value["out_signature"].as_str()?).ok()?;
+        let key = SignatureKey {
+            system_id: hub,
+            sig_id,
+        };
+        ConnectionId::founded(hub, far, key).ok()
+    })();
+    Listed { id, connection }
 }
 
 /// `value` as an entry, unless it is malformed or expired at `now`.
