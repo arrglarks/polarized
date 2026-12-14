@@ -148,6 +148,28 @@ async fn a_gated_map_takes_imports_only_with_a_passing_gate_character_on() {
     shell.shutdown().await;
 }
 
+#[tokio::test]
+async fn no_fetch_while_only_gated_maps_this_member_may_not_import_into_are_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(dir.path()).await;
+    setup.sso.will_log_in(ARR, "Arr Glarks");
+    shell.login_character().await.unwrap();
+    let map = shell
+        .create_gated_map("Night Ops".into(), gated_policy())
+        .await
+        .unwrap();
+    shell.add_home(map.clone(), J150625).await.unwrap();
+
+    setup.poll_with_entry_into(&shell, J150625).await;
+
+    assert!(
+        setup.eve_scout.requests().is_empty(),
+        "no gate character is switched on"
+    );
+    shell.shutdown().await;
+}
+
 /// A shell with a map whose home is J150625, and one import from Thera
 /// into it, fetched at `at`.
 async fn imported(setup: &Setup, dir: &Path, at: SystemTime) -> (Shell<Quiet>, UiMapId) {

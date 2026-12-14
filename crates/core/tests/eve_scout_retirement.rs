@@ -6,9 +6,9 @@
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, ConnectionId, Entry, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes, Listed, Listings,
-    MapDocument, MapId, MapName, PeerSyncState, Retire, SigId, SignatureKey, System, SystemId,
-    Timestamp,
+    ActorId, ConnectionId, Entry, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes, Listed,
+    Listings, MapDocument, MapId, MapName, PeerSyncState, Retire, SigId, SignatureKey, System,
+    SystemId, Timestamp,
 };
 
 const MAP: MapId = MapId([9; 16]);

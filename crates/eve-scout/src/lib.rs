@@ -47,12 +47,12 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
-/// An entry as a good copy lists it, and its ID: defined in core, where
-/// the import into a map works from them.
-pub use polarized_core::{Entry, EntryId, Listed};
 use polarized_core::{
     ConnectionId, HoleType, SigId, SignatureKey, Space, SystemId, Timestamp, classify,
 };
+/// An entry as a good copy lists it, and its ID: defined in core, where
+/// the import into a map works from them.
+pub use polarized_core::{Entry, EntryId, Listed};
 use polarized_sde::Sde;
 use reqwest::header::EXPIRES;
 use serde::Deserialize;
