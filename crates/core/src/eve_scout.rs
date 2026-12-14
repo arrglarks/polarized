@@ -418,11 +418,18 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
                     grew = true;
                 }
                 Decision::Restore(id) => {
-                    if let Some(c) = planned.connections.get_mut(&id) {
+                    // As writing it does: only an end the switch removed
+                    // comes back, so reach never runs through one that
+                    // stays removed.
+                    let off_at = planned.connections.get_mut(&id).and_then(|c| {
                         c.removed_at = None;
-                    }
+                        c.source_off_at
+                    });
                     for system in [entry.hub, entry.far] {
-                        if let Some(s) = planned.systems.get_mut(&system) {
+                        if let Some(s) = planned.systems.get_mut(&system)
+                            && s.removed_at.is_some()
+                            && s.removed_at == off_at
+                        {
                             s.removed_at = None;
                         }
                     }

@@ -258,6 +258,31 @@ fn on_again_restores_switch_retired_imports_still_listed() {
 }
 
 #[test]
+fn a_restore_carries_no_reach_through_an_end_that_stays_removed() {
+    let (mut a, _, e1) = two_members();
+    a.set_eve_scout_import(false, OFF).unwrap();
+    // Thera's mark is no longer the switch's: restoring entry 1 leaves it
+    // removed, so it can't bring in Thera's other entries.
+    a.mark_system_removed(THERA, t(OFF.0 + 1_000)).unwrap();
+    a.set_eve_scout_import(true, t(OFF.0 + HOUR)).unwrap();
+
+    let e2 = entry(2, "THE-002", J2, "JJJ-002");
+    let plan = a
+        .import_eve_scout(&[e1.clone(), e2.clone()], t(OFF.0 + HOUR + 1_000))
+        .unwrap();
+
+    assert_eq!(
+        plan.actions,
+        vec![
+            EntryAction::Restore(e1.clone()),
+            EntryAction::Skip(e2.id, Skip::NotTouching)
+        ]
+    );
+    assert_eq!(system_removed_at(&a, THERA), Some(t(OFF.0 + 1_000)));
+    assert!(!a.state().unwrap().systems.contains_key(&J2));
+}
+
+#[test]
 fn on_again_leaves_out_imports_removed_before_the_switch_went_off() {
     let (mut a, _, e1) = two_members();
     let id = e1.connection_id();
