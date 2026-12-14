@@ -466,6 +466,18 @@ describe("withImports", () => {
     expect(none.nodes.find((n) => n.id === id)!.class ?? "").not.toContain("near-selected");
   });
 
+  test("a line's label comes forward with it next to the selection", () => {
+    const g = flowGraph(map, THERA);
+    const marked = withImports(g.nodes, g.edges, THERA);
+    const near = (id: string) => {
+      const e = marked.edges.find((e) => e.id === id)!;
+      return e.type === "connection" && e.data!.nearSelected;
+    };
+
+    expect(near(`${NEXT}:${THERA}`)).toBe(true);
+    expect(near(`${NEXT}:${HOME}`)).toBe(false);
+  });
+
   test("with nothing selected nothing is near the selection", () => {
     const { node, edge } = classesOf(null);
 

@@ -41,20 +41,32 @@
   // A sig on this line is claimed for another connection too (spec #100 §9).
   const conflict = $derived(isConflicted(line));
   const label = $derived([conflict ? "⚠" : "", text].filter((p) => p !== "").join(" "));
-  // An import's label dims with it (spec #131 §12.2).
+  // An import's label dims with it, and lights up with it on hover or next
+  // to the selected system (spec #131 §12.2): labels are drawn apart from
+  // their line, so the line's state is carried over.
   const imported = $derived(line.eve_scout_entry !== null);
+  let hovered = $state(false);
+  const lit = $derived(hovered || data!.nearSelected === true);
 </script>
 
 <BaseEdge
   {id}
   path={geometry[0]}
   class={["life-" + life, mass && "mass-" + mass.toLowerCase(), conflict && "conflict"]}
+  onpointerenter={() => (hovered = true)}
+  onpointerleave={() => (hovered = false)}
 />
 {#if label !== ""}
   <EdgeLabel
     x={geometry[1]}
     y={geometry[2]}
-    class={["connection-label", "life-" + life, conflict && "conflict", imported && "imported"]}
+    class={[
+      "connection-label",
+      "life-" + life,
+      conflict && "conflict",
+      imported && "imported",
+      lit && "near-selected",
+    ]}
   >
     {label}
   </EdgeLabel>

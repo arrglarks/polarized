@@ -582,7 +582,7 @@
   }
 
   .canvas :global(.svelte-flow__edge.imported:not(.near-selected)),
-  .canvas :global(.connection-label.imported) {
+  .canvas :global(.connection-label.imported:not(.near-selected)) {
     opacity: 0.3;
   }
 
