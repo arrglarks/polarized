@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
+  import dog from "../assets/eve-scout-dog.png";
   import type { SystemNode } from "./flow";
   import { clock } from "./clock.svelte";
   import { agoText } from "./ago";
@@ -70,6 +71,10 @@
     {/if}
   </div>
 </div>
+{#if card.hub}
+  <!-- An EVE-Scout hub: badged, never dimmed (spec #131 §12.1). -->
+  <img class="hub-dog" src={dog} alt="EVE-Scout" title="Connections here come from EVE-Scout" />
+{/if}
 <Handle type="source" position={Position.Right} />
 
 <style>
@@ -194,6 +199,16 @@
   .character {
     font-weight: 600;
     color: var(--accent);
+  }
+
+  .hub-dog {
+    position: absolute;
+    top: -15px;
+    right: -12px;
+    width: 32px;
+    height: 32px;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+    pointer-events: none;
   }
 
   .ship,

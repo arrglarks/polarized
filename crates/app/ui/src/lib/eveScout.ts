@@ -19,6 +19,22 @@ export function eveScoutText(state: EveScoutState, now: number): string {
   }
 }
 
+/**
+ * The "Checked" row of an imported connection's panel (spec #131 §12.7):
+ * when this installation last fetched the feed. Local, like the chip.
+ */
+export function checkedText(state: EveScoutState, now: number): string {
+  switch (state.kind) {
+    case "Checking":
+      return "checking…";
+    case "NotReached":
+      return "not reached";
+    case "Fresh":
+    case "Stale":
+      return agoText(state.fetched_at, now);
+  }
+}
+
 /** Whether the chip shows in `--danger`. */
 export function eveScoutDanger(state: EveScoutState): boolean {
   return state.kind === "NotReached" || state.kind === "Stale";
