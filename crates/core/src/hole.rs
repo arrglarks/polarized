@@ -152,6 +152,7 @@ pub fn merged_connection(a: &Connection, b: &Connection) -> Connection {
         } else {
             bare.markers.clone()
         },
+        source_eol_at: keyed.source_eol_at.or(bare.source_eol_at),
     }
 }
 

@@ -3,6 +3,7 @@ import type { ConnectionLine } from "./bindings";
 import {
   connectionLabel,
   countdown,
+  eolReportText,
   eolStageText,
   fromLocalInput,
   lifeState,
@@ -153,6 +154,14 @@ describe("details", () => {
   test("EOL stages read as the game shows them", () => {
     expect(eolStageText("Eol4h")).toBe("EOL 4h");
     expect(eolStageText("Eol1h")).toBe("EOL 1h");
+  });
+
+  test("an EOL report says when, and credits EVE-Scout for a scout's", () => {
+    const report = { stage: "Eol4h" as const, at: T0, by_eve_scout: false };
+    expect(eolReportText(report, "3 min ago")).toBe("EOL 4h reported 3 min ago");
+    expect(eolReportText({ ...report, by_eve_scout: true }, "3 min ago")).toBe(
+      "EOL 4h reported 3 min ago by EVE-Scout",
+    );
   });
 
   test("masses read in millions or billions of kg", () => {

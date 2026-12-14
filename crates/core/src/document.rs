@@ -65,7 +65,9 @@ use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, SourceMarkers,
     Wormhole,
 };
-use crate::eve_scout::{Changes, Entry, EntryAction, ImportPlan, plan_import, source_of};
+use crate::eve_scout::{
+    Changes, Entry, EntryAction, ImportPlan, eve_scout_actor, plan_import, source_of,
+};
 use crate::hole::{
     hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
 };
@@ -118,7 +120,7 @@ pub struct ConnectionFields(BTreeMap<&'static str, ScalarValue>);
 /// That includes an import's `/source` and its markers (spec #131 §6.6): a
 /// member adding a removed import again makes it their own. The import's
 /// own re-add writes them afresh.
-const CLEARED_ON_READD: [&str; 13] = [
+const CLEARED_ON_READD: [&str; 14] = [
     "low_sig",
     "low_hole",
     "high_sig",
@@ -132,6 +134,7 @@ const CLEARED_ON_READD: [&str; 13] = [
     "source_in_sig",
     "source_wh_type",
     "source_wh_exits_outward",
+    "source_eol_at",
 ];
 
 /// Every field adding a removed connection again clears or overwrites,
@@ -1483,6 +1486,7 @@ impl MapDocument {
                     self.write_follow(&state, entry, *changes)?;
                 }
                 EntryAction::Repoint { entry, .. } => self.write_repoint(entry)?,
+                EntryAction::ScoutEol { entry, report } => self.write_scout_eol(entry, *report)?,
                 EntryAction::Skip(..) => {}
             }
         }
@@ -1507,7 +1511,11 @@ impl MapDocument {
             self.put_opt(&connections, &format!("{id}/{side}_sig"), sig);
         }
         self.write_imported_holes(entry)?;
-        self.write_source(entry)
+        self.write_source(entry)?;
+        if entry.scout_eol().is_some() {
+            self.write_scout_eol(entry, true)?;
+        }
+        Ok(())
     }
 
     /// Follows a scout's edit onto `entry`'s imported connection (spec #131
@@ -1551,6 +1559,9 @@ impl MapDocument {
         }
         if changes.holes {
             self.write_imported_holes(entry)?;
+        }
+        if let Some(report) = changes.scout_eol {
+            self.write_scout_eol(entry, report)?;
         }
         self.write_source(entry)
     }
@@ -1648,6 +1659,23 @@ impl MapDocument {
             &key("source_wh_exits_outward"),
             entry.exits_outward,
         );
+        Ok(())
+    }
+
+    /// Applies `entry`'s scout EOL to its imported connection (spec #131
+    /// §5.2–§5.5): records its time in `/source_eol_at` and, if `report`,
+    /// writes it as an EOL 4h report by EVE-Scout, on the connection only.
+    fn write_scout_eol(&mut self, entry: &Entry, report: bool) -> Result<(), EditError> {
+        let Some(at) = entry.scout_eol() else {
+            return Ok(());
+        };
+        let id = entry.connection_id();
+        let connections = self.require_connection(id)?;
+        if report {
+            let bytes = encode_report(Some(eol_byte(EolStage::Eol4h)), at, &eve_scout_actor());
+            self.put_if_changed(&connections, &format!("{id}/eol"), bytes);
+        }
+        self.put_if_changed(&connections, &format!("{id}/source_eol_at"), at.0);
         Ok(())
     }
 
@@ -2435,6 +2463,7 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
                 .get("source_wh_exits_outward")
                 .and_then(ScalarValue::as_bool),
         },
+        source_eol_at: int(fields, "source_eol_at").map(Timestamp),
     })
 }
 

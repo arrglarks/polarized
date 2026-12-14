@@ -171,10 +171,10 @@ pub use polarized_core::{
     SystemId, TargetClass, Timestamp, Wormhole, cascade_removal, cascade_removal_from,
     check_lead_to, claim_suggestions, claimants, claimed_by, classify, conflict_cascade,
     conflict_losers, connection_size, effective_class, end_candidates, entry_of, estimate,
-    founded_on, hole_type_class, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates,
-    looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, open_connections,
-    pair_info, repoint_cascade, signature_cascade, signature_estimate, signature_expires_at,
-    signature_size, sparing_signatures, unknown_systems,
+    eve_scout_actor, founded_on, hole_type_class, is_claimed, is_conflicting, is_listed, is_shown,
+    jump_candidates, looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade,
+    open_connections, pair_info, repoint_cascade, signature_cascade, signature_estimate,
+    signature_expires_at, signature_size, sparing_signatures, unknown_systems,
 };
 pub use polarized_net::{
     BoxFuture, BoxedStream, CharacterPresence, GateReason, Invite, InviteError, Listener, Location,
