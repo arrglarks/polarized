@@ -43,6 +43,17 @@
 //! its hub or far system is reached from a home over open connections
 //! (the walk cascade removal uses). Imports carry reach, so touch repeats
 //! to a fixed point.
+//!
+//! # Following scouts' edits (§6)
+//!
+//! An import leaves markers ([`crate::SourceMarkers`]): the entry's
+//! `updated_at` and each followed field's feed value as last applied. A
+//! newer entry rewrites only the fields whose feed value changed
+//! ([`EntryAction::Follow`]), so a member's edit to any other field stands;
+//! a moved far system re-points the hub signature ([`EntryAction::Repoint`]).
+//! A collapsed import is frozen ([`Skip::Collapsed`]). A member's re-point,
+//! or adding a removed import again, leaves a connection with no `/source`,
+//! and the entry is skipped from then on.
 
 use std::fmt;
 use std::time::Duration;
@@ -51,7 +62,7 @@ use crate::cascade::{is_shown, reached_from_homes};
 use crate::wormhole::EOL_4H_LIFETIME;
 use crate::{
     ActorId, Connection, ConnectionId, EolStage, HoleType, MapState, Report, SigId, SignatureKey,
-    SystemId, Timestamp, Wormhole,
+    SourceMarkers, SystemId, Timestamp, Wormhole,
 };
 
 /// What `/source` starts with on a connection EVE-Scout's feed brought in.
@@ -203,8 +214,12 @@ pub enum Skip {
     Removed,
     /// Neither its hub nor its far system is reached from a home (§2.5).
     NotTouching,
-    /// It is already imported: nothing to write.
+    /// It is already imported, and the copy carries no scout edit newer
+    /// than the one last applied: nothing to write.
     Imported,
+    /// Its imported connection is collapsed: frozen, so the feed writes
+    /// nothing onto it until the collapse is undone (§6.4).
+    Collapsed,
     /// The copy lists the same connection under a greater `id` too.
     Relisted,
 }
@@ -215,6 +230,13 @@ pub enum EntryAction {
     /// Write it as a new imported connection (§4), with an EOL 4h report
     /// if a scout reported it EOL (§5.2).
     Create(Entry),
+    /// Follow a scout's edit on its imported connection (§6.1, §6.2):
+    /// rewrite the fields [`Changes`] names, and the markers.
+    Follow(Entry, Changes),
+    /// A scout moved its far system (§6.3): re-point the founding signature
+    /// of imported connection `from` onto a new hole at the entry's far
+    /// system, then write the entry there.
+    Repoint { entry: Entry, from: ConnectionId },
     /// A scout reported its imported connection EOL more recently than the
     /// import last applied (§5.5): record that in `/source_eol_at`, and
     /// write the EOL 4h report by EVE-Scout if `report`, that is, if it is
@@ -222,6 +244,21 @@ pub enum EntryAction {
     ScoutEol { entry: Entry, report: bool },
     /// Leave the map alone for it.
     Skip(EntryId, Skip),
+}
+
+/// Which fields a scout changed since the import last applied the entry
+/// (§6.1): each is rewritten from the feed; the others, which a member may
+/// have edited, are left alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Changes {
+    /// The far signature: the far side's sig and its signature record.
+    pub far_sig: bool,
+    /// `wh_type` or its direction: both sides' hole types.
+    pub holes: bool,
+    /// A scout EOL newer than the one last applied (§5.5), as
+    /// [`EntryAction::ScoutEol`] applies it: `Some(true)` also writes the
+    /// report.
+    pub scout_eol: Option<bool>,
 }
 
 /// What importing a copy's entries into a map does: one action per entry,
@@ -236,7 +273,7 @@ impl ImportPlan {
     pub fn created(&self) -> impl Iterator<Item = ConnectionId> + '_ {
         self.actions.iter().filter_map(|a| match a {
             EntryAction::Create(entry) => Some(entry.connection_id()),
-            EntryAction::ScoutEol { .. } | EntryAction::Skip(..) => None,
+            _ => None,
         })
     }
 }
@@ -266,6 +303,18 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
             };
             match decision {
                 Decision::Skip(skip) => *action = Some(EntryAction::Skip(entry.id, skip)),
+                Decision::Follow(changes) => {
+                    *action = Some(EntryAction::Follow(entry.clone(), changes));
+                }
+                Decision::Repoint(from) => {
+                    planned.connections.remove(&from);
+                    add_planned(&mut planned, entry);
+                    *action = Some(EntryAction::Repoint {
+                        entry: entry.clone(),
+                        from,
+                    });
+                    grew = true;
+                }
                 Decision::ScoutEol { report } => {
                     *action = Some(EntryAction::ScoutEol {
                         entry: entry.clone(),
@@ -301,6 +350,8 @@ enum Decision {
     },
     /// Add it, if it touches the map.
     Add,
+    Follow(Changes),
+    Repoint(ConnectionId),
 }
 
 /// What the map in `state` says about `entry`, before touch.
@@ -329,9 +380,41 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
             .get(&system)
             .is_some_and(|s| s.removed_at.is_some())
     };
+    // Its imported connection: founded on the hub signature, carrying its
+    // `/source`. Where the far system leads may have moved since.
+    let hub_key = entry.hub_key();
+    let imported = |c: &&Connection| ours(c) && c.id.founding_signature() == Some(&hub_key);
+    if let Some(current) = state
+        .connections
+        .values()
+        .filter(imported)
+        .find(|c| is_shown(state, c))
+    {
+        // Frozen (§6.4): no follow-up, EOL report or re-point.
+        if current.is_collapsed() {
+            return Decision::Skip(Skip::Collapsed);
+        }
+        return match (
+            follow(current, entry, removed(entry.far)),
+            scout_eol(current, entry),
+        ) {
+            // A scout's EOL bumps `updated_at` too: both are applied.
+            (Decision::Follow(changes), Decision::ScoutEol { report }) => {
+                Decision::Follow(Changes {
+                    scout_eol: Some(report),
+                    ..changes
+                })
+            }
+            (Decision::Skip(Skip::Imported), eol) => eol,
+            (decision, _) => decision,
+        };
+    }
+    if state.connections.values().any(|c| imported(&c)) {
+        // Hidden: a removal, or a removed end, stands (§2.4, §6.3).
+        return Decision::Skip(Skip::Removed);
+    }
     match state.connections.get(&id) {
         Some(c) if c.removed_at.is_some() => return Decision::Skip(Skip::Removed),
-        Some(c) if ours(c) => return scout_eol(c, entry),
         Some(_) => return Decision::Skip(Skip::Imported),
         None => {}
     }
@@ -339,6 +422,30 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
         return Decision::Skip(Skip::Removed);
     }
     Decision::Add
+}
+
+/// What following `entry` writes on `current`, its shown, open imported
+/// connection (§6.1–§6.3): nothing unless the entry is newer than the one
+/// last applied; a re-point if the far system moved (unless the new one is
+/// removed, `far_removed`); else the fields whose feed value changed.
+fn follow(current: &Connection, entry: &Entry, far_removed: bool) -> Decision {
+    let last = &current.markers;
+    if last.updated_at.is_some_and(|at| entry.updated_at <= at) {
+        return Decision::Skip(Skip::Imported);
+    }
+    let leads_to = current.other_end(entry.hub);
+    if last.in_system != Some(entry.far) && leads_to != Some(entry.far) {
+        if far_removed {
+            return Decision::Skip(Skip::Removed);
+        }
+        return Decision::Repoint(current.id);
+    }
+    Decision::Follow(Changes {
+        far_sig: last.in_sig != Some(entry.far_sig),
+        holes: last.wh_type.as_ref() != Some(&entry.wh_type)
+            || last.exits_outward != Some(entry.exits_outward),
+        scout_eol: None,
+    })
 }
 
 /// What `entry`'s scout EOL does on `connection`, already imported from it
@@ -377,5 +484,17 @@ fn add_planned(state: &mut MapState, entry: &Entry) {
     connection.low_wormhole = entry.wormhole_in(id.low());
     connection.high_wormhole = entry.wormhole_in(id.high());
     connection.source = Some(source_of(entry.id));
+    connection.markers = markers_of(entry);
     state.connections.insert(id, connection);
+}
+
+/// The markers an import of `entry` leaves on its connection (§6.1).
+fn markers_of(entry: &Entry) -> SourceMarkers {
+    SourceMarkers {
+        updated_at: Some(entry.updated_at),
+        in_system: Some(entry.far),
+        in_sig: Some(entry.far_sig),
+        wh_type: Some(entry.wh_type.clone()),
+        exits_outward: Some(entry.exits_outward),
+    }
 }
