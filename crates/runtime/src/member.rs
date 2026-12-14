@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use polarized_core::{
-    AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, EolStage,
-    Epoch, GateGraph, Heads, HoleType, HoleTypes, Homes, LastHome, LedTo, MapDocument, MapId,
-    MapName, MapState, MappedJump, MassState, PasteScope, PeerSyncState, Removal, Removed, Repoint,
-    ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses,
-    SystemId, TargetClass, Timestamp, cascade_removal, merge, missing_cascade, parse_scan,
-    should_map_jump, signature_cascade,
+    AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
+    EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, Homes, ImportPlan, LastHome, LedTo,
+    MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope, PeerSyncState,
+    Removal, Removed, Repoint, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
+    SkippedLine, System, SystemClasses, SystemId, TargetClass, Timestamp, cascade_removal, merge,
+    missing_cascade, parse_scan, should_map_jump, signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES, MapSecret,
@@ -582,6 +582,18 @@ impl Member {
     /// The map's current heads, as in the latest [`Status::Changed`].
     pub async fn heads(&self) -> Result<Heads, MemberError> {
         self.read(|doc| doc.heads()).await
+    }
+
+    /// Imports EVE-Scout feed entries into the map at `now` (spec #131),
+    /// in one edit: see [`MapDocument::import_eve_scout`]. Returns what it
+    /// did with each entry.
+    pub async fn import_eve_scout(
+        &self,
+        entries: Arc<[Entry]>,
+        now: Timestamp,
+    ) -> Result<ImportPlan, MemberError> {
+        self.edit(move |doc| doc.import_eve_scout(&entries, now))
+            .await
     }
 
     /// Renames the map for every member.

@@ -184,6 +184,29 @@ pub fn cascade_removal_from(
     })
 }
 
+/// Every system reached from a home over open connections: shown and not
+/// collapsed. These are the systems a cascade removal never takes (ADR
+/// 0011), and an EVE-Scout entry touches a map through them (spec #131
+/// §3.1). A pinned system no home reaches, an island, a system reached only
+/// through collapsed connections and a removed system aren't in it; a home
+/// that isn't removed always is.
+pub fn reached_from_homes(state: &MapState) -> BTreeSet<SystemId> {
+    let graph = Graph::new(state, &BTreeSet::new()).expect("there are no starts to check");
+    let homes = state
+        .homes
+        .iter()
+        .flat_map(|h| h.as_slice().iter().copied());
+    let removed = |id: &SystemId| {
+        state
+            .systems
+            .get(id)
+            .is_some_and(|s| s.removed_at.is_some())
+    };
+    let mut reached = graph.reach(homes, Walk::Open, |_| false);
+    reached.retain(|id| !removed(id));
+    reached
+}
+
 /// The connection on the map that claims signature `key`: the shown
 /// connection whose wormhole in the signature's system has its sig ID. A
 /// signature claimed only by a removed or hidden connection has none.

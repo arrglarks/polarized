@@ -146,6 +146,7 @@ pub fn merged_connection(a: &Connection, b: &Connection) -> Connection {
             (k, b) => k.clone().or_else(|| b.clone()),
         },
         removed_at: None,
+        source: keyed.source.clone().or_else(|| bare.source.clone()),
     }
 }
 

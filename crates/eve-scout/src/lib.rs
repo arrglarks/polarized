@@ -47,6 +47,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
+/// An entry as a good copy lists it, and its ID: defined in core, where
+/// the import into a map works from them.
+pub use polarized_core::{Entry, EntryId};
 use polarized_core::{HoleType, SigId, Space, SystemId, Timestamp, classify};
 use polarized_sde::Sde;
 use reqwest::header::EXPIRES;
@@ -87,39 +90,6 @@ impl EveScoutConfig {
             timeout: Duration::from_secs(30),
         }
     }
-}
-
-/// An entry's `id`: EVE-Scout's ID for the hub-side signature. A JSON
-/// string in the feed, compared as a number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct EntryId(pub u64);
-
-impl fmt::Display for EntryId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-/// One wormhole out of a hub, as a good copy lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
-    pub id: EntryId,
-    /// `out_system_id`: always the hub (Thera or Turnur today).
-    pub hub: SystemId,
-    /// `out_signature`: the signature in the hub.
-    pub hub_sig: SigId,
-    /// `in_system_id`: the system on the other side.
-    pub far: SystemId,
-    /// `in_signature`: the signature there.
-    pub far_sig: SigId,
-    /// The hole type that isn't K162 (the other side is K162).
-    pub wh_type: HoleType,
-    /// `wh_exits_outward`: `wh_type` is on the hub's side (`true`) or the
-    /// far side (`false`).
-    pub exits_outward: bool,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-    pub expires_at: Timestamp,
 }
 
 /// A good copy of the feed.

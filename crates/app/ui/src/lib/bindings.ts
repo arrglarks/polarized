@@ -418,6 +418,12 @@ export type ConnectionLine = {
 	 *  `null` when collapsed or when no such end's hole type is known.
 	 */
 	size: Size | null,
+	/**
+	 *  Where an imported connection came from: `"eve-scout/<id>"` for
+	 *  EVE-Scout entry `<id>` (spec #131 §4.2). `null` for a member's own
+	 *  connection, including one a member re-pointed or added again.
+	 */
+	source: string | null,
 };
 
 /**  Which connection "Leads to" writes a signature onto (spec #100 §5.2). */
