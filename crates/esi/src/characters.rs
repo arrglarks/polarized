@@ -466,6 +466,13 @@ impl Characters {
 
     /// An access token for `character_id`, refreshed first if it's missing
     /// or about to expire. Updates the character's status.
+    ///
+    /// Callers must not refresh one character twice at once, whether
+    /// through this or [`check_all`](Self::check_all). A tracking login's
+    /// refresh token changes on every use, so the second refresh would send
+    /// a spent token and mark a working login `TokenExpired` (#217). Today
+    /// the app calls `check_all` once at start-up, before polling starts,
+    /// and the poller refreshes one character at a time.
     pub async fn access_token(&self, character_id: u64) -> Result<AccessToken, TokenError> {
         if let Some((token, expires_at)) = self
             .lock()
