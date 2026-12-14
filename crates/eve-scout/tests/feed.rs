@@ -60,6 +60,8 @@ async fn a_good_fetch_gives_a_copy_of_the_entries_generated_300_s_before_it_expi
     assert_eq!(entry.created_at, listed.created_at);
     assert_eq!(entry.updated_at, listed.updated_at);
     assert_eq!(entry.expires_at, listed.expires_at);
+    // E587 lives 16 h in the static data.
+    assert_eq!(entry.lifetime, Duration::from_secs(16 * 3600));
     assert_eq!(feed.freshness(), Freshness::Fresh { fetched_at: at });
 
     let requests = fake.requests();

@@ -64,7 +64,7 @@ use crate::cascade::{
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, Wormhole,
 };
-use crate::eve_scout::{Entry, EntryAction, ImportPlan, plan_import, source_of};
+use crate::eve_scout::{Entry, EntryAction, ImportPlan, eve_scout_actor, plan_import, source_of};
 use crate::hole::{
     hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
 };
@@ -1464,6 +1464,7 @@ impl MapDocument {
         for action in &plan.actions {
             match action {
                 EntryAction::Create(entry) => self.write_import(&state, entry)?,
+                EntryAction::ScoutEol { entry, report } => self.write_scout_eol(entry, *report)?,
                 EntryAction::Skip(..) => {}
             }
         }
@@ -1516,6 +1517,26 @@ impl MapDocument {
             &format!("{id}/source"),
             source_of(entry.id).as_str(),
         );
+        if entry.scout_eol().is_some() {
+            self.write_scout_eol(entry, true)?;
+        }
+        Ok(())
+    }
+
+    /// Applies `entry`'s scout EOL to its imported connection (spec #131
+    /// §5.2–§5.5): records its time in `/source_eol_at` and, if `report`,
+    /// writes it as an EOL 4h report by EVE-Scout, on the connection only.
+    fn write_scout_eol(&mut self, entry: &Entry, report: bool) -> Result<(), EditError> {
+        let Some(at) = entry.scout_eol() else {
+            return Ok(());
+        };
+        let id = entry.connection_id();
+        let connections = self.require_connection(id)?;
+        if report {
+            let bytes = encode_report(Some(eol_byte(EolStage::Eol4h)), at, &eve_scout_actor());
+            self.put_if_changed(&connections, &format!("{id}/eol"), bytes);
+        }
+        self.put_if_changed(&connections, &format!("{id}/source_eol_at"), at.0);
         Ok(())
     }
 
@@ -2292,6 +2313,7 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
         collapsed: read_report(fields, "collapsed"),
         removed_at: int(fields, REMOVED_AT).map(Timestamp),
         source: text(fields, "source").map(str::to_owned),
+        source_eol_at: int(fields, "source_eol_at").map(Timestamp),
     })
 }
 

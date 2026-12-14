@@ -358,9 +358,12 @@ fn check(value: serde_json::Value, sde: &Sde, now: Timestamp) -> Result<Entry, S
     }
     .map(EntryId)
     .ok_or_else(|| skip("its id isn't a number".into()))?;
-    let wh_type = HoleType::parse(&raw.wh_type)
+    let (wh_type, lifetime) = HoleType::parse(&raw.wh_type)
         .ok()
-        .filter(|t| sde.hole_type(t).is_some_and(|data| data.info.is_some()))
+        .and_then(|t| {
+            let lifetime = sde.hole_type(&t)?.info.as_ref()?.lifetime;
+            Some((t, lifetime))
+        })
         .ok_or_else(|| skip(format!("hole type {:?} is K162 or unknown", raw.wh_type)))?;
     let hub = known_system(raw.out_system_id, sde).ok_or_else(|| {
         skip(format!(
@@ -402,6 +405,7 @@ fn check(value: serde_json::Value, sde: &Sde, now: Timestamp) -> Result<Entry, S
         created_at,
         updated_at,
         expires_at,
+        lifetime,
     })
 }
 

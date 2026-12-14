@@ -340,6 +340,12 @@ pub struct Connection {
     /// EVE-Scout entry (spec #131 §4.2). `None` for a member's own.
     #[serde(default)]
     pub source: Option<String>,
+    /// The time of the last scout EOL the import applied to it
+    /// (`/source_eol_at`, spec #131 §5.5): only a scout EOL newer than
+    /// this is written, so a member's Undo EOL holds until a scout reports
+    /// EOL again.
+    #[serde(default)]
+    pub source_eol_at: Option<Timestamp>,
 }
 
 impl Connection {
@@ -356,6 +362,7 @@ impl Connection {
             collapsed: None,
             removed_at: None,
             source: None,
+            source_eol_at: None,
         })
     }
 

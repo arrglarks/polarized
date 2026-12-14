@@ -24,6 +24,16 @@
 //!
 //! Never mass, a collapsed report or an expiry.
 //!
+//! # A scout's EOL (§5.2–§5.5)
+//!
+//! A scout reported EOL when the entry's `expires_at` is more than 10
+//! minutes earlier than its natural one ([`Entry::scout_eol`]). The import
+//! then writes an EOL 4h report by [`eve_scout_actor`] on the connection,
+//! dated `expires_at` − 4 h, when it is newer than the connection's
+//! report. `/source_eol_at` keeps the last scout EOL applied, and only a
+//! newer one is applied, so a member's Undo EOL holds until a scout
+//! reports EOL again.
+//!
 //! # Which entries it takes (§2.3–§2.5, §3)
 //!
 //! An entry is skipped ([`Skip`]) when it has expired; when a shown
@@ -35,15 +45,32 @@
 //! to a fixed point.
 
 use std::fmt;
+use std::time::Duration;
 
 use crate::cascade::{is_shown, reached_from_homes};
+use crate::wormhole::EOL_4H_LIFETIME;
 use crate::{
-    Connection, ConnectionId, HoleType, MapState, SigId, SignatureKey, SystemId, Timestamp,
-    Wormhole,
+    ActorId, Connection, ConnectionId, EolStage, HoleType, MapState, Report, SigId, SignatureKey,
+    SystemId, Timestamp, Wormhole,
 };
 
 /// What `/source` starts with on a connection EVE-Scout's feed brought in.
 pub const EVE_SCOUT_SOURCE: &str = "eve-scout/";
+
+/// Who an EOL report the import writes is by: a fixed, well-known actor,
+/// so every member writes the identical report (spec #131 §5.3). It only
+/// ever appears inside reports, never as an Automerge actor.
+pub fn eve_scout_actor() -> ActorId {
+    ActorId(b"eve-scout".to_vec())
+}
+
+/// How much earlier than a hole's natural `expires_at` the feed's must be
+/// before a scout is taken to have reported it EOL (spec #131 §5.2).
+const SCOUT_EOL_MARGIN: Duration = Duration::from_secs(10 * 60);
+
+/// EVE-Scout's margin: its `expires_at` is this long after the hole's
+/// natural end (spec #131 §5.1).
+const FEED_EXPIRY_MARGIN: Duration = Duration::from_secs(60 * 60);
 
 /// An entry's `id`: EVE-Scout's ID for the hub-side signature. A JSON
 /// string in the feed, compared as a number.
@@ -76,6 +103,9 @@ pub struct Entry {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub expires_at: Timestamp,
+    /// `wh_type`'s lifetime in the static data: how [`Entry::scout_eol`]
+    /// tells a scout's EOL from the hole's natural expiry.
+    pub lifetime: Duration,
 }
 
 impl Entry {
@@ -100,6 +130,26 @@ impl Entry {
             system_id: self.far,
             sig_id: self.far_sig,
         }
+    }
+
+    /// When a scout reported this hole EOL, as the time of the EOL 4h
+    /// report the import writes for it (spec #131 §5.2): `expires_at` − 4 h,
+    /// so the report expires exactly at `expires_at`. A scout reported EOL
+    /// when `expires_at` is more than 10 minutes earlier than `created_at`
+    /// + `wh_type`'s lifetime + 1 h. EOL 1h is never inferred.
+    pub fn scout_eol(&self) -> Option<Timestamp> {
+        let natural = millis(self.lifetime + FEED_EXPIRY_MARGIN - SCOUT_EOL_MARGIN);
+        (self.expires_at.0 < self.created_at.0.saturating_add(natural))
+            .then(|| Timestamp(self.expires_at.0 - millis(EOL_4H_LIFETIME)))
+    }
+
+    /// The EOL 4h report by EVE-Scout for this entry's scout EOL, if any.
+    pub fn scout_eol_report(&self) -> Option<Report<EolStage>> {
+        self.scout_eol().map(|at| Report {
+            value: EolStage::Eol4h,
+            at,
+            by: eve_scout_actor(),
+        })
     }
 
     /// The wormhole this entry says is on `system`'s side: its sig, and
@@ -162,8 +212,14 @@ pub enum Skip {
 /// What the import does with one entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EntryAction {
-    /// Write it as a new imported connection (§4).
+    /// Write it as a new imported connection (§4), with an EOL 4h report
+    /// if a scout reported it EOL (§5.2).
     Create(Entry),
+    /// A scout reported its imported connection EOL more recently than the
+    /// import last applied (§5.5): record that in `/source_eol_at`, and
+    /// write the EOL 4h report by EVE-Scout if `report`, that is, if it is
+    /// newer than the connection's current one (§5.4, ADR 0012).
+    ScoutEol { entry: Entry, report: bool },
     /// Leave the map alone for it.
     Skip(EntryId, Skip),
 }
@@ -180,7 +236,7 @@ impl ImportPlan {
     pub fn created(&self) -> impl Iterator<Item = ConnectionId> + '_ {
         self.actions.iter().filter_map(|a| match a {
             EntryAction::Create(entry) => Some(entry.connection_id()),
-            EntryAction::Skip(..) => None,
+            EntryAction::ScoutEol { .. } | EntryAction::Skip(..) => None,
         })
     }
 }
@@ -210,6 +266,12 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
             };
             match decision {
                 Decision::Skip(skip) => *action = Some(EntryAction::Skip(entry.id, skip)),
+                Decision::ScoutEol { report } => {
+                    *action = Some(EntryAction::ScoutEol {
+                        entry: entry.clone(),
+                        report,
+                    })
+                }
                 Decision::Add => {
                     if reached.contains(&entry.hub) || reached.contains(&entry.far) {
                         add_planned(&mut planned, entry);
@@ -233,6 +295,10 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
 
 enum Decision {
     Skip(Skip),
+    /// Apply its scout EOL to its imported connection.
+    ScoutEol {
+        report: bool,
+    },
     /// Add it, if it touches the map.
     Add,
 }
@@ -265,6 +331,7 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
     };
     match state.connections.get(&id) {
         Some(c) if c.removed_at.is_some() => return Decision::Skip(Skip::Removed),
+        Some(c) if ours(c) => return scout_eol(c, entry),
         Some(_) => return Decision::Skip(Skip::Imported),
         None => {}
     }
@@ -272,6 +339,27 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
         return Decision::Skip(Skip::Removed);
     }
     Decision::Add
+}
+
+/// What `entry`'s scout EOL does on `connection`, already imported from it
+/// (§5.4, §5.5): nothing unless it is newer than the one last applied;
+/// then a report only if it is newer than the connection's.
+fn scout_eol(connection: &Connection, entry: &Entry) -> Decision {
+    let Some(report) = entry.scout_eol_report() else {
+        return Decision::Skip(Skip::Imported);
+    };
+    if connection.source_eol_at.is_some_and(|at| at >= report.at) {
+        return Decision::Skip(Skip::Imported);
+    }
+    let newer = connection
+        .eol
+        .as_ref()
+        .is_none_or(|current| report.cmp_latest(current).is_gt());
+    Decision::ScoutEol { report: newer }
+}
+
+fn millis(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// Adds `entry`'s connection and systems to `state`, as writing it would.

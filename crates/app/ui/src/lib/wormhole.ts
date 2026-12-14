@@ -3,7 +3,14 @@
  * estimate into absolute times (ADR 0008); the UI only compares them with
  * its own clock, so time passing never needs a push.
  */
-import type { EolStage, EstimateTimes, MassReport, MassState, Size } from "./bindings";
+import type {
+  EolReport,
+  EolStage,
+  EstimateTimes,
+  MassReport,
+  MassState,
+  Size,
+} from "./bindings";
 
 /**
  * A wormhole's line on the map: a connection's (`ConnectionLine`), or the
@@ -95,6 +102,16 @@ export function lifetimeText(minutes: number): string {
 /** An end-of-life stage as the game shows it: `EOL 4h` or `EOL 1h`. */
 export function eolStageText(stage: EolStage): string {
   return stage === "Eol1h" ? "EOL 1h" : "EOL 4h";
+}
+
+/**
+ * An EOL report for the reports list, `when` being its time as shown:
+ * `EOL 4h reported 3 min ago`, ending `by EVE-Scout` when the import wrote
+ * it for a scout's EOL.
+ */
+export function eolReportText(report: EolReport, when: string): string {
+  const by = report.by_eve_scout ? " by EVE-Scout" : "";
+  return `${eolStageText(report.stage)} reported ${when}${by}`;
 }
 
 /** A mass, as `3.3B kg` or `375M kg`. */
