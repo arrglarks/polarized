@@ -80,6 +80,7 @@ const view: MapView = {
   removal: null,
   prompts: [],
   classes: [],
+  eve_scout_import: { on: true, changed_at: null },
 };
 
 describe("flowGraph", () => {

@@ -34,6 +34,11 @@ export const commands = {
 	policySuggestions: (options?: InvokeOptions) => __TAURI_INVOKE<PolicyEntity[]>("policy_suggestions", undefined, options),
 	/**  Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes). */
 	renameMap: (mapId: MapId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_map", { mapId, name }, options),
+	/**
+	 *  Turns the EVE-Scout import on or off for everyone on the map `map_id`
+	 *  (spec #131 §9). Off retires every import on the map at once.
+	 */
+	setEveScoutImport: (mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eve_scout_import", { mapId, on }, options),
 	/**  The `characters` topic's current value. */
 	getCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<Characters>("get_characters", undefined, options),
 	/**
@@ -523,6 +528,19 @@ export type EstimateTimes = {
 };
 
 /**
+ *  Whether the map imports EVE-Scout's feed, shared by every member.
+ *  `set_eve_scout_import(map_id, on)` flips it for everyone.
+ */
+export type EveScoutImport = {
+	on: boolean,
+	/**
+	 *  When a member last flipped it ("Turned off 2 h ago"); `null` if
+	 *  nobody ever has (it is on).
+	 */
+	changed_at: UtcMillis | null,
+};
+
+/**
  *  How fresh EVE-Scout's feed is, in the [`Installation`] topic. The
  *  danger states are `NotReached` and `Stale`.
  */
@@ -830,6 +848,11 @@ export type MapView = {
 	 *  `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
 	 */
 	classes: string[],
+	/**
+	 *  The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
+	 *  menu's checkbox, and the header chip reads "off" while it is off.
+	 */
+	eve_scout_import: EveScoutImport,
 };
 
 /**

@@ -10,6 +10,9 @@
 //!
 //! ```text
 //! name         Str        the map name
+//! eve_scout_import             Bool  the EVE-Scout import switch (spec #131
+//!                                    §9.1); absent means on
+//! eve_scout_import_changed_at  Int   when it last changed
 //! homes        List<Int>  replaced whole by set_homes
 //! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool,
 //!                         "/removed_at" Int, "/restored" Counter
@@ -19,7 +22,8 @@
 //!                         "/eol" "/mass" "/collapsed" Bytes (an encoded report),
 //!                         "/removed_at" Int, "/source" Str (an import's
 //!                         source: `eve-scout/<id>`, spec #131 §4.2),
-//!                         "/source_dismissed_at" Int (§7.1)
+//!                         "/source_dismissed_at" Int (§7.1),
+//!                         "/source_off_at" Int (§9.2)
 //! signatures   Map        "<system>:<sig>/<field>", one scalar per field:
 //!                         "/created_at" "/updated_at" Int, "/scan_group" "/group"
 //!                         "/name" Str, "/signal" F64, and what was seen of its
@@ -68,8 +72,8 @@ use crate::connection::{
     Wormhole,
 };
 use crate::eve_scout::{
-    Changes, Entry, EntryAction, ImportPlan, Listings, Retirement, entry_of, eve_scout_actor,
-    plan_import, plan_retirement, source_of,
+    Changes, Entry, EntryAction, ImportPlan, ImportSwitch, Listings, Retire, Retirement, entry_of,
+    eve_scout_actor, plan_import, plan_retirement, plan_switch_off, source_of,
 };
 use crate::hole::{
     hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
@@ -82,6 +86,8 @@ use crate::unknown::{holds_claim, jump_candidates};
 use crate::wormhole::{HoleTypes, Space, SystemClasses, TargetClass, classify};
 
 const NAME: &str = "name";
+const EVE_SCOUT_IMPORT: &str = "eve_scout_import";
+const EVE_SCOUT_IMPORT_CHANGED_AT: &str = "eve_scout_import_changed_at";
 const HOMES: &str = "homes";
 const SYSTEMS: &str = "systems";
 const CONNECTIONS: &str = "connections";
@@ -103,6 +109,8 @@ pub struct MapState {
     pub systems: BTreeMap<SystemId, System>,
     pub connections: BTreeMap<ConnectionId, Connection>,
     pub signatures: BTreeMap<SignatureKey, Signature>,
+    /// Whether members import EVE-Scout's feed into the map (spec #131 §9).
+    pub eve_scout_import: ImportSwitch,
 }
 
 /// The Automerge op that wrote a `removed_at` mark (see
@@ -123,7 +131,7 @@ pub struct ConnectionFields(BTreeMap<&'static str, ScalarValue>);
 /// That includes an import's `/source` and its markers (spec #131 §6.6): a
 /// member adding a removed import again makes it their own. The import's
 /// own re-add writes them afresh.
-const CLEARED_ON_READD: [&str; 14] = [
+const CLEARED_ON_READD: [&str; 15] = [
     "low_sig",
     "low_hole",
     "high_sig",
@@ -138,6 +146,7 @@ const CLEARED_ON_READD: [&str; 14] = [
     "source_wh_type",
     "source_wh_exits_outward",
     "source_eol_at",
+    "source_off_at",
 ];
 
 /// Every field adding a removed connection again clears or overwrites,
@@ -1491,6 +1500,7 @@ impl MapDocument {
                 }
                 EntryAction::Repoint { entry, .. } => self.write_repoint(entry)?,
                 EntryAction::ScoutEol { entry, report } => self.write_scout_eol(entry, *report)?,
+                EntryAction::Restore(entry) => self.write_restore(&state, entry)?,
                 EntryAction::Skip(..) => {}
             }
         }
@@ -1513,7 +1523,46 @@ impl MapDocument {
     ) -> Result<Vec<Retirement>, EditError> {
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
         let plan = plan_retirement(&state, hole_types, now, copy);
-        for retirement in &plan {
+        self.write_retirements(&plan)?;
+        Ok(plan)
+    }
+
+    /// Turns the EVE-Scout import on or off for everyone on the map (spec
+    /// #131 §9), as at `at`: the switch and its change time, last write
+    /// wins. Turning it off also retires every live import in this one
+    /// edit ([`plan_switch_off`]), and returns those retirements. Setting
+    /// it to its current value writes nothing.
+    pub fn set_eve_scout_import(
+        &mut self,
+        on: bool,
+        at: Timestamp,
+    ) -> Result<Vec<Retirement>, EditError> {
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        if state.eve_scout_import.on == on {
+            return Ok(Vec::new());
+        }
+        self.put(&ROOT, EVE_SCOUT_IMPORT, on);
+        self.put(&ROOT, EVE_SCOUT_IMPORT_CHANGED_AT, at.0);
+        if on {
+            return Ok(Vec::new());
+        }
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let plan = plan_switch_off(&state, at);
+        self.write_retirements(&plan)?;
+        Ok(plan)
+    }
+
+    /// Writes each of `plan`'s retirements, in order: ADR 0011's removal
+    /// ([`retirement_cascade`]) at its instant for one still shown, and
+    /// for one an earlier retirement already took, the marker at the mark
+    /// it got. The marker is `/source_dismissed_at`, or `/source_off_at`
+    /// for the switch's ([`Retire::Off`]).
+    fn write_retirements(&mut self, plan: &[Retirement]) -> Result<(), EditError> {
+        for retirement in plan {
+            if retirement.why == Retire::Off {
+                self.write_switch_off(retirement)?;
+                continue;
+            }
             let state = self.state().map_err(|_| EditError::NotInitialised)?;
             let Some(connection) = state.connections.get(&retirement.connection) else {
                 continue;
@@ -1532,7 +1581,74 @@ impl MapDocument {
                 self.dismiss_imports(&state, [retirement.connection], at)?;
             }
         }
-        Ok(plan)
+        Ok(())
+    }
+
+    /// Retires one live import because the switch is off (spec #131 §9.2):
+    /// ADR 0011's removal from it if it is shown, else just its mark, at
+    /// the switch's change time; and `/source_off_at` on it, and on every
+    /// other import the removal took, unless already marked.
+    fn write_switch_off(&mut self, retirement: &Retirement) -> Result<(), EditError> {
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let Some(connection) = state.connections.get(&retirement.connection) else {
+            return Ok(());
+        };
+        let at = retirement.at;
+        let mut taken = BTreeSet::from([retirement.connection]);
+        if connection.removed_at.is_some() {
+            // An earlier removal in this pass took it.
+        } else if is_shown(&state, connection)
+            && let Ok(cascade) = retirement_cascade(&state, retirement.connection)
+        {
+            taken.extend(cascade.connections.iter().copied());
+            let removal = Removal {
+                systems: cascade.systems,
+                connections: cascade.connections,
+                signatures: Default::default(),
+            };
+            self.remove(&removal, at)?;
+        } else {
+            let connections = self.collection(CONNECTIONS)?;
+            self.put_if_changed(&connections, &removed_at_key(retirement.connection), at.0);
+        }
+        let connections = self.collection(CONNECTIONS)?;
+        for id in taken {
+            let Some(c) = state.connections.get(&id) else {
+                continue;
+            };
+            if entry_of(c).is_some() && c.source_off_at.is_none() && c.removed_at.is_none() {
+                self.put_if_changed(&connections, &format!("{id}/source_off_at"), at.0);
+            }
+        }
+        Ok(())
+    }
+
+    /// Restores `entry`'s imported connection, which the switch retired
+    /// (spec #131 §9.3): clears its `removed_at` and `/source_off_at`, and
+    /// adds again each end the switch removed (its mark equals the
+    /// connection's `/source_off_at`). `state` is the map before the
+    /// import.
+    fn write_restore(&mut self, state: &MapState, entry: &Entry) -> Result<(), EditError> {
+        let source = source_of(entry.id);
+        let hub_key = entry.hub_key();
+        let Some(connection) = state.connections.values().find(|c| {
+            c.source.as_deref() == Some(source.as_str())
+                && c.id.founding_signature() == Some(&hub_key)
+                && c.source_off_at.is_some()
+        }) else {
+            return Ok(());
+        };
+        let id = connection.id;
+        for end in [id.low(), id.high()] {
+            let removed = state.systems.get(&end).and_then(|s| s.removed_at);
+            if removed.is_some() && removed == connection.source_off_at {
+                self.add_system(end, entry.created_at)?;
+            }
+        }
+        let connections = self.collection(CONNECTIONS)?;
+        self.put_opt(&connections, &removed_at_key(id), None);
+        self.put_opt(&connections, &format!("{id}/source_off_at"), None);
+        Ok(())
     }
 
     /// [`MapDocument::remove`], for a cascade removal starting from
@@ -2486,6 +2602,16 @@ impl Reader<'_> {
                 .filter_map(|(k, f)| read_signature(k, f))
                 .map(|s| (s.key(), s))
                 .collect(),
+            eve_scout_import: ImportSwitch {
+                on: self
+                    .scalar(&ROOT, EVE_SCOUT_IMPORT)
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
+                changed_at: self
+                    .scalar(&ROOT, EVE_SCOUT_IMPORT_CHANGED_AT)
+                    .and_then(|v| v.as_i64())
+                    .map(Timestamp),
+            },
         })
     }
 }
@@ -2528,6 +2654,7 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
         removed_at: int(fields, REMOVED_AT).map(Timestamp),
         source: text(fields, "source").map(str::to_owned),
         source_dismissed_at: int(fields, "source_dismissed_at").map(Timestamp),
+        source_off_at: int(fields, "source_off_at").map(Timestamp),
         markers: SourceMarkers {
             updated_at: int(fields, "source_updated_at").map(Timestamp),
             in_system: int(fields, "source_in_system")

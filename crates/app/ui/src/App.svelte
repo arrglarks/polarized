@@ -16,6 +16,7 @@
   import { errorMessage } from "./lib/errors";
   import JoinDialog from "./lib/JoinDialog.svelte";
   import LeaveDialog from "./lib/LeaveDialog.svelte";
+  import MapMenu from "./lib/MapMenu.svelte";
   import MapNameDialog from "./lib/MapNameDialog.svelte";
   import MapSwitcher from "./lib/MapSwitcher.svelte";
   import MapView from "./lib/MapView.svelte";
@@ -33,6 +34,12 @@
   let notices: Notices;
 
   const activeMap = $derived(maps?.maps.find((m) => m.active) ?? null);
+  /** The active map's EVE-Scout switch, once its view has arrived. */
+  const eveScoutImport = $derived(
+    mapView?.map && mapView.map.map_id === activeMap?.map_id
+      ? mapView.map.eve_scout_import
+      : null,
+  );
   const waitingTrouble = $derived(
     activeMap
       ? waitingTroubleText(activeMap, characters?.gated_maps_without_character ?? [])
@@ -109,9 +116,15 @@
   {:else}
     <header>
       <MapSwitcher maps={maps.maps} onSwitch={switchTo} />
-      <button onclick={() => (dialog = "rename")} disabled={!activeMap?.arrived}>
-        Rename
-      </button>
+      {#if activeMap}
+        <MapMenu
+          map={activeMap}
+          {eveScoutImport}
+          onRename={() => (dialog = "rename")}
+          onError={failed}
+        />
+      {/if}
+      <EveScoutChip state={installation.eve_scout} importOn={eveScoutImport?.on ?? true} />
       {#if activeMap}
         <PeersMenu
           map={activeMap}
@@ -120,7 +133,6 @@
           onLeave={() => (dialog = "leave")}
         />
       {/if}
-      <EveScoutChip state={installation.eve_scout} />
       <span class="spacer"></span>
       {@render tor()}
       <CharactersMenu onError={failed} />

@@ -802,6 +802,19 @@ pub struct MapView {
     /// in the order offered, as in [`SystemCard::class`]: `HS`, `LS`, `NS`,
     /// `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
     pub classes: Vec<String>,
+    /// The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
+    /// menu's checkbox, and the header chip reads "off" while it is off.
+    pub eve_scout_import: EveScoutImport,
+}
+
+/// Whether the map imports EVE-Scout's feed, shared by every member.
+/// `set_eve_scout_import(map_id, on)` flips it for everyone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct EveScoutImport {
+    pub on: bool,
+    /// When a member last flipped it ("Turned off 2 h ago"); `null` if
+    /// nobody ever has (it is on).
+    pub changed_at: Option<UtcMillis>,
 }
 
 /// A non-blocking question about which signature is the hole of a

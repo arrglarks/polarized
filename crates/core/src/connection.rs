@@ -346,6 +346,12 @@ pub struct Connection {
     /// add the connection again (§8.2).
     #[serde(default)]
     pub source_dismissed_at: Option<Timestamp>,
+    /// The change time of the switch that retired this imported connection
+    /// when a member turned the import off (`/source_off_at`, spec #131
+    /// §9.2). Turning it on again restores the ones carrying it that the
+    /// feed still lists (§9.3).
+    #[serde(default)]
+    pub source_off_at: Option<Timestamp>,
     /// The time of the last scout EOL the import applied to it
     /// (`/source_eol_at`, spec #131 §5.5): only a scout EOL newer than
     /// this is written, so a member's Undo EOL holds until a scout reports
@@ -392,6 +398,7 @@ impl Connection {
             removed_at: None,
             source: None,
             source_dismissed_at: None,
+            source_off_at: None,
             markers: SourceMarkers::default(),
             source_eol_at: None,
         })

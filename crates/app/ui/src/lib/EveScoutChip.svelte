@@ -1,7 +1,8 @@
 <!--
   The header's EVE-Scout credit chip (spec #131 §12.4): the dog logo and
   how fresh the feed is, linking to eve-scout.com. Danger when the feed
-  isn't reached, with the last failure in the tooltip. Never a toast.
+  isn't reached, with the last failure in the tooltip. Never a toast. On a
+  map with the import off it reads "off", grey, with no age.
 -->
 <script lang="ts">
   import dog from "../assets/eve-scout-dog.png";
@@ -9,20 +10,21 @@
   import { clock } from "./clock.svelte";
   import { eveScoutDanger, eveScoutHelp, eveScoutText } from "./eveScout";
 
-  let { state }: { state: EveScoutState } = $props();
+  let { state, importOn = true }: { state: EveScoutState; importOn?: boolean } =
+    $props();
 </script>
 
 <a
   class="chip"
-  class:danger={eveScoutDanger(state)}
-  data-kind={state.kind}
+  class:danger={eveScoutDanger(state, importOn)}
+  data-kind={importOn ? state.kind : "Off"}
   href="https://www.eve-scout.com/"
   target="_blank"
   rel="noreferrer"
-  title={eveScoutHelp(state)}
+  title={eveScoutHelp(state, importOn)}
 >
   <img src={dog} alt="" />
-  {eveScoutText(state, clock.now)}
+  {eveScoutText(state, clock.now, importOn)}
 </a>
 
 <style>
