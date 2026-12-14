@@ -346,6 +346,35 @@ pub struct Connection {
     /// add the connection again (§8.2).
     #[serde(default)]
     pub source_dismissed_at: Option<Timestamp>,
+    /// The time of the last scout EOL the import applied to it
+    /// (`/source_eol_at`, spec #131 §5.5): only a scout EOL newer than
+    /// this is written, so a member's Undo EOL holds until a scout reports
+    /// EOL again.
+    #[serde(default)]
+    pub source_eol_at: Option<Timestamp>,
+    /// What the import last applied from the feed, field by field (spec
+    /// #131 §6.1). Empty on a member's own connection.
+    #[serde(default)]
+    pub markers: SourceMarkers,
+}
+
+/// The feed values an import last applied to its connection, one per field
+/// it follows (spec #131 §6.1), stored as `/source_<field>`. The import
+/// writes a field again only when a newer entry (`updated_at`) carries a
+/// value that differs from the one here, so a member's edit to that field
+/// stands until a scout changes it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SourceMarkers {
+    /// `/source_updated_at`: the entry's `updated_at`.
+    pub updated_at: Option<Timestamp>,
+    /// `/source_in_system`: the far system.
+    pub in_system: Option<SystemId>,
+    /// `/source_in_sig`: the far signature.
+    pub in_sig: Option<SigId>,
+    /// `/source_wh_type`: the hole type that isn't K162.
+    pub wh_type: Option<HoleType>,
+    /// `/source_wh_exits_outward`: whether `wh_type` is on the hub's side.
+    pub exits_outward: Option<bool>,
 }
 
 impl Connection {
@@ -363,6 +392,8 @@ impl Connection {
             removed_at: None,
             source: None,
             source_dismissed_at: None,
+            markers: SourceMarkers::default(),
+            source_eol_at: None,
         })
     }
 

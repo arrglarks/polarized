@@ -7,9 +7,10 @@ use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
     PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, TargetClass,
     Timestamp, Wormhole, cascade_removal, check_lead_to, claimants, claimed_by, classify,
-    conflict_cascade, effective_class, hole_type_class, is_claimed, is_conflicting, is_listed,
-    is_shown, merged_connection, merged_twin, missing_cascade, open_connections, repoint_cascade,
-    signature_cascade, signature_expires_at, sparing_signatures, unknown_systems,
+    conflict_cascade, effective_class, eve_scout_actor, hole_type_class, is_claimed,
+    is_conflicting, is_listed, is_shown, merged_connection, merged_twin, missing_cascade,
+    open_connections, repoint_cascade, signature_cascade, signature_expires_at, sparing_signatures,
+    unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -455,6 +456,7 @@ fn eol_report(r: &polarized_runtime::Report<polarized_runtime::EolStage>) -> Eol
     EolReport {
         stage: r.value.into(),
         at: r.at.into(),
+        by_eve_scout: r.by == eve_scout_actor(),
     }
 }
 
@@ -1042,6 +1044,7 @@ mod tests {
             Some(EolReport {
                 stage: crate::topic::EolStage::Eol4h,
                 at: Timestamp(5_000).into(),
+                by_eve_scout: false,
             })
         );
         assert_eq!(
@@ -1096,6 +1099,38 @@ mod tests {
     }
 
     #[test]
+    fn an_eol_report_by_eve_scout_says_so() {
+        let mut doc = chain();
+        let entry = polarized_core::Entry {
+            id: polarized_core::EntryId(7),
+            hub: SystemId(31000005),
+            hub_sig: SigId::parse("ABC-123").unwrap(),
+            far: A,
+            far_sig: SigId::parse("XYZ-789").unwrap(),
+            wh_type: HoleType::parse("Q063").unwrap(),
+            exits_outward: true,
+            created_at: T,
+            updated_at: T,
+            // A scout moved it 16 h early.
+            expires_at: Timestamp(T.0 + HOUR),
+            lifetime: std::time::Duration::from_secs(16 * 3600),
+        };
+        doc.import_eve_scout(&[entry], T).unwrap();
+        doc.report_eol(id(HOME, A), EolStage::Eol4h, T).unwrap();
+
+        let v = view(&doc, None);
+        let eol = |a: SystemId| {
+            v.connections
+                .iter()
+                .find(|c| c.a == a.0 || c.b == a.0)
+                .and_then(|c| c.reported.eol)
+                .map(|r| r.by_eve_scout)
+        };
+        assert_eq!(eol(SystemId(31000005)), Some(true));
+        assert_eq!(eol(HOME), Some(false), "a member's report");
+    }
+
+    #[test]
     fn an_eol_1h_report_on_a_signature_is_sent_with_its_stage_and_expires_it_an_hour_later() {
         let mut doc = chain();
         add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
@@ -1110,6 +1145,7 @@ mod tests {
             Some(EolReport {
                 stage: crate::topic::EolStage::Eol1h,
                 at: Timestamp(T.0 + HOUR).into(),
+                by_eve_scout: false,
             })
         );
         assert_eq!(u.expires_at, Timestamp(T.0 + 2 * HOUR).into());
@@ -1135,6 +1171,7 @@ mod tests {
             Some(EolReport {
                 stage: crate::topic::EolStage::Eol4h,
                 at: Timestamp(T.0 + HOUR).into(),
+                by_eve_scout: false,
             })
         );
 
@@ -1263,6 +1300,7 @@ mod tests {
             Some(EolReport {
                 stage: crate::topic::EolStage::Eol1h,
                 at: Timestamp(T.0 + 2 * HOUR).into(),
+                by_eve_scout: false,
             })
         );
         assert_eq!(
@@ -1400,6 +1438,7 @@ mod tests {
             Some(EolReport {
                 stage: crate::topic::EolStage::Eol4h,
                 at: Timestamp(6_000).into(),
+                by_eve_scout: false,
             })
         );
         // HOME (31000709) is the high end, C (30000142) the low one.

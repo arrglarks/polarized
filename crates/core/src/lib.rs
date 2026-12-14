@@ -39,7 +39,7 @@ pub use cascade::{
 };
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
-    Report, SelfConnection, Wormhole,
+    Report, SelfConnection, SourceMarkers, Wormhole,
 };
 pub use document::{
     ConnectionChoice, ConnectionFields, EditError, Heads, LedTo, LoadError, MapDocument, MapState,
@@ -47,7 +47,7 @@ pub use document::{
 };
 pub use eve_scout::{
     EVE_SCOUT_SOURCE, Entry, EntryAction, EntryId, ImportPlan, Listings, Retire, Retirement, Skip,
-    entry_of, plan_import, plan_retirement, source_of,
+    entry_of, eve_scout_actor, plan_import, plan_retirement, source_of,
 };
 pub use hole::{
     is_listed, listed_as, merged_connection, merged_twin, open_connections, same_connection,

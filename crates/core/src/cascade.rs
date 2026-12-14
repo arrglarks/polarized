@@ -335,9 +335,10 @@ pub fn founded_on(state: &MapState, key: &SignatureKey) -> Option<ConnectionId> 
 /// What correcting founding signature `key` takes (spec #100 §8): the
 /// cascade removal from the connection founded on it, with the signature's
 /// system as the anchor if no home is reached. When it is re-pointed to
-/// `target`, the walk goes as if the signature's system and `target` were
-/// already joined by an open connection, so `target` and everything it
-/// reaches survive; `None` is "Unknown", with no new connection.
+/// `target`, the signature's system is always an anchor, and the walk goes
+/// as if it and `target` were already joined by an open connection, so
+/// both, and everything they reach, survive; `None` is "Unknown", with no
+/// new connection.
 /// [`CascadeError::NotClaimed`] if no shown connection is founded on `key`.
 pub fn repoint_cascade(
     state: &MapState,
@@ -353,6 +354,12 @@ pub fn repoint_cascade(
     let mut ahead = state.clone();
     if let Some(system) = ahead.systems.get_mut(&target) {
         system.removed_at = None;
+    }
+    // The signature's system stays, even when only the old hole reached
+    // it (an imported Thera, say): it holds the signature, and the new hole
+    // starts there.
+    if let Some(homes) = ahead.homes.as_mut() {
+        homes.add(key.system_id);
     }
     let new = ConnectionId::founded(key.system_id, target, *key)
         .expect("two different systems, and the signature is in one of them");

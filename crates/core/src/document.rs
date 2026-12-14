@@ -64,11 +64,12 @@ use crate::cascade::{
     retirement_cascade,
 };
 use crate::connection::{
-    Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, Wormhole,
+    Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, SourceMarkers,
+    Wormhole,
 };
 use crate::eve_scout::{
-    Entry, EntryAction, ImportPlan, Listings, Retirement, entry_of, plan_import, plan_retirement,
-    source_of,
+    Changes, Entry, EntryAction, ImportPlan, Listings, Retirement, entry_of, eve_scout_actor,
+    plan_import, plan_retirement, source_of,
 };
 use crate::hole::{
     hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
@@ -118,7 +119,11 @@ pub struct ConnectionFields(BTreeMap<&'static str, ScalarValue>);
 
 /// The fields adding a removed connection again clears, so it is a new hole
 /// (ADR 0011), besides its mark. It also overwrites `first_seen`.
-const CLEARED_ON_READD: [&str; 7] = [
+///
+/// That includes an import's `/source` and its markers (spec #131 §6.6): a
+/// member adding a removed import again makes it their own. The import's
+/// own re-add writes them afresh.
+const CLEARED_ON_READD: [&str; 14] = [
     "low_sig",
     "low_hole",
     "high_sig",
@@ -126,6 +131,13 @@ const CLEARED_ON_READD: [&str; 7] = [
     "eol",
     "mass",
     "collapsed",
+    "source",
+    "source_updated_at",
+    "source_in_system",
+    "source_in_sig",
+    "source_wh_type",
+    "source_wh_exits_outward",
+    "source_eol_at",
 ];
 
 /// Every field adding a removed connection again clears or overwrites,
@@ -1456,9 +1468,10 @@ impl MapDocument {
     }
 
     /// Imports EVE-Scout feed entries into the map at `now` (spec #131
-    /// §2.3–§5.1): writes [`plan_import`]'s plan for them in this one edit,
+    /// §2.3–§6): writes [`plan_import`]'s plan for them in this one edit,
     /// and returns it. Each entry it takes becomes an imported connection
-    /// (see [`crate::eve_scout`]); one already imported, or skipped, writes
+    /// (see [`crate::eve_scout`]), and a scout's newer edit is followed onto
+    /// it; one already imported with nothing new, or skipped, writes
     /// nothing, so importing the same copy again adds no history.
     pub fn import_eve_scout(
         &mut self,
@@ -1470,6 +1483,14 @@ impl MapDocument {
         for action in &plan.actions {
             match action {
                 EntryAction::Create(entry) => self.write_import(&state, entry)?,
+                EntryAction::Follow(entry, changes) => {
+                    // As the map is now: an earlier action may have moved
+                    // a claim.
+                    let state = self.state().map_err(|_| EditError::NotInitialised)?;
+                    self.write_follow(&state, entry, *changes)?;
+                }
+                EntryAction::Repoint { entry, .. } => self.write_repoint(entry)?,
+                EntryAction::ScoutEol { entry, report } => self.write_scout_eol(entry, *report)?,
                 EntryAction::Skip(..) => {}
             }
         }
@@ -1554,45 +1575,182 @@ impl MapDocument {
         let at = entry.created_at;
         self.add_system(entry.hub, at)?;
         self.add_system(entry.far, at)?;
-        let signatures = self.collection(SIGNATURES)?;
         for key in [entry.hub_key(), entry.far_key()] {
-            match state.signatures.get(&key) {
-                None => self.upsert_signature(&Signature {
-                    system_id: key.system_id,
-                    sig_id: key.sig_id,
-                    scan_group: ScanGroup::CosmicSignature,
-                    group: SignatureGroup::Wormhole,
-                    name: None,
-                    signal_strength: 100.0,
-                    created_at: entry.created_at,
-                    updated_at: entry.updated_at,
-                    hole_type: None,
-                    class: None,
-                    eol: None,
-                    mass: None,
-                })?,
-                Some(sig) if sig.group == SignatureGroup::Unknown => self.put_if_changed(
-                    &signatures,
-                    &format!("{}/group", signature_entity(&key)),
-                    group_str(SignatureGroup::Wormhole),
-                ),
-                Some(_) => {}
-            }
+            self.write_imported_signature(state, &key, entry)?;
         }
         let id = self.add_connection_by_id(entry.connection_id(), at)?;
         let connections = self.collection(CONNECTIONS)?;
         for (side, system) in [("low", id.low()), ("high", id.high())] {
             let wormhole = entry.wormhole_in(system);
             let sig = wormhole.sig_id.as_ref().map(SigId::as_str);
-            let hole = wormhole.hole_type.as_ref().map(HoleType::as_str);
             self.put_opt(&connections, &format!("{id}/{side}_sig"), sig);
+        }
+        self.write_imported_holes(entry)?;
+        self.write_source(entry)?;
+        if entry.scout_eol().is_some() {
+            self.write_scout_eol(entry, true)?;
+        }
+        Ok(())
+    }
+
+    /// Follows a scout's edit onto `entry`'s imported connection (spec #131
+    /// §6.1, §6.2): rewrites only the fields `changes` names, then the
+    /// markers. The far signature it replaces is removed unless something
+    /// else on the map claims it. `state` is the map as it is now.
+    fn write_follow(
+        &mut self,
+        state: &MapState,
+        entry: &Entry,
+        changes: Changes,
+    ) -> Result<(), EditError> {
+        let id = entry.connection_id();
+        if changes.far_sig {
+            let connection = &state.connections[&id];
+            self.write_imported_signature(state, &entry.far_key(), entry)?;
+            let connections = self.collection(CONNECTIONS)?;
+            let side = side_of(id, entry.far)?;
+            self.put_if_changed(
+                &connections,
+                &format!("{id}/{side}_sig"),
+                entry.far_sig.as_str(),
+            );
+            let old = connection
+                .wormhole_in(entry.far)
+                .and_then(|w| w.sig_id)
+                .filter(|sig| *sig != entry.far_sig)
+                .map(|sig_id| SignatureKey {
+                    system_id: entry.far,
+                    sig_id,
+                });
+            if let Some(old) = old {
+                let elsewhere = state
+                    .connections
+                    .values()
+                    .any(|c| c.id != id && holds_claim(state, c, &old));
+                if !elsewhere {
+                    self.remove_signature(&old)?;
+                }
+            }
+        }
+        if changes.holes {
+            self.write_imported_holes(entry)?;
+        }
+        if let Some(report) = changes.scout_eol {
+            self.write_scout_eol(entry, report)?;
+        }
+        self.write_source(entry)
+    }
+
+    /// Follows a scout moving `entry`'s far system (spec #131 §6.3):
+    /// re-points the hub signature onto a new hole at the far system, with
+    /// re-point's usual removal, at the entry's `updated_at`, then writes
+    /// the entry onto that hole as an import creates one. A re-point the
+    /// map refuses writes nothing.
+    fn write_repoint(&mut self, entry: &Entry) -> Result<(), EditError> {
+        self.add_system(entry.far, entry.created_at)?;
+        let target = Repoint::To {
+            target: entry.far,
+            onto: None,
+        };
+        if !matches!(
+            self.repoint_founding(&entry.hub_key(), target, entry.updated_at),
+            Ok(Ok(_))
+        ) {
+            return Ok(());
+        }
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        self.write_import(&state, entry)?;
+        self.set_first_seen(entry.connection_id(), entry.created_at)
+    }
+
+    /// Writes signature `key` of `entry` as an import does (spec #131
+    /// §4.3): a new one as a Cosmic Signature in group Wormhole, signal
+    /// 100, with the entry's times; one on the map in `state` keeps its
+    /// fields, except that group Unknown becomes Wormhole.
+    fn write_imported_signature(
+        &mut self,
+        state: &MapState,
+        key: &SignatureKey,
+        entry: &Entry,
+    ) -> Result<(), EditError> {
+        match state.signatures.get(key) {
+            None => self.upsert_signature(&Signature {
+                system_id: key.system_id,
+                sig_id: key.sig_id,
+                scan_group: ScanGroup::CosmicSignature,
+                group: SignatureGroup::Wormhole,
+                name: None,
+                signal_strength: 100.0,
+                created_at: entry.created_at,
+                updated_at: entry.updated_at,
+                hole_type: None,
+                class: None,
+                eol: None,
+                mass: None,
+            }),
+            Some(sig) if sig.group == SignatureGroup::Unknown => {
+                let signatures = self.collection(SIGNATURES)?;
+                self.put_if_changed(
+                    &signatures,
+                    &format!("{}/group", signature_entity(key)),
+                    group_str(SignatureGroup::Wormhole),
+                );
+                Ok(())
+            }
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// Writes `entry`'s hole types on its connection's ends (spec #131
+    /// §4.5): `wh_type` on the side it exits from, K162 on the other.
+    fn write_imported_holes(&mut self, entry: &Entry) -> Result<(), EditError> {
+        let id = entry.connection_id();
+        let connections = self.collection(CONNECTIONS)?;
+        for (side, system) in [("low", id.low()), ("high", id.high())] {
+            let wormhole = entry.wormhole_in(system);
+            let hole = wormhole.hole_type.as_ref().map(HoleType::as_str);
             self.put_opt(&connections, &format!("{id}/{side}_hole"), hole);
         }
+        Ok(())
+    }
+
+    /// Writes `entry`'s `/source` and its markers (spec #131 §4.2, §6.1)
+    /// on its connection.
+    fn write_source(&mut self, entry: &Entry) -> Result<(), EditError> {
+        let id = entry.connection_id();
+        let connections = self.collection(CONNECTIONS)?;
+        let key = |field: &str| format!("{id}/{field}");
+        self.put_if_changed(&connections, &key("source"), source_of(entry.id).as_str());
+        self.put_if_changed(&connections, &key("source_updated_at"), entry.updated_at.0);
         self.put_if_changed(
             &connections,
-            &format!("{id}/source"),
-            source_of(entry.id).as_str(),
+            &key("source_in_system"),
+            i64::from(entry.far.0),
         );
+        self.put_if_changed(&connections, &key("source_in_sig"), entry.far_sig.as_str());
+        self.put_if_changed(&connections, &key("source_wh_type"), entry.wh_type.as_str());
+        self.put_if_changed(
+            &connections,
+            &key("source_wh_exits_outward"),
+            entry.exits_outward,
+        );
+        Ok(())
+    }
+
+    /// Applies `entry`'s scout EOL to its imported connection (spec #131
+    /// §5.2–§5.5): records its time in `/source_eol_at` and, if `report`,
+    /// writes it as an EOL 4h report by EVE-Scout, on the connection only.
+    fn write_scout_eol(&mut self, entry: &Entry, report: bool) -> Result<(), EditError> {
+        let Some(at) = entry.scout_eol() else {
+            return Ok(());
+        };
+        let id = entry.connection_id();
+        let connections = self.require_connection(id)?;
+        if report {
+            let bytes = encode_report(Some(eol_byte(EolStage::Eol4h)), at, &eve_scout_actor());
+            self.put_if_changed(&connections, &format!("{id}/eol"), bytes);
+        }
+        self.put_if_changed(&connections, &format!("{id}/source_eol_at"), at.0);
         Ok(())
     }
 
@@ -2370,6 +2528,18 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
         removed_at: int(fields, REMOVED_AT).map(Timestamp),
         source: text(fields, "source").map(str::to_owned),
         source_dismissed_at: int(fields, "source_dismissed_at").map(Timestamp),
+        markers: SourceMarkers {
+            updated_at: int(fields, "source_updated_at").map(Timestamp),
+            in_system: int(fields, "source_in_system")
+                .and_then(|s| u32::try_from(s).ok())
+                .map(SystemId),
+            in_sig: text(fields, "source_in_sig").and_then(|s| SigId::parse(s).ok()),
+            wh_type: text(fields, "source_wh_type").and_then(|h| HoleType::parse(h).ok()),
+            exits_outward: fields
+                .get("source_wh_exits_outward")
+                .and_then(ScalarValue::as_bool),
+        },
+        source_eol_at: int(fields, "source_eol_at").map(Timestamp),
     })
 }
 

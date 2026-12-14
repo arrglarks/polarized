@@ -1285,6 +1285,9 @@ pub struct Reported {
 pub struct EolReport {
     pub stage: EolStage,
     pub at: UtcMillis,
+    /// The import wrote it for a scout's EOL on EVE-Scout (spec #131 §5.3),
+    /// not a member.
+    pub by_eve_scout: bool,
 }
 
 /// The stage of end of life a wormhole was seen at in game.

@@ -76,6 +76,7 @@ fn entry(id: u64, hub_sig: &str, far: SystemId, far_sig: &str) -> Entry {
         created_at: t(1_000),
         updated_at: t(2_000),
         expires_at: t(1_000 + 17 * HOUR),
+        lifetime: Duration::from_secs(16 * 3600),
     }
 }
 

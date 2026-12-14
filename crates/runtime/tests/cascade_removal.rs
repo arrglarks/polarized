@@ -431,6 +431,7 @@ async fn import(
         created_at: Timestamp(2),
         updated_at: Timestamp(2),
         expires_at: Timestamp(100_000_000),
+        lifetime: std::time::Duration::from_secs(16 * 3600),
     };
     member
         .import_eve_scout(vec![entry.clone()].into(), Timestamp(3))
