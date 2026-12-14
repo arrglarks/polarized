@@ -7,7 +7,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use polarized_app::topic::{CharacterId, MapView, PolicyIds, SwitchOutcome, UiMapId};
+use polarized_app::topic::{
+    CharacterId, EveScoutImport, MapView, PolicyIds, SwitchOutcome, UiMapId, UtcMillis,
+};
 use polarized_app::{Login, OpenOptions, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
 use polarized_eve_scout::fake::{FakeAnswer, FakeEntry, FakeEveScout};
@@ -217,5 +219,56 @@ async fn a_run_of_failed_polls_retires_nothing() {
     shell.poll_eve_scout_at(at + 2 * HOUR).await;
 
     assert_eq!(view_of(&shell, &map).await.connections.len(), 1);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_new_map_has_the_import_on_with_no_change_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(dir.path()).await;
+    let map = shell.create_map("Home".into()).await.unwrap();
+
+    let view = view_of(&shell, &map).await;
+
+    assert_eq!(
+        view.eve_scout_import,
+        EveScoutImport {
+            on: true,
+            changed_at: None
+        }
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn turning_the_import_off_retires_it_and_on_again_restores_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let at = now();
+    let (shell, map) = imported(&setup, dir.path(), at).await;
+
+    shell
+        .set_eve_scout_import(map.clone(), false)
+        .await
+        .unwrap();
+
+    let view = view_of(&shell, &map).await;
+    assert!(view.connections.is_empty(), "retired at once");
+    assert!(!view.eve_scout_import.on);
+    let changed_at = view.eve_scout_import.changed_at.expect("a change time");
+    assert!(changed_at >= UtcMillis::from(at));
+
+    shell.set_eve_scout_import(map.clone(), true).await.unwrap();
+    let later = at + polarized_eve_scout::POLL_INTERVAL;
+    setup
+        .eve_scout
+        .list(&[FakeEntry::new(1, J150625, at)], later);
+    shell.poll_eve_scout_at(later).await;
+
+    let view = view_of(&shell, &map).await;
+    assert!(view.eve_scout_import.on);
+    assert_eq!(view.connections.len(), 1, "restored: still listed");
+    assert_eq!(view.connections[0].source.as_deref(), Some("eve-scout/1"));
     shell.shutdown().await;
 }

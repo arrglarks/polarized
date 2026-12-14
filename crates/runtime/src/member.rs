@@ -616,6 +616,17 @@ impl Member {
         .await
     }
 
+    /// Turns the EVE-Scout import on or off for every member (spec #131
+    /// §9), as at `at`; off also retires every live import in the same
+    /// edit. See [`MapDocument::set_eve_scout_import`].
+    pub async fn set_eve_scout_import(
+        &self,
+        on: bool,
+        at: Timestamp,
+    ) -> Result<Vec<Retirement>, MemberError> {
+        self.edit(move |doc| doc.set_eve_scout_import(on, at)).await
+    }
+
     /// Renames the map for every member.
     pub async fn rename(&self, name: MapName) -> Result<(), MemberError> {
         self.edit(move |doc| doc.rename(name)).await

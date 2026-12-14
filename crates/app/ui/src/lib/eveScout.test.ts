@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { EveScoutState } from "./bindings";
-import { checkedText, eveScoutDanger, eveScoutHelp, eveScoutText } from "./eveScout";
+import {
+  checkedText,
+  eveScoutDanger,
+  eveScoutHelp,
+  eveScoutText,
+  switchText,
+} from "./eveScout";
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -77,5 +83,36 @@ describe("an import's Checked row", () => {
     expect(checkedText({ kind: "NotReached", failure: { kind: "TimedOut" } }, NOW)).toBe(
       "not reached",
     );
+  });
+});
+
+describe("the EVE-Scout chip on a map with the import off", () => {
+  const stale: EveScoutState = {
+    kind: "Stale",
+    fetched_at: NOW - 16 * MIN,
+    failure: { kind: "Junk" },
+  };
+
+  it("reads off, with no age and never in danger", () => {
+    expect(eveScoutText(stale, NOW, false)).toBe("EVE-Scout · off");
+    expect(eveScoutDanger(stale, false)).toBe(false);
+    expect(eveScoutHelp(stale, false)).toBe(
+      "The EVE-Scout import is off for this map. Turn it on in the Map menu.",
+    );
+  });
+});
+
+describe("the Map menu's import switch", () => {
+  it("says when it last changed, with no character name", () => {
+    expect(switchText({ on: false, changed_at: NOW - 2 * 60 * MIN }, NOW)).toBe(
+      "Turned off 2 h ago",
+    );
+    expect(switchText({ on: true, changed_at: NOW - 5 * MIN }, NOW)).toBe(
+      "Turned on 5 min ago",
+    );
+  });
+
+  it("says nothing for a map nobody ever switched", () => {
+    expect(switchText({ on: true, changed_at: null }, NOW)).toBe(null);
   });
 });

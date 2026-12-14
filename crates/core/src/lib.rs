@@ -46,8 +46,9 @@ pub use document::{
     MappedJump, MarkOp, PeerSyncState, ReadError, Repoint, SyncError, check_lead_to,
 };
 pub use eve_scout::{
-    EVE_SCOUT_SOURCE, Entry, EntryAction, EntryId, ImportPlan, Listings, Retire, Retirement, Skip,
-    entry_of, eve_scout_actor, plan_import, plan_retirement, source_of,
+    EVE_SCOUT_SOURCE, Entry, EntryAction, EntryId, ImportPlan, ImportSwitch, Listings, Retire,
+    Retirement, Skip, entry_of, eve_scout_actor, import_on, plan_import, plan_retirement,
+    plan_switch_off, source_of,
 };
 pub use hole::{
     is_listed, listed_as, merged_connection, merged_twin, open_connections, same_connection,

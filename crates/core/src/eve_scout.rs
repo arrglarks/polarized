@@ -55,6 +55,17 @@
 //!
 //! [`MapDocument::retire_eve_scout`]: crate::MapDocument::retire_eve_scout
 //!
+//! # The switch (§9)
+//!
+//! Each map has a shared switch, [`ImportSwitch`], read with
+//! [`import_on`]: absent means on. While it's off, [`plan_import`] skips
+//! every entry ([`Skip::Off`]), and every live import is retired
+//! ([`plan_switch_off`], [`Retire::Off`]) at the switch's change time, with
+//! `/source_off_at` instead of a dismissal: whenever a member sees it off,
+//! so a lagging member's late adds go too. On again, an import carrying
+//! `/source_off_at` that a copy still lists is restored
+//! ([`EntryAction::Restore`]).
+//!
 //! # Following scouts' edits (§6)
 //!
 //! An import leaves markers ([`crate::SourceMarkers`]): the entry's
@@ -229,6 +240,33 @@ pub fn entry_of(connection: &Connection) -> Option<EntryId> {
         .map(EntryId)
 }
 
+/// The map's EVE-Scout import switch (spec #131 §9.1): `eve_scout_import`
+/// and `eve_scout_import_changed_at` at the document's root. Absent means
+/// on, with no change time. Any member can flip it for everyone;
+/// concurrent flips are last-write-wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImportSwitch {
+    pub on: bool,
+    /// When a member last flipped it, if ever.
+    pub changed_at: Option<Timestamp>,
+}
+
+impl Default for ImportSwitch {
+    fn default() -> Self {
+        Self {
+            on: true,
+            changed_at: None,
+        }
+    }
+}
+
+/// Whether the map in `state` takes EVE-Scout's feed (spec #131 §9). While
+/// it doesn't, nothing is added, updated or added again: whatever writes
+/// imports checks this first.
+pub fn import_on(state: &MapState) -> bool {
+    state.eve_scout_import.on
+}
+
 /// Why the import leaves an entry alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skip {
@@ -254,6 +292,8 @@ pub enum Skip {
     /// The copy, or the map's `/source`, holds the same connection under a
     /// greater `id` (§8.1).
     Relisted,
+    /// The map has the import switched off (§9.2).
+    Off,
 }
 
 /// What the import does with one entry.
@@ -280,6 +320,10 @@ pub enum EntryAction {
     /// write the EOL 4h report by EVE-Scout if `report`, that is, if it is
     /// newer than the connection's current one (§5.4, ADR 0012).
     ScoutEol { entry: Entry, report: bool },
+    /// Turning the import on again restores its imported connection, which
+    /// the switch retired (§9.3): clear `removed_at` and `/source_off_at`,
+    /// and add its ends the switch removed again.
+    Restore(Entry),
     /// Leave the map alone for it.
     Skip(EntryId, Skip),
 }
@@ -326,6 +370,17 @@ impl ImportPlan {
 /// entry's [`EntryAction`]. Touch repeats to a fixed point: an entry it
 /// takes carries reach to its hub and far system, and so on.
 pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> ImportPlan {
+    if !import_on(state) {
+        let actions = entries
+            .iter()
+            .map(|entry| EntryAction::Skip(entry.id, Skip::Off))
+            .collect();
+        // Nothing is added again, so no hub is cleaned either (§8.4).
+        return ImportPlan {
+            actions,
+            stale_signatures: BTreeSet::new(),
+        };
+    }
     let mut actions: Vec<Option<EntryAction>> = vec![None; entries.len()];
     // The map as it will be once the planned imports are written: reach
     // is walked on it.
@@ -360,6 +415,18 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
                         entry: entry.clone(),
                         from,
                     });
+                    grew = true;
+                }
+                Decision::Restore(id) => {
+                    if let Some(c) = planned.connections.get_mut(&id) {
+                        c.removed_at = None;
+                    }
+                    for system in [entry.hub, entry.far] {
+                        if let Some(s) = planned.systems.get_mut(&system) {
+                            s.removed_at = None;
+                        }
+                    }
+                    *action = Some(EntryAction::Restore(entry.clone()));
                     grew = true;
                 }
                 Decision::ScoutEol { report } => {
@@ -453,6 +520,8 @@ enum Decision {
     /// Adopt it on its imported connection, listed under a smaller `id`.
     Adopt(Changes),
     Repoint(ConnectionId),
+    /// Restore its switch-retired imported connection.
+    Restore(ConnectionId),
 }
 
 /// What the map in `state` says about `entry`, before touch.
@@ -521,6 +590,13 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
             Decision::Skip(Skip::Imported) => Decision::Adopt(Changes::default()),
             decision => decision,
         };
+    }
+    // Switch-retired under this very `id` (§9.3): restored, not added
+    // again as a new hole.
+    if let Some(off) = state.connections.values().find(|c| {
+        listing(c) == Some(entry.id) && c.removed_at.is_some() && c.source_off_at.is_some()
+    }) {
+        return Decision::Restore(off.id);
     }
     if let Some((hidden, listed)) = state
         .connections
@@ -703,6 +779,9 @@ pub enum Retire {
     /// A copy generated after the newest one listing it leaves it out:
     /// retired at that copy's generation time.
     Absent,
+    /// The map has the import switched off: retired at the switch's change
+    /// time, with `/source_off_at` (§9.2).
+    Off,
 }
 
 /// One imported connection to retire, and when it left the feed.
@@ -726,6 +805,9 @@ pub fn plan_retirement(
     now: Timestamp,
     copy: Option<(Timestamp, &Listings)>,
 ) -> Vec<Retirement> {
+    if !import_on(state) {
+        return plan_switch_off(state, now);
+    }
     let mut retirements: Vec<Retirement> = state
         .connections
         .values()
@@ -758,6 +840,23 @@ pub fn plan_retirement(
     retirements.sort_by_key(|r| (r.at, r.connection));
     retirements
 }
+/// What the import switched off retires (spec #131 §9.2): every live
+/// import, that is, each imported connection with no `removed_at`, shown
+/// or not, at the switch's change time (`now` if it has none).
+pub fn plan_switch_off(state: &MapState, now: Timestamp) -> Vec<Retirement> {
+    let at = state.eve_scout_import.changed_at.unwrap_or(now);
+    state
+        .connections
+        .values()
+        .filter(|c| entry_of(c).is_some() && c.removed_at.is_none())
+        .map(|c| Retirement {
+            connection: c.id,
+            at,
+            why: Retire::Off,
+        })
+        .collect()
+}
+
 /// The markers an import of `entry` leaves on its connection (§6.1).
 fn markers_of(entry: &Entry) -> SourceMarkers {
     SourceMarkers {

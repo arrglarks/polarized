@@ -42,7 +42,15 @@ impl Recorder {
     }
 }
 
+/// An installation with one map, so it has a map with the import on and
+/// fetches (spec #131 §1.2).
 async fn open(dir: &Path, fake: &FakeEveScout) -> Shell<Recorder> {
+    let shell = open_bare(dir, fake).await;
+    shell.create_map("Chain".into()).await.unwrap();
+    shell
+}
+
+async fn open_bare(dir: &Path, fake: &FakeEveScout) -> Shell<Recorder> {
     let login = Login {
         config: SsoConfig::eve("unused"),
         esi: EsiConfig::eve(),
@@ -74,7 +82,7 @@ fn chip<S: Sink>(shell: &Shell<S>) -> EveScoutState {
 async fn one_installation_fetches_once_every_5_minutes_whatever_the_number_of_maps() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = FakeEveScout::start().await;
-    let shell = open(tmp.path(), &fake).await;
+    let shell = open_bare(tmp.path(), &fake).await;
     for name in ["Home", "Corp", "Alliance"] {
         shell.create_map(name.into()).await.unwrap();
     }
@@ -170,5 +178,51 @@ async fn the_chip_turns_stale_after_2_missed_polls_and_clears_on_the_next_good_f
             fetched_at: UtcMillis::from(later)
         }
     );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn with_every_map_off_the_installation_makes_no_fetch_until_one_turns_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = FakeEveScout::start().await;
+    let shell = open_bare(tmp.path(), &fake).await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    let corp = shell.create_map("Corp".into()).await.unwrap();
+    let start = now();
+    fake.list(&[FakeEntry::new(1, J150625, start)], start);
+    shell
+        .set_eve_scout_import(home.clone(), false)
+        .await
+        .unwrap();
+    shell
+        .set_eve_scout_import(corp.clone(), false)
+        .await
+        .unwrap();
+
+    for second in 0..3 {
+        shell
+            .poll_eve_scout_at(start + Duration::from_secs(second))
+            .await;
+    }
+    assert!(fake.requests().is_empty(), "no fetch with every map off");
+    assert_eq!(chip(&shell), EveScoutState::Checking);
+
+    shell.set_eve_scout_import(corp, true).await.unwrap();
+    shell
+        .poll_eve_scout_at(start + Duration::from_secs(3))
+        .await;
+    assert_eq!(fake.requests().len(), 1, "fetches on the next tick");
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_installation_with_no_map_makes_no_fetch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = FakeEveScout::start().await;
+    let shell = open_bare(tmp.path(), &fake).await;
+
+    shell.poll_eve_scout_at(now()).await;
+
+    assert!(fake.requests().is_empty());
     shell.shutdown().await;
 }

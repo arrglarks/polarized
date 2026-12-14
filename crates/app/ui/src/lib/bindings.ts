@@ -34,6 +34,11 @@ export const commands = {
 	policySuggestions: (options?: InvokeOptions) => __TAURI_INVOKE<PolicyEntity[]>("policy_suggestions", undefined, options),
 	/**  Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes). */
 	renameMap: (mapId: MapId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_map", { mapId, name }, options),
+	/**
+	 *  Turns the EVE-Scout import on or off for everyone on the map `map_id`
+	 *  (spec #131 §9). Off retires every import on the map at once.
+	 */
+	setEveScoutImport: (mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eve_scout_import", { mapId, on }, options),
 	/**  The `characters` topic's current value. */
 	getCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<Characters>("get_characters", undefined, options),
 	/**
@@ -445,6 +450,27 @@ export type ConnectionPick =
 /**  A new connection, founded on the signature. */
 { kind: "New" };
 
+/**
+ *  One hub's dead ends: the import-only systems (see
+ *  [`SystemCard::import_only`]) whose one connection on the view goes to
+ *  that hub. A hub with none has no group.
+ */
+export type DeadEnds = {
+	/**  The hub, as in [`SystemCard::id`]. */
+	hub: number,
+	/**  The dead ends, ordered by ID. Never empty. */
+	systems: number[],
+	/**
+	 *  How many of them are high-sec, low-sec, null-sec (Pochven counts
+	 *  as null-sec) and wormhole space (any other class): together, all
+	 *  of them.
+	 */
+	hs: number,
+	ls: number,
+	ns: number,
+	wh: number,
+};
+
 /**  A corporation or alliance, named if ESI could say. */
 export type EntityName = {
 	id: number,
@@ -520,6 +546,19 @@ export type EstimateTimes = {
 	eol1h_at: UtcMillis,
 	/**  When it has likely expired. */
 	expires_at: UtcMillis,
+};
+
+/**
+ *  Whether the map imports EVE-Scout's feed, shared by every member.
+ *  `set_eve_scout_import(map_id, on)` flips it for everyone.
+ */
+export type EveScoutImport = {
+	on: boolean,
+	/**
+	 *  When a member last flipped it ("Turned off 2 h ago"); `null` if
+	 *  nobody ever has (it is on).
+	 */
+	changed_at: UtcMillis | null,
 };
 
 /**
@@ -830,6 +869,18 @@ export type MapView = {
 	 *  `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
 	 */
 	classes: string[],
+	/**
+	 *  Each EVE-Scout hub's dead ends, ordered by hub (spec #131 §12.3).
+	 *  Folded into one group card per hub is the shared default, the same
+	 *  for every member; a viewer may unfold one on their own screen only,
+	 *  like pan and zoom, which changes nothing in the map.
+	 */
+	dead_ends: DeadEnds[],
+	/**
+	 *  The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
+	 *  menu's checkbox, and the header chip reads "off" while it is off.
+	 */
+	eve_scout_import: EveScoutImport,
 };
 
 /**

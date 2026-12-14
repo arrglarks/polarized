@@ -15,10 +15,10 @@ use polarized_runtime::{
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
-    Claimant, ConnectionLine, EolReport, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails,
-    KeepChoice, Kilograms, MapView, MassReport, OpenConnection, PastePreview, RemovalPreview,
-    RepointPreview, Reported, SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit,
-    UnknownSystem, UtcMillis, WormholeLine,
+    Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, EveScoutImport, FarEnd,
+    FarSystem, HoleTypeDetails, KeepChoice, Kilograms, MapView, MassReport, OpenConnection,
+    PastePreview, RemovalPreview, RepointPreview, Reported, SeenReports, SignatureLine, Size,
+    Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -101,6 +101,7 @@ pub(crate) fn build(
         .map(|c| as_shown(state, c))
         .collect();
     let systems = mark_imports(systems, &shown);
+    let dead_ends = dead_ends(&systems, &shown);
     let connections = shown.iter().map(|c| connection_line(state, c)).collect();
     let selected = selected
         .filter(|id| systems.iter().any(|s| s.id == id.0))
@@ -120,6 +121,11 @@ pub(crate) fn build(
         removal: None,
         prompts: Vec::new(),
         classes: TargetClass::all().map(TargetClass::short_name).collect(),
+        dead_ends,
+        eve_scout_import: EveScoutImport {
+            on: state.eve_scout_import.on,
+            changed_at: state.eve_scout_import.changed_at.map(UtcMillis::from),
+        },
     }
 }
 
@@ -398,6 +404,43 @@ fn mark_imports(mut systems: Vec<SystemCard>, shown: &[Connection]) -> Vec<Syste
             && !(card.hub || card.home || card.pinned);
     }
     systems
+}
+
+/// Each hub's dead ends among `systems`, marked by [`mark_imports`]: the
+/// import-only systems whose one connection in `shown` goes to a hub
+/// (spec #131 §12.3), grouped by hub and ordered by hub.
+fn dead_ends(systems: &[SystemCard], shown: &[Connection]) -> Vec<DeadEnds> {
+    let hubs: BTreeSet<u32> = systems.iter().filter(|s| s.hub).map(|s| s.id).collect();
+    let mut groups: BTreeMap<u32, DeadEnds> = BTreeMap::new();
+    // `systems` is ordered by ID, so each group's systems are too.
+    for card in systems.iter().filter(|s| s.import_only) {
+        let mut far = shown
+            .iter()
+            .filter(|c| c.id.low().0 == card.id || c.id.high().0 == card.id)
+            .map(|c| other_end(c.id, SystemId(card.id)).0);
+        let (Some(hub), None) = (far.next(), far.next()) else {
+            continue;
+        };
+        if !hubs.contains(&hub) {
+            continue;
+        }
+        let group = groups.entry(hub).or_insert_with(|| DeadEnds {
+            hub,
+            systems: Vec::new(),
+            hs: 0,
+            ls: 0,
+            ns: 0,
+            wh: 0,
+        });
+        group.systems.push(card.id);
+        *match card.class.as_deref() {
+            Some("HS") => &mut group.hs,
+            Some("LS") => &mut group.ls,
+            Some("NS" | "Pochven") => &mut group.ns,
+            _ => &mut group.wh,
+        } += 1;
+    }
+    groups.into_values().collect()
 }
 
 /// The connection `c` is shown as: merged with its twin if the view merges them
@@ -1675,5 +1718,138 @@ mod tests {
         let v = view(&doc, None);
         assert_eq!(line_between(&v, THERA, C).eve_scout_entry, None);
         assert!(!card_of(&v, C).import_only);
+    }
+
+    // Dead ends folded into one group card per hub (spec #131 §12.3).
+
+    const LS: SystemId = SystemId(30000012);
+    const NS: SystemId = SystemId(30000208);
+    const WH: SystemId = SystemId(31000880);
+    const LS2: SystemId = SystemId(30005000);
+
+    /// `imported()` plus Thera's dead ends in LS, NS and WH, and Turnur
+    /// brought in by its entry into A, with one dead end in LS2.
+    fn fanned() -> MapDocument {
+        let mut doc = imported();
+        doc.import_eve_scout(
+            &[
+                entry(10, THERA, "AAA-100", LS, "BBB-100"),
+                entry(11, THERA, "AAA-200", NS, "BBB-200"),
+                entry(12, THERA, "AAA-300", WH, "BBB-300"),
+                entry(13, TURNUR, "AAA-400", A, "BBB-400"),
+                entry(14, TURNUR, "AAA-500", LS2, "BBB-500"),
+            ],
+            T,
+        )
+        .unwrap();
+        doc
+    }
+
+    fn group(view: &MapView, hub: SystemId) -> Option<&DeadEnds> {
+        view.dead_ends.iter().find(|g| g.hub == hub.0)
+    }
+
+    #[test]
+    fn each_hubs_dead_ends_form_one_group_with_a_count_per_class() {
+        let v = view(&fanned(), None);
+        assert_eq!(
+            v.dead_ends,
+            vec![
+                DeadEnds {
+                    hub: TURNUR.0,
+                    systems: vec![LS2.0],
+                    hs: 0,
+                    ls: 1,
+                    ns: 0,
+                    wh: 0,
+                },
+                DeadEnds {
+                    hub: THERA.0,
+                    systems: vec![LS.0, NS.0, D.0, WH.0],
+                    hs: 1,
+                    ls: 1,
+                    ns: 1,
+                    wh: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_map_without_imports_has_no_dead_ends() {
+        assert_eq!(view(&chain(), None).dead_ends, Vec::new());
+    }
+
+    #[test]
+    fn two_members_importing_the_same_feed_see_the_same_groups() {
+        let mut ours = chain();
+        let mut theirs = MapDocument::load(ours.id(), ActorId(vec![2; 16]), &ours.save()).unwrap();
+        let feed = [
+            entry(7, THERA, "ABC-123", A, "DEF-456"),
+            entry(8, THERA, "GHI-789", D, "JKL-012"),
+            entry(10, THERA, "AAA-100", LS, "BBB-100"),
+        ];
+        ours.import_eve_scout(&feed, T).unwrap();
+        theirs.import_eve_scout(&feed, T).unwrap();
+        ours.load_incremental(&theirs.save()).unwrap();
+        theirs.load_incremental(&ours.save()).unwrap();
+        let groups = view(&ours, None).dead_ends;
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].systems, vec![LS.0, D.0]);
+        assert_eq!(view(&theirs, None).dead_ends, groups);
+    }
+
+    #[test]
+    fn the_groups_are_the_same_whatever_is_selected() {
+        let doc = fanned();
+        assert_eq!(view(&doc, Some(D)).dead_ends, view(&doc, None).dead_ends);
+    }
+
+    #[test]
+    fn a_dead_end_with_a_second_connection_leaves_the_group() {
+        let mut doc = fanned();
+        doc.add_connection(C, D, T).unwrap();
+        let v = view(&doc, None);
+        assert!(!group(&v, THERA).unwrap().systems.contains(&D.0));
+        assert_eq!(group(&v, THERA).unwrap().hs, 0);
+
+        // A second import keeps it import-only but no dead end.
+        let mut doc = fanned();
+        doc.import_eve_scout(&[entry(15, TURNUR, "AAA-600", WH, "BBB-600")], T)
+            .unwrap();
+        let v = view(&doc, None);
+        assert!(card_of(&v, WH).import_only);
+        assert_eq!(group(&v, THERA).unwrap().systems, vec![LS.0, NS.0, D.0]);
+        assert_eq!(group(&v, TURNUR).unwrap().systems, vec![LS2.0]);
+    }
+
+    #[test]
+    fn a_dead_end_that_becomes_a_home_or_pin_leaves_the_group() {
+        let mut doc = fanned();
+        doc.set_pinned(D, true).unwrap();
+        assert!(
+            !group(&view(&doc, None), THERA)
+                .unwrap()
+                .systems
+                .contains(&D.0)
+        );
+
+        let mut doc = fanned();
+        let mut homes = Homes::new(HOME);
+        homes.add(D);
+        doc.set_homes(&homes).unwrap();
+        assert!(
+            !group(&view(&doc, None), THERA)
+                .unwrap()
+                .systems
+                .contains(&D.0)
+        );
+    }
+
+    #[test]
+    fn a_hub_left_without_dead_ends_has_no_group() {
+        let mut doc = fanned();
+        doc.add_connection(C, LS2, T).unwrap();
+        assert_eq!(group(&view(&doc, None), TURNUR), None);
     }
 }

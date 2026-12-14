@@ -404,3 +404,36 @@ fn members_holding_different_stale_copies_converge_without_flapping() {
     assert_eq!(j2.removed_at, None);
     assert_eq!(j2.wormhole_in(J2).unwrap().sig_id, Some(sig("JJJ-022")));
 }
+
+#[test]
+fn while_the_import_is_off_nothing_comes_back() {
+    let [into_j1, into_j2] = fan();
+    let mut a = imported(&[into_j1.clone(), into_j2.clone()]);
+    // Collateral: both imports and Thera go with the way in.
+    remove(&mut a, way_in(), t(3_000));
+    a.set_eve_scout_import(false, t(3_500)).unwrap();
+    jump_back_in(&mut a, t(4_000));
+    let before = a.heads();
+
+    // The collateral imports, a re-listing of one, and a new entry whose
+    // far side touches and would add Thera again.
+    let plan = a
+        .import_eve_scout(
+            &[
+                into_j1.clone(),
+                relisted(&into_j2, 7),
+                entry(5, "THE-005", J1, "JJJ-005"),
+            ],
+            NOW,
+        )
+        .unwrap();
+
+    assert!(
+        plan.actions
+            .iter()
+            .all(|a| matches!(a, EntryAction::Skip(_, Skip::Off)))
+    );
+    assert!(plan.stale_signatures.is_empty());
+    assert_eq!(a.heads(), before);
+    assert_eq!(system_removed_at(&a, THERA), Some(t(3_000)));
+}
