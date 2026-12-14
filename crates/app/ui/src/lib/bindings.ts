@@ -449,6 +449,11 @@ export type EntityName = {
 export type EolReport = {
 	stage: EolStage,
 	at: UtcMillis,
+	/**
+	 *  The import wrote it for a scout's EOL on EVE-Scout (spec #131 §5.3),
+	 *  not a member.
+	 */
+	by_eve_scout: boolean,
 };
 
 /**  The stage of end of life a wormhole was seen at in game. */

@@ -2,10 +2,12 @@
 //! feed entries that touch their map as imported connections, and members
 //! importing the same copy concurrently converge.
 
+use std::time::Duration;
+
 use polarized_core::{
-    ActorId, Connection, ConnectionId, Entry, EntryId, HoleType, Homes, MapDocument, MapId,
-    MapName, PeerSyncState, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, System,
-    SystemId, Timestamp, Wormhole,
+    ActorId, Connection, ConnectionId, Entry, EntryId, EolStage, HoleType, HoleTypeInfo, HoleTypes,
+    Homes, MapDocument, MapId, MapName, PeerSyncState, Report, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole, estimate, eve_scout_actor,
 };
 
 const MAP: MapId = MapId([9; 16]);
@@ -15,6 +17,9 @@ const J2: SystemId = SystemId(31000300);
 const J3: SystemId = SystemId(31000400);
 const THERA: SystemId = SystemId(31000005);
 const TURNUR: SystemId = SystemId(30002086);
+
+/// Q063's lifetime in the static data.
+const Q063_LIFETIME: Duration = Duration::from_secs(16 * 3600);
 
 /// When the tests run: every entry is still live.
 const NOW: Timestamp = Timestamp(50_000_000);
@@ -49,6 +54,7 @@ fn entry(id: u64, hub: SystemId, hub_sig: &str, far: SystemId, far_sig: &str) ->
         created_at: t(1_000),
         updated_at: t(2_000),
         expires_at: t(100_000_000),
+        lifetime: Q063_LIFETIME,
     }
 }
 
@@ -127,6 +133,7 @@ fn an_entry_into_the_chain_becomes_an_imported_connection() {
             collapsed: None,
             removed_at: None,
             source: Some("eve-scout/4242".into()),
+            source_eol_at: None,
         }
     );
     assert_eq!(state.systems[&THERA], System::new(THERA, t(1_000)));
@@ -409,6 +416,143 @@ fn an_expired_entry_is_skipped() {
     let before = a.heads();
 
     a.import_eve_scout(&[e], NOW).unwrap();
+
+    assert_eq!(a.heads(), before);
+}
+
+/// Static data that knows no hole type: an estimate comes from an EOL
+/// report alone.
+struct NoHoleTypes;
+
+impl HoleTypes for NoHoleTypes {
+    fn lookup(&self, _: &HoleType) -> Option<HoleTypeInfo> {
+        None
+    }
+
+    fn longest_lifetime(&self) -> Duration {
+        Duration::from_secs(48 * 3600)
+    }
+}
+
+/// Entry 7 from Thera into J1, created at 1 000 as a Q063 (16 h), whose
+/// natural `expires_at` (with EVE-Scout's 1 h margin) is 61 201 000. A
+/// scout's EOL moved it to `expires_at`.
+fn scout_eol(expires_at: i64) -> Entry {
+    Entry {
+        expires_at: t(expires_at),
+        ..entry(7, THERA, "ABC-123", J1, "XYZ-789")
+    }
+}
+
+fn thera_j1() -> ConnectionId {
+    founded(THERA, "ABC-123", J1)
+}
+
+#[test]
+fn a_scout_eol_becomes_one_eol_4h_report_that_expires_at_expires_at() {
+    let (mut a, mut b) = two_members();
+    let e = scout_eol(55_000_000);
+
+    a.import_eve_scout(std::slice::from_ref(&e), NOW).unwrap();
+    b.import_eve_scout(std::slice::from_ref(&e), NOW).unwrap();
+
+    let eol = connection(&a, thera_j1()).unwrap().eol;
+    assert_eq!(
+        eol,
+        Some(Report {
+            value: EolStage::Eol4h,
+            at: t(55_000_000 - 4 * 3_600_000),
+            by: eve_scout_actor(),
+        })
+    );
+    assert_eq!(connection(&b, thera_j1()).unwrap().eol, eol, "identical");
+    let estimate = estimate(&connection(&a, thera_j1()).unwrap(), &NoHoleTypes, NOW).unwrap();
+    assert_eq!(estimate.expires_at, t(55_000_000));
+    sync(&mut a, &mut b);
+    assert_eq!(connection(&a, thera_j1()).unwrap().eol, eol);
+    let state = a.state().unwrap();
+    for k in [key(THERA, "ABC-123"), key(J1, "XYZ-789")] {
+        assert_eq!(state.signatures[&k].eol, None, "not on its signatures");
+    }
+}
+
+/// The EOL report by EVE-Scout for a scout EOL moving `expires_at` there.
+fn by_eve_scout(expires_at: i64) -> Report<EolStage> {
+    Report {
+        value: EolStage::Eol4h,
+        at: t(expires_at - 4 * 3_600_000),
+        by: eve_scout_actor(),
+    }
+}
+
+#[test]
+fn a_newer_member_report_is_not_replaced_but_an_older_one_is() {
+    let (mut a, _) = two_members();
+    a.import_eve_scout(&[entry(7, THERA, "ABC-123", J1, "XYZ-789")], NOW)
+        .unwrap();
+    // The scout's report will be dated 40 600 000.
+    a.report_eol(thera_j1(), EolStage::Eol1h, t(45_000_000))
+        .unwrap();
+    let newer = connection(&a, thera_j1()).unwrap().eol;
+
+    a.import_eve_scout(&[scout_eol(55_000_000)], NOW).unwrap();
+    assert_eq!(connection(&a, thera_j1()).unwrap().eol, newer);
+
+    let (mut a, _) = two_members();
+    a.import_eve_scout(&[entry(7, THERA, "ABC-123", J1, "XYZ-789")], NOW)
+        .unwrap();
+    a.report_eol(thera_j1(), EolStage::Eol4h, t(30_000_000))
+        .unwrap();
+
+    a.import_eve_scout(&[scout_eol(55_000_000)], NOW).unwrap();
+    assert_eq!(
+        connection(&a, thera_j1()).unwrap().eol,
+        Some(by_eve_scout(55_000_000))
+    );
+}
+
+#[test]
+fn a_member_undo_eol_holds_until_the_scout_eol_moves() {
+    let (mut a, _) = two_members();
+    a.import_eve_scout(&[scout_eol(55_000_000)], NOW).unwrap();
+    a.clear_eol(thera_j1()).unwrap();
+
+    a.import_eve_scout(&[scout_eol(55_000_000)], NOW).unwrap();
+    assert_eq!(connection(&a, thera_j1()).unwrap().eol, None, "undo holds");
+
+    a.import_eve_scout(&[scout_eol(56_000_000)], NOW).unwrap();
+    assert_eq!(
+        connection(&a, thera_j1()).unwrap().eol,
+        Some(by_eve_scout(56_000_000)),
+        "a scout reported EOL again"
+    );
+}
+
+#[test]
+fn an_entry_without_a_scout_eol_writes_no_report() {
+    let (mut a, _) = two_members();
+    // Created at 1 000 as a Q063: it naturally expires at 61 201 000, and
+    // a scout's EOL must move that more than 10 minutes earlier.
+    let natural = scout_eol(61_201_000 - 10 * 60_000);
+
+    a.import_eve_scout(std::slice::from_ref(&natural), NOW)
+        .unwrap();
+    let before = a.heads();
+    a.import_eve_scout(&[natural], NOW).unwrap();
+
+    let c = connection(&a, thera_j1()).unwrap();
+    assert_eq!(c.eol, None);
+    assert_eq!(c.source_eol_at, None);
+    assert_eq!(a.heads(), before);
+}
+
+#[test]
+fn re_importing_a_scout_eol_writes_nothing() {
+    let (mut a, _) = two_members();
+    a.import_eve_scout(&[scout_eol(55_000_000)], NOW).unwrap();
+    let before = a.heads();
+
+    a.import_eve_scout(&[scout_eol(55_000_000)], NOW).unwrap();
 
     assert_eq!(a.heads(), before);
 }

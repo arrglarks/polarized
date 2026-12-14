@@ -12,7 +12,7 @@
   import { clock } from "./clock.svelte";
   import {
     connectionLabel,
-    eolStageText,
+    eolReportText,
     fromLocalInput,
     lifeState,
     lifetimeText,
@@ -189,10 +189,7 @@
 
   <ul class="reports">
     {#if line.reported.eol !== null}
-      <li>
-        {eolStageText(line.reported.eol.stage)} reported
-        {when(line.reported.eol.at)}
-      </li>
+      <li>{eolReportText(line.reported.eol, when(line.reported.eol.at))}</li>
     {/if}
     {#if line.reported.mass !== null}
       <li>
