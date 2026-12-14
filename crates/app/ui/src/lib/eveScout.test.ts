@@ -15,7 +15,6 @@ describe("the EVE-Scout chip", () => {
   it("is checking before the first fetch since launch", () => {
     const state: EveScoutState = { kind: "Checking" };
     expect(eveScoutText(state, NOW)).toBe("EVE-Scout · checking…");
-    expect(eveScoutDanger(state)).toBe(false);
   });
 
   it("shows how long ago the last good fetch was", () => {
@@ -24,29 +23,26 @@ describe("the EVE-Scout chip", () => {
     expect(eveScoutText({ kind: "Fresh", fetched_at: NOW - 10_000 }, NOW)).toBe(
       "EVE-Scout · just now",
     );
-    expect(eveScoutDanger(state)).toBe(false);
   });
 
-  it("is a danger when the first fetch fails", () => {
+  it("says not reached when the first fetch fails", () => {
     const state: EveScoutState = {
       kind: "NotReached",
       failure: { kind: "TimedOut" },
     };
     expect(eveScoutText(state, NOW)).toBe("EVE-Scout · not reached");
-    expect(eveScoutDanger(state)).toBe(true);
     expect(eveScoutHelp(state)).toBe(
       "EVE-Scout not reached: timed out. Other members may still be importing.",
     );
   });
 
-  it("keeps the age but turns danger after 2 missed polls, saying why", () => {
+  it("keeps the age after 2 missed polls, saying why", () => {
     const state: EveScoutState = {
       kind: "Stale",
       fetched_at: NOW - 16 * MIN,
       failure: { kind: "Junk" },
     };
     expect(eveScoutText(state, NOW)).toBe("EVE-Scout · 16 min ago");
-    expect(eveScoutDanger(state)).toBe(true);
     expect(eveScoutHelp(state)).toBe(
       "EVE-Scout not reached: returned junk. Other members may still be importing.",
     );
@@ -58,6 +54,12 @@ describe("the EVE-Scout chip", () => {
     expect(help({ kind: "Unreachable" })).toContain("couldn't connect");
     expect(help({ kind: "Status", code: 503 })).toContain("returned HTTP 503");
     expect(help({ kind: "Empty" })).toContain("returned an empty list");
+  });
+
+  it("is a danger when Rust says so", () => {
+    const state: EveScoutState = { kind: "NotReached", failure: { kind: "TimedOut" } };
+    expect(eveScoutDanger({ state, danger: true })).toBe(true);
+    expect(eveScoutDanger({ state, danger: false })).toBe(false);
   });
 
   it("credits EVE-Scout while all is well", () => {
@@ -95,7 +97,7 @@ describe("the EVE-Scout chip on a map with the import off", () => {
 
   it("reads off, with no age and never in danger", () => {
     expect(eveScoutText(stale, NOW, false)).toBe("EVE-Scout · off");
-    expect(eveScoutDanger(stale, false)).toBe(false);
+    expect(eveScoutDanger({ state: stale, danger: true }, false)).toBe(false);
     expect(eveScoutHelp(stale, false)).toBe(
       "The EVE-Scout import is off for this map. Turn it on in the Map menu.",
     );

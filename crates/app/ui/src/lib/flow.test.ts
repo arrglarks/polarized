@@ -62,7 +62,6 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     reported: { eol: null, mass: null, collapsed: collapsed ? 1 : null },
     estimate: null,
     size: null,
-    source: null,
     eve_scout_entry: null,
   };
 }
@@ -402,7 +401,6 @@ describe("withImports", () => {
   const DEAD_END = 30002187;
   const imported = (a: number, b: number, entry: string): ConnectionLine => ({
     ...link(a, b, false),
-    source: `eve-scout/${entry}`,
     eve_scout_entry: entry,
   });
   const map: MapView = {

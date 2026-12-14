@@ -25,7 +25,7 @@ use polarized_sde::Sde;
 
 use super::{POLL_TICK, Shared, Shell, Sink, timestamp};
 use crate::affiliation::EsiAffiliations;
-use crate::topic::{EveScoutState, Notice};
+use crate::topic::{EveScoutFeed, Notice};
 
 impl<S: Sink> Shell<S> {
     /// Fetches EVE-Scout's feed as at `at`, if it is due (once every
@@ -145,7 +145,7 @@ impl<S: Sink> Shared<S> {
         if polled == Polled::NotDue {
             return;
         }
-        let state = EveScoutState::from(self.eve_scout.freshness());
+        let state = EveScoutFeed::from(self.eve_scout.freshness());
         {
             let mut model = self.model();
             if model.eve_scout != state {

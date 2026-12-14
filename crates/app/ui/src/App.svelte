@@ -124,7 +124,7 @@
           onError={failed}
         />
       {/if}
-      <EveScoutChip state={installation.eve_scout} importOn={eveScoutImport?.on ?? true} />
+      <EveScoutChip feed={installation.eve_scout} importOn={eveScoutImport?.on ?? true} />
       {#if activeMap}
         <PeersMenu
           map={activeMap}
@@ -156,7 +156,7 @@
         {#key mapView.map.map_id}
           <MapView
             view={mapView.map}
-            eveScout={installation.eve_scout}
+            eveScout={installation.eve_scout.state}
             onError={failed}
           />
         {/key}

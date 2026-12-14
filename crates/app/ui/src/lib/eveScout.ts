@@ -4,23 +4,14 @@
  * here against the 1 s clock.
  */
 import { agoText } from "./ago";
-import type { EveScoutImport, EveScoutState, FeedFailure } from "./bindings";
+import type { EveScoutFeed, EveScoutImport, EveScoutState, FeedFailure } from "./bindings";
 
 /**
  * The chip's text, such as "EVE-Scout · 3 min ago". On a map with the
  * import off (`importOn` false) it reads "EVE-Scout · off", with no age.
  */
 export function eveScoutText(state: EveScoutState, now: number, importOn = true): string {
-  if (!importOn) return "EVE-Scout · off";
-  switch (state.kind) {
-    case "Checking":
-      return "EVE-Scout · checking…";
-    case "NotReached":
-      return "EVE-Scout · not reached";
-    case "Fresh":
-    case "Stale":
-      return `EVE-Scout · ${agoText(state.fetched_at, now)}`;
-  }
+  return `EVE-Scout · ${importOn ? checkedText(state, now) : "off"}`;
 }
 
 /**
@@ -39,10 +30,12 @@ export function checkedText(state: EveScoutState, now: number): string {
   }
 }
 
-/** Whether the chip shows in `--danger`: never on a map with the import off. */
-export function eveScoutDanger(state: EveScoutState, importOn = true): boolean {
-  if (!importOn) return false;
-  return state.kind === "NotReached" || state.kind === "Stale";
+/**
+ * Whether the chip shows in `--danger`, as Rust says: never on a map with
+ * the import off, where it reads "off".
+ */
+export function eveScoutDanger(feed: EveScoutFeed, importOn = true): boolean {
+  return importOn && feed.danger;
 }
 
 /** The chip's tooltip: the credit, or why the feed isn't reached. */

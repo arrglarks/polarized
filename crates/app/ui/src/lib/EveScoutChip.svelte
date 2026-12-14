@@ -6,25 +6,25 @@
 -->
 <script lang="ts">
   import dog from "../assets/eve-scout-dog.png";
-  import type { EveScoutState } from "./bindings";
+  import type { EveScoutFeed } from "./bindings";
   import { clock } from "./clock.svelte";
   import { eveScoutDanger, eveScoutHelp, eveScoutText } from "./eveScout";
 
-  let { state, importOn = true }: { state: EveScoutState; importOn?: boolean } =
+  let { feed, importOn = true }: { feed: EveScoutFeed; importOn?: boolean } =
     $props();
 </script>
 
 <a
   class="chip"
-  class:danger={eveScoutDanger(state, importOn)}
-  data-kind={importOn ? state.kind : "Off"}
+  class:danger={eveScoutDanger(feed, importOn)}
+  data-kind={importOn ? feed.state.kind : "Off"}
   href="https://www.eve-scout.com/"
   target="_blank"
   rel="noreferrer"
-  title={eveScoutHelp(state, importOn)}
+  title={eveScoutHelp(feed.state, importOn)}
 >
   <img src={dog} alt="" />
-  {eveScoutText(state, clock.now, importOn)}
+  {eveScoutText(feed.state, clock.now, importOn)}
 </a>
 
 <style>

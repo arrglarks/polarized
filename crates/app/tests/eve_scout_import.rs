@@ -105,7 +105,7 @@ async fn a_good_fetch_imports_the_entries_that_touch_a_map() {
     assert_eq!(view.connections.len(), 1);
     let line = &view.connections[0];
     assert_eq!((line.a, line.b), (THERA, J150625));
-    assert_eq!(line.source.as_deref(), Some("eve-scout/1"));
+    assert_eq!(line.eve_scout_entry.as_deref(), Some("1"));
     assert!(view_of(&shell, &elsewhere).await.connections.is_empty());
     shell.shutdown().await;
 }
@@ -144,7 +144,7 @@ async fn a_gated_map_takes_imports_only_with_a_passing_gate_character_on() {
 
     let view = view_of(&shell, &map).await;
     assert_eq!(view.connections.len(), 1);
-    assert_eq!(view.connections[0].source.as_deref(), Some("eve-scout/1"));
+    assert_eq!(view.connections[0].eve_scout_entry.as_deref(), Some("1"));
     shell.shutdown().await;
 }
 
@@ -291,7 +291,7 @@ async fn turning_the_import_off_retires_it_and_on_again_restores_it() {
     let view = view_of(&shell, &map).await;
     assert!(view.eve_scout_import.on);
     assert_eq!(view.connections.len(), 1, "restored: still listed");
-    assert_eq!(view.connections[0].source.as_deref(), Some("eve-scout/1"));
+    assert_eq!(view.connections[0].eve_scout_entry.as_deref(), Some("1"));
     shell.shutdown().await;
 }
 

@@ -478,7 +478,6 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
         },
         estimate,
         size: polarized_runtime::connection_size(c, Sde::embedded()).map(Size::from),
-        source: c.source.clone(),
         eve_scout_entry: entry_of(c).map(|id| id.to_string()),
     }
 }

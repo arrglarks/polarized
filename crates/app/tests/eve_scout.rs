@@ -75,7 +75,12 @@ fn now() -> SystemTime {
 }
 
 fn chip<S: Sink>(shell: &Shell<S>) -> EveScoutState {
-    shell.get_installation().eve_scout
+    shell.get_installation().eve_scout.state
+}
+
+/// Whether Rust says the chip is a danger.
+fn danger<S: Sink>(shell: &Shell<S>) -> bool {
+    shell.get_installation().eve_scout.danger
 }
 
 #[tokio::test]
@@ -108,6 +113,7 @@ async fn the_chip_checks_until_the_first_fetch_then_shows_its_time() {
     let fake = FakeEveScout::start().await;
     let shell = open(tmp.path(), &fake).await;
     assert_eq!(chip(&shell), EveScoutState::Checking);
+    assert!(!danger(&shell));
 
     let at = now();
     fake.list(&[FakeEntry::new(1, J150625, at)], at);
@@ -117,8 +123,9 @@ async fn the_chip_checks_until_the_first_fetch_then_shows_its_time() {
         fetched_at: UtcMillis::from(at),
     };
     assert_eq!(chip(&shell), fresh);
+    assert!(!danger(&shell));
     let pushed = shell.sink().all::<topic::Installation>();
-    assert_eq!(pushed.last().map(|i| i.eve_scout.clone()), Some(fresh));
+    assert_eq!(pushed.last().map(|i| i.eve_scout.state.clone()), Some(fresh));
     shell.shutdown().await;
 }
 
@@ -137,6 +144,7 @@ async fn the_chip_says_not_reached_when_the_first_fetch_fails() {
             failure: FeedFailure::TimedOut
         }
     );
+    assert!(danger(&shell));
     shell.shutdown().await;
 }
 
@@ -160,6 +168,7 @@ async fn the_chip_turns_stale_after_2_missed_polls_and_clears_on_the_next_good_f
             fetched_at: UtcMillis::from(start)
         }
     );
+    assert!(!danger(&shell), "one missed poll isn't a danger");
     shell.poll_eve_scout_at(start + 2 * POLL_INTERVAL).await;
     assert_eq!(
         chip(&shell),
@@ -168,6 +177,7 @@ async fn the_chip_turns_stale_after_2_missed_polls_and_clears_on_the_next_good_f
             failure: FeedFailure::Junk,
         }
     );
+    assert!(danger(&shell));
 
     let later = start + 3 * POLL_INTERVAL;
     fake.list(&[FakeEntry::new(1, J150625, later)], later);
@@ -178,6 +188,7 @@ async fn the_chip_turns_stale_after_2_missed_polls_and_clears_on_the_next_good_f
             fetched_at: UtcMillis::from(later)
         }
     );
+    assert!(!danger(&shell), "cleared by the next good fetch");
     shell.shutdown().await;
 }
 
