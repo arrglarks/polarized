@@ -58,6 +58,7 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     reported: { eol: null, mass: null, collapsed: collapsed ? 1 : null },
     estimate: null,
     size: null,
+    source: null,
   };
 }
 

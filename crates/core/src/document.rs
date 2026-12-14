@@ -17,7 +17,8 @@
 //!                         "low:high" or "low:high@<system>/<sig>",
 //!                         "/low_sig" "/low_hole" "/high_sig" "/high_hole" Str,
 //!                         "/eol" "/mass" "/collapsed" Bytes (an encoded report),
-//!                         "/removed_at" Int
+//!                         "/removed_at" Int, "/source" Str (an import's
+//!                         source: `eve-scout/<id>`, spec #131 §4.2)
 //! signatures   Map        "<system>:<sig>/<field>", one scalar per field:
 //!                         "/created_at" "/updated_at" Int, "/scan_group" "/group"
 //!                         "/name" Str, "/signal" F64, and what was seen of its
@@ -63,6 +64,7 @@ use crate::cascade::{
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, Wormhole,
 };
+use crate::eve_scout::{Entry, EntryAction, ImportPlan, plan_import, source_of};
 use crate::hole::{
     hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
 };
@@ -1447,6 +1449,76 @@ impl MapDocument {
         Ok(id)
     }
 
+    /// Imports EVE-Scout feed entries into the map at `now` (spec #131
+    /// §2.3–§5.1): writes [`plan_import`]'s plan for them in this one edit,
+    /// and returns it. Each entry it takes becomes an imported connection
+    /// (see [`crate::eve_scout`]); one already imported, or skipped, writes
+    /// nothing, so importing the same copy again adds no history.
+    pub fn import_eve_scout(
+        &mut self,
+        entries: &[Entry],
+        now: Timestamp,
+    ) -> Result<ImportPlan, EditError> {
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let plan = plan_import(&state, entries, now);
+        for action in &plan.actions {
+            match action {
+                EntryAction::Create(entry) => self.write_import(&state, entry)?,
+                EntryAction::Skip(..) => {}
+            }
+        }
+        Ok(plan)
+    }
+
+    /// Writes `entry` as a new imported connection (spec #131 §4, §5.1):
+    /// every value from the entry alone. `state` is the map before the
+    /// import.
+    fn write_import(&mut self, state: &MapState, entry: &Entry) -> Result<(), EditError> {
+        let at = entry.created_at;
+        self.add_system(entry.hub, at)?;
+        self.add_system(entry.far, at)?;
+        let signatures = self.collection(SIGNATURES)?;
+        for key in [entry.hub_key(), entry.far_key()] {
+            match state.signatures.get(&key) {
+                None => self.upsert_signature(&Signature {
+                    system_id: key.system_id,
+                    sig_id: key.sig_id,
+                    scan_group: ScanGroup::CosmicSignature,
+                    group: SignatureGroup::Wormhole,
+                    name: None,
+                    signal_strength: 100.0,
+                    created_at: entry.created_at,
+                    updated_at: entry.updated_at,
+                    hole_type: None,
+                    class: None,
+                    eol: None,
+                    mass: None,
+                })?,
+                Some(sig) if sig.group == SignatureGroup::Unknown => self.put_if_changed(
+                    &signatures,
+                    &format!("{}/group", signature_entity(&key)),
+                    group_str(SignatureGroup::Wormhole),
+                ),
+                Some(_) => {}
+            }
+        }
+        let id = self.add_connection_by_id(entry.connection_id(), at)?;
+        let connections = self.collection(CONNECTIONS)?;
+        for (side, system) in [("low", id.low()), ("high", id.high())] {
+            let wormhole = entry.wormhole_in(system);
+            let sig = wormhole.sig_id.as_ref().map(SigId::as_str);
+            let hole = wormhole.hole_type.as_ref().map(HoleType::as_str);
+            self.put_opt(&connections, &format!("{id}/{side}_sig"), sig);
+            self.put_opt(&connections, &format!("{id}/{side}_hole"), hole);
+        }
+        self.put_if_changed(
+            &connections,
+            &format!("{id}/source"),
+            source_of(entry.id).as_str(),
+        );
+        Ok(())
+    }
+
     /// "Leads to" (spec #100 §5): says wormhole signature `key` leads to
     /// `target`. A sig claimed later by a visible connection is re-pointed:
     /// it is un-claimed there first (§6.4), on both entries of a hole the
@@ -2219,6 +2291,7 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
         mass: read_mass(fields),
         collapsed: read_report(fields, "collapsed"),
         removed_at: int(fields, REMOVED_AT).map(Timestamp),
+        source: text(fields, "source").map(str::to_owned),
     })
 }
 

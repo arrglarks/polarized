@@ -1202,6 +1202,10 @@ pub struct ConnectionLine {
     /// The biggest ships it lets through, from the end that isn't a K162.
     /// `null` when collapsed or when no such end's hole type is known.
     pub size: Option<Size>,
+    /// Where an imported connection came from: `"eve-scout/<id>"` for
+    /// EVE-Scout entry `<id>` (spec #131 §4.2). `null` for a member's own
+    /// connection, including one a member re-pointed or added again.
+    pub source: Option<String>,
 }
 
 /// One end of a connection: the wormhole in one system.

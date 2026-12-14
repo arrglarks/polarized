@@ -336,6 +336,10 @@ pub struct Connection {
     /// still claims its signatures. Last writer wins; no author.
     #[serde(default)]
     pub removed_at: Option<Timestamp>,
+    /// Where an imported connection came from: `eve-scout/<id>` for an
+    /// EVE-Scout entry (spec #131 §4.2). `None` for a member's own.
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 impl Connection {
@@ -351,6 +355,7 @@ impl Connection {
             mass: None,
             collapsed: None,
             removed_at: None,
+            source: None,
         })
     }
 

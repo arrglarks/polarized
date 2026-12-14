@@ -34,8 +34,8 @@ pub use actor::ActorId;
 pub use cascade::{
     AddedConnection, AddedFrom, AddedSystem, Cascade, CascadeError, Mark, Marked, MissingCascade,
     PasteScope, Removal, Removed, ReplacedEol, cascade_removal, cascade_removal_from, claimed_by,
-    conflict_cascade, conflict_losers, founded_on, is_shown, missing_cascade, repoint_cascade,
-    signature_cascade, sparing_signatures,
+    conflict_cascade, conflict_losers, founded_on, is_shown, missing_cascade, reached_from_homes,
+    repoint_cascade, signature_cascade, sparing_signatures,
 };
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
@@ -44,6 +44,10 @@ pub use connection::{
 pub use document::{
     ConnectionChoice, ConnectionFields, EditError, Heads, LedTo, LoadError, MapDocument, MapState,
     MappedJump, MarkOp, PeerSyncState, ReadError, Repoint, SyncError, check_lead_to,
+};
+pub use eve_scout::{
+    EVE_SCOUT_SOURCE, Entry, EntryAction, EntryId, ImportPlan, Skip, entry_of, plan_import,
+    source_of,
 };
 pub use hole::{
     is_listed, listed_as, merged_connection, merged_twin, open_connections, same_connection,
@@ -72,6 +76,7 @@ pub mod actor;
 pub mod cascade;
 pub mod connection;
 pub mod document;
+pub mod eve_scout;
 pub mod hole;
 pub mod map;
 pub mod policy;
