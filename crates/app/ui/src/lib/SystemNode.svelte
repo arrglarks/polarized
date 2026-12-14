@@ -5,7 +5,11 @@
   import { agoText } from "./ago";
   import { staleText, shipText } from "./presence";
 
+  import { HUBS, variant } from "../prototype/eveScout";
+
   let { data, selected }: NodeProps<SystemNode> = $props();
+  // PROTOTYPE (#227): variant B's group card and hub badge.
+  const group = $derived(data.card.id < 0);
   const card = $derived(data.card);
   const kind = $derived(classKind(card.class));
   const characters = $derived(data.characters ?? []);
@@ -33,6 +37,15 @@
 </script>
 
 <Handle type="target" position={Position.Left} />
+{#if group}
+<div class="card group-card" title="Dead-end systems EVE-Scout lists off this hub. Click to unfold.">
+  <div class="badge">ES</div>
+  <div class="body">
+    <div class="name">{card.name} from EVE-Scout</div>
+    <div class="meta">{card.region} · click to unfold</div>
+  </div>
+</div>
+{:else}
 <div
   class="card {kind}"
   class:home={card.home}
@@ -69,7 +82,9 @@
       </div>
     {/if}
   </div>
+  {#if variant === "B" && HUBS.has(card.id)}<div class="hub-badge" title="Connections imported from EVE-Scout">EVE-Scout</div>{/if}
 </div>
+{/if}
 <Handle type="source" position={Position.Right} />
 
 <style>

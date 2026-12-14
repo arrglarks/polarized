@@ -1,0 +1,191 @@
+/* PROTOTYPE (#227), throwaway. EVE-Scout's mark colour: teal. */
+:root {
+  --es: #39c5bb;
+}
+
+/* ---------- A: line style + map-corner credit ---------- */
+body[data-variant="A"] .svelte-flow__edge.imported path.svelte-flow__edge-path {
+  stroke: var(--es);
+  stroke-dasharray: 2 4;
+  stroke-linecap: round;
+}
+body[data-variant="A"] .connection-label.imported {
+  color: var(--es) !important;
+}
+body[data-variant="A"] .svelte-flow__node.import-only .card {
+  border-style: dotted;
+  border-color: var(--es);
+}
+.proto-credit {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 5;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  text-decoration: none;
+}
+.proto-credit strong {
+  color: var(--es);
+}
+.proto-source-banner {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+  border: 1px dotted var(--es);
+  border-radius: 6px;
+  color: var(--muted);
+}
+.proto-source-banner a {
+  color: var(--es);
+}
+.es {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--es);
+  color: #0d1117;
+  font-weight: 800;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+/* ---------- B: badged hub + grouped dead ends + header credit ---------- */
+.hub-badge {
+  position: absolute;
+  top: -9px;
+  right: 6px;
+  padding: 0 5px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  border-radius: 7px;
+  background: var(--es);
+  color: #0d1117;
+}
+body[data-variant="B"] .svelte-flow__node.hub .card {
+  overflow: visible;
+  position: relative;
+}
+.group-card {
+  border-style: dashed !important;
+  border-color: var(--es) !important;
+}
+.group-card .badge {
+  background: var(--es) !important;
+}
+body[data-variant="B"] .svelte-flow__edge.group-line path.svelte-flow__edge-path {
+  stroke: var(--es);
+  stroke-width: 6;
+  opacity: 0.5;
+}
+.proto-fold {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 5;
+  display: grid;
+  gap: 4px;
+}
+.proto-header-credit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  text-decoration: none;
+}
+.proto-header-credit .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--es);
+}
+.proto-source-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  margin: 0;
+  font-size: 12px;
+}
+.proto-source-row dt {
+  color: var(--muted);
+}
+.proto-source-row dd {
+  margin: 0;
+}
+.proto-source-row a {
+  color: var(--es);
+}
+
+/* ---------- C: dimmed layer + legend ---------- */
+body[data-variant="C"] .svelte-flow__edge.imported:not(.near-selected) {
+  opacity: 0.3;
+}
+body[data-variant="C"] .svelte-flow__edge.imported path.svelte-flow__edge-path {
+  stroke: var(--es);
+}
+body[data-variant="C"] .svelte-flow__edge.imported:hover {
+  opacity: 1;
+}
+body[data-variant="C"] .connection-label.imported {
+  opacity: 0.35;
+}
+body[data-variant="C"] .svelte-flow__node.import-only:not(.selected) {
+  opacity: 0.45;
+}
+body[data-variant="C"] .svelte-flow__node.import-only:hover {
+  opacity: 1;
+}
+.proto-legend {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 5;
+  display: grid;
+  gap: 4px;
+  max-width: 260px;
+  padding: 8px 10px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.proto-legend .swatch {
+  display: inline-block;
+  width: 18px;
+  height: 3px;
+  vertical-align: middle;
+  background: var(--muted);
+}
+.proto-legend .swatch.es {
+  background: var(--es);
+  opacity: 0.6;
+}
+.proto-legend .src {
+  color: var(--muted);
+  font-size: 11px;
+}
+.proto-legend a,
+.proto-source-foot a {
+  color: var(--es);
+}
+.proto-source-foot {
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.proto-source-foot p {
+  margin: 0 0 4px;
+}

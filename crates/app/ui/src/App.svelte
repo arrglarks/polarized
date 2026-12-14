@@ -23,6 +23,8 @@
   import UndoToast from "./lib/UndoToast.svelte";
   import { torHelp, torText, waitingTroubleText } from "./lib/sharing";
   import { subscribe } from "./lib/topic";
+  import { lastFetch, variant } from "./prototype/eveScout";
+  import { agoShort } from "./prototype/variants";
 
   let installation = $state.raw<Installation | null>(null);
   let maps = $state.raw<Maps | null>(null);
@@ -118,6 +120,12 @@
           onInfo={(message) => notices.show(message, true)}
           onLeave={() => (dialog = "leave")}
         />
+      {/if}
+      {#if variant === "B"}
+        <a class="proto-header-credit" href="https://eve-scout.com/" target="_blank" rel="noreferrer"
+           title="Thera and Turnur connections on this map come from EVE-Scout's public feed. Switch it off in the Map menu.">
+          <span class="dot"></span> EVE-Scout · {agoShort(lastFetch, clock.now)}
+        </a>
       {/if}
       <span class="spacer"></span>
       {@render tor()}

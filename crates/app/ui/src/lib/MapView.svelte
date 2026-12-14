@@ -47,6 +47,9 @@
     MIN_WIDTH,
     saveWidth,
   } from "./panelWidth";
+  // PROTOTYPE (#227)
+  import { lastFetch, sourceOf, variant } from "../prototype/eveScout";
+  import { agoShort, folded, marked } from "../prototype/variants";
 
   let {
     view,
@@ -71,7 +74,19 @@
 
   // The connection whose panel is open. Local: only systems are selected
   // in Rust, since only they take pastes.
-  let openConnection = $state<string | null>(null);
+  // PROTOTYPE (#227): `?open=hek|scout|repointed` opens a connection's panel.
+  const openParam = new URLSearchParams(location.search).get("open");
+  // svelte-ignore state_referenced_locally
+  let openConnection = $state<string | null>(
+    view.connections.find((c) => {
+      const src = sourceOf(c);
+      const name = (id: number) => view.systems.find((s) => s.id === id)?.name;
+      if (openParam === "hek") return src && (name(c.a) === "Hek" || name(c.b) === "Hek");
+      if (openParam === "scout") return src?.eol_by_scout;
+      if (openParam === "repointed") return !src && [name(c.a), name(c.b)].includes("Thera");
+      return false;
+    })?.id ?? null,
+  );
   const connectionLine = $derived(
     view.connections.find((c) => c.id === openConnection) ?? null,
   );
@@ -104,6 +119,15 @@
     selected = view.selected;
   });
   let nodes = $state.raw<MapNode[]>([]);
+  // PROTOTYPE (#227): variant B's unfolded hubs.
+  let expanded = $state.raw<Set<number>>(new Set());
+  let groups = $state.raw<ReturnType<typeof folded>["groups"]>(new Map());
+  const importedCount = $derived(
+    view.connections.filter((c) => sourceOf(c) !== null && !c.collapsed).length,
+  );
+  const ownCount = $derived(
+    view.connections.filter((c) => sourceOf(c) === null && !c.collapsed).length,
+  );
   let edges = $state.raw<MapEdge[]>([]);
 
   // Where your characters and your peers' are. Rust says which are stale;
@@ -132,7 +156,10 @@
   $effect(() => {
     void expired;
     const now = untrack(() => clock.now);
-    const graph = flowGraph(view, selected, unknown ? openUnknown : null, now);
+    const f = folded(view, expanded);
+    groups = f.groups;
+    const raw = flowGraph(f.view, selected, unknown ? openUnknown : null, now);
+    const graph = marked(f.view, raw.nodes, raw.edges, selected);
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
       const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
@@ -317,13 +344,15 @@
             if (node.type === "unknown") {
               openConnection = null;
               openUnknown = unknownKey((node as UnknownNode).data.unknown);
+            } else if (Number(node.id) < 0) {
+              expanded = new Set([...expanded, -Number(node.id)]);
             } else {
               select(Number(node.id));
             }
           }}
           onpaneclick={() => select(null)}
           onedgeclick={({ edge }) => {
-            if (edge.type !== "connection") return;
+            if (edge.type !== "connection" || edge.id.startsWith("group:")) return;
             openUnknown = null;
             openConnection = edge.id;
           }}
@@ -331,6 +360,30 @@
           <Background gap={24} />
           <Controls showLock={false} fitViewOptions={FIT_VIEW} />
         </SvelteFlow>
+        {#if variant === "A"}
+          <a class="proto-credit" href="https://eve-scout.com/" target="_blank" rel="noreferrer"
+             title="Thera and Turnur connections are imported from EVE-Scout's public feed, scanned by its volunteer scouts.">
+            Thera &amp; Turnur connections from <strong>EVE-Scout</strong> · updated {agoShort(lastFetch, clock.now)}
+          </a>
+        {:else if variant === "B" && expanded.size > 0}
+          <div class="proto-fold">
+            {#each [...expanded] as hub (hub)}
+              <button onclick={() => (expanded = new Set([...expanded].filter((h) => h !== hub)))}>
+                Fold {nameOf(hub)}'s {groups.get(hub)?.members.length ?? 0} dead ends
+              </button>
+            {/each}
+          </div>
+        {:else if variant === "C"}
+          <div class="proto-legend">
+            <div><span class="swatch own"></span> Your connections <b>{ownCount}</b></div>
+            <div><span class="swatch es"></span> From EVE-Scout <b>{importedCount}</b></div>
+            <div class="src">
+              Imported from <a href="https://eve-scout.com/" target="_blank" rel="noreferrer">EVE-Scout</a>'s
+              public Thera &amp; Turnur feed · {agoShort(lastFetch, clock.now)}
+            </div>
+            <div class="src">Hover or select a system to bring its imports forward.</div>
+          </div>
+        {/if}
       {/key}
     {/if}
   </div>

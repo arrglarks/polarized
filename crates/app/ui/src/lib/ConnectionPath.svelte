@@ -12,6 +12,7 @@
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
   import { connectionLabel, lifeState } from "./wormhole";
+  import { sourceOf, variant } from "../prototype/eveScout";
 
   let {
     id,
@@ -40,7 +41,16 @@
   const mass = $derived(line.reported.mass?.mass ?? null);
   // A sig on this line is claimed for another connection too (spec #100 §9).
   const conflict = $derived(isConflicted(line));
-  const label = $derived([conflict ? "⚠" : "", text].filter((p) => p !== "").join(" "));
+  // PROTOTYPE (#227)
+  const group = $derived(id.startsWith("group:"));
+  const imported = $derived(!group && sourceOf(line) !== null);
+  const label = $derived(
+    group
+      ? ""
+      : [conflict ? "⚠" : "", imported && variant === "A" ? "ES" : "", text]
+          .filter((p) => p !== "")
+          .join(" "),
+  );
 </script>
 
 <BaseEdge
@@ -52,7 +62,7 @@
   <EdgeLabel
     x={geometry[1]}
     y={geometry[2]}
-    class={["connection-label", "life-" + life, conflict && "conflict"]}
+    class={["connection-label", "life-" + life, conflict && "conflict", imported && "imported"]}
   >
     {label}
   </EdgeLabel>

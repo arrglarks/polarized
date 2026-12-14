@@ -19,6 +19,8 @@
     massText,
     toLocalInput,
   } from "./wormhole";
+  import { lastFetch, sourceOf, variant } from "../prototype/eveScout";
+  import { agoShort } from "../prototype/variants";
 
   let {
     mapId,
@@ -49,6 +51,9 @@
   const life = $derived(lifeState(line, clock.now));
   const status = $derived(connectionLabel(line, clock.now));
   const when = (ms: number) => new Date(ms).toLocaleString();
+  // PROTOTYPE (#227)
+  const source = $derived(sourceOf(line));
+  const entryUrl = "https://eve-scout.com/thera/";
 
   async function run(edit: () => Promise<unknown>) {
     try {
@@ -92,6 +97,14 @@
     <h2>{nameOf(line.a)} ↔ {nameOf(line.b)}</h2>
     <button class="close" onclick={onClose} aria-label="Close">×</button>
   </header>
+
+  {#if source && variant === "A"}
+    <p class="proto-source-banner">
+      <span class="es">ES</span>
+      <span>From <a href={entryUrl} target="_blank" rel="noreferrer">EVE-Scout</a>,
+        scanned by its volunteer scouts · entry {source.id} · checked {agoShort(lastFetch, clock.now)}</span>
+    </p>
+  {/if}
 
   <p class="status life-{life}" role="status">
     {#if life === "unknown"}
@@ -154,6 +167,15 @@
     </form>
   {/each}
 
+  {#if source && variant === "B"}
+    <dl class="proto-source-row">
+      <dt>Source</dt>
+      <dd><a href={entryUrl} target="_blank" rel="noreferrer">EVE-Scout</a> entry {source.id}</dd>
+      <dt>Checked</dt>
+      <dd>{agoShort(lastFetch, clock.now)}</dd>
+    </dl>
+  {/if}
+
   <form class="first-seen" onsubmit={saveFirstSeen}>
     <label>
       First seen
@@ -191,7 +213,7 @@
     {#if line.reported.eol !== null}
       <li>
         {eolStageText(line.reported.eol.stage)} reported
-        {when(line.reported.eol.at)}
+        {when(line.reported.eol.at)}{#if source?.eol_by_scout}{" "}by EVE-Scout{/if}
       </li>
     {/if}
     {#if line.reported.mass !== null}
@@ -215,6 +237,15 @@
     </button>
     <p class="hint">Shows on the map what goes with it before anything is removed.</p>
   </section>
+
+  {#if source && variant === "C"}
+    <footer class="proto-source-foot">
+      <p><strong>Imported from <a href={entryUrl} target="_blank" rel="noreferrer">EVE-Scout</a></strong>
+        (entry {source.id}), whose volunteers scan Thera and Turnur. Checked {agoShort(lastFetch, clock.now)}.</p>
+      <p>Your edits stand until a scout changes the same thing. Once you remove it,
+        the feed won't bring it back.</p>
+    </footer>
+  {/if}
 </aside>
 
 <style>
