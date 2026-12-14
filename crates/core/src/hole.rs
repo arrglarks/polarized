@@ -147,6 +147,11 @@ pub fn merged_connection(a: &Connection, b: &Connection) -> Connection {
         },
         removed_at: None,
         source: keyed.source.clone().or_else(|| bare.source.clone()),
+        markers: if keyed.source.is_some() || bare.source.is_none() {
+            keyed.markers.clone()
+        } else {
+            bare.markers.clone()
+        },
         source_eol_at: keyed.source_eol_at.or(bare.source_eol_at),
     }
 }

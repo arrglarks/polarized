@@ -1,13 +1,14 @@
-//! The EVE-Scout import (spec #131 §2.3–§5.1, #235): members write the
+//! The EVE-Scout import (spec #131 §2.3–§6, #235, #237, #238): members write the
 //! feed entries that touch their map as imported connections, and members
 //! importing the same copy concurrently converge.
 
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, Connection, ConnectionId, Entry, EntryId, EolStage, HoleType, HoleTypeInfo, HoleTypes,
-    Homes, MapDocument, MapId, MapName, PeerSyncState, Report, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole, estimate, eve_scout_actor,
+    ActorId, Connection, ConnectionId, Entry, EntryAction, EntryId, EolStage, HoleType,
+    HoleTypeInfo, HoleTypes, Homes, MapDocument, MapId, MapName, MassState, PeerSyncState, Repoint,
+    Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Skip, SourceMarkers, System,
+    SystemId, Timestamp, Wormhole, estimate, eve_scout_actor,
 };
 
 const MAP: MapId = MapId([9; 16]);
@@ -134,6 +135,13 @@ fn an_entry_into_the_chain_becomes_an_imported_connection() {
             removed_at: None,
             source: Some("eve-scout/4242".into()),
             source_eol_at: None,
+            markers: SourceMarkers {
+                updated_at: Some(t(2_000)),
+                in_system: Some(J1),
+                in_sig: Some(sig("XYZ-789")),
+                wh_type: Some(hole("Q063")),
+                exits_outward: Some(true),
+            },
         }
     );
     assert_eq!(state.systems[&THERA], System::new(THERA, t(1_000)));
@@ -555,4 +563,333 @@ fn re_importing_a_scout_eol_writes_nothing() {
     a.import_eve_scout(&[scout_eol(55_000_000)], NOW).unwrap();
 
     assert_eq!(a.heads(), before);
+}
+
+// ----- Following scouts' edits (spec #131 §6, #238) -----
+
+/// `e` as a scout's later edit leaves it: `updated_at` moved on to `at`.
+fn edited(e: &Entry, at: i64) -> Entry {
+    Entry {
+        updated_at: t(at),
+        ..e.clone()
+    }
+}
+
+/// `e` imported into a fresh map of two members: the importer first.
+fn imported(e: &Entry) -> (MapDocument, MapDocument) {
+    let (mut a, mut b) = two_members();
+    a.import_eve_scout(std::slice::from_ref(e), NOW).unwrap();
+    sync(&mut a, &mut b);
+    (a, b)
+}
+
+#[test]
+fn a_scouts_change_to_the_far_signature_is_applied() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let (mut a, _) = imported(&e);
+
+    let moved = Entry {
+        far_sig: sig("JJJ-999"),
+        ..edited(&e, 3_000)
+    };
+    a.import_eve_scout(&[moved], NOW).unwrap();
+
+    let state = a.state().unwrap();
+    let c = &state.connections[&e.connection_id()];
+    assert_eq!(c.wormhole_in(J1).unwrap().sig_id, Some(sig("JJJ-999")));
+    assert_eq!(c.source, Some("eve-scout/1".into()));
+    assert_eq!(
+        state.signatures[&key(J1, "JJJ-999")].group,
+        SignatureGroup::Wormhole
+    );
+    assert!(
+        !state.signatures.contains_key(&key(J1, "JJJ-001")),
+        "nothing else claims the old far signature"
+    );
+}
+
+#[test]
+fn a_scouts_change_to_the_hole_type_or_direction_is_applied() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let (mut a, _) = imported(&e);
+
+    let flipped = Entry {
+        wh_type: hole("T458"),
+        exits_outward: false,
+        ..edited(&e, 3_000)
+    };
+    a.import_eve_scout(&[flipped], NOW).unwrap();
+
+    let c = connection(&a, e.connection_id()).unwrap();
+    assert_eq!(c.wormhole_in(THERA).unwrap().hole_type, Some(hole("K162")));
+    assert_eq!(c.wormhole_in(J1).unwrap().hole_type, Some(hole("T458")));
+}
+
+#[test]
+fn a_members_edit_stands_until_a_scout_changes_that_field_again() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let (mut a, mut b) = imported(&e);
+    let id = e.connection_id();
+    // A member corrects the far side, and the J1 signature.
+    b.set_hole_type(id, J1, Some(&hole("C247"))).unwrap();
+    sync(&mut a, &mut b);
+
+    // A scout edits something else: the far signature.
+    let far_sig_moved = Entry {
+        far_sig: sig("JJJ-002"),
+        ..edited(&e, 3_000)
+    };
+    a.import_eve_scout(std::slice::from_ref(&far_sig_moved), NOW)
+        .unwrap();
+    a.import_eve_scout(&[edited(&far_sig_moved, 4_000)], NOW)
+        .unwrap();
+    let c = connection(&a, id).unwrap();
+    assert_eq!(c.wormhole_in(J1).unwrap().hole_type, Some(hole("C247")));
+    assert_eq!(c.wormhole_in(J1).unwrap().sig_id, Some(sig("JJJ-002")));
+
+    // Then changes the hole type itself.
+    let retyped = Entry {
+        wh_type: hole("T458"),
+        ..edited(&far_sig_moved, 5_000)
+    };
+    a.import_eve_scout(&[retyped], NOW).unwrap();
+    let c = connection(&a, id).unwrap();
+    assert_eq!(c.wormhole_in(THERA).unwrap().hole_type, Some(hole("T458")));
+    assert_eq!(c.wormhole_in(J1).unwrap().hole_type, Some(hole("K162")));
+}
+
+#[test]
+fn a_copy_with_an_older_updated_at_changes_nothing() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let newer = Entry {
+        far_sig: sig("JJJ-002"),
+        ..edited(&e, 5_000)
+    };
+    let (mut a, _) = imported(&newer);
+    let before = a.heads();
+
+    // A stale CDN copy still lists the scout's first version.
+    let plan = a.import_eve_scout(&[edited(&e, 3_000)], NOW).unwrap();
+
+    assert_eq!(a.heads(), before);
+    assert_eq!(
+        plan.actions,
+        vec![EntryAction::Skip(EntryId(1), Skip::Imported)]
+    );
+}
+
+#[test]
+fn a_scout_moving_the_far_system_re_points_the_connection() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let (mut a, mut b) = imported(&e);
+    let moved = Entry {
+        far: J2,
+        far_sig: sig("JJJ-002"),
+        ..edited(&e, 3_000)
+    };
+
+    // Both members follow the move concurrently.
+    a.import_eve_scout(std::slice::from_ref(&moved), NOW)
+        .unwrap();
+    b.import_eve_scout(std::slice::from_ref(&moved), NOW)
+        .unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    assert_eq!(state, b.state().unwrap());
+    let new = &state.connections[&founded(THERA, "THE-001", J2)];
+    assert_eq!(new.removed_at, None);
+    assert_eq!(new.source, Some("eve-scout/1".into()));
+    assert_eq!(new.first_seen, t(1_000));
+    assert_eq!(new.wormhole_in(THERA).unwrap().sig_id, Some(sig("THE-001")));
+    assert_eq!(new.wormhole_in(J2).unwrap().sig_id, Some(sig("JJJ-002")));
+    assert_eq!(new.wormhole_in(J2).unwrap().hole_type, Some(hole("K162")));
+    assert_eq!(new.markers.in_system, Some(J2));
+    assert_eq!(
+        state.connections[&e.connection_id()].removed_at,
+        Some(t(3_000)),
+        "the old hole goes, as a re-point removes it"
+    );
+    assert_eq!(state.systems[&J1].removed_at, None, "J1 is in the chain");
+    assert_eq!(state.systems[&J2].removed_at, None);
+    let before = a.heads();
+    a.import_eve_scout(&[moved], NOW).unwrap();
+    assert_eq!(a.heads(), before, "nothing left to follow");
+}
+
+#[test]
+fn a_collapsed_import_is_frozen() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let (mut a, _) = imported(&e);
+    a.mark_collapsed(e.connection_id(), t(2_500)).unwrap();
+    let before = a.heads();
+
+    let plan = a
+        .import_eve_scout(
+            &[Entry {
+                far: J2,
+                ..edited(&e, 3_000)
+            }],
+            NOW,
+        )
+        .unwrap();
+    a.import_eve_scout(
+        &[Entry {
+            far_sig: sig("JJJ-002"),
+            ..edited(&e, 3_000)
+        }],
+        NOW,
+    )
+    .unwrap();
+
+    assert_eq!(
+        plan.actions,
+        vec![EntryAction::Skip(EntryId(1), Skip::Collapsed)]
+    );
+    assert_eq!(a.heads(), before, "no follow-up and no re-point");
+}
+
+#[test]
+fn after_a_members_re_point_the_entry_is_skipped() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let (mut a, _) = imported(&e);
+    a.put_system(&System::new(J2, t(10))).unwrap();
+    a.repoint_founding(
+        &key(THERA, "THE-001"),
+        Repoint::To {
+            target: J2,
+            onto: None,
+        },
+        t(2_500),
+    )
+    .unwrap()
+    .unwrap();
+    let mine = founded(THERA, "THE-001", J2);
+    assert_eq!(connection(&a, mine).unwrap().source, None);
+    let before = a.heads();
+
+    let plan = a
+        .import_eve_scout(
+            &[Entry {
+                far_sig: sig("JJJ-002"),
+                ..edited(&e, 3_000)
+            }],
+            NOW,
+        )
+        .unwrap();
+
+    assert_eq!(
+        plan.actions,
+        vec![EntryAction::Skip(EntryId(1), Skip::ClaimedElsewhere(mine))]
+    );
+    assert_eq!(a.heads(), before);
+}
+
+#[test]
+fn undoing_a_members_re_point_resumes_following() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let (mut a, _) = imported(&e);
+    a.put_system(&System::new(J2, t(10))).unwrap();
+    let repointed = a
+        .repoint_founding(
+            &key(THERA, "THE-001"),
+            Repoint::To {
+                target: J2,
+                onto: None,
+            },
+            t(2_500),
+        )
+        .unwrap()
+        .unwrap();
+
+    a.undo_removal(&repointed).unwrap();
+    a.import_eve_scout(
+        &[Entry {
+            far_sig: sig("JJJ-002"),
+            ..edited(&e, 3_000)
+        }],
+        NOW,
+    )
+    .unwrap();
+
+    let c = connection(&a, e.connection_id()).unwrap();
+    assert_eq!(c.removed_at, None);
+    assert_eq!(c.source, Some("eve-scout/1".into()));
+    assert_eq!(c.wormhole_in(J1).unwrap().sig_id, Some(sig("JJJ-002")));
+}
+
+#[test]
+fn a_member_adding_a_removed_import_again_makes_it_their_own() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let (mut a, _) = imported(&e);
+    let id = e.connection_id();
+    a.mark_connection_removed(id, t(2_500)).unwrap();
+
+    a.add_connection_by_id(id, t(2_600)).unwrap();
+
+    let c = connection(&a, id).unwrap();
+    assert_eq!(c.source, None);
+    assert_eq!(c.markers, SourceMarkers::default());
+    let before = a.heads();
+    let plan = a.import_eve_scout(&[edited(&e, 3_000)], NOW).unwrap();
+    assert_eq!(
+        plan.actions,
+        vec![EntryAction::Skip(EntryId(1), Skip::ClaimedElsewhere(id))]
+    );
+    assert_eq!(a.heads(), before);
+}
+
+#[test]
+fn editing_an_import_keeps_it_imported() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let (mut a, _) = imported(&e);
+    let id = e.connection_id();
+
+    a.set_hole_type(id, J1, Some(&hole("C247"))).unwrap();
+    a.set_first_seen(id, t(900)).unwrap();
+    a.report_eol(id, EolStage::Eol4h, t(2_100)).unwrap();
+    a.clear_eol(id).unwrap();
+    a.report_mass(id, MassState::Reduced, t(2_200)).unwrap();
+    a.unclaim_signature(id, J1).unwrap();
+
+    let c = connection(&a, id).unwrap();
+    assert_eq!(c.source, Some("eve-scout/1".into()));
+    assert_eq!(c.markers.updated_at, Some(t(2_000)));
+}
+
+#[test]
+fn a_collapsed_import_gets_no_scout_eol() {
+    let (mut a, _) = two_members();
+    a.import_eve_scout(&[scout_eol(100_000_000)], NOW).unwrap();
+    a.mark_collapsed(thera_j1(), t(2_500)).unwrap();
+    let before = a.heads();
+
+    let plan = a
+        .import_eve_scout(&[edited(&scout_eol(55_000_000), 3_000)], NOW)
+        .unwrap();
+
+    assert_eq!(
+        plan.actions,
+        vec![EntryAction::Skip(EntryId(7), Skip::Collapsed)]
+    );
+    assert_eq!(a.heads(), before);
+}
+
+#[test]
+fn a_scouts_edit_and_eol_in_one_copy_are_both_applied() {
+    let (mut a, _) = two_members();
+    a.import_eve_scout(&[scout_eol(100_000_000)], NOW).unwrap();
+
+    a.import_eve_scout(
+        &[Entry {
+            far_sig: sig("XYZ-999"),
+            ..edited(&scout_eol(55_000_000), 3_000)
+        }],
+        NOW,
+    )
+    .unwrap();
+
+    let c = connection(&a, thera_j1()).unwrap();
+    assert_eq!(c.wormhole_in(J1).unwrap().sig_id, Some(sig("XYZ-999")));
+    assert_eq!(c.eol, Some(by_eve_scout(55_000_000)));
 }

@@ -39,7 +39,7 @@ pub use cascade::{
 };
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
-    Report, SelfConnection, Wormhole,
+    Report, SelfConnection, SourceMarkers, Wormhole,
 };
 pub use document::{
     ConnectionChoice, ConnectionFields, EditError, Heads, LedTo, LoadError, MapDocument, MapState,
