@@ -95,6 +95,17 @@ pub const SCOPES: [&str; 3] = [
     "esi-location.read_online.v1",
 ];
 
+/// An HTTP client with Polarized's [`USER_AGENT`] that gives up on a request
+/// after `timeout`: the setup every request to CCP uses, and EVE-Scout's
+/// feed too (`polarized-eve-scout`).
+pub fn http_client(timeout: std::time::Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(timeout)
+        .build()
+        .expect("the HTTP client builds")
+}
+
 /// Sent with every request to CCP. It names the project, never the user.
 pub const USER_AGENT: &str = concat!(
     "Polarized/",

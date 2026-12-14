@@ -11,7 +11,7 @@ use crate::callback;
 use crate::jwt::{self, Jwks, JwtError, VerifiedToken};
 use crate::pkce::{self, Pkce};
 use crate::token::{AccessToken, RefreshToken};
-use crate::{KeychainError, SCOPES, USER_AGENT};
+use crate::{KeychainError, SCOPES};
 
 /// The client ID Polarized is registered under with CCP (issue #37).
 pub const REGISTERED_CLIENT_ID: &str = "85db2b584978459c83dfb49367eb72cc";
@@ -416,11 +416,7 @@ enum Login {
 
 /// The HTTP client for EVE SSO.
 pub(crate) fn http_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .timeout(Duration::from_secs(30))
-        .build()
-        .expect("the HTTP client builds")
+    crate::http_client(Duration::from_secs(30))
 }
 
 /// CCP's JWKS, fetched when first needed and again when a token names a key

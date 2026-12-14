@@ -4769,6 +4769,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "polarized-eve-scout"
+version = "0.3.0"
+dependencies = [
+ "httpdate",
+ "humantime",
+ "polarized-core",
+ "polarized-esi",
+ "polarized-eve-scout",
+ "polarized-sde",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "polarized-net"
 version = "0.3.0"
 dependencies = [
