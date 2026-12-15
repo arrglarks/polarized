@@ -61,7 +61,6 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::USER_AGENT;
 use crate::characters::{CharacterStatus, Characters};
 
 mod public;
@@ -246,11 +245,7 @@ enum Failure {
 
 impl Poller {
     pub fn new(config: EsiConfig) -> Self {
-        let http = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("the HTTP client builds");
+        let http = crate::http_client(Duration::from_secs(10));
         Self {
             config,
             http,

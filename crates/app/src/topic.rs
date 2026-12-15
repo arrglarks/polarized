@@ -58,6 +58,103 @@ pub struct Installation {
     /// How far Tor has got. Maps work offline whatever it says; peers are
     /// only reached once it is `Ready`.
     pub tor: TorState,
+    /// How fresh EVE-Scout's feed is on this installation, for the header
+    /// chip. Local: never stored in a map.
+    pub eve_scout: EveScoutFeed,
+}
+
+/// EVE-Scout's feed on this installation, in the [`Installation`] topic:
+/// how fresh it is, and whether the header chip shows that as a danger
+/// (spec #131 §12.4). On a map with the import off the chip reads "off"
+/// and is never a danger, whatever this says.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Type)]
+pub struct EveScoutFeed {
+    pub state: EveScoutState,
+    /// The feed isn't reached: every fetch since launch failed, or the last
+    /// good one is 2 or more missed polls ago.
+    pub danger: bool,
+}
+
+impl From<polarized_eve_scout::Freshness> for EveScoutFeed {
+    fn from(freshness: polarized_eve_scout::Freshness) -> Self {
+        let state = EveScoutState::from(freshness);
+        let danger = matches!(
+            state,
+            EveScoutState::NotReached { .. } | EveScoutState::Stale { .. }
+        );
+        Self { state, danger }
+    }
+}
+
+/// How fresh EVE-Scout's feed is, in [`EveScoutFeed`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum EveScoutState {
+    /// No fetch has finished since launch.
+    #[default]
+    Checking,
+    /// The last good fetch was at `fetched_at`.
+    Fresh { fetched_at: UtcMillis },
+    /// Every fetch since launch failed; `failure` is the last one's.
+    NotReached { failure: FeedFailure },
+    /// The last good fetch, at `fetched_at`, is 2 or more missed polls ago.
+    /// `failure` is the last one's. Other members may still be importing.
+    Stale {
+        fetched_at: UtcMillis,
+        failure: FeedFailure,
+    },
+}
+
+/// Why a fetch of EVE-Scout's feed failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum FeedFailure {
+    TimedOut,
+    /// The connection failed.
+    Unreachable,
+    /// A non-2xx status.
+    Status {
+        code: u16,
+    },
+    /// Not the entry list.
+    Junk,
+    /// An empty list.
+    Empty,
+}
+
+impl From<polarized_eve_scout::PollFailure> for FeedFailure {
+    fn from(failure: polarized_eve_scout::PollFailure) -> Self {
+        use polarized_eve_scout::PollFailure;
+        match failure {
+            PollFailure::TimedOut => Self::TimedOut,
+            PollFailure::Unreachable => Self::Unreachable,
+            PollFailure::Status(code) => Self::Status { code },
+            PollFailure::Junk => Self::Junk,
+            PollFailure::Empty => Self::Empty,
+        }
+    }
+}
+
+impl From<polarized_eve_scout::Freshness> for EveScoutState {
+    fn from(freshness: polarized_eve_scout::Freshness) -> Self {
+        use polarized_eve_scout::Freshness;
+        match freshness {
+            Freshness::Checking => Self::Checking,
+            Freshness::Fresh { fetched_at } => Self::Fresh {
+                fetched_at: fetched_at.into(),
+            },
+            Freshness::NotReached { failure } => Self::NotReached {
+                failure: failure.into(),
+            },
+            Freshness::Stale {
+                fetched_at,
+                failure,
+            } => Self::Stale {
+                fetched_at: fetched_at.into(),
+                failure: failure.into(),
+            },
+        }
+    }
 }
 
 /// Tor's progress, in the [`Installation`] topic.
@@ -727,6 +824,42 @@ pub struct MapView {
     /// in the order offered, as in [`SystemCard::class`]: `HS`, `LS`, `NS`,
     /// `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
     pub classes: Vec<String>,
+    /// Each EVE-Scout hub's dead ends, ordered by hub (spec #131 §12.3).
+    /// Folded into one group card per hub is the shared default, the same
+    /// for every member; a viewer may unfold one on their own screen only,
+    /// like pan and zoom, which changes nothing in the map.
+    pub dead_ends: Vec<DeadEnds>,
+    /// The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
+    /// menu's checkbox, and the header chip reads "off" while it is off.
+    pub eve_scout_import: EveScoutImport,
+}
+
+/// One hub's dead ends: the import-only systems (see
+/// [`SystemCard::import_only`]) whose one connection on the view goes to
+/// that hub. A hub with none has no group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct DeadEnds {
+    /// The hub, as in [`SystemCard::id`].
+    pub hub: u32,
+    /// The dead ends, ordered by ID. Never empty.
+    pub systems: Vec<u32>,
+    /// How many of them are high-sec, low-sec, null-sec (Pochven counts
+    /// as null-sec) and wormhole space (any other class): together, all
+    /// of them.
+    pub hs: u32,
+    pub ls: u32,
+    pub ns: u32,
+    pub wh: u32,
+}
+
+/// Whether the map imports EVE-Scout's feed, shared by every member.
+/// `set_eve_scout_import(map_id, on)` flips it for everyone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct EveScoutImport {
+    pub on: bool,
+    /// When a member last flipped it ("Turned off 2 h ago"); `null` if
+    /// nobody ever has (it is on).
+    pub changed_at: Option<UtcMillis>,
 }
 
 /// A non-blocking question about which signature is the hole of a
@@ -883,6 +1016,14 @@ pub struct SystemCard {
     pub notes: Option<String>,
     pub home: bool,
     pub pinned: bool,
+    /// Whether an imported connection on the view is founded on one of its
+    /// signatures: an EVE-Scout hub, such as Thera or Turnur, or any hub
+    /// the feed adds (spec #131 §12.1). Never dimmed, and badged.
+    pub hub: bool,
+    /// Whether it is on the map only through imports: every connection the
+    /// view shows at it is imported, and it isn't a home, a pin or a hub.
+    /// Dimmed with the imports (spec #131 §12.2).
+    pub import_only: bool,
     /// The system's signatures, ordered by sig ID.
     pub signatures: Vec<SignatureLine>,
     /// Sig IDs the last scan pasted here didn't contain, offered for removal
@@ -1127,6 +1268,12 @@ pub struct ConnectionLine {
     /// The biggest ships it lets through, from the end that isn't a K162.
     /// `null` when collapsed or when no such end's hole type is known.
     pub size: Option<Size>,
+    /// The EVE-Scout entry an imported connection came from, such as
+    /// `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
+    /// blue (spec #131 §12.2), with a Source row in its panel (§12.7).
+    /// `null` for a member's own connection, including one a member
+    /// re-pointed or added again.
+    pub eve_scout_entry: Option<String>,
 }
 
 /// One end of a connection: the wormhole in one system.
@@ -1206,6 +1353,9 @@ pub struct Reported {
 pub struct EolReport {
     pub stage: EolStage,
     pub at: UtcMillis,
+    /// The import wrote it for a scout's EOL on EVE-Scout (spec #131 §5.3),
+    /// not a member.
+    pub by_eve_scout: bool,
 }
 
 /// The stage of end of life a wormhole was seen at in game.

@@ -163,17 +163,18 @@ pub use network::REDIAL_INTERVAL;
 pub use offline::Offline;
 pub use polarized_core::{
     AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
-    EolStage, Epoch, Estimate, GateGraph, HoleType, HoleTypeInfo, HoleTypes, InvalidConnectionId,
-    InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, MapId, MapName,
-    MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade, PasteScope, Removal,
-    Removed, Repoint, Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size,
+    Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph, HoleType, HoleTypeInfo,
+    HoleTypes, ImportPlan, ImportSwitch, InvalidConnectionId, InvalidHoleType, InvalidMapId,
+    InvalidMapName, InvalidSigId, LastHome, LedTo, Listings, MapId, MapName, MapState, MappedJump,
+    Mark, MarkOp, Marked, MassState, MissingCascade, PasteScope, Removal, Removed, Repoint, Report,
+    Retire, Retirement, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size, Skip,
     SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal,
     cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by, classify,
-    conflict_cascade, conflict_losers, connection_size, effective_class, end_candidates, estimate,
-    founded_on, hole_type_class, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates,
-    looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, open_connections,
-    pair_info, repoint_cascade, signature_cascade, signature_estimate, signature_expires_at,
-    signature_size, sparing_signatures, unknown_systems,
+    conflict_cascade, conflict_losers, connection_size, effective_class, end_candidates, entry_of,
+    estimate, eve_scout_actor, founded_on, hole_type_class, import_on, is_claimed, is_conflicting,
+    is_listed, is_shown, jump_candidates, looks_like_scanner_paste, merged_connection, merged_twin,
+    missing_cascade, open_connections, pair_info, repoint_cascade, signature_cascade,
+    signature_estimate, signature_expires_at, signature_size, sparing_signatures, unknown_systems,
 };
 pub use polarized_net::{
     BoxFuture, BoxedStream, CharacterPresence, GateReason, Invite, InviteError, Listener, Location,

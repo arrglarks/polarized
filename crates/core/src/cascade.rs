@@ -184,6 +184,60 @@ pub fn cascade_removal_from(
     })
 }
 
+/// What retiring imported connection `start` takes (spec #131 §7.1): the
+/// [`cascade_removal`] from it, or, when neither end reaches a home, only
+/// `start` (with its merged twin) plus each end it leaves with no shown
+/// connection that isn't a home or pinned. Retirement has no member to
+/// choose an end to keep.
+pub fn retirement_cascade(state: &MapState, start: ConnectionId) -> Result<Cascade, CascadeError> {
+    match cascade_removal(state, start, None) {
+        Err(CascadeError::NoHomeReached { .. }) => {}
+        done => return done,
+    }
+    let starts = with_merged_twins(state, [start]);
+    let graph = Graph::new(state, &starts)?;
+    let ends: BTreeSet<SystemId> = starts.iter().flat_map(|c| [c.low(), c.high()]).collect();
+    let home = |s: SystemId| state.homes.as_ref().is_some_and(|h| h.contains(s));
+    let pinned = |s: SystemId| state.systems.get(&s).is_some_and(|s| s.pinned);
+    let bare: BTreeSet<SystemId> = ends
+        .iter()
+        .copied()
+        .filter(|s| graph.neighbours.get(s).is_none_or(Vec::is_empty) && !home(*s))
+        .collect();
+    let (lone_pins, systems) = bare.into_iter().partition(|s| pinned(*s));
+    let systems: BTreeSet<SystemId> = systems;
+    Ok(Cascade {
+        connections: starts.clone(),
+        lone_pins,
+        surviving_ends: ends.into_iter().filter(|e| !systems.contains(e)).collect(),
+        systems,
+        starts,
+    })
+}
+
+/// Every system reached from a home over open connections: shown and not
+/// collapsed. These are the systems a cascade removal never takes (ADR
+/// 0011), and an EVE-Scout entry touches a map through them (spec #131
+/// §3.1). A pinned system no home reaches, an island, a system reached only
+/// through collapsed connections and a removed system aren't in it; a home
+/// that isn't removed always is.
+pub fn reached_from_homes(state: &MapState) -> BTreeSet<SystemId> {
+    let graph = Graph::new(state, &BTreeSet::new()).expect("there are no starts to check");
+    let homes = state
+        .homes
+        .iter()
+        .flat_map(|h| h.as_slice().iter().copied());
+    let removed = |id: &SystemId| {
+        state
+            .systems
+            .get(id)
+            .is_some_and(|s| s.removed_at.is_some())
+    };
+    let mut reached = graph.reach(homes, Walk::Open, |_| false);
+    reached.retain(|id| !removed(id));
+    reached
+}
+
 /// The connection on the map that claims signature `key`: the shown
 /// connection whose wormhole in the signature's system has its sig ID. A
 /// signature claimed only by a removed or hidden connection has none.
@@ -281,9 +335,10 @@ pub fn founded_on(state: &MapState, key: &SignatureKey) -> Option<ConnectionId> 
 /// What correcting founding signature `key` takes (spec #100 §8): the
 /// cascade removal from the connection founded on it, with the signature's
 /// system as the anchor if no home is reached. When it is re-pointed to
-/// `target`, the walk goes as if the signature's system and `target` were
-/// already joined by an open connection, so `target` and everything it
-/// reaches survive; `None` is "Unknown", with no new connection.
+/// `target`, the signature's system is always an anchor, and the walk goes
+/// as if it and `target` were already joined by an open connection, so
+/// both, and everything they reach, survive; `None` is "Unknown", with no
+/// new connection.
 /// [`CascadeError::NotClaimed`] if no shown connection is founded on `key`.
 pub fn repoint_cascade(
     state: &MapState,
@@ -299,6 +354,12 @@ pub fn repoint_cascade(
     let mut ahead = state.clone();
     if let Some(system) = ahead.systems.get_mut(&target) {
         system.removed_at = None;
+    }
+    // The signature's system stays, even when only the old hole reached
+    // it (an imported Thera, say): it holds the signature, and the new hole
+    // starts there.
+    if let Some(homes) = ahead.homes.as_mut() {
+        homes.add(key.system_id);
     }
     let new = ConnectionId::founded(key.system_id, target, *key)
         .expect("two different systems, and the signature is in one of them");

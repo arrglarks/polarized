@@ -102,6 +102,18 @@ pub async fn rename_map(
     shell.rename_map(map_id, name).await
 }
 
+/// Turns the EVE-Scout import on or off for everyone on the map `map_id`
+/// (spec #131 §9). Off retires every import on the map at once.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_eve_scout_import(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    on: bool,
+) -> Result<(), CommandError> {
+    shell.set_eve_scout_import(map_id, on).await
+}
+
 /// The `characters` topic's current value.
 #[tauri::command]
 #[specta::specta]

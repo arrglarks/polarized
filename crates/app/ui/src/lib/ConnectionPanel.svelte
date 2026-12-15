@@ -5,14 +5,16 @@
     commands,
     type ConnectionLine,
     type EolStage,
+    type EveScoutState,
     type MapId,
     type MassState,
     type WormholeLine,
   } from "./bindings";
   import { clock } from "./clock.svelte";
+  import { checkedText } from "./eveScout";
   import {
     connectionLabel,
-    eolStageText,
+    eolReportText,
     fromLocalInput,
     lifeState,
     lifetimeText,
@@ -23,6 +25,7 @@
   let {
     mapId,
     line,
+    eveScout,
     nameOf,
     onSelectSystem,
     onClose,
@@ -30,6 +33,8 @@
   }: {
     mapId: MapId;
     line: ConnectionLine;
+    /** How fresh EVE-Scout's feed is here: an import's Checked row. */
+    eveScout: EveScoutState;
     nameOf: (systemId: number) => string;
     /** Selects a system, showing its panel: where a conflicted sig's row
      * offers the fix. */
@@ -154,6 +159,18 @@
     </form>
   {/each}
 
+  {#if line.eve_scout_entry !== null}
+    <dl class="source">
+      <dt>Source</dt>
+      <dd>
+        <a href="https://www.eve-scout.com/" target="_blank" rel="noreferrer">EVE-Scout</a>
+        entry {line.eve_scout_entry}
+      </dd>
+      <dt>Checked</dt>
+      <dd>{checkedText(eveScout, clock.now)}</dd>
+    </dl>
+  {/if}
+
   <form class="first-seen" onsubmit={saveFirstSeen}>
     <label>
       First seen
@@ -189,10 +206,7 @@
 
   <ul class="reports">
     {#if line.reported.eol !== null}
-      <li>
-        {eolStageText(line.reported.eol.stage)} reported
-        {when(line.reported.eol.at)}
-      </li>
+      <li>{eolReportText(line.reported.eol, when(line.reported.eol.at))}</li>
     {/if}
     {#if line.reported.mass !== null}
       <li>
@@ -242,6 +256,26 @@
   h3 {
     margin: 0 0 0.3rem;
     font-size: 0.9rem;
+  }
+
+  .source {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 10px;
+    margin: 0;
+    font-size: 0.8rem;
+  }
+
+  .source dt {
+    color: var(--muted);
+  }
+
+  .source dd {
+    margin: 0;
+  }
+
+  .source a {
+    color: var(--es);
   }
 
   .close {

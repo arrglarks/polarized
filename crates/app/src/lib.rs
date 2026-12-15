@@ -21,8 +21,8 @@
 //!
 //! `app` depends on `runtime` for everything about maps, never directly on
 //! `store` or `core`'s storage, on `sde` for static data, which it resolves
-//! into the topics (`map_view.rs`) so the UI holds none, and on `esi` for
-//! characters.
+//! into the topics (`map_view.rs`) so the UI holds none, on `esi` for
+//! characters, and on `eve-scout` for EVE-Scout's feed.
 //!
 //! # EVE SSO client ID
 //!
@@ -76,6 +76,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::resolve_policy_name,
             commands::policy_suggestions,
             commands::rename_map,
+            commands::set_eve_scout_import,
             commands::get_characters,
             commands::login_character,
             commands::cancel_login,
@@ -155,6 +156,8 @@ struct Setup {
     tor: Tor,
     /// How often gated maps re-check.
     recheck: polarized_runtime::RecheckTiming,
+    /// Where EVE-Scout's feed is.
+    eve_scout: polarized_eve_scout::EveScoutConfig,
 }
 
 /// The OS data directory, the real EVE SSO and ESI, and Tor.
@@ -167,6 +170,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         network,
         tor,
         recheck: polarized_runtime::RecheckTiming::Standard,
+        eve_scout: polarized_eve_scout::EveScoutConfig::eve_scout(),
     })
 }
 
@@ -186,6 +190,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         network,
         tor,
         recheck: overrides.recheck(),
+        eve_scout: e2e::eve_scout(),
     })
 }
 
@@ -255,10 +260,12 @@ pub fn run() {
                     network,
                     tor,
                     recheck,
+                    eve_scout,
                 } = setup(os_data_dir).await?;
                 let options = OpenOptions {
                     network,
                     recheck,
+                    eve_scout,
                     ..OpenOptions::default()
                 };
                 let shell = Shell::open_with(data_dir, handle, login, options).await?;
@@ -271,12 +278,14 @@ pub fn run() {
                 tauri::async_runtime::block_on(async move { tor.bootstrap() });
             }
             quit_on_signal(app.handle().clone());
-            // Watch the clipboard for scanner pastes. Find out which logins
-            // still work, without holding up the window, then start polling
-            // ESI for the characters' locations.
+            // Watch the clipboard for scanner pastes and fetch EVE-Scout's
+            // feed. Find out which logins still work, without holding up
+            // the window, then start polling ESI for the characters'
+            // locations.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let shell = handle.state::<Shell<tauri::AppHandle>>();
+                shell.start_eve_scout();
                 shell.watch_clipboard(SystemClipboard::default());
                 shell.check_characters().await;
                 shell.start_polling();

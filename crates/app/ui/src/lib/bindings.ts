@@ -34,6 +34,11 @@ export const commands = {
 	policySuggestions: (options?: InvokeOptions) => __TAURI_INVOKE<PolicyEntity[]>("policy_suggestions", undefined, options),
 	/**  Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes). */
 	renameMap: (mapId: MapId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_map", { mapId, name }, options),
+	/**
+	 *  Turns the EVE-Scout import on or off for everyone on the map `map_id`
+	 *  (spec #131 §9). Off retires every import on the map at once.
+	 */
+	setEveScoutImport: (mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eve_scout_import", { mapId, on }, options),
 	/**  The `characters` topic's current value. */
 	getCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<Characters>("get_characters", undefined, options),
 	/**
@@ -418,6 +423,14 @@ export type ConnectionLine = {
 	 *  `null` when collapsed or when no such end's hole type is known.
 	 */
 	size: Size | null,
+	/**
+	 *  The EVE-Scout entry an imported connection came from, such as
+	 *  `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
+	 *  blue (spec #131 §12.2), with a Source row in its panel (§12.7).
+	 *  `null` for a member's own connection, including one a member
+	 *  re-pointed or added again.
+	 */
+	eve_scout_entry: string | null,
 };
 
 /**  Which connection "Leads to" writes a signature onto (spec #100 §5.2). */
@@ -433,6 +446,27 @@ export type ConnectionPick =
 /**  A new connection, founded on the signature. */
 { kind: "New" };
 
+/**
+ *  One hub's dead ends: the import-only systems (see
+ *  [`SystemCard::import_only`]) whose one connection on the view goes to
+ *  that hub. A hub with none has no group.
+ */
+export type DeadEnds = {
+	/**  The hub, as in [`SystemCard::id`]. */
+	hub: number,
+	/**  The dead ends, ordered by ID. Never empty. */
+	systems: number[],
+	/**
+	 *  How many of them are high-sec, low-sec, null-sec (Pochven counts
+	 *  as null-sec) and wormhole space (any other class): together, all
+	 *  of them.
+	 */
+	hs: number,
+	ls: number,
+	ns: number,
+	wh: number,
+};
+
 /**  A corporation or alliance, named if ESI could say. */
 export type EntityName = {
 	id: number,
@@ -443,6 +477,11 @@ export type EntityName = {
 export type EolReport = {
 	stage: EolStage,
 	at: UtcMillis,
+	/**
+	 *  The import wrote it for a scout's EOL on EVE-Scout (spec #131 §5.3),
+	 *  not a member.
+	 */
+	by_eve_scout: boolean,
 };
 
 /**  The stage of end of life a wormhole was seen at in game. */
@@ -505,6 +544,48 @@ export type EstimateTimes = {
 	expires_at: UtcMillis,
 };
 
+/**
+ *  EVE-Scout's feed on this installation, in the [`Installation`] topic:
+ *  how fresh it is, and whether the header chip shows that as a danger
+ *  (spec #131 §12.4). On a map with the import off the chip reads "off"
+ *  and is never a danger, whatever this says.
+ */
+export type EveScoutFeed = {
+	state: EveScoutState,
+	/**
+	 *  The feed isn't reached: every fetch since launch failed, or the last
+	 *  good one is 2 or more missed polls ago.
+	 */
+	danger: boolean,
+};
+
+/**
+ *  Whether the map imports EVE-Scout's feed, shared by every member.
+ *  `set_eve_scout_import(map_id, on)` flips it for everyone.
+ */
+export type EveScoutImport = {
+	on: boolean,
+	/**
+	 *  When a member last flipped it ("Turned off 2 h ago"); `null` if
+	 *  nobody ever has (it is on).
+	 */
+	changed_at: UtcMillis | null,
+};
+
+/**  How fresh EVE-Scout's feed is, in [`EveScoutFeed`]. */
+export type EveScoutState = 
+/**  No fetch has finished since launch. */
+{ kind: "Checking" } | 
+/**  The last good fetch was at `fetched_at`. */
+{ kind: "Fresh"; fetched_at: UtcMillis } | 
+/**  Every fetch since launch failed; `failure` is the last one's. */
+{ kind: "NotReached"; failure: FeedFailure } | 
+/**
+ *  The last good fetch, at `fetched_at`, is 2 or more missed polls ago.
+ *  `failure` is the last one's. Other members may still be importing.
+ */
+{ kind: "Stale"; fetched_at: UtcMillis; failure: FeedFailure };
+
 /**  The far end of a claimed signature's connection. */
 export type FarEnd = {
 	/**  The connection, as in [`ConnectionLine::id`]. */
@@ -534,6 +615,17 @@ export type FarSystem = {
 	label: string | null,
 	home: boolean,
 };
+
+/**  Why a fetch of EVE-Scout's feed failed. */
+export type FeedFailure = { kind: "TimedOut" } | 
+/**  The connection failed. */
+{ kind: "Unreachable" } | 
+/**  A non-2xx status. */
+{ kind: "Status"; code: number } | 
+/**  Not the entry list. */
+{ kind: "Junk" } | 
+/**  An empty list. */
+{ kind: "Empty" };
 
 /**  One of a peer's gate characters, named if ESI could say. */
 export type GateCharacterLine = {
@@ -621,6 +713,11 @@ export type Installation = {
 	 *  only reached once it is `Ready`.
 	 */
 	tor: TorState,
+	/**
+	 *  How fresh EVE-Scout's feed is on this installation, for the header
+	 *  chip. Local: never stored in a map.
+	 */
+	eve_scout: EveScoutFeed,
 };
 
 /**  What a pasted invite is for, shown in the join dialog before joining. */
@@ -780,6 +877,18 @@ export type MapView = {
 	 *  `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
 	 */
 	classes: string[],
+	/**
+	 *  Each EVE-Scout hub's dead ends, ordered by hub (spec #131 §12.3).
+	 *  Folded into one group card per hub is the shared default, the same
+	 *  for every member; a viewer may unfold one on their own screen only,
+	 *  like pan and zoom, which changes nothing in the map.
+	 */
+	dead_ends: DeadEnds[],
+	/**
+	 *  The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
+	 *  menu's checkbox, and the header chip reads "off" while it is off.
+	 */
+	eve_scout_import: EveScoutImport,
 };
 
 /**
@@ -1321,6 +1430,18 @@ export type SystemCard = {
 	notes: string | null,
 	home: boolean,
 	pinned: boolean,
+	/**
+	 *  Whether an imported connection on the view is founded on one of its
+	 *  signatures: an EVE-Scout hub, such as Thera or Turnur, or any hub
+	 *  the feed adds (spec #131 §12.1). Never dimmed, and badged.
+	 */
+	hub: boolean,
+	/**
+	 *  Whether it is on the map only through imports: every connection the
+	 *  view shows at it is imported, and it isn't a home, a pin or a hub.
+	 *  Dimmed with the imports (spec #131 §12.2).
+	 */
+	import_only: boolean,
 	/**  The system's signatures, ordered by sig ID. */
 	signatures: SignatureLine[],
 	/**

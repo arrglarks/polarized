@@ -7,17 +7,18 @@ use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
     PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, TargetClass,
     Timestamp, Wormhole, cascade_removal, check_lead_to, claimants, claimed_by, classify,
-    conflict_cascade, effective_class, hole_type_class, is_claimed, is_conflicting, is_listed,
-    is_shown, merged_connection, merged_twin, missing_cascade, open_connections, repoint_cascade,
-    signature_cascade, signature_expires_at, sparing_signatures, unknown_systems,
+    conflict_cascade, effective_class, entry_of, eve_scout_actor, hole_type_class, is_claimed,
+    is_conflicting, is_listed, is_shown, merged_connection, merged_twin, missing_cascade,
+    open_connections, repoint_cascade, signature_cascade, signature_expires_at, sparing_signatures,
+    unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
-    Claimant, ConnectionLine, EolReport, EstimateTimes, FarEnd, FarSystem, HoleTypeDetails,
-    KeepChoice, Kilograms, MapView, MassReport, OpenConnection, PastePreview, RemovalPreview,
-    RepointPreview, Reported, SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit,
-    UnknownSystem, UtcMillis, WormholeLine,
+    Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, EveScoutImport, FarEnd,
+    FarSystem, HoleTypeDetails, KeepChoice, Kilograms, MapView, MassReport, OpenConnection,
+    PastePreview, RemovalPreview, RepointPreview, Reported, SeenReports, SignatureLine, Size,
+    Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -91,17 +92,20 @@ pub(crate) fn build(
             card
         })
         .collect::<Vec<_>>();
-    let selected = selected
-        .filter(|id| systems.iter().any(|s| s.id == id.0))
-        .map(|id| id.0);
-    let connections = state
+    let shown: Vec<Connection> = state
         .connections
         .values()
         .filter(|c| is_shown(state, c))
         // A bare connection merged with its twin shows as the twin (ADR 0010).
         .filter(|c| is_listed(state, &c.id))
-        .map(|c| connection_line(state, &as_shown(state, c)))
+        .map(|c| as_shown(state, c))
         .collect();
+    let systems = mark_imports(systems, &shown);
+    let dead_ends = dead_ends(&systems, &shown);
+    let connections = shown.iter().map(|c| connection_line(state, c)).collect();
+    let selected = selected
+        .filter(|id| systems.iter().any(|s| s.id == id.0))
+        .map(|id| id.0);
     let unknowns = unknown_systems(state)
         .filter(|sig| systems.iter().any(|s| s.id == sig.system_id.0))
         .map(unknown_system)
@@ -117,6 +121,11 @@ pub(crate) fn build(
         removal: None,
         prompts: Vec::new(),
         classes: TargetClass::all().map(TargetClass::short_name).collect(),
+        dead_ends,
+        eve_scout_import: EveScoutImport {
+            on: state.eve_scout_import.on,
+            changed_at: state.eve_scout_import.changed_at.map(UtcMillis::from),
+        },
     }
 }
 
@@ -370,6 +379,73 @@ fn conflict(state: &MapState, homes: &[SystemId], key: &SignatureKey) -> Vec<Cla
         .collect()
 }
 
+/// `systems` with EVE-Scout's hubs and import-only systems marked, from
+/// the connections the view shows (spec #131 §12.1, §12.2). A hub is a
+/// system an import is founded in (on its hub-side signature, ADR 0010),
+/// so any hub the feed adds is one. An import-only system has at least one
+/// shown connection, all of them imports, and is no home, pin or hub.
+fn mark_imports(mut systems: Vec<SystemCard>, shown: &[Connection]) -> Vec<SystemCard> {
+    let mut hubs = BTreeSet::new();
+    let mut imported_at = BTreeSet::new();
+    let mut ordinary_at = BTreeSet::new();
+    for c in shown {
+        let ends = [c.id.low().0, c.id.high().0];
+        if entry_of(c).is_some() {
+            imported_at.extend(ends);
+            hubs.extend(c.id.founding_signature().map(|k| k.system_id.0));
+        } else {
+            ordinary_at.extend(ends);
+        }
+    }
+    for card in &mut systems {
+        card.hub = hubs.contains(&card.id);
+        card.import_only = imported_at.contains(&card.id)
+            && !ordinary_at.contains(&card.id)
+            && !(card.hub || card.home || card.pinned);
+    }
+    systems
+}
+
+/// Each hub's dead ends among `systems`, marked by [`mark_imports`]: the
+/// import-only systems whose one connection in `shown` goes to a hub
+/// (spec #131 §12.3), grouped by hub and ordered by hub.
+fn dead_ends(systems: &[SystemCard], shown: &[Connection]) -> Vec<DeadEnds> {
+    let hubs: BTreeSet<u32> = systems.iter().filter(|s| s.hub).map(|s| s.id).collect();
+    let mut groups: BTreeMap<u32, DeadEnds> = BTreeMap::new();
+    // `systems` is ordered by ID, so each group's systems are too.
+    for card in systems.iter().filter(|s| s.import_only) {
+        let mut far = shown
+            .iter()
+            .filter(|c| c.id.low().0 == card.id || c.id.high().0 == card.id)
+            .map(|c| other_end(c.id, SystemId(card.id)).0);
+        let (Some(hub), None) = (far.next(), far.next()) else {
+            continue;
+        };
+        if !hubs.contains(&hub) {
+            continue;
+        }
+        let group = groups.entry(hub).or_insert_with(|| DeadEnds {
+            hub,
+            systems: Vec::new(),
+            hs: 0,
+            ls: 0,
+            ns: 0,
+            wh: 0,
+        });
+        group.systems.push(card.id);
+        let class = Sde::embedded()
+            .system(SystemId(card.id))
+            .and_then(|s| s.class);
+        *match class {
+            Some(TargetClass::HighSec) => &mut group.hs,
+            Some(TargetClass::LowSec) => &mut group.ls,
+            Some(TargetClass::NullSec | TargetClass::Pochven) => &mut group.ns,
+            _ => &mut group.wh,
+        } += 1;
+    }
+    groups.into_values().collect()
+}
+
 /// The connection `c` is shown as: merged with its twin if the view merges them
 /// (ADR 0010), else `c` itself.
 fn as_shown(state: &MapState, c: &Connection) -> Connection {
@@ -405,6 +481,7 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
         },
         estimate,
         size: polarized_runtime::connection_size(c, Sde::embedded()).map(Size::from),
+        eve_scout_entry: entry_of(c).map(|id| id.to_string()),
     }
 }
 
@@ -454,6 +531,7 @@ fn eol_report(r: &polarized_runtime::Report<polarized_runtime::EolStage>) -> Eol
     EolReport {
         stage: r.value.into(),
         at: r.at.into(),
+        by_eve_scout: r.by == eve_scout_actor(),
     }
 }
 
@@ -629,6 +707,8 @@ fn card(id: SystemId) -> SystemCard {
         notes: None,
         home: false,
         pinned: false,
+        hub: false,
+        import_only: false,
         signatures: Vec::new(),
         offered_for_removal: Vec::new(),
     };
@@ -670,8 +750,8 @@ mod tests {
     //! and of unknown systems (ADR 0009).
 
     use polarized_core::{
-        ActorId, EolStage, Homes, MapDocument, MapName, Repoint, ScanGroup, Signature,
-        SignatureGroup, System,
+        ActorId, Entry, EntryId, EolStage, Homes, MapDocument, MapName, Repoint, ScanGroup,
+        Signature, SignatureGroup, System,
     };
 
     use super::*;
@@ -1041,6 +1121,7 @@ mod tests {
             Some(EolReport {
                 stage: crate::topic::EolStage::Eol4h,
                 at: Timestamp(5_000).into(),
+                by_eve_scout: false,
             })
         );
         assert_eq!(
@@ -1095,6 +1176,38 @@ mod tests {
     }
 
     #[test]
+    fn an_eol_report_by_eve_scout_says_so() {
+        let mut doc = chain();
+        let entry = polarized_core::Entry {
+            id: polarized_core::EntryId(7),
+            hub: SystemId(31000005),
+            hub_sig: SigId::parse("ABC-123").unwrap(),
+            far: A,
+            far_sig: SigId::parse("XYZ-789").unwrap(),
+            wh_type: HoleType::parse("Q063").unwrap(),
+            exits_outward: true,
+            created_at: T,
+            updated_at: T,
+            // A scout moved it 16 h early.
+            expires_at: Timestamp(T.0 + HOUR),
+            lifetime: std::time::Duration::from_secs(16 * 3600),
+        };
+        doc.import_eve_scout(&[entry], T).unwrap();
+        doc.report_eol(id(HOME, A), EolStage::Eol4h, T).unwrap();
+
+        let v = view(&doc, None);
+        let eol = |a: SystemId| {
+            v.connections
+                .iter()
+                .find(|c| c.a == a.0 || c.b == a.0)
+                .and_then(|c| c.reported.eol)
+                .map(|r| r.by_eve_scout)
+        };
+        assert_eq!(eol(SystemId(31000005)), Some(true));
+        assert_eq!(eol(HOME), Some(false), "a member's report");
+    }
+
+    #[test]
     fn an_eol_1h_report_on_a_signature_is_sent_with_its_stage_and_expires_it_an_hour_later() {
         let mut doc = chain();
         add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
@@ -1109,6 +1222,7 @@ mod tests {
             Some(EolReport {
                 stage: crate::topic::EolStage::Eol1h,
                 at: Timestamp(T.0 + HOUR).into(),
+                by_eve_scout: false,
             })
         );
         assert_eq!(u.expires_at, Timestamp(T.0 + 2 * HOUR).into());
@@ -1134,6 +1248,7 @@ mod tests {
             Some(EolReport {
                 stage: crate::topic::EolStage::Eol4h,
                 at: Timestamp(T.0 + HOUR).into(),
+                by_eve_scout: false,
             })
         );
 
@@ -1262,6 +1377,7 @@ mod tests {
             Some(EolReport {
                 stage: crate::topic::EolStage::Eol1h,
                 at: Timestamp(T.0 + 2 * HOUR).into(),
+                by_eve_scout: false,
             })
         );
         assert_eq!(
@@ -1399,6 +1515,7 @@ mod tests {
             Some(EolReport {
                 stage: crate::topic::EolStage::Eol4h,
                 at: Timestamp(6_000).into(),
+                by_eve_scout: false,
             })
         );
         // HOME (31000709) is the high end, C (30000142) the low one.
@@ -1492,5 +1609,249 @@ mod tests {
 
     fn card_of(view: &MapView, id: SystemId) -> &SystemCard {
         view.systems.iter().find(|s| s.id == id.0).unwrap()
+    }
+
+    // EVE-Scout imports (spec #131 §12.2, §12.7).
+
+    const THERA: SystemId = SystemId(31000005);
+    const TURNUR: SystemId = SystemId(30002086);
+    const D: SystemId = SystemId(30002187);
+
+    /// Entry `id` from `hub`'s `hub_sig` to `far`'s `far_sig`.
+    fn entry(id: u64, hub: SystemId, hub_sig: &str, far: SystemId, far_sig: &str) -> Entry {
+        Entry {
+            id: EntryId(id),
+            hub,
+            hub_sig: SigId::parse(hub_sig).unwrap(),
+            far,
+            far_sig: SigId::parse(far_sig).unwrap(),
+            wh_type: hole("Q063"),
+            exits_outward: true,
+            created_at: T,
+            updated_at: T,
+            expires_at: Timestamp(100_000_000),
+            lifetime: std::time::Duration::from_secs(16 * 3600),
+        }
+    }
+
+    /// HOME - A as a member's chain, then Thera's entry 7 into A and its
+    /// entry 8 out to D: Thera is the hub, D a dead end of it.
+    fn imported() -> MapDocument {
+        let mut doc = chain();
+        doc.import_eve_scout(
+            &[
+                entry(7, THERA, "ABC-123", A, "DEF-456"),
+                entry(8, THERA, "GHI-789", D, "JKL-012"),
+            ],
+            T,
+        )
+        .unwrap();
+        doc
+    }
+
+    fn line_between(view: &MapView, a: SystemId, b: SystemId) -> &ConnectionLine {
+        match lines_between(view, a, b)[..] {
+            [line] => line,
+            ref lines => panic!("{} lines between {a} and {b}", lines.len()),
+        }
+    }
+
+    #[test]
+    fn an_import_is_sent_with_its_eve_scout_entry_and_a_member_connection_without() {
+        let v = view(&imported(), None);
+        assert_eq!(
+            line_between(&v, THERA, A).eve_scout_entry.as_deref(),
+            Some("7")
+        );
+        assert_eq!(
+            line_between(&v, THERA, D).eve_scout_entry.as_deref(),
+            Some("8")
+        );
+        assert_eq!(line_between(&v, HOME, A).eve_scout_entry, None);
+    }
+
+    #[test]
+    fn a_hub_is_a_system_an_import_is_founded_in() {
+        let v = view(&imported(), None);
+        assert!(card_of(&v, THERA).hub);
+        for s in [HOME, A, D] {
+            assert!(!card_of(&v, s).hub, "{s} isn't a hub");
+        }
+    }
+
+    #[test]
+    fn any_hub_the_feed_names_is_a_hub_and_a_hub_without_imports_is_not() {
+        let mut doc = chain();
+        doc.put_system(&System::new(THERA, T)).unwrap();
+        doc.add_connection(C, THERA, T).unwrap();
+        doc.import_eve_scout(&[entry(9, TURNUR, "ABC-123", B, "DEF-456")], T)
+            .unwrap();
+        let v = view(&doc, None);
+        assert!(card_of(&v, TURNUR).hub);
+        assert!(!card_of(&v, THERA).hub, "only a member's connection");
+    }
+
+    #[test]
+    fn a_system_on_the_map_only_through_imports_is_import_only() {
+        let v = view(&imported(), None);
+        assert!(card_of(&v, D).import_only);
+        for s in [HOME, A, B, C] {
+            assert!(!card_of(&v, s).import_only, "{s} has a member's connection");
+        }
+        assert!(!card_of(&v, THERA).import_only, "a hub never is");
+    }
+
+    #[test]
+    fn a_pinned_system_or_one_with_a_member_connection_is_not_import_only() {
+        let mut doc = imported();
+        doc.set_pinned(D, true).unwrap();
+        assert!(!card_of(&view(&doc, None), D).import_only);
+
+        let mut doc = imported();
+        doc.add_connection(C, D, T).unwrap();
+        assert!(!card_of(&view(&doc, None), D).import_only);
+    }
+
+    #[test]
+    fn a_connection_without_a_source_between_a_hub_and_a_system_is_ordinary() {
+        let mut doc = imported();
+        // A member's own hole from Thera, as a re-point or re-add leaves it.
+        doc.add_connection(THERA, C, T).unwrap();
+        let v = view(&doc, None);
+        assert_eq!(line_between(&v, THERA, C).eve_scout_entry, None);
+        assert!(!card_of(&v, C).import_only);
+    }
+
+    // Dead ends folded into one group card per hub (spec #131 §12.3).
+
+    const LS: SystemId = SystemId(30000012);
+    const NS: SystemId = SystemId(30000208);
+    const WH: SystemId = SystemId(31000880);
+    const LS2: SystemId = SystemId(30005000);
+
+    /// `imported()` plus Thera's dead ends in LS, NS and WH, and Turnur
+    /// brought in by its entry into A, with one dead end in LS2.
+    fn fanned() -> MapDocument {
+        let mut doc = imported();
+        doc.import_eve_scout(
+            &[
+                entry(10, THERA, "AAA-100", LS, "BBB-100"),
+                entry(11, THERA, "AAA-200", NS, "BBB-200"),
+                entry(12, THERA, "AAA-300", WH, "BBB-300"),
+                entry(13, TURNUR, "AAA-400", A, "BBB-400"),
+                entry(14, TURNUR, "AAA-500", LS2, "BBB-500"),
+            ],
+            T,
+        )
+        .unwrap();
+        doc
+    }
+
+    fn group(view: &MapView, hub: SystemId) -> Option<&DeadEnds> {
+        view.dead_ends.iter().find(|g| g.hub == hub.0)
+    }
+
+    #[test]
+    fn each_hubs_dead_ends_form_one_group_with_a_count_per_class() {
+        let v = view(&fanned(), None);
+        assert_eq!(
+            v.dead_ends,
+            vec![
+                DeadEnds {
+                    hub: TURNUR.0,
+                    systems: vec![LS2.0],
+                    hs: 0,
+                    ls: 1,
+                    ns: 0,
+                    wh: 0,
+                },
+                DeadEnds {
+                    hub: THERA.0,
+                    systems: vec![LS.0, NS.0, D.0, WH.0],
+                    hs: 1,
+                    ls: 1,
+                    ns: 1,
+                    wh: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_map_without_imports_has_no_dead_ends() {
+        assert_eq!(view(&chain(), None).dead_ends, Vec::new());
+    }
+
+    #[test]
+    fn two_members_importing_the_same_feed_see_the_same_groups() {
+        let mut ours = chain();
+        let mut theirs = MapDocument::load(ours.id(), ActorId(vec![2; 16]), &ours.save()).unwrap();
+        let feed = [
+            entry(7, THERA, "ABC-123", A, "DEF-456"),
+            entry(8, THERA, "GHI-789", D, "JKL-012"),
+            entry(10, THERA, "AAA-100", LS, "BBB-100"),
+        ];
+        ours.import_eve_scout(&feed, T).unwrap();
+        theirs.import_eve_scout(&feed, T).unwrap();
+        ours.load_incremental(&theirs.save()).unwrap();
+        theirs.load_incremental(&ours.save()).unwrap();
+        let groups = view(&ours, None).dead_ends;
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].systems, vec![LS.0, D.0]);
+        assert_eq!(view(&theirs, None).dead_ends, groups);
+    }
+
+    #[test]
+    fn the_groups_are_the_same_whatever_is_selected() {
+        let doc = fanned();
+        assert_eq!(view(&doc, Some(D)).dead_ends, view(&doc, None).dead_ends);
+    }
+
+    #[test]
+    fn a_dead_end_with_a_second_connection_leaves_the_group() {
+        let mut doc = fanned();
+        doc.add_connection(C, D, T).unwrap();
+        let v = view(&doc, None);
+        assert!(!group(&v, THERA).unwrap().systems.contains(&D.0));
+        assert_eq!(group(&v, THERA).unwrap().hs, 0);
+
+        // A second import keeps it import-only but no dead end.
+        let mut doc = fanned();
+        doc.import_eve_scout(&[entry(15, TURNUR, "AAA-600", WH, "BBB-600")], T)
+            .unwrap();
+        let v = view(&doc, None);
+        assert!(card_of(&v, WH).import_only);
+        assert_eq!(group(&v, THERA).unwrap().systems, vec![LS.0, NS.0, D.0]);
+        assert_eq!(group(&v, TURNUR).unwrap().systems, vec![LS2.0]);
+    }
+
+    #[test]
+    fn a_dead_end_that_becomes_a_home_or_pin_leaves_the_group() {
+        let mut doc = fanned();
+        doc.set_pinned(D, true).unwrap();
+        assert!(
+            !group(&view(&doc, None), THERA)
+                .unwrap()
+                .systems
+                .contains(&D.0)
+        );
+
+        let mut doc = fanned();
+        let mut homes = Homes::new(HOME);
+        homes.add(D);
+        doc.set_homes(&homes).unwrap();
+        assert!(
+            !group(&view(&doc, None), THERA)
+                .unwrap()
+                .systems
+                .contains(&D.0)
+        );
+    }
+
+    #[test]
+    fn a_hub_left_without_dead_ends_has_no_group() {
+        let mut doc = fanned();
+        doc.add_connection(C, LS2, T).unwrap();
+        assert_eq!(group(&view(&doc, None), TURNUR), None);
     }
 }
