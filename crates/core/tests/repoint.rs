@@ -129,6 +129,44 @@ fn re_pointing_removes_the_old_hole_keeps_the_signature_and_names_the_new_system
 }
 
 #[test]
+fn re_pointing_a_signature_reached_only_through_its_old_hole_keeps_its_system() {
+    // Home H – T, and S's signature XYZ-789 founds S – T: S is reached only
+    // over the hole being re-pointed. Re-pointing it to X keeps S (it holds
+    // the signature, and the new hole starts there) and takes only the old
+    // hole.
+    let mut doc = MapDocument::create(
+        MapId([3; 16]),
+        MapName::new("Chain".into()).unwrap(),
+        ActorId(vec![1; 16]),
+    );
+    doc.add_system(H, t(1_000)).unwrap();
+    doc.set_homes(&Homes::new(H)).unwrap();
+    doc.add_system(T, t(1_000)).unwrap();
+    doc.add_connection(H, T, t(1_000)).unwrap();
+    doc.add_system(S, t(1_000)).unwrap();
+    let xyz = key(S, "XYZ-789");
+    doc.upsert_signature(&wormhole_sig(xyz, 2_000)).unwrap();
+    let founded = doc.name_unknown_system(&xyz, T, t(3_000)).unwrap();
+
+    let cascade = repoint_cascade(&doc.state().unwrap(), &xyz, Some(X)).unwrap();
+    assert!(cascade.systems.is_empty(), "{:?}", cascade.systems);
+    assert_eq!(cascade.connections, [founded].into());
+
+    doc.repoint_founding(&xyz, to(X), t(9_000))
+        .unwrap()
+        .unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.connections[&founded].removed_at, Some(t(9_000)));
+    for s in [H, T, S, X] {
+        assert_eq!(state.systems[&s].removed_at, None, "{s}");
+    }
+    let new = ConnectionId::founded(S, X, xyz).unwrap();
+    assert_eq!(state.connections[&new].removed_at, None);
+    assert_eq!(founded_on(&state, &xyz), Some(new));
+}
+
+#[test]
 fn choosing_unknown_removes_the_old_hole_and_brings_the_unknown_system_back() {
     let mut c = chain();
 
