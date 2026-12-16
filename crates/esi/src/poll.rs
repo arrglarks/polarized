@@ -51,7 +51,9 @@
 //! ship in the same poll, whatever [`SHIP_INTERVAL`] says. If the ship's
 //! cache hasn't expired yet, ESI would only repeat the answer on hand, which
 //! may be from before the change, so the jump waits (at most ESI's 5 s cache
-//! time) until the ship can be asked again, and is reported then.
+//! time) until the ship can be asked again, and is reported then. If it
+//! can't be asked on time, the change of system is dropped, as after any gap
+//! in polling.
 //!
 //! ESI can't tell a respawn from a pilot in a capsule who jumps and docks
 //! within one location poll: that is flagged as a respawn too (#274).
@@ -183,8 +185,9 @@ struct Track {
     location: Cached<Location>,
     ship: Cached<Ship>,
     /// A docked change of system waiting for a ship answer asked after it,
-    /// to tell whether it was a respawn.
-    unsettled: Option<Jump>,
+    /// to tell whether it was a respawn, and the time by which that answer
+    /// must be asked for it to count.
+    unsettled: Option<(Jump, SystemTime)>,
     /// After a 429 or a failure, this character waits until then.
     retry_at: Option<SystemTime>,
 }
@@ -430,7 +433,8 @@ impl Poller {
                     respawned: false,
                 };
                 if after.docked() {
-                    track.unsettled = Some(jump);
+                    let askable = track.ship.expires.map_or(now, |e| e.max(now));
+                    track.unsettled = Some((jump, askable + JUMP_GAP_SLACK));
                     jumps.extend(track.settle(&mut ask).await?);
                 } else {
                     jumps.push(jump);
@@ -452,11 +456,18 @@ impl Track {
     /// Settles the [`unsettled`](Self::unsettled) jump, if any, by asking
     /// for the ship, once its cache has expired so the answer can't be from
     /// before the change of system. Returns the jump, flagged as a respawn
-    /// if the character is in a capsule.
+    /// if the character is in a capsule. If the ship couldn't be asked on
+    /// time (a failure, a pause, the character offline), a later answer says
+    /// nothing about the change, which is then dropped like any change of
+    /// system after a gap in polling.
     async fn settle(&mut self, ask: &mut Ask<'_>) -> Result<Option<Jump>, Failure> {
-        let Some(jump) = self.unsettled else {
+        let Some((jump, deadline)) = self.unsettled else {
             return Ok(None);
         };
+        if ask.now > deadline {
+            self.unsettled = None;
+            return Ok(None);
+        }
         if !self.ship.due(ask.now, Duration::ZERO) {
             return Ok(None);
         }

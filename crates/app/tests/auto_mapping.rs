@@ -17,6 +17,10 @@ const JITA: u32 = 30000142;
 /// A gate neighbour of Jita.
 const PERIMETER: u32 = 30000144;
 const J123555: u32 = 31000709;
+const J105443: u32 = 31000007;
+const CAPSULE: u32 = 670;
+/// An Upwell structure in J105443.
+const CITADEL: u64 = 1_035_466_617_946;
 
 /// Records every push, in order.
 #[derive(Default)]
@@ -352,9 +356,6 @@ async fn going_offline_shows_on_the_characters_topic() {
     shell.shutdown().await;
 }
 
-/// A Home wormhole of ours, other than J123555.
-const J105443: u32 = 31000007;
-
 #[tokio::test]
 async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     let tmp = tempfile::tempdir().unwrap();
@@ -374,8 +375,8 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     // Podded: wakes up in a capsule in a citadel in the other home.
     setup.sso.update_character(ARR, |p| {
         p.solar_system_id = J105443;
-        p.station_id = Some(1_035_466_617_946);
-        p.ship_type_id = 670;
+        p.station_id = Some(CITADEL);
+        p.ship_type_id = CAPSULE;
     });
     shell
         .poll_characters_at(start + Duration::from_secs(5))
@@ -385,6 +386,8 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     let view = shell.get_active_map_view().await.unwrap().map.unwrap();
     assert_eq!(view.selected, Some(J105443));
     assert_eq!(connections(&shell, &corp).await, vec![]);
+    let view = shell.get_active_map_view().await.unwrap().map.unwrap();
+    assert_eq!(view.systems.len(), 0, "{:?}", view.systems);
 
     // Undocks and jumps out through a hole: that is mapped.
     setup.sso.update_character(ARR, |p| {

@@ -77,10 +77,9 @@ pub use characters::{CharacterState, CharacterStatus, Characters, LoginPhase, To
 pub use gate::{GateSession, GateTokenError, GateVerifier};
 pub use keychain::{Keychain, KeychainError, OsKeychain};
 pub use poll::{
-    Affiliation, Affiliations, CAPSULE_TYPE_IDS, COMPATIBILITY_DATE, DEFAULT_RETRY,
-    DOCKED_LOCATION_INTERVAL, ERROR_LIMIT_FLOOR, Entity, EntityKind, EsiConfig, Jump,
-    LOCATION_INTERVAL, MAX_AFFILIATION_IDS, ONLINE_INTERVAL, Polled, Poller, Presence,
-    PublicEsiError, SHIP_INTERVAL,
+    Affiliation, Affiliations, COMPATIBILITY_DATE, DEFAULT_RETRY, DOCKED_LOCATION_INTERVAL,
+    ERROR_LIMIT_FLOOR, Entity, EntityKind, EsiConfig, Jump, LOCATION_INTERVAL, MAX_AFFILIATION_IDS,
+    ONLINE_INTERVAL, Polled, Poller, Presence, PublicEsiError, SHIP_INTERVAL,
 };
 pub use sso::{
     Browser, CALLBACK_PORT, CLIENT_ID_ENV, LOGIN_TIMEOUT, LoginError, REGISTERED_CLIENT_ID,
