@@ -58,6 +58,21 @@
     );
   }
 
+  // The possible hole types (#257): the first few as chips, the rest
+  // behind "+N more".
+  const SHOWN = 6;
+  let expanded = $state(false);
+  const possible = $derived(unknown.possible_hole_types ?? []);
+  const chips = $derived(expanded ? possible : possible.slice(0, SHOWN));
+
+  // A pick is the ordinary hole type edit, exactly as typing it.
+  function pick(code: string) {
+    holeType = code;
+    run(() =>
+      commands.setSignatureHole(mapId, unknown.system, unknown.sig_id, code),
+    );
+  }
+
   // The class set by hand (#171): "" is "not known", which clears it.
   function setClass(event: Event) {
     const value = (event.currentTarget as HTMLSelectElement).value;
@@ -114,6 +129,28 @@
     </label>
     <button type="submit">Save</button>
   </form>
+
+  {#if possible.length > 0}
+    <div class="chips" aria-label="Possible hole types">
+      <span class="muted">{possible.length} possible:</span>
+      {#each chips as p (p.code)}
+        <button
+          type="button"
+          class="chip"
+          class:static={p.is_static}
+          title={p.is_static ? `${p.code}, static` : p.code}
+          onclick={() => pick(p.code)}
+        >
+          {#if p.is_static}★{/if}{p.code}
+        </button>
+      {/each}
+      {#if !expanded && possible.length > SHOWN}
+        <button type="button" class="more" onclick={() => (expanded = true)}>
+          +{possible.length - SHOWN} more
+        </button>
+      {/if}
+    </div>
+  {/if}
 
   <!-- While the hole type gives a class or size, that one counts: shown,
        and not set here. -->
@@ -265,6 +302,44 @@
   .class-size {
     display: flex;
     gap: 0.6rem;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.85rem;
+  }
+
+  .muted {
+    color: var(--muted);
+  }
+
+  .chip {
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 1px 8px;
+    background: var(--bg);
+    font-family: ui-monospace, monospace;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+
+  .chip.static {
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .more {
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--accent);
+    text-decoration: underline;
+    font-size: 0.85rem;
+    cursor: pointer;
   }
 
   select {

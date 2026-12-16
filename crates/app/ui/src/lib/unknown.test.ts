@@ -19,6 +19,7 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
     estimate: null,
     size: null,
     size_from_hole_type: false,
+    possible_hole_types: [],
     ...over,
   };
 }

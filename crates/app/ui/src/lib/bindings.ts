@@ -1149,6 +1149,17 @@ export type PolicyName = {
 	name: string | null,
 };
 
+/**  One of a wormhole's possible hole types (#257), offered as a chip. */
+export type PossibleHoleType = {
+	/**  The hole type, such as `N062` or `K162`. */
+	code: string,
+	/**
+	 *  Whether it counts as a static of the wormhole's system (★): one of
+	 *  its statics, or a `K162` a static of the far system could pair with.
+	 */
+	is_static: boolean,
+};
+
 /**
  *  Topic `presence`: who is where in the active map. Our own characters
  *  switched on for it, from ESI polling, and the characters its peers share
@@ -1545,6 +1556,13 @@ export type UnknownSystem = {
 	 *  hand: the panel's size control is disabled.
 	 */
 	size_from_hole_type: boolean,
+	/**
+	 *  The hole types the wormhole can still be, given what is known about
+	 *  it (#257), ranked: the system's statics first, then `K162`, then by
+	 *  the class each leads into, then by code. `null` while a type is
+	 *  entered; empty when no type fits.
+	 */
+	possible_hole_types: PossibleHoleType[] | null,
 };
 
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */

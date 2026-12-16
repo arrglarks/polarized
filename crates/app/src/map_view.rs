@@ -9,16 +9,16 @@ use polarized_runtime::{
     Timestamp, Wormhole, cascade_removal, check_lead_to, claimants, claimed_by, classify,
     conflict_cascade, effective_class, entry_of, eve_scout_actor, hole_type_class, hole_type_size,
     is_claimed, is_conflicting, is_listed, is_shown, merged_connection, merged_twin,
-    missing_cascade, open_connections, pair_hole_type_size, repoint_cascade, signature_cascade,
-    signature_expires_at, sparing_signatures, unknown_systems,
+    missing_cascade, narrow_signature, open_connections, pair_hole_type_size, repoint_cascade,
+    signature_cascade, signature_expires_at, sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
     Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, EveScoutImport, FarEnd,
     FarSystem, HoleTypeDetails, KeepChoice, Kilograms, MapView, MassReport, OpenConnection,
-    PastePreview, RemovalPreview, RepointPreview, Reported, SeenReports, SignatureLine, Size,
-    Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
+    PastePreview, PossibleHoleType, RemovalPreview, RepointPreview, Reported, SeenReports,
+    SignatureLine, Size, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -506,6 +506,16 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
         estimate,
         size: polarized_runtime::signature_size(sig, sde).map(Size::from),
         size_from_hole_type: hole_type_size(sig, sde).is_some(),
+        possible_hole_types: sig.hole_type.is_none().then(|| {
+            narrow_signature(sig, sde).ends[0]
+                .possible
+                .iter()
+                .map(|p| PossibleHoleType {
+                    code: p.hole_type.to_string(),
+                    is_static: p.is_static,
+                })
+                .collect()
+        }),
     }
 }
 
