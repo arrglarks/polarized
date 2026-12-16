@@ -51,7 +51,10 @@
 //! the newest one this installation saw listing it ([`Listings`]);
 //! [`MapDocument::retire_eve_scout`] writes ADR 0011's removal for each,
 //! with `/source_dismissed_at`. The import never clears a `removed_at`, so
-//! a stale copy can't bring a retired import back.
+//! a stale copy can't bring a retired import back. In the same edit, the
+//! signatures it leaves in systems still shown go if only removed imports
+//! claim them and no member edited or pasted over them (#288), as a far-side touch cleans
+//! a removed hub's (§8.4); a re-listing writes the hub signature again.
 //!
 //! [`MapDocument::retire_eve_scout`]: crate::MapDocument::retire_eve_scout
 //!
@@ -488,18 +491,58 @@ fn stale_hub_signatures(state: &MapState, actions: &[EntryAction]) -> BTreeSet<S
         .signatures
         .values()
         .filter(|sig| hubs.contains(&sig.system_id) && !claimed_again.contains(&sig.key()))
-        .filter(|sig| as_imported(sig))
+        .filter(|sig| left_by_imports(state, sig))
         .map(Signature::key)
+        .collect()
+}
+
+/// The signatures in systems still shown that retiring `retired` left
+/// behind (§7, #288): each that one of them claimed, and that
+/// [`left_by_imports`]. `state` is the map after the retirement. A
+/// signature in a system the retirement removed goes with its system.
+pub(crate) fn signatures_left_by_retirement(
+    state: &MapState,
+    retired: &BTreeSet<ConnectionId>,
+) -> BTreeSet<SignatureKey> {
+    let shown = |system: &SystemId| {
+        state
+            .systems
+            .get(system)
+            .is_some_and(|s| s.removed_at.is_none())
+    };
+    retired
+        .iter()
+        .filter_map(|id| state.connections.get(id))
+        .flat_map(|c| [c.id.low(), c.id.high()].map(|end| (end, c.wormhole_in(end))))
+        .filter(|(end, _)| shown(end))
+        .filter_map(|(end, wormhole)| {
+            Some(SignatureKey {
+                system_id: end,
+                sig_id: wormhole?.sig_id?,
+            })
+        })
         .filter(|key| {
-            let mut claimants = state
-                .connections
-                .values()
-                .filter(|c| holds_claim(state, c, key))
-                .peekable();
-            claimants.peek().is_some()
-                && claimants.all(|c| c.removed_at.is_some() && entry_of(c).is_some())
+            state
+                .signatures
+                .get(key)
+                .is_some_and(|sig| left_by_imports(state, sig))
         })
         .collect()
+}
+
+/// Whether `sig` is a stale import's signature: still as the import wrote
+/// it ([`as_imported`]), and claimed only by removed imported connections
+/// (at least one).
+fn left_by_imports(state: &MapState, sig: &Signature) -> bool {
+    let key = sig.key();
+    let mut claimants = state
+        .connections
+        .values()
+        .filter(|c| holds_claim(state, c, &key))
+        .peekable();
+    as_imported(sig)
+        && claimants.peek().is_some()
+        && claimants.all(|c| c.removed_at.is_some() && entry_of(c).is_some())
 }
 
 /// Whether `sig` is still as the import writes a new signature (§4.3): no

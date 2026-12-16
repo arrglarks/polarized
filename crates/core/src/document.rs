@@ -78,7 +78,8 @@ use crate::connection::{
 };
 use crate::eve_scout::{
     Changes, Entry, EntryAction, ImportPlan, ImportSwitch, Listings, Retire, Retirement, entry_of,
-    eve_scout_actor, import_on, plan_import, plan_retirement, plan_switch_off, source_of,
+    eve_scout_actor, import_on, plan_import, plan_retirement, plan_switch_off,
+    signatures_left_by_retirement, source_of,
 };
 use crate::hole::{
     hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
@@ -1575,8 +1576,10 @@ impl MapDocument {
     /// good copy's generation time and the [`Listings`] that have noted it;
     /// `None` with no new copy). Each, earliest first, gets ADR 0011's
     /// removal ([`retirement_cascade`]) at its instant, with
-    /// `/source_dismissed_at`. One an earlier retirement already took is
-    /// dismissed at the mark it got. Returns the plan.
+    /// `/source_dismissed_at`, and the signatures it leaves in systems still
+    /// shown that only removed imports claim, as the import wrote them
+    /// (#288). One an earlier retirement
+    /// already took is dismissed at the mark it got. Returns the plan.
     pub fn retire_eve_scout(
         &mut self,
         hole_types: &impl HoleTypes,
@@ -1615,7 +1618,9 @@ impl MapDocument {
     }
 
     /// Writes each of `plan`'s retirements, in order: ADR 0011's removal
-    /// ([`retirement_cascade`]) at its instant for one still shown, and
+    /// ([`retirement_cascade`]) at its instant for one still shown, then
+    /// the deletion of the signatures it left
+    /// ([`signatures_left_by_retirement`]), except for the switch's; and
     /// for one an earlier retirement already took, the marker at the mark
     /// it got. The marker is `/source_dismissed_at`, or `/source_off_at`
     /// for the switch's ([`Retire::Off`]).
@@ -1639,6 +1644,10 @@ impl MapDocument {
                     signatures: Default::default(),
                 };
                 self.remove_dismissing(&cascade.starts, &removal, retirement.at)?;
+                let state = self.state().map_err(|_| EditError::NotInitialised)?;
+                for key in signatures_left_by_retirement(&state, &removal.connections) {
+                    self.remove_signature(&key)?;
+                }
             } else if let Some(at) = connection.removed_at {
                 self.dismiss_imports(&state, [retirement.connection], at)?;
             }
