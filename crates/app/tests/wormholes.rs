@@ -1178,3 +1178,117 @@ async fn a_hand_set_size_carries_over_on_claim_but_not_over_the_connections_own(
     assert_eq!(line(&shell).await.size, Some(Size::S));
     shell.shutdown().await;
 }
+
+// ----- Possible hole types of an unknown system (#257) -----
+
+/// The unknown system's possible hole types as its chips show them, `★`
+/// before a static; `None` when it offers none.
+async fn chips(shell: &Shell<Recorder>) -> Option<Vec<String>> {
+    unknown(shell).await.possible_hole_types.map(|types| {
+        types
+            .iter()
+            .map(|p| format!("{}{}", if p.is_static { "★" } else { "" }, p.code))
+            .collect()
+    })
+}
+
+#[tokio::test]
+async fn an_unknown_system_offers_its_possible_hole_types_statics_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, _map) = with_unknown(tmp.path()).await;
+
+    let chips = chips(&shell).await.expect("no type is entered");
+    // The C2's statics (to null-sec, then to a C5), then K162, then the
+    // rest by the class each leads into, then by code.
+    assert_eq!(chips[..4], ["★E545", "★N062", "K162", "B274"]);
+    assert_eq!(chips.iter().filter(|c| c.starts_with('★')).count(), 2);
+    assert!(chips.contains(&"D382".to_owned()), "a C2 to C2 wanderer");
+    assert!(
+        !chips.contains(&"H296".to_owned()),
+        "spawns only in C5 and C6"
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_class_narrows_the_possible_hole_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    shell
+        .set_signature_class(map.clone(), J123555, "ABC-123".into(), Some("C5".into()))
+        .await
+        .unwrap();
+    // From the C2 to a C5: the static N062, a K162 from a C5, or the C008
+    // frigate hole.
+    assert_eq!(chips(&shell).await.unwrap(), ["★N062", "K162", "C008"]);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_size_narrows_the_possible_hole_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), Some(Size::S))
+        .await
+        .unwrap();
+    // Only frigate holes: the C2's statics are L.
+    let chips = chips(&shell).await.unwrap();
+    assert_eq!(chips[..2], ["K162", "Q003"]);
+    assert!(!chips.iter().any(|c| c.starts_with('★')));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_picked_type_is_an_ordinary_entered_type_and_clearing_it_brings_the_chips_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    let before = chips(&shell).await.unwrap();
+
+    // A pick is the ordinary hole type edit.
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("N062".into()))
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type.as_deref(), Some("N062"));
+    assert_eq!(u.class.as_deref(), Some("C5"));
+    assert_eq!(u.size, Some(Size::L));
+    assert_eq!(u.possible_hole_types, None, "a type is entered");
+
+    // Clearing the field undoes it.
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some(" ".into()))
+        .await
+        .unwrap();
+    assert_eq!(unknown(&shell).await.hole_type, None);
+    assert_eq!(chips(&shell).await.unwrap(), before);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_entered_type_stays_entered_when_inference_would_give_the_same_type() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // To null-sec and S: only the Q003 frigate hole is left.
+    shell
+        .set_signature_class(map.clone(), J123555, "ABC-123".into(), Some("NS".into()))
+        .await
+        .unwrap();
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), Some(Size::S))
+        .await
+        .unwrap();
+    assert_eq!(chips(&shell).await.unwrap(), ["Q003"]);
+
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("Q003".into()))
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type.as_deref(), Some("Q003"), "still entered");
+    assert_eq!(u.possible_hole_types, None);
+    shell.shutdown().await;
+}

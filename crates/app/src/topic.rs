@@ -1146,6 +1146,21 @@ pub struct UnknownSystem {
     /// Whether `size` comes from the hole type, so it can't be set by
     /// hand: the panel's size control is disabled.
     pub size_from_hole_type: bool,
+    /// The hole types the wormhole can still be, given what is known about
+    /// it (#257), ranked: the system's statics first, then `K162`, then by
+    /// the class each leads into, then by code. `null` while a type is
+    /// entered; empty when no type fits.
+    pub possible_hole_types: Option<Vec<PossibleHoleType>>,
+}
+
+/// One of a wormhole's possible hole types (#257), offered as a chip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PossibleHoleType {
+    /// The hole type, such as `N062` or `K162`.
+    pub code: String,
+    /// Whether it counts as a static of the wormhole's system (★): one of
+    /// its statics, or a `K162` a static of the far system could pair with.
+    pub is_static: bool,
 }
 
 /// What members reported of a wormhole that nobody has jumped through yet.

@@ -166,6 +166,7 @@ describe("unknown systems", () => {
     estimate: null,
     size: null,
     size_from_hole_type: false,
+    possible_hole_types: [],
   };
   const ghostView: MapView = {
     ...view,
