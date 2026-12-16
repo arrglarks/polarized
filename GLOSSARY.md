@@ -155,8 +155,12 @@ The map an installation is showing in its main view and overlay; pasted signatur
 _Avoid_: Current map, selected map
 
 **Selected system**:
-The system in the active map that pasted signatures go into. It follows the jumps and respawns of your character on that map until you pick a different system, and only one system is selected at a time.
+The system in the active map that pasted signatures go into. It follows the jumps and respawns of the **followed character** until you pick a different system, and only one system is selected at a time.
 _Avoid_: Current system, focused system
+
+**Followed character**:
+The character the **selected system** follows: of your online characters switched on for the map, the one that jumped or respawned most recently. Picking a system by hand doesn't change which character is followed.
+_Avoid_: Active character, main character
 
 **Respawn**:
 A character arriving in a system by waking up in a clone, after a pod death, self-destruct or clone jump, instead of travelling there. It moves the selected system as a jump does, but never maps a connection.
