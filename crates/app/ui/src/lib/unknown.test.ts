@@ -1,6 +1,15 @@
 import { describe, expect, test } from "vitest";
 import type { UnknownSystem } from "./bindings";
-import { expiredKeys, ghostBadge, ghostType, isExpired, rowHoleType, sameKeys } from "./unknown";
+import {
+  dropdown,
+  expiredKeys,
+  ghostBadge,
+  ghostLine,
+  ghostType,
+  isExpired,
+  rowHoleType,
+  sameKeys,
+} from "./unknown";
 import { connectionLabel, lifeState } from "./wormhole";
 
 const H = 60 * 60 * 1000;
@@ -11,13 +20,16 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
     system: 31000007,
     sig_id: "ABC-123",
     hole_type: null,
+    inferred_hole_type: null,
     class: null,
+    class_inferred: false,
     class_from_hole_type: false,
     first_seen: T0,
     expires_at: T0 + 48 * H,
     reported: { eol: null, mass: null },
     estimate: null,
     size: null,
+    size_inferred: false,
     size_from_hole_type: false,
     possible_hole_types: [],
     ...over,
@@ -25,22 +37,64 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
 }
 
 describe("the ghost card", () => {
+  const plain = (text: string) => ({ text, inferred: false });
+  const inferred = (text: string) => ({ text, inferred: true });
+
   test("shows the class its hole type leads to, or ? without one", () => {
-    expect(ghostBadge(unknown({ hole_type: "H296", class: "C5" }))).toBe("C5");
-    expect(ghostBadge(unknown())).toBe("?");
-    expect(ghostBadge(unknown({ hole_type: "K162" }))).toBe("?");
+    expect(ghostBadge(unknown({ hole_type: "H296", class: "C5" }))).toEqual(plain("C5"));
+    expect(ghostBadge(unknown())).toEqual(plain("?"));
+    expect(ghostBadge(unknown({ hole_type: "K162" }))).toEqual(plain("?"));
   });
 
   test("names the hole type and where it leads on its second line", () => {
-    expect(ghostType(unknown({ hole_type: "H296", class: "C5" }))).toBe("H296 → C5");
-    expect(ghostType(unknown({ hole_type: "K162" }))).toBe("K162");
-    expect(ghostType(unknown())).toBe("type ?");
+    expect(ghostLine(unknown({ hole_type: "H296", class: "C5" }))).toEqual({
+      type: plain("H296"),
+      class: plain("C5"),
+    });
+    expect(ghostLine(unknown({ hole_type: "K162" }))).toEqual({
+      type: plain("K162"),
+      class: null,
+    });
+    expect(ghostLine(unknown())).toEqual({ type: plain("type ?"), class: null });
   });
 
   test("shows a class set by hand like one from the hole type", () => {
-    expect(ghostBadge(unknown({ class: "C3" }))).toBe("C3");
-    expect(ghostType(unknown({ class: "C3" }))).toBe("type ? → C3");
-    expect(ghostType(unknown({ hole_type: "K162", class: "HS" }))).toBe("K162 → HS");
+    expect(ghostBadge(unknown({ class: "C3" }))).toEqual(plain("C3"));
+    expect(ghostLine(unknown({ class: "C3" }))).toEqual({
+      type: plain("type ?"),
+      class: plain("C3"),
+    });
+  });
+
+  test("marks an inferred type and class as inferred (#258)", () => {
+    const u = unknown({ inferred_hole_type: "Q003", class: "NS", class_inferred: true });
+    expect(ghostBadge(u)).toEqual(inferred("NS"));
+    expect(ghostLine(u)).toEqual({ type: inferred("Q003"), class: inferred("NS") });
+  });
+
+  test("marks an inferred class while the type is still unknown", () => {
+    const u = unknown({ class: "Pochven", class_inferred: true });
+    expect(ghostBadge(u)).toEqual(inferred("Pochven"));
+    expect(ghostLine(u)).toEqual({ type: plain("type ?"), class: inferred("Pochven") });
+  });
+});
+
+describe("a class or size dropdown (#258)", () => {
+  test("shows a value set by hand or given as itself, with 'not known' as the default", () => {
+    expect(dropdown("C3", false)).toEqual({
+      value: "C3",
+      defaultLabel: "not known",
+      inferredDefault: false,
+    });
+    expect(dropdown(null, false)).toEqual({
+      value: "",
+      defaultLabel: "not known",
+      inferredDefault: false,
+    });
+  });
+
+  test("makes an inferred value the default option, so choosing one overrides it", () => {
+    expect(dropdown("L", true)).toEqual({ value: "", defaultLabel: "L", inferredDefault: true });
   });
 });
 

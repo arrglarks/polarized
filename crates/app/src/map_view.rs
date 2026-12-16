@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
-    PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, TargetClass,
-    Timestamp, Wormhole, cascade_removal, check_lead_to, claimants, claimed_by, classify,
-    conflict_cascade, effective_class, entry_of, eve_scout_actor, hole_type_class, hole_type_size,
-    is_claimed, is_conflicting, is_listed, is_shown, merged_connection, merged_twin,
-    missing_cascade, narrow_signature, open_connections, pair_hole_type_size, repoint_cascade,
-    signature_cascade, signature_expires_at, sparing_signatures, unknown_systems,
+    PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Source, Space, SystemId,
+    TargetClass, Timestamp, Wormhole, cascade_removal, check_lead_to, claimants, claimed_by,
+    classify, conflict_cascade, effective_class, entry_of, eve_scout_actor, is_claimed,
+    is_conflicting, is_listed, is_shown, merged_connection, merged_twin, missing_cascade,
+    narrow_signature, open_connections, pair_hole_type_size, repoint_cascade, signature_cascade,
+    signature_expires_at, sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -487,16 +487,24 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
 }
 
 /// The unknown system of unclaimed wormhole signature `sig`, with what was
-/// seen on it (ADR 0009).
+/// seen on it (ADR 0009) and what that infers (#258), never written.
 fn unknown_system(sig: &Signature) -> UnknownSystem {
     let sde = Sde::embedded();
     let estimate = polarized_runtime::signature_estimate(sig, sde, Timestamp(0)).map(times);
+    let narrowing = narrow_signature(sig, sde);
+    let [near, _] = &narrowing.ends;
+    let inferred = |source: Option<Source>| source == Some(Source::Inferred);
+    let given = |source: Option<Source>| source == Some(Source::Given);
+    let class_source = near.class.map(|c| c.source);
+    let size_source = narrowing.size.map(|s| s.source);
     UnknownSystem {
         system: sig.system_id.0,
         sig_id: sig.sig_id.to_string(),
         hole_type: hole_type(sig),
-        class: class(sig),
-        class_from_hole_type: hole_type_class(sig, sde).is_some(),
+        inferred_hole_type: near.inferred.as_ref().map(HoleType::to_string),
+        class: near.class.map(|c| c.value.short_name()),
+        class_inferred: inferred(class_source),
+        class_from_hole_type: given(class_source),
         first_seen: sig.created_at.into(),
         expires_at: expires_at(sig),
         reported: SeenReports {
@@ -504,11 +512,12 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
             mass: sig.mass.as_ref().map(mass_report),
         },
         estimate,
-        size: polarized_runtime::signature_size(sig, sde).map(Size::from),
-        size_from_hole_type: hole_type_size(sig, sde).is_some(),
-        possible_hole_types: sig.hole_type.is_none().then(|| {
-            narrow_signature(sig, sde).ends[0]
-                .possible
+        size: narrowing.size.map(|s| Size::from(s.value)),
+        size_inferred: inferred(size_source),
+        size_from_hole_type: given(size_source),
+        // Once a type is entered or inferred, there is no choice to offer.
+        possible_hole_types: (sig.hole_type.is_none() && near.inferred.is_none()).then(|| {
+            near.possible
                 .iter()
                 .map(|p| PossibleHoleType {
                     code: p.hole_type.to_string(),

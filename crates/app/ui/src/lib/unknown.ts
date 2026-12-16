@@ -1,17 +1,62 @@
 /**
  * What an unknown system's ghost card shows (spec #100 §3.1). Rust resolves
- * its class, from the hole type or set by hand (ADR 0008, #171); this only
- * picks the text.
+ * its class, from the hole type, set by hand or inferred (ADR 0008, #171,
+ * #258); this only picks the text.
  */
 import type { SignatureLine, UnknownSystem } from "./bindings";
 import { unknownKey } from "./layout";
 
+/**
+ * A value the map shows, and whether it is inferred (#258): an inferred
+ * one is shown in the inferred style, italic with a dotted underline, and
+ * never with the word "inferred".
+ */
+export type Shown = { text: string; inferred: boolean };
+
 /** The badge: the class it leads into, or `?` if not known. */
-export function ghostBadge(u: UnknownSystem): string {
-  return u.class ?? "?";
+export function ghostBadge(u: UnknownSystem): Shown {
+  return u.class === null ? plain("?") : { text: u.class, inferred: u.class_inferred };
 }
 
-/** The second line: the hole type (or `type ?`), then `→ <class>` if known. */
+/**
+ * The ghost card's second line: the hole type, entered or inferred (or
+ * `type ?`), then `→ <class>` if known.
+ */
+export function ghostLine(u: UnknownSystem): { type: Shown; class: Shown | null } {
+  const type =
+    u.hole_type !== null
+      ? plain(u.hole_type)
+      : u.inferred_hole_type !== null
+        ? { text: u.inferred_hole_type, inferred: true }
+        : plain("type ?");
+  return {
+    type,
+    class: u.class === null ? null : { text: u.class, inferred: u.class_inferred },
+  };
+}
+
+function plain(text: string): Shown {
+  return { text, inferred: false };
+}
+
+/**
+ * A class or size dropdown on the unknown system panel (#258): its `value`,
+ * and the label of its default ("") option. An inferred value is that
+ * default option, in italic, so choosing any value overrides it; otherwise
+ * the default is "not known", which clears a value set by hand.
+ */
+export function dropdown(
+  value: string | null,
+  inferred: boolean,
+): { value: string; defaultLabel: string; inferredDefault: boolean } {
+  return inferred && value !== null
+    ? { value: "", defaultLabel: value, inferredDefault: true }
+    : { value: value ?? "", defaultLabel: "not known", inferredDefault: false };
+}
+
+/**
+ * A row's text for the hole type (or `type ?`), then `→ <class>` if known.
+ */
 export function ghostType(u: Pick<UnknownSystem, "hole_type" | "class">): string {
   const type = u.hole_type ?? "type ?";
   return u.class === null ? type : `${type} → ${u.class}`;

@@ -1116,40 +1116,53 @@ pub struct UnknownSystem {
     /// The hole type seen on the signature, such as `H296` or `K162`, if
     /// any.
     pub hole_type: Option<String>,
+    /// The hole type inferred while none is entered (#258): the only
+    /// possible one left. Never written to the map. The panel shows it as
+    /// the type field's placeholder, so typing a type overrides it, and
+    /// the ghost card in the inferred style.
+    pub inferred_hole_type: Option<String>,
     /// The short class it leads into, as in [`SystemCard::class`]: the
-    /// hole type's, else one a member set by hand (#171). `null` when
-    /// neither gives one; a K162 leads back to wherever the hole at the
-    /// other end came from, so it gives none.
+    /// hole type's, else one a member set by hand (#171), else one every
+    /// possible pair agrees on (#258). `null` when nothing gives one.
     pub class: Option<String>,
-    /// Whether `class` comes from the hole type, so it can't be set by
-    /// hand: the panel's class control is disabled.
+    /// Whether `class` is inferred (#258): shown in the inferred style, and
+    /// the default option of the panel's class control, which a member can
+    /// still set by hand.
+    pub class_inferred: bool,
+    /// Whether `class` is given, by the hole type (or, at a connection's
+    /// end, the far system), so it can't be set by hand: the panel's class
+    /// control is disabled.
     pub class_from_hole_type: bool,
     /// When the signature was first added: the wormhole's first seen.
     pub first_seen: UtcMillis,
     /// When the signature expires: an EOL report's time plus what its stage
     /// allows (four hours or one hour) or, with no report, first seen plus
-    /// its hole type's lifetime (the longest of any type when none is
-    /// known), exactly (spec #100 §2, ADR 0013). From then on
+    /// its hole type's lifetime, entered or inferred (#258) (the longest of
+    /// any type when none is known), exactly (spec #100 §2, ADR 0013). From then on
     /// the unknown system is hidden: no ghost card, no line. Like
     /// [`EstimateTimes`], the UI compares it with its clock.
     pub expires_at: UtcMillis,
     /// What members saw of the wormhole in game, on the signature.
     pub reported: SeenReports,
-    /// When it should reach end of life and expire, from its hole type and
-    /// first seen, or a reported end of life, as for a connection. `null`
+    /// When it should reach end of life and expire, from its hole type,
+    /// entered or inferred (#258), and first seen, or a reported end of
+    /// life, as for a connection. `null`
     /// when nothing gives anything to go on.
     pub estimate: Option<EstimateTimes>,
     /// The biggest ships it lets through: the signature's hole type's,
-    /// else one a member set by hand (#256). `null` when neither gives one;
-    /// a K162 has no size of its own.
+    /// else one a member set by hand (#256), else one every possible pair
+    /// agrees on (#258). `null` when nothing gives one; a K162 has no size
+    /// of its own.
     pub size: Option<Size>,
+    /// Whether `size` is inferred (#258), as [`UnknownSystem::class_inferred`].
+    pub size_inferred: bool,
     /// Whether `size` comes from the hole type, so it can't be set by
     /// hand: the panel's size control is disabled.
     pub size_from_hole_type: bool,
     /// The hole types the wormhole can still be, given what is known about
     /// it (#257), ranked: the system's statics first, then `K162`, then by
     /// the class each leads into, then by code. `null` while a type is
-    /// entered; empty when no type fits.
+    /// entered or inferred (#258); empty when no type fits.
     pub possible_hole_types: Option<Vec<PossibleHoleType>>,
 }
 

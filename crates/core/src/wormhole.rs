@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::connection::{Connection, EolStage, HoleType, Report};
+use crate::narrowing::narrow_signature;
 use crate::signature::Signature;
 use crate::system::SystemId;
 use crate::time::Timestamp;
@@ -306,24 +307,29 @@ pub fn estimate(
 
 /// Estimates the end of life and expiry of the wormhole an unclaimed
 /// signature stands for, as of `now`, the way [`estimate`] does for a
-/// connection: from its hole type's lifetime counted from the signature's
-/// first seen (`created_at`), and from a reported end of life.
+/// connection: from its pair's lifetime counted from the signature's first
+/// seen (`created_at`), and from a reported end of life.
 ///
-/// A K162's lifetime is the unknown hole's at the other end, so a K162
-/// gives nothing to go on. Returns `None` when nothing does.
+/// The lifetime is that of the pair's type that isn't a K162: the entered
+/// type, else the inferred one at either end (#258). Returns `None` when
+/// nothing gives anything to go on.
 pub fn signature_estimate(
     signature: &Signature,
-    hole_types: &impl HoleTypes,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
     now: Timestamp,
 ) -> Option<Estimate> {
-    let lifetime = own_info(signature.hole_type.as_ref(), hole_types).map(|info| info.lifetime);
+    let lifetime = signature_pair_info(signature, data).map(|info| info.lifetime);
     estimate_from(lifetime, signature.created_at, signature.eol.as_ref(), now)
 }
 
 /// The size of an unclaimed wormhole signature's hole: its hole type's
-/// ([`hole_type_size`]), else one a member set by hand (#256).
-pub fn signature_size(signature: &Signature, hole_types: &impl HoleTypes) -> Option<Size> {
-    hole_type_size(signature, hole_types).or(signature.size)
+/// ([`hole_type_size`]), else one a member set by hand (#256), else the one
+/// every possible pair agrees on (#258), such as an inferred type's.
+pub fn signature_size(
+    signature: &Signature,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Option<Size> {
+    narrow_signature(signature, data).size.map(|s| s.value)
 }
 
 /// The size wormhole signature `signature`'s hole type gives. `None` with
@@ -340,9 +346,41 @@ fn own_info(hole_type: Option<&HoleType>, hole_types: &impl HoleTypes) -> Option
         .and_then(|t| hole_types.lookup(t))
 }
 
+/// What static data says about the pair an unclaimed wormhole signature
+/// stands for, from its type that isn't a K162: the entered type, else the
+/// one inferred at the signature's end, else the one inferred at the far
+/// end (#258). Nothing inferred is written; it is worked out on read.
+fn signature_pair_info(
+    signature: &Signature,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Option<HoleTypeInfo> {
+    own_info(signature.hole_type.as_ref(), data).or_else(|| {
+        let [near, far] = narrow_signature(signature, data).ends;
+        [near.inferred, far.inferred]
+            .iter()
+            .find_map(|t| own_info(t.as_ref(), data))
+    })
+}
+
 /// The class wormhole signature `signature` leads into (#171): its hole
-/// type's ([`hole_type_class`]), else the class a member set by hand.
-pub fn effective_class(signature: &Signature, hole_types: &impl HoleTypes) -> Option<TargetClass> {
+/// type's ([`hole_type_class`]), else the class a member set by hand, else
+/// the one every possible pair agrees on (#258), such as an inferred
+/// type's.
+pub fn effective_class(
+    signature: &Signature,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Option<TargetClass> {
+    narrow_signature(signature, data).ends[0]
+        .class
+        .map(|c| c.value)
+}
+
+/// The class signature `signature` leads into from what was seen on it
+/// alone, with nothing inferred: its hole type's, else one set by hand.
+pub(crate) fn seen_class(
+    signature: &Signature,
+    hole_types: &impl HoleTypes,
+) -> Option<TargetClass> {
     hole_type_class(signature, hole_types).or(signature.class)
 }
 
@@ -361,16 +399,38 @@ pub fn hole_type_class(signature: &Signature, hole_types: &impl HoleTypes) -> Op
 /// signature is expired and its unknown system hidden (spec #100 §2). An EOL
 /// report sets it: the report's time plus its stage's lifetime
 /// ([`EolStage::lifetime`]), whatever the hole type (ADR 0013). With no
-/// report, it is the signature's first seen (`created_at`) plus its hole
-/// type's lifetime, or plus the longest lifetime of any type when no type is
-/// known (a K162 counts as none). Exact, with no early margin. It is worked
-/// out on read; nothing is stored.
-pub fn signature_expires_at(signature: &Signature, hole_types: &impl HoleTypes) -> Timestamp {
+/// report, it is the signature's first seen (`created_at`) plus its pair's
+/// lifetime, from the entered or an inferred type (#258) as for
+/// [`signature_estimate`], or plus the longest lifetime of any type when
+/// none gives one. Exact, with no early margin. It is worked out on read;
+/// nothing is stored.
+pub fn signature_expires_at(
+    signature: &Signature,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Timestamp {
+    expires_at_with(signature, signature_pair_info(signature, data), data)
+}
+
+/// When signature `signature` expires from what was seen on it alone, with
+/// nothing inferred: as [`signature_expires_at`], from its entered type.
+pub(crate) fn seen_expires_at(signature: &Signature, hole_types: &impl HoleTypes) -> Timestamp {
+    expires_at_with(
+        signature,
+        own_info(signature.hole_type.as_ref(), hole_types),
+        hole_types,
+    )
+}
+
+/// When signature `signature` expires, with `info` its pair's type.
+fn expires_at_with(
+    signature: &Signature,
+    info: Option<HoleTypeInfo>,
+    hole_types: &impl HoleTypes,
+) -> Timestamp {
     if let Some(report) = &signature.eol {
         return report_expires_at(report);
     }
-    let lifetime = own_info(signature.hole_type.as_ref(), hole_types)
-        .map_or_else(|| hole_types.longest_lifetime(), |info| info.lifetime);
+    let lifetime = info.map_or_else(|| hole_types.longest_lifetime(), |info| info.lifetime);
     plus(signature.created_at, lifetime)
 }
 
@@ -581,6 +641,29 @@ mod tests {
         fn longest_lifetime(&self) -> Duration {
             // Longer than any type above, as some type in real data is.
             Duration::from_secs(48 * 3600)
+        }
+    }
+
+    /// No spawn data, so it never narrows: no type is ever inferred.
+    impl HoleSpawns for Holes {
+        fn hole_type_codes(&self) -> Vec<HoleType> {
+            ["H296", "C247", "K162"]
+                .map(|t| HoleType::parse(t).unwrap())
+                .to_vec()
+        }
+
+        fn spawn_classes(&self, _: &HoleType) -> Option<Vec<SpawnClass>> {
+            None
+        }
+
+        fn statics_of(&self, _: SystemId) -> Vec<HoleType> {
+            Vec::new()
+        }
+    }
+
+    impl SystemClasses for Holes {
+        fn class_of(&self, _: SystemId) -> Option<TargetClass> {
+            None
         }
     }
 
