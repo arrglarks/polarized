@@ -217,18 +217,14 @@ impl<S: Sink> Shared<S> {
             .map(|(_, Reverse(id), system)| (id, system))
     }
 
-    /// The followed character as the view of `member`'s map shows it,
-    /// if it is in one of the `shown` systems.
+    /// The followed character of `member`'s map, named, as its view
+    /// shows it.
     pub(super) fn followed_character(
         &self,
         model: &Model,
         member: &Member,
-        shown: &[topic::SystemCard],
     ) -> Option<topic::FollowedCharacter> {
         let (id, system) = self.followed(model, member)?;
-        if !shown.iter().any(|s| s.id == system.0) {
-            return None;
-        }
         let name = self
             .characters
             .list()

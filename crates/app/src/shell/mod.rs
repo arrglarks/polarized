@@ -692,8 +692,8 @@ impl<S: Sink> Shared<S> {
             .map(|((_, system), offer)| (*system, offer.sig_ids.clone()))
             .collect();
         let selected = self.selected(&model, &member);
-        let mut view = map_view::build(id, &state, selected, &offers);
-        view.followed = self.followed_character(&model, &member, &view.systems);
+        let followed = self.followed_character(&model, &member);
+        let mut view = map_view::build(id, &state, selected, followed, &offers);
         if let Some(pending) = model.removals.get(&id) {
             match pending.preview(&state) {
                 Ok(preview) => view.removal = Some(preview),

@@ -16,21 +16,23 @@ use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
     Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, EveScoutImport, FarEnd,
-    FarSystem, HoleTypeDetails, KeepChoice, Kilograms, MapView, MassReport, OpenConnection,
-    PastePreview, PossibleHoleType, RemovalPreview, RepointPreview, Reported, SeenReports,
-    SignatureLine, Size, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
+    FarSystem, FollowedCharacter, HoleTypeDetails, KeepChoice, Kilograms, MapView, MassReport,
+    OpenConnection, PastePreview, PossibleHoleType, RemovalPreview, RepointPreview, Reported,
+    SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis,
+    WormholeLine,
 };
 
 /// How many systems a search returns at most.
 const SEARCH_LIMIT: usize = 20;
 
 /// The view of the map `map_id` in `state`, with `selected` as the selected
-/// system (if it is shown), `offers` as the sig IDs offered for removal
-/// in each system.
+/// system and `followed` as the followed character (each if its system is
+/// shown), `offers` as the sig IDs offered for removal in each system.
 pub(crate) fn build(
     map_id: MapId,
     state: &MapState,
     selected: Option<SystemId>,
+    followed: Option<FollowedCharacter>,
     offers: &BTreeMap<SystemId, Vec<SigId>>,
 ) -> MapView {
     let homes: Vec<SystemId> = state
@@ -120,6 +122,7 @@ pub(crate) fn build(
     let selected = selected
         .filter(|id| systems.iter().any(|s| s.id == id.0))
         .map(|id| id.0);
+    let followed = followed.filter(|f| systems.iter().any(|s| s.id == f.system));
     let unknowns = unknown_systems(state)
         .filter(|sig| systems.iter().any(|s| s.id == sig.system_id.0))
         .map(unknown_system)
@@ -132,7 +135,7 @@ pub(crate) fn build(
         connections,
         unknowns,
         selected,
-        followed: None,
+        followed,
         removal: None,
         prompts: Vec::new(),
         classes: TargetClass::all().map(TargetClass::short_name).collect(),
@@ -965,7 +968,7 @@ mod tests {
 
     fn view(doc: &MapDocument, selected: Option<SystemId>) -> MapView {
         let state = doc.state().unwrap();
-        build(state.meta.id, &state, selected, &BTreeMap::new())
+        build(state.meta.id, &state, selected, None, &BTreeMap::new())
     }
 
     fn shown(view: &MapView) -> Vec<u32> {

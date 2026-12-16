@@ -79,6 +79,15 @@ export async function fitView(browser) {
   await browser.pause(300);
 }
 
+/** The flow's pan and zoom, from its viewport element's transform. */
+export async function viewport(browser) {
+  const transform = await browser.execute(
+    () => document.querySelector(".svelte-flow__viewport").style.transform,
+  );
+  const [, x, y, zoom] = transform.match(/translate\(([-\d.]+)px, ?([-\d.]+)px\) scale\(([-\d.]+)\)/);
+  return { x: Number(x), y: Number(y), zoom: Number(zoom) };
+}
+
 /** A system's card on the map, by system ID. */
 export function card(browser, systemId) {
   return browser.$(`.svelte-flow__node[data-id="${systemId}"]`);

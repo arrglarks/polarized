@@ -12,6 +12,7 @@ import {
   panel,
   searchAndPick,
   switchTo,
+  viewport,
   waitForCard,
   waitForSwitcher,
 } from "../lib/ui.js";
@@ -114,15 +115,6 @@ appTest("each map keeps the user's pan and zoom", "viewport", async (app, browse
   assert.deepEqual(await viewport(browser), mine, "First comes back as the user left it");
   await app.shot("kept");
 });
-
-/** The flow's pan and zoom, from its viewport element's transform. */
-async function viewport(browser) {
-  const transform = await browser.execute(
-    () => document.querySelector(".svelte-flow__viewport").style.transform,
-  );
-  const [, x, y, zoom] = transform.match(/translate\(([-\d.]+)px, ?([-\d.]+)px\) scale\(([-\d.]+)\)/);
-  return { x: Number(x), y: Number(y), zoom: Number(zoom) };
-}
 
 // The side panel is resizable by dragging its left edge, and keeps its
 // width from one panel to the next.

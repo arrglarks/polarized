@@ -12,6 +12,7 @@ import {
   openCharacters,
   searchAndPick,
   switchTo,
+  viewport,
   waitForCard,
   waitForSwitcher,
   waitForText,
@@ -89,15 +90,6 @@ appTest("the centre button pans to the followed character", "centre-on-character
   await browser.pause(500);
   assert.deepEqual(await viewport(browser), centred, "a jump doesn't pan");
 });
-
-/** The flow's pan and zoom, from its viewport element's transform. */
-async function viewport(browser) {
-  const transform = await browser.execute(
-    () => document.querySelector(".svelte-flow__viewport").style.transform,
-  );
-  const [, x, y, zoom] = transform.match(/translate\(([-\d.]+)px, ?([-\d.]+)px\) scale\(([-\d.]+)\)/);
-  return { x: Number(x), y: Number(y), zoom: Number(zoom) };
-}
 
 /** How far, in px, `systemId`'s card's centre is from the canvas's. */
 function offCentre(browser, systemId) {
