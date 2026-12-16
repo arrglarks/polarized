@@ -99,7 +99,7 @@ use crate::hole::{merged_connection, merged_twin};
 use crate::signature::{ScanGroup, Signature, SignatureGroup};
 use crate::unknown::holds_claim;
 use crate::wormhole::EOL_4H_LIFETIME;
-use crate::wormhole::{HoleTypes, LifeStatus, estimate};
+use crate::wormhole::{HoleTypes, LifeStatus, seen_estimate};
 use crate::{
     ActorId, Connection, ConnectionId, EolStage, HoleType, MapState, Report, SigId, SignatureKey,
     SourceMarkers, SystemId, Timestamp, Wormhole,
@@ -870,7 +870,7 @@ pub fn plan_retirement(
             let shown = merged_twin(state, &c.id)
                 .and_then(|twin| state.connections.get(&twin))
                 .map(|twin| merged_connection(c, twin));
-            let expired = estimate(shown.as_ref().unwrap_or(c), hole_types, now)
+            let expired = seen_estimate(shown.as_ref().unwrap_or(c), hole_types, now)
                 .filter(|e| e.status == LifeStatus::Expired)
                 .map(|e| Retirement {
                     connection: c.id,

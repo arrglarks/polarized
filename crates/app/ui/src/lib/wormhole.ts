@@ -95,6 +95,24 @@ export function connectionLabel(
   return parts.join(" · ");
 }
 
+/**
+ * A line's label on the map, its size split off so it can be shown in the
+ * inferred style (italic with a dotted underline) when Rust inferred it
+ * (#259): the `size`, if known and not collapsed, then the `rest` as
+ * `connectionLabel` reads in a panel.
+ */
+export function mapLabel(
+  line: Lifeline & { size_inferred?: boolean },
+  now: number,
+): { size: { text: string; inferred: boolean } | null; rest: string } {
+  const rest = connectionLabel(line, now);
+  const size =
+    line.size === null || lifeState(line, now) === "collapsed"
+      ? null
+      : { text: line.size, inferred: line.size_inferred ?? false };
+  return { size, rest };
+}
+
 /** A hole type's lifetime, as `24h` or `4h 30m`. */
 export function lifetimeText(minutes: number): string {
   const h = Math.floor(minutes / 60);

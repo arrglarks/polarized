@@ -1,7 +1,7 @@
 //! Narrowing a wormhole pair (#250): which hole types each end can still
 //! be, given what is known about the pair, and what that infers.
 
-use crate::connection::HoleType;
+use crate::connection::{Connection, HoleType, Wormhole};
 use crate::signature::Signature;
 use crate::system::SystemId;
 use crate::wormhole::{HoleSpawns, HoleTypes, Size, SystemClasses, TargetClass};
@@ -184,6 +184,31 @@ pub fn narrow_signature(
     let pair = PairFacts {
         ends: [near, EndFacts::default()],
         hand_set_size: signature.size,
+    };
+    narrow(&pair, data)
+}
+
+/// Narrows a connection's wormhole pair (#259): end 0 is its low wormhole,
+/// end 1 its high one, each in its known system with its entered hole
+/// type, and the pair's size the connection's hand-set one. A known system
+/// gives each end's class, so neither has a hand-set class.
+pub fn narrow_connection(
+    connection: &Connection,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Narrowing {
+    fn end(system: SystemId, w: &Wormhole) -> EndFacts<'_> {
+        EndFacts {
+            system: Some(system),
+            hole_type: w.hole_type.as_ref(),
+            hand_set_class: None,
+        }
+    }
+    let pair = PairFacts {
+        ends: [
+            end(connection.id.low(), &connection.low_wormhole),
+            end(connection.id.high(), &connection.high_wormhole),
+        ],
+        hand_set_size: connection.size,
     };
     narrow(&pair, data)
 }

@@ -4,12 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use polarized_runtime::{
-    Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
-    PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Source, Space, SystemId,
-    TargetClass, Timestamp, Wormhole, cascade_removal, check_lead_to, claimants, claimed_by,
-    classify, conflict_cascade, effective_class, entry_of, eve_scout_actor, is_claimed,
+    Cascade, CascadeError, Connection, ConnectionId, EndNarrowing, HoleType, HoleTypes, MapId,
+    MapState, Narrowing, PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Source, Space,
+    SystemId, TargetClass, Timestamp, Wormhole, cascade_removal, check_lead_to, claimants,
+    claimed_by, classify, conflict_cascade, effective_class, entry_of, eve_scout_actor, is_claimed,
     is_conflicting, is_listed, is_shown, merged_connection, merged_twin, missing_cascade,
-    narrow_signature, open_connections, pair_hole_type_size, repoint_cascade, signature_cascade,
+    narrow_connection, narrow_signature, open_connections, repoint_cascade, signature_cascade,
     signature_expires_at, sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
@@ -466,13 +466,17 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
     // its status does. The view carries just the times, so it never goes
     // stale; the UI works the status out from them on its 1 s tick.
     let estimate = polarized_runtime::estimate(c, Sde::embedded(), Timestamp(0)).map(times);
+    // What the pair's facts infer (#259), worked out on read, never written.
+    let narrowing = narrow_connection(c, Sde::embedded());
+    let size = PairSize::of(c, &narrowing);
+    let [low_end, high_end] = &narrowing.ends;
     ConnectionLine {
         id: c.id.to_string(),
         a: low.0,
         b: high.0,
         collapsed: c.collapsed.is_some(),
-        a_wormhole: wormhole_line(state, c, low, &c.low_wormhole, high),
-        b_wormhole: wormhole_line(state, c, high, &c.high_wormhole, low),
+        a_wormhole: wormhole_line(state, c, low, &c.low_wormhole, high, low_end, size),
+        b_wormhole: wormhole_line(state, c, high, &c.high_wormhole, low, high_end, size),
         first_seen: c.first_seen.into(),
         reported: Reported {
             eol: c.eol.as_ref().map(eol_report),
@@ -480,9 +484,33 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
             collapsed: c.collapsed.as_ref().map(|r| r.at.into()),
         },
         estimate,
-        size: polarized_runtime::connection_size(c, Sde::embedded()).map(Size::from),
-        size_from_hole_type: pair_hole_type_size(c, Sde::embedded()).is_some(),
+        size: size.value,
+        size_inferred: size.inferred,
+        size_from_hole_type: size.given,
         eve_scout_entry: entry_of(c).map(|id| id.to_string()),
+    }
+}
+
+/// A connection's size as its line and both its ends show it (#259): the
+/// pair's, as [`polarized_runtime::connection_size`] gives it, and whether
+/// it is inferred or given by a hole type. Nothing once it is collapsed.
+#[derive(Debug, Clone, Copy, Default)]
+struct PairSize {
+    value: Option<Size>,
+    inferred: bool,
+    given: bool,
+}
+
+impl PairSize {
+    fn of(c: &Connection, narrowing: &Narrowing) -> Self {
+        match narrowing.size.filter(|_| c.collapsed.is_none()) {
+            Some(size) => Self {
+                value: Some(size.value.into()),
+                inferred: size.source == Source::Inferred,
+                given: size.source == Source::Given,
+            },
+            None => Self::default(),
+        }
     }
 }
 
@@ -573,13 +601,16 @@ fn times(e: polarized_runtime::Estimate) -> EstimateTimes {
 }
 
 /// The wormhole `w` of connection `c` in `system`, whose other end is in
-/// `far`.
+/// `far`, with what narrowing the pair infers for it (`end`, #259) and the
+/// pair's `size`.
 fn wormhole_line(
     state: &MapState,
     c: &Connection,
     system: SystemId,
     w: &Wormhole,
     far: SystemId,
+    end: &EndNarrowing,
+    size: PairSize,
 ) -> WormholeLine {
     let sde = Sde::embedded();
     let details = w.hole_type.as_ref().and_then(|t| {
@@ -596,6 +627,23 @@ fn wormhole_line(
         system: system.0,
         sig_id: w.sig_id.as_ref().map(SigId::to_string),
         hole_type: w.hole_type.as_ref().map(HoleType::to_string),
+        inferred_hole_type: end.inferred.as_ref().map(HoleType::to_string),
+        // Once a type is entered or inferred, there is no choice to offer.
+        possible_hole_types: (w.hole_type.is_none() && end.inferred.is_none()).then(|| {
+            end.possible
+                .iter()
+                .map(|p| PossibleHoleType {
+                    code: p.hole_type.to_string(),
+                    is_static: p.is_static,
+                })
+                .collect()
+        }),
+        class: end.class.map(|c| c.value.short_name()),
+        class_inferred: end.class.is_some_and(|c| c.source == Source::Inferred),
+        class_from_hole_type: end.class.is_some_and(|c| c.source == Source::Given),
+        size: size.value,
+        size_inferred: size.inferred,
+        size_from_hole_type: size.given,
         details,
         founding: c
             .id

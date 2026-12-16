@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
     ActiveMapView, ConnectionLine, ConnectionPick, EolStage, LeadsTo, MapView, MassState,
-    ScanGroup, SignatureGroup, Size, UiMapId, UnknownSystem, UtcMillis,
+    ScanGroup, SignatureGroup, Size, UiMapId, UnknownSystem, UtcMillis, WormholeLine,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -1455,5 +1455,225 @@ async fn nothing_inferred_is_written_so_it_goes_once_its_facts_do() {
     assert_eq!((u.class, u.size), (None, None));
     assert_eq!(u.expires_at.0, u.first_seen.0 + 48 * HOUR);
     assert_eq!(chips(&shell).await.unwrap(), before);
+    shell.shutdown().await;
+}
+
+// ----- Possible and inferred types on connections (#259) -----
+
+const J135100: u32 = 31001881; // C5, static H296
+const J172943: u32 = 31001883; // C5, static H296
+
+/// A shell with an active map holding one connection between `a` and `b`,
+/// and its ID.
+async fn connected(dir: &Path, a: u32, b: u32) -> (Shell<Recorder>, UiMapId, String) {
+    let shell = open(dir).await;
+    let id = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(id.clone(), a).await.unwrap();
+    shell.connect(id.clone(), a, b).await.unwrap();
+    (shell, id, format!("{}:{}", a.min(b), a.max(b)))
+}
+
+/// A connection end's possible hole types as its chips show them, `★`
+/// before a static; `None` when it offers none.
+fn end_chips(w: &WormholeLine) -> Option<Vec<String>> {
+    w.possible_hole_types.as_ref().map(|types| {
+        types
+            .iter()
+            .map(|p| format!("{}{}", if p.is_static { "★" } else { "" }, p.code))
+            .collect()
+    })
+}
+
+#[tokio::test]
+async fn the_far_end_of_an_h296_connection_is_an_inferred_k162() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, J172943).await;
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, Some("H296".into()))
+        .await
+        .unwrap();
+
+    let l = line(&shell).await;
+    let (near, far) = (&l.a_wormhole, &l.b_wormhole);
+    assert_eq!(near.hole_type.as_deref(), Some("H296"));
+    assert_eq!(near.inferred_hole_type, None, "entered, so never inferred");
+    assert_eq!(end_chips(near), None, "a type is entered");
+    assert_eq!(far.hole_type, None, "nothing inferred is written");
+    assert_eq!(far.inferred_hole_type.as_deref(), Some("K162"));
+    assert_eq!(end_chips(far), None, "the chips hide once inferred");
+    // Both ends lead into a known system, which gives the class.
+    assert_eq!(near.class.as_deref(), Some("C5"));
+    assert!(near.class_from_hole_type && !near.class_inferred);
+    assert_eq!(far.class.as_deref(), Some("C5"));
+    assert!(far.class_from_hole_type && !far.class_inferred);
+    // The pair's size, given by the H296, at both ends.
+    for w in [near, far] {
+        assert_eq!(w.size, Some(Size::Xl));
+        assert!(w.size_from_hole_type && !w.size_inferred);
+    }
+    assert_eq!((l.size, l.size_inferred), (Some(Size::Xl), false));
+    shell.shutdown().await;
+}
+
+const TANOO: u32 = 30000001; // high-sec
+const SENTINEL_MZ: u32 = 31000001; // drifter C14, static D382
+
+#[tokio::test]
+async fn an_inferred_type_drives_a_connections_size_and_expiry() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Between high-sec and a C14 only one pair fits: an S877 in high-sec,
+    // a K162 in the C14. An S877 is L and lives 16 hours.
+    let (shell, _map, _conn) = connected(tmp.path(), TANOO, SENTINEL_MZ).await;
+
+    let l = line(&shell).await;
+    let (hs, c14) = (&l.a_wormhole, &l.b_wormhole);
+    assert_eq!(hs.hole_type, None, "nothing inferred is written");
+    assert_eq!(hs.inferred_hole_type.as_deref(), Some("S877"));
+    assert_eq!(c14.inferred_hole_type.as_deref(), Some("K162"));
+    assert_eq!((end_chips(hs), end_chips(c14)), (None, None));
+    assert_eq!(hs.class.as_deref(), Some("C14"));
+    assert_eq!(c14.class.as_deref(), Some("HS"));
+    assert_eq!((l.size, l.size_inferred), (Some(Size::L), true));
+    assert!(
+        !l.size_from_hole_type,
+        "an inferred size can be set by hand"
+    );
+    for w in [hs, c14] {
+        assert_eq!((w.size, w.size_inferred), (Some(Size::L), true));
+        assert!(!w.size_from_hole_type);
+    }
+    let estimate = l.estimate.expect("the inferred type gives a lifetime");
+    assert_eq!(estimate.expires_at.0, l.first_seen.0 + 16 * HOUR);
+    assert_eq!(estimate.eol4h_at.0, l.first_seen.0 + 12 * HOUR);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_pick_on_one_end_leaves_the_other_end_inferred() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, J172943).await;
+    let l = line(&shell).await;
+    for w in [&l.a_wormhole, &l.b_wormhole] {
+        let chips = end_chips(w).expect("no type is entered or inferred");
+        // A K162 the far C5's static could pair with, then the C5's static.
+        assert_eq!(chips[..2], ["★K162", "★H296"]);
+    }
+
+    // A pick is the ordinary hole type edit, on the clicked end alone.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J172943, Some("H296".into()))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.b_wormhole.hole_type.as_deref(), Some("H296"));
+    assert_eq!(l.a_wormhole.hole_type, None, "the other end is not written");
+    assert_eq!(l.a_wormhole.inferred_hole_type.as_deref(), Some("K162"));
+    assert_eq!(end_chips(&l.a_wormhole), None);
+    // The K162 end shows the pair's data.
+    assert_eq!(l.estimate.unwrap().expires_at.0, l.first_seen.0 + 24 * HOUR);
+
+    // Clearing the pick brings both ends' chips back.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J172943, None)
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.a_wormhole.inferred_hole_type, None);
+    assert!(end_chips(&l.a_wormhole).is_some() && end_chips(&l.b_wormhole).is_some());
+    assert_eq!(l.estimate, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_connection_size_narrows_and_counts_only_while_no_type_gives_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, J172943).await;
+    let set_size = |size| shell.set_connection_size(map.clone(), conn.clone(), size);
+
+    set_size(Some(Size::S)).await.unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.size, Some(Size::S));
+    assert!(!l.size_inferred && !l.size_from_hole_type, "set by hand");
+    let chips = end_chips(&l.a_wormhole).unwrap();
+    assert!(!chips.contains(&"★H296".to_owned()), "an H296 is XL");
+    assert!(chips.contains(&"C008".to_owned()), "a frigate hole to a C5");
+
+    // An entered type gives the size, and the hand-set one doesn't count.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, Some("H296".into()))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.size, Some(Size::Xl));
+    assert!(l.size_from_hole_type);
+    assert_eq!(
+        l.b_wormhole.inferred_hole_type.as_deref(),
+        Some("K162"),
+        "the overridden size narrows nothing"
+    );
+
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, None)
+        .await
+        .unwrap();
+    assert_eq!(line(&shell).await.size, Some(Size::S), "counts again");
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn merged_twins_show_what_both_entries_infer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shell = open(tmp.path()).await;
+    let map = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(map.clone(), J135100).await.unwrap();
+    add_wormhole_sig(&shell, &map, J135100, "ABC-123").await;
+    // One entry founded on the signature, one from a jump: shown as one
+    // connection (ADR 0010).
+    shell
+        .lead_to(
+            map.clone(),
+            J135100,
+            "ABC-123".into(),
+            J172943,
+            ConnectionPick::New,
+        )
+        .await
+        .unwrap();
+    shell.connect(map.clone(), J135100, J172943).await.unwrap();
+    let bare = format!("{J135100}:{J172943}");
+    let founded = format!("{J135100}:{J172943}@{J135100}/ABC-123");
+    shell
+        .set_hole_type(map.clone(), bare.clone(), J135100, Some("H296".into()))
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    assert_eq!(v.connections.len(), 1, "shown as one");
+    let l = &v.connections[0];
+    assert_eq!(l.id, founded);
+    assert_eq!(l.a_wormhole.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(l.a_wormhole.hole_type.as_deref(), Some("H296"));
+    assert_eq!(l.b_wormhole.inferred_hole_type.as_deref(), Some("K162"));
+    assert_eq!(l.estimate.unwrap().expires_at.0, l.first_seen.0 + 24 * HOUR);
+
+    // A size set through either entry is the merged one's.
+    shell
+        .set_hole_type(map.clone(), founded.clone(), J135100, None)
+        .await
+        .unwrap();
+    shell
+        .set_connection_size(map.clone(), bare.clone(), Some(Size::S))
+        .await
+        .unwrap();
+    let v = view(&shell).await;
+    assert_eq!(v.connections.len(), 1);
+    let l = &v.connections[0];
+    assert_eq!(l.a_wormhole.hole_type, None);
+    assert_eq!((l.size, l.size_inferred), (Some(Size::S), false));
+    assert!(
+        !end_chips(&l.a_wormhole)
+            .unwrap()
+            .contains(&"★H296".to_owned())
+    );
     shell.shutdown().await;
 }

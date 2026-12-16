@@ -8,6 +8,7 @@ import {
   fromLocalInput,
   lifeState,
   lifetimeText,
+  mapLabel,
   massText,
   toLocalInput,
 } from "./wormhole";
@@ -23,6 +24,14 @@ function line(over: Partial<ConnectionLine> = {}): ConnectionLine {
     details: null,
     founding: false,
     claimable: [],
+    inferred_hole_type: null,
+    possible_hole_types: null,
+    class: null,
+    class_inferred: false,
+    class_from_hole_type: false,
+    size: null,
+    size_inferred: false,
+    size_from_hole_type: false,
     conflict: false,
   });
   return {
@@ -36,6 +45,7 @@ function line(over: Partial<ConnectionLine> = {}): ConnectionLine {
     reported: { eol: null, mass: null, collapsed: null },
     estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
     size: null,
+    size_inferred: false,
     size_from_hole_type: false,
     eve_scout_entry: null,
     ...over,
@@ -143,6 +153,28 @@ describe("connectionLabel on the map with a size", () => {
 
   test("shows only collapsed for a collapsed line", () => {
     expect(connectionLabel(xl({ collapsed: true }), T0, onMap)).toBe("collapsed");
+  });
+});
+
+describe("mapLabel (#259)", () => {
+  test("splits the size off, marked inferred when it is", () => {
+    const reduced = { eol: null, mass: { mass: "Reduced" as const, at: T0 }, collapsed: null };
+    expect(mapLabel(line({ size: "L", size_inferred: true, reported: reduced }), T0)).toEqual({
+      size: { text: "L", inferred: true },
+      rest: "reduced",
+    });
+    expect(mapLabel(line({ size: "XL" }), T0 + 21 * H)).toEqual({
+      size: { text: "XL", inferred: false },
+      rest: "EOL · 3h 00m",
+    });
+  });
+
+  test("has no size when none is known, and only collapsed once collapsed", () => {
+    expect(mapLabel(line(), T0)).toEqual({ size: null, rest: "" });
+    expect(mapLabel(line({ size: "XL", collapsed: true }), T0)).toEqual({
+      size: null,
+      rest: "collapsed",
+    });
   });
 });
 

@@ -49,6 +49,14 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     details: null,
     founding: false,
     claimable: [],
+    inferred_hole_type: null,
+    possible_hole_types: null,
+    class: null,
+    class_inferred: false,
+    class_from_hole_type: false,
+    size: null,
+    size_inferred: false,
+    size_from_hole_type: false,
     conflict: false,
   });
   return {
@@ -62,6 +70,7 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     reported: { eol: null, mass: null, collapsed: collapsed ? 1 : null },
     estimate: null,
     size: null,
+    size_inferred: false,
     size_from_hole_type: false,
     eve_scout_entry: null,
   };
