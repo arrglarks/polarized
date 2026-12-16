@@ -229,7 +229,8 @@ export async function clickMiddleOf(browser, element) {
 }
 
 /**
- * Clicks a connection's line a quarter of the way along, clear of its label.
+ * Clicks a connection's line a quarter of the way along, clear of a label in
+ * its middle (a label at either end opens the connection too).
  * WebKitWebDriver won't click SVG elements, so this clicks the spot with the
  * pointer, on the path itself so it works on a curved line too.
  */

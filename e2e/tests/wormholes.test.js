@@ -83,8 +83,8 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   await waitForText(browser, connectionPanel, /EOL 4h reported/);
   await waitForLineColours(browser, "--eol-4h");
 
-  // The countdown sits on the middle of the line, where it gets clicked:
-  // that opens the connection too.
+  // The countdown gets clicked too: that opens the connection, wherever on
+  // its line it sits (#255).
   await (await connectionPanel.$("button[aria-label=Close]")).click();
   await connectionPanel.waitForExist({ reverse: true });
   // Found again: a change of stage draws the countdown anew, and a script

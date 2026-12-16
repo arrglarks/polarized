@@ -24,18 +24,26 @@ export type UnknownNode = Node<{ unknown: UnknownSystem }, "unknown">;
 export type GroupNode = Node<{ group: DeadEnds }, "deadEnds">;
 export type MapNode = SystemNode | UnknownNode | GroupNode;
 
+/**
+ * The end of a line its label sits at (#255): the one whose card has fewer
+ * lines, so labels spread out with a hub's fan instead of piling up by it.
+ * `null` (the same number at both ends) keeps it in the middle.
+ */
+export type LabelEnd = "source" | "target" | null;
+
 export type ConnectionPath = Edge<
   {
     collapsed: boolean;
     crossLink: boolean;
     line: ConnectionLine;
+    labelEnd: LabelEnd;
     /** Next to the selected system, so its label lights up with it. */
     nearSelected?: boolean;
   },
   "connection"
 >;
 /** The dashed line from a system to one of its unknown systems, drawn like a connection. */
-export type UnknownPath = Edge<{ unknown: UnknownSystem }, "unknown">;
+export type UnknownPath = Edge<{ unknown: UnknownSystem; labelEnd: LabelEnd }, "unknown">;
 /** The line from a hub to its folded dead ends' card: not clickable. */
 export type GroupPath = Edge<{ group: DeadEnds }, "deadEnds">;
 export type MapEdge = ConnectionPath | UnknownPath | GroupPath;
@@ -133,6 +141,7 @@ export function flowGraph(
         collapsed: e.collapsed,
         crossLink: e.crossLink,
         line: lines.get(e.id)!,
+        labelEnd: null,
       },
       class: [e.collapsed && "collapsed", e.crossLink && "cross-link"]
         .filter(Boolean)
@@ -149,7 +158,7 @@ export function flowGraph(
       type: "unknown",
       source: String(u.system),
       target: unknownNodeId(u),
-      data: { unknown: u },
+      data: { unknown: u, labelEnd: null },
       ariaLabel: "Line to an unknown system",
       selectable: false,
       deletable: false,
@@ -158,8 +167,27 @@ export function flowGraph(
   );
   return {
     nodes: [...systems, ...folds, ...ghosts],
-    edges: [...connections, ...foldLines, ...ghostLines],
+    edges: withLabelEnds([...connections, ...foldLines, ...ghostLines]),
   };
+}
+
+/**
+ * `edges` with each labelled line's `labelEnd`, counting every line drawn at
+ * a card: connections, lines to unknown systems and to a folded group card.
+ */
+function withLabelEnds(edges: MapEdge[]): MapEdge[] {
+  const lines = new Map<string, number>();
+  for (const e of edges) {
+    for (const end of [e.source, e.target]) lines.set(end, (lines.get(end) ?? 0) + 1);
+  }
+  return edges.map((e) => {
+    if (e.type === "deadEnds") return e;
+    const source = lines.get(e.source)!;
+    const target = lines.get(e.target)!;
+    const labelEnd: LabelEnd =
+      source < target ? "source" : target < source ? "target" : null;
+    return { ...e, data: { ...e.data!, labelEnd } } as MapEdge;
+  });
 }
 
 /**

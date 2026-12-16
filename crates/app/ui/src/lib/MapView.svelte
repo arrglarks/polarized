@@ -38,6 +38,7 @@
   import GroupCard from "./GroupCard.svelte";
   import GroupPathLine from "./GroupPath.svelte";
   import { unknownKey } from "./layout";
+  import { setOpenConnection } from "./openConnection";
   import { isTextEntry } from "./paste";
   import { placePresence } from "./presence";
   import PresenceList from "./PresenceList.svelte";
@@ -162,6 +163,13 @@
 
   // The connection and far system a hovered signature row outlines.
   let outline = $state<Outline | null>(null);
+
+  function openConnectionPanel(id: string) {
+    openUnknown = null;
+    openConnection = id;
+  }
+  // A connection's label opens it too, wherever on its line it sits.
+  setOpenConnection(openConnectionPanel);
 
   const selectedCard = $derived(
     view.systems.find((s) => s.id === selected) ?? null,
@@ -382,9 +390,7 @@
           }}
           onpaneclick={() => select(null)}
           onedgeclick={({ edge }) => {
-            if (edge.type !== "connection") return;
-            openUnknown = null;
-            openConnection = edge.id;
+            if (edge.type === "connection") openConnectionPanel(edge.id);
           }}
         >
           <Background gap={24} />
@@ -681,12 +687,18 @@
     border-radius: 3px;
   }
 
-  /* A click on the countdown goes through to its line, opening the
-     connection. Svelte Flow sets `pointer-events: all` inline. */
+  /* A label isn't clickable: a click goes through to its line. Svelte Flow
+     sets `pointer-events: all` inline. A connection's label opens the
+     connection itself, as it needn't be over its line (#255). */
   .canvas :global(.connection-label) {
     pointer-events: none !important;
     color: var(--life-colour, var(--muted));
     font-weight: var(--life-weight, normal);
+  }
+
+  .canvas :global(.connection-label.opens) {
+    pointer-events: all !important;
+    cursor: pointer;
   }
 
   .canvas :global(.connection-label.life-collapsed) {
