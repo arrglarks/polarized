@@ -189,7 +189,8 @@ async fn a_change_of_system_is_reported_as_a_jump() {
         vec![Jump {
             character_id: ARR,
             from: JITA,
-            to: J1
+            to: J1,
+            respawned: false,
         }]
     );
     assert_eq!(setup.poll_at(10).await, vec![]);
@@ -212,7 +213,8 @@ async fn a_change_of_system_after_a_gap_in_polling_is_not_a_jump() {
         vec![Jump {
             character_id: ARR,
             from: J1,
-            to: J2
+            to: J2,
+            respawned: false,
         }]
     );
 }
@@ -391,4 +393,126 @@ async fn a_server_error_is_shown_and_retried_later() {
             retry_at: setup.millis_at(60)
         }
     );
+}
+
+const CAPSULE: u32 = 670;
+const JITA_4_4: u64 = 60003760;
+const AMARR: u32 = 30002187;
+
+/// `from` to `to` by `ARR`, flagged as a respawn or not.
+fn jump(from: u32, to: u32, respawned: bool) -> Jump {
+    Jump {
+        character_id: ARR,
+        from,
+        to,
+        respawned,
+    }
+}
+
+/// Podded or self-destructed: awake in a capsule in a station.
+fn wake_in_clone(p: &mut FakeCharacter) {
+    p.solar_system_id = AMARR;
+    p.station_id = Some(JITA_4_4);
+    p.ship_type_id = CAPSULE;
+    p.ship_name = "Capsule".into();
+}
+
+#[tokio::test]
+async fn waking_up_docked_in_a_capsule_in_another_system_is_a_respawn() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, wake_in_clone);
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, AMARR, true)]);
+}
+
+#[tokio::test]
+async fn waking_up_docked_in_a_golden_capsule_is_a_respawn() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, |p| {
+        wake_in_clone(p);
+        p.ship_type_id = 33328;
+    });
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, AMARR, true)]);
+}
+
+#[tokio::test]
+async fn docking_in_another_system_in_a_ship_is_an_ordinary_jump() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, |p| {
+        p.solar_system_id = AMARR;
+        p.station_id = Some(JITA_4_4);
+    });
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, AMARR, false)]);
+}
+
+#[tokio::test]
+async fn jumping_in_space_in_a_capsule_is_an_ordinary_jump() {
+    let capsule = FakeCharacter {
+        ship_type_id: CAPSULE,
+        ..FakeCharacter::in_space(J1)
+    };
+    let setup = Setup::new(&[(ARR, capsule)]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J2);
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, J2, false)]);
+}
+
+#[tokio::test]
+async fn a_docked_change_of_system_asks_for_the_ship_again_at_once() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+    setup.requested();
+
+    // The Heron read at 0 is less than SHIP_INTERVAL old.
+    setup.sso.update_character(ARR, wake_in_clone);
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, AMARR, true)]);
+    assert_eq!(setup.requested(), routes(ARR, &["location", "ship"]));
+}
+
+#[tokio::test]
+async fn a_capsule_read_before_the_change_of_system_does_not_make_a_respawn() {
+    let capsule = FakeCharacter {
+        ship_type_id: CAPSULE,
+        ..FakeCharacter::in_space(J1)
+    };
+    let setup = Setup::new(&[(ARR, capsule)]).await;
+    setup.poll_at(0).await;
+
+    // Boards a Heron, jumps and docks.
+    setup.sso.update_character(ARR, |p| {
+        p.ship_type_id = 605;
+        p.solar_system_id = AMARR;
+        p.station_id = Some(JITA_4_4);
+    });
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, AMARR, false)]);
+}
+
+#[tokio::test]
+async fn a_docked_change_of_system_waits_for_the_ships_cache_to_expire() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+    // Location only (late, so no jump could be seen), then the ship alone.
+    setup.poll_at(27).await;
+    setup.poll_at(30).await;
+    setup.requested();
+
+    // The ship read at 30 is still cached at 32, and may be from before.
+    setup.sso.update_character(ARR, wake_in_clone);
+    assert_eq!(setup.poll_at(32).await, vec![]);
+    assert_eq!(setup.requested(), routes(ARR, &["location"]));
+
+    assert_eq!(setup.poll_at(35).await, vec![jump(J1, AMARR, true)]);
+    assert_eq!(setup.requested(), routes(ARR, &["ship"]));
 }

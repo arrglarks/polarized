@@ -39,10 +39,22 @@
 //! machine sleeping, the old system may be several jumps back, so the new
 //! system is taken as a fresh starting point instead of a jump.
 //!
-//! Open question: a pod death or clone jump between two polls looks exactly
-//! like a jump from location alone, and would be mapped as a connection.
-//! Telling them apart needs more than the location route (such as the clone
-//! or ship routes), and isn't attempted.
+//! # Respawns
+//!
+//! A pod death, self-destruct or clone jump between two polls looks exactly
+//! like a jump from location alone. A jump is flagged as a respawn
+//! ([`Jump::respawned`]) when the character is docked on arrival and in a
+//! capsule ([`CAPSULE_TYPE_IDS`]), since that is where a clone wakes up.
+//!
+//! The ship must be read after the change of system: the one on hand may be
+//! up to [`SHIP_INTERVAL`] old. So a docked change of system asks for the
+//! ship in the same poll, whatever [`SHIP_INTERVAL`] says. If the ship's
+//! cache hasn't expired yet, ESI would only repeat the answer on hand, which
+//! may be from before the change, so the jump waits (at most ESI's 5 s cache
+//! time) until the ship can be asked again, and is reported then.
+//!
+//! ESI can't tell a respawn from a pilot in a capsule who jumps and docks
+//! within one location poll: that is flagged as a respawn too (#274).
 //!
 //! # Routes
 //!
@@ -84,6 +96,8 @@ pub const DOCKED_LOCATION_INTERVAL: Duration = Duration::from_secs(15);
 pub const SHIP_INTERVAL: Duration = Duration::from_secs(30);
 /// How often each character is asked whether it is online: ESI's cache time.
 pub const ONLINE_INTERVAL: Duration = Duration::from_secs(60);
+/// The ship types a clone wakes up in: the Capsule and the Golden Capsule.
+pub const CAPSULE_TYPE_IDS: [u32; 2] = [670, 33328];
 /// How long to wait after a failure that gave no `Retry-After`.
 pub const DEFAULT_RETRY: Duration = Duration::from_secs(60);
 /// How late a location may be asked for and still count as following the
@@ -129,6 +143,9 @@ pub struct Jump {
     pub character_id: u64,
     pub from: u32,
     pub to: u32,
+    /// It woke up docked in a capsule: a pod death, self-destruct or clone
+    /// jump, not a way through space (see the module docs).
+    pub respawned: bool,
 }
 
 /// What one [`Poller::poll`] found.
@@ -165,6 +182,9 @@ struct Track {
     online: Cached<Online>,
     location: Cached<Location>,
     ship: Cached<Ship>,
+    /// A docked change of system waiting for a ship answer asked after it,
+    /// to tell whether it was a respawn.
+    unsettled: Option<Jump>,
     /// After a 429 or a failure, this character waits until then.
     retry_at: Option<SystemTime>,
 }
@@ -302,8 +322,8 @@ impl Poller {
                 .poll_one(characters, id, track, now, paused_until)
                 .await;
             let status = match result {
-                Ok(jump) => {
-                    polled.jumps.extend(jump);
+                Ok(jumps) => {
+                    polled.jumps.extend(jumps);
                     let presence = track.presence();
                     let mut all = self.lock_presence();
                     if all.get(&id) != Some(&presence) {
@@ -350,7 +370,7 @@ impl Poller {
         polled
     }
 
-    /// Asks what is due for one character. Returns its jump, if it moved.
+    /// Asks what is due for one character. Returns its jumps, if it moved.
     async fn poll_one(
         &self,
         characters: &Characters,
@@ -358,11 +378,11 @@ impl Poller {
         track: &mut Track,
         now: SystemTime,
         paused_until: &mut Option<SystemTime>,
-    ) -> Result<Option<Jump>, Failure> {
+    ) -> Result<Vec<Jump>, Failure> {
         let online_due = track.online.due(now, ONLINE_INTERVAL);
         let was_online = track.online.value.as_ref().is_some_and(|o| o.online);
         if !online_due && !was_online {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         let token = characters
             .access_token(id)
@@ -379,9 +399,10 @@ impl Poller {
             ask.fetch("online", &mut track.online).await?;
         }
         if !track.online.value.as_ref().is_some_and(|o| o.online) {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let mut jump = None;
+        let mut jumps = Vec::new();
+        jumps.extend(track.settle(&mut ask).await?);
         let docked = track.location.value.as_ref().is_some_and(Location::docked);
         let interval = if docked {
             DOCKED_LOCATION_INTERVAL
@@ -398,21 +419,28 @@ impl Poller {
                 .filter(|_| track.location.on_time(now, interval))
                 .map(|l| l.solar_system_id);
             ask.fetch("location", &mut track.location).await?;
-            let after = track.location.value.as_ref().map(|l| l.solar_system_id);
-            if let (Some(from), Some(to)) = (before, after)
-                && from != to
+            let after = track.location.value.as_ref();
+            if let (Some(from), Some(after)) = (before, after)
+                && from != after.solar_system_id
             {
-                jump = Some(Jump {
+                let jump = Jump {
                     character_id: id,
                     from,
-                    to,
-                });
+                    to: after.solar_system_id,
+                    respawned: false,
+                };
+                if after.docked() {
+                    track.unsettled = Some(jump);
+                    jumps.extend(track.settle(&mut ask).await?);
+                } else {
+                    jumps.push(jump);
+                }
             }
         }
         if track.ship.due(now, SHIP_INTERVAL) {
             ask.fetch("ship", &mut track.ship).await?;
         }
-        Ok(jump)
+        Ok(jumps)
     }
 
     fn lock_presence(&self) -> MutexGuard<'_, BTreeMap<u64, Presence>> {
@@ -421,6 +449,31 @@ impl Poller {
 }
 
 impl Track {
+    /// Settles the [`unsettled`](Self::unsettled) jump, if any, by asking
+    /// for the ship, once its cache has expired so the answer can't be from
+    /// before the change of system. Returns the jump, flagged as a respawn
+    /// if the character is in a capsule.
+    async fn settle(&mut self, ask: &mut Ask<'_>) -> Result<Option<Jump>, Failure> {
+        let Some(jump) = self.unsettled else {
+            return Ok(None);
+        };
+        if !self.ship.due(ask.now, Duration::ZERO) {
+            return Ok(None);
+        }
+        ask.fetch("ship", &mut self.ship).await?;
+        if self.ship.fetched != Some(ask.now) {
+            // Not asked: few errors are left.
+            return Ok(None);
+        }
+        self.unsettled = None;
+        let respawned = self
+            .ship
+            .value
+            .as_ref()
+            .is_some_and(|s| CAPSULE_TYPE_IDS.contains(&s.ship_type_id));
+        Ok(Some(Jump { respawned, ..jump }))
+    }
+
     fn presence(&self) -> Presence {
         let location = self.location.value.as_ref();
         let ship = self.ship.value.as_ref();

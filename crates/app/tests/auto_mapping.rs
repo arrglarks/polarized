@@ -351,3 +351,50 @@ async fn going_offline_shows_on_the_characters_topic() {
     assert_eq!(pushed.characters[0].status, topic::CharacterStatus::Offline);
     shell.shutdown().await;
 }
+
+/// A Home wormhole of ours, other than J123555.
+const J105443: u32 = 31000007;
+
+#[tokio::test]
+async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(tmp.path()).await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    let corp = shell.create_map("Corp".into()).await.unwrap();
+    shell.add_home(home.clone(), J123555).await.unwrap();
+    shell.add_home(home.clone(), J105443).await.unwrap();
+    setup.log_in_arr(&shell, J123555).await;
+    shell.confirm_shared_characters().await.unwrap();
+    switch(&shell, &home, true).await;
+    switch(&shell, &corp, true).await;
+    let start = SystemTime::now();
+    shell.poll_characters_at(start).await;
+
+    // Podded: wakes up in a capsule in a citadel in the other home.
+    setup.sso.update_character(ARR, |p| {
+        p.solar_system_id = J105443;
+        p.station_id = Some(1_035_466_617_946);
+        p.ship_type_id = 670;
+    });
+    shell
+        .poll_characters_at(start + Duration::from_secs(5))
+        .await;
+
+    assert_eq!(connections(&shell, &home).await, vec![]);
+    let view = shell.get_active_map_view().await.unwrap().map.unwrap();
+    assert_eq!(view.selected, Some(J105443));
+    assert_eq!(connections(&shell, &corp).await, vec![]);
+
+    // Undocks and jumps out through a hole: that is mapped.
+    setup.sso.update_character(ARR, |p| {
+        p.station_id = None;
+        p.solar_system_id = J123555;
+    });
+    shell
+        .poll_characters_at(start + Duration::from_secs(20))
+        .await;
+    assert_eq!(connections(&shell, &corp).await, vec![(J105443, J123555)]);
+    assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
+    shell.shutdown().await;
+}
