@@ -305,13 +305,19 @@ export class Harness {
   }
 
   async #waitForAppExit() {
+    if (!(await this.#appExited(10000))) throw new Error(`${this.name}'s app didn't exit`);
+  }
+
+  /** Waits up to `ms` for this harness's app to exit; false if it hasn't. */
+  async #appExited(ms) {
     const running = () =>
       new Promise((done) => execFile("pgrep", ["-f", this.#appPattern()], (error) => done(!error)));
-    const deadline = Date.now() + 10000;
+    const deadline = Date.now() + ms;
     while (await running()) {
-      if (Date.now() > deadline) throw new Error(`${this.name}'s app didn't exit`);
-      await sleep(100);
+      if (Date.now() > deadline) return false;
+      await sleep(20);
     }
+    return true;
   }
 
   /** Saves a screenshot named after the test and `step`. */
@@ -344,6 +350,14 @@ export class Harness {
   async stop() {
     if (this.browser !== null) {
       await this.browser.deleteSession().catch(() => {});
+    }
+    // WebKitWebDriver ends the app only after it has answered deleteSession,
+    // so stopping the driver at once can kill it first and orphan the app.
+    // An orphan holds the test runner's stderr open, and `npm test` never
+    // exits (#269).
+    if (!(await this.#appExited(5000))) {
+      console.warn(`${this.name}'s app was still running 5 s after its session ended; killing it`);
+      await new Promise((done) => execFile("pkill", ["-KILL", "-f", this.#appPattern()], () => done()));
     }
     if (this.clipboard) await stop(this.clipboard);
     await stop(this.driver);
