@@ -40,21 +40,6 @@ function plain(text: string): Shown {
 }
 
 /**
- * A class or size dropdown on the unknown system panel (#258): its `value`,
- * and the label of its default ("") option. An inferred value is that
- * default option, in italic, so choosing any value overrides it; otherwise
- * the default is "not known", which clears a value set by hand.
- */
-export function dropdown(
-  value: string | null,
-  inferred: boolean,
-): { value: string; defaultLabel: string; inferredDefault: boolean } {
-  return inferred && value !== null
-    ? { value: "", defaultLabel: value, inferredDefault: true }
-    : { value: value ?? "", defaultLabel: "not known", inferredDefault: false };
-}
-
-/**
  * What an unclaimed signature's row lists of its wormhole (#260), so it can
  * still be read once its ghost is gone (expired): only what is known, the
  * hole type, `→ <class>` and size, in plain text (Rust sends entered and

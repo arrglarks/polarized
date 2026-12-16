@@ -13,9 +13,6 @@ import type {
 } from "./bindings";
 import type { Shown } from "./unknown";
 
-/** Every size a member can set by hand, smallest first. */
-export const SIZES: Size[] = ["S", "M", "L", "XL"];
-
 /**
  * A wormhole's line on the map: a connection's (`ConnectionLine`), or the
  * line to an unknown system (`UnknownSystem`), which is never collapsed.

@@ -1,14 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Size, UnknownSystem } from "./bindings";
-import {
-  dropdown,
-  expiredKeys,
-  ghostBadge,
-  ghostLine,
-  isExpired,
-  rowKnown,
-  sameKeys,
-} from "./unknown";
+import { expiredKeys, ghostBadge, ghostLine, isExpired, rowKnown, sameKeys } from "./unknown";
 import { connectionLabel, lifeState, lineLabel } from "./wormhole";
 
 const H = 60 * 60 * 1000;
@@ -79,25 +71,6 @@ describe("the ghost card", () => {
     const u = unknown({ class: "Pochven", class_inferred: true });
     expect(ghostBadge(u)).toEqual(inferred("Pochven"));
     expect(ghostLine(u)).toEqual({ type: plain("type ?"), class: inferred("Pochven") });
-  });
-});
-
-describe("a class or size dropdown (#258)", () => {
-  test("shows a value set by hand or given as itself, with 'not known' as the default", () => {
-    expect(dropdown("C3", false)).toEqual({
-      value: "C3",
-      defaultLabel: "not known",
-      inferredDefault: false,
-    });
-    expect(dropdown(null, false)).toEqual({
-      value: "",
-      defaultLabel: "not known",
-      inferredDefault: false,
-    });
-  });
-
-  test("makes an inferred value the default option, so choosing one overrides it", () => {
-    expect(dropdown("L", true)).toEqual({ value: "", defaultLabel: "L", inferredDefault: true });
   });
 });
 

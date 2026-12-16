@@ -13,10 +13,11 @@
   } from "./bindings";
   import { clock } from "./clock.svelte";
   import { checkedText } from "./eveScout";
-  import { dropdown } from "./unknown";
+  import FieldWarning from "./FieldWarning.svelte";
+  import PossibleTypes from "./PossibleTypes.svelte";
+  import ValueSelect from "./ValueSelect.svelte";
   import {
     NO_TYPE_FITS,
-    SIZES,
     connectionLabel,
     eolReportText,
     fromLocalInput,
@@ -30,6 +31,7 @@
   let {
     mapId,
     line,
+    sizes,
     eveScout,
     nameOf,
     onSelectSystem,
@@ -38,6 +40,8 @@
   }: {
     mapId: MapId;
     line: ConnectionLine;
+    /** The sizes that can be set by hand, from the view (`MapView.sizes`). */
+    sizes: Size[];
     /** How fresh EVE-Scout's feed is here: an import's Checked row. */
     eveScout: EveScoutState;
     nameOf: (systemId: number) => string;
@@ -68,23 +72,12 @@
     }
   }
 
-  // Each end's possible hole types (#259): the first few as chips, the
-  // rest behind "+N more".
-  const SHOWN = 6;
-  let expanded = $state([false, false]);
-  const possible = (w: WormholeLine) => w.possible_hole_types ?? [];
-  const chips = (w: WormholeLine, i: number) =>
-    expanded[i] ? possible(w) : possible(w).slice(0, SHOWN);
-
   // A pick is the ordinary hole type edit, exactly as typing it, and on
   // the clicked end alone: the other end's type stays inferred.
   function pick(i: number, code: string) {
     ends[i].hole_type = code;
     run(() => commands.setHoleType(mapId, line.id, wormholes[i].system, code));
   }
-
-  // An inferred size (#259) is the dropdown's default option.
-  const sizePick = $derived(dropdown(line.size, line.size_inferred));
 
   // Saves only the hole type: the sig changes by claiming, below.
   function saveEnd(event: SubmitEvent, i: number) {
@@ -99,12 +92,9 @@
     run(() => commands.claimSignature(mapId, line.id, w.system, sig || null));
   }
 
-  // The pair's size set by hand (#256): "" is "not known", which clears it.
-  function setSize(event: Event) {
-    const value = (event.currentTarget as HTMLSelectElement).value;
-    run(() =>
-      commands.setConnectionSize(mapId, line.id, (value || null) as Size | null),
-    );
+  // The pair's size set by hand (#256): `null` clears it.
+  function setSize(value: Size | null) {
+    run(() => commands.setConnectionSize(mapId, line.id, value));
   }
 
   function saveFirstSeen(event: SubmitEvent) {
@@ -174,45 +164,22 @@
         </label>
         <button type="submit">Save</button>
       </div>
-      {#if possible(w).length > 0}
-        <div class="chips" aria-label="Possible hole types in {nameOf(w.system)}">
-          <span class="muted">{possible(w).length} possible:</span>
-          {#each chips(w, i) as p (p.code)}
-            <button
-              type="button"
-              class="chip"
-              class:static={p.is_static}
-              title={p.is_static ? `${p.code}, static` : p.code}
-              onclick={() => pick(i, p.code)}
-            >
-              {#if p.is_static}★{/if}{p.code}
-            </button>
-          {/each}
-          {#if !expanded[i] && possible(w).length > SHOWN}
-            <button type="button" class="more" onclick={() => (expanded[i] = true)}>
-              +{possible(w).length - SHOWN} more
-            </button>
-          {/if}
-        </div>
-      {/if}
+      <PossibleTypes
+        possible={w.possible_hole_types ?? []}
+        label="Possible hole types in {nameOf(w.system)}"
+        onPick={(code) => pick(i, code)}
+      />
       <!-- A warning (#261) never blocks an edit: it sits under its field. -->
       {#if w.no_type_fits}
-        <p class="warn" role="alert">⚠ {NO_TYPE_FITS}</p>
+        <FieldWarning text={NO_TYPE_FITS} />
       {/if}
       {#if w.overridden_class !== null && w.sig_id !== null}
-        {@const handSet = w.overridden_class}
         {@const sigId = w.sig_id}
-        <p class="warn" role="alert">
-          ⚠ {overriddenText("Class", handSet, w.class)}
-          <button
-            type="button"
-            class="link"
-            onclick={() =>
-              run(() => commands.setSignatureClass(mapId, w.system, sigId, null))}
-          >
-            Clear {handSet}
-          </button>
-        </p>
+        <FieldWarning
+          text={overriddenText("Class", w.overridden_class, w.class)}
+          clear={w.overridden_class}
+          onClear={() => run(() => commands.setSignatureClass(mapId, w.system, sigId, null))}
+        />
       {/if}
       {#if w.founding}
         <p class="hint">Founding signature: change it with “Leads to” on its row.</p>
@@ -240,32 +207,22 @@
     <!-- One size for the pair. While a hole type gives it, that one counts:
          shown, and not set here. An inferred one is the default option, in
          italic. The far system gives the class. -->
-    <label class="size">
-      Size
-      <select
-        value={sizePick.value}
-        disabled={line.size_given}
-        class:inferred={sizePick.inferredDefault}
-        onchange={setSize}
-      >
-        <option value="" class:inferred={sizePick.inferredDefault}>{sizePick.defaultLabel}</option>
-        {#each SIZES as s (s)}
-          <option value={s}>{s}</option>
-        {/each}
-      </select>
-    </label>
+    <div class="size">
+      <ValueSelect
+        label="Size"
+        value={line.size}
+        inferred={line.size_inferred}
+        given={line.size_given}
+        options={sizes}
+        onChange={setSize}
+      />
+    </div>
     {#if line.overridden_size !== null}
-      {@const handSet = line.overridden_size}
-      <p class="warn" role="alert">
-        ⚠ {overriddenText("Size", handSet, line.size)}
-        <button
-          type="button"
-          class="link"
-          onclick={() => run(() => commands.setConnectionSize(mapId, line.id, null))}
-        >
-          Clear {handSet}
-        </button>
-      </p>
+      <FieldWarning
+        text={overriddenText("Size", line.overridden_size, line.size)}
+        clear={line.overridden_size}
+        onClear={() => setSize(null)}
+      />
     {/if}
   {/if}
 
@@ -451,55 +408,6 @@
     justify-self: start;
   }
 
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    margin-top: 0.3rem;
-    font-size: 0.85rem;
-  }
-
-  .muted {
-    color: var(--muted);
-  }
-
-  .chip {
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 1px 8px;
-    background: var(--bg);
-    font-family: ui-monospace, monospace;
-    font-size: 0.8rem;
-    cursor: pointer;
-  }
-
-  .chip.static {
-    border-color: var(--accent);
-    color: var(--accent);
-    font-weight: 700;
-  }
-
-  .more {
-    border: none;
-    background: none;
-    padding: 0;
-    color: var(--accent);
-    text-decoration: underline;
-    font-size: 0.85rem;
-    cursor: pointer;
-  }
-
-  select.inferred,
-  option.inferred {
-    font-style: italic;
-  }
-
-  /* Only the inferred default is italic, not the values to pick. */
-  select.inferred option:not(.inferred) {
-    font-style: normal;
-  }
-
   input.inferred::placeholder {
     font-style: italic;
     color: var(--muted);
@@ -533,11 +441,10 @@
     font-size: 0.85rem;
   }
 
-  /* A warning (#261), in the danger colour under its field. */
-  .warn {
-    margin: 0.3rem 0 0;
-    color: var(--danger);
-    font-size: 0.85rem;
+  /* An end's chips and warnings (#259, #261) sit just under its fields. */
+  .end > :global(.chips),
+  .end > :global(.warn) {
+    margin-top: 0.3rem;
   }
 
   .link {
