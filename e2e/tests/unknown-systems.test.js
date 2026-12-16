@@ -73,14 +73,17 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   const holeType = await unknownPanel.$(".//label[contains(., 'Hole type')]/input");
   assert.equal(await holeType.getValue(), "");
   assert.equal((await holeType.getAttribute("placeholder")) ?? "", "");
-  await holeType.setValue("B274");
+  // An O128 spawns in high-sec, so it fits in Jita (#261), and leads to C4.
+  await holeType.setValue("O128");
   await (await unknownPanel.$("button=Save")).click();
-  await waitForText(browser, meta, /^B274 → HS$/);
-  assert.equal(await badge.getText(), "HS");
-  assert.equal(await cls.getValue(), "HS");
+  await waitForText(browser, meta, /^O128 → C4$/);
+  assert.equal(await badge.getText(), "C4");
+  assert.equal(await cls.getValue(), "C4");
   assert.equal(await cls.isEnabled(), false, "the hole type's class can't be changed here");
-  // A B274 lets through up to 375M kg: size L (#153).
-  assert.match(await unknownPanel.getText(), /Size\s+L/);
+  // An O128 lets through up to 375M kg: size L (#153), given by the type.
+  const size = await unknownPanel.$("select[aria-label='Size']");
+  assert.equal(await size.getValue(), "L");
+  assert.equal(await size.isEnabled(), false, "the hole type's size can't be changed here");
   await app.shot("hole-type");
 
   // Cleared, the hole type gives no class, so the hand-set one counts again.
@@ -93,9 +96,9 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await cls.selectByVisibleText("not known");
   await waitForText(browser, meta, /^type \?$/);
   assert.equal(await badge.getText(), "?");
-  await holeType.setValue("B274");
+  await holeType.setValue("O128");
   await (await unknownPanel.$("button=Save")).click();
-  await waitForText(browser, meta, /^B274 → HS$/);
+  await waitForText(browser, meta, /^O128 → C4$/);
 
   // An EOL report is undone from the panel (#113).
   await (await unknownPanel.$("button=EOL 4h")).click();

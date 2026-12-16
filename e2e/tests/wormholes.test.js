@@ -22,24 +22,25 @@ import {
 } from "../lib/ui.js";
 
 const JITA = 30000142;
-const J214534 = 31000100;
+// A C2 whose static is a B274 to high-sec, so a B274 entered here fits (#261).
+const J164417 = 31000355;
 
 appTest("hole type, EOL report and first seen drive the countdown", "wormholes", async (app, browser) => {
   await createMap(browser, "Holes");
   await searchAndPick(browser, "Add a home", "Jita");
   await (await waitForCard(browser, JITA)).click();
-  await searchAndPick(browser, "Connect to a system", "J214534", await panel(browser));
-  await waitForCard(browser, J214534);
+  await searchAndPick(browser, "Connect to a system", "J164417", await panel(browser));
+  await waitForCard(browser, J164417);
   await fitView(browser);
 
-  await clickConnection(browser, JITA, J214534);
-  const connectionPanel = await browser.$("aside[aria-label='Connection Jita to J214534']");
+  await clickConnection(browser, JITA, J164417);
+  const connectionPanel = await browser.$("aside[aria-label='Connection Jita to J164417']");
   await connectionPanel.waitForDisplayed();
   const status = await connectionPanel.$("[role=status]");
   assert.match(await status.getText(), /No estimate/);
 
-  // The wormhole in J214534 leading to Jita: a B274 lives 24 h.
-  const end = await connectionPanel.$("//form[h3[normalize-space(.)='In J214534']]");
+  // The wormhole in J164417 leading to Jita: its static B274 lives 24 h.
+  const end = await connectionPanel.$("//form[h3[normalize-space(.)='In J164417']]");
   // Neither end's type is known yet, and nothing passes for one (#155).
   for (const type of await connectionPanel.$$(".//label[contains(., 'Type')]/input")) {
     assert.equal(await type.getValue(), "");
@@ -89,7 +90,7 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   // Found again: a change of stage draws the countdown anew, and a script
   // can't be handed the element it replaced.
   await clickMiddleOf(browser, await browser.$(".connection-label"));
-  const reopened = await browser.$("aside[aria-label='Connection Jita to J214534']");
+  const reopened = await browser.$("aside[aria-label='Connection Jita to J164417']");
   await reopened.waitForDisplayed({
     timeoutMsg: "clicking the countdown didn't open the connection",
   });
@@ -154,12 +155,12 @@ async function setFirstSeen(browser, panel, minutesAgo) {
 }
 
 /**
- * Waits until the Jita to J214534 line, its label and its panel's status
+ * Waits until the Jita to J164417 line, its label and its panel's status
  * are all in the colour of CSS variable `variable`.
  */
 function waitForLineColours(browser, variable) {
-  return waitForColours(browser, variable, connectionId(JITA, J214534), [
+  return waitForColours(browser, variable, connectionId(JITA, J164417), [
     ".connection-label",
-    "aside[aria-label='Connection Jita to J214534'] [role=status]",
+    "aside[aria-label='Connection Jita to J164417'] [role=status]",
   ]);
 }

@@ -30,6 +30,7 @@
 <label>
   {label}
   <select
+    aria-label={label}
     value={pick.value}
     disabled={given}
     class:inferred={pick.inferredDefault}
