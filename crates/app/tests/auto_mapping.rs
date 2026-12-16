@@ -8,7 +8,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use polarized_app::topic::{self, CharacterId, MapSwitch, SwitchOutcome, UiMapId};
+use polarized_app::topic::{
+    self, CharacterId, MapSwitch, ScanGroup, SignatureGroup, SwitchOutcome, UiMapId,
+};
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
@@ -17,6 +19,10 @@ const JITA: u32 = 30000142;
 /// A gate neighbour of Jita.
 const PERIMETER: u32 = 30000144;
 const J123555: u32 = 31000709;
+const J105443: u32 = 31000007;
+const CAPSULE: u32 = 670;
+/// An Upwell structure in J105443.
+const CITADEL: u64 = 1_035_466_617_946;
 
 /// Records every push, in order.
 #[derive(Default)]
@@ -349,5 +355,65 @@ async fn going_offline_shows_on_the_characters_topic() {
 
     let pushed = shell.sink().last::<topic::Characters>().unwrap();
     assert_eq!(pushed.characters[0].status, topic::CharacterStatus::Offline);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(tmp.path()).await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    let corp = shell.create_map("Corp".into()).await.unwrap();
+    shell.add_home(home.clone(), J123555).await.unwrap();
+    shell.add_home(home.clone(), J105443).await.unwrap();
+    setup.log_in_arr(&shell, J123555).await;
+    shell.confirm_shared_characters().await.unwrap();
+    switch(&shell, &home, true).await;
+    switch(&shell, &corp, true).await;
+    // A wormhole out of J123555: a jump from there would resolve it.
+    shell
+        .set_signature(
+            home.clone(),
+            J123555,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    let start = SystemTime::now();
+    shell.poll_characters_at(start).await;
+
+    // Podded: wakes up in a capsule in a citadel in the other home.
+    setup.sso.update_character(ARR, |p| {
+        p.solar_system_id = J105443;
+        p.station_id = Some(CITADEL);
+        p.ship_type_id = CAPSULE;
+    });
+    shell
+        .poll_characters_at(start + Duration::from_secs(5))
+        .await;
+
+    assert_eq!(connections(&shell, &home).await, vec![]);
+    let view = shell.get_active_map_view().await.unwrap().map.unwrap();
+    assert_eq!(view.selected, Some(J105443));
+    assert_eq!(view.unknowns.len(), 1, "the wormhole is still unresolved");
+    assert_eq!(view.prompts, vec![], "nothing asked about the respawn");
+    assert_eq!(connections(&shell, &corp).await, vec![]);
+    let view = shell.get_active_map_view().await.unwrap().map.unwrap();
+    assert_eq!(view.systems, vec![], "no system added to Corp");
+
+    // Undocks and jumps out through a hole: that is mapped.
+    setup.sso.update_character(ARR, |p| {
+        p.station_id = None;
+        p.solar_system_id = J123555;
+    });
+    shell
+        .poll_characters_at(start + Duration::from_secs(20))
+        .await;
+    assert_eq!(connections(&shell, &corp).await, vec![(J105443, J123555)]);
+    assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
     shell.shutdown().await;
 }

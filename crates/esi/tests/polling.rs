@@ -17,6 +17,12 @@ const BEE: u64 = 90000001;
 const JITA: u32 = 30000142;
 const J1: u32 = 31000001;
 const J2: u32 = 31000002;
+const AMARR: u32 = 30002187;
+/// Amarr VIII (Oris) - Emperor Family Academy.
+const AMARR_STATION: u64 = 60008494;
+const HERON: u32 = 605;
+const CAPSULE: u32 = 670;
+const GOLDEN_CAPSULE: u32 = 33328;
 
 struct Setup {
     sso: FakeSso,
@@ -184,14 +190,7 @@ async fn a_change_of_system_is_reported_as_a_jump() {
     setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
     let jumps = setup.poll_at(5).await;
 
-    assert_eq!(
-        jumps,
-        vec![Jump {
-            character_id: ARR,
-            from: JITA,
-            to: J1
-        }]
-    );
+    assert_eq!(jumps, vec![jump(JITA, J1, false)]);
     assert_eq!(setup.poll_at(10).await, vec![]);
 }
 
@@ -207,14 +206,7 @@ async fn a_change_of_system_after_a_gap_in_polling_is_not_a_jump() {
 
     // The new system is the starting point for the next jump.
     setup.sso.update_character(ARR, |p| p.solar_system_id = J2);
-    assert_eq!(
-        setup.poll_at(65).await,
-        vec![Jump {
-            character_id: ARR,
-            from: J1,
-            to: J2
-        }]
-    );
+    assert_eq!(setup.poll_at(65).await, vec![jump(J1, J2, false)]);
 }
 
 #[tokio::test]
@@ -391,4 +383,140 @@ async fn a_server_error_is_shown_and_retried_later() {
             retry_at: setup.millis_at(60)
         }
     );
+}
+
+/// `from` to `to` by `ARR`, flagged as a respawn or not.
+fn jump(from: u32, to: u32, respawned: bool) -> Jump {
+    Jump {
+        character_id: ARR,
+        from,
+        to,
+        respawned,
+    }
+}
+
+/// Podded or self-destructed: awake in a capsule in a station.
+fn wake_in_clone(p: &mut FakeCharacter) {
+    p.solar_system_id = AMARR;
+    p.station_id = Some(AMARR_STATION);
+    p.ship_type_id = CAPSULE;
+    p.ship_name = "Capsule".into();
+}
+
+#[tokio::test]
+async fn waking_up_docked_in_a_capsule_in_another_system_is_a_respawn() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, wake_in_clone);
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, AMARR, true)]);
+}
+
+#[tokio::test]
+async fn waking_up_docked_in_a_golden_capsule_is_a_respawn() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, |p| {
+        wake_in_clone(p);
+        p.ship_type_id = GOLDEN_CAPSULE;
+    });
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, AMARR, true)]);
+}
+
+#[tokio::test]
+async fn docking_in_another_system_in_a_ship_is_an_ordinary_jump() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, |p| {
+        p.solar_system_id = AMARR;
+        p.station_id = Some(AMARR_STATION);
+    });
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, AMARR, false)]);
+}
+
+#[tokio::test]
+async fn jumping_in_space_in_a_capsule_is_an_ordinary_jump() {
+    let capsule = FakeCharacter {
+        ship_type_id: CAPSULE,
+        ..FakeCharacter::in_space(J1)
+    };
+    let setup = Setup::new(&[(ARR, capsule)]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J2);
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, J2, false)]);
+}
+
+#[tokio::test]
+async fn a_docked_change_of_system_asks_for_the_ship_again_at_once() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+    setup.requested();
+
+    // The Heron read at 0 is less than SHIP_INTERVAL old.
+    setup.sso.update_character(ARR, wake_in_clone);
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, AMARR, true)]);
+    assert_eq!(setup.requested(), routes(ARR, &["location", "ship"]));
+}
+
+#[tokio::test]
+async fn a_capsule_read_before_the_change_of_system_does_not_make_a_respawn() {
+    let capsule = FakeCharacter {
+        ship_type_id: CAPSULE,
+        ..FakeCharacter::in_space(J1)
+    };
+    let setup = Setup::new(&[(ARR, capsule)]).await;
+    setup.poll_at(0).await;
+
+    // Boards a Heron, jumps and docks.
+    setup.sso.update_character(ARR, |p| {
+        p.ship_type_id = HERON;
+        p.solar_system_id = AMARR;
+        p.station_id = Some(AMARR_STATION);
+    });
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, AMARR, false)]);
+}
+
+#[tokio::test]
+async fn a_docked_change_of_system_waits_for_the_ships_cache_to_expire() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+    // Location only (late, so no jump could be seen), then the ship alone.
+    setup.poll_at(27).await;
+    setup.poll_at(30).await;
+    setup.requested();
+
+    // The ship read at 30 is still cached at 32, and may be from before.
+    setup.sso.update_character(ARR, wake_in_clone);
+    assert_eq!(setup.poll_at(32).await, vec![]);
+    assert_eq!(setup.requested(), routes(ARR, &["location"]));
+
+    assert_eq!(setup.poll_at(35).await, vec![jump(J1, AMARR, true)]);
+    assert_eq!(setup.requested(), routes(ARR, &["ship"]));
+}
+
+#[tokio::test]
+async fn a_docked_change_of_system_not_settled_on_time_is_not_a_jump() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+    setup.poll_at(27).await;
+    setup.poll_at(30).await;
+    setup.sso.update_character(ARR, wake_in_clone);
+    assert_eq!(setup.poll_at(32).await, vec![]);
+
+    // The ship can't be asked, and by the time it can, the pilot has
+    // boarded a new hull: that ship says nothing about the change.
+    setup.sso.fail_next(ARR, 500, Some(30));
+    assert_eq!(setup.poll_at(35).await, vec![]);
+    setup.sso.update_character(ARR, |p| p.ship_type_id = HERON);
+
+    assert_eq!(setup.poll_at(65).await, vec![]);
 }

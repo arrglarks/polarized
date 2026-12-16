@@ -38,10 +38,11 @@ impl<S: Sink> Shell<S> {
 impl<S: Sink> Shared<S> {
     /// Polls ESI as at `at`, records each jump in every map its character
     /// is switched on for, and pushes the `characters` topic if a status
-    /// changed.
+    /// changed. A respawn isn't a way through space: it is never recorded,
+    /// but the selection still follows it.
     pub(super) async fn poll(&self, at: SystemTime) {
         let polled = self.poller.poll(&self.characters, at).await;
-        for jump in &polled.jumps {
+        for jump in polled.jumps.iter().filter(|j| !j.respawned) {
             for member in self.installation.members() {
                 if !member.is_switched_on(jump.character_id) {
                     continue;
