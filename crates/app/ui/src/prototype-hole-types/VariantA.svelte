@@ -20,6 +20,14 @@
   const warnsFor = (e: End, field: string) => e.warnings.filter((w) => w.field === field);
   const anyWarning = $derived(s.here.warnings.length > 0 || (s.far?.warnings.length ?? 0) > 0);
 
+  /** The signature row's second line. */
+  const rowParts = $derived([
+          s.kind === "connection" ? s.farSystem?.name : null,
+          s.here.type?.value,
+          s.kind === "unclaimed" && s.here.leadsTo ? `→ ${s.here.leadsTo.value}` : null,
+          s.here.size?.value,
+          ].filter(Boolean));
+
   /** The ghost card's and the row's second line. */
   function typeLine(e: End) {
     if (e.type) return e.type.value;
@@ -60,12 +68,15 @@
     {#if withClass}
       <label>
         Class
-        <select disabled={e.leadsTo?.source === "hole" || e.leadsTo?.source === "system"}>
+        <select
+          disabled={e.leadsTo?.source === "hole" || e.leadsTo?.source === "system"}
+          class:inf-sel={isInferred(e.leadsTo) && e.handClass === null}
+        >
           {#if e.leadsTo?.source === "hole" || e.leadsTo?.source === "system"}
             <option>{e.leadsTo.value}</option>
           {:else}
             <option selected={e.handClass === null}>
-              {isInferred(e.leadsTo) ? `${e.leadsTo?.value} (inferred)` : "not known"}
+              {isInferred(e.leadsTo) ? e.leadsTo?.value : "not known"}
             </option>
             {#each CLASSES as cl (cl)}<option selected={e.handClass === cl}>{cl}</option>{/each}
           {/if}
@@ -74,12 +85,15 @@
     {/if}
     <label>
       Size
-      <select disabled={e.size?.source === "hole"}>
+      <select
+        disabled={e.size?.source === "hole"}
+        class:inf-sel={isInferred(e.size) && e.handSize === null}
+      >
         {#if e.size?.source === "hole"}
           <option>{e.size.value}</option>
         {:else}
           <option selected={e.handSize === null}>
-            {isInferred(e.size) ? `${e.size?.value} (inferred)` : "not known"}
+            {isInferred(e.size) ? e.size?.value : "not known"}
           </option>
           {#each SIZES as sz (sz)}<option selected={e.handSize === sz}>{sz}</option>{/each}
         {/if}
@@ -100,7 +114,7 @@
     <input
       bind:value={drafts[i]}
       maxlength="8"
-      placeholder={e.type?.source === "inferred" ? `${e.type.value} (inferred)` : ""}
+      placeholder={e.type?.source === "inferred" ? e.type.value : ""}
       class:inf-ph={e.type?.source === "inferred"}
     />
   </label>
@@ -149,17 +163,9 @@
           <button class="leads">Leads to</button>
           <span class="muted">✎ ×</span>
         </div>
-        <div class="muted">
-          {#if s.kind === "connection"}
-            {s.farSystem?.name} ·
-          {/if}
-          {#if s.here.type}{@render val(s.here.type)}{:else}type ?{/if}
-          {#if s.kind === "unclaimed" && s.here.leadsTo}→ {@render val(s.here.leadsTo)}{/if}
-          {#if s.here.size}· {@render val(s.here.size)}{/if}
-          {#if s.here.type === null && s.here.possible.length}
-            · {s.here.possible.length} possible
-          {/if}
-        </div>
+        <!-- Verdict (#251): only what's known, plain, no "inferred" mark;
+             nothing for what isn't known ("type ?", "22 possible"). -->
+        {#if rowParts.length}<div class="muted">{rowParts.join(" · ").replace(" · →", " →")}</div>{/if}
       </div>
       <div class="other"><b class="mono">ZZZ-999</b> ?</div>
     </section>
@@ -213,6 +219,9 @@
   .inf {
     text-decoration: underline dotted;
     text-underline-offset: 3px;
+  }
+  .inf-sel {
+    font-style: italic;
   }
   .inf-ph::placeholder {
     font-style: italic;
