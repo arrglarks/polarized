@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::connection::{EolStage, HoleType, MassState, Report};
 use crate::system::SystemId;
 use crate::time::Timestamp;
-use crate::wormhole::TargetClass;
+use crate::wormhole::{Size, TargetClass};
 
 /// A signature's ID within its system, in the `AAA-000` format, e.g. `ABC-123`.
 ///
@@ -142,6 +142,11 @@ pub struct Signature {
     /// from the wormhole's in-game info. It counts only while the hole type
     /// gives no class ([`effective_class`](crate::effective_class)).
     pub class: Option<TargetClass>,
+    /// The size a member set by hand (#256), such as from the wormhole's
+    /// in-game info. It counts only while the hole type gives no size
+    /// ([`signature_size`](crate::signature_size)).
+    #[serde(default)]
+    pub size: Option<Size>,
     pub eol: Option<Report<EolStage>>,
     pub mass: Option<Report<MassState>>,
 }

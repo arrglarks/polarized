@@ -3,6 +3,8 @@
 
 use polarized_runtime::{ConnectionId, Repoint, SignatureKey};
 
+use crate::topic::Size;
+
 use super::removal::{PendingRemoval, cannot_remove};
 use super::*;
 
@@ -169,6 +171,22 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Sets the size of `connection`'s wormhole pair (its ID, as in
+    /// `ConnectionLine::id`) by hand (#256); `None` clears it. It counts
+    /// only while the hole types give no size. Written to both entries of a
+    /// hole the view merges.
+    pub async fn set_connection_size(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+        size: Option<Size>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let id = args::connection_id(&connection)?;
+        member.set_connection_size(id, size.map(Into::into)).await?;
+        Ok(())
+    }
+
     /// Claims wormhole signature `sig_id` in `system` for `connection` (its
     /// ID, as in `ConnectionLine::id`), already on the map, carrying over
     /// what was seen on it (spec #100 §6). `None` or blank un-claims the sig
@@ -267,6 +285,23 @@ impl<S: Sink> Shell<S> {
             .map(|c| args::target_class(&c))
             .transpose()?;
         member.set_signature_class(key, class).await?;
+        Ok(())
+    }
+
+    /// Sets the size of wormhole signature `sig_id` in `system`'s hole, by
+    /// hand, for its unknown system (#256); `None` clears it. It counts
+    /// only while the hole type gives no size, so on a K162 it is the far
+    /// end's.
+    pub async fn set_signature_size(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        size: Option<Size>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member.set_signature_size(key, size.map(Into::into)).await?;
         Ok(())
     }
 

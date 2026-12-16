@@ -1054,3 +1054,127 @@ async fn an_unknown_system_has_its_signatures_size() {
     assert_eq!(unknown(&shell).await.size, None, "a K162");
     shell.shutdown().await;
 }
+
+// ----- A hand-set size (#256) -----
+
+#[tokio::test]
+async fn an_unknown_systems_size_is_set_by_hand_while_its_hole_type_gives_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    let set_size =
+        |size: Option<Size>| shell.set_signature_size(map.clone(), J123555, "ABC-123".into(), size);
+    let set_hole = |hole: &str| {
+        shell.set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some(hole.into()))
+    };
+
+    set_size(Some(Size::L)).await.unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.size, Some(Size::L));
+    assert!(!u.size_from_hole_type);
+
+    // An entered type that gives a size wins: H296 is XL.
+    set_hole("H296").await.unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.size, Some(Size::Xl));
+    assert!(u.size_from_hole_type);
+
+    // A K162 gives none, so the hand-set size, for the far end, counts.
+    set_hole("K162").await.unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.size, Some(Size::L));
+    assert!(!u.size_from_hole_type);
+
+    set_size(None).await.unwrap();
+    assert_eq!(unknown(&shell).await.size, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unknown_system_takes_a_size_only_for_a_real_signature() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    let e = shell
+        .set_signature_size(map.clone(), J123555, "XYZ-999".into(), Some(Size::M))
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    assert_eq!(unknown(&shell).await.size, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_connections_size_is_set_by_hand_while_its_hole_types_give_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = with_connection(tmp.path()).await;
+
+    shell
+        .set_connection_size(map.clone(), conn.clone(), Some(Size::M))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.size, Some(Size::M));
+    assert!(!l.size_from_hole_type);
+
+    // A K162 at one end still gives no size.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J105443, Some("K162".into()))
+        .await
+        .unwrap();
+    assert_eq!(line(&shell).await.size, Some(Size::M));
+
+    // The other end's type gives one, and it wins: N062 is L.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("N062".into()))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.size, Some(Size::L));
+    assert!(l.size_from_hole_type);
+
+    shell
+        .set_connection_size(map.clone(), conn.clone(), None)
+        .await
+        .unwrap();
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, None)
+        .await
+        .unwrap();
+    assert_eq!(line(&shell).await.size, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_size_carries_over_on_claim_but_not_over_the_connections_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+    let conn = format!("{J105443}:{J123555}");
+    add_wormhole_sig(&shell, &map, J123555, "XYZ-999").await;
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), Some(Size::S))
+        .await
+        .unwrap();
+    shell
+        .set_signature_size(map.clone(), J123555, "XYZ-999".into(), Some(Size::Xl))
+        .await
+        .unwrap();
+
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, Some("ABC-123".into()))
+        .await
+        .unwrap();
+    assert_eq!(line(&shell).await.size, Some(Size::S), "carried over");
+
+    // Claiming another signature there leaves the size the connection has.
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, None)
+        .await
+        .unwrap();
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, Some("XYZ-999".into()))
+        .await
+        .unwrap();
+    assert_eq!(line(&shell).await.size, Some(Size::S));
+    shell.shutdown().await;
+}

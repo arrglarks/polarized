@@ -62,6 +62,7 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     reported: { eol: null, mass: null, collapsed: collapsed ? 1 : null },
     estimate: null,
     size: null,
+    size_from_hole_type: false,
     eve_scout_entry: null,
   };
 }
@@ -164,6 +165,7 @@ describe("unknown systems", () => {
     reported: { eol: null, mass: null },
     estimate: null,
     size: null,
+    size_from_hole_type: false,
   };
   const ghostView: MapView = {
     ...view,

@@ -8,11 +8,13 @@
     type EveScoutState,
     type MapId,
     type MassState,
+    type Size,
     type WormholeLine,
   } from "./bindings";
   import { clock } from "./clock.svelte";
   import { checkedText } from "./eveScout";
   import {
+    SIZES,
     connectionLabel,
     eolReportText,
     fromLocalInput,
@@ -74,6 +76,14 @@
   function claim(event: Event, w: WormholeLine) {
     const sig = (event.currentTarget as HTMLSelectElement).value;
     run(() => commands.claimSignature(mapId, line.id, w.system, sig || null));
+  }
+
+  // The pair's size set by hand (#256): "" is "not known", which clears it.
+  function setSize(event: Event) {
+    const value = (event.currentTarget as HTMLSelectElement).value;
+    run(() =>
+      commands.setConnectionSize(mapId, line.id, (value || null) as Size | null),
+    );
   }
 
   function saveFirstSeen(event: SubmitEvent) {
@@ -158,6 +168,24 @@
       {/if}
     </form>
   {/each}
+
+  {#if !line.collapsed}
+    <!-- One size for the pair. While a hole type gives it, that one counts:
+         shown, and not set here. The far system gives the class. -->
+    <label class="size">
+      Size
+      <select
+        value={line.size ?? ""}
+        disabled={line.size_from_hole_type}
+        onchange={setSize}
+      >
+        <option value="">not known</option>
+        {#each SIZES as s (s)}
+          <option value={s}>{s}</option>
+        {/each}
+      </select>
+    </label>
+  {/if}
 
   {#if line.eve_scout_entry !== null}
     <dl class="source">
@@ -335,6 +363,10 @@
     margin: 0.3rem 0 0;
     color: var(--muted);
     font-size: 0.85rem;
+  }
+
+  .size {
+    justify-self: start;
   }
 
   .first-seen {

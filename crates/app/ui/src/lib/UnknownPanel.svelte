@@ -9,11 +9,12 @@
     type EolStage,
     type MapId,
     type MassState,
+    type Size,
     type UnknownSystem,
   } from "./bindings";
   import { clock } from "./clock.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
-  import { connectionLabel, eolStageText, lifeState } from "./wormhole";
+  import { SIZES, connectionLabel, eolStageText, lifeState } from "./wormhole";
 
   let {
     mapId,
@@ -65,6 +66,20 @@
     );
   }
 
+  // The size set by hand (#256): "" is "not known", which clears it. On a
+  // K162 it is the far end's size.
+  function setSize(event: Event) {
+    const value = (event.currentTarget as HTMLSelectElement).value;
+    run(() =>
+      commands.setSignatureSize(
+        mapId,
+        unknown.system,
+        unknown.sig_id,
+        (value || null) as Size | null,
+      ),
+    );
+  }
+
   function reportEol(stage: EolStage) {
     run(() =>
       commands.reportSignatureEol(mapId, unknown.system, unknown.sig_id, stage),
@@ -100,13 +115,12 @@
     <button type="submit">Save</button>
   </form>
 
-  <dl>
-    <dt>Class</dt>
-    <dd>
-      <!-- While the hole type gives a class, that one counts: shown, and
-           not set here. -->
+  <!-- While the hole type gives a class or size, that one counts: shown,
+       and not set here. -->
+  <div class="class-size">
+    <label>
+      Class
       <select
-        aria-label="Class"
         value={unknown.class ?? ""}
         disabled={unknown.class_from_hole_type}
         onchange={setClass}
@@ -116,9 +130,23 @@
           <option value={c}>{c}</option>
         {/each}
       </select>
-    </dd>
-    <dt>Size</dt>
-    <dd>{unknown.size ?? "not known"}</dd>
+    </label>
+    <label>
+      Size
+      <select
+        value={unknown.size ?? ""}
+        disabled={unknown.size_from_hole_type}
+        onchange={setSize}
+      >
+        <option value="">not known</option>
+        {#each SIZES as s (s)}
+          <option value={s}>{s}</option>
+        {/each}
+      </select>
+    </label>
+  </div>
+
+  <dl>
     <dt>First seen</dt>
     <dd>{when(unknown.first_seen)}</dd>
     <dt>EOL</dt>
@@ -234,8 +262,13 @@
     font-size: 0.85rem;
   }
 
+  .class-size {
+    display: flex;
+    gap: 0.6rem;
+  }
+
   select {
-    padding: 0.15rem 0.3rem;
+    padding: 0.3rem 0.5rem;
     border: 1px solid var(--border);
     border-radius: 6px;
     background: var(--bg);

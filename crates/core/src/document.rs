@@ -20,6 +20,7 @@
 //!                         "low:high" or "low:high@<system>/<sig>",
 //!                         "/low_sig" "/low_hole" "/high_sig" "/high_hole" Str,
 //!                         "/eol" "/mass" "/collapsed" Bytes (an encoded report),
+//!                         "/size" Str (a hand-set size, #256),
 //!                         "/removed_at" Int, "/source" Str (an import's
 //!                         source: `eve-scout/<id>`, spec #131 §4.2),
 //!                         "/source_dismissed_at" Int (§7.1),
@@ -28,8 +29,9 @@
 //!                         "/created_at" "/updated_at" Int, "/scan_group" "/group"
 //!                         "/name" Str, "/signal" F64, and what was seen of its
 //!                         wormhole before a jump (ADR 0009): "/hole" Str,
-//!                         "/class" Str (a hand-set class, #171), "/eol"
-//!                         "/mass" Bytes (an encoded report)
+//!                         "/class" Str (a hand-set class, #171), "/size"
+//!                         Str (a hand-set size, #256), "/eol" "/mass" Bytes
+//!                         (an encoded report)
 //! ```
 //!
 //! Every field merges on its own, last writer wins. So a collapse and a
@@ -83,7 +85,7 @@ use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
 use crate::unknown::{holds_claim, jump_candidates};
-use crate::wormhole::{HoleTypes, Space, SystemClasses, TargetClass, classify};
+use crate::wormhole::{HoleTypes, Size, Space, SystemClasses, TargetClass, classify};
 
 const NAME: &str = "name";
 const EVE_SCOUT_IMPORT: &str = "eve_scout_import";
@@ -131,13 +133,14 @@ pub struct ConnectionFields(BTreeMap<&'static str, ScalarValue>);
 /// That includes an import's `/source` and its markers (spec #131 §6.6): a
 /// member adding a removed import again makes it their own. The import's
 /// own re-add writes them afresh.
-const CLEARED_ON_READD: [&str; 15] = [
+const CLEARED_ON_READD: [&str; 16] = [
     "low_sig",
     "low_hole",
     "high_sig",
     "high_hole",
     "eol",
     "mass",
+    "size",
     "collapsed",
     "source",
     "source_updated_at",
@@ -729,6 +732,24 @@ impl MapDocument {
         for id in with_merged_twin(&state, id) {
             let side = side_of(id, system)?;
             self.put_opt(&connections, &format!("{id}/{side}_hole"), hole);
+        }
+        Ok(())
+    }
+
+    /// Sets the size a member says connection `id`'s wormhole pair is, by
+    /// hand (#256); `None` clears it. Last writer wins; it counts only
+    /// while the hole types give no size. Written to both entries of a hole
+    /// the view merges (ADR 0010), as [`MapDocument::set_hole_type`] is.
+    pub fn set_connection_size(
+        &mut self,
+        id: ConnectionId,
+        size: Option<Size>,
+    ) -> Result<(), EditError> {
+        let connections = self.require_connection(id)?;
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let size = size.map(Size::short_name);
+        for id in with_merged_twin(&state, id) {
+            self.put_opt(&connections, &format!("{id}/size"), size);
         }
         Ok(())
     }
@@ -1364,6 +1385,20 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Sets the size a member says the wormhole of signature `key` is, by
+    /// hand (#256). `None` clears it. Last writer wins, like the class; it
+    /// counts only while the hole type gives no size.
+    pub fn set_signature_size(
+        &mut self,
+        key: &SignatureKey,
+        size: Option<Size>,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let field = format!("{}/size", signature_entity(key));
+        self.put_opt(&signatures, &field, size.map(Size::short_name));
+        Ok(())
+    }
+
     /// Records that this member saw the wormhole of signature `key` at
     /// end-of-life `stage` at `at`, as [`MapDocument::report_eol`] does for
     /// a connection.
@@ -1427,7 +1462,7 @@ impl MapDocument {
     /// Names `target` as the system wormhole signature `key` leads to ("Leads
     /// to", spec #100 §5.1): adds `target` if it is missing, and the
     /// connection founded on `key` (ADR 0010) with `key`'s sig claimed on its
-    /// side. The signature's hole type and mass report carry over into
+    /// side. The signature's hole type, size and mass report carry over into
     /// fields still empty, its EOL report unless the connection has a later
     /// one (ADR 0012), and its `created_at` is the connection's first
     /// seen. `at` is when `target` is added.
@@ -1467,6 +1502,7 @@ impl MapDocument {
         for (from, to) in [
             ("hole", format!("{side}_hole")),
             ("mass", "mass".to_owned()),
+            ("size", "size".to_owned()),
         ] {
             if let Some(value) = self.reader().scalar(&signatures, &sig(from)) {
                 self.put_once(&connections, &conn(&to), value);
@@ -1805,6 +1841,7 @@ impl MapDocument {
                 updated_at: entry.updated_at,
                 hole_type: None,
                 class: None,
+                size: None,
                 eol: None,
                 mass: None,
             }),
@@ -2032,7 +2069,7 @@ impl MapDocument {
     /// Claims wormhole signature `key` for connection `id`, already on the
     /// map (spec #100 §6.2, §6.6): writes its sig into the connection's end
     /// in the signature's system, replacing any sig claimed there later.
-    /// The signature's hole type and mass report carry over into fields
+    /// The signature's hole type, size and mass report carry over into fields
     /// still empty, its EOL report unless the connection has a later one
     /// (ADR 0012), and first seen becomes the earlier of the connection's
     /// and the signature's `created_at`.
@@ -2151,6 +2188,7 @@ impl MapDocument {
         for (from, to) in [
             ("hole", format!("{side}_hole")),
             ("mass", "mass".to_owned()),
+            ("size", "size".to_owned()),
         ] {
             if let Some(value) = self.reader().scalar(signatures, &sig(from)) {
                 self.put_once(&connections, &conn(&to), value);
@@ -2268,6 +2306,7 @@ impl MapDocument {
         let key = signature.key();
         self.set_signature_hole(&key, signature.hole_type.as_ref())?;
         self.set_signature_class(&key, signature.class)?;
+        self.set_signature_size(&key, signature.size)?;
         let signatures = self.require_signature(&key)?;
         let entity = signature_entity(&key);
         if let Some(r) = &signature.eol {
@@ -2654,6 +2693,7 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
         first_seen: Timestamp(int(fields, "first_seen")?),
         eol: read_eol(fields),
         mass: read_mass(fields),
+        size: text(fields, "size").and_then(Size::from_short_name),
         collapsed: read_report(fields, "collapsed"),
         removed_at: int(fields, REMOVED_AT).map(Timestamp),
         source: text(fields, "source").map(str::to_owned),
@@ -2687,6 +2727,7 @@ fn read_signature(entity: &str, fields: &Fields) -> Option<Signature> {
         updated_at: Timestamp(int(fields, "updated_at")?),
         hole_type: text(fields, "hole").and_then(|h| HoleType::parse(h).ok()),
         class: text(fields, "class").and_then(TargetClass::from_short_name),
+        size: text(fields, "size").and_then(Size::from_short_name),
         eol: read_eol(fields),
         mass: read_mass(fields),
     })
