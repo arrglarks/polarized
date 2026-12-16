@@ -39,6 +39,11 @@ export const commands = {
 	 *  (spec #131 §9). Off retires every import on the map at once.
 	 */
 	setEveScoutImport: (mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eve_scout_import", { mapId, on }, options),
+	/**
+	 *  Opens EVE-Scout's website in the system's default browser, never in the
+	 *  app's webview, which ignores `target="_blank"` links (#283).
+	 */
+	openEveScout: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_eve_scout", undefined, options),
 	/**  The `characters` topic's current value. */
 	getCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<Characters>("get_characters", undefined, options),
 	/**
@@ -567,7 +572,9 @@ export type ErrorKind =
  *  ESI couldn't be reached for a lookup. Trying again in a moment may
  *  work.
  */
-"EsiUnreachable";
+"EsiUnreachable" | 
+/**  The system's default browser couldn't be opened. */
+"Browser";
 
 /**
  *  A connection's estimate as absolute times. Before `eol4h_at` it is

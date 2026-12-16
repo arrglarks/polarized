@@ -12,7 +12,7 @@
     type WormholeLine,
   } from "./bindings";
   import { clock } from "./clock.svelte";
-  import { checkedText } from "./eveScout";
+  import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
   import FieldWarning from "./FieldWarning.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
   import ValueSelect from "./ValueSelect.svelte";
@@ -230,7 +230,7 @@
     <dl class="source">
       <dt>Source</dt>
       <dd>
-        <a href="https://www.eve-scout.com/" target="_blank" rel="noreferrer">EVE-Scout</a>
+        <a href={EVE_SCOUT_WEBSITE} onclick={(e) => openEveScout(e, onError)}>EVE-Scout</a>
         entry {line.eve_scout_entry}
       </dd>
       <dt>Checked</dt>

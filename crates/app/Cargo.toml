@@ -17,7 +17,7 @@ path = "src/main.rs"
 # a debug build at a temporary data directory, a fake EVE SSO and ESI, and
 # a local test network instead of Tor (see `src/e2e.rs`). Refuses to
 # compile into a release build, which has no network but Tor.
-e2e = ["polarized-esi/fake", "dep:url", "tokio/net", "tokio/macros"]
+e2e = ["polarized-esi/fake", "tokio/net", "tokio/macros"]
 # For tests only (#115): shell helpers that skip the document's rules, to set
 # up state only a merge of members' edits could reach. Only ever enabled as
 # a dev-dependency feature, so no build of the app has it.
@@ -43,7 +43,7 @@ specta-typescript = "=0.0.15"
 tauri = { version = "~2.12", features = [] }
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 tokio = { version = "1", features = ["macros", "rt", "signal", "sync", "time"] }
-url = { version = "2.5", optional = true }
+url = "2.5"
 
 [dev-dependencies]
 polarized-app = { path = ".", features = ["fixtures"] }

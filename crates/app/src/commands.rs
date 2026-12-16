@@ -3,7 +3,10 @@
 
 use tauri::{AppHandle, State};
 
-use crate::error::CommandError;
+use polarized_esi::{Browser, SystemBrowser};
+use url::Url;
+
+use crate::error::{CommandError, ErrorKind};
 use crate::shell::Shell;
 use crate::topic::{
     self, CharacterEntry, CharacterId, ConnectionPick, LeadsTo, MapEntry, Size, SystemHit, UiMapId,
@@ -112,6 +115,20 @@ pub async fn set_eve_scout_import(
     on: bool,
 ) -> Result<(), CommandError> {
     shell.set_eve_scout_import(map_id, on).await
+}
+
+/// Opens EVE-Scout's website in the system's default browser, never in the
+/// app's webview, which ignores `target="_blank"` links (#283).
+#[tauri::command]
+#[specta::specta]
+pub fn open_eve_scout() -> Result<(), CommandError> {
+    let url = Url::parse(polarized_eve_scout::WEBSITE).expect("a valid built-in URL");
+    SystemBrowser.open(&url).map_err(|e| {
+        CommandError::new(
+            ErrorKind::Browser,
+            format!("EVE-Scout couldn't be opened in your browser: {e}"),
+        )
+    })
 }
 
 /// The `characters` topic's current value.

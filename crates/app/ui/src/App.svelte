@@ -124,7 +124,11 @@
           onError={failed}
         />
       {/if}
-      <EveScoutChip feed={installation.eve_scout} importOn={eveScoutImport?.on ?? true} />
+      <EveScoutChip
+        feed={installation.eve_scout}
+        importOn={eveScoutImport?.on ?? true}
+        onError={failed}
+      />
       {#if activeMap}
         <PeersMenu
           map={activeMap}

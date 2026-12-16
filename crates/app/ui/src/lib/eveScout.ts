@@ -4,7 +4,29 @@
  * here against the 1 s clock.
  */
 import { agoText } from "./ago";
-import type { EveScoutFeed, EveScoutImport, EveScoutState, FeedFailure } from "./bindings";
+import {
+  commands,
+  type EveScoutFeed,
+  type EveScoutImport,
+  type EveScoutState,
+  type FeedFailure,
+} from "./bindings";
+
+/** EVE-Scout's website, as the links show it. Rust opens its own copy. */
+export const EVE_SCOUT_WEBSITE = "https://eve-scout.com/#/";
+
+/**
+ * A click on a link to EVE-Scout's website: opens it in the system's
+ * default browser. The webview won't follow the link itself (#283).
+ */
+export async function openEveScout(event: MouseEvent, onError: (e: unknown) => void) {
+  event.preventDefault();
+  try {
+    await commands.openEveScout();
+  } catch (e) {
+    onError(e);
+  }
+}
 
 /**
  * The chip's text, such as "EVE-Scout · 3 min ago". On a map with the
