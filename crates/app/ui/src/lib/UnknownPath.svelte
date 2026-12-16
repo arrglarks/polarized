@@ -36,7 +36,7 @@
       targetPosition,
     }),
   );
-  // Next to the card at its far end, if it has one (#255).
+  // Next to the card at its label end, if it has one (#255).
   const spot = $derived(
     labelSpot(
       { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition },

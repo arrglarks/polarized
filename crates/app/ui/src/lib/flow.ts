@@ -27,7 +27,8 @@ export type MapNode = SystemNode | UnknownNode | GroupNode;
 /**
  * The end of a line its label sits at (#255): the one whose card has fewer
  * lines, so labels spread out with a hub's fan instead of piling up by it.
- * `null` (the same number at both ends) keeps it in the middle.
+ * `null` (the same number at both ends) keeps it in the middle. Set by
+ * `flowGraph` once every line is drawn.
  */
 export type LabelEnd = "source" | "target" | null;
 
@@ -43,7 +44,10 @@ export type ConnectionPath = Edge<
   "connection"
 >;
 /** The dashed line from a system to one of its unknown systems, drawn like a connection. */
-export type UnknownPath = Edge<{ unknown: UnknownSystem; labelEnd: LabelEnd }, "unknown">;
+export type UnknownPath = Edge<
+  { unknown: UnknownSystem; labelEnd: LabelEnd },
+  "unknown"
+>;
 /** The line from a hub to its folded dead ends' card: not clickable. */
 export type GroupPath = Edge<{ group: DeadEnds }, "deadEnds">;
 export type MapEdge = ConnectionPath | UnknownPath | GroupPath;
@@ -174,20 +178,50 @@ export function flowGraph(
 /**
  * `edges` with each labelled line's `labelEnd`, counting every line drawn at
  * a card: connections, lines to unknown systems and to a folded group card.
+ * A card's lines in meet at its left and its lines out at its right, so two
+ * labels sent to the same side of a card would sit on top of each other:
+ * those stay in their lines' middles.
  */
 function withLabelEnds(edges: MapEdge[]): MapEdge[] {
-  const lines = new Map<string, number>();
-  for (const e of edges) {
-    for (const end of [e.source, e.target]) lines.set(end, (lines.get(end) ?? 0) + 1);
-  }
+  const linesAt = tally(edges.flatMap((e) => [e.source, e.target]));
+  const fewer = (e: MapEdge): LabelEnd => {
+    const source = linesAt.get(e.source)!;
+    const target = linesAt.get(e.target)!;
+    return source < target ? "source" : target < source ? "target" : null;
+  };
+  const side = (e: MapEdge, end: "source" | "target") => `${e[end]} ${end}`;
+  const labelsAt = tally(
+    edges.flatMap((e) => {
+      const end = labelled(e) ? fewer(e) : null;
+      return end === null ? [] : [side(e, end)];
+    }),
+  );
   return edges.map((e) => {
-    if (e.type === "deadEnds") return e;
-    const source = lines.get(e.source)!;
-    const target = lines.get(e.target)!;
-    const labelEnd: LabelEnd =
-      source < target ? "source" : target < source ? "target" : null;
-    return { ...e, data: { ...e.data!, labelEnd } } as MapEdge;
+    if (!labelled(e)) return e;
+    const end = fewer(e);
+    const alone = end !== null && labelsAt.get(side(e, end)) === 1;
+    return labelledAt(e, alone ? end : null);
   });
+}
+
+/** Whether line `e` has a label: a connection or a line to an unknown system. */
+function labelled(e: MapEdge): e is ConnectionPath | UnknownPath {
+  return e.type === "connection" || e.type === "unknown";
+}
+
+/** Line `e` with its label at `labelEnd`. */
+function labelledAt<E extends ConnectionPath | UnknownPath>(
+  e: E,
+  labelEnd: LabelEnd,
+): E {
+  return { ...e, data: { ...e.data!, labelEnd } };
+}
+
+/** How many times each of `keys` comes up. */
+function tally(keys: string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1);
+  return counts;
 }
 
 /**

@@ -37,7 +37,7 @@
       targetPosition,
     }),
   );
-  // Next to the card at its far end, if it has one (#255).
+  // Next to the card at its label end, if it has one (#255).
   const spot = $derived(
     labelSpot(
       { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition },
@@ -66,7 +66,12 @@
 <BaseEdge
   {id}
   path={geometry[0]}
-  class={["life-" + life, mass && "mass-" + mass.toLowerCase(), conflict && "conflict"]}
+  class={[
+    "life-" + life,
+    mass && "mass-" + mass.toLowerCase(),
+    conflict && "conflict",
+    hovered && "lit",
+  ]}
   onpointerenter={() => (hovered = true)}
   onpointerleave={() => (hovered = false)}
 />

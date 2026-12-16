@@ -608,6 +608,7 @@
   }
 
   .canvas :global(.svelte-flow__edge.imported:hover),
+  .canvas :global(.svelte-flow__edge.imported:has(.lit)),
   .canvas :global(.connection-label.imported:hover),
   .canvas :global(.svelte-flow__node.import-only:hover),
   .canvas :global(.svelte-flow__node-deadEnds:hover) {
@@ -687,9 +688,10 @@
     border-radius: 3px;
   }
 
-  /* A label isn't clickable: a click goes through to its line. Svelte Flow
-     sets `pointer-events: all` inline. A connection's label opens the
-     connection itself, as it needn't be over its line (#255). */
+  /* Svelte Flow sets `pointer-events: all` on a label inline. A connection's
+     label opens the connection itself and lights its line on hover
+     (`opens`), as it needn't be over its line (#255). A label on a line to
+     an unknown system, which a click doesn't open, lets clicks through. */
   .canvas :global(.connection-label) {
     pointer-events: none !important;
     color: var(--life-colour, var(--muted));

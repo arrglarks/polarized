@@ -597,4 +597,20 @@ describe("label ends (#255)", () => {
     const alone = { ...lone, connections: [], unknowns: [{ ...ghost, system: HOME }] };
     expect(labelEnds(alone)[`unknown:${HOME}/ABC-123`]).toBeNull();
   });
+
+  test("labels that would share one side of a card stay in their lines' middles", () => {
+    // HOME has two lines, each to a hub with more: both labels would sit
+    // at HOME's right, on top of each other.
+    const D = 31000004;
+    const twoHubs: MapView = {
+      ...hubView,
+      systems: [...hubView.systems, card(D)],
+      connections: [...hubView.connections, link(HOME, B, false), link(B, D, false)],
+    };
+    const ends = labelEnds(twoHubs);
+    expect(ends[`${HOME}:${NEXT}`]).toBeNull();
+    expect(ends[`${HOME}:${B}`]).toBeNull();
+    // A label alone on its side of a card still goes there.
+    expect(ends[`${NEXT}:${A}`]).toBe("target");
+  });
 });

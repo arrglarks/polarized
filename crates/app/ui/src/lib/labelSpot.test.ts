@@ -13,8 +13,23 @@ const straight = {
 };
 const curved = { ...straight, targetY: 200 };
 
+/** How far `p` is from the path Svelte Flow draws for `ends`. */
+function offPath(ends: typeof straight, p: { x: number; y: number }): number {
+  const [path] = getBezierPath(ends);
+  const [x0, y0, x1, y1, x2, y2, x3, y3] = path.match(/-?[\d.]+/g)!.map(Number);
+  let nearest = Infinity;
+  for (let i = 0; i <= 10000; i++) {
+    const t = i / 10000;
+    const u = 1 - t;
+    const x = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
+    const y = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
+    nearest = Math.min(nearest, Math.hypot(x - p.x, y - p.y));
+  }
+  return nearest;
+}
+
 describe("labelSpot", () => {
-  test("with no far end the label sits at the line's middle, centred, as Svelte Flow puts it", () => {
+  test("with no label end the label sits at the line's middle, centred, as Svelte Flow puts it", () => {
     const [, x, y] = getBezierPath(curved);
     expect(labelSpot(curved, null)).toEqual({ x, y, shift: [0, 0] });
   });
@@ -41,8 +56,20 @@ describe("labelSpot", () => {
     expect(Math.abs(spot.y - 200)).toBeLessThan(2);
   });
 
-  test("on a line shorter than two gaps it stops at the middle", () => {
-    const short = { ...straight, targetX: LABEL_GAP };
-    expect(labelSpot(short, "target").x).toBeCloseTo(LABEL_GAP / 2, 0);
+  test("it is on the path Svelte Flow draws, a line running back included", () => {
+    const back = { ...curved, targetX: -300 };
+    for (const ends of [curved, back]) {
+      for (const end of ["source", "target"] as const) {
+        expect(offPath(ends, labelSpot(ends, end))).toBeLessThan(0.5);
+      }
+    }
+  });
+
+  test("on a line shorter than two gaps it stops at the middle, on Svelte Flow's curve", () => {
+    const short = { ...curved, targetX: LABEL_GAP, targetY: LABEL_GAP / 2 };
+    const [, x, y] = getBezierPath(short);
+    const spot = labelSpot(short, "target");
+    expect(spot.x).toBeCloseTo(x, 1);
+    expect(spot.y).toBeCloseTo(y, 1);
   });
 });

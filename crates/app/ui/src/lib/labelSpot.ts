@@ -1,12 +1,12 @@
 /**
  * Where a line's label goes on its curve (#255): next to the card at its
- * far end, so the labels of a hub's fan spread out with its lines, or in the
- * middle when it has none.
+ * label end (the end with fewer lines, see `LabelEnd`), so the labels of a
+ * hub's fan spread out with its lines, or in the middle when it has none.
  */
 import { getBezierPath, Position } from "@xyflow/svelte";
 import type { LabelEnd } from "./flow";
 
-/** Along the line, between the far card and its label's near edge, in px. */
+/** Along the line, between the card and its label's near edge, in px. */
 export const LABEL_GAP = 16;
 
 /** The curvature Svelte Flow's `getBezierPath` draws with by default. */
@@ -41,9 +41,11 @@ export function labelSpot(
     return { x, y, shift: [0, 0] };
   }
   const points = curve(ends);
-  // Walk in from the far end.
+  // Walk in from the label end.
   if (end === "target") points.reverse();
-  const steps = points.slice(1).map((p, i) => Math.hypot(p[0] - points[i][0], p[1] - points[i][1]));
+  const steps = points
+    .slice(1)
+    .map((p, i) => Math.hypot(p[0] - points[i][0], p[1] - points[i][1]));
   const length = steps.reduce((a, b) => a + b, 0);
   let left = Math.min(LABEL_GAP, length / 2);
   let at = points[points.length - 1];
@@ -70,8 +72,16 @@ const AWAY: Record<Position, [number, number]> = {
 
 /** Points along the line from source to target, as `getBezierPath` draws it. */
 function curve(e: Ends): [number, number][] {
-  const [c1x, c1y] = control(e.sourcePosition, e.sourceX, e.sourceY, e.targetX, e.targetY);
-  const [c2x, c2y] = control(e.targetPosition, e.targetX, e.targetY, e.sourceX, e.sourceY);
+  const [c1x, c1y] = control(
+    e.sourcePosition,
+    [e.sourceX, e.sourceY],
+    [e.targetX, e.targetY],
+  );
+  const [c2x, c2y] = control(
+    e.targetPosition,
+    [e.targetX, e.targetY],
+    [e.sourceX, e.sourceY],
+  );
   const points: [number, number][] = [];
   for (let i = 0; i <= STEPS; i++) {
     const t = i / STEPS;
@@ -86,7 +96,11 @@ function curve(e: Ends): [number, number][] {
 }
 
 /** A Bézier control point, as Svelte Flow's `getControlWithCurvature` places it. */
-function control(pos: Position, x1: number, y1: number, x2: number, y2: number): [number, number] {
+function control(
+  pos: Position,
+  [x1, y1]: [number, number],
+  [x2, y2]: [number, number],
+): [number, number] {
   const offset = (d: number) => (d >= 0 ? 0.5 * d : CURVATURE * 25 * Math.sqrt(-d));
   switch (pos) {
     case Position.Left:
