@@ -140,11 +140,11 @@ pub struct Signature {
     pub hole_type: Option<HoleType>,
     /// The class a member set by hand for where it leads (#171), such as
     /// from the wormhole's in-game info. It counts only while the hole type
-    /// gives no class ([`effective_class`](crate::effective_class)).
+    /// gives no class ([`EndNarrowing::class`](crate::EndNarrowing::class)).
     pub class: Option<TargetClass>,
     /// The size a member set by hand (#256), such as from the wormhole's
     /// in-game info. It counts only while the hole type gives no size
-    /// ([`signature_size`](crate::signature_size)).
+    /// ([`Narrowing::size`](crate::Narrowing::size)).
     #[serde(default)]
     pub size: Option<Size>,
     pub eol: Option<Report<EolStage>>,

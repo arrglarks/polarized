@@ -238,19 +238,11 @@
               <button type="submit" class="primary">Keep</button>
             </form>
           {:else if sig.far_end}
-            <div class="leads-to">
-              {#if sig.warning}<span class="warn-mark">⚠</span>{/if}
-              {farEndText(sig.far_end)}
-            </div>
+            <div class="leads-to">{farEndText(sig.far_end)}</div>
           {:else}
             <!-- What is known of its wormhole, kept once it expires (#260). -->
             {@const known = rowKnown(sig)}
-            {#if known !== null || sig.warning}
-              <div class="leads-to">
-                {#if sig.warning}<span class="warn-mark">⚠</span>{/if}
-                {known ?? ""}
-              </div>
-            {/if}
+            {#if known !== null}<div class="leads-to">{known}</div>{/if}
           {/if}
           {#if sig.can_lead_to && naming === sig.sig_id}
             <LeadsToSearch
@@ -340,11 +332,12 @@
     font-style: italic;
   }
 
-  /* A sig claimed for more than one connection (spec #100 §9). */
+  /* Facts about its wormhole that can't all be true (#261). */
   .warn-mark {
     color: var(--danger);
   }
 
+  /* A sig claimed for more than one connection (spec #100 §9). */
   .conflict {
     display: flex;
     flex-wrap: wrap;

@@ -1,7 +1,8 @@
 <script lang="ts">
   // The line from a system to one of its unknown systems (#102, #103):
   // drawn like a connection (countdown label, EOL colour, mass width) but
-  // dashed. With nothing to go on it has no label.
+  // dashed. With nothing to go on it has no label. Its label is a
+  // connection's: an inferred size is in the inferred style (#258).
   import {
     BaseEdge,
     EdgeLabel,
@@ -10,7 +11,8 @@
   } from "@xyflow/svelte";
   import { clock } from "./clock.svelte";
   import type { UnknownPath } from "./flow";
-  import { connectionLabel, lifeState, warningMark } from "./wormhole";
+  import LineLabelText from "./LineLabelText.svelte";
+  import { lifeState, lineLabel } from "./wormhole";
 
   let {
     id,
@@ -35,10 +37,9 @@
   );
   const unknown = $derived(data!.unknown);
   const life = $derived(lifeState(unknown, clock.now));
-  const text = $derived(connectionLabel(unknown, clock.now, { onMap: true }));
+  // Led by a ⚠ when facts about its wormhole can't all be true (#261).
+  const label = $derived(lineLabel(unknown, clock.now));
   const mass = $derived(unknown.reported.mass?.mass ?? null);
-  // Facts about its wormhole that can't all be true (#261).
-  const mark = $derived(warningMark({ conflict: false, warning: unknown.warning }));
 </script>
 
 <BaseEdge
@@ -46,18 +47,12 @@
   path={geometry[0]}
   class={["unknown-line", "life-" + life, mass && "mass-" + mass.toLowerCase()]}
 />
-{#if mark !== "" || text !== ""}
+{#if label !== null}
   <EdgeLabel
     x={geometry[1]}
     y={geometry[2]}
     class={["connection-label", "life-" + life]}
   >
-    {#if mark !== ""}<span class="warn-mark">{mark}</span>{#if text !== ""}{" "}{/if}{/if}{text}
+    <LineLabelText {label} />
   </EdgeLabel>
 {/if}
-
-<style>
-  .warn-mark {
-    color: var(--danger);
-  }
-</style>

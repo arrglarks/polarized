@@ -418,6 +418,7 @@
       <ConnectionPanel
         mapId={view.map_id}
         line={connectionLine}
+        sizes={view.sizes}
         {eveScout}
         {nameOf}
         onSelectSystem={(id) => select(id)}
@@ -431,6 +432,7 @@
         mapId={view.map_id}
         {unknown}
         classes={view.classes}
+        sizes={view.sizes}
         systemName={nameOf(unknown.system)}
         onSelectSystem={() => select(unknown.system)}
         onClose={() => (openUnknown = null)}

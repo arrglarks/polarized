@@ -1,15 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Size, UnknownSystem } from "./bindings";
-import {
-  dropdown,
-  expiredKeys,
-  ghostBadge,
-  ghostLine,
-  isExpired,
-  rowKnown,
-  sameKeys,
-} from "./unknown";
-import { connectionLabel, lifeState } from "./wormhole";
+import { expiredKeys, ghostBadge, ghostLine, isExpired, rowKnown, sameKeys } from "./unknown";
+import { connectionLabel, lifeState, lineLabel } from "./wormhole";
 
 const H = 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 11, 7, 12, 0, 0);
@@ -22,14 +14,14 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
     inferred_hole_type: null,
     class: null,
     class_inferred: false,
-    class_from_hole_type: false,
+    class_given: false,
     first_seen: T0,
     expires_at: T0 + 48 * H,
     reported: { eol: null, mass: null },
     estimate: null,
     size: null,
     size_inferred: false,
-    size_from_hole_type: false,
+    size_given: false,
     possible_hole_types: [],
     no_type_fits: false,
     overridden_class: null,
@@ -82,25 +74,6 @@ describe("the ghost card", () => {
   });
 });
 
-describe("a class or size dropdown (#258)", () => {
-  test("shows a value set by hand or given as itself, with 'not known' as the default", () => {
-    expect(dropdown("C3", false)).toEqual({
-      value: "C3",
-      defaultLabel: "not known",
-      inferredDefault: false,
-    });
-    expect(dropdown(null, false)).toEqual({
-      value: "",
-      defaultLabel: "not known",
-      inferredDefault: false,
-    });
-  });
-
-  test("makes an inferred value the default option, so choosing one overrides it", () => {
-    expect(dropdown("L", true)).toEqual({ value: "", defaultLabel: "L", inferredDefault: true });
-  });
-});
-
 describe("an unclaimed signature's row", () => {
   const row = (hole_type: string | null, cls: string | null, size: Size | null = null) => ({
     hole_type,
@@ -142,24 +115,47 @@ describe("the line to an unknown system", () => {
       estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
-    expect(connectionLabel(u, T0 + 15 * H, { onMap: true })).toBe("reduced");
-    expect(connectionLabel(u, T0 + 19 * H, { onMap: true })).toBe("reduced");
+    expect(connectionLabel(u, T0 + 15 * H)).toBe("reduced");
+    expect(lineLabel(u, T0 + 19 * H)?.rest).toBe("reduced");
     expect(connectionLabel(u, T0 + 19 * H)).toBe("reduced");
   });
 
   test("on the map, starts with its signature's size", () => {
+    const xl = { text: "XL", inferred: false };
     const u = unknown({ hole_type: "H296", size: "XL" });
-    expect(connectionLabel(u, T0, { onMap: true })).toBe("XL");
+    expect(lineLabel(u, T0)).toEqual({ mark: "", size: xl, rest: "" });
     const reduced = unknown({
       size: "XL",
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
-    expect(connectionLabel(reduced, T0, { onMap: true })).toBe("XL · reduced");
+    expect(lineLabel(reduced, T0)).toEqual({ mark: "", size: xl, rest: "reduced" });
+  });
+
+  test("on the map, shows an inferred size in the inferred style (#258)", () => {
+    const u = unknown({
+      size: "L",
+      size_inferred: true,
+      reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
+    });
+    expect(lineLabel(u, T0)).toEqual({
+      mark: "",
+      size: { text: "L", inferred: true },
+      rest: "reduced",
+    });
+    expect(lineLabel(unknown({ size: "XL", hole_type: "H296" }), T0)?.size).toEqual({
+      text: "XL",
+      inferred: false,
+    });
+  });
+
+  test("on the map, leads with a ⚠ for a warning (#261)", () => {
+    expect(lineLabel(unknown({ warning: true }), T0)).toEqual({ mark: "⚠", size: null, rest: "" });
   });
 
   test("has no label with nothing to go on", () => {
     expect(lifeState(unknown(), T0)).toBe("unknown");
     expect(connectionLabel(unknown(), T0)).toBe("");
+    expect(lineLabel(unknown(), T0)).toBeNull();
   });
 });
 

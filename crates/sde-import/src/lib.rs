@@ -82,6 +82,21 @@ fn fail<T>(message: impl Into<String>) -> Result<T, Error> {
     Err(Error(message.into()))
 }
 
+/// Inserts Wanderer's entry for `what` `key`, failing when Wanderer lists
+/// it twice.
+fn insert_once<K: Ord + std::fmt::Display, V>(
+    map: &mut BTreeMap<K, V>,
+    key: K,
+    value: V,
+    what: &str,
+) -> Result<(), Error> {
+    if map.contains_key(&key) {
+        return fail(format!("Wanderer lists {what} {key} twice"));
+    }
+    map.insert(key, value);
+    Ok(())
+}
+
 /// The generated data, plus anything odd worth a developer's attention.
 #[derive(Debug)]
 pub struct Generated {
@@ -145,9 +160,7 @@ pub fn generate(sde_dir: &Path, wanderer: &Wanderer) -> Result<Generated, Error>
     let effects = effects(sde_dir, &types, &systems)?;
     let mut statics = wanderer_statics(wanderer.systems, &systems, &holes)?;
     for (id, codes) in pochven_statics(wanderer.triglavian, &systems, &holes)? {
-        if statics.insert(id, codes).is_some() {
-            return fail(format!("Wanderer lists system {id} twice"));
-        }
+        insert_once(&mut statics, id, codes, "system")?;
     }
     let spawns = spawn_classes(wanderer.wormholes, &holes, &mut warnings)?;
     for id in systems.keys().filter(|id| J_SPACE_IDS.contains(id)) {
@@ -469,9 +482,7 @@ fn wanderer_statics(
             }
             codes.insert(code);
         }
-        if statics.insert(row.id, codes).is_some() {
-            return fail(format!("Wanderer lists system {} twice", row.id));
-        }
+        insert_once(&mut statics, row.id, codes, "system")?;
     }
     Ok(statics)
 }
@@ -503,9 +514,7 @@ fn pochven_statics(
             }
             codes.insert(code);
         }
-        if statics.insert(row.id, codes).is_some() {
-            return fail(format!("Wanderer lists system {} twice", row.id));
-        }
+        insert_once(&mut statics, row.id, codes, "system")?;
     }
     Ok(statics)
 }
@@ -537,9 +546,7 @@ fn spawn_classes(
             }
         }
         let classes: Vec<SpawnClass> = classes.into_values().collect();
-        if spawns.insert(row.name.clone(), classes).is_some() {
-            return fail(format!("Wanderer lists wormhole {} twice", row.name));
-        }
+        insert_once(&mut spawns, row.name, classes, "wormhole")?;
     }
     for code in holes.keys() {
         if !spawns.contains_key(code) {

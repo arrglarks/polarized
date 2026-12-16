@@ -11,7 +11,8 @@
   import { clock } from "./clock.svelte";
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
-  import { lifeState, mapLabel, warningMark } from "./wormhole";
+  import LineLabelText from "./LineLabelText.svelte";
+  import { lifeState, lineLabel } from "./wormhole";
 
   let {
     id,
@@ -36,15 +37,12 @@
   );
   const line = $derived(data!.line);
   const life = $derived(lifeState(line, clock.now));
-  // The size leads, in the inferred style when inferred (#259).
-  const label = $derived(mapLabel(line, clock.now));
   const mass = $derived(line.reported.mass?.mass ?? null);
   // A sig on this line is claimed for another connection too (spec #100 §9).
   const conflict = $derived(isConflicted(line));
   // One mark for a conflict or a warning (#261): facts that can't all be
-  // true.
-  const mark = $derived(warningMark({ conflict, warning: line.warning }));
-  const shown = $derived(mark !== "" || label.size !== null || label.rest !== "");
+  // true. The size leads, in the inferred style when inferred (#259).
+  const label = $derived(lineLabel(line, clock.now, { conflict }));
   // An import's label dims with it, and lights up with it on hover or next
   // to the selected system (spec #131 §12.2): labels are drawn apart from
   // their line, so the line's state is carried over.
@@ -60,7 +58,7 @@
   onpointerenter={() => (hovered = true)}
   onpointerleave={() => (hovered = false)}
 />
-{#if shown}
+{#if label !== null}
   <EdgeLabel
     x={geometry[1]}
     y={geometry[2]}
@@ -72,21 +70,6 @@
       lit && "near-selected",
     ]}
   >
-    {#if mark !== ""}<span class="warn-mark">{mark}</span>{" "}{/if}{#if label.size !== null}<span
-        class:inferred={label.size.inferred}>{label.size.text}</span
-      >{#if label.rest !== ""}{" · "}{/if}{/if}{label.rest}
+    <LineLabelText {label} />
   </EdgeLabel>
 {/if}
-
-<style>
-  .warn-mark {
-    color: var(--danger);
-  }
-
-  /* An inferred size (#259): italic with a dotted underline. */
-  .inferred {
-    font-style: italic;
-    text-decoration: underline dotted;
-    text-underline-offset: 2px;
-  }
-</style>

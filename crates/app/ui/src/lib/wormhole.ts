@@ -11,9 +11,7 @@ import type {
   MassState,
   Size,
 } from "./bindings";
-
-/** Every size a member can set by hand, smallest first. */
-export const SIZES: Size[] = ["S", "M", "L", "XL"];
+import type { Shown } from "./unknown";
 
 /**
  * A wormhole's line on the map: a connection's (`ConnectionLine`), or the
@@ -69,19 +67,14 @@ const MASS: Record<MassState, string> = { Reduced: "reduced", Critical: "crit" }
  * The short text for a connection's line at `now`. A fresh hole shows no
  * lifetime: a countdown to EOL handing over to one to expiry read as an EOL
  * reset (#179). At EOL it counts down to expiry, then says likely expired.
- * On the map (`onMap`), a line starts with its size when known (#153); the
- * panels show the size elsewhere: the connection panel with each hole
- * type's facts, the unknown system panel in its own row.
+ * The panels show the size elsewhere: the connection panel with each hole
+ * type's facts, the unknown system panel in its own row. On the map,
+ * `lineLabel` puts it first.
  */
-export function connectionLabel(
-  line: Lifeline,
-  now: number,
-  { onMap = false }: { onMap?: boolean } = {},
-): string {
+export function connectionLabel(line: Lifeline, now: number): string {
   const state = lifeState(line, now);
   if (state === "collapsed") return "collapsed";
   const parts: string[] = [];
-  if (onMap && line.size !== null) parts.push(line.size);
   const e = line.estimate;
   if (e !== null) {
     if (state === "eol4h" || state === "eol1h") {
@@ -96,21 +89,22 @@ export function connectionLabel(
 }
 
 /**
- * A line's label on the map, its size split off so it can be shown in the
- * inferred style (italic with a dotted underline) when Rust inferred it
- * (#259): the `size`, if known and not collapsed, then the `rest` as
- * `connectionLabel` reads in a panel.
+ * A line's label on the map at `now`, for a connection or the line to an
+ * unknown system: the ⚠ `mark` (see `warningMark`), then its size when
+ * known (#153), in the inferred style (italic with a dotted underline)
+ * when Rust inferred it (#258, #259), then the `rest` as `connectionLabel`
+ * reads in a panel. Rust sends no size once collapsed. `null` when there
+ * is nothing to show, so the line has no label.
  */
-export function mapLabel(
-  line: Lifeline & { size_inferred?: boolean },
+export function lineLabel(
+  line: Lifeline & { size_inferred: boolean; warning: boolean },
   now: number,
-): { size: { text: string; inferred: boolean } | null; rest: string } {
+  { conflict = false }: { conflict?: boolean } = {},
+): { mark: string; size: Shown | null; rest: string } | null {
+  const mark = warningMark({ conflict, warning: line.warning });
+  const size = line.size === null ? null : { text: line.size, inferred: line.size_inferred };
   const rest = connectionLabel(line, now);
-  const size =
-    line.size === null || lifeState(line, now) === "collapsed"
-      ? null
-      : { text: line.size, inferred: line.size_inferred ?? false };
-  return { size, rest };
+  return mark === "" && size === null && rest === "" ? null : { mark, size, rest };
 }
 
 /** A hole type's lifetime, as `24h` or `4h 30m`. */

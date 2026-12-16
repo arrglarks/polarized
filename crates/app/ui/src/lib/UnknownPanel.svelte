@@ -13,11 +13,12 @@
     type UnknownSystem,
   } from "./bindings";
   import { clock } from "./clock.svelte";
+  import FieldWarning from "./FieldWarning.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
-  import { dropdown } from "./unknown";
+  import PossibleTypes from "./PossibleTypes.svelte";
+  import ValueSelect from "./ValueSelect.svelte";
   import {
     NO_TYPE_FITS,
-    SIZES,
     connectionLabel,
     eolStageText,
     lifeState,
@@ -28,6 +29,7 @@
     mapId,
     unknown,
     classes,
+    sizes,
     systemName,
     onSelectSystem,
     onClose,
@@ -37,6 +39,8 @@
     unknown: UnknownSystem;
     /** The classes that can be set by hand, from the view (`MapView.classes`). */
     classes: string[];
+    /** The sizes that can be set by hand, from the view (`MapView.sizes`). */
+    sizes: Size[];
     systemName: string;
     onSelectSystem: () => void;
     onClose: () => void;
@@ -66,17 +70,6 @@
     );
   }
 
-  // The possible hole types (#257): the first few as chips, the rest
-  // behind "+N more".
-  const SHOWN = 6;
-  let expanded = $state(false);
-  const possible = $derived(unknown.possible_hole_types ?? []);
-  const chips = $derived(expanded ? possible : possible.slice(0, SHOWN));
-
-  // An inferred class or size (#258) is its dropdown's default option.
-  const classPick = $derived(dropdown(unknown.class, unknown.class_inferred));
-  const sizePick = $derived(dropdown(unknown.size, unknown.size_inferred));
-
   // A pick is the ordinary hole type edit, exactly as typing it.
   function pick(code: string) {
     holeType = code;
@@ -85,26 +78,15 @@
     );
   }
 
-  // The class set by hand (#171): "" is "not known", which clears it.
-  function setClass(event: Event) {
-    const value = (event.currentTarget as HTMLSelectElement).value;
-    run(() =>
-      commands.setSignatureClass(mapId, unknown.system, unknown.sig_id, value || null),
-    );
+  // The class set by hand (#171): `null` clears it.
+  function setClass(value: string | null) {
+    run(() => commands.setSignatureClass(mapId, unknown.system, unknown.sig_id, value));
   }
 
-  // The size set by hand (#256): "" is "not known", which clears it. On a
-  // K162 it is the far end's size.
-  function setSize(event: Event) {
-    const value = (event.currentTarget as HTMLSelectElement).value;
-    run(() =>
-      commands.setSignatureSize(
-        mapId,
-        unknown.system,
-        unknown.sig_id,
-        (value || null) as Size | null,
-      ),
-    );
+  // The size set by hand (#256): `null` clears it. On a K162 it is the far
+  // end's size.
+  function setSize(value: Size | null) {
+    run(() => commands.setSignatureSize(mapId, unknown.system, unknown.sig_id, value));
   }
 
   function reportEol(stage: EolStage) {
@@ -148,92 +130,50 @@
     <button type="submit">Save</button>
   </form>
 
-  {#if possible.length > 0}
-    <div class="chips" aria-label="Possible hole types">
-      <span class="muted">{possible.length} possible:</span>
-      {#each chips as p (p.code)}
-        <button
-          type="button"
-          class="chip"
-          class:static={p.is_static}
-          title={p.is_static ? `${p.code}, static` : p.code}
-          onclick={() => pick(p.code)}
-        >
-          {#if p.is_static}★{/if}{p.code}
-        </button>
-      {/each}
-      {#if !expanded && possible.length > SHOWN}
-        <button type="button" class="more" onclick={() => (expanded = true)}>
-          +{possible.length - SHOWN} more
-        </button>
-      {/if}
-    </div>
-  {/if}
+  <PossibleTypes
+    possible={unknown.possible_hole_types ?? []}
+    label="Possible hole types"
+    onPick={pick}
+  />
 
   <!-- A warning (#261) never blocks an edit: it sits under its field. -->
   {#if unknown.no_type_fits}
-    <p class="warn" role="alert">⚠ {NO_TYPE_FITS}</p>
+    <FieldWarning text={NO_TYPE_FITS} />
   {/if}
 
   <!-- While the hole type gives a class or size, that one counts: shown,
        and not set here. An inferred one is the default option, in italic. -->
   <div class="class-size">
-    <label>
-      Class
-      <select
-        value={classPick.value}
-        disabled={unknown.class_from_hole_type}
-        class:inferred={classPick.inferredDefault}
-        onchange={setClass}
-      >
-        <option value="" class:inferred={classPick.inferredDefault}>{classPick.defaultLabel}</option>
-        {#each classes as c (c)}
-          <option value={c}>{c}</option>
-        {/each}
-      </select>
-    </label>
-    <label>
-      Size
-      <select
-        value={sizePick.value}
-        disabled={unknown.size_from_hole_type}
-        class:inferred={sizePick.inferredDefault}
-        onchange={setSize}
-      >
-        <option value="" class:inferred={sizePick.inferredDefault}>{sizePick.defaultLabel}</option>
-        {#each SIZES as s (s)}
-          <option value={s}>{s}</option>
-        {/each}
-      </select>
-    </label>
+    <ValueSelect
+      label="Class"
+      value={unknown.class}
+      inferred={unknown.class_inferred}
+      given={unknown.class_given}
+      options={classes}
+      onChange={setClass}
+    />
+    <ValueSelect
+      label="Size"
+      value={unknown.size}
+      inferred={unknown.size_inferred}
+      given={unknown.size_given}
+      options={sizes}
+      onChange={setSize}
+    />
   </div>
   {#if unknown.overridden_class !== null}
-    {@const handSet = unknown.overridden_class}
-    <p class="warn" role="alert">
-      ⚠ {overriddenText("Class", handSet, unknown.class)}
-      <button
-        type="button"
-        class="link"
-        onclick={() =>
-          run(() => commands.setSignatureClass(mapId, unknown.system, unknown.sig_id, null))}
-      >
-        Clear {handSet}
-      </button>
-    </p>
+    <FieldWarning
+      text={overriddenText("Class", unknown.overridden_class, unknown.class)}
+      clear={unknown.overridden_class}
+      onClear={() => setClass(null)}
+    />
   {/if}
   {#if unknown.overridden_size !== null}
-    {@const handSet = unknown.overridden_size}
-    <p class="warn" role="alert">
-      ⚠ {overriddenText("Size", handSet, unknown.size)}
-      <button
-        type="button"
-        class="link"
-        onclick={() =>
-          run(() => commands.setSignatureSize(mapId, unknown.system, unknown.sig_id, null))}
-      >
-        Clear {handSet}
-      </button>
-    </p>
+    <FieldWarning
+      text={overriddenText("Size", unknown.overridden_size, unknown.size)}
+      clear={unknown.overridden_size}
+      onClear={() => setSize(null)}
+    />
   {/if}
 
   <dl>
@@ -355,69 +295,6 @@
   .class-size {
     display: flex;
     gap: 0.6rem;
-  }
-
-  /* A warning (#261), in the danger colour under its field. */
-  .warn {
-    margin: 0;
-    color: var(--danger);
-    font-size: 0.85rem;
-  }
-
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    font-size: 0.85rem;
-  }
-
-  .muted {
-    color: var(--muted);
-  }
-
-  .chip {
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 1px 8px;
-    background: var(--bg);
-    font-family: ui-monospace, monospace;
-    font-size: 0.8rem;
-    cursor: pointer;
-  }
-
-  .chip.static {
-    border-color: var(--accent);
-    color: var(--accent);
-    font-weight: 700;
-  }
-
-  .more {
-    border: none;
-    background: none;
-    padding: 0;
-    color: var(--accent);
-    text-decoration: underline;
-    font-size: 0.85rem;
-    cursor: pointer;
-  }
-
-  select {
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-    font: inherit;
-  }
-
-  select.inferred,
-  option.inferred {
-    font-style: italic;
-  }
-
-  /* Only the inferred default is italic, not the values to pick. */
-  select.inferred option:not(.inferred) {
-    font-style: normal;
   }
 
   input.inferred::placeholder {
