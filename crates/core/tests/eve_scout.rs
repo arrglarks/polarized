@@ -5,10 +5,11 @@
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, Connection, ConnectionId, Entry, EntryAction, EntryId, EolStage, HoleType,
+    ActorId, Connection, ConnectionId, Entry, EntryAction, EntryId, EolStage, HoleSpawns, HoleType,
     HoleTypeInfo, HoleTypes, Homes, MapDocument, MapId, MapName, MassState, PeerSyncState, Repoint,
-    Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Skip, SourceMarkers, System,
-    SystemId, Timestamp, Wormhole, estimate, eve_scout_actor,
+    Report, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Skip, SourceMarkers,
+    SpawnClass, System, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, estimate,
+    eve_scout_actor,
 };
 
 const MAP: MapId = MapId([9; 16]);
@@ -454,6 +455,26 @@ impl HoleTypes for NoHoleTypes {
 
     fn longest_lifetime(&self) -> Duration {
         Duration::from_secs(48 * 3600)
+    }
+}
+
+impl HoleSpawns for NoHoleTypes {
+    fn hole_type_codes(&self) -> Vec<HoleType> {
+        Vec::new()
+    }
+
+    fn spawn_classes(&self, _: &HoleType) -> Option<Vec<SpawnClass>> {
+        None
+    }
+
+    fn statics_of(&self, _: SystemId) -> Vec<HoleType> {
+        Vec::new()
+    }
+}
+
+impl SystemClasses for NoHoleTypes {
+    fn class_of(&self, _: SystemId) -> Option<TargetClass> {
+        None
     }
 }
 

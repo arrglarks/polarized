@@ -11,7 +11,7 @@
   import { clock } from "./clock.svelte";
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
-  import { connectionLabel, lifeState } from "./wormhole";
+  import { lifeState, mapLabel } from "./wormhole";
 
   let {
     id,
@@ -36,11 +36,12 @@
   );
   const line = $derived(data!.line);
   const life = $derived(lifeState(line, clock.now));
-  const text = $derived(connectionLabel(line, clock.now, { onMap: true }));
+  // The size leads, in the inferred style when inferred (#259).
+  const label = $derived(mapLabel(line, clock.now));
   const mass = $derived(line.reported.mass?.mass ?? null);
   // A sig on this line is claimed for another connection too (spec #100 §9).
   const conflict = $derived(isConflicted(line));
-  const label = $derived([conflict ? "⚠" : "", text].filter((p) => p !== "").join(" "));
+  const shown = $derived(conflict || label.size !== null || label.rest !== "");
   // An import's label dims with it, and lights up with it on hover or next
   // to the selected system (spec #131 §12.2): labels are drawn apart from
   // their line, so the line's state is carried over.
@@ -56,7 +57,7 @@
   onpointerenter={() => (hovered = true)}
   onpointerleave={() => (hovered = false)}
 />
-{#if label !== ""}
+{#if shown}
   <EdgeLabel
     x={geometry[1]}
     y={geometry[2]}
@@ -68,6 +69,17 @@
       lit && "near-selected",
     ]}
   >
-    {label}
+    {#if conflict}⚠{" "}{/if}{#if label.size !== null}<span
+        class:inferred={label.size.inferred}>{label.size.text}</span
+      >{#if label.rest !== ""}{" · "}{/if}{/if}{label.rest}
   </EdgeLabel>
 {/if}
+
+<style>
+  /* An inferred size (#259): italic with a dotted underline. */
+  .inferred {
+    font-style: italic;
+    text-decoration: underline dotted;
+    text-underline-offset: 2px;
+  }
+</style>

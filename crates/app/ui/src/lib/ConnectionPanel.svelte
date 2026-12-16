@@ -13,6 +13,7 @@
   } from "./bindings";
   import { clock } from "./clock.svelte";
   import { checkedText } from "./eveScout";
+  import { dropdown } from "./unknown";
   import {
     SIZES,
     connectionLabel,
@@ -64,6 +65,24 @@
       onError(e);
     }
   }
+
+  // Each end's possible hole types (#259): the first few as chips, the
+  // rest behind "+N more".
+  const SHOWN = 6;
+  let expanded = $state([false, false]);
+  const possible = (w: WormholeLine) => w.possible_hole_types ?? [];
+  const chips = (w: WormholeLine, i: number) =>
+    expanded[i] ? possible(w) : possible(w).slice(0, SHOWN);
+
+  // A pick is the ordinary hole type edit, exactly as typing it, and on
+  // the clicked end alone: the other end's type stays inferred.
+  function pick(i: number, code: string) {
+    ends[i].hole_type = code;
+    run(() => commands.setHoleType(mapId, line.id, wormholes[i].system, code));
+  }
+
+  // An inferred size (#259) is the dropdown's default option.
+  const sizePick = $derived(dropdown(line.size, line.size_inferred));
 
   // Saves only the hole type: the sig changes by claiming, below.
   function saveEnd(event: SubmitEvent, i: number) {
@@ -143,10 +162,37 @@
         {/if}
         <label>
           Type
-          <input bind:value={ends[i].hole_type} maxlength="8" />
+          <!-- An inferred type (#259) is the placeholder: typing overrides it. -->
+          <input
+            bind:value={ends[i].hole_type}
+            maxlength="8"
+            placeholder={w.inferred_hole_type ?? ""}
+            class:inferred={w.inferred_hole_type !== null}
+          />
         </label>
         <button type="submit">Save</button>
       </div>
+      {#if possible(w).length > 0}
+        <div class="chips" aria-label="Possible hole types in {nameOf(w.system)}">
+          <span class="muted">{possible(w).length} possible:</span>
+          {#each chips(w, i) as p (p.code)}
+            <button
+              type="button"
+              class="chip"
+              class:static={p.is_static}
+              title={p.is_static ? `${p.code}, static` : p.code}
+              onclick={() => pick(i, p.code)}
+            >
+              {#if p.is_static}★{/if}{p.code}
+            </button>
+          {/each}
+          {#if !expanded[i] && possible(w).length > SHOWN}
+            <button type="button" class="more" onclick={() => (expanded[i] = true)}>
+              +{possible(w).length - SHOWN} more
+            </button>
+          {/if}
+        </div>
+      {/if}
       {#if w.founding}
         <p class="hint">Founding signature: change it with “Leads to” on its row.</p>
       {/if}
@@ -171,15 +217,17 @@
 
   {#if !line.collapsed}
     <!-- One size for the pair. While a hole type gives it, that one counts:
-         shown, and not set here. The far system gives the class. -->
+         shown, and not set here. An inferred one is the default option, in
+         italic. The far system gives the class. -->
     <label class="size">
       Size
       <select
-        value={line.size ?? ""}
+        value={sizePick.value}
         disabled={line.size_from_hole_type}
+        class:inferred={sizePick.inferredDefault}
         onchange={setSize}
       >
-        <option value="">not known</option>
+        <option value="" class:inferred={sizePick.inferredDefault}>{sizePick.defaultLabel}</option>
         {#each SIZES as s (s)}
           <option value={s}>{s}</option>
         {/each}
@@ -367,6 +415,60 @@
 
   .size {
     justify-self: start;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 0.3rem;
+    font-size: 0.85rem;
+  }
+
+  .muted {
+    color: var(--muted);
+  }
+
+  .chip {
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 1px 8px;
+    background: var(--bg);
+    font-family: ui-monospace, monospace;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+
+  .chip.static {
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .more {
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--accent);
+    text-decoration: underline;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+
+  select.inferred,
+  option.inferred {
+    font-style: italic;
+  }
+
+  /* Only the inferred default is italic, not the values to pick. */
+  select.inferred option:not(.inferred) {
+    font-style: normal;
+  }
+
+  input.inferred::placeholder {
+    font-style: italic;
+    color: var(--muted);
   }
 
   .first-seen {

@@ -424,21 +424,29 @@ export type ConnectionLine = {
 	/**  What members saw in game, each with when it was reported. */
 	reported: Reported,
 	/**
-	 *  When it should reach end of life and expire, from its hole type and
-	 *  reported state. `null` when collapsed or when nothing is known to go
-	 *  on. The UI counts down to these itself: they don't change as time
-	 *  passes, so time passing never causes a push.
+	 *  When it should reach end of life and expire, from its hole type,
+	 *  entered or inferred (#259), and reported state. `null` when
+	 *  collapsed or when nothing is known to go on. The UI counts down to
+	 *  these itself: they don't change as time passes, so time passing
+	 *  never causes a push.
 	 */
 	estimate: EstimateTimes | null,
 	/**
 	 *  The biggest ships it lets through, from the end that isn't a K162,
-	 *  else one a member set by hand (#256). `null` when collapsed or when
-	 *  neither gives one.
+	 *  else one a member set by hand (#256), else one every possible pair
+	 *  agrees on (#259), such as an inferred type's. `null` when collapsed
+	 *  or when nothing gives one.
 	 */
 	size: Size | null,
 	/**
-	 *  Whether `size` comes from a hole type, so it can't be set by hand:
-	 *  the panel's size control is disabled.
+	 *  Whether `size` is inferred (#259): the line's size label is shown
+	 *  in the inferred style, and it is the default option of the panel's
+	 *  size control, which a member can still set by hand.
+	 */
+	size_inferred: boolean,
+	/**
+	 *  Whether `size` comes from an entered hole type, so it can't be set
+	 *  by hand: the panel's size control is disabled.
 	 */
 	size_from_hole_type: boolean,
 	/**
@@ -608,7 +616,10 @@ export type EveScoutState =
 export type FarEnd = {
 	/**  The connection, as in [`ConnectionLine::id`]. */
 	connection_id: string,
-	/**  The hole type of this signature's wormhole, such as `N062`, if known. */
+	/**
+	 *  The hole type of this signature's wormhole, such as `N062`, if
+	 *  known: entered, else inferred (#259), shown alike.
+	 */
 	hole_type: string | null,
 	/**  The system the connection leads to. */
 	system: FarSystem,
@@ -1607,9 +1618,49 @@ export type WormholeLine = {
 	/**  Such as `H296` or `K162`, if known. */
 	hole_type: string | null,
 	/**
+	 *  The hole type inferred while none is entered (#259): the only
+	 *  possible one left, such as the `K162` at the far end of an `H296`.
+	 *  Never written to the map. The panel shows it as the type field's
+	 *  placeholder, so typing a type overrides it.
+	 */
+	inferred_hole_type: string | null,
+	/**
+	 *  The hole types this end can still be, given what is known about the
+	 *  pair (#259), ranked as [`UnknownSystem::possible_hole_types`]. `null`
+	 *  while a type is entered or inferred; empty when no type fits.
+	 */
+	possible_hole_types: PossibleHoleType[] | null,
+	/**
+	 *  The short class this end leads into, as in [`SystemCard::class`]:
+	 *  the far system's, which is known. `null` when static data doesn't
+	 *  know it.
+	 */
+	class: string | null,
+	/**
+	 *  Whether `class` is inferred, as [`UnknownSystem::class_inferred`].
+	 *  The far system is known, so this is `false` whenever static data
+	 *  knows its class.
+	 */
+	class_inferred: boolean,
+	/**
+	 *  Whether `class` is given, by the far system or the hole type, so it
+	 *  can't be set by hand.
+	 */
+	class_from_hole_type: boolean,
+	/**  The pair's size, the same at both ends: as [`ConnectionLine::size`]. */
+	size: Size | null,
+	/**  Whether `size` is inferred, as [`ConnectionLine::size_inferred`]. */
+	size_inferred: boolean,
+	/**
+	 *  Whether `size` is given by a hole type, as
+	 *  [`ConnectionLine::size_from_hole_type`].
+	 */
+	size_from_hole_type: boolean,
+	/**
 	 *  What static data says about the hole type. A K162 has no data of its
 	 *  own, so it shows the other end's lifetime and mass once that end's
-	 *  type is known, leading to the other end's system.
+	 *  type is known, entered or inferred (#259), leading to the other end's
+	 *  system.
 	 */
 	details: HoleTypeDetails | null,
 	/**
