@@ -211,16 +211,21 @@ impl<S: Sink> Shared<S> {
     /// online characters switched on for the map, the one that jumped most
     /// recently.
     pub(super) fn followed_system(&self, model: &Model, member: &Member) -> Option<SystemId> {
-        model
-            .heard
-            .iter()
-            .filter(|(id, heard)| heard.presence.online && member.is_switched_on(**id))
-            .filter_map(|(id, heard)| {
-                let system = heard.presence.solar_system_id?;
-                Some((model.last_jump.get(id), Reverse(*id), system))
-            })
+        our_systems(model, member)
+            .map(|(id, system)| (model.last_jump.get(&id), Reverse(id), system))
             .max()
-            .map(|(_, _, system)| SystemId(system))
+            .map(|(_, _, system)| system)
+    }
+
+    /// Whether one of our online characters switched on for `member`'s map
+    /// is in `system`. Other members' presence doesn't count.
+    pub(super) fn has_character_in(
+        &self,
+        model: &Model,
+        member: &Member,
+        system: SystemId,
+    ) -> bool {
+        our_systems(model, member).any(|(_, at)| at == system)
     }
 
     /// The selected system of `member`'s map: the one picked by hand, or
@@ -232,6 +237,19 @@ impl<S: Sink> Shared<S> {
             None => self.followed_system(model, member),
         }
     }
+}
+
+/// Where each of our online characters switched on for `member`'s map
+/// is, by character ID: the ones whose system is known.
+fn our_systems<'a>(
+    model: &'a Model,
+    member: &'a Member,
+) -> impl Iterator<Item = (u64, SystemId)> + 'a {
+    model
+        .heard
+        .iter()
+        .filter(|(id, heard)| heard.presence.online && member.is_switched_on(**id))
+        .filter_map(|(id, heard)| Some((*id, SystemId(heard.presence.solar_system_id?))))
 }
 
 /// Pushes `presence` whenever it differs from the last push, at most once
