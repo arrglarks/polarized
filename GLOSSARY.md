@@ -61,8 +61,16 @@ The kind of space a wormhole leads into: high-sec, low-sec, null-sec, Pochven, T
 _Avoid_: Leads to (that names the system a wormhole leads to)
 
 **Size**:
-The biggest ships a wormhole lets through, bucketed from its hole type's max jump mass: S (under 62,000,000 kg), M (up to but not including 375,000,000 kg), L (up to but not including 1,000,000,000 kg) or XL (1,000,000,000 kg and over). A connection's size is its non-K162 end's; a K162 has none of its own, and a collapsed connection has none.
+The biggest ships a wormhole lets through, bucketed from its hole type's max jump mass: S (under 62,000,000 kg), M (up to but not including 375,000,000 kg), L (up to but not including 1,000,000,000 kg) or XL (1,000,000,000 kg and over). A connection's size is its non-K162 end's; a K162 has none of its own, and a collapsed connection has none. A member can also set a wormhole's size by hand, which counts only while the hole type gives none.
 _Avoid_: Class (that is where a wormhole leads), jump class, mass
+
+**Possible hole types**:
+The hole types a wormhole could be, given everything known about it: the class of the system it sits in, its class and size, and the other end of its connection. A system's statics come first among them, but don't rule the rest out.
+_Avoid_: Candidates, suggested types, guessed types
+
+**Inferred hole type**:
+A wormhole's only possible hole type, when exactly one remains and no member has entered one. It counts wherever an entered hole type would, but it is worked out, never entered, and gives way to any type a member enters.
+_Avoid_: Guessed type, auto type
 
 **Signature**:
 A scannable site in a system, identified there by its sig ID (e.g. `ABC-123`); it may turn out to be a wormhole, data, relic, gas, combat or ore site.
