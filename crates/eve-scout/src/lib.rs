@@ -75,6 +75,10 @@ pub const MAX_AGE: Duration = Duration::from_secs(300);
 /// feed counts as [`Freshness::Stale`].
 pub const MISSED_POLLS: u32 = 2;
 
+/// EVE-Scout's website, which the app's credit links open in the system's
+/// default browser (#283).
+pub const WEBSITE: &str = "https://eve-scout.com/#/";
+
 /// Where EVE-Scout is, and how long a fetch may take.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EveScoutConfig {

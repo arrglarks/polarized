@@ -77,6 +77,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::policy_suggestions,
             commands::rename_map,
             commands::set_eve_scout_import,
+            commands::open_eve_scout,
             commands::get_characters,
             commands::login_character,
             commands::cancel_login,

@@ -5,7 +5,7 @@
 // apps on one test network, each with its own data directory and driver.
 
 import { execFile, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -214,8 +214,15 @@ export class Harness {
     const eve = await FakeEve.start(network);
     const port = await freePort();
     const nativePort = await freePort();
+    // The app's "default browser" ($BROWSER, which the opener crate obeys on
+    // Linux): a script that writes down each URL instead of opening it.
+    const opened = `${dataDir}-opened.txt`;
+    const recorder = `${opened}.sh`;
+    writeFileSync(recorder, `#!/bin/sh\nprintf '%s\\n' "$1" >> '${opened}'\n`);
+    chmodSync(recorder, 0o755);
     const driver = start(TAURI_DRIVER, ["--port", String(port), "--native-port", String(nativePort)], {
       stdio: ["ignore", "ignore", "inherit"],
+      env: { ...process.env, BROWSER: recorder },
     });
     try {
       await waitForDriver(port, driver);
@@ -224,7 +231,10 @@ export class Harness {
       await Promise.all([stop(driver), eve.stop()]);
       throw e;
     }
-    return new Harness(name, dataDir, eve, driver, port, network, ownNetwork, recheckAfter);
+    const harness = new Harness(name, dataDir, eve, driver, port, network, ownNetwork, recheckAfter);
+    harness.opened = opened;
+    harness.recorder = recorder;
+    return harness;
   }
 
   constructor(name, dataDir, eve, driver, port, network, ownNetwork, recheckAfter) {
@@ -346,6 +356,12 @@ export class Harness {
     );
   }
 
+  /** The URLs the app has asked the system's default browser to open, in order. */
+  openedInBrowser() {
+    if (!existsSync(this.opened)) return [];
+    return readFileSync(this.opened, "utf8").split("\n").filter(Boolean);
+  }
+
   /** Stops everything and removes the data directory. */
   async stop() {
     if (this.browser !== null) {
@@ -363,6 +379,8 @@ export class Harness {
     await stop(this.driver);
     await this.eve.stop();
     rmSync(this.dataDir, { recursive: true, force: true });
+    rmSync(this.opened, { force: true });
+    rmSync(this.recorder, { force: true });
     if (this.ownNetwork) rmSync(this.network, { recursive: true, force: true });
   }
 }

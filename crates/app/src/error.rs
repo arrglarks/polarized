@@ -48,6 +48,8 @@ pub enum ErrorKind {
     /// ESI couldn't be reached for a lookup. Trying again in a moment may
     /// work.
     EsiUnreachable,
+    /// The system's default browser couldn't be opened.
+    Browser,
 }
 
 impl CommandError {

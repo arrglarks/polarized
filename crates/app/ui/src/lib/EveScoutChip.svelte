@@ -1,7 +1,8 @@
 <!--
   The header's EVE-Scout credit chip (spec #131 §12.4): the dog logo and
   how fresh the feed is, linking to eve-scout.com. Danger when the feed
-  isn't reached, with the last failure in the tooltip. Never a toast. On a
+  isn't reached, with the last failure in the tooltip. Never a toast. A
+  click opens the site in the system's default browser (#283). On a
   map with the import off it reads "off", grey, with no age.
 -->
 <script lang="ts">
@@ -12,19 +13,31 @@
   import dog48 from "../assets/eve-scout-dog-48.png";
   import type { EveScoutFeed } from "./bindings";
   import { clock } from "./clock.svelte";
-  import { eveScoutDanger, eveScoutHelp, eveScoutText } from "./eveScout";
+  import {
+    EVE_SCOUT_WEBSITE,
+    eveScoutDanger,
+    eveScoutHelp,
+    eveScoutText,
+    openEveScout,
+  } from "./eveScout";
 
-  let { feed, importOn = true }: { feed: EveScoutFeed; importOn?: boolean } =
-    $props();
+  let {
+    feed,
+    importOn = true,
+    onError,
+  }: {
+    feed: EveScoutFeed;
+    importOn?: boolean;
+    onError: (e: unknown) => void;
+  } = $props();
 </script>
 
 <a
   class="chip"
   class:danger={eveScoutDanger(feed, importOn)}
   data-kind={importOn ? feed.state.kind : "Off"}
-  href="https://www.eve-scout.com/"
-  target="_blank"
-  rel="noreferrer"
+  href={EVE_SCOUT_WEBSITE}
+  onclick={(e) => openEveScout(e, onError)}
   title={eveScoutHelp(feed.state, importOn)}
 >
   <img src={dog16} srcset="{dog16} 1x, {dog32} 2x, {dog48} 3x" alt="" />
