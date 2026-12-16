@@ -5,8 +5,8 @@ use polarized_core::{
     ActorId, Connection, ConnectionChoice, ConnectionId, DocumentId, EditError, EolStage, Epoch,
     Heads, HoleType, Homes, LedTo, LoadError, MapDocument, MapId, MapName, Marked, MassState,
     PeerSyncState, ReadError, Removal, Removed, Report, ScanGroup, SelfConnection, SigId,
-    Signature, SignatureGroup, SignatureKey, System, SystemId, TargetClass, Timestamp, Wormhole,
-    merged_connection,
+    Signature, SignatureGroup, SignatureKey, Size, System, SystemId, TargetClass, Timestamp,
+    Wormhole, merged_connection,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -68,6 +68,7 @@ fn sig(system: SystemId, id: &str, group: SignatureGroup, at: i64) -> Signature 
         updated_at: t(at),
         hole_type: None,
         class: None,
+        size: None,
         eol: None,
         mass: None,
     }
@@ -1251,6 +1252,175 @@ fn claiming_a_signature_leaves_its_hand_set_class_on_it() {
         doc.state().unwrap().signatures[&abc].class,
         Some(TargetClass::Wormhole(3))
     );
+}
+
+// ----- A hand-set size (#256) -----
+
+#[test]
+fn a_signature_holds_a_hand_set_size_until_it_is_cleared() {
+    let (mut doc, abc) = with_wormhole_sig();
+
+    doc.set_signature_size(&abc, Some(Size::L)).unwrap();
+    assert_eq!(doc.state().unwrap().signatures[&abc].size, Some(Size::L));
+
+    doc.set_signature_size(&abc, None).unwrap();
+    assert_eq!(doc.state().unwrap().signatures[&abc].size, None);
+}
+
+#[test]
+fn a_signature_that_is_not_on_the_map_refuses_a_size() {
+    let (mut doc, _) = with_wormhole_sig();
+    let missing = key(HOME, "XYZ-999");
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.set_signature_size(&missing, Some(Size::M)),
+        Err(EditError::UnknownSignature(missing))
+    );
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn concurrent_hand_set_signature_sizes_settle_on_one() {
+    let (mut a, mut b) = two_members();
+    a.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Wormhole, 2_000))
+        .unwrap();
+    sync(&mut a, &mut b);
+    let abc = key(HOME, "ABC-123");
+
+    a.set_signature_size(&abc, Some(Size::M)).unwrap();
+    b.set_signature_size(&abc, Some(Size::Xl)).unwrap();
+    sync(&mut a, &mut b);
+
+    let size = a.state().unwrap().signatures[&abc].size;
+    assert!([Some(Size::M), Some(Size::Xl)].contains(&size), "{size:?}");
+    assert_eq!(b.state().unwrap().signatures[&abc].size, size);
+}
+
+#[test]
+fn undo_writes_a_signature_back_with_its_hand_set_size() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.set_signature_size(&abc, Some(Size::S)).unwrap();
+    let removal = Removal {
+        signatures: [abc].into(),
+        ..Removal::default()
+    };
+    let removed = doc.remove(&removal, t(9_000)).unwrap();
+
+    doc.undo_removal(&removed).unwrap();
+
+    assert_eq!(doc.state().unwrap().signatures[&abc].size, Some(Size::S));
+}
+
+#[test]
+fn a_connection_holds_a_hand_set_size_until_it_is_cleared() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    doc.put_system(&System::new(HOME, t(1_000))).unwrap();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    let id = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
+
+    doc.set_connection_size(id, Some(Size::Xl)).unwrap();
+    assert_eq!(doc.state().unwrap().connections[&id].size, Some(Size::Xl));
+
+    doc.set_connection_size(id, None).unwrap();
+    assert_eq!(doc.state().unwrap().connections[&id].size, None);
+}
+
+#[test]
+fn a_connection_that_is_not_on_the_map_refuses_a_size() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    doc.put_system(&System::new(HOME, t(1_000))).unwrap();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    let id = ConnectionId::new(HOME, OUT).unwrap();
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.set_connection_size(id, Some(Size::M)),
+        Err(EditError::UnknownConnection(id))
+    );
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn concurrent_hand_set_connection_sizes_settle_on_one() {
+    let (mut a, mut b) = two_members();
+    let id = a.add_connection(HOME, OUT, t(2_000)).unwrap();
+    sync(&mut a, &mut b);
+
+    a.set_connection_size(id, Some(Size::M)).unwrap();
+    b.set_connection_size(id, Some(Size::L)).unwrap();
+    sync(&mut a, &mut b);
+
+    let size = a.state().unwrap().connections[&id].size;
+    assert!([Some(Size::M), Some(Size::L)].contains(&size), "{size:?}");
+    assert_eq!(b.state().unwrap().connections[&id].size, size);
+}
+
+#[test]
+fn setting_a_connection_size_writes_both_entries_of_a_merged_hole() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    doc.upsert_signature(&sig(OUT, "XYZ-999", SignatureGroup::Wormhole, 1_500))
+        .unwrap();
+    let founded = doc
+        .name_unknown_system(&key(OUT, "XYZ-999"), HOME, t(3_000))
+        .unwrap();
+    let bare = doc.add_connection(HOME, OUT, t(3_000)).unwrap();
+    doc.claim_signature(founded, &abc).unwrap();
+
+    doc.set_connection_size(bare, Some(Size::L)).unwrap();
+
+    let state = doc.state().unwrap();
+    for id in [founded, bare] {
+        assert_eq!(state.connections[&id].size, Some(Size::L), "{id}");
+    }
+
+    doc.set_connection_size(founded, None).unwrap();
+
+    let state = doc.state().unwrap();
+    for id in [founded, bare] {
+        assert_eq!(state.connections[&id].size, None, "{id}");
+    }
+}
+
+#[test]
+fn claiming_a_signature_carries_its_size_only_onto_a_connection_without_one() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    doc.set_signature_size(&abc, Some(Size::M)).unwrap();
+
+    let id = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
+    doc.claim_signature(id, &abc).unwrap();
+    assert_eq!(doc.state().unwrap().connections[&id].size, Some(Size::M));
+
+    doc.unclaim_signature(id, HOME).unwrap();
+    doc.set_connection_size(id, Some(Size::Xl)).unwrap();
+    doc.claim_signature(id, &abc).unwrap();
+    assert_eq!(doc.state().unwrap().connections[&id].size, Some(Size::Xl));
+}
+
+#[test]
+fn naming_a_signature_carries_its_size_onto_its_connection() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.set_signature_size(&abc, Some(Size::S)).unwrap();
+
+    let id = doc.name_unknown_system(&abc, OUT, t(3_000)).unwrap();
+
+    assert_eq!(doc.state().unwrap().connections[&id].size, Some(Size::S));
+}
+
+#[test]
+fn adding_a_removed_connection_again_clears_its_size() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    doc.put_system(&System::new(HOME, t(1_000))).unwrap();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    let id = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
+    doc.set_connection_size(id, Some(Size::L)).unwrap();
+    doc.mark_connection_removed(id, t(3_000)).unwrap();
+
+    doc.add_connection(HOME, OUT, t(4_000)).unwrap();
+
+    assert_eq!(doc.state().unwrap().connections[&id].size, None);
 }
 
 // ----- Naming an unknown system's system by hand ("Leads to", #105) -----

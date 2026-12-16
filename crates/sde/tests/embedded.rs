@@ -223,6 +223,7 @@ fn estimates_use_the_real_hole_types() {
         first_seen: at(0),
         eol: None,
         mass: None,
+        size: None,
         collapsed: None,
         removed_at: None,
         source: None,

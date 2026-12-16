@@ -61,7 +61,7 @@ The kind of space a wormhole leads into: high-sec, low-sec, null-sec, Pochven, T
 _Avoid_: Leads to (that names the system a wormhole leads to)
 
 **Size**:
-The biggest ships a wormhole lets through, bucketed from its hole type's max jump mass: S (under 62,000,000 kg), M (up to but not including 375,000,000 kg), L (up to but not including 1,000,000,000 kg) or XL (1,000,000,000 kg and over). A connection's size is its non-K162 end's; a K162 has none of its own, and a collapsed connection has none.
+The biggest ships a wormhole lets through, bucketed from its hole type's max jump mass: S (under 62,000,000 kg), M (up to but not including 375,000,000 kg), L (up to but not including 1,000,000,000 kg) or XL (1,000,000,000 kg and over). A connection's size is its non-K162 end's; a K162 has none of its own, and a collapsed connection has none. A member can also set a size by hand, such as from the in-game info; it counts only while the hole type gives none.
 _Avoid_: Class (that is where a wormhole leads), jump class, mass
 
 **Signature**:

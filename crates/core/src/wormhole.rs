@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use crate::connection::{Connection, EolStage, HoleType, Report};
 use crate::signature::Signature;
 use crate::system::SystemId;
@@ -121,8 +123,9 @@ pub struct HoleTypeInfo {
 }
 
 /// The biggest ships a wormhole lets through, bucketed from its hole type's
-/// max jump mass. How players talk about a hole's size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// max jump mass. How players talk about a hole's size. A member can also
+/// set it by hand (#256); it is stored by its [`Size::short_name`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Size {
     /// Under 62,000,000 kg: frigates and destroyers.
     S,
@@ -145,6 +148,26 @@ impl Size {
             375_000_000..1_000_000_000 => Self::L,
             1_000_000_000.. => Self::Xl,
         }
+    }
+
+    /// Every size, smallest first.
+    pub fn all() -> [Self; 4] {
+        [Self::S, Self::M, Self::L, Self::Xl]
+    }
+
+    /// How players write it: `S`, `M`, `L` or `XL`.
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Self::S => "S",
+            Self::M => "M",
+            Self::L => "L",
+            Self::Xl => "XL",
+        }
+    }
+
+    /// The size whose [`short_name`](Self::short_name) is `text`, if any.
+    pub fn from_short_name(text: &str) -> Option<Self> {
+        Self::all().into_iter().find(|s| s.short_name() == text)
     }
 }
 
@@ -297,9 +320,15 @@ pub fn signature_estimate(
     estimate_from(lifetime, signature.created_at, signature.eol.as_ref(), now)
 }
 
-/// The size of an unclaimed wormhole signature's hole, from its hole type.
-/// `None` with no known type, or a K162, which has no size of its own.
+/// The size of an unclaimed wormhole signature's hole: its hole type's
+/// ([`hole_type_size`]), else one a member set by hand (#256).
 pub fn signature_size(signature: &Signature, hole_types: &impl HoleTypes) -> Option<Size> {
+    hole_type_size(signature, hole_types).or(signature.size)
+}
+
+/// The size wormhole signature `signature`'s hole type gives. `None` with
+/// no known type, or a K162, which has no size of its own.
+pub fn hole_type_size(signature: &Signature, hole_types: &impl HoleTypes) -> Option<Size> {
     own_info(signature.hole_type.as_ref(), hole_types).map(|info| info.size())
 }
 
@@ -391,14 +420,21 @@ pub fn pair_info(connection: &Connection, hole_types: &impl HoleTypes) -> Option
     types.into_iter().find_map(|t| hole_types.lookup(t))
 }
 
-/// The size of the connection's wormhole pair, from its first known end
-/// that isn't a K162 (low, then high), which is the end [`pair_info`] picks
-/// whenever there is one. A K162 has no size of its own, so `None` without
-/// such an end, and `None` once the connection is collapsed.
+/// The size of the connection's wormhole pair: its hole types'
+/// ([`pair_hole_type_size`]), else one a member set by hand (#256). `None`
+/// once the connection is collapsed.
 pub fn connection_size(connection: &Connection, hole_types: &impl HoleTypes) -> Option<Size> {
     if connection.collapsed.is_some() {
         return None;
     }
+    pair_hole_type_size(connection, hole_types).or(connection.size)
+}
+
+/// The size the connection's hole types give, from its first known end
+/// that isn't a K162 (low, then high), which is the end [`pair_info`] picks
+/// whenever there is one. A K162 has no size of its own, so `None` without
+/// such an end.
+pub fn pair_hole_type_size(connection: &Connection, hole_types: &impl HoleTypes) -> Option<Size> {
     [&connection.low_wormhole, &connection.high_wormhole]
         .into_iter()
         .find_map(|w| own_info(w.hole_type.as_ref(), hole_types))
@@ -853,6 +889,7 @@ mod tests {
             updated_at: at(0),
             hole_type: hole.map(|t| HoleType::parse(t).unwrap()),
             class: None,
+            size: None,
             eol: None,
             mass: None,
         }

@@ -1139,9 +1139,13 @@ pub struct UnknownSystem {
     /// first seen, or a reported end of life, as for a connection. `null`
     /// when nothing gives anything to go on.
     pub estimate: Option<EstimateTimes>,
-    /// The biggest ships it lets through, from the signature's hole type.
-    /// `null` with no known hole type, or a K162.
+    /// The biggest ships it lets through: the signature's hole type's,
+    /// else one a member set by hand (#256). `null` when neither gives one;
+    /// a K162 has no size of its own.
     pub size: Option<Size>,
+    /// Whether `size` comes from the hole type, so it can't be set by
+    /// hand: the panel's size control is disabled.
+    pub size_from_hole_type: bool,
 }
 
 /// What members reported of a wormhole that nobody has jumped through yet.
@@ -1265,9 +1269,13 @@ pub struct ConnectionLine {
     /// on. The UI counts down to these itself: they don't change as time
     /// passes, so time passing never causes a push.
     pub estimate: Option<EstimateTimes>,
-    /// The biggest ships it lets through, from the end that isn't a K162.
-    /// `null` when collapsed or when no such end's hole type is known.
+    /// The biggest ships it lets through, from the end that isn't a K162,
+    /// else one a member set by hand (#256). `null` when collapsed or when
+    /// neither gives one.
     pub size: Option<Size>,
+    /// Whether `size` comes from a hole type, so it can't be set by hand:
+    /// the panel's size control is disabled.
+    pub size_from_hole_type: bool,
     /// The EVE-Scout entry an imported connection came from, such as
     /// `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
     /// blue (spec #131 §12.2), with a Source row in its panel (§12.7).
@@ -1318,8 +1326,9 @@ pub struct HoleTypeDetails {
 }
 
 /// The biggest ships a wormhole lets through, bucketed in core from its hole
-/// type's max jump mass. Serialized as shown: `S`, `M`, `L` or `XL`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+/// type's max jump mass, or set by hand (#256). Serialized as shown: `S`,
+/// `M`, `L` or `XL`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub enum Size {
     S,
     M,
@@ -1335,6 +1344,17 @@ impl From<polarized_runtime::Size> for Size {
             polarized_runtime::Size::M => Self::M,
             polarized_runtime::Size::L => Self::L,
             polarized_runtime::Size::Xl => Self::Xl,
+        }
+    }
+}
+
+impl From<Size> for polarized_runtime::Size {
+    fn from(size: Size) -> Self {
+        match size {
+            Size::S => Self::S,
+            Size::M => Self::M,
+            Size::L => Self::L,
+            Size::Xl => Self::Xl,
         }
     }
 }

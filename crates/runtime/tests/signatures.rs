@@ -81,6 +81,7 @@ async fn a_first_scan_adds_every_signature_in_one_change() {
             updated_at: Timestamp(10),
             hole_type: None,
             class: None,
+            size: None,
             eol: None,
             mass: None,
         })

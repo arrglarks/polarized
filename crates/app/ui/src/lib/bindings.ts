@@ -160,6 +160,12 @@ export const commands = {
 	 */
 	setHoleType: (mapId: MapId, connection: string, systemId: number, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_hole_type", { mapId, connection, systemId, holeType }, options),
 	/**
+	 *  Sets the size of `connection`'s wormhole pair (its ID, as in
+	 *  `ConnectionLine::id`) by hand. `null` clears it. It counts only while
+	 *  the hole types give no size.
+	 */
+	setConnectionSize: (mapId: MapId, connection: string, size: Size | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_connection_size", { mapId, connection, size }, options),
+	/**
 	 *  Claims wormhole signature `sig_id` in `system_id` for `connection` (its
 	 *  ID, as in `ConnectionLine::id`), carrying over what was seen on it.
 	 *  `null` or blank un-claims the sig claimed at that end.
@@ -187,6 +193,12 @@ export const commands = {
 	 *  clears it.
 	 */
 	setSignatureClass: (mapId: MapId, systemId: number, sigId: string, targetClass: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_class", { mapId, systemId, sigId, targetClass }, options),
+	/**
+	 *  Sets the size of an unknown system's wormhole (signature `sig_id` in
+	 *  `system_id`) by hand. `null` clears it. It counts only while the hole
+	 *  type gives no size.
+	 */
+	setSignatureSize: (mapId: MapId, systemId: number, sigId: string, size: Size | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_size", { mapId, systemId, sigId, size }, options),
 	/**
 	 *  Records that an unknown system's wormhole (signature `sig_id` in
 	 *  `system_id`) was seen at end-of-life `stage` just now.
@@ -419,10 +431,16 @@ export type ConnectionLine = {
 	 */
 	estimate: EstimateTimes | null,
 	/**
-	 *  The biggest ships it lets through, from the end that isn't a K162.
-	 *  `null` when collapsed or when no such end's hole type is known.
+	 *  The biggest ships it lets through, from the end that isn't a K162,
+	 *  else one a member set by hand (#256). `null` when collapsed or when
+	 *  neither gives one.
 	 */
 	size: Size | null,
+	/**
+	 *  Whether `size` comes from a hole type, so it can't be set by hand:
+	 *  the panel's size control is disabled.
+	 */
+	size_from_hole_type: boolean,
 	/**
 	 *  The EVE-Scout entry an imported connection came from, such as
 	 *  `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
@@ -1363,7 +1381,8 @@ export type SignaturePrompt = {
 
 /**
  *  The biggest ships a wormhole lets through, bucketed in core from its hole
- *  type's max jump mass. Serialized as shown: `S`, `M`, `L` or `XL`.
+ *  type's max jump mass, or set by hand (#256). Serialized as shown: `S`,
+ *  `M`, `L` or `XL`.
  */
 export type Size = "S" | "M" | "L" | "XL";
 
@@ -1516,10 +1535,16 @@ export type UnknownSystem = {
 	 */
 	estimate: EstimateTimes | null,
 	/**
-	 *  The biggest ships it lets through, from the signature's hole type.
-	 *  `null` with no known hole type, or a K162.
+	 *  The biggest ships it lets through: the signature's hole type's,
+	 *  else one a member set by hand (#256). `null` when neither gives one;
+	 *  a K162 has no size of its own.
 	 */
 	size: Size | null,
+	/**
+	 *  Whether `size` comes from the hole type, so it can't be set by
+	 *  hand: the panel's size control is disabled.
+	 */
+	size_from_hole_type: boolean,
 };
 
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */

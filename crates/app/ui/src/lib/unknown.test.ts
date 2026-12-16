@@ -18,6 +18,7 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
     reported: { eol: null, mass: null },
     estimate: null,
     size: null,
+    size_from_hole_type: false,
     ...over,
   };
 }

@@ -141,6 +141,7 @@ pub fn merged_connection(a: &Connection, b: &Connection) -> Connection {
             (k, b) => k.clone().or_else(|| b.clone()),
         },
         mass: newest(&keyed.mass, &bare.mass),
+        size: keyed.size.or(bare.size),
         collapsed: match (&keyed.collapsed, &bare.collapsed) {
             (Some(k), Some(b)) => Some(if b.at < k.at { b } else { k }.clone()),
             (k, b) => k.clone().or_else(|| b.clone()),

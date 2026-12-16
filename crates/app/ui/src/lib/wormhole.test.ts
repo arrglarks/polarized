@@ -36,6 +36,7 @@ function line(over: Partial<ConnectionLine> = {}): ConnectionLine {
     reported: { eol: null, mass: null, collapsed: null },
     estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
     size: null,
+    size_from_hole_type: false,
     eve_scout_entry: null,
     ...over,
   };

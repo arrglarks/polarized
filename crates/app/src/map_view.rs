@@ -7,10 +7,10 @@ use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
     PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Space, SystemId, TargetClass,
     Timestamp, Wormhole, cascade_removal, check_lead_to, claimants, claimed_by, classify,
-    conflict_cascade, effective_class, entry_of, eve_scout_actor, hole_type_class, is_claimed,
-    is_conflicting, is_listed, is_shown, merged_connection, merged_twin, missing_cascade,
-    open_connections, repoint_cascade, signature_cascade, signature_expires_at, sparing_signatures,
-    unknown_systems,
+    conflict_cascade, effective_class, entry_of, eve_scout_actor, hole_type_class, hole_type_size,
+    is_claimed, is_conflicting, is_listed, is_shown, merged_connection, merged_twin,
+    missing_cascade, open_connections, pair_hole_type_size, repoint_cascade, signature_cascade,
+    signature_expires_at, sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -481,6 +481,7 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
         },
         estimate,
         size: polarized_runtime::connection_size(c, Sde::embedded()).map(Size::from),
+        size_from_hole_type: pair_hole_type_size(c, Sde::embedded()).is_some(),
         eve_scout_entry: entry_of(c).map(|id| id.to_string()),
     }
 }
@@ -504,6 +505,7 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
         },
         estimate,
         size: polarized_runtime::signature_size(sig, sde).map(Size::from),
+        size_from_hole_type: hole_type_size(sig, sde).is_some(),
     }
 }
 
@@ -892,6 +894,7 @@ mod tests {
                 updated_at: T,
                 hole_type: None,
                 class: None,
+                size: None,
                 eol: None,
                 mass: None,
             })
@@ -934,6 +937,7 @@ mod tests {
             updated_at: T,
             hole_type: None,
             class: None,
+            size: None,
             eol: None,
             mass: None,
         })

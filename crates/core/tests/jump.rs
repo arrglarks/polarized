@@ -103,6 +103,7 @@ fn add_sig(
         updated_at: at,
         hole_type: None,
         class: None,
+        size: None,
         eol: None,
         mass: None,
     })

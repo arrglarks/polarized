@@ -131,6 +131,7 @@ fn an_entry_into_the_chain_becomes_an_imported_connection() {
             first_seen: t(1_000),
             eol: None,
             mass: None,
+            size: None,
             collapsed: None,
             removed_at: None,
             source: Some("eve-scout/4242".into()),
@@ -166,6 +167,7 @@ fn an_entry_into_the_chain_becomes_an_imported_connection() {
                 updated_at: t(2_000),
                 hole_type: None,
                 class: None,
+                size: None,
                 eol: None,
                 mass: None,
             }
@@ -303,6 +305,7 @@ fn an_entry_whose_signature_a_member_connection_claims_leaves_the_map_alone() {
         updated_at: t(500),
         hole_type: None,
         class: None,
+        size: None,
         eol: None,
         mass: None,
     })
@@ -334,6 +337,7 @@ fn a_member_connection_founded_on_the_hub_signature_is_left_alone() {
         updated_at: t(500),
         hole_type: None,
         class: None,
+        size: None,
         eol: None,
         mass: None,
     })
@@ -407,6 +411,7 @@ fn a_signature_already_on_the_map_keeps_its_fields_but_unknown_becomes_wormhole(
         updated_at: t(600),
         hole_type: None,
         class: None,
+        size: None,
         eol: None,
         mass: None,
     };
