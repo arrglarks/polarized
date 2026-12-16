@@ -1281,7 +1281,10 @@ async fn an_entered_type_stays_entered_when_inference_would_give_the_same_type()
         .set_signature_size(map.clone(), J123555, "ABC-123".into(), Some(Size::S))
         .await
         .unwrap();
-    assert_eq!(chips(&shell).await.unwrap(), ["Q003"]);
+    assert_eq!(
+        unknown(&shell).await.inferred_hole_type.as_deref(),
+        Some("Q003")
+    );
 
     shell
         .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("Q003".into()))
@@ -1289,6 +1292,168 @@ async fn an_entered_type_stays_entered_when_inference_would_give_the_same_type()
         .unwrap();
     let u = unknown(&shell).await;
     assert_eq!(u.hole_type.as_deref(), Some("Q003"), "still entered");
+    assert_eq!(
+        u.inferred_hole_type, None,
+        "an entered type is never inferred"
+    );
     assert_eq!(u.possible_hole_types, None);
+    shell.shutdown().await;
+}
+
+// ----- Inferred type, class and size on an unknown system (#258) -----
+
+/// Sets the hand-set class and size of the unknown system's signature.
+async fn hand_set(shell: &Shell<Recorder>, map: &UiMapId, class: Option<&str>, size: Option<Size>) {
+    shell
+        .set_signature_class(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            class.map(Into::into),
+        )
+        .await
+        .unwrap();
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), size)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_inferred_type_drives_an_unknown_systems_expiry_and_estimate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // From the C2 to null-sec and S: only the Q003 frigate hole is left,
+    // which lives 4.5 hours.
+    hand_set(&shell, &map, Some("NS"), Some(Size::S)).await;
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.inferred_hole_type.as_deref(), Some("Q003"));
+    assert_eq!(u.hole_type, None, "an inferred type is never entered");
+    assert_eq!(u.possible_hole_types, None, "the chips hide once inferred");
+    let lifetime = 9 * HOUR / 2;
+    assert_eq!(u.expires_at.0, u.first_seen.0 + lifetime);
+    let estimate = u.estimate.expect("the inferred type gives a lifetime");
+    assert_eq!(estimate.expires_at.0, u.first_seen.0 + lifetime);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_far_ends_inferred_type_gives_an_inferred_k162_its_size_and_expiry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // From the C2 into a drifter C14 only a K162 fits, whose other end can
+    // only be a D382: L, living 16 hours.
+    hand_set(&shell, &map, Some("C14"), None).await;
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.inferred_hole_type.as_deref(), Some("K162"));
+    assert_eq!(u.size, Some(Size::L));
+    assert!(u.size_inferred);
+    assert!(
+        !u.size_from_hole_type,
+        "an inferred size can be set by hand"
+    );
+    assert_eq!(u.class.as_deref(), Some("C14"));
+    assert!(!u.class_inferred, "set by hand");
+    assert_eq!(u.expires_at.0, u.first_seen.0 + 16 * HOUR);
+    assert_eq!(u.estimate.unwrap().expires_at.0, u.first_seen.0 + 16 * HOUR);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_size_every_possible_type_agrees_on_is_inferred_while_several_are_left() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // From the C2 to high-sec: a B274, or a K162 from an L hole.
+    hand_set(&shell, &map, Some("HS"), None).await;
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.inferred_hole_type, None);
+    assert_eq!(chips(&shell).await.unwrap(), ["K162", "B274"]);
+    assert_eq!((u.size, u.size_inferred), (Some(Size::L), true));
+    assert_eq!(u.class.as_deref(), Some("HS"));
+    assert!(!u.class_inferred && !u.class_from_hole_type);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_class_every_possible_type_agrees_on_is_inferred_while_several_are_left() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shell = open(tmp.path()).await;
+    let map = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(map.clone(), J105443).await.unwrap();
+    shell
+        .set_signature(
+            map.clone(),
+            J105443,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    // From the C1, an L hole can only be one to Pochven, or a K162 from one.
+    shell
+        .set_signature_size(map.clone(), J105443, "ABC-123".into(), Some(Size::L))
+        .await
+        .unwrap();
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.inferred_hole_type, None);
+    assert_eq!(u.possible_hole_types.map(|p| p.len()), Some(3));
+    assert_eq!(u.class.as_deref(), Some("Pochven"));
+    assert!(u.class_inferred);
+    assert!(
+        !u.class_from_hole_type,
+        "an inferred class can be set by hand"
+    );
+    assert_eq!((u.size, u.size_inferred), (Some(Size::L), false));
+    // The row and the ghost card show the same class.
+    let view = view(&shell).await;
+    let card = view.systems.iter().find(|s| s.id == J105443).unwrap();
+    assert_eq!(card.signatures[0].class.as_deref(), Some("Pochven"));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_entered_types_class_and_size_are_given_not_inferred() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("N062".into()))
+        .await
+        .unwrap();
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.inferred_hole_type, None);
+    assert_eq!(u.class.as_deref(), Some("C5"));
+    assert!(u.class_from_hole_type && !u.class_inferred);
+    assert_eq!(u.size, Some(Size::L));
+    assert!(u.size_from_hole_type && !u.size_inferred);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn nothing_inferred_is_written_so_it_goes_once_its_facts_do() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    let before = chips(&shell).await.unwrap();
+    hand_set(&shell, &map, Some("NS"), Some(Size::S)).await;
+    assert_eq!(
+        unknown(&shell).await.inferred_hole_type.as_deref(),
+        Some("Q003")
+    );
+
+    // Clearing the hand-set class and size leaves nothing inferred behind:
+    // no type, class or size was ever written.
+    hand_set(&shell, &map, None, None).await;
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type, None);
+    assert_eq!(u.inferred_hole_type, None);
+    assert_eq!((u.class, u.size), (None, None));
+    assert_eq!(u.expires_at.0, u.first_seen.0 + 48 * HOUR);
+    assert_eq!(chips(&shell).await.unwrap(), before);
     shell.shutdown().await;
 }

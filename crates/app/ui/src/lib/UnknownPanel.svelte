@@ -14,6 +14,7 @@
   } from "./bindings";
   import { clock } from "./clock.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
+  import { dropdown } from "./unknown";
   import { SIZES, connectionLabel, eolStageText, lifeState } from "./wormhole";
 
   let {
@@ -64,6 +65,10 @@
   let expanded = $state(false);
   const possible = $derived(unknown.possible_hole_types ?? []);
   const chips = $derived(expanded ? possible : possible.slice(0, SHOWN));
+
+  // An inferred class or size (#258) is its dropdown's default option.
+  const classPick = $derived(dropdown(unknown.class, unknown.class_inferred));
+  const sizePick = $derived(dropdown(unknown.size, unknown.size_inferred));
 
   // A pick is the ordinary hole type edit, exactly as typing it.
   function pick(code: string) {
@@ -125,7 +130,13 @@
   <form class="hole" onsubmit={saveHoleType}>
     <label>
       Hole type
-      <input bind:value={holeType} maxlength="8" />
+      <!-- An inferred type (#258) is the placeholder: typing overrides it. -->
+      <input
+        bind:value={holeType}
+        maxlength="8"
+        placeholder={unknown.inferred_hole_type ?? ""}
+        class:inferred={unknown.inferred_hole_type !== null}
+      />
     </label>
     <button type="submit">Save</button>
   </form>
@@ -153,16 +164,17 @@
   {/if}
 
   <!-- While the hole type gives a class or size, that one counts: shown,
-       and not set here. -->
+       and not set here. An inferred one is the default option, in italic. -->
   <div class="class-size">
     <label>
       Class
       <select
-        value={unknown.class ?? ""}
+        value={classPick.value}
         disabled={unknown.class_from_hole_type}
+        class:inferred={classPick.inferredDefault}
         onchange={setClass}
       >
-        <option value="">not known</option>
+        <option value="" class:inferred={classPick.inferredDefault}>{classPick.defaultLabel}</option>
         {#each classes as c (c)}
           <option value={c}>{c}</option>
         {/each}
@@ -171,11 +183,12 @@
     <label>
       Size
       <select
-        value={unknown.size ?? ""}
+        value={sizePick.value}
         disabled={unknown.size_from_hole_type}
+        class:inferred={sizePick.inferredDefault}
         onchange={setSize}
       >
-        <option value="">not known</option>
+        <option value="" class:inferred={sizePick.inferredDefault}>{sizePick.defaultLabel}</option>
         {#each SIZES as s (s)}
           <option value={s}>{s}</option>
         {/each}
@@ -348,6 +361,21 @@
     border-radius: 6px;
     background: var(--bg);
     font: inherit;
+  }
+
+  select.inferred,
+  option.inferred {
+    font-style: italic;
+  }
+
+  /* Only the inferred default is italic, not the values to pick. */
+  select.inferred option:not(.inferred) {
+    font-style: normal;
+  }
+
+  input.inferred::placeholder {
+    font-style: italic;
+    color: var(--muted);
   }
 
   input {
