@@ -62,6 +62,10 @@ fn c(n: u8) -> SpawnClass {
     spawn(TargetClass::Wormhole(n))
 }
 
+fn generated_from(out: &Generated) -> Sde {
+    Sde::parse(&out.text).unwrap()
+}
+
 fn hole(code: &str) -> HoleType {
     HoleType::parse(code).unwrap()
 }
@@ -150,12 +154,36 @@ fn duplicate_hole_types_keep_the_lowest_type_id_and_qa_types_are_dropped() {
     assert!(sde.hole_type(&hole("A")).is_none());
 }
 
+/// A hole type the SDE doesn't know is newer than this version of Polarized:
+/// it is skipped with a warning until a new version handles it.
+fn assert_skipped_with_a_warning(out: &Generated, code: &str) {
+    assert!(
+        out.warnings.iter().any(|w| w.contains(code)),
+        "{:?}",
+        out.warnings
+    );
+    assert!(!out.text.contains(code), "{code} reached the bundled data");
+}
+
 #[test]
-fn an_unknown_static_code_fails_the_import() {
+fn a_static_the_sde_does_not_know_is_skipped_with_a_warning() {
     let mut files = Files::new();
     files.systems = files.systems.replace("\"E175\"", "\"ZZ99\"");
-    let err = files.generate().unwrap_err();
-    assert!(err.to_string().contains("ZZ99"), "{err}");
+    let out = files.generate().unwrap();
+    assert_skipped_with_a_warning(&out, "ZZ99");
+}
+
+#[test]
+fn a_pochven_static_the_sde_does_not_know_is_skipped_with_a_warning() {
+    let mut files = Files::new();
+    files.triglavian = files.triglavian.replace("\"C729\"", "\"ZZ99\"");
+    let out = files.generate().unwrap();
+    assert_skipped_with_a_warning(&out, "ZZ99");
+    assert!(
+        generated_from(&out)
+            .statics_of(SystemId(30_000_145))
+            .is_empty()
+    );
 }
 
 #[test]
@@ -244,11 +272,11 @@ fn an_unknown_spawn_token_fails_the_import() {
 }
 
 #[test]
-fn an_unknown_wormhole_in_wanderers_spawn_data_fails_the_import() {
+fn a_wormhole_in_wanderers_spawn_data_the_sde_does_not_know_is_skipped_with_a_warning() {
     let mut files = Files::new();
     files.wormholes = files.wormholes.replace("\"E175\"", "\"ZZ99\"");
-    let err = files.generate().unwrap_err();
-    assert!(err.to_string().contains("ZZ99"), "{err}");
+    let out = files.generate().unwrap();
+    assert_skipped_with_a_warning(&out, "ZZ99");
 }
 
 #[test]

@@ -10,7 +10,9 @@
 //! inputs always give byte-identical output.
 //!
 //! Inputs are untrusted: anything unexpected fails the import rather than
-//! being shipped.
+//! being shipped. The one exception is a hole type Wanderer names that the SDE
+//! doesn't know: it is newer than this version of Polarized, so it is skipped
+//! with a warning until a new version handles it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
@@ -158,8 +160,8 @@ pub fn generate(sde_dir: &Path, wanderer: &Wanderer) -> Result<Generated, Error>
     }
 
     let effects = effects(sde_dir, &types, &systems)?;
-    let mut statics = wanderer_statics(wanderer.systems, &systems, &holes)?;
-    for (id, codes) in pochven_statics(wanderer.triglavian, &systems, &holes)? {
+    let mut statics = wanderer_statics(wanderer.systems, &systems, &holes, &mut warnings)?;
+    for (id, codes) in pochven_statics(wanderer.triglavian, &systems, &holes, &mut warnings)? {
         insert_once(&mut statics, id, codes, "system")?;
     }
     let spawns = spawn_classes(wanderer.wormholes, &holes, &mut warnings)?;
@@ -461,6 +463,7 @@ fn wanderer_statics(
     wanderer_json: &str,
     systems: &BTreeMap<u32, SystemRow>,
     holes: &BTreeMap<String, Hole>,
+    warnings: &mut Vec<String>,
 ) -> Result<BTreeMap<u32, BTreeSet<String>>, Error> {
     let rows: Vec<WandererSystem> =
         serde_json::from_str(wanderer_json).map_err(|e| Error(format!("Wanderer data: {e}")))?;
@@ -472,19 +475,43 @@ fn wanderer_statics(
                 row.id, row.name
             ));
         }
-        let mut codes = BTreeSet::new();
-        for code in row.statics {
-            if code == "K162" || !holes.contains_key(&code) {
-                return fail(format!(
-                    "Wanderer static {code:?} in {} is not an SDE wormhole",
-                    row.id
-                ));
-            }
-            codes.insert(code);
-        }
+        let codes = statics_codes(row.id, row.statics, holes, warnings)?;
         insert_once(&mut statics, row.id, codes, "system")?;
     }
     Ok(statics)
+}
+
+/// A system's statics, checked against the SDE. A `K162` is never a static,
+/// so it fails the import; a code the SDE doesn't know is skipped.
+fn statics_codes(
+    system: u32,
+    codes: Vec<String>,
+    holes: &BTreeMap<String, Hole>,
+    warnings: &mut Vec<String>,
+) -> Result<BTreeSet<String>, Error> {
+    let mut known = BTreeSet::new();
+    for code in codes {
+        if code == "K162" {
+            return fail(format!("Wanderer lists K162 as a static of {system}"));
+        }
+        if known_to_sde(&code, holes, warnings) {
+            known.insert(code);
+        }
+    }
+    Ok(known)
+}
+
+/// Whether the SDE knows a hole type Wanderer names. One it doesn't is newer
+/// than this version of Polarized: it is skipped with a warning, and stays out
+/// of the bundled data until a new version handles it.
+fn known_to_sde(code: &str, holes: &BTreeMap<String, Hole>, warnings: &mut Vec<String>) -> bool {
+    let known = holes.contains_key(code);
+    if !known {
+        warnings.push(format!(
+            "Wanderer names {code:?}, which is not an SDE wormhole: skipped"
+        ));
+    }
+    known
 }
 
 /// Pochven's statics by system ID, from Wanderer's `triglavianSystems.json`.
@@ -493,6 +520,7 @@ fn pochven_statics(
     triglavian_json: &str,
     systems: &BTreeMap<u32, SystemRow>,
     holes: &BTreeMap<String, Hole>,
+    warnings: &mut Vec<String>,
 ) -> Result<BTreeMap<u32, BTreeSet<String>>, Error> {
     let rows: Vec<TriglavianSystem> = serde_json::from_str(triglavian_json)
         .map_err(|e| Error(format!("Wanderer Triglavian data: {e}")))?;
@@ -504,16 +532,7 @@ fn pochven_statics(
                 row.id, row.name
             ));
         }
-        let mut codes = BTreeSet::new();
-        for code in row.statics {
-            if code == "K162" || !holes.contains_key(&code) {
-                return fail(format!(
-                    "Wanderer static {code:?} in {} is not an SDE wormhole",
-                    row.id
-                ));
-            }
-            codes.insert(code);
-        }
+        let codes = statics_codes(row.id, row.statics, holes, warnings)?;
         insert_once(&mut statics, row.id, codes, "system")?;
     }
     Ok(statics)
@@ -531,11 +550,8 @@ fn spawn_classes(
         .map_err(|e| Error(format!("Wanderer wormhole data: {e}")))?;
     let mut spawns = BTreeMap::new();
     for row in rows {
-        if !holes.contains_key(&row.name) {
-            return fail(format!(
-                "Wanderer wormhole {:?} is not an SDE wormhole",
-                row.name
-            ));
+        if !known_to_sde(&row.name, holes, warnings) {
+            continue;
         }
         let mut classes = BTreeMap::new();
         for token in &row.src {
