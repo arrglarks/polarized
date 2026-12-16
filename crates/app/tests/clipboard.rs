@@ -7,10 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use polarized_app::topic::{Notice, SystemCard, UiMapId};
+use polarized_app::topic::{CharacterId, Notice, SystemCard, UiMapId};
 use polarized_app::{CLIPBOARD_POLL, Clipboard, Login, Shell, Sink, UiEvent};
-use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, NoBrowser};
-use polarized_esi::{EsiConfig, SsoConfig};
+use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
 const J123555: u32 = 31000709;
 const J105443: u32 = 31000007;
@@ -96,30 +95,53 @@ impl Clipboard for FakeClipboard {
     }
 }
 
-fn offline_login() -> Login {
+const ARR: u64 = 90000001;
+
+/// A login through `sso`.
+fn login(sso: &FakeSso) -> Login {
     Login {
-        config: SsoConfig::eve("unused"),
-        esi: EsiConfig::eve(),
+        config: sso.config(),
+        esi: sso.esi_config(),
         keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(NoBrowser),
+        browser: Arc::new(sso.browser()),
     }
 }
 
-/// A shell with an active map whose homes are J123555 and J105443, J123555
-/// selected, and no events recorded yet.
-async fn with_selection(dir: &Path) -> (Shell<Recorder>, UiMapId) {
-    let shell = Shell::open(dir, Recorder::default(), offline_login())
+/// A shell with an active map whose homes are J123555 and J105443, and no
+/// events recorded yet.
+async fn with_map(dir: &Path, sso: &FakeSso) -> (Shell<Recorder>, UiMapId) {
+    let shell = Shell::open(dir, Recorder::default(), login(sso))
         .await
         .unwrap();
     let id = shell.create_map("Home".into()).await.unwrap();
     shell.add_home(id.clone(), J123555).await.unwrap();
     shell.add_home(id.clone(), J105443).await.unwrap();
+    shell.sink().clear();
+    (shell, id)
+}
+
+/// Logs ARR in, flying in space in `system` and switched on for the map,
+/// and polls it once so its system is known.
+async fn log_in(shell: &Shell<Recorder>, sso: &FakeSso, system: u32) {
+    sso.set_character(ARR, FakeCharacter::in_space(system));
+    sso.will_log_in(ARR, "Arr Glarks");
+    shell.login_character().await.unwrap();
+    shell.poll_characters_at(SystemTime::now()).await;
+}
+
+/// A shell with an active map whose homes are J123555 and J105443, our
+/// character online in J123555, J123555 selected by hand, and no events
+/// recorded yet. The fake SSO must outlive the shell.
+async fn with_selection(dir: &Path) -> (Shell<Recorder>, UiMapId, FakeSso) {
+    let sso = FakeSso::start().await;
+    let (shell, id) = with_map(dir, &sso).await;
+    log_in(&shell, &sso, J123555).await;
     shell
         .select_system(id.clone(), Some(J123555))
         .await
         .unwrap();
     shell.sink().clear();
-    (shell, id)
+    (shell, id, sso)
 }
 
 async fn card(shell: &Shell<Recorder>, id: u32) -> SystemCard {
@@ -140,6 +162,25 @@ fn accepted(shell: &Shell<Recorder>) -> usize {
         .iter()
         .filter(|n| matches!(n, Notice::PasteAccepted { .. }))
         .count()
+}
+
+/// Starts watching the clipboard, copies `SCAN` to it once the watcher
+/// has read it, and returns the notices after a few more reads.
+async fn notices_after_copying_a_scan(shell: &Shell<Recorder>) -> Vec<Notice> {
+    let clipboard = FakeClipboard::holding("");
+    shell.watch_clipboard_every(clipboard.clone(), FAST);
+    reads_after(&clipboard, 1).await;
+    clipboard.copy(SCAN);
+    reads_after(&clipboard, 5).await;
+    notices(shell)
+}
+
+/// The notice for a copied scan held back because none of our characters
+/// is in `system`.
+fn held_back(system: &str) -> Notice {
+    Notice::PasteIgnored {
+        reason: format!("no character of yours is in {system}; press Ctrl+V to add it anyway"),
+    }
 }
 
 /// Waits up to `limit` for `done`, checking every few milliseconds.
@@ -175,7 +216,7 @@ async fn reads_reach(clipboard: &FakeClipboard, target: usize) {
 #[tokio::test]
 async fn a_scan_copied_elsewhere_reaches_the_selected_system_within_half_a_second() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, _) = with_selection(tmp.path()).await;
+    let (shell, _, _sso) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("before the app started");
     shell.watch_clipboard(clipboard.clone());
     reads_after(&clipboard, 1).await;
@@ -202,7 +243,7 @@ async fn a_scan_copied_elsewhere_reaches_the_selected_system_within_half_a_secon
 #[tokio::test]
 async fn a_scan_left_on_the_clipboard_is_applied_once() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, _) = with_selection(tmp.path()).await;
+    let (shell, _, _sso) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("");
     shell.watch_clipboard_every(clipboard.clone(), FAST);
     reads_after(&clipboard, 1).await;
@@ -217,7 +258,7 @@ async fn a_scan_left_on_the_clipboard_is_applied_once() {
 #[tokio::test]
 async fn ordinary_text_is_ignored_without_a_notice() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, _) = with_selection(tmp.path()).await;
+    let (shell, _, _sso) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("");
     shell.watch_clipboard_every(clipboard.clone(), FAST);
     reads_after(&clipboard, 1).await;
@@ -232,7 +273,7 @@ async fn ordinary_text_is_ignored_without_a_notice() {
 #[tokio::test]
 async fn copying_the_same_scan_again_after_other_text_applies_it_again() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, _) = with_selection(tmp.path()).await;
+    let (shell, _, _sso) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("");
     shell.watch_clipboard_every(clipboard.clone(), FAST);
     reads_after(&clipboard, 1).await;
@@ -250,7 +291,7 @@ async fn copying_the_same_scan_again_after_other_text_applies_it_again() {
 #[tokio::test]
 async fn focusing_the_window_reads_a_new_scan_once() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, _) = with_selection(tmp.path()).await;
+    let (shell, _, _sso) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("");
     // Polling alone wouldn't read again during the test.
     let before = clipboard.reads();
@@ -280,7 +321,7 @@ async fn focusing_the_window_reads_a_new_scan_once() {
 #[tokio::test]
 async fn ctrl_v_applies_a_scan_polling_already_handled() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, id) = with_selection(tmp.path()).await;
+    let (shell, id, _sso) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("");
     shell.watch_clipboard_every(clipboard.clone(), FAST);
     reads_after(&clipboard, 1).await;
@@ -303,7 +344,7 @@ async fn ctrl_v_applies_a_scan_polling_already_handled() {
 #[tokio::test]
 async fn polling_doesnt_reapply_a_scan_pasted_with_ctrl_v() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, id) = with_selection(tmp.path()).await;
+    let (shell, id, _sso) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("");
     let before = clipboard.reads();
     shell.watch_clipboard_every(clipboard.clone(), Duration::from_secs(3600));
@@ -326,7 +367,7 @@ async fn polling_doesnt_reapply_a_scan_pasted_with_ctrl_v() {
 #[tokio::test]
 async fn a_scan_on_the_clipboard_before_watching_starts_isnt_applied() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, _) = with_selection(tmp.path()).await;
+    let (shell, _, _sso) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding(SCAN);
     shell.watch_clipboard_every(clipboard.clone(), FAST);
     reads_after(&clipboard, 5).await;
@@ -337,7 +378,7 @@ async fn a_scan_on_the_clipboard_before_watching_starts_isnt_applied() {
 #[tokio::test]
 async fn without_a_selected_system_a_copied_scan_says_so_once() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, id) = with_selection(tmp.path()).await;
+    let (shell, id, _sso) = with_selection(tmp.path()).await;
     shell.select_system(id.clone(), None).await.unwrap();
     let clipboard = FakeClipboard::holding("");
     shell.watch_clipboard_every(clipboard.clone(), FAST);
@@ -357,7 +398,7 @@ async fn without_a_selected_system_a_copied_scan_says_so_once() {
 #[tokio::test]
 async fn failing_reads_are_retried_without_notices() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, _) = with_selection(tmp.path()).await;
+    let (shell, _, _sso) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("");
     clipboard.set(Err("the clipboard is busy".into()));
     shell.watch_clipboard_every(clipboard.clone(), FAST);
@@ -377,7 +418,7 @@ async fn failing_reads_are_retried_without_notices() {
 #[tokio::test]
 async fn shutting_down_stops_reading_the_clipboard() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, _) = with_selection(tmp.path()).await;
+    let (shell, _, _sso) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("");
     shell.watch_clipboard_every(clipboard.clone(), FAST);
     reads_after(&clipboard, 1).await;
@@ -391,22 +432,8 @@ async fn shutting_down_stops_reading_the_clipboard() {
 async fn with_no_system_picked_a_copied_scan_goes_to_the_followed_character() {
     let tmp = tempfile::tempdir().unwrap();
     let sso = FakeSso::start().await;
-    let login = Login {
-        config: sso.config(),
-        esi: sso.esi_config(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(sso.browser()),
-    };
-    let shell = Shell::open(tmp.path(), Recorder::default(), login)
-        .await
-        .unwrap();
-    let id = shell.create_map("Home".into()).await.unwrap();
-    shell.add_home(id.clone(), J123555).await.unwrap();
-    shell.add_home(id.clone(), J105443).await.unwrap();
-    sso.set_character(90000001, FakeCharacter::in_space(J105443));
-    sso.will_log_in(90000001, "Arr Glarks");
-    shell.login_character().await.unwrap();
-    shell.poll_characters_at(SystemTime::now()).await;
+    let (shell, _) = with_map(tmp.path(), &sso).await;
+    log_in(&shell, &sso, J105443).await;
     shell.sink().clear();
 
     let clipboard = FakeClipboard::holding("");
@@ -419,6 +446,81 @@ async fn with_no_system_picked_a_copied_scan_goes_to_the_followed_character() {
         ["ABC-123", "DEF-456"],
         "{:?}",
         notices(&shell)
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_copied_scan_isnt_applied_to_a_picked_system_none_of_our_characters_is_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id, _sso) = with_selection(tmp.path()).await;
+    shell
+        .select_system(id.clone(), Some(J105443))
+        .await
+        .unwrap();
+
+    let notices = notices_after_copying_a_scan(&shell).await;
+
+    assert_eq!(notices, [held_back("J105443")]);
+    assert!(card(&shell, J105443).await.signatures.is_empty());
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_character_gone_offline_in_the_selected_system_doesnt_let_a_copied_scan_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, _id, sso) = with_selection(tmp.path()).await;
+    sso.update_character(ARR, |p| p.online = false);
+    // Later than the poll at login, so the character is polled again.
+    shell
+        .poll_characters_at(SystemTime::now() + Duration::from_secs(60))
+        .await;
+    shell.sink().clear();
+
+    let notices = notices_after_copying_a_scan(&shell).await;
+
+    assert_eq!(notices, [held_back("J123555")]);
+    assert!(card(&shell, J123555).await.signatures.is_empty());
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_character_switched_off_for_the_map_doesnt_let_a_copied_scan_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id, _sso) = with_selection(tmp.path()).await;
+    shell
+        .set_character_switch(CharacterId(ARR), id.clone(), false)
+        .await
+        .unwrap();
+    shell.sink().clear();
+
+    let notices = notices_after_copying_a_scan(&shell).await;
+
+    assert_eq!(notices, [held_back("J123555")]);
+    assert!(card(&shell, J123555).await.signatures.is_empty());
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_held_back_scan_isnt_retried_and_ctrl_v_still_adds_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id, _sso) = with_selection(tmp.path()).await;
+    shell
+        .select_system(id.clone(), Some(J105443))
+        .await
+        .unwrap();
+
+    let notices = notices_after_copying_a_scan(&shell).await;
+    assert_eq!(notices, [held_back("J105443")], "retried");
+
+    shell
+        .paste_scan(id.clone(), None, SCAN.into())
+        .await
+        .unwrap();
+    assert_eq!(accepted(&shell), 1);
+    assert_eq!(
+        sig_ids(&card(&shell, J105443).await),
+        ["ABC-123", "DEF-456"]
     );
     shell.shutdown().await;
 }

@@ -196,8 +196,10 @@ impl<S: Sink> Shared<S> {
     }
 
     /// Handles a scanner paste from the clipboard: into the active map's
-    /// selected system, as Ctrl+V would. Without an active map it is
-    /// dropped.
+    /// selected system, as Ctrl+V would, but only while one of our
+    /// characters switched on for the map is in that system. Otherwise it
+    /// is held back with a notice saying Ctrl+V still adds it; it stays
+    /// seen, so it isn't retried. Without an active map it is dropped.
     pub(super) async fn paste_from_clipboard(&self, text: String) {
         let (member, system) = {
             let model = self.model();
@@ -205,6 +207,16 @@ impl<S: Sink> Shared<S> {
                 return;
             };
             let system = self.selected(&model, &member);
+            if let Some(system) = system
+                && !self.has_character_in(&model, &member, system)
+            {
+                drop(model);
+                self.ignore_paste(format!(
+                    "no character of yours is in {}; press Ctrl+V to add it anyway",
+                    map_view::system_name(system)
+                ));
+                return;
+            }
             (member, system)
         };
         if let Err(e) = self.paste(&member, system, text).await {
