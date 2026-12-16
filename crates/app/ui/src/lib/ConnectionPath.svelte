@@ -11,6 +11,8 @@
   import { clock } from "./clock.svelte";
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
+  import { labelSpot } from "./labelSpot";
+  import { getOpenConnection } from "./openConnection";
   import LineLabelText from "./LineLabelText.svelte";
   import { lifeState, lineLabel } from "./wormhole";
 
@@ -35,6 +37,13 @@
       targetPosition,
     }),
   );
+  // Next to the card at its label end, if it has one (#255).
+  const spot = $derived(
+    labelSpot(
+      { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition },
+      data!.labelEnd,
+    ),
+  );
   const line = $derived(data!.line);
   const life = $derived(lifeState(line, clock.now));
   const mass = $derived(line.reported.mass?.mass ?? null);
@@ -48,22 +57,35 @@
   // their line, so the line's state is carried over.
   const imported = $derived(line.eve_scout_entry !== null);
   let hovered = $state(false);
+  // The label opens the connection and lights up its line as the line
+  // itself does: off the middle, it isn't over its line (#255).
+  const open = getOpenConnection();
   const lit = $derived(hovered || data!.nearSelected === true);
 </script>
 
 <BaseEdge
   {id}
   path={geometry[0]}
-  class={["life-" + life, mass && "mass-" + mass.toLowerCase(), conflict && "conflict"]}
+  class={[
+    "life-" + life,
+    mass && "mass-" + mass.toLowerCase(),
+    conflict && "conflict",
+    hovered && "lit",
+  ]}
   onpointerenter={() => (hovered = true)}
   onpointerleave={() => (hovered = false)}
 />
 {#if label !== null}
   <EdgeLabel
-    x={geometry[1]}
-    y={geometry[2]}
+    x={spot.x}
+    y={spot.y}
+    style="translate: {spot.shift[0]}% {spot.shift[1]}%"
+    onclick={() => open(id)}
+    onpointerenter={() => (hovered = true)}
+    onpointerleave={() => (hovered = false)}
     class={[
       "connection-label",
+      "opens",
       "life-" + life,
       conflict && "conflict",
       imported && "imported",

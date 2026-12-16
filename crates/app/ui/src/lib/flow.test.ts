@@ -518,3 +518,99 @@ describe("withImports", () => {
     );
   });
 });
+
+describe("label ends (#255)", () => {
+  const A = 31000001;
+  const B = 31000002;
+  const C = 31000003;
+  // HOME — NEXT, and NEXT a hub out to A, B and C.
+  const hubView: MapView = {
+    ...view,
+    systems: [card(HOME, { home: true }), card(NEXT), card(A), card(B), card(C)],
+    connections: [
+      link(HOME, NEXT, false),
+      link(NEXT, A, false),
+      link(NEXT, B, false),
+      link(NEXT, C, false),
+    ],
+  };
+  const labelEnds = (v: MapView) =>
+    Object.fromEntries(
+      flowGraph(v, null).edges.map((e) => [
+        e.id,
+        (e as ConnectionPath).data?.labelEnd,
+      ]),
+    );
+
+  test("a connection's label goes to the end with fewer lines", () => {
+    const ends = labelEnds(hubView);
+    // Every spoke leads away from the hub, to its own system's end.
+    expect(ends[`${NEXT}:${A}`]).toBe("target");
+    expect(ends[`${NEXT}:${B}`]).toBe("target");
+    expect(ends[`${NEXT}:${C}`]).toBe("target");
+    // HOME has one line, NEXT four.
+    expect(ends[`${HOME}:${NEXT}`]).toBe("source");
+  });
+
+  test("with the same number of lines at both ends the label stays in the middle", () => {
+    const pair = labelEnds({
+      ...view,
+      systems: [card(HOME, { home: true }), card(NEXT)],
+      connections: [link(HOME, NEXT, false)],
+    });
+    expect(pair[`${HOME}:${NEXT}`]).toBeNull();
+  });
+
+  test("a line to an unknown system follows the same rule, the unknown system having one line", () => {
+    const ghost: UnknownSystem = {
+      system: NEXT,
+      sig_id: "ABC-123",
+      hole_type: null,
+      inferred_hole_type: null,
+      class: null,
+      class_inferred: false,
+      class_given: false,
+      first_seen: 0,
+      expires_at: 1000,
+      reported: { eol: null, mass: null },
+      estimate: null,
+      size: null,
+      size_inferred: false,
+      size_given: false,
+      possible_hole_types: [],
+      no_type_fits: false,
+      overridden_class: null,
+      overridden_size: null,
+      warning: false,
+    };
+    const toGhost = `unknown:${NEXT}/ABC-123`;
+    // NEXT, a hub, has the unknown system's line as its fifth.
+    expect(labelEnds({ ...hubView, unknowns: [ghost] })[toGhost]).toBe("target");
+    // And it counts at NEXT: HOME — NEXT is no longer a tie.
+    const lone = {
+      ...view,
+      systems: [card(HOME, { home: true }), card(NEXT)],
+      connections: [link(HOME, NEXT, false)],
+    };
+    expect(labelEnds({ ...lone, unknowns: [ghost] })[`${HOME}:${NEXT}`]).toBe("source");
+    // A system whose only line is to its unknown system: a tie.
+    const alone = { ...lone, connections: [], unknowns: [{ ...ghost, system: HOME }] };
+    expect(labelEnds(alone)[`unknown:${HOME}/ABC-123`]).toBeNull();
+  });
+
+  test("labels that would share one side of a card stay in their lines' middles", () => {
+    // HOME has two lines, each to a hub with more: both labels would sit
+    // at HOME's right, on top of each other.
+    const D = 31000004;
+    const twoHubs: MapView = {
+      ...hubView,
+      systems: [...hubView.systems, card(D)],
+      connections: [...hubView.connections, link(HOME, B, false), link(B, D, false)],
+    };
+    const ends = labelEnds(twoHubs);
+    expect(ends[`${HOME}:${NEXT}`]).toBeNull();
+    expect(ends[`${HOME}:${B}`]).toBeNull();
+    // A label alone on its side of a card still goes there.
+    expect(ends[`${NEXT}:${A}`]).toBe("target");
+  });
+});

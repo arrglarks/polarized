@@ -11,6 +11,7 @@
   } from "@xyflow/svelte";
   import { clock } from "./clock.svelte";
   import type { UnknownPath } from "./flow";
+  import { labelSpot } from "./labelSpot";
   import LineLabelText from "./LineLabelText.svelte";
   import { lifeState, lineLabel } from "./wormhole";
 
@@ -35,6 +36,13 @@
       targetPosition,
     }),
   );
+  // Next to the card at its label end, if it has one (#255).
+  const spot = $derived(
+    labelSpot(
+      { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition },
+      data!.labelEnd,
+    ),
+  );
   const unknown = $derived(data!.unknown);
   const life = $derived(lifeState(unknown, clock.now));
   // Led by a ⚠ when facts about its wormhole can't all be true (#261).
@@ -49,8 +57,9 @@
 />
 {#if label !== null}
   <EdgeLabel
-    x={geometry[1]}
-    y={geometry[2]}
+    x={spot.x}
+    y={spot.y}
+    style="translate: {spot.shift[0]}% {spot.shift[1]}%"
     class={["connection-label", "life-" + life]}
   >
     <LineLabelText {label} />
