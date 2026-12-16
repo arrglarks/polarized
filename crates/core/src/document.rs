@@ -78,7 +78,8 @@ use crate::connection::{
 };
 use crate::eve_scout::{
     Changes, Entry, EntryAction, ImportPlan, ImportSwitch, Listings, Retire, Retirement, entry_of,
-    eve_scout_actor, import_on, plan_import, plan_retirement, plan_switch_off, source_of,
+    eve_scout_actor, import_on, plan_import, plan_retirement, plan_switch_off, retired_signatures,
+    source_of,
 };
 use crate::hole::{
     hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
@@ -1639,6 +1640,10 @@ impl MapDocument {
                     signatures: Default::default(),
                 };
                 self.remove_dismissing(&cascade.starts, &removal, retirement.at)?;
+                let state = self.state().map_err(|_| EditError::NotInitialised)?;
+                for key in retired_signatures(&state, &removal.connections) {
+                    self.remove_signature(&key)?;
+                }
             } else if let Some(at) = connection.removed_at {
                 self.dismiss_imports(&state, [retirement.connection], at)?;
             }
