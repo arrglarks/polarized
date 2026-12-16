@@ -9,7 +9,7 @@ import {
   rowKnown,
   sameKeys,
 } from "./unknown";
-import { connectionLabel, lifeState } from "./wormhole";
+import { connectionLabel, lifeState, lineLabel } from "./wormhole";
 
 const H = 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 11, 7, 12, 0, 0);
@@ -142,24 +142,47 @@ describe("the line to an unknown system", () => {
       estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
-    expect(connectionLabel(u, T0 + 15 * H, { onMap: true })).toBe("reduced");
-    expect(connectionLabel(u, T0 + 19 * H, { onMap: true })).toBe("reduced");
+    expect(connectionLabel(u, T0 + 15 * H)).toBe("reduced");
+    expect(lineLabel(u, T0 + 19 * H)?.rest).toBe("reduced");
     expect(connectionLabel(u, T0 + 19 * H)).toBe("reduced");
   });
 
   test("on the map, starts with its signature's size", () => {
+    const xl = { text: "XL", inferred: false };
     const u = unknown({ hole_type: "H296", size: "XL" });
-    expect(connectionLabel(u, T0, { onMap: true })).toBe("XL");
+    expect(lineLabel(u, T0)).toEqual({ mark: "", size: xl, rest: "" });
     const reduced = unknown({
       size: "XL",
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
-    expect(connectionLabel(reduced, T0, { onMap: true })).toBe("XL · reduced");
+    expect(lineLabel(reduced, T0)).toEqual({ mark: "", size: xl, rest: "reduced" });
+  });
+
+  test("on the map, shows an inferred size in the inferred style (#258)", () => {
+    const u = unknown({
+      size: "L",
+      size_inferred: true,
+      reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
+    });
+    expect(lineLabel(u, T0)).toEqual({
+      mark: "",
+      size: { text: "L", inferred: true },
+      rest: "reduced",
+    });
+    expect(lineLabel(unknown({ size: "XL", hole_type: "H296" }), T0)?.size).toEqual({
+      text: "XL",
+      inferred: false,
+    });
+  });
+
+  test("on the map, leads with a ⚠ for a warning (#261)", () => {
+    expect(lineLabel(unknown({ warning: true }), T0)).toEqual({ mark: "⚠", size: null, rest: "" });
   });
 
   test("has no label with nothing to go on", () => {
     expect(lifeState(unknown(), T0)).toBe("unknown");
     expect(connectionLabel(unknown(), T0)).toBe("");
+    expect(lineLabel(unknown(), T0)).toBeNull();
   });
 });
 
