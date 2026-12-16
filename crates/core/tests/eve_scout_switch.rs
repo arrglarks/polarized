@@ -333,3 +333,50 @@ fn concurrent_flips_are_last_write_wins_and_converge() {
     assert_eq!(sa.eve_scout_import, sb.eve_scout_import);
     assert_eq!(sa, sb);
 }
+
+#[test]
+fn an_import_with_its_fetch_noted_syncs_the_fetch_time_to_every_member() {
+    let (mut a, mut b, _) = two_members();
+    assert_eq!(a.state().unwrap().eve_scout_fetched_at, None);
+
+    assert!(a.note_eve_scout_fetch(IMPORTED).unwrap());
+    sync(&mut a, &mut b);
+
+    assert_eq!(b.state().unwrap().eve_scout_fetched_at, Some(IMPORTED));
+}
+
+#[test]
+fn an_older_fetch_than_the_noted_one_writes_nothing() {
+    let (mut a, _, _) = two_members();
+    a.note_eve_scout_fetch(IMPORTED).unwrap();
+    let before = a.heads();
+
+    assert!(!a.note_eve_scout_fetch(IMPORTED).unwrap());
+    assert!(!a.note_eve_scout_fetch(t(IMPORTED.0 - 1)).unwrap());
+
+    assert_eq!(a.heads(), before);
+    assert_eq!(a.state().unwrap().eve_scout_fetched_at, Some(IMPORTED));
+}
+
+#[test]
+fn no_fetch_is_noted_while_the_import_is_off() {
+    let (mut a, _, _) = two_members();
+    a.set_eve_scout_import(false, OFF).unwrap();
+
+    assert!(!a.note_eve_scout_fetch(t(OFF.0 + 1)).unwrap());
+
+    assert_eq!(a.state().unwrap().eve_scout_fetched_at, None);
+}
+
+#[test]
+fn concurrent_fetches_converge_on_one_time() {
+    let (mut a, mut b, _) = two_members();
+    a.note_eve_scout_fetch(t(IMPORTED.0 + 1)).unwrap();
+    b.note_eve_scout_fetch(t(IMPORTED.0 + 2)).unwrap();
+
+    sync(&mut a, &mut b);
+
+    let noted = a.state().unwrap().eve_scout_fetched_at;
+    assert!(noted.is_some());
+    assert_eq!(noted, b.state().unwrap().eve_scout_fetched_at);
+}

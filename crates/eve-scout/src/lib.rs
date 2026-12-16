@@ -10,8 +10,19 @@
 //! - [`Feed::latest`] is the newest **good copy**: its entries that passed
 //!   the checks below, and its generation time. Imports into maps (#235)
 //!   work from it.
-//! - [`Feed::freshness`] says how fresh that copy is, for the header chip.
-//!   It is local to the installation and never stored in a map.
+//! - [`Feed::freshness`] says how fresh the feed is, for the header chip.
+//!   It is worked out on the installation and never stored in a map.
+//!
+//! # Sharing the load with other members (ADR 0015)
+//!
+//! Every member that imports a good copy notes when it fetched it in the
+//! map, and the import syncs to everyone. Give the feed the oldest such
+//! fetch across the maps this installation imports into, by
+//! [`Feed::peers_fetched`]: while another member's is newer than this
+//! installation's own last fetch, [`Feed::poll`] waits until
+//! [`POLL_INTERVAL`] + [`PEER_GRACE`] after it, so one member ends up
+//! fetching for a whole map and the rest take over only once it stops. A
+//! peer's fetch counts as a good fetch for [`Feed::freshness`] too.
 //!
 //! # The request
 //!
@@ -73,7 +84,13 @@ pub const MAX_AGE: Duration = Duration::from_secs(300);
 
 /// After this many failed polls in a row since the last good fetch, the
 /// feed counts as [`Freshness::Stale`].
-pub const MISSED_POLLS: u32 = 2;
+pub const MISSED_POLLS: usize = 2;
+
+/// How much longer than [`POLL_INTERVAL`] after another member's fetch
+/// this installation waits before it fetches itself (ADR 0015): time for
+/// that member's next fetch to sync here, so the member that fetched last
+/// keeps fetching and the others take over only once it stops.
+pub const PEER_GRACE: Duration = Duration::from_secs(60);
 
 /// EVE-Scout's website, which the app's credit links open in the system's
 /// default browser (#283).
@@ -138,15 +155,18 @@ impl fmt::Display for PollFailure {
     }
 }
 
-/// How fresh the feed is on this installation, since launch.
+/// How fresh the feed is on this installation, since launch. A good fetch
+/// is this installation's own or, through [`Feed::peers_fetched`], another
+/// member's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Freshness {
-    /// No poll has finished yet.
+    /// No poll has finished yet, and no other member has fetched.
     Checking,
     /// The last good fetch was at `fetched_at`, and fewer than
     /// [`MISSED_POLLS`] polls have failed since.
     Fresh { fetched_at: SystemTime },
-    /// Every poll since launch failed; `failure` is the last one's.
+    /// Every poll since launch failed, and no other member has fetched;
+    /// `failure` is the last one's.
     NotReached { failure: PollFailure },
     /// [`MISSED_POLLS`] or more polls in a row failed since the last good
     /// fetch, at `fetched_at`; `failure` is the last one's.
@@ -183,10 +203,23 @@ struct State {
     /// When the last fetch started.
     last_attempt: Option<SystemTime>,
     last_good: Option<(SystemTime, Arc<FeedCopy>)>,
-    /// Failed polls in a row since the last good fetch (or launch), and
-    /// the last one's failure.
-    missed: u32,
+    /// When the latest polls in a row since the last good fetch (or
+    /// launch) failed, at most [`MISSED_POLLS`] of them, and the last
+    /// one's failure.
+    missed: Vec<SystemTime>,
     last_failure: Option<PollFailure>,
+    /// The oldest of other members' latest fetches across the maps this
+    /// installation imports into, as last given.
+    peers: Option<SystemTime>,
+}
+
+impl State {
+    /// When another member last fetched, if that was after this
+    /// installation's own last fetch started.
+    fn newer_peer_fetch(&self) -> Option<SystemTime> {
+        self.peers
+            .filter(|peers| self.last_attempt.is_none_or(|last| *peers > last))
+    }
 }
 
 impl Feed {
@@ -201,16 +234,29 @@ impl Feed {
         }
     }
 
-    /// Fetches the feed if it is due at `at`: never fetched yet, or
-    /// [`POLL_INTERVAL`] since the last fetch started.
+    /// Notes when other members last fetched the feed (ADR 0015): the
+    /// oldest of their latest fetches across the maps this installation
+    /// imports into, or `None` while any of those maps notes none. Each
+    /// call replaces the last.
+    pub fn peers_fetched(&self, at: Option<SystemTime>) {
+        self.lock().peers = at;
+    }
+
+    /// Fetches the feed if it is due at `at`: [`POLL_INTERVAL`] since this
+    /// installation's last fetch started, if any, and, while another
+    /// member has fetched since ([`Feed::peers_fetched`]),
+    /// [`POLL_INTERVAL`] + [`PEER_GRACE`] since that member's fetch.
     pub async fn poll(&self, at: SystemTime) -> Polled {
         let _polling = self.polling.lock().await;
         {
             let mut state = self.lock();
-            if state
+            let own_due = state
                 .last_attempt
-                .is_some_and(|last| at < last + POLL_INTERVAL)
-            {
+                .is_none_or(|last| at >= last + POLL_INTERVAL);
+            let peers_due = state
+                .newer_peer_fetch()
+                .is_none_or(|peers| at >= peers + POLL_INTERVAL + PEER_GRACE);
+            if !(own_due && peers_due) {
                 return Polled::NotDue;
             }
             state.last_attempt = Some(at);
@@ -221,13 +267,16 @@ impl Feed {
             Ok(copy) => {
                 let copy = Arc::new(copy);
                 state.last_good = Some((at, copy.clone()));
-                state.missed = 0;
+                state.missed.clear();
                 state.last_failure = None;
                 Polled::Fetched(copy)
             }
             Err(failure) => {
                 eprintln!("EVE-Scout's feed {failure}");
-                state.missed += 1;
+                if state.missed.len() == MISSED_POLLS {
+                    state.missed.remove(0);
+                }
+                state.missed.push(at);
                 state.last_failure = Some(failure.clone());
                 Polled::Failed(failure)
             }
@@ -239,23 +288,26 @@ impl Feed {
         self.lock().last_good.as_ref().map(|(_, copy)| copy.clone())
     }
 
-    /// How fresh the feed is.
+    /// How fresh the feed is: from the latest good fetch, this
+    /// installation's own or another member's.
     pub fn freshness(&self) -> Freshness {
         let state = self.lock();
-        match (&state.last_good, &state.last_failure) {
+        let own = state.last_good.as_ref().map(|(at, _)| *at);
+        let good = own.max(state.peers);
+        match (good, &state.last_failure) {
             (None, None) => Freshness::Checking,
             (None, Some(failure)) => Freshness::NotReached {
                 failure: failure.clone(),
             },
-            (Some((fetched_at, _)), Some(failure)) if state.missed >= MISSED_POLLS => {
+            (Some(fetched_at), Some(failure))
+                if state.missed.iter().filter(|at| **at > fetched_at).count() >= MISSED_POLLS =>
+            {
                 Freshness::Stale {
-                    fetched_at: *fetched_at,
+                    fetched_at,
                     failure: failure.clone(),
                 }
             }
-            (Some((fetched_at, _)), _) => Freshness::Fresh {
-                fetched_at: *fetched_at,
-            },
+            (Some(fetched_at), _) => Freshness::Fresh { fetched_at },
         }
     }
 

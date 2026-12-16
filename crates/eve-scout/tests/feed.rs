@@ -6,7 +6,9 @@ use std::time::{Duration, SystemTime};
 use polarized_core::{HoleType, SigId, SystemId, Timestamp};
 use polarized_esi::USER_AGENT;
 use polarized_eve_scout::fake::{FakeAnswer, FakeEntry, FakeEveScout, THERA};
-use polarized_eve_scout::{EntryId, Feed, Freshness, POLL_INTERVAL, PollFailure, Polled};
+use polarized_eve_scout::{
+    EntryId, Feed, Freshness, PEER_GRACE, POLL_INTERVAL, PollFailure, Polled,
+};
 use polarized_sde::Sde;
 use serde_json::json;
 
@@ -316,4 +318,105 @@ async fn a_good_fetch_after_a_failed_first_one_is_fresh() {
     feed.poll(later).await;
 
     assert_eq!(feed.freshness(), Freshness::Fresh { fetched_at: later });
+}
+
+#[tokio::test]
+async fn no_fetch_while_another_member_fetched_within_the_interval_and_grace() {
+    let (fake, feed) = feed().await;
+    let start = now();
+    fake.list(&[FakeEntry::new(1, J150625, start)], start);
+    let peer = start - Duration::from_secs(60);
+    feed.peers_fetched(Some(peer));
+
+    for second in 0..(POLL_INTERVAL + PEER_GRACE - Duration::from_secs(60)).as_secs() {
+        assert_eq!(
+            feed.poll(start + Duration::from_secs(second)).await,
+            Polled::NotDue
+        );
+    }
+    assert!(fake.requests().is_empty());
+    // The peer's fetch is as good as our own for the chip.
+    assert_eq!(feed.freshness(), Freshness::Fresh { fetched_at: peer });
+
+    // The member stopped fetching: this installation takes over.
+    let due = peer + POLL_INTERVAL + PEER_GRACE;
+    assert!(matches!(feed.poll(due).await, Polled::Fetched(_)));
+    assert_eq!(fake.requests().len(), 1);
+    assert_eq!(feed.freshness(), Freshness::Fresh { fetched_at: due });
+}
+
+#[tokio::test]
+async fn a_fetch_older_than_our_own_holds_nothing_back() {
+    let (fake, feed) = feed().await;
+    let start = now();
+    fake.list(&[FakeEntry::new(1, J150625, start)], start);
+    feed.poll(start).await;
+    // Our own fetch, as the map notes it, or an older one by another member.
+    feed.peers_fetched(Some(start));
+
+    feed.poll(start + POLL_INTERVAL).await;
+
+    assert_eq!(fake.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn while_one_map_notes_no_fetch_this_installation_fetches() {
+    let (fake, feed) = feed().await;
+    let start = now();
+    fake.list(&[FakeEntry::new(1, J150625, start)], start);
+    feed.peers_fetched(None);
+
+    feed.poll(start).await;
+
+    assert_eq!(fake.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_newer_fetch_by_another_member_defers_our_next_one() {
+    let (fake, feed) = feed().await;
+    let start = now();
+    fake.list(&[FakeEntry::new(1, J150625, start)], start);
+    feed.poll(start).await;
+    let peer = start + Duration::from_secs(10);
+    feed.peers_fetched(Some(peer));
+
+    feed.poll(start + POLL_INTERVAL).await;
+    assert_eq!(fake.requests().len(), 1);
+
+    feed.poll(peer + POLL_INTERVAL + PEER_GRACE).await;
+    assert_eq!(fake.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn misses_before_another_members_fetch_dont_make_it_stale() {
+    let (fake, feed) = feed().await;
+    let start = now();
+    fake.answer(FakeAnswer::Status(500));
+    feed.poll(start).await;
+    feed.poll(start + POLL_INTERVAL).await;
+    assert_eq!(
+        feed.freshness(),
+        Freshness::NotReached {
+            failure: PollFailure::Status(500)
+        }
+    );
+
+    let peer = start + POLL_INTERVAL + Duration::from_secs(30);
+    feed.peers_fetched(Some(peer));
+    assert_eq!(feed.freshness(), Freshness::Fresh { fetched_at: peer });
+
+    // That member stops; ours fail again: one miss since its fetch is still
+    // fresh, two are stale.
+    let mut at = peer + POLL_INTERVAL + PEER_GRACE;
+    feed.poll(at).await;
+    assert_eq!(feed.freshness(), Freshness::Fresh { fetched_at: peer });
+    at += POLL_INTERVAL;
+    feed.poll(at).await;
+    assert_eq!(
+        feed.freshness(),
+        Freshness::Stale {
+            fetched_at: peer,
+            failure: PollFailure::Status(500),
+        }
+    );
 }

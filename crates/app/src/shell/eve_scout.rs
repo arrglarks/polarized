@@ -15,12 +15,18 @@
 //! nothing is imported into it. While no map has it on (counting a gated
 //! map only while this installation may import into it), nothing is
 //! fetched at all.
+//!
+//! Members share the load (ADR 0015): each import notes when its copy was
+//! fetched in the map, and while every map this installation imports into
+//! notes a recent fetch by another member, this installation doesn't fetch
+//! ([`PeerFetches`], [`polarized_eve_scout::Feed::peers_fetched`]).
 
+use std::collections::HashMap;
 use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use polarized_eve_scout::{Entry, FeedCopy, Polled};
-use polarized_runtime::{Listings, Member, Timestamp, Verdict, import_on};
+use polarized_runtime::{Listings, MapId, Member, Timestamp, Verdict, import_on};
 use polarized_sde::Sde;
 
 use super::{POLL_TICK, Shared, Shell, Sink, timestamp};
@@ -96,9 +102,49 @@ impl Retiring {
     }
 }
 
+/// When this installation first saw each map's latest note of a fetch
+/// (ADR 0015), kept in memory only. A note counts from the time it gives
+/// or the time it was first seen here, whichever is earlier, so a member
+/// whose clock runs ahead can't hold off everyone else's fetches.
+#[derive(Debug, Default)]
+pub(super) struct PeerFetches {
+    seen: HashMap<MapId, (Timestamp, SystemTime)>,
+}
+
+impl PeerFetches {
+    /// When `map`'s note of a fetch, `noted`, counts from, seeing it at
+    /// `now`.
+    fn counted(
+        &mut self,
+        map: MapId,
+        noted: Option<Timestamp>,
+        now: SystemTime,
+    ) -> Option<SystemTime> {
+        let Some(noted) = noted else {
+            self.seen.remove(&map);
+            return None;
+        };
+        let (_, first_seen) = *self
+            .seen
+            .entry(map)
+            .and_modify(|(seen, at)| {
+                if *seen != noted {
+                    *seen = noted;
+                    *at = now;
+                }
+            })
+            .or_insert((noted, now));
+        Some(system_time(noted).min(first_seen))
+    }
+}
+
 impl<S: Sink> Shared<S> {
     fn retiring(&self) -> MutexGuard<'_, Retiring> {
         self.retiring.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn peer_fetches(&self) -> MutexGuard<'_, PeerFetches> {
+        self.peer_fetches.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Retires every map's imports its clock judges Expired at `at`.
@@ -138,38 +184,53 @@ impl<S: Sink> Shared<S> {
         // No fetch at all while no map takes the feed (§1.2, §11.2): the
         // next tick after one turns it on, or a gate character passes,
         // fetches, being due.
-        if !self.any_map_imports(at).await {
+        let Some(peers) = self.importing(at).await else {
             return;
-        }
+        };
+        self.eve_scout.peers_fetched(peers);
         let polled = self.eve_scout.poll(at).await;
-        if polled == Polled::NotDue {
-            return;
-        }
-        let state = EveScoutFeed::from(self.eve_scout.freshness());
-        {
-            let mut model = self.model();
-            if model.eve_scout != state {
-                model.eve_scout = state;
-                self.sink.emit(&model.installation());
-            }
-        }
+        self.push_freshness();
         if let Polled::Fetched(copy) = polled {
             self.import_eve_scout(&copy, at).await;
         }
     }
 
-    /// Whether any map of the installation has the import on (spec #131
-    /// §9.1) and this installation may import into it (§11.2). A map that
-    /// hasn't arrived yet can't take imports.
-    async fn any_map_imports(&self, at: SystemTime) -> bool {
-        for member in self.installation.members() {
-            if member.state().await.is_ok_and(|state| import_on(&state))
-                && self.may_import(&member, at).await
-            {
-                return true;
-            }
+    /// Pushes the `installation` topic if the feed's freshness changed: by
+    /// a poll, or by another member's fetch.
+    fn push_freshness(&self) {
+        let state = EveScoutFeed::from(self.eve_scout.freshness());
+        let mut model = self.model();
+        if model.eve_scout != state {
+            model.eve_scout = state;
+            self.sink.emit(&model.installation());
         }
-        false
+    }
+
+    /// Whether any map of the installation has the import on (spec #131
+    /// §9.1) and this installation may import into it (§11.2), and if so
+    /// when other members last fetched for all of those maps (ADR 0015):
+    /// the oldest of their notes, or `None` while any of them notes no
+    /// fetch. A map that hasn't arrived yet can't take imports.
+    async fn importing(&self, at: SystemTime) -> Option<Option<SystemTime>> {
+        let mut importing = false;
+        let mut oldest: Option<Option<SystemTime>> = None;
+        for member in self.installation.members() {
+            let Ok(state) = member.state().await else {
+                continue;
+            };
+            if !import_on(&state) || !self.may_import(&member, at).await {
+                continue;
+            }
+            importing = true;
+            let counted =
+                self.peer_fetches()
+                    .counted(member.map_id(), state.eve_scout_fetched_at, at);
+            oldest = Some(match oldest {
+                None => counted,
+                Some(so_far) => so_far.zip(counted).map(|(a, b)| a.min(b)),
+            });
+        }
+        importing.then(|| oldest.flatten())
     }
 
     /// Imports `copy` into every map this installation may import into,
@@ -230,5 +291,12 @@ impl<S: Sink> Shared<S> {
             Ok(None) => true,
             Err(_) => false,
         }
+    }
+}
+
+fn system_time(at: Timestamp) -> SystemTime {
+    match u64::try_from(at.0) {
+        Ok(millis) => SystemTime::UNIX_EPOCH + Duration::from_millis(millis),
+        Err(_) => SystemTime::UNIX_EPOCH - Duration::from_millis(at.0.unsigned_abs()),
     }
 }

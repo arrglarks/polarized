@@ -171,6 +171,9 @@ struct Shared<S> {
     eve_scout: Feed,
     /// What retiring imports needs to remember locally (see [`eve_scout`]).
     retiring: Mutex<eve_scout::Retiring>,
+    /// When other members' fetches of the feed were first seen here (see
+    /// [`eve_scout`]).
+    peer_fetches: Mutex<eve_scout::PeerFetches>,
     /// The user has confirmed that characters may be switched on in more
     /// than one map (shared characters).
     sharing_confirmed: AtomicBool,
@@ -369,6 +372,7 @@ impl<S: Sink> Shell<S> {
             poller,
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
             retiring: Mutex::default(),
+            peer_fetches: Mutex::default(),
             sharing_confirmed,
             sink,
             model: Mutex::new(model),

@@ -585,16 +585,22 @@ impl Member {
         self.read(|doc| doc.heads()).await
     }
 
-    /// Imports EVE-Scout feed entries into the map at `now` (spec #131),
-    /// in one edit: see [`MapDocument::import_eve_scout`]. Returns what it
-    /// did with each entry.
+    /// Imports EVE-Scout feed entries, from a copy fetched at `now`, into
+    /// the map (spec #131), and notes the fetch for the other members (ADR
+    /// 0015), in one edit: see [`MapDocument::import_eve_scout`] and
+    /// [`MapDocument::note_eve_scout_fetch`]. Returns what it did with each
+    /// entry.
     pub async fn import_eve_scout(
         &self,
         entries: Arc<[Entry]>,
         now: Timestamp,
     ) -> Result<ImportPlan, MemberError> {
-        self.edit(move |doc| doc.import_eve_scout(&entries, now))
-            .await
+        self.edit(move |doc| {
+            let plan = doc.import_eve_scout(&entries, now)?;
+            doc.note_eve_scout_fetch(now)?;
+            Ok(plan)
+        })
+        .await
     }
 
     /// Retires the imports whose entry has left EVE-Scout's feed as at

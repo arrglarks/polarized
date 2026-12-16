@@ -13,6 +13,9 @@
 //! eve_scout_import             Bool  the EVE-Scout import switch (spec #131
 //!                                    §9.1); absent means on
 //! eve_scout_import_changed_at  Int   when it last changed
+//! eve_scout_fetched_at         Int   the newest time a member fetched a
+//!                                    good copy of EVE-Scout's feed and
+//!                                    imported it into the map (ADR 0015)
 //! homes        List<Int>  replaced whole by set_homes
 //! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool,
 //!                         "/removed_at" Int, "/restored" Counter
@@ -75,7 +78,7 @@ use crate::connection::{
 };
 use crate::eve_scout::{
     Changes, Entry, EntryAction, ImportPlan, ImportSwitch, Listings, Retire, Retirement, entry_of,
-    eve_scout_actor, plan_import, plan_retirement, plan_switch_off, source_of,
+    eve_scout_actor, import_on, plan_import, plan_retirement, plan_switch_off, source_of,
 };
 use crate::hole::{
     hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
@@ -90,6 +93,7 @@ use crate::wormhole::{HoleTypes, Size, Space, SystemClasses, TargetClass, classi
 const NAME: &str = "name";
 const EVE_SCOUT_IMPORT: &str = "eve_scout_import";
 const EVE_SCOUT_IMPORT_CHANGED_AT: &str = "eve_scout_import_changed_at";
+const EVE_SCOUT_FETCHED_AT: &str = "eve_scout_fetched_at";
 const HOMES: &str = "homes";
 const SYSTEMS: &str = "systems";
 const CONNECTIONS: &str = "connections";
@@ -113,6 +117,10 @@ pub struct MapState {
     pub signatures: BTreeMap<SignatureKey, Signature>,
     /// Whether members import EVE-Scout's feed into the map (spec #131 §9).
     pub eve_scout_import: ImportSwitch,
+    /// The newest time a member fetched a good copy of EVE-Scout's feed and
+    /// imported it into the map, by that member's clock (ADR 0015). Other
+    /// members skip their own fetch while it is recent.
+    pub eve_scout_fetched_at: Option<Timestamp>,
 }
 
 /// The Automerge op that wrote a `removed_at` mark (see
@@ -1547,6 +1555,20 @@ impl MapDocument {
         Ok(plan)
     }
 
+    /// Notes that this member fetched a good copy of EVE-Scout's feed at
+    /// `at` and imported it into the map (ADR 0015), so other members can
+    /// skip their own fetch. Writes nothing while the import is off, or
+    /// when the map already notes a fetch at `at` or later; returns
+    /// whether it wrote.
+    pub fn note_eve_scout_fetch(&mut self, at: Timestamp) -> Result<bool, EditError> {
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        if !import_on(&state) || state.eve_scout_fetched_at.is_some_and(|noted| noted >= at) {
+            return Ok(false);
+        }
+        self.put(&ROOT, EVE_SCOUT_FETCHED_AT, at.0);
+        Ok(true)
+    }
+
     /// Retires the imported connections whose entry has left EVE-Scout's
     /// feed as at `now` (spec #131 §7), in this one edit: those
     /// [`plan_retirement`] picks, by the clock or by absence from `copy` (a
@@ -2655,6 +2677,10 @@ impl Reader<'_> {
                     .and_then(|v| v.as_i64())
                     .map(Timestamp),
             },
+            eve_scout_fetched_at: self
+                .scalar(&ROOT, EVE_SCOUT_FETCHED_AT)
+                .and_then(|v| v.as_i64())
+                .map(Timestamp),
         })
     }
 }
