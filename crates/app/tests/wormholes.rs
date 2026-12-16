@@ -510,7 +510,7 @@ async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none(
     set_class(Some("C3")).await.unwrap();
     let u = unknown(&shell).await;
     assert_eq!(u.class.as_deref(), Some("C3"));
-    assert!(!u.class_from_hole_type);
+    assert!(!u.class_given);
     assert_eq!(u.estimate, None, "a hand-set class gives no estimate");
     // Its signature's row shows it too (#175).
     assert_eq!(row_class(&shell).await.as_deref(), Some("C3"));
@@ -522,7 +522,7 @@ async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none(
         .unwrap();
     let u = unknown(&shell).await;
     assert_eq!(u.class.as_deref(), Some("C5"));
-    assert!(u.class_from_hole_type);
+    assert!(u.class_given);
 
     // A K162 gives none, so the hand-set class counts again.
     shell
@@ -531,7 +531,7 @@ async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none(
         .unwrap();
     let u = unknown(&shell).await;
     assert_eq!(u.class.as_deref(), Some("C3"));
-    assert!(!u.class_from_hole_type);
+    assert!(!u.class_given);
 
     // "not known" clears it.
     set_class(None).await.unwrap();
@@ -1071,19 +1071,19 @@ async fn an_unknown_systems_size_is_set_by_hand_while_its_hole_type_gives_none()
     set_size(Some(Size::L)).await.unwrap();
     let u = unknown(&shell).await;
     assert_eq!(u.size, Some(Size::L));
-    assert!(!u.size_from_hole_type);
+    assert!(!u.size_given);
 
     // An entered type that gives a size wins: H296 is XL.
     set_hole("H296").await.unwrap();
     let u = unknown(&shell).await;
     assert_eq!(u.size, Some(Size::Xl));
-    assert!(u.size_from_hole_type);
+    assert!(u.size_given);
 
     // A K162 gives none, so the hand-set size, for the far end, counts.
     set_hole("K162").await.unwrap();
     let u = unknown(&shell).await;
     assert_eq!(u.size, Some(Size::L));
-    assert!(!u.size_from_hole_type);
+    assert!(!u.size_given);
 
     set_size(None).await.unwrap();
     assert_eq!(unknown(&shell).await.size, None);
@@ -1115,7 +1115,7 @@ async fn a_connections_size_is_set_by_hand_while_its_hole_types_give_none() {
         .unwrap();
     let l = line(&shell).await;
     assert_eq!(l.size, Some(Size::M));
-    assert!(!l.size_from_hole_type);
+    assert!(!l.size_given);
 
     // A K162 at one end still gives no size.
     shell
@@ -1131,7 +1131,7 @@ async fn a_connections_size_is_set_by_hand_while_its_hole_types_give_none() {
         .unwrap();
     let l = line(&shell).await;
     assert_eq!(l.size, Some(Size::L));
-    assert!(l.size_from_hole_type);
+    assert!(l.size_given);
 
     shell
         .set_connection_size(map.clone(), conn.clone(), None)
@@ -1351,10 +1351,7 @@ async fn the_far_ends_inferred_type_gives_an_inferred_k162_its_size_and_expiry()
     assert_eq!(u.inferred_hole_type.as_deref(), Some("K162"));
     assert_eq!(u.size, Some(Size::L));
     assert!(u.size_inferred);
-    assert!(
-        !u.size_from_hole_type,
-        "an inferred size can be set by hand"
-    );
+    assert!(!u.size_given, "an inferred size can be set by hand");
     assert_eq!(u.class.as_deref(), Some("C14"));
     assert!(!u.class_inferred, "set by hand");
     assert_eq!(u.expires_at.0, u.first_seen.0 + 16 * HOUR);
@@ -1374,7 +1371,7 @@ async fn a_size_every_possible_type_agrees_on_is_inferred_while_several_are_left
     assert_eq!(chips(&shell).await.unwrap(), ["K162", "B274"]);
     assert_eq!((u.size, u.size_inferred), (Some(Size::L), true));
     assert_eq!(u.class.as_deref(), Some("HS"));
-    assert!(!u.class_inferred && !u.class_from_hole_type);
+    assert!(!u.class_inferred && !u.class_given);
     shell.shutdown().await;
 }
 
@@ -1406,10 +1403,7 @@ async fn a_class_every_possible_type_agrees_on_is_inferred_while_several_are_lef
     assert_eq!(u.possible_hole_types.map(|p| p.len()), Some(3));
     assert_eq!(u.class.as_deref(), Some("Pochven"));
     assert!(u.class_inferred);
-    assert!(
-        !u.class_from_hole_type,
-        "an inferred class can be set by hand"
-    );
+    assert!(!u.class_given, "an inferred class can be set by hand");
     assert_eq!((u.size, u.size_inferred), (Some(Size::L), false));
     // The row and the ghost card show the same class.
     let view = view(&shell).await;
@@ -1430,9 +1424,9 @@ async fn an_entered_types_class_and_size_are_given_not_inferred() {
     let u = unknown(&shell).await;
     assert_eq!(u.inferred_hole_type, None);
     assert_eq!(u.class.as_deref(), Some("C5"));
-    assert!(u.class_from_hole_type && !u.class_inferred);
+    assert!(u.class_given && !u.class_inferred);
     assert_eq!(u.size, Some(Size::L));
-    assert!(u.size_from_hole_type && !u.size_inferred);
+    assert!(u.size_given && !u.size_inferred);
     shell.shutdown().await;
 }
 
@@ -1504,13 +1498,13 @@ async fn the_far_end_of_an_h296_connection_is_an_inferred_k162() {
     assert_eq!(end_chips(far), None, "the chips hide once inferred");
     // Both ends lead into a known system, which gives the class.
     assert_eq!(near.class.as_deref(), Some("C5"));
-    assert!(near.class_from_hole_type && !near.class_inferred);
+    assert!(near.class_given && !near.class_inferred);
     assert_eq!(far.class.as_deref(), Some("C5"));
-    assert!(far.class_from_hole_type && !far.class_inferred);
+    assert!(far.class_given && !far.class_inferred);
     // The pair's size, given by the H296, at both ends.
     for w in [near, far] {
         assert_eq!(w.size, Some(Size::Xl));
-        assert!(w.size_from_hole_type && !w.size_inferred);
+        assert!(w.size_given && !w.size_inferred);
     }
     assert_eq!((l.size, l.size_inferred), (Some(Size::Xl), false));
     shell.shutdown().await;
@@ -1535,13 +1529,10 @@ async fn an_inferred_type_drives_a_connections_size_and_expiry() {
     assert_eq!(hs.class.as_deref(), Some("C14"));
     assert_eq!(c14.class.as_deref(), Some("HS"));
     assert_eq!((l.size, l.size_inferred), (Some(Size::L), true));
-    assert!(
-        !l.size_from_hole_type,
-        "an inferred size can be set by hand"
-    );
+    assert!(!l.size_given, "an inferred size can be set by hand");
     for w in [hs, c14] {
         assert_eq!((w.size, w.size_inferred), (Some(Size::L), true));
-        assert!(!w.size_from_hole_type);
+        assert!(!w.size_given);
     }
     let estimate = l.estimate.expect("the inferred type gives a lifetime");
     assert_eq!(estimate.expires_at.0, l.first_seen.0 + 16 * HOUR);
@@ -1594,7 +1585,7 @@ async fn a_hand_set_connection_size_narrows_and_counts_only_while_no_type_gives_
     set_size(Some(Size::S)).await.unwrap();
     let l = line(&shell).await;
     assert_eq!(l.size, Some(Size::S));
-    assert!(!l.size_inferred && !l.size_from_hole_type, "set by hand");
+    assert!(!l.size_inferred && !l.size_given, "set by hand");
     let chips = end_chips(&l.a_wormhole).unwrap();
     assert!(!chips.contains(&"★H296".to_owned()), "an H296 is XL");
     assert!(chips.contains(&"C008".to_owned()), "a frigate hole to a C5");
@@ -1606,7 +1597,7 @@ async fn a_hand_set_connection_size_narrows_and_counts_only_while_no_type_gives_
         .unwrap();
     let l = line(&shell).await;
     assert_eq!(l.size, Some(Size::Xl));
-    assert!(l.size_from_hole_type);
+    assert!(l.size_given);
     assert_eq!(
         l.b_wormhole.inferred_hole_type.as_deref(),
         Some("K162"),
@@ -1960,7 +1951,7 @@ async fn a_hand_set_size_the_hole_type_beats_warns_until_cleared() {
 
     let u = unknown(&shell).await;
     assert_eq!(u.size, Some(Size::L), "the hole type's size wins");
-    assert!(u.size_from_hole_type);
+    assert!(u.size_given);
     assert_eq!(u.overridden_size, Some(Size::S), "named to clear");
     assert_eq!(u.overridden_class, None);
     assert!(!u.no_type_fits && u.warning);

@@ -56,7 +56,7 @@ pub use hole::{
 };
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use narrowing::{
-    EndFacts, EndNarrowing, Narrowing, PairFacts, Possible, Resolved, Source, narrow,
+    EndFacts, EndNarrowing, Narrowing, PairFacts, Possible, Provenance, Resolved, narrow,
     narrow_connection, narrow_signature,
 };
 pub use policy::{AccessPolicy, InvalidAccessPolicy};
@@ -72,9 +72,8 @@ pub use unknown::{
 };
 pub use wormhole::{
     EOL_4H_LIFETIME, Estimate, GateGraph, HoleSpawns, HoleTypeInfo, HoleTypes, LifeStatus, Size,
-    Space, SpawnClass, SystemClasses, TargetClass, classify, connection_size, effective_class,
-    estimate, hole_type_class, hole_type_size, pair_hole_type_size, pair_info, should_map_jump,
-    signature_estimate, signature_expires_at, signature_size,
+    Space, SpawnClass, SystemClasses, TargetClass, classify, connection_size, estimate,
+    hole_type_class, pair_info, should_map_jump, signature_estimate, signature_expires_at,
 };
 
 pub mod actor;

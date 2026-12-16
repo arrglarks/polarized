@@ -824,6 +824,9 @@ pub struct MapView {
     /// in the order offered, as in [`SystemCard::class`]: `HS`, `LS`, `NS`,
     /// `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
     pub classes: Vec<String>,
+    /// The sizes a member can set by hand on an unknown system or a
+    /// connection (#256), smallest first: `S`, `M`, `L`, `XL`.
+    pub sizes: Vec<Size>,
     /// Each EVE-Scout hub's dead ends, ordered by hub (spec #131 §12.3).
     /// Folded into one group card per hub is the shared default, the same
     /// for every member; a viewer may unfold one on their own screen only,
@@ -1148,7 +1151,7 @@ pub struct UnknownSystem {
     /// Whether `class` is given, by the hole type (or, at a connection's
     /// end, the far system), so it can't be set by hand: the panel's class
     /// control is disabled.
-    pub class_from_hole_type: bool,
+    pub class_given: bool,
     /// When the signature was first added: the wormhole's first seen.
     pub first_seen: UtcMillis,
     /// When the signature expires: an EOL report's time plus what its stage
@@ -1174,7 +1177,7 @@ pub struct UnknownSystem {
     pub size_inferred: bool,
     /// Whether `size` comes from the hole type, so it can't be set by
     /// hand: the panel's size control is disabled.
-    pub size_from_hole_type: bool,
+    pub size_given: bool,
     /// The hole types the wormhole can still be, given what is known about
     /// it (#257), ranked: the system's statics first, then `K162`, then by
     /// the class each leads into, then by code. `null` while a type is
@@ -1343,7 +1346,7 @@ pub struct ConnectionLine {
     pub size_inferred: bool,
     /// Whether `size` comes from an entered hole type, so it can't be set
     /// by hand: the panel's size control is disabled.
-    pub size_from_hole_type: bool,
+    pub size_given: bool,
     /// The size set by hand when it doesn't count because an entered hole
     /// type gives a different one (#261, contradiction b): a warning under
     /// the panel's size control, with "Clear <size>"
@@ -1389,14 +1392,14 @@ pub struct WormholeLine {
     pub class_inferred: bool,
     /// Whether `class` is given, by the far system or the hole type, so it
     /// can't be set by hand.
-    pub class_from_hole_type: bool,
+    pub class_given: bool,
     /// The pair's size, the same at both ends: as [`ConnectionLine::size`].
     pub size: Option<Size>,
     /// Whether `size` is inferred, as [`ConnectionLine::size_inferred`].
     pub size_inferred: bool,
     /// Whether `size` is given by a hole type, as
-    /// [`ConnectionLine::size_from_hole_type`].
-    pub size_from_hole_type: bool,
+    /// [`ConnectionLine::size_given`].
+    pub size_given: bool,
     /// Whether no pair of hole types fits what is known (#261,
     /// contradiction a), such as both ends entered as `K162`: the same at
     /// both ends, a warning under each type field. Gaps in static data

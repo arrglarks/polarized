@@ -182,7 +182,7 @@
       Class
       <select
         value={classPick.value}
-        disabled={unknown.class_from_hole_type}
+        disabled={unknown.class_given}
         class:inferred={classPick.inferredDefault}
         onchange={setClass}
       >
@@ -196,7 +196,7 @@
       Size
       <select
         value={sizePick.value}
-        disabled={unknown.size_from_hole_type}
+        disabled={unknown.size_given}
         class:inferred={sizePick.inferredDefault}
         onchange={setSize}
       >

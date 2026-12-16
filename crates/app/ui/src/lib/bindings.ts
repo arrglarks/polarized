@@ -448,7 +448,7 @@ export type ConnectionLine = {
 	 *  Whether `size` comes from an entered hole type, so it can't be set
 	 *  by hand: the panel's size control is disabled.
 	 */
-	size_from_hole_type: boolean,
+	size_given: boolean,
 	/**
 	 *  The size set by hand when it doesn't count because an entered hole
 	 *  type gives a different one (#261, contradiction b): a warning under
@@ -926,6 +926,11 @@ export type MapView = {
 	 */
 	classes: string[],
 	/**
+	 *  The sizes a member can set by hand on an unknown system or a
+	 *  connection (#256), smallest first: `S`, `M`, `L`, `XL`.
+	 */
+	sizes: Size[],
+	/**
 	 *  Each EVE-Scout hub's dead ends, ordered by hub (spec #131 §12.3).
 	 *  Folded into one group card per hub is the shared default, the same
 	 *  for every member; a viewer may unfold one on their own screen only,
@@ -1395,9 +1400,8 @@ export type SignatureLine = {
 	/**
 	 *  Whether its wormhole has a warning (#261): on an unclaimed
 	 *  signature, as [`UnknownSystem::warning`]; on a claimed one, as
-	 *  [`ConnectionLine::warning`]. The row shows a ⚠, on its
-	 *  first line and on its far end's line. `false` for any other
-	 *  signature.
+	 *  [`ConnectionLine::warning`]. The row shows one ⚠, on its first
+	 *  line. `false` for any other signature.
 	 */
 	warning: boolean,
 	/**
@@ -1583,7 +1587,7 @@ export type UnknownSystem = {
 	 *  end, the far system), so it can't be set by hand: the panel's class
 	 *  control is disabled.
 	 */
-	class_from_hole_type: boolean,
+	class_given: boolean,
 	/**  When the signature was first added: the wormhole's first seen. */
 	first_seen: UtcMillis,
 	/**
@@ -1617,7 +1621,7 @@ export type UnknownSystem = {
 	 *  Whether `size` comes from the hole type, so it can't be set by
 	 *  hand: the panel's size control is disabled.
 	 */
-	size_from_hole_type: boolean,
+	size_given: boolean,
 	/**
 	 *  The hole types the wormhole can still be, given what is known about
 	 *  it (#257), ranked: the system's statics first, then `K162`, then by
@@ -1693,16 +1697,16 @@ export type WormholeLine = {
 	 *  Whether `class` is given, by the far system or the hole type, so it
 	 *  can't be set by hand.
 	 */
-	class_from_hole_type: boolean,
+	class_given: boolean,
 	/**  The pair's size, the same at both ends: as [`ConnectionLine::size`]. */
 	size: Size | null,
 	/**  Whether `size` is inferred, as [`ConnectionLine::size_inferred`]. */
 	size_inferred: boolean,
 	/**
 	 *  Whether `size` is given by a hole type, as
-	 *  [`ConnectionLine::size_from_hole_type`].
+	 *  [`ConnectionLine::size_given`].
 	 */
-	size_from_hole_type: boolean,
+	size_given: boolean,
 	/**
 	 *  Whether no pair of hole types fits what is known (#261,
 	 *  contradiction a), such as both ends entered as `K162`: the same at

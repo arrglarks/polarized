@@ -37,7 +37,7 @@ pub struct Possible {
 
 /// Where a class or size comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Source {
+pub enum Provenance {
     /// Given by an entered hole type or a known system. A member can't set
     /// it by hand while it is given.
     Given,
@@ -51,14 +51,14 @@ pub enum Source {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Resolved<T> {
     pub value: T,
-    pub source: Source,
+    pub provenance: Provenance,
 }
 
 impl<T> Resolved<T> {
     fn inferred(value: T) -> Self {
         Self {
             value,
-            source: Source::Inferred,
+            provenance: Provenance::Inferred,
         }
     }
 }
@@ -94,6 +94,17 @@ pub struct Narrowing {
     /// Whether no pair fits the facts (contradiction a). Gaps in static
     /// data never cause it.
     pub no_pair_fits: bool,
+}
+
+impl Narrowing {
+    /// Whether the facts about the pair can't all be true (#261): no pair
+    /// fits, or a hand-set class or size is overridden by a value that
+    /// disagrees. Shown as a warning, never acted on.
+    pub fn has_warning(&self) -> bool {
+        self.no_pair_fits
+            || self.overridden_size.is_some()
+            || self.ends.iter().any(|e| e.overridden_class.is_some())
+    }
 }
 
 /// Narrows the wormhole pair `pair` with static data `data` (#250).
@@ -149,11 +160,11 @@ pub fn narrow(
     let size = match (given_size, hand_set_size) {
         (Some(value), _) => Some(Resolved {
             value,
-            source: Source::Given,
+            provenance: Provenance::Given,
         }),
         (None, Some(value)) => Some(Resolved {
             value,
-            source: Source::HandSet,
+            provenance: Provenance::HandSet,
         }),
         (None, None) => {
             agreed(pairs.iter().map(|(_, t)| Some(data.lookup(t)?.size()))).map(Resolved::inferred)
@@ -190,10 +201,16 @@ pub fn narrow_signature(
 
 /// Narrows a connection's wormhole pair (#259): end 0 is its low wormhole,
 /// end 1 its high one, each in its known system with its entered hole
-/// type, and the pair's size the connection's hand-set one. A known system
-/// gives each end's class, so neither has a hand-set class.
+/// type, and the pair's size the connection's hand-set one.
+///
+/// `claimed_classes` holds, low then high, the class set by hand on the
+/// signature claimed at each end, if any. A known system gives each end's
+/// class, so a hand-set one never counts and never narrows: it is only
+/// reported as [`EndNarrowing::overridden_class`] when the given class
+/// differs (#261, contradiction b).
 pub fn narrow_connection(
     connection: &Connection,
+    claimed_classes: [Option<TargetClass>; 2],
     data: &(impl HoleTypes + HoleSpawns + SystemClasses),
 ) -> Narrowing {
     fn end(system: SystemId, w: &Wormhole) -> EndFacts<'_> {
@@ -210,7 +227,15 @@ pub fn narrow_connection(
         ],
         hand_set_size: connection.size,
     };
-    narrow(&pair, data)
+    let mut narrowing = narrow(&pair, data);
+    for (end, hand_set) in narrowing.ends.iter_mut().zip(claimed_classes) {
+        let given = end
+            .class
+            .filter(|c| c.provenance == Provenance::Given)
+            .map(|c| c.value);
+        end.overridden_class = hand_set.filter(|&h| given.is_some_and(|g| g != h));
+    }
+    narrowing
 }
 
 /// The one value all of `values` are, if there is at least one and none is
@@ -271,13 +296,13 @@ fn led_into(
         .hole_type
         .and_then(|t| data.lookup(t))
         .and_then(|info| info.target);
-    let resolved = |value, source| Some(Resolved { value, source });
+    let resolved = |value, provenance| Some(Resolved { value, provenance });
     match (far_system.or(own_type), end.hand_set_class) {
         (Some(given), hand_set) => (
-            resolved(given, Source::Given),
+            resolved(given, Provenance::Given),
             hand_set.filter(|&h| h != given),
         ),
-        (None, Some(hand_set)) => (resolved(hand_set, Source::HandSet), None),
+        (None, Some(hand_set)) => (resolved(hand_set, Provenance::HandSet), None),
         (None, None) => (None, None),
     }
 }
@@ -294,17 +319,17 @@ fn pairs(
     size: Option<Size>,
     data: &(impl HoleTypes + HoleSpawns),
 ) -> Vec<Pair> {
-    let mut candidates = data.hole_type_codes();
-    // An entered type static data doesn't know is a candidate too: with no
-    // spawn data or target, it sits anywhere and leads anywhere.
+    let mut types = data.hole_type_codes();
+    // An entered type static data doesn't know is tried too: with no spawn
+    // data or target, it sits anywhere and leads anywhere.
     for end in &pair.ends {
         if let Some(t) = end.hole_type
-            && !candidates.contains(t)
+            && !types.contains(t)
         {
-            candidates.push(t.clone());
+            types.push(t.clone());
         }
     }
-    candidates.retain(|t| !t.is_k162());
+    types.retain(|t| !t.is_k162());
     let entered = |end: usize| pair.ends[end].hole_type;
     let mut pairs = Vec::new();
     for i in [0, 1] {
@@ -312,7 +337,7 @@ fn pairs(
         if entered(other).is_some_and(|t| !t.is_k162()) {
             continue;
         }
-        for t in &candidates {
+        for t in &types {
             if entered(i).is_some_and(|e| e != t) {
                 continue;
             }
@@ -700,21 +725,21 @@ mod tests {
     fn given<T>(value: T) -> Option<Resolved<T>> {
         Some(Resolved {
             value,
-            source: Source::Given,
+            provenance: Provenance::Given,
         })
     }
 
     fn hand_set<T>(value: T) -> Option<Resolved<T>> {
         Some(Resolved {
             value,
-            source: Source::HandSet,
+            provenance: Provenance::HandSet,
         })
     }
 
     fn inferred<T>(value: T) -> Option<Resolved<T>> {
         Some(Resolved {
             value,
-            source: Source::Inferred,
+            provenance: Provenance::Inferred,
         })
     }
 
@@ -913,5 +938,38 @@ mod tests {
         assert!(!n.no_pair_fits);
         assert_eq!(n.ends[0].class, given(HighSec));
         assert_eq!(n.ends[0].overridden_class, None);
+    }
+
+    /// A connection from `a` to `b`, with nothing entered.
+    fn connection(a: SystemId, b: SystemId) -> Connection {
+        Connection::new(a, b, crate::time::Timestamp(0)).unwrap()
+    }
+
+    /// A system static data has no class for.
+    const NO_CLASS: SystemId = SystemId(30_000_999);
+
+    #[test]
+    fn a_claimed_hand_set_class_the_known_far_system_contradicts_is_overridden() {
+        // C2 to C5: the C2 end leads into a C5, the C5 end into a C2.
+        let c = connection(C2, C5);
+        let n = narrow_connection(&c, [Some(Wormhole(3)), Some(Wormhole(2))], &data());
+        assert_eq!(n.ends[0].class, given(Wormhole(5)));
+        assert_eq!(n.ends[0].overridden_class, Some(Wormhole(3)));
+        assert_eq!(n.ends[1].overridden_class, None, "it agrees with the C2");
+        assert!(n.has_warning());
+        // It narrows nothing: only the warning tells them apart.
+        let unclaimed = narrow_connection(&c, [None, None], &data());
+        assert_eq!(chips(&n.ends[0]), chips(&unclaimed.ends[0]));
+        assert!(!unclaimed.has_warning());
+    }
+
+    #[test]
+    fn a_claimed_hand_set_class_never_counts_on_a_connection() {
+        // Nothing gives the high-sec end a class, yet the hand-set one
+        // neither counts nor warns.
+        let c = connection(HS, NO_CLASS);
+        let claimed = narrow_connection(&c, [Some(Wormhole(5)), None], &data());
+        assert_eq!(claimed, narrow_connection(&c, [None, None], &data()));
+        assert_eq!(claimed.ends[0].overridden_class, None);
     }
 }

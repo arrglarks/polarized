@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::connection::{Connection, EolStage, HoleType, Report};
-use crate::narrowing::{narrow_connection, narrow_signature};
+use crate::narrowing::{Narrowing, narrow_connection, narrow_signature};
 use crate::signature::Signature;
 use crate::system::SystemId;
 use crate::time::Timestamp;
@@ -347,22 +347,6 @@ pub fn signature_estimate(
     estimate_from(lifetime, signature.created_at, signature.eol.as_ref(), now)
 }
 
-/// The size of an unclaimed wormhole signature's hole: its hole type's
-/// ([`hole_type_size`]), else one a member set by hand (#256), else the one
-/// every possible pair agrees on (#258), such as an inferred type's.
-pub fn signature_size(
-    signature: &Signature,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
-) -> Option<Size> {
-    narrow_signature(signature, data).size.map(|s| s.value)
-}
-
-/// The size wormhole signature `signature`'s hole type gives. `None` with
-/// no known type, or a K162, which has no size of its own.
-pub fn hole_type_size(signature: &Signature, hole_types: &impl HoleTypes) -> Option<Size> {
-    own_info(signature.hole_type.as_ref(), hole_types).map(|info| info.size())
-}
-
 /// What static data says about `hole_type` itself: `None` for a K162, whose
 /// lifetime and size come from the other end, or an unknown type.
 fn own_info(hole_type: Option<&HoleType>, hole_types: &impl HoleTypes) -> Option<HoleTypeInfo> {
@@ -379,25 +363,31 @@ fn signature_pair_info(
     signature: &Signature,
     data: &(impl HoleTypes + HoleSpawns + SystemClasses),
 ) -> Option<HoleTypeInfo> {
-    own_info(signature.hole_type.as_ref(), data).or_else(|| {
-        let [near, far] = narrow_signature(signature, data).ends;
-        [near.inferred, far.inferred]
-            .iter()
-            .find_map(|t| own_info(t.as_ref(), data))
-    })
+    entered_else_inferred(
+        [signature.hole_type.as_ref()],
+        || narrow_signature(signature, data),
+        data,
+    )
 }
 
-/// The class wormhole signature `signature` leads into (#171): its hole
-/// type's ([`hole_type_class`]), else the class a member set by hand, else
-/// the one every possible pair agrees on (#258), such as an inferred
-/// type's.
-pub fn effective_class(
-    signature: &Signature,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
-) -> Option<TargetClass> {
-    narrow_signature(signature, data).ends[0]
-        .class
-        .map(|c| c.value)
+/// What static data says about a pair's type that isn't a K162: the first
+/// such type in `entered`, else the first one `narrowing` infers, at end 0
+/// then end 1. `narrowing` is worked out only when no entered type gives
+/// anything, and nothing inferred is written.
+fn entered_else_inferred<'a>(
+    entered: impl IntoIterator<Item = Option<&'a HoleType>>,
+    narrowing: impl FnOnce() -> Narrowing,
+    data: &impl HoleTypes,
+) -> Option<HoleTypeInfo> {
+    entered
+        .into_iter()
+        .find_map(|t| own_info(t, data))
+        .or_else(|| {
+            narrowing()
+                .ends
+                .iter()
+                .find_map(|end| own_info(end.inferred.as_ref(), data))
+        })
 }
 
 /// The class signature `signature` leads into from what was seen on it
@@ -501,17 +491,15 @@ pub fn pair_info(
     connection: &Connection,
     data: &(impl HoleTypes + HoleSpawns + SystemClasses),
 ) -> Option<HoleTypeInfo> {
-    let entered = [&connection.low_wormhole, &connection.high_wormhole]
-        .into_iter()
-        .find_map(|w| own_info(w.hole_type.as_ref(), data));
-    entered
-        .or_else(|| {
-            let [low, high] = narrow_connection(connection, data).ends;
-            [low.inferred, high.inferred]
-                .iter()
-                .find_map(|t| own_info(t.as_ref(), data))
-        })
-        .or_else(|| seen_pair_info(connection, data))
+    entered_else_inferred(
+        [
+            connection.low_wormhole.hole_type.as_ref(),
+            connection.high_wormhole.hole_type.as_ref(),
+        ],
+        || narrow_connection(connection, [None, None], data),
+        data,
+    )
+    .or_else(|| seen_pair_info(connection, data))
 }
 
 /// [`pair_info`] from the connection's entered types alone, with nothing
@@ -525,10 +513,10 @@ fn seen_pair_info(connection: &Connection, hole_types: &impl HoleTypes) -> Optio
     types.into_iter().find_map(|t| hole_types.lookup(t))
 }
 
-/// The size of the connection's wormhole pair: its hole types'
-/// ([`pair_hole_type_size`]), else one a member set by hand (#256), else
-/// the one every possible pair agrees on (#259), such as an inferred
-/// type's. `None` once the connection is collapsed.
+/// The size of the connection's wormhole pair: its hole types' (from the
+/// first entered end that isn't a K162, low then high), else one a member
+/// set by hand (#256), else the one every possible pair agrees on (#259),
+/// such as an inferred type's. `None` once the connection is collapsed.
 pub fn connection_size(
     connection: &Connection,
     data: &(impl HoleTypes + HoleSpawns + SystemClasses),
@@ -536,18 +524,9 @@ pub fn connection_size(
     if connection.collapsed.is_some() {
         return None;
     }
-    narrow_connection(connection, data).size.map(|s| s.value)
-}
-
-/// The size the connection's hole types give, from its first known end
-/// that isn't a K162 (low, then high), which is the end [`pair_info`] picks
-/// whenever there is one. A K162 has no size of its own, so `None` without
-/// such an end.
-pub fn pair_hole_type_size(connection: &Connection, hole_types: &impl HoleTypes) -> Option<Size> {
-    [&connection.low_wormhole, &connection.high_wormhole]
-        .into_iter()
-        .find_map(|w| own_info(w.hole_type.as_ref(), hole_types))
-        .map(|info| info.size())
+    narrow_connection(connection, [None, None], data)
+        .size
+        .map(|s| s.value)
 }
 
 fn millis(duration: Duration) -> i64 {

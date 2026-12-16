@@ -244,7 +244,7 @@
       Size
       <select
         value={sizePick.value}
-        disabled={line.size_from_hole_type}
+        disabled={line.size_given}
         class:inferred={sizePick.inferredDefault}
         onchange={setSize}
       >
