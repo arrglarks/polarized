@@ -1062,14 +1062,19 @@ pub struct SignatureLine {
     /// names its stage and offers to clear it (#113), even once expired, as
     /// its unknown system can no longer be opened. `null` otherwise.
     pub eol_reported: Option<EolReport>,
-    /// For an unclaimed Wormhole-group signature, its hole type, as
-    /// [`UnknownSystem::hole_type`]: the row shows it as its ghost card
-    /// does (#175), even once expired. `null` for any other signature; a
+    /// For an unclaimed Wormhole-group signature, its hole type, entered or
+    /// else inferred (#260): the row lists what is known of its wormhole,
+    /// entered and inferred alike, with no inferred mark, even once
+    /// expired. `null` for any other signature, or when neither is known; a
     /// claimed one shows its hole type in [`FarEnd::hole_type`].
     pub hole_type: Option<String>,
     /// For an unclaimed Wormhole-group signature, the short class it leads
     /// into, as [`UnknownSystem::class`]. `null` for any other signature.
     pub class: Option<String>,
+    /// For an unclaimed Wormhole-group signature, the biggest ships it lets
+    /// through, as [`UnknownSystem::size`] (#260). `null` for any other
+    /// signature; a claimed one shows its size in [`FarEnd::size`].
+    pub size: Option<Size>,
     /// For a conflicting claim (spec #100 §9): every visible connection
     /// claiming it, ordered by connection ID, a hole the view merges once.
     /// The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
@@ -1091,10 +1096,15 @@ pub struct Claimant {
 pub struct FarEnd {
     /// The connection, as in [`ConnectionLine::id`].
     pub connection_id: String,
-    /// The hole type of this signature's wormhole, such as `N062`, if known.
+    /// The hole type of this signature's wormhole, such as `N062`, if
+    /// known: entered, else inferred (#259), shown alike.
     pub hole_type: Option<String>,
     /// The system the connection leads to.
     pub system: FarSystem,
+    /// The biggest ships the connection lets through, as
+    /// [`ConnectionLine::size`] (#260). `null` when collapsed or when
+    /// nothing gives one.
+    pub size: Option<Size>,
     /// The connection is marked collapsed.
     pub collapsed: bool,
     /// The sig ID of the wormhole on the far side, if known.
