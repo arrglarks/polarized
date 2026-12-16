@@ -201,7 +201,7 @@ struct Model {
     eve_scout: topic::EveScoutFeed,
     /// Each map's selected system, where it was picked by hand: where
     /// scanner pastes go. A map that isn't here follows its characters (see
-    /// [`Shared::followed_system`]). A UI idea, not part of the map, so it
+    /// [`Shared::followed`]). A UI idea, not part of the map, so it
     /// isn't saved.
     selected: BTreeMap<MapId, Selection>,
     /// What each of our characters was last seen doing, from ESI.
@@ -693,6 +693,7 @@ impl<S: Sink> Shared<S> {
             .collect();
         let selected = self.selected(&model, &member);
         let mut view = map_view::build(id, &state, selected, &offers);
+        view.followed = self.followed_character(&model, &member, &view.systems);
         if let Some(pending) = model.removals.get(&id) {
             match pending.preview(&state) {
                 Ok(preview) => view.removal = Some(preview),

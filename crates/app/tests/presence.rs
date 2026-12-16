@@ -6,7 +6,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use polarized_app::topic::{self, CharacterId, Notice, PresenceEntry, UiMapId, UtcMillis};
+use polarized_app::topic::{
+    self, CharacterId, FollowedCharacter, Notice, PresenceEntry, UiMapId, UtcMillis,
+};
 use polarized_app::{Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
@@ -449,5 +451,110 @@ async fn an_own_character_that_is_offline_is_stale() {
     shell.poll_characters_at(SystemTime::now()).await;
 
     assert!(shell.get_presence().characters[0].stale);
+    shell.shutdown().await;
+}
+
+async fn followed(shell: &Shell<Recorder>) -> Option<FollowedCharacter> {
+    shell
+        .get_active_map_view()
+        .await
+        .unwrap()
+        .map
+        .unwrap()
+        .followed
+}
+
+fn arr_in(system: u32) -> Option<FollowedCharacter> {
+    Some(FollowedCharacter {
+        system,
+        name: "Arr Glarks".into(),
+    })
+}
+
+#[tokio::test]
+async fn the_view_names_the_followed_character_and_its_system() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, _) = with_map(&setup, tmp.path()).await;
+    assert_eq!(followed(&shell).await, None, "no character yet");
+    setup.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    setup.log_in(&shell, BEE, "Bee", JITA).await;
+    let start = SystemTime::now();
+
+    shell.poll_characters_at(start).await;
+    assert_eq!(followed(&shell).await, arr_in(J123555));
+
+    // Bee, in Jita (not shown), jumps onto the map: the last to jump.
+    setup.jump(BEE, J105443);
+    shell
+        .poll_characters_at(start + Duration::from_secs(5))
+        .await;
+    assert_eq!(
+        followed(&shell).await,
+        Some(FollowedCharacter {
+            system: J105443,
+            name: "Bee".into()
+        })
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_system_picked_by_hand_leaves_the_followed_character_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, map_id) = with_map(&setup, tmp.path()).await;
+    setup.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    shell.poll_characters_at(SystemTime::now()).await;
+
+    shell
+        .select_system(map_id.clone(), Some(J105443))
+        .await
+        .unwrap();
+
+    assert_eq!(selected(&shell).await, Some(J105443));
+    assert_eq!(followed(&shell).await, arr_in(J123555));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_followed_character_in_a_system_not_shown_is_not_in_the_view() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, _) = with_map(&setup, tmp.path()).await;
+    setup.log_in(&shell, ARR, "Arr Glarks", JITA).await;
+
+    shell.poll_characters_at(SystemTime::now()).await;
+
+    assert_eq!(followed(&shell).await, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_followed_character_going_offline_hands_over_to_the_next() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, map_id) = with_map(&setup, tmp.path()).await;
+    setup.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    setup.log_in(&shell, BEE, "Bee", JITA).await;
+    let start = SystemTime::now();
+    shell.poll_characters_at(start).await;
+    setup.jump(BEE, J105443);
+    shell
+        .poll_characters_at(start + Duration::from_secs(5))
+        .await;
+
+    setup.sso.update_character(BEE, |p| p.online = false);
+    // Whether a character is online is polled once a minute.
+    shell
+        .poll_characters_at(start + Duration::from_secs(65))
+        .await;
+    assert_eq!(followed(&shell).await, arr_in(J123555));
+
+    shell
+        .set_character_switch(CharacterId(ARR), map_id, false)
+        .await
+        .unwrap();
+    assert_eq!(followed(&shell).await, None, "no one left to follow");
     shell.shutdown().await;
 }

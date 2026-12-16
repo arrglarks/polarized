@@ -155,8 +155,12 @@ The map an installation is showing in its main view and overlay; pasted signatur
 _Avoid_: Current map, selected map
 
 **Selected system**:
-The system in the active map that pasted signatures go into. It follows the jumps of your character on that map until you pick a different system, and only one system is selected at a time.
+The system in the active map that pasted signatures go into. It follows the jumps of the **followed character** until you pick a different system, and only one system is selected at a time.
 _Avoid_: Current system, focused system
+
+**Followed character**:
+The character the **selected system** follows: of your online characters switched on for the map, the one that jumped most recently. Picking a system by hand doesn't change which character is followed. The map's controls have a button to centre the view on its system.
+_Avoid_: Active character, main character
 
 **Peer**:
 A member as seen from the network: the other end of a sync session.

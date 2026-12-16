@@ -17,6 +17,7 @@
     type MapView,
     type Presence,
   } from "./bindings";
+  import CentreButton from "./CentreButton.svelte";
   import { clock, useClock } from "./clock.svelte";
   import ConnectionPathLine from "./ConnectionPath.svelte";
   import ConnectionPanel from "./ConnectionPanel.svelte";
@@ -33,6 +34,7 @@
     type UnknownNode,
   } from "./flow";
   import { folded, unfoldedHubs } from "./folding";
+  import { centreTarget } from "./follow";
   import GroupCard from "./GroupCard.svelte";
   import GroupPathLine from "./GroupPath.svelte";
   import { unknownKey } from "./layout";
@@ -386,7 +388,9 @@
           }}
         >
           <Background gap={24} />
-          <Controls showLock={false} fitViewOptions={FIT_VIEW} />
+          <Controls showLock={false} fitViewOptions={FIT_VIEW}>
+            <CentreButton target={centreTarget(view.followed, nodes)} />
+          </Controls>
         </SvelteFlow>
       {/key}
     {/if}

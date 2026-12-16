@@ -207,14 +207,38 @@ impl<S: Sink> Shared<S> {
         }
     }
 
-    /// The system of the character `member`'s selection follows: of our
-    /// online characters switched on for the map, the one that jumped most
-    /// recently.
-    pub(super) fn followed_system(&self, model: &Model, member: &Member) -> Option<SystemId> {
+    /// The character `member`'s selection follows, by ID, and its system:
+    /// of our online characters switched on for the map, the one that
+    /// jumped most recently.
+    pub(super) fn followed(&self, model: &Model, member: &Member) -> Option<(u64, SystemId)> {
         our_systems(model, member)
             .map(|(id, system)| (model.last_jump.get(&id), Reverse(id), system))
             .max()
-            .map(|(_, _, system)| system)
+            .map(|(_, Reverse(id), system)| (id, system))
+    }
+
+    /// The followed character as the view of `member`'s map shows it,
+    /// if it is in one of the `shown` systems.
+    pub(super) fn followed_character(
+        &self,
+        model: &Model,
+        member: &Member,
+        shown: &[topic::SystemCard],
+    ) -> Option<topic::FollowedCharacter> {
+        let (id, system) = self.followed(model, member)?;
+        if !shown.iter().any(|s| s.id == system.0) {
+            return None;
+        }
+        let name = self
+            .characters
+            .list()
+            .into_iter()
+            .find(|c| c.id == id)?
+            .name;
+        Some(topic::FollowedCharacter {
+            system: system.0,
+            name,
+        })
     }
 
     /// Whether one of our online characters switched on for `member`'s map
@@ -234,7 +258,7 @@ impl<S: Sink> Shared<S> {
         match model.selected.get(&member.map_id()) {
             Some(Selection::Picked(system)) => Some(*system),
             Some(Selection::Cleared) => None,
-            None => self.followed_system(model, member),
+            None => self.followed(model, member).map(|(_, system)| system),
         }
     }
 }

@@ -132,6 +132,7 @@ pub(crate) fn build(
         connections,
         unknowns,
         selected,
+        followed: None,
         removal: None,
         prompts: Vec::new(),
         classes: TargetClass::all().map(TargetClass::short_name).collect(),

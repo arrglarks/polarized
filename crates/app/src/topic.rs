@@ -812,6 +812,12 @@ pub struct MapView {
     /// The selected system: where a scanner paste goes. Only ever one of
     /// [`MapView::systems`], or `null`.
     pub selected: Option<u32>,
+    /// The followed character: of our online characters switched on for
+    /// the map, the one that jumped most recently, which the selected
+    /// system follows. Given whether or not a system has been picked by
+    /// hand. `null` when no character is followed or its system isn't one
+    /// of [`MapView::systems`].
+    pub followed: Option<FollowedCharacter>,
     /// The cascade removal waiting for the user to confirm it, as the map
     /// previews it (#84 §6). `null` when none is. Nothing is written until
     /// the user confirms.
@@ -835,6 +841,14 @@ pub struct MapView {
     /// The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
     /// menu's checkbox, and the header chip reads "off" while it is off.
     pub eve_scout_import: EveScoutImport,
+}
+
+/// The followed character on the map view (see [`MapView::followed`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct FollowedCharacter {
+    /// Its system, as in [`SystemCard::id`].
+    pub system: u32,
+    pub name: String,
 }
 
 /// One hub's dead ends: the import-only systems (see
