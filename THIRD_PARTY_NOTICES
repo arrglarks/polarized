@@ -19,7 +19,9 @@ Wanderer
 https://github.com/wanderer-industries/wanderer
 
 Per-system wormhole statics come from Wanderer's
-priv/repo/data/wormholeSystems.json at commit
+priv/repo/data/wormholeSystems.json and priv/repo/data/triglavianSystems.json,
+and the classes of system each wormhole type spawns in from
+priv/repo/data/wormholes.json, all at commit
 e57b355cf400677bc3da2b1213eebede22fbada6, under the MIT License:
 
 MIT License

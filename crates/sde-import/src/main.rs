@@ -1,14 +1,15 @@
 //! `polarized-sde-import`: regenerates `crates/sde/data/static.tsv`.
 //!
 //! ```text
-//! polarized-sde-import --sde <dir> --wanderer <wormholeSystems.json>
+//! polarized-sde-import --sde <dir> --wanderer <dir>
 //!                      [--tripwire <statics.json>] [--out <file>]
 //! ```
 //!
 //! - `--sde`: the extracted JSONL SDE, from
 //!   <https://developers.eveonline.com/static-data/eve-online-static-data-latest-jsonl.zip>.
-//! - `--wanderer`: Wanderer's `wormholeSystems.json` at the pinned commit
-//!   (the tool prints the URL when run without arguments).
+//! - `--wanderer`: a directory holding Wanderer's `wormholeSystems.json`,
+//!   `triglavianSystems.json` and `wormholes.json` at the pinned commit (the
+//!   tool prints their URLs when run without arguments).
 //! - `--tripwire`: optional; Tripwire's `tools/statics.json`, only to print
 //!   where it disagrees with Wanderer. It is never shipped.
 //! - `--out`: where to write; standard output if left out.
@@ -16,7 +17,9 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use polarized_sde_import::{generate, tripwire_disagreements, wanderer_url};
+use polarized_sde_import::{
+    WANDERER_FILES, Wanderer, generate, tripwire_disagreements, wanderer_url,
+};
 
 fn main() -> ExitCode {
     match run() {
@@ -55,14 +58,20 @@ fn run() -> Result<(), String> {
     let read = |path: &PathBuf| {
         std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
     };
-    let wanderer = read(&wanderer)?;
+    let [systems, triglavian, wormholes] = WANDERER_FILES.map(|name| read(&wanderer.join(name)));
+    let (systems, triglavian, wormholes) = (systems?, triglavian?, wormholes?);
+    let wanderer = Wanderer {
+        systems: &systems,
+        wormholes: &wormholes,
+        triglavian: &triglavian,
+    };
     let generated = generate(&sde, &wanderer).map_err(|e| e.to_string())?;
     for warning in &generated.warnings {
         eprintln!("warning: {warning}");
     }
     if let Some(tripwire) = tripwire {
         let diffs =
-            tripwire_disagreements(&wanderer, &read(&tripwire)?).map_err(|e| e.to_string())?;
+            tripwire_disagreements(&systems, &read(&tripwire)?).map_err(|e| e.to_string())?;
         eprintln!("Tripwire cross-check: {} system(s) differ", diffs.len());
         for diff in diffs {
             eprintln!("  {diff}");
@@ -78,10 +87,12 @@ fn run() -> Result<(), String> {
 
 fn usage() -> String {
     format!(
-        "usage: polarized-sde-import --sde <dir> --wanderer <wormholeSystems.json> \
+        "usage: polarized-sde-import --sde <dir> --wanderer <dir> \
          [--tripwire <statics.json>] [--out <file>]\n\
          SDE (JSONL, extracted): https://developers.eveonline.com/static-data/eve-online-static-data-latest-jsonl.zip\n\
-         Wanderer: {}",
-        wanderer_url()
+         Wanderer (into one directory):\n{}",
+        WANDERER_FILES
+            .map(|name| format!("  {}", wanderer_url(name)))
+            .join("\n")
     )
 }

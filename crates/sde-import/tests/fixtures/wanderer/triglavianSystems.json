@@ -1,0 +1,4 @@
+[
+	{"solarSystemName": "New Caldari", "solarSystemID": 30000145, "statics": ["C729"], "effectName": "Dazh Liminality Locus", "effectPower": 1, "invasionStatus": "Final"},
+	{"solarSystemName": "Perimeter", "solarSystemID": 30000144, "statics": [], "effectName": null, "effectPower": null, "invasionStatus": "Final"}
+]

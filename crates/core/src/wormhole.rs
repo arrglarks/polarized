@@ -171,6 +171,31 @@ pub trait SystemClasses {
     fn class_of(&self, system: SystemId) -> Option<TargetClass>;
 }
 
+/// A class of system a wormhole type can spawn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SpawnClass {
+    pub class: TargetClass,
+    /// Only in the shattered systems of this class, such as U210 in a
+    /// shattered C4. Those systems list such types among their statics.
+    pub shattered_only: bool,
+}
+
+/// Where wormholes spawn, from static data: each type's spawn classes and
+/// each system's statics.
+pub trait HoleSpawns {
+    /// Every wormhole type static data knows, K162 included.
+    fn hole_type_codes(&self) -> Vec<HoleType>;
+
+    /// The classes of system `hole_type` can spawn in, or `None` when there
+    /// is no spawn data for it: K162, a type the data sources lack, or an
+    /// unknown type.
+    fn spawn_classes(&self, hole_type: &HoleType) -> Option<Vec<SpawnClass>>;
+
+    /// The static wormholes of `system`. Empty when it has none or none are
+    /// known.
+    fn statics_of(&self, system: SystemId) -> Vec<HoleType>;
+}
+
 /// How long a wormhole at end of life has left at most, a fixed game fact
 /// (#130): a wormhole reaches EOL 4h this long before it expires, and is
 /// taken to be gone this long after an end-of-life report (spec #100 §2).

@@ -68,7 +68,7 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 
 ## Static data and licences
 
-`sde` bundles static game data generated from CCP's Static Data Export and Wanderer's wormhole statics (MIT). Their notices are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Polarized is non-commercial and must stay free, as CCP's Developer License Agreement requires.
+`sde` bundles static game data generated from CCP's Static Data Export and Wanderer's wormhole statics and spawn classes (MIT). Their notices are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Polarized is non-commercial and must stay free, as CCP's Developer License Agreement requires.
 
 To regenerate `crates/sde/data/static.tsv`, run `cargo run --release -p polarized-sde-import` and follow its usage message.
 
