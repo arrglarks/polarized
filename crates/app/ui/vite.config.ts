@@ -13,6 +13,9 @@ export default defineConfig({
   envPrefix: ["VITE_", "TAURI_ENV_"],
   build: {
     target: "safari16",
+    // Never inline small assets as data: URLs: the CSP (`default-src 'self'`)
+    // blocks data: images, so an inlined icon shows as a broken image (#267).
+    assetsInlineLimit: 0,
   },
   test: {
     include: ["src/**/*.test.ts"],
