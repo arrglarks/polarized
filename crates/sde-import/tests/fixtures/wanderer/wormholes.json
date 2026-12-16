@@ -1,0 +1,8 @@
+[
+	{"name": "C729", "src": ["pochven"], "dest": ["hs", "ls", "ns", "pochven"], "static": true, "respawn": ["static"]},
+	{"name": "E175", "src": ["c5"], "dest": ["c4"], "static": true, "respawn": ["static", "wandering"]},
+	{"name": "F135", "src": ["c2", "c3", "c4", "c5", "c6"], "dest": ["thera"], "static": false, "respawn": ["wandering", "reverse"]},
+	{"name": "G024", "src": ["c6", "c5-shattered", "drifter"], "dest": ["c2"], "static": true, "respawn": ["static"]},
+	{"name": "H296", "src": ["c5", "hs", "ls", "ns", "thera", "c13", "jove"], "dest": ["c5"], "static": true, "respawn": ["static", "wandering"]},
+	{"name": "K162", "src": [], "dest": null, "static": false, "respawn": []}
+]

@@ -67,9 +67,9 @@ pub use unknown::{
     jump_candidates, unknown_systems,
 };
 pub use wormhole::{
-    EOL_4H_LIFETIME, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus, Size, Space,
-    SystemClasses, TargetClass, classify, connection_size, effective_class, estimate,
-    hole_type_class, hole_type_size, pair_hole_type_size, pair_info, should_map_jump,
+    EOL_4H_LIFETIME, Estimate, GateGraph, HoleSpawns, HoleTypeInfo, HoleTypes, LifeStatus, Size,
+    Space, SpawnClass, SystemClasses, TargetClass, classify, connection_size, effective_class,
+    estimate, hole_type_class, hole_type_size, pair_hole_type_size, pair_info, should_map_jump,
     signature_estimate, signature_expires_at, signature_size,
 };
 
