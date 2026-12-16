@@ -155,8 +155,12 @@ The map an installation is showing in its main view and overlay; pasted signatur
 _Avoid_: Current map, selected map
 
 **Selected system**:
-The system in the active map that pasted signatures go into. It follows the jumps of your character on that map until you pick a different system, and only one system is selected at a time.
+The system in the active map that pasted signatures go into. It follows the jumps and respawns of your character on that map until you pick a different system, and only one system is selected at a time.
 _Avoid_: Current system, focused system
+
+**Respawn**:
+A character arriving in a system by waking up in a clone, after a pod death, self-destruct or clone jump, instead of travelling there. It moves the selected system as a jump does, but never maps a connection.
+_Avoid_: Jump, death, podding (a clone jump is a respawn with no death)
 
 **Peer**:
 A member as seen from the network: the other end of a sync session.

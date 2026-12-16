@@ -471,9 +471,7 @@ impl Track {
         if !self.ship.due(ask.now, Duration::ZERO) {
             return Ok(None);
         }
-        ask.fetch("ship", &mut self.ship).await?;
-        if self.ship.fetched != Some(ask.now) {
-            // Not asked: few errors are left.
+        if !ask.fetch("ship", &mut self.ship).await? {
             return Ok(None);
         }
         self.unsettled = None;
@@ -508,15 +506,16 @@ struct Ask<'a> {
 }
 
 impl Ask<'_> {
-    /// Asks `/characters/{id}/{route}` and updates `cached`.
+    /// Asks `/characters/{id}/{route}` and updates `cached`. Returns
+    /// whether it asked: not when few errors are left.
     async fn fetch<T: DeserializeOwned>(
         &mut self,
         route: &str,
         cached: &mut Cached<T>,
-    ) -> Result<(), Failure> {
+    ) -> Result<bool, Failure> {
         if self.paused_until.is_some() {
             // Few errors left: ask again once the window resets.
-            return Ok(());
+            return Ok(false);
         }
         let url = self
             .poller
@@ -568,7 +567,7 @@ impl Ask<'_> {
         }
         cached.fetched = Some(self.now);
         cached.expires = cache_time(&headers).map(|t| self.now + t);
-        Ok(())
+        Ok(true)
     }
 
     /// Pauses all polling until the error window resets when few errors are

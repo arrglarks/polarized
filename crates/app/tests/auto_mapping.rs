@@ -8,7 +8,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use polarized_app::topic::{self, CharacterId, MapSwitch, SwitchOutcome, UiMapId};
+use polarized_app::topic::{
+    self, CharacterId, MapSwitch, ScanGroup, SignatureGroup, SwitchOutcome, UiMapId,
+};
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
@@ -369,6 +371,18 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     shell.confirm_shared_characters().await.unwrap();
     switch(&shell, &home, true).await;
     switch(&shell, &corp, true).await;
+    // A wormhole out of J123555: a jump from there would resolve it.
+    shell
+        .set_signature(
+            home.clone(),
+            J123555,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
     let start = SystemTime::now();
     shell.poll_characters_at(start).await;
 
@@ -385,9 +399,11 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     assert_eq!(connections(&shell, &home).await, vec![]);
     let view = shell.get_active_map_view().await.unwrap().map.unwrap();
     assert_eq!(view.selected, Some(J105443));
+    assert_eq!(view.unknowns.len(), 1, "the wormhole is still unresolved");
+    assert_eq!(view.prompts, vec![], "nothing asked about the respawn");
     assert_eq!(connections(&shell, &corp).await, vec![]);
     let view = shell.get_active_map_view().await.unwrap().map.unwrap();
-    assert_eq!(view.systems.len(), 0, "{:?}", view.systems);
+    assert_eq!(view.systems, vec![], "no system added to Corp");
 
     // Undocks and jumps out through a hole: that is mapped.
     setup.sso.update_character(ARR, |p| {
