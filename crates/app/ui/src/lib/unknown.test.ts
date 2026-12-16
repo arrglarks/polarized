@@ -1,13 +1,12 @@
 import { describe, expect, test } from "vitest";
-import type { UnknownSystem } from "./bindings";
+import type { Size, UnknownSystem } from "./bindings";
 import {
   dropdown,
   expiredKeys,
   ghostBadge,
   ghostLine,
-  ghostType,
   isExpired,
-  rowHoleType,
+  rowKnown,
   sameKeys,
 } from "./unknown";
 import { connectionLabel, lifeState } from "./wormhole";
@@ -99,28 +98,24 @@ describe("a class or size dropdown (#258)", () => {
 });
 
 describe("an unclaimed signature's row", () => {
-  const row = (hole_type: string | null, cls: string | null) => ({ hole_type, class: cls });
-
-  test("names the hole type and class as its ghost card does", () => {
-    expect(rowHoleType(row("H296", "C5"))).toBe("H296 → C5");
-    expect(rowHoleType(row(null, "C3"))).toBe("type ? → C3");
-    expect(rowHoleType(row("K162", null))).toBe("K162");
+  const row = (hole_type: string | null, cls: string | null, size: Size | null = null) => ({
+    hole_type,
+    class: cls,
+    size,
   });
 
-  test("says nothing when neither is known", () => {
-    expect(rowHoleType(row(null, null))).toBeNull();
+  test("lists the known type, class and size in plain text", () => {
+    expect(rowKnown(row("H296", "C5", "XL"))).toBe("H296 → C5 · XL");
+    expect(rowKnown(row("K162", null))).toBe("K162");
+    expect(rowKnown(row(null, null, "L"))).toBe("L");
   });
 
-  test("agrees with the ghost card", () => {
-    for (const [hole_type, cls] of [
-      ["H296", "C5"],
-      [null, "C3"],
-      ["K162", null],
-    ] as const) {
-      expect(rowHoleType(row(hole_type, cls))).toBe(
-        ghostType(unknown({ hole_type, class: cls })),
-      );
-    }
+  test("never says type ? for a type that isn't known", () => {
+    expect(rowKnown(row(null, "C3", "M"))).toBe("→ C3 · M");
+  });
+
+  test("says nothing when nothing is known", () => {
+    expect(rowKnown(row(null, null))).toBeNull();
   });
 });
 

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
     ActiveMapView, ConnectionLine, ConnectionPick, EolStage, LeadsTo, MapView, MassState,
-    ScanGroup, SignatureGroup, Size, UiMapId, UnknownSystem, UtcMillis,
+    ScanGroup, SignatureGroup, SignatureLine, Size, UiMapId, UnknownSystem, UtcMillis,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -1455,5 +1455,121 @@ async fn nothing_inferred_is_written_so_it_goes_once_its_facts_do() {
     assert_eq!((u.class, u.size), (None, None));
     assert_eq!(u.expires_at.0, u.first_seen.0 + 48 * HOUR);
     assert_eq!(chips(&shell).await.unwrap(), before);
+    shell.shutdown().await;
+}
+
+// ----- Known values on the signature row (#260) -----
+
+/// The row of signature `sig` in `system`.
+async fn row_of(shell: &Shell<Recorder>, system: u32, sig: &str) -> SignatureLine {
+    let view = view(shell).await;
+    let card = view.systems.iter().find(|s| s.id == system).unwrap();
+    card.signatures
+        .iter()
+        .find(|l| l.sig_id == sig)
+        .unwrap()
+        .clone()
+}
+
+/// What a row lists of its unclaimed signature: type, class and size.
+fn known(row: &SignatureLine) -> (Option<&str>, Option<&str>, Option<Size>) {
+    (row.hole_type.as_deref(), row.class.as_deref(), row.size)
+}
+
+#[tokio::test]
+async fn a_row_lists_an_inferred_type_class_and_size_the_same_as_entered_ones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // From the C2 into a drifter C14 only a K162 fits, whose other end can
+    // only be a D382: the type and its size L are inferred.
+    hand_set(&shell, &map, Some("C14"), None).await;
+    let inferred = row_of(&shell, J123555, "ABC-123").await;
+    assert_eq!(known(&inferred), (Some("K162"), Some("C14"), Some(Size::L)));
+
+    // Entering the same type gives the same row.
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("K162".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        known(&row_of(&shell, J123555, "ABC-123").await),
+        known(&inferred)
+    );
+
+    // From the C1, an L hole can only be one to Pochven, or a K162 from
+    // one: the class is inferred.
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+    shell
+        .set_signature(
+            map.clone(),
+            J105443,
+            "DEF-456".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    shell
+        .set_signature_size(map.clone(), J105443, "DEF-456".into(), Some(Size::L))
+        .await
+        .unwrap();
+    assert_eq!(
+        known(&row_of(&shell, J105443, "DEF-456").await),
+        (None, Some("Pochven"), Some(Size::L))
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_row_with_nothing_known_carries_no_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, _map) = with_unknown(tmp.path()).await;
+    // Many types are still possible, agreeing on no class or size.
+    assert!(unknown(&shell).await.possible_hole_types.is_some());
+    assert_eq!(
+        known(&row_of(&shell, J123555, "ABC-123").await),
+        (None, None, None)
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_claimed_rows_far_end_carries_its_connections_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J105443,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap();
+    let far = row_of(&shell, J123555, "ABC-123").await.far_end.unwrap();
+    assert_eq!(far.size, None, "nothing gives a size");
+
+    shell
+        .set_connection_size(map.clone(), far.connection_id.clone(), Some(Size::M))
+        .await
+        .unwrap();
+    let row = row_of(&shell, J123555, "ABC-123").await;
+    assert_eq!(row.far_end.as_ref().unwrap().size, Some(Size::M));
+    assert_eq!(known(&row), (None, None, None), "the far end carries them");
+
+    shell
+        .set_hole_type(
+            map.clone(),
+            far.connection_id.clone(),
+            J123555,
+            Some("N062".into()),
+        )
+        .await
+        .unwrap();
+    let far = row_of(&shell, J123555, "ABC-123").await.far_end.unwrap();
+    assert_eq!(far.hole_type.as_deref(), Some("N062"));
+    assert_eq!(far.size, Some(Size::L), "the hole type's size wins");
     shell.shutdown().await;
 }
