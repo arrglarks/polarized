@@ -53,7 +53,7 @@
 //! with `/source_dismissed_at`. The import never clears a `removed_at`, so
 //! a stale copy can't bring a retired import back. In the same edit, the
 //! signatures it leaves in systems still shown go if only removed imports
-//! claim them and no member touched them (#288), as a far-side touch cleans
+//! claim them and no member edited or pasted over them (#288), as a far-side touch cleans
 //! a removed hub's (§8.4); a re-listing writes the hub signature again.
 //!
 //! [`MapDocument::retire_eve_scout`]: crate::MapDocument::retire_eve_scout
@@ -497,10 +497,10 @@ fn stale_hub_signatures(state: &MapState, actions: &[EntryAction]) -> BTreeSet<S
 }
 
 /// The signatures in systems still shown that retiring `retired` left
-/// behind (#288): each that one of them claimed, and that
+/// behind (§7, #288): each that one of them claimed, and that
 /// [`left_by_imports`]. `state` is the map after the retirement. A
 /// signature in a system the retirement removed goes with its system.
-pub(crate) fn retired_signatures(
+pub(crate) fn signatures_left_by_retirement(
     state: &MapState,
     retired: &BTreeSet<ConnectionId>,
 ) -> BTreeSet<SignatureKey> {
