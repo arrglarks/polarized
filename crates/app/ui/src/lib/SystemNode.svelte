@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
-  import dog from "../assets/eve-scout-dog.png";
+  // A 64px copy (#267): WebKitGTK pixelates the 192px original when it shrinks it,
+  // and 64px stays sharp enough when the map is zoomed in.
+  import dog from "../assets/eve-scout-dog-64.png";
   import type { SystemNode } from "./flow";
   import { clock } from "./clock.svelte";
   import { agoText } from "./ago";
@@ -207,7 +209,10 @@
     right: -12px;
     width: 32px;
     height: 32px;
-    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+    /* A box-shadow on the round logo, not filter: drop-shadow(): WebKitGTK
+       draws a filtered image at low quality and pixelates it (#267). */
+    border-radius: 50%;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
     pointer-events: none;
   }
 

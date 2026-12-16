@@ -3,7 +3,9 @@
   // how many, and how many of each class. A click unfolds them on this
   // screen only.
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
-  import dog from "../assets/eve-scout-dog.png";
+  // A 64px copy (#267): WebKitGTK pixelates the 192px original when it shrinks it,
+  // and 64px stays sharp enough when the map is zoomed in.
+  import dog from "../assets/eve-scout-dog-64.png";
   import { countsText } from "./folding";
   import type { GroupNode } from "./flow";
 

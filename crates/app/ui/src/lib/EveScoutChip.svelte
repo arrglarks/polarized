@@ -5,7 +5,11 @@
   map with the import off it reads "off", grey, with no age.
 -->
 <script lang="ts">
-  import dog from "../assets/eve-scout-dog.png";
+  // Pre-shrunk copies of the logo: WebKitGTK shrinks the full-size PNG to
+  // 16px with a cheap filter and pixelates it (#267), while WKWebView doesn't.
+  import dog16 from "../assets/eve-scout-dog-16.png";
+  import dog32 from "../assets/eve-scout-dog-32.png";
+  import dog48 from "../assets/eve-scout-dog-48.png";
   import type { EveScoutFeed } from "./bindings";
   import { clock } from "./clock.svelte";
   import { eveScoutDanger, eveScoutHelp, eveScoutText } from "./eveScout";
@@ -23,7 +27,7 @@
   rel="noreferrer"
   title={eveScoutHelp(feed.state, importOn)}
 >
-  <img src={dog} alt="" />
+  <img src={dog16} srcset="{dog16} 1x, {dog32} 2x, {dog48} 3x" alt="" />
   {eveScoutText(feed.state, clock.now, importOn)}
 </a>
 
