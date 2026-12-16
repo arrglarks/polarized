@@ -8,7 +8,7 @@ use std::time::Duration;
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes, Listed,
     Listings, MapDocument, MapId, MapName, PeerSyncState, Retire, SigId, SignatureKey, System,
-    SystemId, Timestamp, Wormhole, claimed_by,
+    SystemId, Timestamp, Wormhole, claimed_by, is_claimed,
 };
 
 const MAP: MapId = MapId([9; 16]);
@@ -570,4 +570,76 @@ fn members_retiring_from_the_same_state_delete_the_same_signatures() {
     sync(&mut a, &mut b);
     assert_eq!(a.state().unwrap(), b.state().unwrap());
     assert_eq!(removed_at(&a, e.connection_id()), Some(EXPIRES));
+}
+
+#[test]
+fn a_collateral_import_leaves_no_signature_in_a_system_still_shown() {
+    const TURNUR: SystemId = SystemId(30002086);
+    let mut a = MapDocument::create(MAP, MapName::new("Chain".into()).unwrap(), actor(1));
+    a.put_system(&System::new(HOME, t(10))).unwrap();
+    a.set_homes(&Homes::new(HOME)).unwrap();
+    // The home reaches Thera and J2 through members' holes.
+    a.put_system(&System::new(THERA, t(10))).unwrap();
+    a.add_connection(HOME, THERA, t(10)).unwrap();
+    a.put_system(&System::new(J2, t(10))).unwrap();
+    a.add_connection(HOME, J2, t(10)).unwrap();
+    // An import from Thera into J1, beyond which a member mapped a hole
+    // J1–Turnur.
+    let e = entry(1, "THE-001", J1, "JJJ-001");
+    a.import_eve_scout(std::slice::from_ref(&e), IMPORTED)
+        .unwrap();
+    a.put_system(&System::new(TURNUR, t(10))).unwrap();
+    a.add_connection(J1, TURNUR, t(10)).unwrap();
+    // An import from Turnur into J2, collapsed: J1 and Turnur hang only
+    // off the import into J1.
+    let from_turnur = Entry {
+        hub: TURNUR,
+        created_at: t(10 * HOUR),
+        expires_at: t(100 * HOUR),
+        ..entry(2, "TUR-002", J2, "JJJ-002")
+    };
+    a.import_eve_scout(std::slice::from_ref(&from_turnur), t(11 * HOUR))
+        .unwrap();
+    let collateral = from_turnur.connection_id();
+    a.mark_collapsed(collateral, t(12 * HOUR)).unwrap();
+    let in_j2 = SignatureKey {
+        system_id: J2,
+        sig_id: sig("JJJ-002"),
+    };
+    assert!(a.state().unwrap().signatures.contains_key(&in_j2));
+
+    let retired = a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
+
+    assert_eq!(retired.len(), 1, "only the import into J1 expired");
+    let state = a.state().unwrap();
+    assert_eq!(state.connections[&collateral].removed_at, Some(EXPIRES));
+    assert_eq!(state.systems[&TURNUR].removed_at, Some(EXPIRES));
+    assert_eq!(state.systems[&J2].removed_at, None, "the home reaches J2");
+    assert!(!state.signatures.contains_key(&in_j2));
+    assert!(!state.signatures.contains_key(&in_thera("THE-001")));
+}
+
+#[test]
+fn a_hub_signature_pasted_after_the_retirement_mark_stays_as_an_unknown_system() {
+    let (mut a, e) = thera_kept();
+    // A member pastes THE-001 again after the copy that left the import out
+    // was generated, but before this member writes the retirement.
+    let mut pasted = a.state().unwrap().signatures[&in_thera("THE-001")].clone();
+    a.remove_signature(&in_thera("THE-001")).unwrap();
+    pasted.created_at = t(4 * HOUR + 30_000);
+    pasted.updated_at = t(4 * HOUR + 30_000);
+    a.upsert_signature(&pasted).unwrap();
+
+    retire_by_absence(&mut a, &e);
+
+    let state = a.state().unwrap();
+    assert_eq!(
+        state.connections[&e.connection_id()].removed_at,
+        Some(t(4 * HOUR))
+    );
+    assert!(state.signatures.contains_key(&in_thera("THE-001")));
+    assert!(
+        !is_claimed(&state, &in_thera("THE-001")),
+        "the removed import's claim lapsed: it leads to an unknown system"
+    );
 }
