@@ -1,23 +1,65 @@
-//! The import tool against a tiny hand-made SDE and Wanderer file.
+//! The import tool against a tiny hand-made SDE and Wanderer files.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use polarized_core::{HoleType, HoleTypes, SystemId, TargetClass};
+use polarized_core::{HoleSpawns, HoleType, HoleTypes, SpawnClass, SystemId, TargetClass};
 use polarized_sde::{Effect, EffectKind, Sde};
-use polarized_sde_import::{generate, tripwire_disagreements};
+use polarized_sde_import::{Error, Generated, Wanderer, generate, tripwire_disagreements};
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
+fn read(name: &str) -> String {
+    std::fs::read_to_string(fixtures().join("wanderer").join(name)).unwrap()
+}
+
+/// Wanderer's three files, as in the fixtures, for a test to change.
+struct Files {
+    systems: String,
+    wormholes: String,
+    triglavian: String,
+}
+
+impl Files {
+    fn new() -> Self {
+        Files {
+            systems: read("wormholeSystems.json"),
+            wormholes: read("wormholes.json"),
+            triglavian: read("triglavianSystems.json"),
+        }
+    }
+
+    fn generate(&self) -> Result<Generated, Error> {
+        generate(
+            &fixtures().join("sde"),
+            &Wanderer {
+                systems: &self.systems,
+                wormholes: &self.wormholes,
+                triglavian: &self.triglavian,
+            },
+        )
+    }
+}
+
 fn wanderer() -> String {
-    std::fs::read_to_string(fixtures().join("wanderer.json")).unwrap()
+    read("wormholeSystems.json")
 }
 
 fn generated() -> Sde {
-    let out = generate(&fixtures().join("sde"), &wanderer()).unwrap();
-    Sde::parse(&out.text).unwrap()
+    Sde::parse(&Files::new().generate().unwrap().text).unwrap()
+}
+
+fn spawn(class: TargetClass) -> SpawnClass {
+    SpawnClass {
+        class,
+        shattered_only: false,
+    }
+}
+
+fn c(n: u8) -> SpawnClass {
+    spawn(TargetClass::Wormhole(n))
 }
 
 fn hole(code: &str) -> HoleType {
@@ -26,8 +68,8 @@ fn hole(code: &str) -> HoleType {
 
 #[test]
 fn running_twice_gives_byte_identical_output() {
-    let a = generate(&fixtures().join("sde"), &wanderer()).unwrap();
-    let b = generate(&fixtures().join("sde"), &wanderer()).unwrap();
+    let a = Files::new().generate().unwrap();
+    let b = Files::new().generate().unwrap();
     assert_eq!(a.text, b.text);
 }
 
@@ -110,22 +152,26 @@ fn duplicate_hole_types_keep_the_lowest_type_id_and_qa_types_are_dropped() {
 
 #[test]
 fn an_unknown_static_code_fails_the_import() {
-    let bad = wanderer().replace("\"E175\"", "\"ZZ99\"");
-    let err = generate(&fixtures().join("sde"), &bad).unwrap_err();
+    let mut files = Files::new();
+    files.systems = files.systems.replace("\"E175\"", "\"ZZ99\"");
+    let err = files.generate().unwrap_err();
     assert!(err.to_string().contains("ZZ99"), "{err}");
 }
 
 #[test]
 fn a_wanderer_system_missing_from_sde_j_space_fails_the_import() {
-    let bad = wanderer().replace("31000005", "30000142");
-    let err = generate(&fixtures().join("sde"), &bad).unwrap_err();
+    let mut files = Files::new();
+    files.systems = files.systems.replace("31000005", "30000142");
+    let err = files.generate().unwrap_err();
     assert!(err.to_string().contains("30000142"), "{err}");
 }
 
 #[test]
 fn j_space_systems_without_wanderer_statics_are_warned_about() {
-    let one = r#"[{"solarSystemID": 31002318, "statics": ["E175"], "systemName": "J111613"}]"#;
-    let out = generate(&fixtures().join("sde"), one).unwrap();
+    let mut files = Files::new();
+    files.systems =
+        r#"[{"solarSystemID": 31002318, "statics": ["E175"], "systemName": "J111613"}]"#.into();
+    let out = files.generate().unwrap();
     assert_eq!(out.warnings.len(), 2, "{:?}", out.warnings);
 }
 
@@ -147,4 +193,95 @@ fn ship_types_are_every_type_in_the_ship_category() {
     // Not ships: a character type and a mineral.
     assert_eq!(sde.ship_type_name(3532), None);
     assert_eq!(sde.ship_type_name(34), None);
+}
+
+#[test]
+fn hole_types_have_their_spawn_classes() {
+    let sde = generated();
+    assert_eq!(sde.spawn_classes(&hole("E175")), Some(vec![c(5)]));
+    assert_eq!(
+        sde.spawn_classes(&hole("F135")),
+        Some(vec![c(2), c(3), c(4), c(5), c(6)])
+    );
+}
+
+#[test]
+fn every_spawn_token_maps_to_classes_and_jove_is_dropped() {
+    let sde = generated();
+    // H296's fixture tokens: c5, hs, ls, ns, thera, c13 and jove.
+    assert_eq!(
+        sde.spawn_classes(&hole("H296")),
+        Some(vec![
+            c(5),
+            spawn(TargetClass::HighSec),
+            spawn(TargetClass::LowSec),
+            spawn(TargetClass::NullSec),
+            spawn(TargetClass::Thera),
+            c(13),
+        ])
+    );
+    assert_eq!(
+        sde.spawn_classes(&hole("C729")),
+        Some(vec![spawn(TargetClass::Pochven)])
+    );
+    // G024's: c6, c5-shattered and drifter.
+    let shattered_c5 = SpawnClass {
+        class: TargetClass::Wormhole(5),
+        shattered_only: true,
+    };
+    assert_eq!(
+        sde.spawn_classes(&hole("G024")),
+        Some(vec![shattered_c5, c(6), c(14), c(15), c(16), c(17), c(18)])
+    );
+}
+
+#[test]
+fn an_unknown_spawn_token_fails_the_import() {
+    let mut files = Files::new();
+    files.wormholes = files.wormholes.replace("\"c13\"", "\"c19\"");
+    let err = files.generate().unwrap_err();
+    assert!(err.to_string().contains("c19"), "{err}");
+}
+
+#[test]
+fn an_unknown_wormhole_in_wanderers_spawn_data_fails_the_import() {
+    let mut files = Files::new();
+    files.wormholes = files.wormholes.replace("\"E175\"", "\"ZZ99\"");
+    let err = files.generate().unwrap_err();
+    assert!(err.to_string().contains("ZZ99"), "{err}");
+}
+
+#[test]
+fn k162_and_types_wanderer_lacks_have_no_spawn_data() {
+    let mut files = Files::new();
+    files.wormholes = files
+        .wormholes
+        .lines()
+        .filter(|line| !line.contains("\"F135\""))
+        .collect();
+    let out = files.generate().unwrap();
+    assert!(
+        out.warnings.iter().any(|w| w.contains("F135")),
+        "{:?}",
+        out.warnings
+    );
+    let sde = Sde::parse(&out.text).unwrap();
+    assert_eq!(sde.spawn_classes(&hole("F135")), None);
+    assert_eq!(sde.spawn_classes(&hole("K162")), None);
+}
+
+#[test]
+fn pochven_statics_come_from_wanderers_triglavian_systems() {
+    let sde = generated();
+    // New Caldari stands in for a Pochven system in the fixtures.
+    assert_eq!(sde.statics_of(SystemId(30_000_145)), [hole("C729")]);
+    assert!(sde.statics_of(SystemId(30_000_144)).is_empty());
+}
+
+#[test]
+fn a_triglavian_system_missing_from_the_sde_fails_the_import() {
+    let mut files = Files::new();
+    files.triglavian = files.triglavian.replace("30000145", "30000999");
+    let err = files.generate().unwrap_err();
+    assert!(err.to_string().contains("30000999"), "{err}");
 }
