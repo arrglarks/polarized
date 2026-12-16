@@ -69,10 +69,13 @@ pub(crate) fn build(
                     let far_end = far_end(state, &homes, s.id, &sig.sig_id);
                     let can_lead_to = (unknown || far_end.is_some())
                         && check_lead_to(state, &sig.key(), None).is_ok();
-                    let (hole_type, class, size) = if unknown {
+                    let (hole_type, class, size, warning) = if unknown {
                         row_known(sig)
                     } else {
-                        (None, None, None)
+                        let warned = claimed_by(state, &sig.key())
+                            .and_then(|id| state.connections.get(&id))
+                            .is_some_and(|c| Warnings::of(state, &as_shown(state, c)).any());
+                        (None, None, None, warned)
                     };
                     SignatureLine {
                         sig_id: sig.sig_id.to_string(),
@@ -87,6 +90,7 @@ pub(crate) fn build(
                         hole_type,
                         class,
                         size,
+                        warning,
                         conflict: conflict(state, &homes, &sig.key()),
                     }
                 })
@@ -481,14 +485,32 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
     // What the pair's facts infer (#259), worked out on read, never written.
     let narrowing = narrow_connection(c, Sde::embedded());
     let size = PairSize::of(c, &narrowing);
+    let warnings = Warnings::new(state, c, &narrowing);
     let [low_end, high_end] = &narrowing.ends;
+    let [low_class, high_class] = warnings.overridden_class;
+    let low_warnings = (warnings.no_type_fits, low_class);
+    let high_warnings = (warnings.no_type_fits, high_class);
     ConnectionLine {
         id: c.id.to_string(),
         a: low.0,
         b: high.0,
         collapsed: c.collapsed.is_some(),
-        a_wormhole: wormhole_line(state, c, low, &c.low_wormhole, high, low_end, size),
-        b_wormhole: wormhole_line(state, c, high, &c.high_wormhole, low, high_end, size),
+        a_wormhole: wormhole_line(
+            state,
+            c,
+            (low, &c.low_wormhole, high),
+            low_end,
+            size,
+            low_warnings,
+        ),
+        b_wormhole: wormhole_line(
+            state,
+            c,
+            (high, &c.high_wormhole, low),
+            high_end,
+            size,
+            high_warnings,
+        ),
         first_seen: c.first_seen.into(),
         reported: Reported {
             eol: c.eol.as_ref().map(eol_report),
@@ -499,7 +521,58 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
         size: size.value,
         size_inferred: size.inferred,
         size_from_hole_type: size.given,
+        overridden_size: size.overridden,
+        warning: warnings.any(),
         eve_scout_entry: entry_of(c).map(|id| id.to_string()),
+    }
+}
+
+/// What can't all be true about connection `c`'s wormhole pair (#261),
+/// shown as warnings and never acted on.
+#[derive(Debug, Clone, Copy)]
+struct Warnings {
+    /// No pair fits (contradiction a).
+    no_type_fits: bool,
+    /// For each end, low then high, the class set by hand on the signature
+    /// claimed there, when the known far system gives a different one
+    /// (contradiction b). A known far system's class beats a hand-set one,
+    /// so a connection's narrowing never takes it.
+    overridden_class: [Option<TargetClass>; 2],
+    /// Whether an entered type overrides the hand-set size (contradiction
+    /// b).
+    overridden_size: bool,
+}
+
+impl Warnings {
+    fn of(state: &MapState, c: &Connection) -> Self {
+        Self::new(state, c, &narrow_connection(c, Sde::embedded()))
+    }
+
+    fn new(state: &MapState, c: &Connection, narrowing: &Narrowing) -> Self {
+        let overridden = |system: SystemId, end: &EndNarrowing| {
+            let sig_id = c.wormhole_in(system)?.sig_id?;
+            let key = SignatureKey {
+                system_id: system,
+                sig_id,
+            };
+            let hand_set = state.signatures.get(&key)?.class?;
+            let given = end.class.filter(|g| g.source == Source::Given)?.value;
+            (hand_set != given).then_some(hand_set)
+        };
+        let [low, high] = &narrowing.ends;
+        Self {
+            no_type_fits: narrowing.no_pair_fits,
+            overridden_class: [overridden(c.id.low(), low), overridden(c.id.high(), high)],
+            // A collapsed connection shows no size, so nothing to clear.
+            overridden_size: narrowing.overridden_size.is_some() && c.collapsed.is_none(),
+        }
+    }
+
+    /// Whether any warning shows: a ⚠ on the line and the claimed rows.
+    fn any(&self) -> bool {
+        self.no_type_fits
+            || self.overridden_size
+            || self.overridden_class.iter().any(Option::is_some)
     }
 }
 
@@ -511,6 +584,8 @@ struct PairSize {
     value: Option<Size>,
     inferred: bool,
     given: bool,
+    /// The hand-set size an entered type overrides (#261).
+    overridden: Option<Size>,
 }
 
 impl PairSize {
@@ -520,6 +595,7 @@ impl PairSize {
                 value: Some(size.value.into()),
                 inferred: size.source == Source::Inferred,
                 given: size.source == Source::Given,
+                overridden: narrowing.overridden_size.map(Size::from),
             },
             None => Self::default(),
         }
@@ -565,7 +641,20 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
                 })
                 .collect()
         }),
+        no_type_fits: narrowing.no_pair_fits,
+        overridden_class: near.overridden_class.map(TargetClass::short_name),
+        overridden_size: narrowing.overridden_size.map(Size::from),
+        warning: has_warning(&narrowing),
     }
+}
+
+/// Whether the facts about narrowed wormhole pair `n` can't all be true
+/// (#261): no pair fits, or a hand-set class or size is overridden by a
+/// value that disagrees. Either shows a ⚠ on its row and its map line.
+fn has_warning(n: &Narrowing) -> bool {
+    n.no_pair_fits
+        || n.overridden_size.is_some()
+        || n.ends.iter().any(|e| e.overridden_class.is_some())
 }
 
 /// The hole type seen on unclaimed wormhole signature `sig`, as its
@@ -576,8 +665,9 @@ fn hole_type(sig: &Signature) -> Option<String> {
 
 /// What the row of unclaimed wormhole signature `sig` lists of its
 /// wormhole (#260): its hole type, class and size, each entered or else
-/// inferred, as its unknown system has them, with no inferred mark.
-fn row_known(sig: &Signature) -> (Option<String>, Option<String>, Option<Size>) {
+/// inferred, as its unknown system has them, with no inferred mark; and
+/// whether it has a warning (#261).
+fn row_known(sig: &Signature) -> (Option<String>, Option<String>, Option<Size>, bool) {
     let narrowing = narrow_signature(sig, Sde::embedded());
     let [near, _] = &narrowing.ends;
     (
@@ -587,6 +677,7 @@ fn row_known(sig: &Signature) -> (Option<String>, Option<String>, Option<Size>) 
             .map(HoleType::to_string),
         near.class.map(|c| c.value.short_name()),
         narrowing.size.map(|s| Size::from(s.value)),
+        has_warning(&narrowing),
     )
 }
 
@@ -622,16 +713,16 @@ fn times(e: polarized_runtime::Estimate) -> EstimateTimes {
 }
 
 /// The wormhole `w` of connection `c` in `system`, whose other end is in
-/// `far`, with what narrowing the pair infers for it (`end`, #259) and the
-/// pair's `size`.
+/// `far`, with what narrowing the pair infers for it (`end`, #259), the
+/// pair's `size`, and its warnings (#261): whether no type fits, and the
+/// hand-set class its claimed signature has overridden.
 fn wormhole_line(
     state: &MapState,
     c: &Connection,
-    system: SystemId,
-    w: &Wormhole,
-    far: SystemId,
+    (system, w, far): (SystemId, &Wormhole, SystemId),
     end: &EndNarrowing,
     size: PairSize,
+    (no_type_fits, overridden_class): (bool, Option<TargetClass>),
 ) -> WormholeLine {
     let sde = Sde::embedded();
     let details = w.hole_type.as_ref().and_then(|t| {
@@ -665,6 +756,9 @@ fn wormhole_line(
         size: size.value,
         size_inferred: size.inferred,
         size_from_hole_type: size.given,
+        no_type_fits,
+        overridden_class: overridden_class.map(TargetClass::short_name),
+        overridden_size: size.overridden,
         details,
         founding: c
             .id

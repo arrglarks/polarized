@@ -31,6 +31,10 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
     size_inferred: false,
     size_from_hole_type: false,
     possible_hole_types: [],
+    no_type_fits: false,
+    overridden_class: null,
+    overridden_size: null,
+    warning: false,
     ...over,
   };
 }

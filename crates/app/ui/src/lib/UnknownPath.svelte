@@ -10,7 +10,7 @@
   } from "@xyflow/svelte";
   import { clock } from "./clock.svelte";
   import type { UnknownPath } from "./flow";
-  import { connectionLabel, lifeState } from "./wormhole";
+  import { connectionLabel, lifeState, warningMark } from "./wormhole";
 
   let {
     id,
@@ -37,6 +37,8 @@
   const life = $derived(lifeState(unknown, clock.now));
   const text = $derived(connectionLabel(unknown, clock.now, { onMap: true }));
   const mass = $derived(unknown.reported.mass?.mass ?? null);
+  // Facts about its wormhole that can't all be true (#261).
+  const mark = $derived(warningMark({ conflict: false, warning: unknown.warning }));
 </script>
 
 <BaseEdge
@@ -44,12 +46,18 @@
   path={geometry[0]}
   class={["unknown-line", "life-" + life, mass && "mass-" + mass.toLowerCase()]}
 />
-{#if text !== ""}
+{#if mark !== "" || text !== ""}
   <EdgeLabel
     x={geometry[1]}
     y={geometry[2]}
     class={["connection-label", "life-" + life]}
   >
-    {text}
+    {#if mark !== ""}<span class="warn-mark">{mark}</span>{#if text !== ""}{" "}{/if}{/if}{text}
   </EdgeLabel>
 {/if}
+
+<style>
+  .warn-mark {
+    color: var(--danger);
+  }
+</style>

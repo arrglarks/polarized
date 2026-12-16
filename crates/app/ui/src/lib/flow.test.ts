@@ -57,6 +57,9 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     size: null,
     size_inferred: false,
     size_from_hole_type: false,
+    no_type_fits: false,
+    overridden_class: null,
+    overridden_size: null,
     conflict: false,
   });
   return {
@@ -72,6 +75,8 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     size: null,
     size_inferred: false,
     size_from_hole_type: false,
+    overridden_size: null,
+    warning: false,
     eve_scout_entry: null,
   };
 }
@@ -179,6 +184,10 @@ describe("unknown systems", () => {
     size_inferred: false,
     size_from_hole_type: false,
     possible_hole_types: [],
+    no_type_fits: false,
+    overridden_class: null,
+    overridden_size: null,
+    warning: false,
   };
   const ghostView: MapView = {
     ...view,

@@ -1075,6 +1075,12 @@ pub struct SignatureLine {
     /// through, as [`UnknownSystem::size`] (#260). `null` for any other
     /// signature; a claimed one shows its size in [`FarEnd::size`].
     pub size: Option<Size>,
+    /// Whether its wormhole has a warning (#261): on an unclaimed
+    /// signature, as [`UnknownSystem::warning`]; on a claimed one, as
+    /// [`ConnectionLine::warning`]. The row shows a ⚠, on its
+    /// first line and on its far end's line. `false` for any other
+    /// signature.
+    pub warning: bool,
     /// For a conflicting claim (spec #100 §9): every visible connection
     /// claiming it, ordered by connection ID, a hole the view merges once.
     /// The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
@@ -1174,6 +1180,24 @@ pub struct UnknownSystem {
     /// the class each leads into, then by code. `null` while a type is
     /// entered or inferred (#258); empty when no type fits.
     pub possible_hole_types: Option<Vec<PossibleHoleType>>,
+    /// Whether no hole type fits what is known (#261, contradiction a),
+    /// such as an `H296` entered in a C3: a warning under the type field.
+    /// Gaps in static data never cause it.
+    pub no_type_fits: bool,
+    /// The class set by hand when it doesn't count because the hole type
+    /// gives a different one (#261, contradiction b): a warning under the
+    /// class field, with "Clear <class>" (`set_signature_class` with
+    /// `null`). `null` otherwise.
+    pub overridden_class: Option<String>,
+    /// The size set by hand when it doesn't count because the hole type
+    /// gives a different one (#261, contradiction b): a warning under the
+    /// size field, with "Clear <size>" (`set_signature_size` with `null`).
+    /// `null` otherwise.
+    pub overridden_size: Option<Size>,
+    /// Whether any of the warnings above shows: the line to the unknown
+    /// system and the signature's row show a ⚠. A warning never blocks an
+    /// edit.
+    pub warning: bool,
 }
 
 /// One of a wormhole's possible hole types (#257), offered as a chip.
@@ -1320,6 +1344,15 @@ pub struct ConnectionLine {
     /// Whether `size` comes from an entered hole type, so it can't be set
     /// by hand: the panel's size control is disabled.
     pub size_from_hole_type: bool,
+    /// The size set by hand when it doesn't count because an entered hole
+    /// type gives a different one (#261, contradiction b): a warning under
+    /// the panel's size control, with "Clear <size>"
+    /// (`set_connection_size` with `null`). `null` otherwise, and once
+    /// collapsed.
+    pub overridden_size: Option<Size>,
+    /// Whether either end has a warning (#261): the line's label shows a ⚠.
+    /// A warning never blocks an edit.
+    pub warning: bool,
     /// The EVE-Scout entry an imported connection came from, such as
     /// `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
     /// blue (spec #131 §12.2), with a Source row in its panel (§12.7).
@@ -1364,6 +1397,19 @@ pub struct WormholeLine {
     /// Whether `size` is given by a hole type, as
     /// [`ConnectionLine::size_from_hole_type`].
     pub size_from_hole_type: bool,
+    /// Whether no pair of hole types fits what is known (#261,
+    /// contradiction a), such as both ends entered as `K162`: the same at
+    /// both ends, a warning under each type field. Gaps in static data
+    /// never cause it.
+    pub no_type_fits: bool,
+    /// The class set by hand on the signature claimed here, when the far
+    /// system's class, which is known and beats it, differs (#261,
+    /// contradiction b): a warning, with "Clear <class>"
+    /// (`set_signature_class` on `sig_id` with `null`). `null` otherwise.
+    pub overridden_class: Option<String>,
+    /// The pair's overridden hand-set size, the same at both ends: as
+    /// [`ConnectionLine::overridden_size`].
+    pub overridden_size: Option<Size>,
     /// What static data says about the hole type. A K162 has no data of its
     /// own, so it shows the other end's lifetime and mass once that end's
     /// type is known, entered or inferred (#259), leading to the other end's

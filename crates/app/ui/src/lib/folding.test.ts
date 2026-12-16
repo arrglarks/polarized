@@ -45,6 +45,9 @@ function link(a: number, b: number): ConnectionLine {
     size: null,
     size_inferred: false,
     size_from_hole_type: false,
+    no_type_fits: false,
+    overridden_class: null,
+    overridden_size: null,
     conflict: false,
   });
   return {
@@ -60,6 +63,8 @@ function link(a: number, b: number): ConnectionLine {
     size: null,
     size_inferred: false,
     size_from_hole_type: false,
+    overridden_size: null,
+    warning: false,
     eve_scout_entry: null,
   };
 }

@@ -43,6 +43,9 @@ function end(conflict: boolean): WormholeLine {
     size: null,
     size_inferred: false,
     size_from_hole_type: false,
+    no_type_fits: false,
+    overridden_class: null,
+    overridden_size: null,
     conflict,
   };
 }
@@ -61,6 +64,8 @@ function line(a: boolean, b: boolean): ConnectionLine {
     size: null,
     size_inferred: false,
     size_from_hole_type: false,
+    overridden_size: null,
+    warning: false,
     eve_scout_entry: null,
   };
 }

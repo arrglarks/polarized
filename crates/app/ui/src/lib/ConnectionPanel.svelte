@@ -15,6 +15,7 @@
   import { checkedText } from "./eveScout";
   import { dropdown } from "./unknown";
   import {
+    NO_TYPE_FITS,
     SIZES,
     connectionLabel,
     eolReportText,
@@ -22,6 +23,7 @@
     lifeState,
     lifetimeText,
     massText,
+    overriddenText,
     toLocalInput,
   } from "./wormhole";
 
@@ -193,6 +195,25 @@
           {/if}
         </div>
       {/if}
+      <!-- A warning (#261) never blocks an edit: it sits under its field. -->
+      {#if w.no_type_fits}
+        <p class="warn" role="alert">⚠ {NO_TYPE_FITS}</p>
+      {/if}
+      {#if w.overridden_class !== null && w.sig_id !== null}
+        {@const handSet = w.overridden_class}
+        {@const sigId = w.sig_id}
+        <p class="warn" role="alert">
+          ⚠ {overriddenText("Class", handSet, w.class)}
+          <button
+            type="button"
+            class="link"
+            onclick={() =>
+              run(() => commands.setSignatureClass(mapId, w.system, sigId, null))}
+          >
+            Clear {handSet}
+          </button>
+        </p>
+      {/if}
       {#if w.founding}
         <p class="hint">Founding signature: change it with “Leads to” on its row.</p>
       {/if}
@@ -233,6 +254,19 @@
         {/each}
       </select>
     </label>
+    {#if line.overridden_size !== null}
+      {@const handSet = line.overridden_size}
+      <p class="warn" role="alert">
+        ⚠ {overriddenText("Size", handSet, line.size)}
+        <button
+          type="button"
+          class="link"
+          onclick={() => run(() => commands.setConnectionSize(mapId, line.id, null))}
+        >
+          Clear {handSet}
+        </button>
+      </p>
+    {/if}
   {/if}
 
   {#if line.eve_scout_entry !== null}
@@ -494,6 +528,13 @@
 
   /* This side's sig is claimed by another connection too (spec #100 §9). */
   .conflict {
+    margin: 0.3rem 0 0;
+    color: var(--danger);
+    font-size: 0.85rem;
+  }
+
+  /* A warning (#261), in the danger colour under its field. */
+  .warn {
     margin: 0.3rem 0 0;
     color: var(--danger);
     font-size: 0.85rem;

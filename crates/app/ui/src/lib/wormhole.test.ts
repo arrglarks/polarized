@@ -10,7 +10,9 @@ import {
   lifetimeText,
   mapLabel,
   massText,
+  overriddenText,
   toLocalInput,
+  warningMark,
 } from "./wormhole";
 
 const H = 60 * 60 * 1000;
@@ -32,6 +34,9 @@ function line(over: Partial<ConnectionLine> = {}): ConnectionLine {
     size: null,
     size_inferred: false,
     size_from_hole_type: false,
+    no_type_fits: false,
+    overridden_class: null,
+    overridden_size: null,
     conflict: false,
   });
   return {
@@ -47,6 +52,8 @@ function line(over: Partial<ConnectionLine> = {}): ConnectionLine {
     size: null,
     size_inferred: false,
     size_from_hole_type: false,
+    overridden_size: null,
+    warning: false,
     eve_scout_entry: null,
     ...over,
   };
@@ -216,5 +223,21 @@ describe("local date inputs", () => {
   test("blank or broken text is no moment", () => {
     expect(fromLocalInput("")).toBeNull();
     expect(fromLocalInput("soon")).toBeNull();
+  });
+});
+
+describe("warnings (#261)", () => {
+  test("an overridden hand-set value names itself and what counts instead", () => {
+    expect(overriddenText("Class", "C5", "C1")).toBe(
+      "Class was set to C5 by hand, but it is C1.",
+    );
+    expect(overriddenText("Size", "S", "L")).toBe("Size was set to S by hand, but it is L.");
+  });
+
+  test("the map line shows one ⚠ for a conflict, a warning or both", () => {
+    expect(warningMark({ conflict: false, warning: false })).toBe("");
+    expect(warningMark({ conflict: true, warning: false })).toBe("⚠");
+    expect(warningMark({ conflict: false, warning: true })).toBe("⚠");
+    expect(warningMark({ conflict: true, warning: true })).toBe("⚠");
   });
 });

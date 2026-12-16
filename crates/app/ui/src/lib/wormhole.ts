@@ -120,6 +120,33 @@ export function lifetimeText(minutes: number): string {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
+/**
+ * The warning under a type field when no hole type fits what is known
+ * (#261, contradiction a), such as an `H296` entered in a C3.
+ */
+export const NO_TYPE_FITS = "No hole type fits what is known.";
+
+/**
+ * The warning under a Class or Size field whose hand-set value doesn't
+ * count, because the hole type or the known far system gives `value`
+ * (#261, contradiction b). The panel offers "Clear <handSet>" beside it.
+ */
+export function overriddenText(
+  field: "Class" | "Size",
+  handSet: string,
+  value: string | null,
+): string {
+  return `${field} was set to ${handSet} by hand, but it is ${value ?? "something else"}.`;
+}
+
+/**
+ * The ⚠ a map line leads with: one for a conflicting claim (spec #100 §9)
+ * or a warning (#261), or both; none otherwise.
+ */
+export function warningMark(line: { conflict: boolean; warning: boolean }): string {
+  return line.conflict || line.warning ? "⚠" : "";
+}
+
 /** An end-of-life stage as the game shows it: `EOL 4h` or `EOL 1h`. */
 export function eolStageText(stage: EolStage): string {
   return stage === "Eol1h" ? "EOL 1h" : "EOL 4h";
