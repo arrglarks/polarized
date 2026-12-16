@@ -11,7 +11,8 @@
   import { clock } from "./clock.svelte";
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
-  import { connectionLabel, lifeState } from "./wormhole";
+  import LineLabelText from "./LineLabelText.svelte";
+  import { lifeState, lineLabel } from "./wormhole";
 
   let {
     id,
@@ -36,11 +37,12 @@
   );
   const line = $derived(data!.line);
   const life = $derived(lifeState(line, clock.now));
-  const text = $derived(connectionLabel(line, clock.now, { onMap: true }));
   const mass = $derived(line.reported.mass?.mass ?? null);
   // A sig on this line is claimed for another connection too (spec #100 §9).
   const conflict = $derived(isConflicted(line));
-  const label = $derived([conflict ? "⚠" : "", text].filter((p) => p !== "").join(" "));
+  // One mark for a conflict or a warning (#261): facts that can't all be
+  // true. The size leads, in the inferred style when inferred (#259).
+  const label = $derived(lineLabel(line, clock.now, { conflict }));
   // An import's label dims with it, and lights up with it on hover or next
   // to the selected system (spec #131 §12.2): labels are drawn apart from
   // their line, so the line's state is carried over.
@@ -56,7 +58,7 @@
   onpointerenter={() => (hovered = true)}
   onpointerleave={() => (hovered = false)}
 />
-{#if label !== ""}
+{#if label !== null}
   <EdgeLabel
     x={geometry[1]}
     y={geometry[2]}
@@ -68,6 +70,6 @@
       lit && "near-selected",
     ]}
   >
-    {label}
+    <LineLabelText {label} />
   </EdgeLabel>
 {/if}

@@ -57,12 +57,20 @@ A stand-in on the map for the far side of a wormhole until someone learns which 
 _Avoid_: Empty system, placeholder node
 
 **Class**:
-The kind of space a wormhole leads into: high-sec, low-sec, null-sec, Pochven, Thera, or a J-space class (C1 to C18). Static data gives it from the hole type, except for a K162; for an unknown system a member can also set it by hand, which counts only while the hole type gives none.
+The kind of space a wormhole leads into: high-sec, low-sec, null-sec, Pochven, Thera, or a J-space class (C1 to C18). Static data gives it from the hole type, except for a K162; for an unknown system a member can also set it by hand, which counts only while the hole type gives none. A known far system's class beats a hand-set one.
 _Avoid_: Leads to (that names the system a wormhole leads to)
 
 **Size**:
-The biggest ships a wormhole lets through, bucketed from its hole type's max jump mass: S (under 62,000,000 kg), M (up to but not including 375,000,000 kg), L (up to but not including 1,000,000,000 kg) or XL (1,000,000,000 kg and over). A connection's size is its non-K162 end's; a K162 has none of its own, and a collapsed connection has none.
+The biggest ships a wormhole lets through, bucketed from its hole type's max jump mass: S (under 62,000,000 kg), M (up to but not including 375,000,000 kg), L (up to but not including 1,000,000,000 kg) or XL (1,000,000,000 kg and over). A connection's size is its non-K162 end's; a K162 has none of its own, and a collapsed connection has none. A member can also set a size by hand, such as from the in-game info; it counts only while the hole type gives none.
 _Avoid_: Class (that is where a wormhole leads), jump class, mass
+
+**Possible hole types**:
+The hole types a wormhole can still be, given what's known about it and its connection.
+_Avoid_: Suggestions, candidates
+
+**Inferred hole type**:
+The only possible hole type left, when exactly one is.
+_Avoid_: Guessed type, auto type
 
 **Signature**:
 A scannable site in a system, identified there by its sig ID (e.g. `ABC-123`); it may turn out to be a wormhole, data, relic, gas, combat or ore site.

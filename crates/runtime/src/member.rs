@@ -11,7 +11,7 @@ use polarized_core::{
     EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, Homes, ImportPlan, LastHome, LedTo,
     Listings, MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope,
     PeerSyncState, Removal, Removed, Repoint, Retirement, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, SkippedLine, System, SystemClasses, SystemId, TargetClass,
+    SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses, SystemId, TargetClass,
     Timestamp, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
     signature_cascade,
 };
@@ -798,6 +798,17 @@ impl Member {
             .await
     }
 
+    /// Sets the size of connection `id`'s wormhole pair by hand (#256):
+    /// see [`MapDocument::set_connection_size`].
+    pub async fn set_connection_size(
+        &self,
+        id: ConnectionId,
+        size: Option<Size>,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_connection_size(id, size))
+            .await
+    }
+
     pub async fn set_first_seen(&self, id: ConnectionId, at: Timestamp) -> Result<(), MemberError> {
         self.edit(move |doc| doc.set_first_seen(id, at)).await
     }
@@ -846,6 +857,17 @@ impl Member {
         class: Option<TargetClass>,
     ) -> Result<(), MemberError> {
         self.edit(move |doc| doc.set_signature_class(&key, class))
+            .await
+    }
+
+    /// Sets the size a member says wormhole signature `key`'s hole is, by
+    /// hand (#256). `None` clears it.
+    pub async fn set_signature_size(
+        &self,
+        key: SignatureKey,
+        size: Option<Size>,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_signature_size(&key, size))
             .await
     }
 
@@ -1103,6 +1125,7 @@ impl Member {
                 updated_at: at,
                 hole_type: None,
                 class: None,
+                size: None,
                 eol: None,
                 mass: None,
             })
@@ -1154,6 +1177,7 @@ impl Member {
                     updated_at: at,
                     hole_type: None,
                     class: None,
+                    size: None,
                     eol: None,
                     mass: None,
                 })?;

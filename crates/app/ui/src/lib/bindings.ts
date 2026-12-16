@@ -160,6 +160,12 @@ export const commands = {
 	 */
 	setHoleType: (mapId: MapId, connection: string, systemId: number, holeType: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_hole_type", { mapId, connection, systemId, holeType }, options),
 	/**
+	 *  Sets the size of `connection`'s wormhole pair (its ID, as in
+	 *  `ConnectionLine::id`) by hand. `null` clears it. It counts only while
+	 *  the hole types give no size.
+	 */
+	setConnectionSize: (mapId: MapId, connection: string, size: Size | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_connection_size", { mapId, connection, size }, options),
+	/**
 	 *  Claims wormhole signature `sig_id` in `system_id` for `connection` (its
 	 *  ID, as in `ConnectionLine::id`), carrying over what was seen on it.
 	 *  `null` or blank un-claims the sig claimed at that end.
@@ -187,6 +193,12 @@ export const commands = {
 	 *  clears it.
 	 */
 	setSignatureClass: (mapId: MapId, systemId: number, sigId: string, targetClass: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_class", { mapId, systemId, sigId, targetClass }, options),
+	/**
+	 *  Sets the size of an unknown system's wormhole (signature `sig_id` in
+	 *  `system_id`) by hand. `null` clears it. It counts only while the hole
+	 *  type gives no size.
+	 */
+	setSignatureSize: (mapId: MapId, systemId: number, sigId: string, size: Size | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_size", { mapId, systemId, sigId, size }, options),
 	/**
 	 *  Records that an unknown system's wormhole (signature `sig_id` in
 	 *  `system_id`) was seen at end-of-life `stage` just now.
@@ -412,17 +424,44 @@ export type ConnectionLine = {
 	/**  What members saw in game, each with when it was reported. */
 	reported: Reported,
 	/**
-	 *  When it should reach end of life and expire, from its hole type and
-	 *  reported state. `null` when collapsed or when nothing is known to go
-	 *  on. The UI counts down to these itself: they don't change as time
-	 *  passes, so time passing never causes a push.
+	 *  When it should reach end of life and expire, from its hole type,
+	 *  entered or inferred (#259), and reported state. `null` when
+	 *  collapsed or when nothing is known to go on. The UI counts down to
+	 *  these itself: they don't change as time passes, so time passing
+	 *  never causes a push.
 	 */
 	estimate: EstimateTimes | null,
 	/**
-	 *  The biggest ships it lets through, from the end that isn't a K162.
-	 *  `null` when collapsed or when no such end's hole type is known.
+	 *  The biggest ships it lets through, from the end that isn't a K162,
+	 *  else one a member set by hand (#256), else one every possible pair
+	 *  agrees on (#259), such as an inferred type's. `null` when collapsed
+	 *  or when nothing gives one.
 	 */
 	size: Size | null,
+	/**
+	 *  Whether `size` is inferred (#259): the line's size label is shown
+	 *  in the inferred style, and it is the default option of the panel's
+	 *  size control, which a member can still set by hand.
+	 */
+	size_inferred: boolean,
+	/**
+	 *  Whether `size` comes from an entered hole type, so it can't be set
+	 *  by hand: the panel's size control is disabled.
+	 */
+	size_given: boolean,
+	/**
+	 *  The size set by hand when it doesn't count because an entered hole
+	 *  type gives a different one (#261, contradiction b): a warning under
+	 *  the panel's size control, with "Clear <size>"
+	 *  (`set_connection_size` with `null`). `null` otherwise, and once
+	 *  collapsed.
+	 */
+	overridden_size: Size | null,
+	/**
+	 *  Whether either end has a warning (#261): the line's label shows a ⚠.
+	 *  A warning never blocks an edit.
+	 */
+	warning: boolean,
 	/**
 	 *  The EVE-Scout entry an imported connection came from, such as
 	 *  `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
@@ -590,10 +629,19 @@ export type EveScoutState =
 export type FarEnd = {
 	/**  The connection, as in [`ConnectionLine::id`]. */
 	connection_id: string,
-	/**  The hole type of this signature's wormhole, such as `N062`, if known. */
+	/**
+	 *  The hole type of this signature's wormhole, such as `N062`, if
+	 *  known: entered, else inferred (#259), shown alike.
+	 */
 	hole_type: string | null,
 	/**  The system the connection leads to. */
 	system: FarSystem,
+	/**
+	 *  The biggest ships the connection lets through, as
+	 *  [`ConnectionLine::size`] (#260). `null` when collapsed or when
+	 *  nothing gives one.
+	 */
+	size: Size | null,
 	/**  The connection is marked collapsed. */
 	collapsed: boolean,
 	/**  The sig ID of the wormhole on the far side, if known. */
@@ -878,6 +926,11 @@ export type MapView = {
 	 */
 	classes: string[],
 	/**
+	 *  The sizes a member can set by hand on an unknown system or a
+	 *  connection (#256), smallest first: `S`, `M`, `L`, `XL`.
+	 */
+	sizes: Size[],
+	/**
 	 *  Each EVE-Scout hub's dead ends, ordered by hub (spec #131 §12.3).
 	 *  Folded into one group card per hub is the shared default, the same
 	 *  for every member; a viewer may unfold one on their own screen only,
@@ -1131,6 +1184,17 @@ export type PolicyName = {
 	name: string | null,
 };
 
+/**  One of a wormhole's possible hole types (#257), offered as a chip. */
+export type PossibleHoleType = {
+	/**  The hole type, such as `N062` or `K162`. */
+	code: string,
+	/**
+	 *  Whether it counts as a static of the wormhole's system (★): one of
+	 *  its statics, or a `K162` a static of the far system could pair with.
+	 */
+	is_static: boolean,
+};
+
 /**
  *  Topic `presence`: who is where in the active map. Our own characters
  *  switched on for it, from ESI polling, and the characters its peers share
@@ -1315,9 +1379,10 @@ export type SignatureLine = {
 	 */
 	eol_reported: EolReport | null,
 	/**
-	 *  For an unclaimed Wormhole-group signature, its hole type, as
-	 *  [`UnknownSystem::hole_type`]: the row shows it as its ghost card
-	 *  does (#175), even once expired. `null` for any other signature; a
+	 *  For an unclaimed Wormhole-group signature, its hole type, entered or
+	 *  else inferred (#260): the row lists what is known of its wormhole,
+	 *  entered and inferred alike, with no inferred mark, even once
+	 *  expired. `null` for any other signature, or when neither is known; a
 	 *  claimed one shows its hole type in [`FarEnd::hole_type`].
 	 */
 	hole_type: string | null,
@@ -1326,6 +1391,19 @@ export type SignatureLine = {
 	 *  into, as [`UnknownSystem::class`]. `null` for any other signature.
 	 */
 	class: string | null,
+	/**
+	 *  For an unclaimed Wormhole-group signature, the biggest ships it lets
+	 *  through, as [`UnknownSystem::size`] (#260). `null` for any other
+	 *  signature; a claimed one shows its size in [`FarEnd::size`].
+	 */
+	size: Size | null,
+	/**
+	 *  Whether its wormhole has a warning (#261): on an unclaimed
+	 *  signature, as [`UnknownSystem::warning`]; on a claimed one, as
+	 *  [`ConnectionLine::warning`]. The row shows one ⚠, on its first
+	 *  line. `false` for any other signature.
+	 */
+	warning: boolean,
 	/**
 	 *  For a conflicting claim (spec #100 §9): every visible connection
 	 *  claiming it, ordered by connection ID, a hole the view merges once.
@@ -1363,7 +1441,8 @@ export type SignaturePrompt = {
 
 /**
  *  The biggest ships a wormhole lets through, bucketed in core from its hole
- *  type's max jump mass. Serialized as shown: `S`, `M`, `L` or `XL`.
+ *  type's max jump mass, or set by hand (#256). Serialized as shown: `S`,
+ *  `M`, `L` or `XL`.
  */
 export type Size = "S" | "M" | "L" | "XL";
 
@@ -1485,24 +1564,37 @@ export type UnknownSystem = {
 	 */
 	hole_type: string | null,
 	/**
+	 *  The hole type inferred while none is entered (#258): the only
+	 *  possible one left. Never written to the map. The panel shows it as
+	 *  the type field's placeholder, so typing a type overrides it, and
+	 *  the ghost card in the inferred style.
+	 */
+	inferred_hole_type: string | null,
+	/**
 	 *  The short class it leads into, as in [`SystemCard::class`]: the
-	 *  hole type's, else one a member set by hand (#171). `null` when
-	 *  neither gives one; a K162 leads back to wherever the hole at the
-	 *  other end came from, so it gives none.
+	 *  hole type's, else one a member set by hand (#171), else one every
+	 *  possible pair agrees on (#258). `null` when nothing gives one.
 	 */
 	class: string | null,
 	/**
-	 *  Whether `class` comes from the hole type, so it can't be set by
-	 *  hand: the panel's class control is disabled.
+	 *  Whether `class` is inferred (#258): shown in the inferred style, and
+	 *  the default option of the panel's class control, which a member can
+	 *  still set by hand.
 	 */
-	class_from_hole_type: boolean,
+	class_inferred: boolean,
+	/**
+	 *  Whether `class` is given, by the hole type (or, at a connection's
+	 *  end, the far system), so it can't be set by hand: the panel's class
+	 *  control is disabled.
+	 */
+	class_given: boolean,
 	/**  When the signature was first added: the wormhole's first seen. */
 	first_seen: UtcMillis,
 	/**
 	 *  When the signature expires: an EOL report's time plus what its stage
 	 *  allows (four hours or one hour) or, with no report, first seen plus
-	 *  its hole type's lifetime (the longest of any type when none is
-	 *  known), exactly (spec #100 §2, ADR 0013). From then on
+	 *  its hole type's lifetime, entered or inferred (#258) (the longest of
+	 *  any type when none is known), exactly (spec #100 §2, ADR 0013). From then on
 	 *  the unknown system is hidden: no ghost card, no line. Like
 	 *  [`EstimateTimes`], the UI compares it with its clock.
 	 */
@@ -1510,16 +1602,59 @@ export type UnknownSystem = {
 	/**  What members saw of the wormhole in game, on the signature. */
 	reported: SeenReports,
 	/**
-	 *  When it should reach end of life and expire, from its hole type and
-	 *  first seen, or a reported end of life, as for a connection. `null`
+	 *  When it should reach end of life and expire, from its hole type,
+	 *  entered or inferred (#258), and first seen, or a reported end of
+	 *  life, as for a connection. `null`
 	 *  when nothing gives anything to go on.
 	 */
 	estimate: EstimateTimes | null,
 	/**
-	 *  The biggest ships it lets through, from the signature's hole type.
-	 *  `null` with no known hole type, or a K162.
+	 *  The biggest ships it lets through: the signature's hole type's,
+	 *  else one a member set by hand (#256), else one every possible pair
+	 *  agrees on (#258). `null` when nothing gives one; a K162 has no size
+	 *  of its own.
 	 */
 	size: Size | null,
+	/**  Whether `size` is inferred (#258), as [`UnknownSystem::class_inferred`]. */
+	size_inferred: boolean,
+	/**
+	 *  Whether `size` comes from the hole type, so it can't be set by
+	 *  hand: the panel's size control is disabled.
+	 */
+	size_given: boolean,
+	/**
+	 *  The hole types the wormhole can still be, given what is known about
+	 *  it (#257), ranked: the system's statics first, then `K162`, then by
+	 *  the class each leads into, then by code. `null` while a type is
+	 *  entered or inferred (#258); empty when no type fits.
+	 */
+	possible_hole_types: PossibleHoleType[] | null,
+	/**
+	 *  Whether no hole type fits what is known (#261, contradiction a),
+	 *  such as an `H296` entered in a C3: a warning under the type field.
+	 *  Gaps in static data never cause it.
+	 */
+	no_type_fits: boolean,
+	/**
+	 *  The class set by hand when it doesn't count because the hole type
+	 *  gives a different one (#261, contradiction b): a warning under the
+	 *  class field, with "Clear <class>" (`set_signature_class` with
+	 *  `null`). `null` otherwise.
+	 */
+	overridden_class: string | null,
+	/**
+	 *  The size set by hand when it doesn't count because the hole type
+	 *  gives a different one (#261, contradiction b): a warning under the
+	 *  size field, with "Clear <size>" (`set_signature_size` with `null`).
+	 *  `null` otherwise.
+	 */
+	overridden_size: Size | null,
+	/**
+	 *  Whether any of the warnings above shows: the line to the unknown
+	 *  system and the signature's row show a ⚠. A warning never blocks an
+	 *  edit.
+	 */
+	warning: boolean,
 };
 
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */
@@ -1534,9 +1669,68 @@ export type WormholeLine = {
 	/**  Such as `H296` or `K162`, if known. */
 	hole_type: string | null,
 	/**
+	 *  The hole type inferred while none is entered (#259): the only
+	 *  possible one left, such as the `K162` at the far end of an `H296`.
+	 *  Never written to the map. The panel shows it as the type field's
+	 *  placeholder, so typing a type overrides it.
+	 */
+	inferred_hole_type: string | null,
+	/**
+	 *  The hole types this end can still be, given what is known about the
+	 *  pair (#259), ranked as [`UnknownSystem::possible_hole_types`]. `null`
+	 *  while a type is entered or inferred; empty when no type fits.
+	 */
+	possible_hole_types: PossibleHoleType[] | null,
+	/**
+	 *  The short class this end leads into, as in [`SystemCard::class`]:
+	 *  the far system's, which is known. `null` when static data doesn't
+	 *  know it.
+	 */
+	class: string | null,
+	/**
+	 *  Whether `class` is inferred, as [`UnknownSystem::class_inferred`].
+	 *  The far system is known, so this is `false` whenever static data
+	 *  knows its class.
+	 */
+	class_inferred: boolean,
+	/**
+	 *  Whether `class` is given, by the far system or the hole type, so it
+	 *  can't be set by hand.
+	 */
+	class_given: boolean,
+	/**  The pair's size, the same at both ends: as [`ConnectionLine::size`]. */
+	size: Size | null,
+	/**  Whether `size` is inferred, as [`ConnectionLine::size_inferred`]. */
+	size_inferred: boolean,
+	/**
+	 *  Whether `size` is given by a hole type, as
+	 *  [`ConnectionLine::size_given`].
+	 */
+	size_given: boolean,
+	/**
+	 *  Whether no pair of hole types fits what is known (#261,
+	 *  contradiction a), such as both ends entered as `K162`: the same at
+	 *  both ends, a warning under each type field. Gaps in static data
+	 *  never cause it.
+	 */
+	no_type_fits: boolean,
+	/**
+	 *  The class set by hand on the signature claimed here, when the far
+	 *  system's class, which is known and beats it, differs (#261,
+	 *  contradiction b): a warning, with "Clear <class>"
+	 *  (`set_signature_class` on `sig_id` with `null`). `null` otherwise.
+	 */
+	overridden_class: string | null,
+	/**
+	 *  The pair's overridden hand-set size, the same at both ends: as
+	 *  [`ConnectionLine::overridden_size`].
+	 */
+	overridden_size: Size | null,
+	/**
 	 *  What static data says about the hole type. A K162 has no data of its
 	 *  own, so it shows the other end's lifetime and mass once that end's
-	 *  type is known, leading to the other end's system.
+	 *  type is known, entered or inferred (#259), leading to the other end's
+	 *  system.
 	 */
 	details: HoleTypeDetails | null,
 	/**

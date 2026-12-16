@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
-import type { UnknownSystem } from "./bindings";
-import { expiredKeys, ghostBadge, ghostType, isExpired, rowHoleType, sameKeys } from "./unknown";
-import { connectionLabel, lifeState } from "./wormhole";
+import type { Size, UnknownSystem } from "./bindings";
+import { expiredKeys, ghostBadge, ghostLine, isExpired, rowKnown, sameKeys } from "./unknown";
+import { connectionLabel, lifeState, lineLabel } from "./wormhole";
 
 const H = 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 11, 7, 12, 0, 0);
@@ -11,60 +11,88 @@ function unknown(over: Partial<UnknownSystem> = {}): UnknownSystem {
     system: 31000007,
     sig_id: "ABC-123",
     hole_type: null,
+    inferred_hole_type: null,
     class: null,
-    class_from_hole_type: false,
+    class_inferred: false,
+    class_given: false,
     first_seen: T0,
     expires_at: T0 + 48 * H,
     reported: { eol: null, mass: null },
     estimate: null,
     size: null,
+    size_inferred: false,
+    size_given: false,
+    possible_hole_types: [],
+    no_type_fits: false,
+    overridden_class: null,
+    overridden_size: null,
+    warning: false,
     ...over,
   };
 }
 
 describe("the ghost card", () => {
+  const plain = (text: string) => ({ text, inferred: false });
+  const inferred = (text: string) => ({ text, inferred: true });
+
   test("shows the class its hole type leads to, or ? without one", () => {
-    expect(ghostBadge(unknown({ hole_type: "H296", class: "C5" }))).toBe("C5");
-    expect(ghostBadge(unknown())).toBe("?");
-    expect(ghostBadge(unknown({ hole_type: "K162" }))).toBe("?");
+    expect(ghostBadge(unknown({ hole_type: "H296", class: "C5" }))).toEqual(plain("C5"));
+    expect(ghostBadge(unknown())).toEqual(plain("?"));
+    expect(ghostBadge(unknown({ hole_type: "K162" }))).toEqual(plain("?"));
   });
 
   test("names the hole type and where it leads on its second line", () => {
-    expect(ghostType(unknown({ hole_type: "H296", class: "C5" }))).toBe("H296 → C5");
-    expect(ghostType(unknown({ hole_type: "K162" }))).toBe("K162");
-    expect(ghostType(unknown())).toBe("type ?");
+    expect(ghostLine(unknown({ hole_type: "H296", class: "C5" }))).toEqual({
+      type: plain("H296"),
+      class: plain("C5"),
+    });
+    expect(ghostLine(unknown({ hole_type: "K162" }))).toEqual({
+      type: plain("K162"),
+      class: null,
+    });
+    expect(ghostLine(unknown())).toEqual({ type: plain("type ?"), class: null });
   });
 
   test("shows a class set by hand like one from the hole type", () => {
-    expect(ghostBadge(unknown({ class: "C3" }))).toBe("C3");
-    expect(ghostType(unknown({ class: "C3" }))).toBe("type ? → C3");
-    expect(ghostType(unknown({ hole_type: "K162", class: "HS" }))).toBe("K162 → HS");
+    expect(ghostBadge(unknown({ class: "C3" }))).toEqual(plain("C3"));
+    expect(ghostLine(unknown({ class: "C3" }))).toEqual({
+      type: plain("type ?"),
+      class: plain("C3"),
+    });
+  });
+
+  test("marks an inferred type and class as inferred (#258)", () => {
+    const u = unknown({ inferred_hole_type: "Q003", class: "NS", class_inferred: true });
+    expect(ghostBadge(u)).toEqual(inferred("NS"));
+    expect(ghostLine(u)).toEqual({ type: inferred("Q003"), class: inferred("NS") });
+  });
+
+  test("marks an inferred class while the type is still unknown", () => {
+    const u = unknown({ class: "Pochven", class_inferred: true });
+    expect(ghostBadge(u)).toEqual(inferred("Pochven"));
+    expect(ghostLine(u)).toEqual({ type: plain("type ?"), class: inferred("Pochven") });
   });
 });
 
 describe("an unclaimed signature's row", () => {
-  const row = (hole_type: string | null, cls: string | null) => ({ hole_type, class: cls });
-
-  test("names the hole type and class as its ghost card does", () => {
-    expect(rowHoleType(row("H296", "C5"))).toBe("H296 → C5");
-    expect(rowHoleType(row(null, "C3"))).toBe("type ? → C3");
-    expect(rowHoleType(row("K162", null))).toBe("K162");
+  const row = (hole_type: string | null, cls: string | null, size: Size | null = null) => ({
+    hole_type,
+    class: cls,
+    size,
   });
 
-  test("says nothing when neither is known", () => {
-    expect(rowHoleType(row(null, null))).toBeNull();
+  test("lists the known type, class and size in plain text", () => {
+    expect(rowKnown(row("H296", "C5", "XL"))).toBe("H296 → C5 · XL");
+    expect(rowKnown(row("K162", null))).toBe("K162");
+    expect(rowKnown(row(null, null, "L"))).toBe("L");
   });
 
-  test("agrees with the ghost card", () => {
-    for (const [hole_type, cls] of [
-      ["H296", "C5"],
-      [null, "C3"],
-      ["K162", null],
-    ] as const) {
-      expect(rowHoleType(row(hole_type, cls))).toBe(
-        ghostType(unknown({ hole_type, class: cls })),
-      );
-    }
+  test("never says type ? for a type that isn't known", () => {
+    expect(rowKnown(row(null, "C3", "M"))).toBe("→ C3 · M");
+  });
+
+  test("says nothing when nothing is known", () => {
+    expect(rowKnown(row(null, null))).toBeNull();
   });
 });
 
@@ -87,24 +115,47 @@ describe("the line to an unknown system", () => {
       estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
-    expect(connectionLabel(u, T0 + 15 * H, { onMap: true })).toBe("reduced");
-    expect(connectionLabel(u, T0 + 19 * H, { onMap: true })).toBe("reduced");
+    expect(connectionLabel(u, T0 + 15 * H)).toBe("reduced");
+    expect(lineLabel(u, T0 + 19 * H)?.rest).toBe("reduced");
     expect(connectionLabel(u, T0 + 19 * H)).toBe("reduced");
   });
 
   test("on the map, starts with its signature's size", () => {
+    const xl = { text: "XL", inferred: false };
     const u = unknown({ hole_type: "H296", size: "XL" });
-    expect(connectionLabel(u, T0, { onMap: true })).toBe("XL");
+    expect(lineLabel(u, T0)).toEqual({ mark: "", size: xl, rest: "" });
     const reduced = unknown({
       size: "XL",
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
-    expect(connectionLabel(reduced, T0, { onMap: true })).toBe("XL · reduced");
+    expect(lineLabel(reduced, T0)).toEqual({ mark: "", size: xl, rest: "reduced" });
+  });
+
+  test("on the map, shows an inferred size in the inferred style (#258)", () => {
+    const u = unknown({
+      size: "L",
+      size_inferred: true,
+      reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
+    });
+    expect(lineLabel(u, T0)).toEqual({
+      mark: "",
+      size: { text: "L", inferred: true },
+      rest: "reduced",
+    });
+    expect(lineLabel(unknown({ size: "XL", hole_type: "H296" }), T0)?.size).toEqual({
+      text: "XL",
+      inferred: false,
+    });
+  });
+
+  test("on the map, leads with a ⚠ for a warning (#261)", () => {
+    expect(lineLabel(unknown({ warning: true }), T0)).toEqual({ mark: "⚠", size: null, rest: "" });
   });
 
   test("has no label with nothing to go on", () => {
     expect(lifeState(unknown(), T0)).toBe("unknown");
     expect(connectionLabel(unknown(), T0)).toBe("");
+    expect(lineLabel(unknown(), T0)).toBeNull();
   });
 });
 

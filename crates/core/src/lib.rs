@@ -55,6 +55,10 @@ pub use hole::{
     with_merged_twin, with_merged_twins,
 };
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
+pub use narrowing::{
+    EndFacts, EndNarrowing, Narrowing, PairFacts, Possible, Provenance, Resolved, narrow,
+    narrow_connection, narrow_signature,
+};
 pub use policy::{AccessPolicy, InvalidAccessPolicy};
 pub use scan::{
     ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,
@@ -67,10 +71,9 @@ pub use unknown::{
     jump_candidates, unknown_systems,
 };
 pub use wormhole::{
-    EOL_4H_LIFETIME, Estimate, GateGraph, HoleTypeInfo, HoleTypes, LifeStatus, Size, Space,
-    SystemClasses, TargetClass, classify, connection_size, effective_class, estimate,
+    EOL_4H_LIFETIME, Estimate, GateGraph, HoleSpawns, HoleTypeInfo, HoleTypes, LifeStatus, Size,
+    Space, SpawnClass, SystemClasses, TargetClass, classify, connection_size, estimate,
     hole_type_class, pair_info, should_map_jump, signature_estimate, signature_expires_at,
-    signature_size,
 };
 
 pub mod actor;
@@ -80,6 +83,7 @@ pub mod document;
 pub mod eve_scout;
 pub mod hole;
 pub mod map;
+pub mod narrowing;
 pub mod policy;
 pub mod scan;
 pub mod signature;

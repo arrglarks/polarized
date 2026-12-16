@@ -1,30 +1,59 @@
 /**
  * What an unknown system's ghost card shows (spec #100 §3.1). Rust resolves
- * its class, from the hole type or set by hand (ADR 0008, #171); this only
- * picks the text.
+ * its class, from the hole type, set by hand or inferred (ADR 0008, #171,
+ * #258); this only picks the text.
  */
 import type { SignatureLine, UnknownSystem } from "./bindings";
 import { unknownKey } from "./layout";
 
-/** The badge: the class it leads into, or `?` if not known. */
-export function ghostBadge(u: UnknownSystem): string {
-  return u.class ?? "?";
-}
+/**
+ * A value the map shows, and whether it is inferred (#258): an inferred
+ * one is shown in the inferred style, italic with a dotted underline, and
+ * never with the word "inferred".
+ */
+export type Shown = { text: string; inferred: boolean };
 
-/** The second line: the hole type (or `type ?`), then `→ <class>` if known. */
-export function ghostType(u: Pick<UnknownSystem, "hole_type" | "class">): string {
-  const type = u.hole_type ?? "type ?";
-  return u.class === null ? type : `${type} → ${u.class}`;
+/** The badge: the class it leads into, or `?` if not known. */
+export function ghostBadge(u: UnknownSystem): Shown {
+  return u.class === null ? plain("?") : { text: u.class, inferred: u.class_inferred };
 }
 
 /**
- * What an unclaimed signature's row shows of its unknown system (#175): its
- * ghost card's second line, so it can still be read once the ghost is gone
- * (expired). `null` when neither the hole type nor the class is known, as a
- * bare `type ?` adds nothing to a row that already says "Wormhole".
+ * The ghost card's second line: the hole type, entered or inferred (or
+ * `type ?`), then `→ <class>` if known.
  */
-export function rowHoleType(sig: Pick<SignatureLine, "hole_type" | "class">): string | null {
-  return sig.hole_type === null && sig.class === null ? null : ghostType(sig);
+export function ghostLine(u: UnknownSystem): { type: Shown; class: Shown | null } {
+  const type =
+    u.hole_type !== null
+      ? plain(u.hole_type)
+      : u.inferred_hole_type !== null
+        ? { text: u.inferred_hole_type, inferred: true }
+        : plain("type ?");
+  return {
+    type,
+    class: u.class === null ? null : { text: u.class, inferred: u.class_inferred },
+  };
+}
+
+function plain(text: string): Shown {
+  return { text, inferred: false };
+}
+
+/**
+ * What an unclaimed signature's row lists of its wormhole (#260), so it can
+ * still be read once its ghost is gone (expired): only what is known, the
+ * hole type, `→ <class>` and size, in plain text (Rust sends entered and
+ * inferred alike). `null` when nothing is known, so the row has no second
+ * line.
+ */
+export function rowKnown(
+  sig: Pick<SignatureLine, "hole_type" | "class" | "size">,
+): string | null {
+  const head = [sig.hole_type, sig.class === null ? null : `→ ${sig.class}`]
+    .filter((p) => p !== null)
+    .join(" ");
+  const text = [head || null, sig.size].filter((p) => p !== null).join(" · ");
+  return text === "" ? null : text;
 }
 
 /**

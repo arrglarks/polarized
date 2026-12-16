@@ -824,6 +824,9 @@ pub struct MapView {
     /// in the order offered, as in [`SystemCard::class`]: `HS`, `LS`, `NS`,
     /// `Pochven`, `Thera`, then `C1` to `C6` and `C13` to `C18`.
     pub classes: Vec<String>,
+    /// The sizes a member can set by hand on an unknown system or a
+    /// connection (#256), smallest first: `S`, `M`, `L`, `XL`.
+    pub sizes: Vec<Size>,
     /// Each EVE-Scout hub's dead ends, ordered by hub (spec #131 §12.3).
     /// Folded into one group card per hub is the shared default, the same
     /// for every member; a viewer may unfold one on their own screen only,
@@ -1062,14 +1065,24 @@ pub struct SignatureLine {
     /// names its stage and offers to clear it (#113), even once expired, as
     /// its unknown system can no longer be opened. `null` otherwise.
     pub eol_reported: Option<EolReport>,
-    /// For an unclaimed Wormhole-group signature, its hole type, as
-    /// [`UnknownSystem::hole_type`]: the row shows it as its ghost card
-    /// does (#175), even once expired. `null` for any other signature; a
+    /// For an unclaimed Wormhole-group signature, its hole type, entered or
+    /// else inferred (#260): the row lists what is known of its wormhole,
+    /// entered and inferred alike, with no inferred mark, even once
+    /// expired. `null` for any other signature, or when neither is known; a
     /// claimed one shows its hole type in [`FarEnd::hole_type`].
     pub hole_type: Option<String>,
     /// For an unclaimed Wormhole-group signature, the short class it leads
     /// into, as [`UnknownSystem::class`]. `null` for any other signature.
     pub class: Option<String>,
+    /// For an unclaimed Wormhole-group signature, the biggest ships it lets
+    /// through, as [`UnknownSystem::size`] (#260). `null` for any other
+    /// signature; a claimed one shows its size in [`FarEnd::size`].
+    pub size: Option<Size>,
+    /// Whether its wormhole has a warning (#261): on an unclaimed
+    /// signature, as [`UnknownSystem::warning`]; on a claimed one, as
+    /// [`ConnectionLine::warning`]. The row shows one ⚠, on its first
+    /// line. `false` for any other signature.
+    pub warning: bool,
     /// For a conflicting claim (spec #100 §9): every visible connection
     /// claiming it, ordered by connection ID, a hole the view merges once.
     /// The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
@@ -1091,10 +1104,15 @@ pub struct Claimant {
 pub struct FarEnd {
     /// The connection, as in [`ConnectionLine::id`].
     pub connection_id: String,
-    /// The hole type of this signature's wormhole, such as `N062`, if known.
+    /// The hole type of this signature's wormhole, such as `N062`, if
+    /// known: entered, else inferred (#259), shown alike.
     pub hole_type: Option<String>,
     /// The system the connection leads to.
     pub system: FarSystem,
+    /// The biggest ships the connection lets through, as
+    /// [`ConnectionLine::size`] (#260). `null` when collapsed or when
+    /// nothing gives one.
+    pub size: Option<Size>,
     /// The connection is marked collapsed.
     pub collapsed: bool,
     /// The sig ID of the wormhole on the far side, if known.
@@ -1116,32 +1134,82 @@ pub struct UnknownSystem {
     /// The hole type seen on the signature, such as `H296` or `K162`, if
     /// any.
     pub hole_type: Option<String>,
+    /// The hole type inferred while none is entered (#258): the only
+    /// possible one left. Never written to the map. The panel shows it as
+    /// the type field's placeholder, so typing a type overrides it, and
+    /// the ghost card in the inferred style.
+    pub inferred_hole_type: Option<String>,
     /// The short class it leads into, as in [`SystemCard::class`]: the
-    /// hole type's, else one a member set by hand (#171). `null` when
-    /// neither gives one; a K162 leads back to wherever the hole at the
-    /// other end came from, so it gives none.
+    /// hole type's, else one a member set by hand (#171), else one every
+    /// possible pair agrees on (#258). `null` when nothing gives one.
     pub class: Option<String>,
-    /// Whether `class` comes from the hole type, so it can't be set by
-    /// hand: the panel's class control is disabled.
-    pub class_from_hole_type: bool,
+    /// Whether `class` is inferred (#258): shown in the inferred style, and
+    /// the default option of the panel's class control, which a member can
+    /// still set by hand.
+    pub class_inferred: bool,
+    /// Whether `class` is given, by the hole type (or, at a connection's
+    /// end, the far system), so it can't be set by hand: the panel's class
+    /// control is disabled.
+    pub class_given: bool,
     /// When the signature was first added: the wormhole's first seen.
     pub first_seen: UtcMillis,
     /// When the signature expires: an EOL report's time plus what its stage
     /// allows (four hours or one hour) or, with no report, first seen plus
-    /// its hole type's lifetime (the longest of any type when none is
-    /// known), exactly (spec #100 §2, ADR 0013). From then on
+    /// its hole type's lifetime, entered or inferred (#258) (the longest of
+    /// any type when none is known), exactly (spec #100 §2, ADR 0013). From then on
     /// the unknown system is hidden: no ghost card, no line. Like
     /// [`EstimateTimes`], the UI compares it with its clock.
     pub expires_at: UtcMillis,
     /// What members saw of the wormhole in game, on the signature.
     pub reported: SeenReports,
-    /// When it should reach end of life and expire, from its hole type and
-    /// first seen, or a reported end of life, as for a connection. `null`
+    /// When it should reach end of life and expire, from its hole type,
+    /// entered or inferred (#258), and first seen, or a reported end of
+    /// life, as for a connection. `null`
     /// when nothing gives anything to go on.
     pub estimate: Option<EstimateTimes>,
-    /// The biggest ships it lets through, from the signature's hole type.
-    /// `null` with no known hole type, or a K162.
+    /// The biggest ships it lets through: the signature's hole type's,
+    /// else one a member set by hand (#256), else one every possible pair
+    /// agrees on (#258). `null` when nothing gives one; a K162 has no size
+    /// of its own.
     pub size: Option<Size>,
+    /// Whether `size` is inferred (#258), as [`UnknownSystem::class_inferred`].
+    pub size_inferred: bool,
+    /// Whether `size` comes from the hole type, so it can't be set by
+    /// hand: the panel's size control is disabled.
+    pub size_given: bool,
+    /// The hole types the wormhole can still be, given what is known about
+    /// it (#257), ranked: the system's statics first, then `K162`, then by
+    /// the class each leads into, then by code. `null` while a type is
+    /// entered or inferred (#258); empty when no type fits.
+    pub possible_hole_types: Option<Vec<PossibleHoleType>>,
+    /// Whether no hole type fits what is known (#261, contradiction a),
+    /// such as an `H296` entered in a C3: a warning under the type field.
+    /// Gaps in static data never cause it.
+    pub no_type_fits: bool,
+    /// The class set by hand when it doesn't count because the hole type
+    /// gives a different one (#261, contradiction b): a warning under the
+    /// class field, with "Clear <class>" (`set_signature_class` with
+    /// `null`). `null` otherwise.
+    pub overridden_class: Option<String>,
+    /// The size set by hand when it doesn't count because the hole type
+    /// gives a different one (#261, contradiction b): a warning under the
+    /// size field, with "Clear <size>" (`set_signature_size` with `null`).
+    /// `null` otherwise.
+    pub overridden_size: Option<Size>,
+    /// Whether any of the warnings above shows: the line to the unknown
+    /// system and the signature's row show a ⚠. A warning never blocks an
+    /// edit.
+    pub warning: bool,
+}
+
+/// One of a wormhole's possible hole types (#257), offered as a chip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PossibleHoleType {
+    /// The hole type, such as `N062` or `K162`.
+    pub code: String,
+    /// Whether it counts as a static of the wormhole's system (★): one of
+    /// its statics, or a `K162` a static of the far system could pair with.
+    pub is_static: bool,
 }
 
 /// What members reported of a wormhole that nobody has jumped through yet.
@@ -1260,14 +1328,33 @@ pub struct ConnectionLine {
     pub first_seen: UtcMillis,
     /// What members saw in game, each with when it was reported.
     pub reported: Reported,
-    /// When it should reach end of life and expire, from its hole type and
-    /// reported state. `null` when collapsed or when nothing is known to go
-    /// on. The UI counts down to these itself: they don't change as time
-    /// passes, so time passing never causes a push.
+    /// When it should reach end of life and expire, from its hole type,
+    /// entered or inferred (#259), and reported state. `null` when
+    /// collapsed or when nothing is known to go on. The UI counts down to
+    /// these itself: they don't change as time passes, so time passing
+    /// never causes a push.
     pub estimate: Option<EstimateTimes>,
-    /// The biggest ships it lets through, from the end that isn't a K162.
-    /// `null` when collapsed or when no such end's hole type is known.
+    /// The biggest ships it lets through, from the end that isn't a K162,
+    /// else one a member set by hand (#256), else one every possible pair
+    /// agrees on (#259), such as an inferred type's. `null` when collapsed
+    /// or when nothing gives one.
     pub size: Option<Size>,
+    /// Whether `size` is inferred (#259): the line's size label is shown
+    /// in the inferred style, and it is the default option of the panel's
+    /// size control, which a member can still set by hand.
+    pub size_inferred: bool,
+    /// Whether `size` comes from an entered hole type, so it can't be set
+    /// by hand: the panel's size control is disabled.
+    pub size_given: bool,
+    /// The size set by hand when it doesn't count because an entered hole
+    /// type gives a different one (#261, contradiction b): a warning under
+    /// the panel's size control, with "Clear <size>"
+    /// (`set_connection_size` with `null`). `null` otherwise, and once
+    /// collapsed.
+    pub overridden_size: Option<Size>,
+    /// Whether either end has a warning (#261): the line's label shows a ⚠.
+    /// A warning never blocks an edit.
+    pub warning: bool,
     /// The EVE-Scout entry an imported connection came from, such as
     /// `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
     /// blue (spec #131 §12.2), with a Source row in its panel (§12.7).
@@ -1285,9 +1372,50 @@ pub struct WormholeLine {
     pub sig_id: Option<String>,
     /// Such as `H296` or `K162`, if known.
     pub hole_type: Option<String>,
+    /// The hole type inferred while none is entered (#259): the only
+    /// possible one left, such as the `K162` at the far end of an `H296`.
+    /// Never written to the map. The panel shows it as the type field's
+    /// placeholder, so typing a type overrides it.
+    pub inferred_hole_type: Option<String>,
+    /// The hole types this end can still be, given what is known about the
+    /// pair (#259), ranked as [`UnknownSystem::possible_hole_types`]. `null`
+    /// while a type is entered or inferred; empty when no type fits.
+    pub possible_hole_types: Option<Vec<PossibleHoleType>>,
+    /// The short class this end leads into, as in [`SystemCard::class`]:
+    /// the far system's, which is known. `null` when static data doesn't
+    /// know it.
+    pub class: Option<String>,
+    /// Whether `class` is inferred, as [`UnknownSystem::class_inferred`].
+    /// The far system is known, so this is `false` whenever static data
+    /// knows its class.
+    pub class_inferred: bool,
+    /// Whether `class` is given, by the far system or the hole type, so it
+    /// can't be set by hand.
+    pub class_given: bool,
+    /// The pair's size, the same at both ends: as [`ConnectionLine::size`].
+    pub size: Option<Size>,
+    /// Whether `size` is inferred, as [`ConnectionLine::size_inferred`].
+    pub size_inferred: bool,
+    /// Whether `size` is given by a hole type, as
+    /// [`ConnectionLine::size_given`].
+    pub size_given: bool,
+    /// Whether no pair of hole types fits what is known (#261,
+    /// contradiction a), such as both ends entered as `K162`: the same at
+    /// both ends, a warning under each type field. Gaps in static data
+    /// never cause it.
+    pub no_type_fits: bool,
+    /// The class set by hand on the signature claimed here, when the far
+    /// system's class, which is known and beats it, differs (#261,
+    /// contradiction b): a warning, with "Clear <class>"
+    /// (`set_signature_class` on `sig_id` with `null`). `null` otherwise.
+    pub overridden_class: Option<String>,
+    /// The pair's overridden hand-set size, the same at both ends: as
+    /// [`ConnectionLine::overridden_size`].
+    pub overridden_size: Option<Size>,
     /// What static data says about the hole type. A K162 has no data of its
     /// own, so it shows the other end's lifetime and mass once that end's
-    /// type is known, leading to the other end's system.
+    /// type is known, entered or inferred (#259), leading to the other end's
+    /// system.
     pub details: Option<HoleTypeDetails>,
     /// Whether this end holds the signature the connection was founded on
     /// (ADR 0010): its sig is read-only here, re-pointed with "Leads to".
@@ -1318,8 +1446,9 @@ pub struct HoleTypeDetails {
 }
 
 /// The biggest ships a wormhole lets through, bucketed in core from its hole
-/// type's max jump mass. Serialized as shown: `S`, `M`, `L` or `XL`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+/// type's max jump mass, or set by hand (#256). Serialized as shown: `S`,
+/// `M`, `L` or `XL`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub enum Size {
     S,
     M,
@@ -1335,6 +1464,17 @@ impl From<polarized_runtime::Size> for Size {
             polarized_runtime::Size::M => Self::M,
             polarized_runtime::Size::L => Self::L,
             polarized_runtime::Size::Xl => Self::Xl,
+        }
+    }
+}
+
+impl From<Size> for polarized_runtime::Size {
+    fn from(size: Size) -> Self {
+        match size {
+            Size::S => Self::S,
+            Size::M => Self::M,
+            Size::L => Self::L,
+            Size::Xl => Self::Xl,
         }
     }
 }

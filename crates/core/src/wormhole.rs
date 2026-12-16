@@ -3,7 +3,10 @@
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use crate::connection::{Connection, EolStage, HoleType, Report};
+use crate::narrowing::{Narrowing, narrow_connection, narrow_signature};
 use crate::signature::Signature;
 use crate::system::SystemId;
 use crate::time::Timestamp;
@@ -121,8 +124,9 @@ pub struct HoleTypeInfo {
 }
 
 /// The biggest ships a wormhole lets through, bucketed from its hole type's
-/// max jump mass. How players talk about a hole's size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// max jump mass. How players talk about a hole's size. A member can also
+/// set it by hand (#256); it is stored by its [`Size::short_name`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Size {
     /// Under 62,000,000 kg: frigates and destroyers.
     S,
@@ -145,6 +149,26 @@ impl Size {
             375_000_000..1_000_000_000 => Self::L,
             1_000_000_000.. => Self::Xl,
         }
+    }
+
+    /// Every size, smallest first.
+    pub fn all() -> [Self; 4] {
+        [Self::S, Self::M, Self::L, Self::Xl]
+    }
+
+    /// How players write it: `S`, `M`, `L` or `XL`.
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Self::S => "S",
+            Self::M => "M",
+            Self::L => "L",
+            Self::Xl => "XL",
+        }
+    }
+
+    /// The size whose [`short_name`](Self::short_name) is `text`, if any.
+    pub fn from_short_name(text: &str) -> Option<Self> {
+        Self::all().into_iter().find(|s| s.short_name() == text)
     }
 }
 
@@ -169,6 +193,31 @@ pub trait SystemClasses {
     /// The class wormholes into `system` are typed by, or `None` if it isn't
     /// known.
     fn class_of(&self, system: SystemId) -> Option<TargetClass>;
+}
+
+/// A class of system a wormhole type can spawn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SpawnClass {
+    pub class: TargetClass,
+    /// Only in the shattered systems of this class, such as U210 in a
+    /// shattered C4. Those systems list such types among their statics.
+    pub shattered_only: bool,
+}
+
+/// Where wormholes spawn, from static data: each type's spawn classes and
+/// each system's statics.
+pub trait HoleSpawns {
+    /// Every wormhole type static data knows, K162 included.
+    fn hole_type_codes(&self) -> Vec<HoleType>;
+
+    /// The classes of system `hole_type` can spawn in, or `None` when there
+    /// is no spawn data for it: K162, a type the data sources lack, or an
+    /// unknown type.
+    fn spawn_classes(&self, hole_type: &HoleType) -> Option<Vec<SpawnClass>>;
+
+    /// The static wormholes of `system`. Empty when it has none or none are
+    /// known.
+    fn statics_of(&self, system: SystemId) -> Vec<HoleType>;
 }
 
 /// How long a wormhole at end of life has left at most, a fixed game fact
@@ -237,19 +286,44 @@ pub struct Estimate {
 /// makes the connection EOL 4h from the report on and EOL 1h from three hours
 /// after it, and an EOL 1h report makes it EOL 1h from the report on.
 ///
+/// The hole type's lifetime is the pair's ([`pair_info`]): from an entered
+/// type, else one inferred at either end (#259).
+///
 /// Returns `None` for a collapsed connection, which has no estimate, and when
 /// neither a known hole type nor a reported end of life gives anything to go
 /// on.
 pub fn estimate(
     connection: &Connection,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    now: Timestamp,
+) -> Option<Estimate> {
+    let lifetime = pair_info(connection, data).map(|info| info.lifetime);
+    estimate_with(connection, lifetime, now)
+}
+
+/// [`estimate`] from what was seen on the connection alone, with nothing
+/// inferred: from its entered types. EVE-Scout's import judges expiry by it,
+/// as possible hole types stay out of imports (spec #254).
+pub(crate) fn seen_estimate(
+    connection: &Connection,
     hole_types: &impl HoleTypes,
+    now: Timestamp,
+) -> Option<Estimate> {
+    let lifetime = seen_pair_info(connection, hole_types).map(|info| info.lifetime);
+    estimate_with(connection, lifetime, now)
+}
+
+/// The estimate of `connection` living `lifetime`, if that is known.
+fn estimate_with(
+    connection: &Connection,
+    lifetime: Option<Duration>,
     now: Timestamp,
 ) -> Option<Estimate> {
     if connection.is_collapsed() {
         return None;
     }
     estimate_from(
-        lifetime(connection, hole_types),
+        lifetime,
         connection.first_seen,
         connection.eol.as_ref(),
         now,
@@ -258,24 +332,19 @@ pub fn estimate(
 
 /// Estimates the end of life and expiry of the wormhole an unclaimed
 /// signature stands for, as of `now`, the way [`estimate`] does for a
-/// connection: from its hole type's lifetime counted from the signature's
-/// first seen (`created_at`), and from a reported end of life.
+/// connection: from its pair's lifetime counted from the signature's first
+/// seen (`created_at`), and from a reported end of life.
 ///
-/// A K162's lifetime is the unknown hole's at the other end, so a K162
-/// gives nothing to go on. Returns `None` when nothing does.
+/// The lifetime is that of the pair's type that isn't a K162: the entered
+/// type, else the inferred one at either end (#258). Returns `None` when
+/// nothing gives anything to go on.
 pub fn signature_estimate(
     signature: &Signature,
-    hole_types: &impl HoleTypes,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
     now: Timestamp,
 ) -> Option<Estimate> {
-    let lifetime = own_info(signature.hole_type.as_ref(), hole_types).map(|info| info.lifetime);
+    let lifetime = signature_pair_info(signature, data).map(|info| info.lifetime);
     estimate_from(lifetime, signature.created_at, signature.eol.as_ref(), now)
-}
-
-/// The size of an unclaimed wormhole signature's hole, from its hole type.
-/// `None` with no known type, or a K162, which has no size of its own.
-pub fn signature_size(signature: &Signature, hole_types: &impl HoleTypes) -> Option<Size> {
-    own_info(signature.hole_type.as_ref(), hole_types).map(|info| info.size())
 }
 
 /// What static data says about `hole_type` itself: `None` for a K162, whose
@@ -286,9 +355,47 @@ fn own_info(hole_type: Option<&HoleType>, hole_types: &impl HoleTypes) -> Option
         .and_then(|t| hole_types.lookup(t))
 }
 
-/// The class wormhole signature `signature` leads into (#171): its hole
-/// type's ([`hole_type_class`]), else the class a member set by hand.
-pub fn effective_class(signature: &Signature, hole_types: &impl HoleTypes) -> Option<TargetClass> {
+/// What static data says about the pair an unclaimed wormhole signature
+/// stands for, from its type that isn't a K162: the entered type, else the
+/// one inferred at the signature's end, else the one inferred at the far
+/// end (#258). Nothing inferred is written; it is worked out on read.
+fn signature_pair_info(
+    signature: &Signature,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Option<HoleTypeInfo> {
+    entered_else_inferred(
+        [signature.hole_type.as_ref()],
+        || narrow_signature(signature, data),
+        data,
+    )
+}
+
+/// What static data says about a pair's type that isn't a K162: the first
+/// such type in `entered`, else the first one `narrowing` infers, at end 0
+/// then end 1. `narrowing` is worked out only when no entered type gives
+/// anything, and nothing inferred is written.
+fn entered_else_inferred<'a>(
+    entered: impl IntoIterator<Item = Option<&'a HoleType>>,
+    narrowing: impl FnOnce() -> Narrowing,
+    data: &impl HoleTypes,
+) -> Option<HoleTypeInfo> {
+    entered
+        .into_iter()
+        .find_map(|t| own_info(t, data))
+        .or_else(|| {
+            narrowing()
+                .ends
+                .iter()
+                .find_map(|end| own_info(end.inferred.as_ref(), data))
+        })
+}
+
+/// The class signature `signature` leads into from what was seen on it
+/// alone, with nothing inferred: its hole type's, else one set by hand.
+pub(crate) fn seen_class(
+    signature: &Signature,
+    hole_types: &impl HoleTypes,
+) -> Option<TargetClass> {
     hole_type_class(signature, hole_types).or(signature.class)
 }
 
@@ -307,16 +414,38 @@ pub fn hole_type_class(signature: &Signature, hole_types: &impl HoleTypes) -> Op
 /// signature is expired and its unknown system hidden (spec #100 §2). An EOL
 /// report sets it: the report's time plus its stage's lifetime
 /// ([`EolStage::lifetime`]), whatever the hole type (ADR 0013). With no
-/// report, it is the signature's first seen (`created_at`) plus its hole
-/// type's lifetime, or plus the longest lifetime of any type when no type is
-/// known (a K162 counts as none). Exact, with no early margin. It is worked
-/// out on read; nothing is stored.
-pub fn signature_expires_at(signature: &Signature, hole_types: &impl HoleTypes) -> Timestamp {
+/// report, it is the signature's first seen (`created_at`) plus its pair's
+/// lifetime, from the entered or an inferred type (#258) as for
+/// [`signature_estimate`], or plus the longest lifetime of any type when
+/// none gives one. Exact, with no early margin. It is worked out on read;
+/// nothing is stored.
+pub fn signature_expires_at(
+    signature: &Signature,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Timestamp {
+    expires_at_with(signature, signature_pair_info(signature, data), data)
+}
+
+/// When signature `signature` expires from what was seen on it alone, with
+/// nothing inferred: as [`signature_expires_at`], from its entered type.
+pub(crate) fn seen_expires_at(signature: &Signature, hole_types: &impl HoleTypes) -> Timestamp {
+    expires_at_with(
+        signature,
+        own_info(signature.hole_type.as_ref(), hole_types),
+        hole_types,
+    )
+}
+
+/// When signature `signature` expires, with `info` its pair's type.
+fn expires_at_with(
+    signature: &Signature,
+    info: Option<HoleTypeInfo>,
+    hole_types: &impl HoleTypes,
+) -> Timestamp {
     if let Some(report) = &signature.eol {
         return report_expires_at(report);
     }
-    let lifetime = own_info(signature.hole_type.as_ref(), hole_types)
-        .map_or_else(|| hole_types.longest_lifetime(), |info| info.lifetime);
+    let lifetime = info.map_or_else(|| hole_types.longest_lifetime(), |info| info.lifetime);
     plus(signature.created_at, lifetime)
 }
 
@@ -353,11 +482,29 @@ fn estimate_from(
     })
 }
 
-/// What the connection's wormhole pair is, from whichever end's type is
-/// known: lifetime, mass and where the non-K162 end leads. A K162 is the
-/// far end of some other type, which decides all of these, so the other end
-/// is looked up first.
-pub fn pair_info(connection: &Connection, hole_types: &impl HoleTypes) -> Option<HoleTypeInfo> {
+/// What the connection's wormhole pair is: lifetime, mass and where the
+/// non-K162 end leads. A K162 is the far end of some other type, which
+/// decides all of these, so that type is looked up first: an entered one,
+/// else one inferred at either end (#259), else an entered K162's own data.
+/// Nothing inferred is written; it is worked out on read.
+pub fn pair_info(
+    connection: &Connection,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Option<HoleTypeInfo> {
+    entered_else_inferred(
+        [
+            connection.low_wormhole.hole_type.as_ref(),
+            connection.high_wormhole.hole_type.as_ref(),
+        ],
+        || narrow_connection(connection, [None, None], data),
+        data,
+    )
+    .or_else(|| seen_pair_info(connection, data))
+}
+
+/// [`pair_info`] from the connection's entered types alone, with nothing
+/// inferred.
+fn seen_pair_info(connection: &Connection, hole_types: &impl HoleTypes) -> Option<HoleTypeInfo> {
     let mut types: Vec<&HoleType> = [&connection.low_wormhole, &connection.high_wormhole]
         .into_iter()
         .filter_map(|w| w.hole_type.as_ref())
@@ -366,23 +513,20 @@ pub fn pair_info(connection: &Connection, hole_types: &impl HoleTypes) -> Option
     types.into_iter().find_map(|t| hole_types.lookup(t))
 }
 
-/// The size of the connection's wormhole pair, from its first known end
-/// that isn't a K162 (low, then high), which is the end [`pair_info`] picks
-/// whenever there is one. A K162 has no size of its own, so `None` without
-/// such an end, and `None` once the connection is collapsed.
-pub fn connection_size(connection: &Connection, hole_types: &impl HoleTypes) -> Option<Size> {
+/// The size of the connection's wormhole pair: its hole types' (from the
+/// first entered end that isn't a K162, low then high), else one a member
+/// set by hand (#256), else the one every possible pair agrees on (#259),
+/// such as an inferred type's. `None` once the connection is collapsed.
+pub fn connection_size(
+    connection: &Connection,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Option<Size> {
     if connection.collapsed.is_some() {
         return None;
     }
-    [&connection.low_wormhole, &connection.high_wormhole]
-        .into_iter()
-        .find_map(|w| own_info(w.hole_type.as_ref(), hole_types))
-        .map(|info| info.size())
-}
-
-/// The lifetime of the connection's wormhole pair (see [`pair_info`]).
-fn lifetime(connection: &Connection, hole_types: &impl HoleTypes) -> Option<Duration> {
-    pair_info(connection, hole_types).map(|info| info.lifetime)
+    narrow_connection(connection, [None, None], data)
+        .size
+        .map(|s| s.value)
 }
 
 fn millis(duration: Duration) -> i64 {
@@ -523,6 +667,29 @@ mod tests {
         }
     }
 
+    /// No spawn data, so it never narrows: no type is ever inferred.
+    impl HoleSpawns for Holes {
+        fn hole_type_codes(&self) -> Vec<HoleType> {
+            ["H296", "C247", "K162"]
+                .map(|t| HoleType::parse(t).unwrap())
+                .to_vec()
+        }
+
+        fn spawn_classes(&self, _: &HoleType) -> Option<Vec<SpawnClass>> {
+            None
+        }
+
+        fn statics_of(&self, _: SystemId) -> Vec<HoleType> {
+            Vec::new()
+        }
+    }
+
+    impl SystemClasses for Holes {
+        fn class_of(&self, _: SystemId) -> Option<TargetClass> {
+            None
+        }
+    }
+
     const HOUR: i64 = 3_600_000;
     const T0: i64 = 1_700_000_000_000;
 
@@ -656,11 +823,15 @@ mod tests {
     }
 
     #[test]
-    fn a_connection_with_no_known_end_but_a_k162_has_no_size() {
+    fn a_connection_with_no_known_end_but_a_k162_has_only_the_size_every_type_agrees_on() {
+        // Every type this fake knows is XL, so with nothing entered that
+        // isn't a K162, XL is agreed on (#259).
+        for c in [connection(Some("K162"), None), connection(None, None)] {
+            assert_eq!(connection_size(&c, &Holes), Some(Size::Xl));
+        }
+        // An unknown type fixes the far end as a K162 and gives no size.
         for c in [
-            connection(Some("K162"), None),
             connection(Some("K162"), Some("K162")),
-            connection(None, None),
             connection(Some("Q003"), Some("K162")),
         ] {
             assert_eq!(connection_size(&c, &Holes), None);
@@ -828,6 +999,7 @@ mod tests {
             updated_at: at(0),
             hole_type: hole.map(|t| HoleType::parse(t).unwrap()),
             class: None,
+            size: None,
             eol: None,
             mass: None,
         }

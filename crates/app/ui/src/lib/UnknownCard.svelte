@@ -1,21 +1,30 @@
 <script lang="ts">
   // An unknown system as a ghost card (#102, spec #100 §3.1): the size of a
   // system card, dashed, with no fill. Its badge is the class its hole type
-  // leads to; EOL, mass and first seen stay off the card.
+  // leads to; EOL, mass and first seen stay off the card. Inferred values
+  // (#258) are italic with a dotted underline.
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
   import type { UnknownNode } from "./flow";
-  import { ghostBadge, ghostType } from "./unknown";
+  import { ghostBadge, ghostLine, type Shown } from "./unknown";
 
   let { data, selected }: NodeProps<UnknownNode> = $props();
   const unknown = $derived(data.unknown);
+  const badge = $derived(ghostBadge(unknown));
+  const line = $derived(ghostLine(unknown));
 </script>
+
+{#snippet shown(value: Shown)}
+  {#if value.inferred}<i class="inferred">{value.text}</i>{:else}{value.text}{/if}
+{/snippet}
 
 <Handle type="target" position={Position.Left} />
 <div class="ghost" class:selected>
-  <div class="badge">{ghostBadge(unknown)}</div>
+  <div class="badge">{@render shown(badge)}</div>
   <div class="body">
     <div class="name"><span class="sig">{unknown.sig_id}</span> <em>unknown</em></div>
-    <div class="meta">{ghostType(unknown)}</div>
+    <div class="meta">
+      {@render shown(line.type)}{#if line.class}{" → "}{@render shown(line.class)}{/if}
+    </div>
   </div>
 </div>
 <Handle type="source" position={Position.Right} />
@@ -78,5 +87,10 @@
 
   .meta {
     font-size: 11px;
+  }
+
+  .inferred {
+    text-decoration: underline dotted;
+    text-underline-offset: 2px;
   }
 </style>

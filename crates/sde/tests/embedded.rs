@@ -3,8 +3,9 @@
 use std::time::Duration;
 
 use polarized_core::{
-    Connection, ConnectionId, GateGraph, HoleType, HoleTypes, LifeStatus, SigId, SystemClasses,
-    SystemId, TargetClass, Timestamp, Wormhole, estimate, should_map_jump,
+    Connection, ConnectionId, GateGraph, HoleSpawns, HoleType, HoleTypes, LifeStatus, SigId,
+    SpawnClass, SystemClasses, SystemId, TargetClass, Timestamp, Wormhole, estimate,
+    should_map_jump,
 };
 use polarized_sde::{Effect, EffectKind, Sde};
 
@@ -15,6 +16,8 @@ const THERA: SystemId = SystemId(31_000_005);
 const J111613: SystemId = SystemId(31_002_318);
 const J105443: SystemId = SystemId(31_000_007);
 const SENTINEL_MZ: SystemId = SystemId(31_000_001);
+const KINO: SystemId = SystemId(30_001_372);
+const TURNUR: SystemId = SystemId(30_002_086);
 
 fn sde() -> &'static Sde {
     Sde::embedded()
@@ -116,6 +119,83 @@ fn k162_is_a_known_type_with_no_lifetime_mass_or_target_of_its_own() {
     assert_eq!(sde().lookup(&hole("K162")), None);
 }
 
+fn spawns_in(classes: &[TargetClass]) -> Option<Vec<SpawnClass>> {
+    Some(
+        classes
+            .iter()
+            .map(|&class| SpawnClass {
+                class,
+                shattered_only: false,
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn hole_types_have_their_spawn_classes() {
+    // H296 leads to and spawns in C5 only; D792 spawns in C5 and C6.
+    assert_eq!(
+        sde().spawn_classes(&hole("H296")),
+        spawns_in(&[TargetClass::Wormhole(5)])
+    );
+    assert_eq!(
+        sde().spawn_classes(&hole("D792")),
+        spawns_in(&[TargetClass::Wormhole(5), TargetClass::Wormhole(6)])
+    );
+}
+
+#[test]
+fn shattered_only_spawn_classes_are_marked() {
+    assert_eq!(
+        sde().spawn_classes(&hole("U210")),
+        Some(vec![
+            SpawnClass {
+                class: TargetClass::Wormhole(3),
+                shattered_only: false,
+            },
+            SpawnClass {
+                class: TargetClass::Wormhole(4),
+                shattered_only: true,
+            },
+            SpawnClass {
+                class: TargetClass::Wormhole(5),
+                shattered_only: true,
+            },
+        ])
+    );
+}
+
+#[test]
+fn types_the_sources_lack_have_no_spawn_data() {
+    assert_eq!(sde().spawn_classes(&hole("O753")), None);
+    assert_eq!(sde().spawn_classes(&hole("R327")), None);
+    assert_eq!(sde().spawn_classes(&hole("K162")), None);
+    assert!(sde().hole_type(&hole("O753")).is_some());
+}
+
+#[test]
+fn nothing_is_hard_coded_over_the_sde() {
+    let target = |code| sde().lookup(&hole(code)).unwrap().target;
+    assert_eq!(target("J377"), Some(TargetClass::LowSec));
+    assert_eq!(target("J492"), Some(TargetClass::LowSec));
+    assert_eq!(target("C729"), None);
+    assert!(sde().statics_of(TURNUR).is_empty());
+}
+
+#[test]
+fn a_pochven_system_has_its_statics() {
+    assert_eq!(sde().class_of(KINO), Some(TargetClass::Pochven));
+    assert_eq!(sde().statics_of(KINO), [hole("C729")]);
+}
+
+#[test]
+fn every_hole_type_is_listed() {
+    let codes = sde().hole_type_codes();
+    assert!(codes.contains(&hole("K162")));
+    assert!(codes.contains(&hole("H296")));
+    assert!(codes.len() > 90);
+}
+
 #[test]
 fn should_map_jump_works_against_the_real_gate_graph() {
     assert!(!should_map_jump(JITA, PERIMETER, sde()));
@@ -143,6 +223,7 @@ fn estimates_use_the_real_hole_types() {
         first_seen: at(0),
         eol: None,
         mass: None,
+        size: None,
         collapsed: None,
         removed_at: None,
         source: None,

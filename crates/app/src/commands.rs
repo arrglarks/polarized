@@ -6,7 +6,7 @@ use tauri::{AppHandle, State};
 use crate::error::CommandError;
 use crate::shell::Shell;
 use crate::topic::{
-    self, CharacterEntry, CharacterId, ConnectionPick, LeadsTo, MapEntry, SystemHit, UiMapId,
+    self, CharacterEntry, CharacterId, ConnectionPick, LeadsTo, MapEntry, Size, SystemHit, UiMapId,
 };
 
 type AppShell<'a> = State<'a, Shell<AppHandle>>;
@@ -450,6 +450,20 @@ pub async fn set_hole_type(
         .await
 }
 
+/// Sets the size of `connection`'s wormhole pair (its ID, as in
+/// `ConnectionLine::id`) by hand. `null` clears it. It counts only while
+/// the hole types give no size.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_connection_size(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+    size: Option<Size>,
+) -> Result<(), CommandError> {
+    shell.set_connection_size(map_id, connection, size).await
+}
+
 /// Claims wormhole signature `sig_id` in `system_id` for `connection` (its
 /// ID, as in `ConnectionLine::id`), carrying over what was seen on it.
 /// `null` or blank un-claims the sig claimed at that end.
@@ -547,6 +561,23 @@ pub async fn set_signature_class(
 ) -> Result<(), CommandError> {
     shell
         .set_signature_class(map_id, system_id, sig_id, target_class)
+        .await
+}
+
+/// Sets the size of an unknown system's wormhole (signature `sig_id` in
+/// `system_id`) by hand. `null` clears it. It counts only while the hole
+/// type gives no size.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_signature_size(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    size: Option<Size>,
+) -> Result<(), CommandError> {
+    shell
+        .set_signature_size(map_id, system_id, sig_id, size)
         .await
 }
 

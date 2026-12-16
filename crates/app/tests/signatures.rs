@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    FarEnd, FarSystem, MapView, Notice, ScanGroup, SignatureGroup, SignatureLine, SystemCard,
+    FarEnd, FarSystem, MapView, Notice, ScanGroup, SignatureGroup, SignatureLine, Size, SystemCard,
     UiMapId,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
@@ -168,6 +168,8 @@ async fn pasting_a_scan_adds_its_signatures_and_names_the_system() {
             eol_reported: None,
             hole_type: None,
             class: None,
+            size: None,
+            warning: false,
             conflict: Vec::new(),
         }
     );
@@ -392,6 +394,8 @@ async fn signatures_edited_by_hand_survive_a_restart() {
             eol_reported: None,
             hole_type: None,
             class: None,
+            size: None,
+            warning: false,
             conflict: Vec::new(),
         }]
     );
@@ -472,6 +476,7 @@ async fn a_claimed_signature_carries_where_its_wormhole_leads() {
         Some(&FarEnd {
             connection_id: conn.clone(),
             hole_type: Some("N062".into()),
+            size: Some(Size::L),
             system: FarSystem {
                 id: J105443,
                 name: "J105443".into(),
@@ -528,6 +533,7 @@ async fn the_far_end_shows_a_collapsed_connection_and_a_home() {
                 home: true,
             },
             collapsed: true,
+            size: None,
             far_sig_id: None,
             founding: false,
         })

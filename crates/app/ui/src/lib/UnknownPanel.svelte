@@ -9,16 +9,27 @@
     type EolStage,
     type MapId,
     type MassState,
+    type Size,
     type UnknownSystem,
   } from "./bindings";
   import { clock } from "./clock.svelte";
+  import FieldWarning from "./FieldWarning.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
-  import { connectionLabel, eolStageText, lifeState } from "./wormhole";
+  import PossibleTypes from "./PossibleTypes.svelte";
+  import ValueSelect from "./ValueSelect.svelte";
+  import {
+    NO_TYPE_FITS,
+    connectionLabel,
+    eolStageText,
+    lifeState,
+    overriddenText,
+  } from "./wormhole";
 
   let {
     mapId,
     unknown,
     classes,
+    sizes,
     systemName,
     onSelectSystem,
     onClose,
@@ -28,6 +39,8 @@
     unknown: UnknownSystem;
     /** The classes that can be set by hand, from the view (`MapView.classes`). */
     classes: string[];
+    /** The sizes that can be set by hand, from the view (`MapView.sizes`). */
+    sizes: Size[];
     systemName: string;
     onSelectSystem: () => void;
     onClose: () => void;
@@ -57,12 +70,23 @@
     );
   }
 
-  // The class set by hand (#171): "" is "not known", which clears it.
-  function setClass(event: Event) {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+  // A pick is the ordinary hole type edit, exactly as typing it.
+  function pick(code: string) {
+    holeType = code;
     run(() =>
-      commands.setSignatureClass(mapId, unknown.system, unknown.sig_id, value || null),
+      commands.setSignatureHole(mapId, unknown.system, unknown.sig_id, code),
     );
+  }
+
+  // The class set by hand (#171): `null` clears it.
+  function setClass(value: string | null) {
+    run(() => commands.setSignatureClass(mapId, unknown.system, unknown.sig_id, value));
+  }
+
+  // The size set by hand (#256): `null` clears it. On a K162 it is the far
+  // end's size.
+  function setSize(value: Size | null) {
+    run(() => commands.setSignatureSize(mapId, unknown.system, unknown.sig_id, value));
   }
 
   function reportEol(stage: EolStage) {
@@ -95,30 +119,64 @@
   <form class="hole" onsubmit={saveHoleType}>
     <label>
       Hole type
-      <input bind:value={holeType} maxlength="8" />
+      <!-- An inferred type (#258) is the placeholder: typing overrides it. -->
+      <input
+        bind:value={holeType}
+        maxlength="8"
+        placeholder={unknown.inferred_hole_type ?? ""}
+        class:inferred={unknown.inferred_hole_type !== null}
+      />
     </label>
     <button type="submit">Save</button>
   </form>
 
+  <PossibleTypes
+    possible={unknown.possible_hole_types ?? []}
+    label="Possible hole types"
+    onPick={pick}
+  />
+
+  <!-- A warning (#261) never blocks an edit: it sits under its field. -->
+  {#if unknown.no_type_fits}
+    <FieldWarning text={NO_TYPE_FITS} />
+  {/if}
+
+  <!-- While the hole type gives a class or size, that one counts: shown,
+       and not set here. An inferred one is the default option, in italic. -->
+  <div class="class-size">
+    <ValueSelect
+      label="Class"
+      value={unknown.class}
+      inferred={unknown.class_inferred}
+      given={unknown.class_given}
+      options={classes}
+      onChange={setClass}
+    />
+    <ValueSelect
+      label="Size"
+      value={unknown.size}
+      inferred={unknown.size_inferred}
+      given={unknown.size_given}
+      options={sizes}
+      onChange={setSize}
+    />
+  </div>
+  {#if unknown.overridden_class !== null}
+    <FieldWarning
+      text={overriddenText("Class", unknown.overridden_class, unknown.class)}
+      clear={unknown.overridden_class}
+      onClear={() => setClass(null)}
+    />
+  {/if}
+  {#if unknown.overridden_size !== null}
+    <FieldWarning
+      text={overriddenText("Size", unknown.overridden_size, unknown.size)}
+      clear={unknown.overridden_size}
+      onClear={() => setSize(null)}
+    />
+  {/if}
+
   <dl>
-    <dt>Class</dt>
-    <dd>
-      <!-- While the hole type gives a class, that one counts: shown, and
-           not set here. -->
-      <select
-        aria-label="Class"
-        value={unknown.class ?? ""}
-        disabled={unknown.class_from_hole_type}
-        onchange={setClass}
-      >
-        <option value="">not known</option>
-        {#each classes as c (c)}
-          <option value={c}>{c}</option>
-        {/each}
-      </select>
-    </dd>
-    <dt>Size</dt>
-    <dd>{unknown.size ?? "not known"}</dd>
     <dt>First seen</dt>
     <dd>{when(unknown.first_seen)}</dd>
     <dt>EOL</dt>
@@ -234,12 +292,14 @@
     font-size: 0.85rem;
   }
 
-  select {
-    padding: 0.15rem 0.3rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-    font: inherit;
+  .class-size {
+    display: flex;
+    gap: 0.6rem;
+  }
+
+  input.inferred::placeholder {
+    font-style: italic;
+    color: var(--muted);
   }
 
   input {

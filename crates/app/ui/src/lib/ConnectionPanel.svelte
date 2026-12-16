@@ -8,23 +8,30 @@
     type EveScoutState,
     type MapId,
     type MassState,
+    type Size,
     type WormholeLine,
   } from "./bindings";
   import { clock } from "./clock.svelte";
   import { checkedText } from "./eveScout";
+  import FieldWarning from "./FieldWarning.svelte";
+  import PossibleTypes from "./PossibleTypes.svelte";
+  import ValueSelect from "./ValueSelect.svelte";
   import {
+    NO_TYPE_FITS,
     connectionLabel,
     eolReportText,
     fromLocalInput,
     lifeState,
     lifetimeText,
     massText,
+    overriddenText,
     toLocalInput,
   } from "./wormhole";
 
   let {
     mapId,
     line,
+    sizes,
     eveScout,
     nameOf,
     onSelectSystem,
@@ -33,6 +40,8 @@
   }: {
     mapId: MapId;
     line: ConnectionLine;
+    /** The sizes that can be set by hand, from the view (`MapView.sizes`). */
+    sizes: Size[];
     /** How fresh EVE-Scout's feed is here: an import's Checked row. */
     eveScout: EveScoutState;
     nameOf: (systemId: number) => string;
@@ -63,6 +72,13 @@
     }
   }
 
+  // A pick is the ordinary hole type edit, exactly as typing it, and on
+  // the clicked end alone: the other end's type stays inferred.
+  function pick(i: number, code: string) {
+    ends[i].hole_type = code;
+    run(() => commands.setHoleType(mapId, line.id, wormholes[i].system, code));
+  }
+
   // Saves only the hole type: the sig changes by claiming, below.
   function saveEnd(event: SubmitEvent, i: number) {
     event.preventDefault();
@@ -74,6 +90,11 @@
   function claim(event: Event, w: WormholeLine) {
     const sig = (event.currentTarget as HTMLSelectElement).value;
     run(() => commands.claimSignature(mapId, line.id, w.system, sig || null));
+  }
+
+  // The pair's size set by hand (#256): `null` clears it.
+  function setSize(value: Size | null) {
+    run(() => commands.setConnectionSize(mapId, line.id, value));
   }
 
   function saveFirstSeen(event: SubmitEvent) {
@@ -133,10 +154,33 @@
         {/if}
         <label>
           Type
-          <input bind:value={ends[i].hole_type} maxlength="8" />
+          <!-- An inferred type (#259) is the placeholder: typing overrides it. -->
+          <input
+            bind:value={ends[i].hole_type}
+            maxlength="8"
+            placeholder={w.inferred_hole_type ?? ""}
+            class:inferred={w.inferred_hole_type !== null}
+          />
         </label>
         <button type="submit">Save</button>
       </div>
+      <PossibleTypes
+        possible={w.possible_hole_types ?? []}
+        label="Possible hole types in {nameOf(w.system)}"
+        onPick={(code) => pick(i, code)}
+      />
+      <!-- A warning (#261) never blocks an edit: it sits under its field. -->
+      {#if w.no_type_fits}
+        <FieldWarning text={NO_TYPE_FITS} />
+      {/if}
+      {#if w.overridden_class !== null && w.sig_id !== null}
+        {@const sigId = w.sig_id}
+        <FieldWarning
+          text={overriddenText("Class", w.overridden_class, w.class)}
+          clear={w.overridden_class}
+          onClear={() => run(() => commands.setSignatureClass(mapId, w.system, sigId, null))}
+        />
+      {/if}
       {#if w.founding}
         <p class="hint">Founding signature: change it with “Leads to” on its row.</p>
       {/if}
@@ -158,6 +202,29 @@
       {/if}
     </form>
   {/each}
+
+  {#if !line.collapsed}
+    <!-- One size for the pair. While a hole type gives it, that one counts:
+         shown, and not set here. An inferred one is the default option, in
+         italic. The far system gives the class. -->
+    <div class="size">
+      <ValueSelect
+        label="Size"
+        value={line.size}
+        inferred={line.size_inferred}
+        given={line.size_given}
+        options={sizes}
+        onChange={setSize}
+      />
+    </div>
+    {#if line.overridden_size !== null}
+      <FieldWarning
+        text={overriddenText("Size", line.overridden_size, line.size)}
+        clear={line.overridden_size}
+        onClear={() => setSize(null)}
+      />
+    {/if}
+  {/if}
 
   {#if line.eve_scout_entry !== null}
     <dl class="source">
@@ -337,6 +404,15 @@
     font-size: 0.85rem;
   }
 
+  .size {
+    justify-self: start;
+  }
+
+  input.inferred::placeholder {
+    font-style: italic;
+    color: var(--muted);
+  }
+
   .first-seen {
     display: flex;
     align-items: end;
@@ -363,6 +439,12 @@
     margin: 0.3rem 0 0;
     color: var(--danger);
     font-size: 0.85rem;
+  }
+
+  /* An end's chips and warnings (#259, #261) sit just under its fields. */
+  .end > :global(.chips),
+  .end > :global(.warn) {
+    margin-top: 0.3rem;
   }
 
   .link {

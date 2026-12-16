@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
     ActiveMapView, ConnectionLine, ConnectionPick, EolStage, LeadsTo, MapView, MassState,
-    ScanGroup, SignatureGroup, Size, UiMapId, UnknownSystem, UtcMillis,
+    ScanGroup, SignatureGroup, SignatureLine, Size, UiMapId, UnknownSystem, UtcMillis,
+    WormholeLine,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -509,7 +510,7 @@ async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none(
     set_class(Some("C3")).await.unwrap();
     let u = unknown(&shell).await;
     assert_eq!(u.class.as_deref(), Some("C3"));
-    assert!(!u.class_from_hole_type);
+    assert!(!u.class_given);
     assert_eq!(u.estimate, None, "a hand-set class gives no estimate");
     // Its signature's row shows it too (#175).
     assert_eq!(row_class(&shell).await.as_deref(), Some("C3"));
@@ -521,7 +522,7 @@ async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none(
         .unwrap();
     let u = unknown(&shell).await;
     assert_eq!(u.class.as_deref(), Some("C5"));
-    assert!(u.class_from_hole_type);
+    assert!(u.class_given);
 
     // A K162 gives none, so the hand-set class counts again.
     shell
@@ -530,7 +531,7 @@ async fn an_unknown_systems_class_is_set_by_hand_while_its_hole_type_gives_none(
         .unwrap();
     let u = unknown(&shell).await;
     assert_eq!(u.class.as_deref(), Some("C3"));
-    assert!(!u.class_from_hole_type);
+    assert!(!u.class_given);
 
     // "not known" clears it.
     set_class(None).await.unwrap();
@@ -1052,5 +1053,1008 @@ async fn an_unknown_system_has_its_signatures_size() {
         .await
         .unwrap();
     assert_eq!(unknown(&shell).await.size, None, "a K162");
+    shell.shutdown().await;
+}
+
+// ----- A hand-set size (#256) -----
+
+#[tokio::test]
+async fn an_unknown_systems_size_is_set_by_hand_while_its_hole_type_gives_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    let set_size =
+        |size: Option<Size>| shell.set_signature_size(map.clone(), J123555, "ABC-123".into(), size);
+    let set_hole = |hole: &str| {
+        shell.set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some(hole.into()))
+    };
+
+    set_size(Some(Size::L)).await.unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.size, Some(Size::L));
+    assert!(!u.size_given);
+
+    // An entered type that gives a size wins: H296 is XL.
+    set_hole("H296").await.unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.size, Some(Size::Xl));
+    assert!(u.size_given);
+
+    // A K162 gives none, so the hand-set size, for the far end, counts.
+    set_hole("K162").await.unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.size, Some(Size::L));
+    assert!(!u.size_given);
+
+    set_size(None).await.unwrap();
+    assert_eq!(unknown(&shell).await.size, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unknown_system_takes_a_size_only_for_a_real_signature() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    let e = shell
+        .set_signature_size(map.clone(), J123555, "XYZ-999".into(), Some(Size::M))
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    assert_eq!(unknown(&shell).await.size, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_connections_size_is_set_by_hand_while_its_hole_types_give_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = with_connection(tmp.path()).await;
+
+    shell
+        .set_connection_size(map.clone(), conn.clone(), Some(Size::M))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.size, Some(Size::M));
+    assert!(!l.size_given);
+
+    // A K162 at one end still gives no size.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J105443, Some("K162".into()))
+        .await
+        .unwrap();
+    assert_eq!(line(&shell).await.size, Some(Size::M));
+
+    // The other end's type gives one, and it wins: N062 is L.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("N062".into()))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.size, Some(Size::L));
+    assert!(l.size_given);
+
+    shell
+        .set_connection_size(map.clone(), conn.clone(), None)
+        .await
+        .unwrap();
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, None)
+        .await
+        .unwrap();
+    assert_eq!(line(&shell).await.size, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_size_carries_over_on_claim_but_not_over_the_connections_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+    let conn = format!("{J105443}:{J123555}");
+    add_wormhole_sig(&shell, &map, J123555, "XYZ-999").await;
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), Some(Size::S))
+        .await
+        .unwrap();
+    shell
+        .set_signature_size(map.clone(), J123555, "XYZ-999".into(), Some(Size::Xl))
+        .await
+        .unwrap();
+
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, Some("ABC-123".into()))
+        .await
+        .unwrap();
+    assert_eq!(line(&shell).await.size, Some(Size::S), "carried over");
+
+    // Claiming another signature there leaves the size the connection has.
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, None)
+        .await
+        .unwrap();
+    shell
+        .claim_signature(map.clone(), conn.clone(), J123555, Some("XYZ-999".into()))
+        .await
+        .unwrap();
+    assert_eq!(line(&shell).await.size, Some(Size::S));
+    shell.shutdown().await;
+}
+
+// ----- Possible hole types of an unknown system (#257) -----
+
+/// The unknown system's possible hole types as its chips show them, `★`
+/// before a static; `None` when it offers none.
+async fn chips(shell: &Shell<Recorder>) -> Option<Vec<String>> {
+    unknown(shell).await.possible_hole_types.map(|types| {
+        types
+            .iter()
+            .map(|p| format!("{}{}", if p.is_static { "★" } else { "" }, p.code))
+            .collect()
+    })
+}
+
+#[tokio::test]
+async fn an_unknown_system_offers_its_possible_hole_types_statics_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, _map) = with_unknown(tmp.path()).await;
+
+    let chips = chips(&shell).await.expect("no type is entered");
+    // The C2's statics (to null-sec, then to a C5), then K162, then the
+    // rest by the class each leads into, then by code.
+    assert_eq!(chips[..4], ["★E545", "★N062", "K162", "B274"]);
+    assert_eq!(chips.iter().filter(|c| c.starts_with('★')).count(), 2);
+    assert!(chips.contains(&"D382".to_owned()), "a C2 to C2 wanderer");
+    assert!(
+        !chips.contains(&"H296".to_owned()),
+        "spawns only in C5 and C6"
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_class_narrows_the_possible_hole_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    shell
+        .set_signature_class(map.clone(), J123555, "ABC-123".into(), Some("C5".into()))
+        .await
+        .unwrap();
+    // From the C2 to a C5: the static N062, a K162 from a C5, or the C008
+    // frigate hole.
+    assert_eq!(chips(&shell).await.unwrap(), ["★N062", "K162", "C008"]);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_size_narrows_the_possible_hole_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), Some(Size::S))
+        .await
+        .unwrap();
+    // Only frigate holes: the C2's statics are L.
+    let chips = chips(&shell).await.unwrap();
+    assert_eq!(chips[..2], ["K162", "Q003"]);
+    assert!(!chips.iter().any(|c| c.starts_with('★')));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_picked_type_is_an_ordinary_entered_type_and_clearing_it_brings_the_chips_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    let before = chips(&shell).await.unwrap();
+
+    // A pick is the ordinary hole type edit.
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("N062".into()))
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type.as_deref(), Some("N062"));
+    assert_eq!(u.class.as_deref(), Some("C5"));
+    assert_eq!(u.size, Some(Size::L));
+    assert_eq!(u.possible_hole_types, None, "a type is entered");
+
+    // Clearing the field undoes it.
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some(" ".into()))
+        .await
+        .unwrap();
+    assert_eq!(unknown(&shell).await.hole_type, None);
+    assert_eq!(chips(&shell).await.unwrap(), before);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_entered_type_stays_entered_when_inference_would_give_the_same_type() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // To null-sec and S: only the Q003 frigate hole is left.
+    shell
+        .set_signature_class(map.clone(), J123555, "ABC-123".into(), Some("NS".into()))
+        .await
+        .unwrap();
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), Some(Size::S))
+        .await
+        .unwrap();
+    assert_eq!(
+        unknown(&shell).await.inferred_hole_type.as_deref(),
+        Some("Q003")
+    );
+
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("Q003".into()))
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type.as_deref(), Some("Q003"), "still entered");
+    assert_eq!(
+        u.inferred_hole_type, None,
+        "an entered type is never inferred"
+    );
+    assert_eq!(u.possible_hole_types, None);
+    shell.shutdown().await;
+}
+
+// ----- Inferred type, class and size on an unknown system (#258) -----
+
+/// Sets the hand-set class and size of the unknown system's signature.
+async fn hand_set(shell: &Shell<Recorder>, map: &UiMapId, class: Option<&str>, size: Option<Size>) {
+    shell
+        .set_signature_class(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            class.map(Into::into),
+        )
+        .await
+        .unwrap();
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), size)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_inferred_type_drives_an_unknown_systems_expiry_and_estimate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // From the C2 to null-sec and S: only the Q003 frigate hole is left,
+    // which lives 4.5 hours.
+    hand_set(&shell, &map, Some("NS"), Some(Size::S)).await;
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.inferred_hole_type.as_deref(), Some("Q003"));
+    assert_eq!(u.hole_type, None, "an inferred type is never entered");
+    assert_eq!(u.possible_hole_types, None, "the chips hide once inferred");
+    let lifetime = 9 * HOUR / 2;
+    assert_eq!(u.expires_at.0, u.first_seen.0 + lifetime);
+    let estimate = u.estimate.expect("the inferred type gives a lifetime");
+    assert_eq!(estimate.expires_at.0, u.first_seen.0 + lifetime);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_far_ends_inferred_type_gives_an_inferred_k162_its_size_and_expiry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // From the C2 into a drifter C14 only a K162 fits, whose other end can
+    // only be a D382: L, living 16 hours.
+    hand_set(&shell, &map, Some("C14"), None).await;
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.inferred_hole_type.as_deref(), Some("K162"));
+    assert_eq!(u.size, Some(Size::L));
+    assert!(u.size_inferred);
+    assert!(!u.size_given, "an inferred size can be set by hand");
+    assert_eq!(u.class.as_deref(), Some("C14"));
+    assert!(!u.class_inferred, "set by hand");
+    assert_eq!(u.expires_at.0, u.first_seen.0 + 16 * HOUR);
+    assert_eq!(u.estimate.unwrap().expires_at.0, u.first_seen.0 + 16 * HOUR);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_size_every_possible_type_agrees_on_is_inferred_while_several_are_left() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // From the C2 to high-sec: a B274, or a K162 from an L hole.
+    hand_set(&shell, &map, Some("HS"), None).await;
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.inferred_hole_type, None);
+    assert_eq!(chips(&shell).await.unwrap(), ["K162", "B274"]);
+    assert_eq!((u.size, u.size_inferred), (Some(Size::L), true));
+    assert_eq!(u.class.as_deref(), Some("HS"));
+    assert!(!u.class_inferred && !u.class_given);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_class_every_possible_type_agrees_on_is_inferred_while_several_are_left() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shell = open(tmp.path()).await;
+    let map = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(map.clone(), J105443).await.unwrap();
+    shell
+        .set_signature(
+            map.clone(),
+            J105443,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    // From the C1, an L hole can only be one to Pochven, or a K162 from one.
+    shell
+        .set_signature_size(map.clone(), J105443, "ABC-123".into(), Some(Size::L))
+        .await
+        .unwrap();
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.inferred_hole_type, None);
+    assert_eq!(u.possible_hole_types.map(|p| p.len()), Some(3));
+    assert_eq!(u.class.as_deref(), Some("Pochven"));
+    assert!(u.class_inferred);
+    assert!(!u.class_given, "an inferred class can be set by hand");
+    assert_eq!((u.size, u.size_inferred), (Some(Size::L), false));
+    // The row and the ghost card show the same class.
+    let view = view(&shell).await;
+    let card = view.systems.iter().find(|s| s.id == J105443).unwrap();
+    assert_eq!(card.signatures[0].class.as_deref(), Some("Pochven"));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_entered_types_class_and_size_are_given_not_inferred() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("N062".into()))
+        .await
+        .unwrap();
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.inferred_hole_type, None);
+    assert_eq!(u.class.as_deref(), Some("C5"));
+    assert!(u.class_given && !u.class_inferred);
+    assert_eq!(u.size, Some(Size::L));
+    assert!(u.size_given && !u.size_inferred);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn nothing_inferred_is_written_so_it_goes_once_its_facts_do() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    let before = chips(&shell).await.unwrap();
+    hand_set(&shell, &map, Some("NS"), Some(Size::S)).await;
+    assert_eq!(
+        unknown(&shell).await.inferred_hole_type.as_deref(),
+        Some("Q003")
+    );
+
+    // Clearing the hand-set class and size leaves nothing inferred behind:
+    // no type, class or size was ever written.
+    hand_set(&shell, &map, None, None).await;
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type, None);
+    assert_eq!(u.inferred_hole_type, None);
+    assert_eq!((u.class, u.size), (None, None));
+    assert_eq!(u.expires_at.0, u.first_seen.0 + 48 * HOUR);
+    assert_eq!(chips(&shell).await.unwrap(), before);
+    shell.shutdown().await;
+}
+
+// ----- Possible and inferred types on connections (#259) -----
+
+const J135100: u32 = 31001881; // C5, static H296
+const J172943: u32 = 31001883; // C5, static H296
+
+/// A shell with an active map holding one connection between `a` and `b`,
+/// and its ID.
+async fn connected(dir: &Path, a: u32, b: u32) -> (Shell<Recorder>, UiMapId, String) {
+    let shell = open(dir).await;
+    let id = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(id.clone(), a).await.unwrap();
+    shell.connect(id.clone(), a, b).await.unwrap();
+    (shell, id, format!("{}:{}", a.min(b), a.max(b)))
+}
+
+/// A connection end's possible hole types as its chips show them, `★`
+/// before a static; `None` when it offers none.
+fn end_chips(w: &WormholeLine) -> Option<Vec<String>> {
+    w.possible_hole_types.as_ref().map(|types| {
+        types
+            .iter()
+            .map(|p| format!("{}{}", if p.is_static { "★" } else { "" }, p.code))
+            .collect()
+    })
+}
+
+#[tokio::test]
+async fn the_far_end_of_an_h296_connection_is_an_inferred_k162() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, J172943).await;
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, Some("H296".into()))
+        .await
+        .unwrap();
+
+    let l = line(&shell).await;
+    let (near, far) = (&l.a_wormhole, &l.b_wormhole);
+    assert_eq!(near.hole_type.as_deref(), Some("H296"));
+    assert_eq!(near.inferred_hole_type, None, "entered, so never inferred");
+    assert_eq!(end_chips(near), None, "a type is entered");
+    assert_eq!(far.hole_type, None, "nothing inferred is written");
+    assert_eq!(far.inferred_hole_type.as_deref(), Some("K162"));
+    assert_eq!(end_chips(far), None, "the chips hide once inferred");
+    // Both ends lead into a known system, which gives the class.
+    assert_eq!(near.class.as_deref(), Some("C5"));
+    assert!(near.class_given && !near.class_inferred);
+    assert_eq!(far.class.as_deref(), Some("C5"));
+    assert!(far.class_given && !far.class_inferred);
+    // The pair's size, given by the H296, at both ends.
+    for w in [near, far] {
+        assert_eq!(w.size, Some(Size::Xl));
+        assert!(w.size_given && !w.size_inferred);
+    }
+    assert_eq!((l.size, l.size_inferred), (Some(Size::Xl), false));
+    shell.shutdown().await;
+}
+
+const TANOO: u32 = 30000001; // high-sec
+const SENTINEL_MZ: u32 = 31000001; // drifter C14, static D382
+
+#[tokio::test]
+async fn an_inferred_type_drives_a_connections_size_and_expiry() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Between high-sec and a C14 only one pair fits: an S877 in high-sec,
+    // a K162 in the C14. An S877 is L and lives 16 hours.
+    let (shell, _map, _conn) = connected(tmp.path(), TANOO, SENTINEL_MZ).await;
+
+    let l = line(&shell).await;
+    let (hs, c14) = (&l.a_wormhole, &l.b_wormhole);
+    assert_eq!(hs.hole_type, None, "nothing inferred is written");
+    assert_eq!(hs.inferred_hole_type.as_deref(), Some("S877"));
+    assert_eq!(c14.inferred_hole_type.as_deref(), Some("K162"));
+    assert_eq!((end_chips(hs), end_chips(c14)), (None, None));
+    assert_eq!(hs.class.as_deref(), Some("C14"));
+    assert_eq!(c14.class.as_deref(), Some("HS"));
+    assert_eq!((l.size, l.size_inferred), (Some(Size::L), true));
+    assert!(!l.size_given, "an inferred size can be set by hand");
+    for w in [hs, c14] {
+        assert_eq!((w.size, w.size_inferred), (Some(Size::L), true));
+        assert!(!w.size_given);
+    }
+    let estimate = l.estimate.expect("the inferred type gives a lifetime");
+    assert_eq!(estimate.expires_at.0, l.first_seen.0 + 16 * HOUR);
+    assert_eq!(estimate.eol4h_at.0, l.first_seen.0 + 12 * HOUR);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_pick_on_one_end_leaves_the_other_end_inferred() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, J172943).await;
+    let l = line(&shell).await;
+    for w in [&l.a_wormhole, &l.b_wormhole] {
+        let chips = end_chips(w).expect("no type is entered or inferred");
+        // A K162 the far C5's static could pair with, then the C5's static.
+        assert_eq!(chips[..2], ["★K162", "★H296"]);
+    }
+
+    // A pick is the ordinary hole type edit, on the clicked end alone.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J172943, Some("H296".into()))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.b_wormhole.hole_type.as_deref(), Some("H296"));
+    assert_eq!(l.a_wormhole.hole_type, None, "the other end is not written");
+    assert_eq!(l.a_wormhole.inferred_hole_type.as_deref(), Some("K162"));
+    assert_eq!(end_chips(&l.a_wormhole), None);
+    // The K162 end shows the pair's data.
+    assert_eq!(l.estimate.unwrap().expires_at.0, l.first_seen.0 + 24 * HOUR);
+
+    // Clearing the pick brings both ends' chips back.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J172943, None)
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.a_wormhole.inferred_hole_type, None);
+    assert!(end_chips(&l.a_wormhole).is_some() && end_chips(&l.b_wormhole).is_some());
+    assert_eq!(l.estimate, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_connection_size_narrows_and_counts_only_while_no_type_gives_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, J172943).await;
+    let set_size = |size| shell.set_connection_size(map.clone(), conn.clone(), size);
+
+    set_size(Some(Size::S)).await.unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.size, Some(Size::S));
+    assert!(!l.size_inferred && !l.size_given, "set by hand");
+    let chips = end_chips(&l.a_wormhole).unwrap();
+    assert!(!chips.contains(&"★H296".to_owned()), "an H296 is XL");
+    assert!(chips.contains(&"C008".to_owned()), "a frigate hole to a C5");
+
+    // An entered type gives the size, and the hand-set one doesn't count.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, Some("H296".into()))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.size, Some(Size::Xl));
+    assert!(l.size_given);
+    assert_eq!(
+        l.b_wormhole.inferred_hole_type.as_deref(),
+        Some("K162"),
+        "the overridden size narrows nothing"
+    );
+
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, None)
+        .await
+        .unwrap();
+    assert_eq!(line(&shell).await.size, Some(Size::S), "counts again");
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn merged_twins_show_what_both_entries_infer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shell = open(tmp.path()).await;
+    let map = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(map.clone(), J135100).await.unwrap();
+    add_wormhole_sig(&shell, &map, J135100, "ABC-123").await;
+    // One entry founded on the signature, one from a jump: shown as one
+    // connection (ADR 0010).
+    shell
+        .lead_to(
+            map.clone(),
+            J135100,
+            "ABC-123".into(),
+            J172943,
+            ConnectionPick::New,
+        )
+        .await
+        .unwrap();
+    shell.connect(map.clone(), J135100, J172943).await.unwrap();
+    let bare = format!("{J135100}:{J172943}");
+    let founded = format!("{J135100}:{J172943}@{J135100}/ABC-123");
+    shell
+        .set_hole_type(map.clone(), bare.clone(), J135100, Some("H296".into()))
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    assert_eq!(v.connections.len(), 1, "shown as one");
+    let l = &v.connections[0];
+    assert_eq!(l.id, founded);
+    assert_eq!(l.a_wormhole.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(l.a_wormhole.hole_type.as_deref(), Some("H296"));
+    assert_eq!(l.b_wormhole.inferred_hole_type.as_deref(), Some("K162"));
+    assert_eq!(l.estimate.unwrap().expires_at.0, l.first_seen.0 + 24 * HOUR);
+
+    // A size set through either entry is the merged one's.
+    shell
+        .set_hole_type(map.clone(), founded.clone(), J135100, None)
+        .await
+        .unwrap();
+    shell
+        .set_connection_size(map.clone(), bare.clone(), Some(Size::S))
+        .await
+        .unwrap();
+    let v = view(&shell).await;
+    assert_eq!(v.connections.len(), 1);
+    let l = &v.connections[0];
+    assert_eq!(l.a_wormhole.hole_type, None);
+    assert_eq!((l.size, l.size_inferred), (Some(Size::S), false));
+    assert!(
+        !end_chips(&l.a_wormhole)
+            .unwrap()
+            .contains(&"★H296".to_owned())
+    );
+    shell.shutdown().await;
+}
+
+// ----- Known values on the signature row (#260) -----
+
+/// The row of signature `sig` in `system`.
+async fn row_of(shell: &Shell<Recorder>, system: u32, sig: &str) -> SignatureLine {
+    let view = view(shell).await;
+    let card = view.systems.iter().find(|s| s.id == system).unwrap();
+    card.signatures
+        .iter()
+        .find(|l| l.sig_id == sig)
+        .unwrap()
+        .clone()
+}
+
+/// What a row lists of its unclaimed signature: type, class and size.
+fn known(row: &SignatureLine) -> (Option<&str>, Option<&str>, Option<Size>) {
+    (row.hole_type.as_deref(), row.class.as_deref(), row.size)
+}
+
+#[tokio::test]
+async fn a_row_lists_an_inferred_type_class_and_size_the_same_as_entered_ones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // From the C2 into a drifter C14 only a K162 fits, whose other end can
+    // only be a D382: the type and its size L are inferred.
+    hand_set(&shell, &map, Some("C14"), None).await;
+    let inferred = row_of(&shell, J123555, "ABC-123").await;
+    assert_eq!(known(&inferred), (Some("K162"), Some("C14"), Some(Size::L)));
+
+    // Entering the same type gives the same row.
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("K162".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        known(&row_of(&shell, J123555, "ABC-123").await),
+        known(&inferred)
+    );
+
+    // From the C1, an L hole can only be one to Pochven, or a K162 from
+    // one: the class is inferred.
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+    shell
+        .set_signature(
+            map.clone(),
+            J105443,
+            "DEF-456".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    shell
+        .set_signature_size(map.clone(), J105443, "DEF-456".into(), Some(Size::L))
+        .await
+        .unwrap();
+    assert_eq!(
+        known(&row_of(&shell, J105443, "DEF-456").await),
+        (None, Some("Pochven"), Some(Size::L))
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_row_with_nothing_known_carries_no_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, _map) = with_unknown(tmp.path()).await;
+    // Many types are still possible, agreeing on no class or size.
+    assert!(unknown(&shell).await.possible_hole_types.is_some());
+    assert_eq!(
+        known(&row_of(&shell, J123555, "ABC-123").await),
+        (None, None, None)
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_claimed_rows_far_end_carries_its_connections_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J105443,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap();
+    let far = row_of(&shell, J123555, "ABC-123").await.far_end.unwrap();
+    assert_eq!(far.size, None, "nothing gives a size");
+
+    shell
+        .set_connection_size(map.clone(), far.connection_id.clone(), Some(Size::M))
+        .await
+        .unwrap();
+    let row = row_of(&shell, J123555, "ABC-123").await;
+    assert_eq!(row.far_end.as_ref().unwrap().size, Some(Size::M));
+    assert_eq!(known(&row), (None, None, None), "the far end carries them");
+
+    shell
+        .set_hole_type(
+            map.clone(),
+            far.connection_id.clone(),
+            J123555,
+            Some("N062".into()),
+        )
+        .await
+        .unwrap();
+    let far = row_of(&shell, J123555, "ABC-123").await.far_end.unwrap();
+    assert_eq!(far.hole_type.as_deref(), Some("N062"));
+    assert_eq!(far.size, Some(Size::L), "the hole type's size wins");
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_claimed_rows_hole_type_and_size_are_entered_or_inferred_alike() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Between high-sec and a C14 only an S877 (L) to a K162 fits (#259).
+    let (shell, map, conn) = connected(tmp.path(), TANOO, SENTINEL_MZ).await;
+    add_wormhole_sig(&shell, &map, TANOO, "ABC-123").await;
+    shell
+        .claim_signature(map.clone(), conn.clone(), TANOO, Some("ABC-123".into()))
+        .await
+        .unwrap();
+
+    let far = row_of(&shell, TANOO, "ABC-123").await.far_end.unwrap();
+    assert_eq!(far.hole_type.as_deref(), Some("S877"), "inferred");
+    assert_eq!(far.size, Some(Size::L));
+    shell.shutdown().await;
+}
+
+// ----- Warnings when the facts can't all be true (#261) -----
+
+const J160650: u32 = 31000880; // C3, static U210
+const KUHARAH: u32 = 30000021; // Pochven, static C729
+
+#[tokio::test]
+async fn an_h296_entered_in_a_c3_warns_that_no_type_fits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shell = open(tmp.path()).await;
+    let map = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(map.clone(), J160650).await.unwrap();
+    add_wormhole_sig(&shell, &map, J160650, "ABC-123").await;
+    let u = unknown(&shell).await;
+    assert!(
+        !u.no_type_fits && !u.warning,
+        "nothing entered, nothing wrong"
+    );
+
+    // An H296 spawns only in C5s and C6s. The edit isn't blocked.
+    shell
+        .set_signature_hole(map.clone(), J160650, "ABC-123".into(), Some("H296".into()))
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type.as_deref(), Some("H296"), "still entered");
+    assert!(u.no_type_fits);
+    assert!(u.warning, "the line to the unknown system shows a ⚠");
+    assert_eq!((u.overridden_class, u.overridden_size), (None, None));
+    assert!(
+        row_of(&shell, J160650, "ABC-123").await.warning,
+        "the row shows a ⚠"
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn both_ends_entered_as_k162_warns_that_no_type_fits_at_both_ends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, J172943).await;
+    add_wormhole_sig(&shell, &map, J135100, "ABC-123").await;
+    shell
+        .claim_signature(map.clone(), conn.clone(), J135100, Some("ABC-123".into()))
+        .await
+        .unwrap();
+    for system in [J135100, J172943] {
+        shell
+            .set_hole_type(map.clone(), conn.clone(), system, Some("K162".into()))
+            .await
+            .unwrap();
+    }
+
+    let l = line(&shell).await;
+    for w in [&l.a_wormhole, &l.b_wormhole] {
+        assert_eq!(w.hole_type.as_deref(), Some("K162"), "both stay entered");
+        assert!(w.no_type_fits, "under each end's type field");
+        assert_eq!(
+            (w.overridden_class.as_deref(), w.overridden_size),
+            (None, None)
+        );
+    }
+    assert!(l.warning, "the map line shows a ⚠");
+    assert!(
+        row_of(&shell, J135100, "ABC-123").await.warning,
+        "and the claimed row"
+    );
+
+    // Clearing one end leaves a pair that fits, and the warning goes.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J172943, None)
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert!(!l.warning && !l.a_wormhole.no_type_fits && !l.b_wormhole.no_type_fits);
+    assert!(!row_of(&shell, J135100, "ABC-123").await.warning);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_class_a_known_far_system_beats_warns_until_cleared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // Marked as leading to a C5, then found to lead to the C1.
+    shell
+        .set_signature_class(map.clone(), J123555, "ABC-123".into(), Some("C5".into()))
+        .await
+        .unwrap();
+    assert!(!unknown(&shell).await.warning, "nothing overrides it yet");
+    shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J105443,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap();
+
+    let l = line(&shell).await;
+    let end = &l.b_wormhole;
+    assert_eq!(end.system, J123555);
+    assert_eq!(
+        end.class.as_deref(),
+        Some("C1"),
+        "the far system's class wins"
+    );
+    assert_eq!(
+        end.overridden_class.as_deref(),
+        Some("C5"),
+        "named to clear"
+    );
+    assert!(!end.no_type_fits);
+    assert_eq!(l.a_wormhole.overridden_class, None);
+    assert!(l.warning, "the map line shows a ⚠");
+    assert!(
+        row_of(&shell, J123555, "ABC-123").await.warning,
+        "and the row"
+    );
+
+    // "Clear C5" is the ordinary edit with no class.
+    shell
+        .set_signature_class(map.clone(), J123555, "ABC-123".into(), None)
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.b_wormhole.overridden_class, None);
+    assert!(!l.warning);
+    assert!(!row_of(&shell, J123555, "ABC-123").await.warning);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_size_the_hole_type_beats_warns_until_cleared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // Set to S by hand, then N062 entered, which is L. Neither edit is
+    // blocked.
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), Some(Size::S))
+        .await
+        .unwrap();
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("N062".into()))
+        .await
+        .unwrap();
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.size, Some(Size::L), "the hole type's size wins");
+    assert!(u.size_given);
+    assert_eq!(u.overridden_size, Some(Size::S), "named to clear");
+    assert_eq!(u.overridden_class, None);
+    assert!(!u.no_type_fits && u.warning);
+    assert!(row_of(&shell, J123555, "ABC-123").await.warning);
+
+    // "Clear S" is the ordinary edit with no size.
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), None)
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!((u.overridden_size, u.warning), (None, false));
+    assert!(!row_of(&shell, J123555, "ABC-123").await.warning);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_connection_size_the_hole_type_beats_warns_until_cleared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, J172943).await;
+    shell
+        .set_connection_size(map.clone(), conn.clone(), Some(Size::S))
+        .await
+        .unwrap();
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, Some("H296".into()))
+        .await
+        .unwrap();
+
+    let l = line(&shell).await;
+    assert_eq!(l.size, Some(Size::Xl));
+    assert_eq!(l.overridden_size, Some(Size::S), "named to clear");
+    for w in [&l.a_wormhole, &l.b_wormhole] {
+        assert_eq!(w.overridden_size, Some(Size::S), "the same at both ends");
+        assert!(!w.no_type_fits);
+    }
+    assert!(l.warning);
+
+    shell
+        .set_connection_size(map.clone(), conn.clone(), None)
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!((l.overridden_size, l.warning), (None, false));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_jump_that_contradicts_a_picked_type_only_warns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // N062, the C2's static to a C5, is picked ...
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("N062".into()))
+        .await
+        .unwrap();
+    assert!(!unknown(&shell).await.warning);
+    // ... then a jump shows it leads to the C1.
+    shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J105443,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap();
+
+    let l = line(&shell).await;
+    let end = &l.b_wormhole;
+    assert_eq!(end.system, J123555);
+    assert_eq!(end.hole_type.as_deref(), Some("N062"), "never rewritten");
+    assert!(end.no_type_fits && l.a_wormhole.no_type_fits);
+    assert!(l.warning);
+    assert!(row_of(&shell, J123555, "ABC-123").await.warning);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn data_gaps_never_warn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, KUHARAH).await;
+    // O753 leads to Pochven but has no spawn data: it may sit in the C5.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, Some("O753".into()))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert!(!l.a_wormhole.no_type_fits && !l.b_wormhole.no_type_fits);
+    assert!(!l.warning);
+
+    // C729 has no target class: it may lead to the C5.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, None)
+        .await
+        .unwrap();
+    shell
+        .set_hole_type(map.clone(), conn.clone(), KUHARAH, Some("C729".into()))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert!(!l.a_wormhole.no_type_fits && !l.b_wormhole.no_type_fits);
+    assert!(!l.warning);
     shell.shutdown().await;
 }

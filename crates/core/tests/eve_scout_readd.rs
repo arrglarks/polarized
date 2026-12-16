@@ -296,6 +296,7 @@ fn as_imported(sig_id: &str) -> Signature {
         updated_at: t(2_000),
         hole_type: None,
         class: None,
+        size: None,
         eol: None,
         mass: None,
     }

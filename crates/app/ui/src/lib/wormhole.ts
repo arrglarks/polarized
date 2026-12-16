@@ -11,6 +11,7 @@ import type {
   MassState,
   Size,
 } from "./bindings";
+import type { Shown } from "./unknown";
 
 /**
  * A wormhole's line on the map: a connection's (`ConnectionLine`), or the
@@ -66,19 +67,14 @@ const MASS: Record<MassState, string> = { Reduced: "reduced", Critical: "crit" }
  * The short text for a connection's line at `now`. A fresh hole shows no
  * lifetime: a countdown to EOL handing over to one to expiry read as an EOL
  * reset (#179). At EOL it counts down to expiry, then says likely expired.
- * On the map (`onMap`), a line starts with its size when known (#153); the
- * panels show the size elsewhere: the connection panel with each hole
- * type's facts, the unknown system panel in its own row.
+ * The panels show the size elsewhere: the connection panel with each hole
+ * type's facts, the unknown system panel in its own row. On the map,
+ * `lineLabel` puts it first.
  */
-export function connectionLabel(
-  line: Lifeline,
-  now: number,
-  { onMap = false }: { onMap?: boolean } = {},
-): string {
+export function connectionLabel(line: Lifeline, now: number): string {
   const state = lifeState(line, now);
   if (state === "collapsed") return "collapsed";
   const parts: string[] = [];
-  if (onMap && line.size !== null) parts.push(line.size);
   const e = line.estimate;
   if (e !== null) {
     if (state === "eol4h" || state === "eol1h") {
@@ -92,11 +88,57 @@ export function connectionLabel(
   return parts.join(" · ");
 }
 
+/**
+ * A line's label on the map at `now`, for a connection or the line to an
+ * unknown system: the ⚠ `mark` (see `warningMark`), then its size when
+ * known (#153), in the inferred style (italic with a dotted underline)
+ * when Rust inferred it (#258, #259), then the `rest` as `connectionLabel`
+ * reads in a panel. Rust sends no size once collapsed. `null` when there
+ * is nothing to show, so the line has no label.
+ */
+export function lineLabel(
+  line: Lifeline & { size_inferred: boolean; warning: boolean },
+  now: number,
+  { conflict = false }: { conflict?: boolean } = {},
+): { mark: string; size: Shown | null; rest: string } | null {
+  const mark = warningMark({ conflict, warning: line.warning });
+  const size = line.size === null ? null : { text: line.size, inferred: line.size_inferred };
+  const rest = connectionLabel(line, now);
+  return mark === "" && size === null && rest === "" ? null : { mark, size, rest };
+}
+
 /** A hole type's lifetime, as `24h` or `4h 30m`. */
 export function lifetimeText(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+/**
+ * The warning under a type field when no hole type fits what is known
+ * (#261, contradiction a), such as an `H296` entered in a C3.
+ */
+export const NO_TYPE_FITS = "No hole type fits what is known.";
+
+/**
+ * The warning under a Class or Size field whose hand-set value doesn't
+ * count, because the hole type or the known far system gives `value`
+ * (#261, contradiction b). The panel offers "Clear <handSet>" beside it.
+ */
+export function overriddenText(
+  field: "Class" | "Size",
+  handSet: string,
+  value: string | null,
+): string {
+  return `${field} was set to ${handSet} by hand, but it is ${value ?? "something else"}.`;
+}
+
+/**
+ * The ⚠ a map line leads with: one for a conflicting claim (spec #100 §9)
+ * or a warning (#261), or both; none otherwise.
+ */
+export function warningMark(line: { conflict: boolean; warning: boolean }): string {
+  return line.conflict || line.warning ? "⚠" : "";
 }
 
 /** An end-of-life stage as the game shows it: `EOL 4h` or `EOL 1h`. */

@@ -9,6 +9,7 @@ use crate::actor::ActorId;
 use crate::signature::{SigId, SignatureKey};
 use crate::system::SystemId;
 use crate::time::Timestamp;
+use crate::wormhole::Size;
 
 /// Identifies a [`Connection`] by its two systems, regardless of direction,
 /// plus its founding signature if it has one (ADR 0010).
@@ -329,6 +330,11 @@ pub struct Connection {
     pub eol: Option<Report<EolStage>>,
     /// A member saw its mass reduced or critical.
     pub mass: Option<Report<MassState>>,
+    /// The size a member set by hand (#256), one for the pair. It counts
+    /// only while the hole types give no size
+    /// ([`connection_size`](crate::connection_size)).
+    #[serde(default)]
+    pub size: Option<Size>,
     /// When and by whom the connection was reported collapsed. Written once.
     pub collapsed: Option<Report>,
     /// When a cascade removal took the connection off the map, if it is
@@ -394,6 +400,7 @@ impl Connection {
             first_seen,
             eol: None,
             mass: None,
+            size: None,
             collapsed: None,
             removed_at: None,
             source: None,

@@ -8,7 +8,7 @@ use crate::hole::{is_listed, listed_as, with_merged_twin};
 use crate::signature::{Signature, SignatureGroup, SignatureKey};
 use crate::system::SystemId;
 use crate::time::Timestamp;
-use crate::wormhole::{HoleTypes, SystemClasses, effective_class, signature_expires_at};
+use crate::wormhole::{HoleTypes, SystemClasses, seen_class, seen_expires_at};
 
 /// Whether a connection's wormhole in `key`'s system claims `key`'s sig ID.
 /// Collapsed and removed connections count: they keep claiming their
@@ -100,10 +100,12 @@ pub fn unknown_systems(state: &MapState) -> impl Iterator<Item = &Signature> {
 
 /// The unknown systems a jump from `from` to `to` at `at` may have gone
 /// through (spec #100 §4.1), ordered by key: those in `from` that are not
-/// expired at `at` and whose class ([`effective_class`]) is `to`'s, or that
-/// have no class and whose hole type is a K162 or unknown. A hole type
-/// static data doesn't know counts as unknown; a known one whose far class
-/// it doesn't record leads nowhere known, so it is no candidate.
+/// expired at `at` and whose class is `to`'s, or that have no class and
+/// whose hole type is a K162 or unknown. Expiry and class come from what was
+/// seen on the signature alone: nothing inferred (#258) tells unknown
+/// systems apart here. A hole type static data doesn't know counts as
+/// unknown; a known one whose far class it doesn't record leads nowhere
+/// known, so it is no candidate.
 pub fn jump_candidates(
     state: &MapState,
     from: SystemId,
@@ -113,8 +115,8 @@ pub fn jump_candidates(
 ) -> Vec<SignatureKey> {
     let class = data.class_of(to);
     unknown_systems(state)
-        .filter(|sig| sig.system_id == from && at < signature_expires_at(sig, data))
-        .filter(|sig| match (effective_class(sig, data), &sig.hole_type) {
+        .filter(|sig| sig.system_id == from && at < seen_expires_at(sig, data))
+        .filter(|sig| match (seen_class(sig, data), &sig.hole_type) {
             (Some(target), _) => class == Some(target),
             (None, None) => true,
             (None, Some(t)) if t.is_k162() => true,

@@ -35,6 +35,17 @@ function end(conflict: boolean): WormholeLine {
     details: null,
     founding: false,
     claimable: [],
+    inferred_hole_type: null,
+    possible_hole_types: null,
+    class: null,
+    class_inferred: false,
+    class_given: false,
+    size: null,
+    size_inferred: false,
+    size_given: false,
+    no_type_fits: false,
+    overridden_class: null,
+    overridden_size: null,
     conflict,
   };
 }
@@ -51,6 +62,10 @@ function line(a: boolean, b: boolean): ConnectionLine {
     reported: { eol: null, mass: null, collapsed: null },
     estimate: null,
     size: null,
+    size_inferred: false,
+    size_given: false,
+    overridden_size: null,
+    warning: false,
     eve_scout_entry: null,
   };
 }

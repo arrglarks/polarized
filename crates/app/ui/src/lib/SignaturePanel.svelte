@@ -15,7 +15,7 @@
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
   import LeadsToSearch from "./LeadsToSearch.svelte";
-  import { isExpired, rowHoleType } from "./unknown";
+  import { isExpired, rowKnown } from "./unknown";
   import { eolStageText } from "./wormhole";
 
   let {
@@ -181,6 +181,13 @@
             {#if isExpired(sig, clock.now)}
               <span class="expired-mark">expired</span>
             {/if}
+            {#if sig.warning}
+              <!-- Facts about its wormhole that can't all be true (#261):
+                   the panel the row leads to says which. -->
+              <span class="warn-mark" title="The facts about this wormhole can't all be true"
+                >⚠</span
+              >
+            {/if}
             {#if sig.can_lead_to}
               <button
                 class="leads-to-toggle"
@@ -233,9 +240,9 @@
           {:else if sig.far_end}
             <div class="leads-to">{farEndText(sig.far_end)}</div>
           {:else}
-            <!-- The ghost card's second line, kept once it expires (#175). -->
-            {@const holeType = rowHoleType(sig)}
-            {#if holeType !== null}<div class="leads-to">{holeType}</div>{/if}
+            <!-- What is known of its wormhole, kept once it expires (#260). -->
+            {@const known = rowKnown(sig)}
+            {#if known !== null}<div class="leads-to">{known}</div>{/if}
           {/if}
           {#if sig.can_lead_to && naming === sig.sig_id}
             <LeadsToSearch
@@ -323,6 +330,11 @@
   .expired-mark {
     color: var(--muted);
     font-style: italic;
+  }
+
+  /* Facts about its wormhole that can't all be true (#261). */
+  .warn-mark {
+    color: var(--danger);
   }
 
   /* A sig claimed for more than one connection (spec #100 §9). */

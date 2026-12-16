@@ -8,8 +8,11 @@ import {
   fromLocalInput,
   lifeState,
   lifetimeText,
+  lineLabel,
   massText,
+  overriddenText,
   toLocalInput,
+  warningMark,
 } from "./wormhole";
 
 const H = 60 * 60 * 1000;
@@ -23,6 +26,17 @@ function line(over: Partial<ConnectionLine> = {}): ConnectionLine {
     details: null,
     founding: false,
     claimable: [],
+    inferred_hole_type: null,
+    possible_hole_types: null,
+    class: null,
+    class_inferred: false,
+    class_given: false,
+    size: null,
+    size_inferred: false,
+    size_given: false,
+    no_type_fits: false,
+    overridden_class: null,
+    overridden_size: null,
     conflict: false,
   });
   return {
@@ -36,6 +50,10 @@ function line(over: Partial<ConnectionLine> = {}): ConnectionLine {
     reported: { eol: null, mass: null, collapsed: null },
     estimate: { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H },
     size: null,
+    size_inferred: false,
+    size_given: false,
+    overridden_size: null,
+    warning: false,
     eve_scout_entry: null,
     ...over,
   };
@@ -101,47 +119,64 @@ describe("connectionLabel", () => {
 
 describe("connectionLabel reaching EOL 4h (#179)", () => {
   test("never counts down to EOL, so reaching it doesn't read as a reset", () => {
-    for (const opts of [{}, { onMap: true }]) {
-      expect(connectionLabel(line(), T0 + 15 * H, opts)).toBe("");
-      expect(connectionLabel(line(), T0 + 20 * H - 1, opts)).toBe("");
-      expect(connectionLabel(line(), T0 + 20 * H, opts)).toBe("EOL · 4h 00m");
-      expect(connectionLabel(line(), T0 + 20 * H + 60_000, opts)).toBe("EOL · 3h 59m");
-    }
+    const labels = (at: number) => [connectionLabel(line(), at), lineLabel(line(), at)?.rest ?? ""];
+    expect(labels(T0 + 15 * H)).toEqual(["", ""]);
+    expect(labels(T0 + 20 * H - 1)).toEqual(["", ""]);
+    expect(labels(T0 + 20 * H)).toEqual(["EOL · 4h 00m", "EOL · 4h 00m"]);
+    expect(labels(T0 + 20 * H + 60_000)).toEqual(["EOL · 3h 59m", "EOL · 3h 59m"]);
   });
 });
 
-describe("connectionLabel on the map", () => {
-  const onMap = { onMap: true };
+describe("lineLabel", () => {
+  const xl = { text: "XL", inferred: false };
 
   test("doesn't change the EOL, likely expired or collapsed labels", () => {
-    expect(connectionLabel(line(), T0 + 23 * H + 30 * 60_000, onMap)).toBe(
-      "EOL · 30m 00s",
-    );
-    expect(connectionLabel(line(), T0 + 25 * H, onMap)).toBe("likely expired");
-    expect(connectionLabel(line({ collapsed: true }), T0, onMap)).toBe("collapsed");
+    expect(lineLabel(line(), T0 + 23 * H + 30 * 60_000)?.rest).toBe("EOL · 30m 00s");
+    expect(lineLabel(line(), T0 + 25 * H)?.rest).toBe("likely expired");
+    // Rust sends no size once collapsed.
+    expect(lineLabel(line({ collapsed: true }), T0)).toEqual({
+      mark: "",
+      size: null,
+      rest: "collapsed",
+    });
   });
-});
-
-describe("connectionLabel on the map with a size", () => {
-  const onMap = { onMap: true };
-  const xl = (over: Partial<ConnectionLine> = {}) => line({ size: "XL", ...over });
 
   test("shows the size first, even with nothing else to show", () => {
-    expect(connectionLabel(xl(), T0, onMap)).toBe("XL");
-    expect(connectionLabel(xl({ estimate: null }), T0, onMap)).toBe("XL");
+    expect(lineLabel(line({ size: "XL" }), T0)).toEqual({ mark: "", size: xl, rest: "" });
+    expect(lineLabel(line({ size: "XL", estimate: null }), T0)).toEqual({
+      mark: "",
+      size: xl,
+      rest: "",
+    });
   });
 
   test("puts the size before the EOL countdown and the reported mass", () => {
-    const reduced = xl({
+    const reduced = line({
+      size: "XL",
       reported: { eol: null, mass: { mass: "Reduced", at: T0 }, collapsed: null },
     });
-    expect(connectionLabel(reduced, T0, onMap)).toBe("XL · reduced");
-    expect(connectionLabel(xl(), T0 + 18 * H, onMap)).toBe("XL");
-    expect(connectionLabel(xl(), T0 + 21 * H, onMap)).toBe("XL · EOL · 3h 00m");
+    expect(lineLabel(reduced, T0)?.rest).toBe("reduced");
+    expect(lineLabel(line({ size: "XL" }), T0 + 21 * H)).toEqual({
+      mark: "",
+      size: xl,
+      rest: "EOL · 3h 00m",
+    });
   });
 
-  test("shows only collapsed for a collapsed line", () => {
-    expect(connectionLabel(xl({ collapsed: true }), T0, onMap)).toBe("collapsed");
+  test("marks an inferred size as inferred (#259)", () => {
+    expect(lineLabel(line({ size: "L", size_inferred: true }), T0)?.size).toEqual({
+      text: "L",
+      inferred: true,
+    });
+  });
+
+  test("leads with one ⚠ for a conflict or a warning (#261)", () => {
+    expect(lineLabel(line({ warning: true }), T0)).toEqual({ mark: "⚠", size: null, rest: "" });
+    expect(lineLabel(line(), T0, { conflict: true })?.mark).toBe("⚠");
+  });
+
+  test("is nothing when there is nothing to show", () => {
+    expect(lineLabel(line(), T0)).toBeNull();
   });
 });
 
@@ -183,5 +218,21 @@ describe("local date inputs", () => {
   test("blank or broken text is no moment", () => {
     expect(fromLocalInput("")).toBeNull();
     expect(fromLocalInput("soon")).toBeNull();
+  });
+});
+
+describe("warnings (#261)", () => {
+  test("an overridden hand-set value names itself and what counts instead", () => {
+    expect(overriddenText("Class", "C5", "C1")).toBe(
+      "Class was set to C5 by hand, but it is C1.",
+    );
+    expect(overriddenText("Size", "S", "L")).toBe("Size was set to S by hand, but it is L.");
+  });
+
+  test("the map line shows one ⚠ for a conflict, a warning or both", () => {
+    expect(warningMark({ conflict: false, warning: false })).toBe("");
+    expect(warningMark({ conflict: true, warning: false })).toBe("⚠");
+    expect(warningMark({ conflict: false, warning: true })).toBe("⚠");
+    expect(warningMark({ conflict: true, warning: true })).toBe("⚠");
   });
 });
