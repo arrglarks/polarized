@@ -15,7 +15,14 @@
   import { clock } from "./clock.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
   import { dropdown } from "./unknown";
-  import { SIZES, connectionLabel, eolStageText, lifeState } from "./wormhole";
+  import {
+    NO_TYPE_FITS,
+    SIZES,
+    connectionLabel,
+    eolStageText,
+    lifeState,
+    overriddenText,
+  } from "./wormhole";
 
   let {
     mapId,
@@ -163,6 +170,11 @@
     </div>
   {/if}
 
+  <!-- A warning (#261) never blocks an edit: it sits under its field. -->
+  {#if unknown.no_type_fits}
+    <p class="warn" role="alert">⚠ {NO_TYPE_FITS}</p>
+  {/if}
+
   <!-- While the hole type gives a class or size, that one counts: shown,
        and not set here. An inferred one is the default option, in italic. -->
   <div class="class-size">
@@ -195,6 +207,34 @@
       </select>
     </label>
   </div>
+  {#if unknown.overridden_class !== null}
+    {@const handSet = unknown.overridden_class}
+    <p class="warn" role="alert">
+      ⚠ {overriddenText("Class", handSet, unknown.class)}
+      <button
+        type="button"
+        class="link"
+        onclick={() =>
+          run(() => commands.setSignatureClass(mapId, unknown.system, unknown.sig_id, null))}
+      >
+        Clear {handSet}
+      </button>
+    </p>
+  {/if}
+  {#if unknown.overridden_size !== null}
+    {@const handSet = unknown.overridden_size}
+    <p class="warn" role="alert">
+      ⚠ {overriddenText("Size", handSet, unknown.size)}
+      <button
+        type="button"
+        class="link"
+        onclick={() =>
+          run(() => commands.setSignatureSize(mapId, unknown.system, unknown.sig_id, null))}
+      >
+        Clear {handSet}
+      </button>
+    </p>
+  {/if}
 
   <dl>
     <dt>First seen</dt>
@@ -315,6 +355,13 @@
   .class-size {
     display: flex;
     gap: 0.6rem;
+  }
+
+  /* A warning (#261), in the danger colour under its field. */
+  .warn {
+    margin: 0;
+    color: var(--danger);
+    font-size: 0.85rem;
   }
 
   .chips {

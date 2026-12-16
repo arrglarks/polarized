@@ -11,7 +11,7 @@
   import { clock } from "./clock.svelte";
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
-  import { lifeState, mapLabel } from "./wormhole";
+  import { lifeState, mapLabel, warningMark } from "./wormhole";
 
   let {
     id,
@@ -41,7 +41,10 @@
   const mass = $derived(line.reported.mass?.mass ?? null);
   // A sig on this line is claimed for another connection too (spec #100 §9).
   const conflict = $derived(isConflicted(line));
-  const shown = $derived(conflict || label.size !== null || label.rest !== "");
+  // One mark for a conflict or a warning (#261): facts that can't all be
+  // true.
+  const mark = $derived(warningMark({ conflict, warning: line.warning }));
+  const shown = $derived(mark !== "" || label.size !== null || label.rest !== "");
   // An import's label dims with it, and lights up with it on hover or next
   // to the selected system (spec #131 §12.2): labels are drawn apart from
   // their line, so the line's state is carried over.
@@ -69,13 +72,17 @@
       lit && "near-selected",
     ]}
   >
-    {#if conflict}⚠{" "}{/if}{#if label.size !== null}<span
+    {#if mark !== ""}<span class="warn-mark">{mark}</span>{" "}{/if}{#if label.size !== null}<span
         class:inferred={label.size.inferred}>{label.size.text}</span
       >{#if label.rest !== ""}{" · "}{/if}{/if}{label.rest}
   </EdgeLabel>
 {/if}
 
 <style>
+  .warn-mark {
+    color: var(--danger);
+  }
+
   /* An inferred size (#259): italic with a dotted underline. */
   .inferred {
     font-style: italic;

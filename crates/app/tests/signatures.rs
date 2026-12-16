@@ -169,6 +169,7 @@ async fn pasting_a_scan_adds_its_signatures_and_names_the_system() {
             hole_type: None,
             class: None,
             size: None,
+            warning: false,
             conflict: Vec::new(),
         }
     );
@@ -394,6 +395,7 @@ async fn signatures_edited_by_hand_survive_a_restart() {
             hole_type: None,
             class: None,
             size: None,
+            warning: false,
             conflict: Vec::new(),
         }]
     );

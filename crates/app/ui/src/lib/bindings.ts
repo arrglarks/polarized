@@ -450,6 +450,19 @@ export type ConnectionLine = {
 	 */
 	size_from_hole_type: boolean,
 	/**
+	 *  The size set by hand when it doesn't count because an entered hole
+	 *  type gives a different one (#261, contradiction b): a warning under
+	 *  the panel's size control, with "Clear <size>"
+	 *  (`set_connection_size` with `null`). `null` otherwise, and once
+	 *  collapsed.
+	 */
+	overridden_size: Size | null,
+	/**
+	 *  Whether either end has a warning (#261): the line's label shows a ⚠.
+	 *  A warning never blocks an edit.
+	 */
+	warning: boolean,
+	/**
 	 *  The EVE-Scout entry an imported connection came from, such as
 	 *  `"80341"`: set exactly when it is drawn as an import, in EVE-Scout
 	 *  blue (spec #131 §12.2), with a Source row in its panel (§12.7).
@@ -1380,6 +1393,14 @@ export type SignatureLine = {
 	 */
 	size: Size | null,
 	/**
+	 *  Whether its wormhole has a warning (#261): on an unclaimed
+	 *  signature, as [`UnknownSystem::warning`]; on a claimed one, as
+	 *  [`ConnectionLine::warning`]. The row shows a ⚠, on its
+	 *  first line and on its far end's line. `false` for any other
+	 *  signature.
+	 */
+	warning: boolean,
+	/**
 	 *  For a conflicting claim (spec #100 §9): every visible connection
 	 *  claiming it, ordered by connection ID, a hole the view merges once.
 	 *  The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
@@ -1604,6 +1625,32 @@ export type UnknownSystem = {
 	 *  entered or inferred (#258); empty when no type fits.
 	 */
 	possible_hole_types: PossibleHoleType[] | null,
+	/**
+	 *  Whether no hole type fits what is known (#261, contradiction a),
+	 *  such as an `H296` entered in a C3: a warning under the type field.
+	 *  Gaps in static data never cause it.
+	 */
+	no_type_fits: boolean,
+	/**
+	 *  The class set by hand when it doesn't count because the hole type
+	 *  gives a different one (#261, contradiction b): a warning under the
+	 *  class field, with "Clear <class>" (`set_signature_class` with
+	 *  `null`). `null` otherwise.
+	 */
+	overridden_class: string | null,
+	/**
+	 *  The size set by hand when it doesn't count because the hole type
+	 *  gives a different one (#261, contradiction b): a warning under the
+	 *  size field, with "Clear <size>" (`set_signature_size` with `null`).
+	 *  `null` otherwise.
+	 */
+	overridden_size: Size | null,
+	/**
+	 *  Whether any of the warnings above shows: the line to the unknown
+	 *  system and the signature's row show a ⚠. A warning never blocks an
+	 *  edit.
+	 */
+	warning: boolean,
 };
 
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */
@@ -1656,6 +1703,25 @@ export type WormholeLine = {
 	 *  [`ConnectionLine::size_from_hole_type`].
 	 */
 	size_from_hole_type: boolean,
+	/**
+	 *  Whether no pair of hole types fits what is known (#261,
+	 *  contradiction a), such as both ends entered as `K162`: the same at
+	 *  both ends, a warning under each type field. Gaps in static data
+	 *  never cause it.
+	 */
+	no_type_fits: boolean,
+	/**
+	 *  The class set by hand on the signature claimed here, when the far
+	 *  system's class, which is known and beats it, differs (#261,
+	 *  contradiction b): a warning, with "Clear <class>"
+	 *  (`set_signature_class` on `sig_id` with `null`). `null` otherwise.
+	 */
+	overridden_class: string | null,
+	/**
+	 *  The pair's overridden hand-set size, the same at both ends: as
+	 *  [`ConnectionLine::overridden_size`].
+	 */
+	overridden_size: Size | null,
 	/**
 	 *  What static data says about the hole type. A K162 has no data of its
 	 *  own, so it shows the other end's lifetime and mass once that end's

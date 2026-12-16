@@ -1811,3 +1811,259 @@ async fn a_claimed_rows_hole_type_and_size_are_entered_or_inferred_alike() {
     assert_eq!(far.size, Some(Size::L));
     shell.shutdown().await;
 }
+
+// ----- Warnings when the facts can't all be true (#261) -----
+
+const J160650: u32 = 31000880; // C3, static U210
+const KUHARAH: u32 = 30000021; // Pochven, static C729
+
+#[tokio::test]
+async fn an_h296_entered_in_a_c3_warns_that_no_type_fits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shell = open(tmp.path()).await;
+    let map = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(map.clone(), J160650).await.unwrap();
+    add_wormhole_sig(&shell, &map, J160650, "ABC-123").await;
+    let u = unknown(&shell).await;
+    assert!(
+        !u.no_type_fits && !u.warning,
+        "nothing entered, nothing wrong"
+    );
+
+    // An H296 spawns only in C5s and C6s. The edit isn't blocked.
+    shell
+        .set_signature_hole(map.clone(), J160650, "ABC-123".into(), Some("H296".into()))
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!(u.hole_type.as_deref(), Some("H296"), "still entered");
+    assert!(u.no_type_fits);
+    assert!(u.warning, "the line to the unknown system shows a ⚠");
+    assert_eq!((u.overridden_class, u.overridden_size), (None, None));
+    assert!(
+        row_of(&shell, J160650, "ABC-123").await.warning,
+        "the row shows a ⚠"
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn both_ends_entered_as_k162_warns_that_no_type_fits_at_both_ends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, J172943).await;
+    add_wormhole_sig(&shell, &map, J135100, "ABC-123").await;
+    shell
+        .claim_signature(map.clone(), conn.clone(), J135100, Some("ABC-123".into()))
+        .await
+        .unwrap();
+    for system in [J135100, J172943] {
+        shell
+            .set_hole_type(map.clone(), conn.clone(), system, Some("K162".into()))
+            .await
+            .unwrap();
+    }
+
+    let l = line(&shell).await;
+    for w in [&l.a_wormhole, &l.b_wormhole] {
+        assert_eq!(w.hole_type.as_deref(), Some("K162"), "both stay entered");
+        assert!(w.no_type_fits, "under each end's type field");
+        assert_eq!(
+            (w.overridden_class.as_deref(), w.overridden_size),
+            (None, None)
+        );
+    }
+    assert!(l.warning, "the map line shows a ⚠");
+    assert!(
+        row_of(&shell, J135100, "ABC-123").await.warning,
+        "and the claimed row"
+    );
+
+    // Clearing one end leaves a pair that fits, and the warning goes.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J172943, None)
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert!(!l.warning && !l.a_wormhole.no_type_fits && !l.b_wormhole.no_type_fits);
+    assert!(!row_of(&shell, J135100, "ABC-123").await.warning);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_class_a_known_far_system_beats_warns_until_cleared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // Marked as leading to a C5, then found to lead to the C1.
+    shell
+        .set_signature_class(map.clone(), J123555, "ABC-123".into(), Some("C5".into()))
+        .await
+        .unwrap();
+    assert!(!unknown(&shell).await.warning, "nothing overrides it yet");
+    shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J105443,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap();
+
+    let l = line(&shell).await;
+    let end = &l.b_wormhole;
+    assert_eq!(end.system, J123555);
+    assert_eq!(
+        end.class.as_deref(),
+        Some("C1"),
+        "the far system's class wins"
+    );
+    assert_eq!(
+        end.overridden_class.as_deref(),
+        Some("C5"),
+        "named to clear"
+    );
+    assert!(!end.no_type_fits);
+    assert_eq!(l.a_wormhole.overridden_class, None);
+    assert!(l.warning, "the map line shows a ⚠");
+    assert!(
+        row_of(&shell, J123555, "ABC-123").await.warning,
+        "and the row"
+    );
+
+    // "Clear C5" is the ordinary edit with no class.
+    shell
+        .set_signature_class(map.clone(), J123555, "ABC-123".into(), None)
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!(l.b_wormhole.overridden_class, None);
+    assert!(!l.warning);
+    assert!(!row_of(&shell, J123555, "ABC-123").await.warning);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_size_the_hole_type_beats_warns_until_cleared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // Set to S by hand, then N062 entered, which is L. Neither edit is
+    // blocked.
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), Some(Size::S))
+        .await
+        .unwrap();
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("N062".into()))
+        .await
+        .unwrap();
+
+    let u = unknown(&shell).await;
+    assert_eq!(u.size, Some(Size::L), "the hole type's size wins");
+    assert!(u.size_from_hole_type);
+    assert_eq!(u.overridden_size, Some(Size::S), "named to clear");
+    assert_eq!(u.overridden_class, None);
+    assert!(!u.no_type_fits && u.warning);
+    assert!(row_of(&shell, J123555, "ABC-123").await.warning);
+
+    // "Clear S" is the ordinary edit with no size.
+    shell
+        .set_signature_size(map.clone(), J123555, "ABC-123".into(), None)
+        .await
+        .unwrap();
+    let u = unknown(&shell).await;
+    assert_eq!((u.overridden_size, u.warning), (None, false));
+    assert!(!row_of(&shell, J123555, "ABC-123").await.warning);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_hand_set_connection_size_the_hole_type_beats_warns_until_cleared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, J172943).await;
+    shell
+        .set_connection_size(map.clone(), conn.clone(), Some(Size::S))
+        .await
+        .unwrap();
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, Some("H296".into()))
+        .await
+        .unwrap();
+
+    let l = line(&shell).await;
+    assert_eq!(l.size, Some(Size::Xl));
+    assert_eq!(l.overridden_size, Some(Size::S), "named to clear");
+    for w in [&l.a_wormhole, &l.b_wormhole] {
+        assert_eq!(w.overridden_size, Some(Size::S), "the same at both ends");
+        assert!(!w.no_type_fits);
+    }
+    assert!(l.warning);
+
+    shell
+        .set_connection_size(map.clone(), conn.clone(), None)
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert_eq!((l.overridden_size, l.warning), (None, false));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_jump_that_contradicts_a_picked_type_only_warns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    // N062, the C2's static to a C5, is picked ...
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("N062".into()))
+        .await
+        .unwrap();
+    assert!(!unknown(&shell).await.warning);
+    // ... then a jump shows it leads to the C1.
+    shell
+        .lead_to(
+            map.clone(),
+            J123555,
+            "ABC-123".into(),
+            J105443,
+            ConnectionPick::Decide,
+        )
+        .await
+        .unwrap();
+
+    let l = line(&shell).await;
+    let end = &l.b_wormhole;
+    assert_eq!(end.system, J123555);
+    assert_eq!(end.hole_type.as_deref(), Some("N062"), "never rewritten");
+    assert!(end.no_type_fits && l.a_wormhole.no_type_fits);
+    assert!(l.warning);
+    assert!(row_of(&shell, J123555, "ABC-123").await.warning);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn data_gaps_never_warn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = connected(tmp.path(), J135100, KUHARAH).await;
+    // O753 leads to Pochven but has no spawn data: it may sit in the C5.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, Some("O753".into()))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert!(!l.a_wormhole.no_type_fits && !l.b_wormhole.no_type_fits);
+    assert!(!l.warning);
+
+    // C729 has no target class: it may lead to the C5.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J135100, None)
+        .await
+        .unwrap();
+    shell
+        .set_hole_type(map.clone(), conn.clone(), KUHARAH, Some("C729".into()))
+        .await
+        .unwrap();
+    let l = line(&shell).await;
+    assert!(!l.a_wormhole.no_type_fits && !l.b_wormhole.no_type_fits);
+    assert!(!l.warning);
+    shell.shutdown().await;
+}
