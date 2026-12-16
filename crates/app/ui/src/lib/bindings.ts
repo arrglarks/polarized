@@ -682,6 +682,13 @@ export type FeedFailure = { kind: "TimedOut" } |
 /**  An empty list. */
 { kind: "Empty" };
 
+/**  The followed character on the map view (see [`MapView::followed`]). */
+export type FollowedCharacter = {
+	/**  Its system, as in [`SystemCard::id`]. */
+	system: number,
+	name: string,
+};
+
 /**  One of a peer's gate characters, named if ESI could say. */
 export type GateCharacterLine = {
 	character_id: CharacterId,
@@ -914,6 +921,14 @@ export type MapView = {
 	 *  [`MapView::systems`], or `null`.
 	 */
 	selected: number | null,
+	/**
+	 *  The followed character: of our online characters switched on for
+	 *  the map, the one that jumped most recently, which the selected
+	 *  system follows. Given whether or not a system has been picked by
+	 *  hand. `null` when no character is followed or its system isn't one
+	 *  of [`MapView::systems`].
+	 */
+	followed: FollowedCharacter | null,
 	/**
 	 *  The cascade removal waiting for the user to confirm it, as the map
 	 *  previews it (#84 §6). `null` when none is. Nothing is written until

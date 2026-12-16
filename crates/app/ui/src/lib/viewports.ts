@@ -1,5 +1,7 @@
 // Pan and zoom are the user's: the map is fitted to the window only the
-// first time a map is shown, and after that only by the fit-view button.
+// first time a map is shown, and after that the view moves only by the
+// fit-view button or the "centre on my character" button (#271). It never
+// moves by itself, not even on a jump.
 // Each map keeps its own viewport while the app runs, so switching maps
 // doesn't carry one map's pan and zoom over to another.
 import type { FitViewOptions, Viewport } from "@xyflow/svelte";
