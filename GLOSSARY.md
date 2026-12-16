@@ -37,7 +37,7 @@ The link between two systems through a wormhole pair. It joins the two systems r
 _Avoid_: Edge, link, jump
 
 **Imported connection**:
-A connection a map took from an outside source, today EVE-Scout, and that still carries that source. In every other way it is an ordinary connection.
+A connection a map took from an outside source, today EVE-Scout, and that still carries that source. It is removed, with everything beyond it that no home still reaches, once it expires or its source stops listing it. In every other way it is an ordinary connection.
 _Avoid_: EVE-Scout connection, overlay, external connection
 
 **Cascade removal**:
