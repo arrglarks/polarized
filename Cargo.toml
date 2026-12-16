@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/app", "crates/core", "crates/esi", "crates/eve-scout", "crates/net", "crates/net-arti", "crates/runtime", "crates/sde", "crates/sde-import", "crates/store"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.92"
 repository = "https://github.com/arrglarks/polarized"
