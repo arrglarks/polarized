@@ -55,21 +55,20 @@ export function dropdown(
 }
 
 /**
- * A row's text for the hole type (or `type ?`), then `→ <class>` if known.
+ * What an unclaimed signature's row lists of its wormhole (#260), so it can
+ * still be read once its ghost is gone (expired): only what is known, the
+ * hole type, `→ <class>` and size, in plain text (Rust sends entered and
+ * inferred alike). `null` when nothing is known, so the row has no second
+ * line.
  */
-export function ghostType(u: Pick<UnknownSystem, "hole_type" | "class">): string {
-  const type = u.hole_type ?? "type ?";
-  return u.class === null ? type : `${type} → ${u.class}`;
-}
-
-/**
- * What an unclaimed signature's row shows of its unknown system (#175): its
- * ghost card's second line, so it can still be read once the ghost is gone
- * (expired). `null` when neither the hole type nor the class is known, as a
- * bare `type ?` adds nothing to a row that already says "Wormhole".
- */
-export function rowHoleType(sig: Pick<SignatureLine, "hole_type" | "class">): string | null {
-  return sig.hole_type === null && sig.class === null ? null : ghostType(sig);
+export function rowKnown(
+  sig: Pick<SignatureLine, "hole_type" | "class" | "size">,
+): string | null {
+  const head = [sig.hole_type, sig.class === null ? null : `→ ${sig.class}`]
+    .filter((p) => p !== null)
+    .join(" ");
+  const text = [head || null, sig.size].filter((p) => p !== null).join(" · ");
+  return text === "" ? null : text;
 }
 
 /**

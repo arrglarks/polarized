@@ -15,7 +15,7 @@
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
   import LeadsToSearch from "./LeadsToSearch.svelte";
-  import { isExpired, rowHoleType } from "./unknown";
+  import { isExpired, rowKnown } from "./unknown";
   import { eolStageText } from "./wormhole";
 
   let {
@@ -233,9 +233,9 @@
           {:else if sig.far_end}
             <div class="leads-to">{farEndText(sig.far_end)}</div>
           {:else}
-            <!-- The ghost card's second line, kept once it expires (#175). -->
-            {@const holeType = rowHoleType(sig)}
-            {#if holeType !== null}<div class="leads-to">{holeType}</div>{/if}
+            <!-- What is known of its wormhole, kept once it expires (#260). -->
+            {@const known = rowKnown(sig)}
+            {#if known !== null}<div class="leads-to">{known}</div>{/if}
           {/if}
           {#if sig.can_lead_to && naming === sig.sig_id}
             <LeadsToSearch

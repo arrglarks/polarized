@@ -7,10 +7,10 @@ use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, HoleType, HoleTypes, MapId, MapState,
     PasteScope, SigId, Signature, SignatureGroup, SignatureKey, Source, Space, SystemId,
     TargetClass, Timestamp, Wormhole, cascade_removal, check_lead_to, claimants, claimed_by,
-    classify, conflict_cascade, effective_class, entry_of, eve_scout_actor, is_claimed,
-    is_conflicting, is_listed, is_shown, merged_connection, merged_twin, missing_cascade,
-    narrow_signature, open_connections, pair_hole_type_size, repoint_cascade, signature_cascade,
-    signature_expires_at, sparing_signatures, unknown_systems,
+    classify, conflict_cascade, entry_of, eve_scout_actor, is_claimed, is_conflicting, is_listed,
+    is_shown, merged_connection, merged_twin, missing_cascade, narrow_signature, open_connections,
+    pair_hole_type_size, repoint_cascade, signature_cascade, signature_expires_at,
+    sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -69,6 +69,11 @@ pub(crate) fn build(
                     let far_end = far_end(state, &homes, s.id, &sig.sig_id);
                     let can_lead_to = (unknown || far_end.is_some())
                         && check_lead_to(state, &sig.key(), None).is_ok();
+                    let (hole_type, class, size) = if unknown {
+                        row_known(sig)
+                    } else {
+                        (None, None, None)
+                    };
                     SignatureLine {
                         sig_id: sig.sig_id.to_string(),
                         scan_group: sig.scan_group.into(),
@@ -79,8 +84,9 @@ pub(crate) fn build(
                         can_lead_to,
                         expires_at: unknown.then(|| expires_at(sig)),
                         eol_reported: sig.eol.as_ref().filter(|_| unknown).map(eol_report),
-                        hole_type: hole_type(sig).filter(|_| unknown),
-                        class: class(sig).filter(|_| unknown),
+                        hole_type,
+                        class,
+                        size,
                         conflict: conflict(state, &homes, &sig.key()),
                     }
                 })
@@ -346,6 +352,7 @@ fn far_end(
         connection_id: c.id.to_string(),
         hole_type: near_wormhole.hole_type.as_ref().map(HoleType::to_string),
         system: far_system(state, homes, far),
+        size: polarized_runtime::connection_size(c, Sde::embedded()).map(Size::from),
         collapsed: c.collapsed.is_some(),
         far_sig_id: far_wormhole.sig_id.as_ref().map(SigId::to_string),
         founding: c.id.founding_signature() == Some(&key),
@@ -529,16 +536,25 @@ fn unknown_system(sig: &Signature) -> UnknownSystem {
 }
 
 /// The hole type seen on unclaimed wormhole signature `sig`, as its
-/// unknown system and its row show it.
+/// unknown system shows it.
 fn hole_type(sig: &Signature) -> Option<String> {
     sig.hole_type.as_ref().map(HoleType::to_string)
 }
 
-/// The short class unclaimed wormhole signature `sig` leads into: its hole
-/// type's, else one set by hand (#171), as its unknown system and its row
-/// show it.
-fn class(sig: &Signature) -> Option<String> {
-    effective_class(sig, Sde::embedded()).map(TargetClass::short_name)
+/// What the row of unclaimed wormhole signature `sig` lists of its
+/// wormhole (#260): its hole type, class and size, each entered or else
+/// inferred, as its unknown system has them, with no inferred mark.
+fn row_known(sig: &Signature) -> (Option<String>, Option<String>, Option<Size>) {
+    let narrowing = narrow_signature(sig, Sde::embedded());
+    let [near, _] = &narrowing.ends;
+    (
+        sig.hole_type
+            .as_ref()
+            .or(near.inferred.as_ref())
+            .map(HoleType::to_string),
+        near.class.map(|c| c.value.short_name()),
+        narrowing.size.map(|s| Size::from(s.value)),
+    )
 }
 
 /// When unclaimed wormhole signature `sig` expires (spec #100 §2). Like an

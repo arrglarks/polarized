@@ -14,6 +14,7 @@ function far(extra: Partial<FarEnd> = {}, system: Partial<FarEnd["system"]> = {}
       home: false,
       ...system,
     },
+    size: null,
     collapsed: false,
     far_sig_id: "XYZ-987",
     founding: false,
@@ -32,6 +33,10 @@ describe("farEndText", () => {
     expect(
       farEndText(far({ collapsed: true }, { name: "J123555", class: "C2", home: true })),
     ).toBe("N062 → ⌂ J123555 C2 · collapsed · XYZ-987");
+  });
+
+  test("the connection's size follows where it leads", () => {
+    expect(farEndText(far({ size: "L" }))).toBe("N062 → J105443 C1 · L · XYZ-987");
   });
 
   test("leaves out what isn't known", () => {
