@@ -1080,9 +1080,8 @@ pub struct SignatureLine {
     pub size: Option<Size>,
     /// Whether its wormhole has a warning (#261): on an unclaimed
     /// signature, as [`UnknownSystem::warning`]; on a claimed one, as
-    /// [`ConnectionLine::warning`]. The row shows a ⚠, on its
-    /// first line and on its far end's line. `false` for any other
-    /// signature.
+    /// [`ConnectionLine::warning`]. The row shows one ⚠, on its first
+    /// line. `false` for any other signature.
     pub warning: bool,
     /// For a conflicting claim (spec #100 §9): every visible connection
     /// claiming it, ordered by connection ID, a hole the view merges once.
