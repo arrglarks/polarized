@@ -127,6 +127,10 @@ async fn a_server_that_cant_be_reached_is_a_failed_poll() {
     let mut config = fake.config();
     // Nothing listens on the discard port.
     config.base_url.set_port(Some(9)).unwrap();
+    // Windows retries a refused connection for about 2 s before giving up,
+    // so the fake's short timeout would fire first and report `TimedOut`.
+    // Wait well past that, as the real feed's 30 s does.
+    config.timeout = Duration::from_secs(10);
     let feed = Feed::new(config, Sde::embedded());
 
     let polled = feed.poll(now()).await;
