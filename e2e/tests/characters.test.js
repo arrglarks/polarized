@@ -28,7 +28,13 @@ appTest("a character logs in and asks before being shared by two maps", "charact
   const pilot = await row(panel, NAME);
   await pilot.waitForDisplayed({ timeoutMsg: "the character never showed up" });
   await waitForText(browser, await pilot.$(".status"), /^Logged in$/);
-  assert.equal(await (await mapSwitch(pilot, "First")).isSelected(), true, "on in the active map");
+  // The row can show "Logged in" a moment before the switch comes on: the
+  // character is listed when its login ends, and switched on after it is
+  // saved (#292).
+  const first = await mapSwitch(pilot, "First");
+  await browser.waitUntil(async () => first.isSelected(), {
+    timeoutMsg: "the character was never switched on in the active map",
+  });
   await app.shot("logged-in");
 
   // A new map leaves the character off, since it's on in another map.
