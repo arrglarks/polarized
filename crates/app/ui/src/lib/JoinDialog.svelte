@@ -1,6 +1,6 @@
 <script lang="ts">
   import { commands, type InvitePreview } from "./bindings";
-  import { errorMessage } from "./errors";
+  import { DialogCommand } from "./dialogCommand.svelte";
   import { ANONYMITY_WARNING, checkText, kindLabel, policyNameText } from "./gated";
   import { canJoin } from "./sharing";
 
@@ -10,8 +10,7 @@
   let { onClose }: { onClose: () => void } = $props();
 
   let invite = $state("");
-  let failure = $state<string | null>(null);
-  let busy = $state(false);
+  const command = new DialogCommand(() => onClose());
   let preview = $state.raw<InvitePreview | null>(null);
   let dialog: HTMLDialogElement;
 
@@ -43,21 +42,12 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (!canJoin(invite) || busy) return;
-    busy = true;
-    failure = null;
-    try {
-      await commands.joinMap(invite);
-      onClose();
-    } catch (e) {
-      failure = errorMessage(e);
-    } finally {
-      busy = false;
-    }
+    if (!canJoin(invite)) return;
+    await command.run(() => commands.joinMap(invite));
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onClose} aria-labelledby="join-title" class="join-dialog">
+<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} onkeydown={command.keydown} aria-labelledby="join-title" class="join-dialog">
   <form onsubmit={submit}>
     <h2 id="join-title">Join a map</h2>
     <label>
@@ -69,7 +59,7 @@
         rows="4"
         spellcheck="false"
         placeholder="polarized:…"
-        aria-invalid={failure !== null}
+        aria-invalid={command.failure !== null}
         aria-describedby="join-help"
       ></textarea>
     </label>
@@ -106,13 +96,13 @@
         {/if}
       </section>
     {/if}
-    {#if failure}
-      <p class="error" role="alert">{failure}</p>
+    {#if command.failure}
+      <p class="error" role="alert">{command.failure}</p>
     {/if}
     <div class="actions">
-      <button type="button" onclick={() => dialog.close()}>Cancel</button>
-      <button type="submit" class="primary" disabled={busy || !canJoin(invite)}>
-        {busy ? "Joining…" : "Join"}
+      <button type="button" onclick={() => dialog.close()} disabled={command.busy}>Cancel</button>
+      <button type="submit" class="primary" disabled={command.busy || !canJoin(invite)}>
+        {command.busy ? "Joining…" : "Join"}
       </button>
     </div>
   </form>
