@@ -16,7 +16,7 @@
      * the systems it offers before anything is typed. */
     quickPicks?: boolean;
     /** Called with the chosen system; the box clears afterwards. */
-    onPick: (hit: SystemHit) => void | Promise<void>;
+    onPick: (hit: SystemHit) => unknown;
   } = $props();
 
   let query = $state("");

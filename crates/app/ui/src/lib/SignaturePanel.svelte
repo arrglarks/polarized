@@ -26,7 +26,8 @@
   }: {
     mapId: MapId;
     card: SystemCard;
-    run: (edit: () => Promise<unknown>) => Promise<void>;
+    /** Runs an edit, reporting a refused one; says whether it worked. */
+    run: (edit: () => Promise<unknown>) => Promise<boolean>;
     /** Outlines a claimed signature's connection and far system on the map
      * while its row is hovered; `null` clears it. */
     onOutline: (outline: Outline | null) => void;
@@ -74,10 +75,11 @@
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    await run(() =>
+    const saved = await run(() =>
       commands.setSignature(mapId, card.id, sigId, scanGroup, group, name),
     );
-    editing = null;
+    // A refused Save keeps the form open with the draft, to be corrected.
+    if (saved) editing = null;
   }
 
   function remove(ids: string[]) {

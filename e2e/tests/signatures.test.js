@@ -47,3 +47,46 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
   await offer.waitForExist({ reverse: true });
   await app.shot("removed");
 });
+
+// #294: a Save that Rust refuses leaves the form open with what was typed,
+// so it can be corrected and saved again.
+appTest("a refused signature Save keeps the draft", "signature-save-refused", async (app, browser) => {
+  await createMap(browser, "Drafts");
+  await searchAndPick(browser, "Add a home", "Jita");
+  await (await waitForCard(browser, JITA)).click();
+  const signatures = await browser.$("aside[aria-label='System Jita'] section[aria-label=Signatures]");
+  await signatures.waitForDisplayed();
+
+  await (await signatures.$("button=Add")).click();
+  const form = await signatures.$("form");
+  await form.waitForDisplayed();
+  const sigId = await form.$("input[aria-label='Sig ID']");
+  const scanGroup = await form.$("select[aria-label='Scan group']");
+  const group = await form.$("select[aria-label='Group']");
+  const name = await form.$("input[aria-label='Name']");
+  // Right length, wrong shape: the form takes it, Rust doesn't.
+  await sigId.setValue("ABCDEFG");
+  await scanGroup.selectByVisibleText("Anomaly");
+  await group.selectByVisibleText("Combat");
+  await name.setValue("Blood Hideaway");
+  await (await form.$("button=Save")).click();
+
+  await waitForNotice(browser, "is not a sig ID like ABC-123");
+  assert.ok(await form.isDisplayed(), "the refused Save closed the form");
+  assert.equal(await sigId.getValue(), "ABCDEFG");
+  assert.equal(await scanGroup.getValue(), "Anomaly");
+  assert.equal(await group.getValue(), "Combat");
+  assert.equal(await name.getValue(), "Blood Hideaway");
+  assert.deepEqual(await listed(browser), []);
+  await app.shot("refused");
+
+  await sigId.setValue("ABC-123");
+  await (await form.$("button=Save")).click();
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123", {
+    timeoutMsg: "the corrected signature was never added",
+  });
+  await form.waitForExist({ reverse: true });
+  assert.match(await signatures.getText(), /Combat \(anomaly\)/);
+  assert.match(await signatures.getText(), /Blood Hideaway/);
+  await app.shot("saved");
+});
