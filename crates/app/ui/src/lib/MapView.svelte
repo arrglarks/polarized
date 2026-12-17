@@ -39,6 +39,7 @@
   import GroupPathLine from "./GroupPath.svelte";
   import { unknownKey } from "./layout";
   import { setOpenConnection } from "./openConnection";
+  import { stillOpen } from "./openPanel";
   import { isTextEntry } from "./paste";
   import { placePresence } from "./presence";
   import PresenceList from "./PresenceList.svelte";
@@ -120,7 +121,6 @@
 
   // The unknown system whose panel is open, by `unknownKey`. Local too: it
   // doesn't change the selected system, so pastes still go to its parent.
-  // Its panel closes by itself once the signature is claimed or removed.
   let openUnknown = $state<string | null>(null);
 
   // The keys of the unknown systems expired by now (spec #100 §2), sorted.
@@ -137,6 +137,25 @@
       (u) => unknownKey(u) === openUnknown && !expired.includes(unknownKey(u)),
     ) ?? null,
   );
+
+  // A panel closes for good once its item leaves the view: removed,
+  // claimed or expired. If undo or a peer brings it back, its panel stays
+  // closed until it's opened again (#297). Writes only to clear, so each
+  // effect settles after one more run.
+  $effect(() => {
+    const kept = stillOpen(
+      openConnection,
+      view.connections.map((c) => c.id),
+    );
+    if (kept !== openConnection) openConnection = kept;
+  });
+  $effect(() => {
+    const kept = stillOpen(
+      openUnknown,
+      view.unknowns.map(unknownKey).filter((key) => !expired.includes(key)),
+    );
+    if (kept !== openUnknown) openUnknown = kept;
+  });
 
   // The selected system lives in Rust: the paste target, which follows your
   // character's jumps; a click shows here before the push.
