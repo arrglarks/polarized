@@ -1,6 +1,6 @@
 <script lang="ts">
   import { MAP_NAME_MAX_BYTES, mapNameProblem } from "./mapName";
-  import { errorMessage } from "./errors";
+  import { DialogCommand } from "./dialogCommand.svelte";
 
   let {
     title,
@@ -19,8 +19,7 @@
 
   // svelte-ignore state_referenced_locally
   let name = $state(initial);
-  let failure = $state<string | null>(null);
-  let busy = $state(false);
+  const command = new DialogCommand(() => onClose());
   let dialog: HTMLDialogElement;
 
   const problem = $derived(name === "" ? null : mapNameProblem(name));
@@ -31,21 +30,12 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (mapNameProblem(name) !== null || busy) return;
-    busy = true;
-    failure = null;
-    try {
-      await onSubmit(name);
-      onClose();
-    } catch (e) {
-      failure = errorMessage(e);
-    } finally {
-      busy = false;
-    }
+    if (mapNameProblem(name) !== null) return;
+    await command.run(() => onSubmit(name));
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onClose} aria-labelledby="map-name-title">
+<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} aria-labelledby="map-name-title">
   <form onsubmit={submit}>
     <h2 id="map-name-title">{title}</h2>
     <label>
@@ -62,15 +52,15 @@
     <p id="map-name-help" class:error={problem !== null}>
       {problem ?? `Up to ${MAP_NAME_MAX_BYTES} bytes. Everyone on the map sees it.`}
     </p>
-    {#if failure}
-      <p class="error" role="alert">{failure}</p>
+    {#if command.failure}
+      <p class="error" role="alert">{command.failure}</p>
     {/if}
     <div class="actions">
-      <button type="button" onclick={() => dialog.close()}>Cancel</button>
+      <button type="button" onclick={() => dialog.close()} disabled={command.busy}>Cancel</button>
       <button
         type="submit"
         class="primary"
-        disabled={busy || mapNameProblem(name) !== null}
+        disabled={command.busy || mapNameProblem(name) !== null}
       >
         {submitLabel}
       </button>

@@ -2,7 +2,7 @@
   // Creating a map: its name and who can join. A gated map's corps and
   // alliances are fixed for its life (ADR 0014).
   import { commands, type PolicyEntity } from "./bindings";
-  import { errorMessage } from "./errors";
+  import { DialogCommand } from "./dialogCommand.svelte";
   import { ANONYMITY_WARNING, canCreate, policyIds } from "./gated";
   import { MAP_NAME_MAX_BYTES, mapNameProblem } from "./mapName";
   import PolicyPicker from "./PolicyPicker.svelte";
@@ -12,8 +12,7 @@
   let name = $state("");
   let gated = $state(false);
   let policy = $state.raw<PolicyEntity[]>([]);
-  let failure = $state<string | null>(null);
-  let busy = $state(false);
+  const command = new DialogCommand(() => onClose());
   let dialog: HTMLDialogElement;
 
   const problem = $derived(name === "" ? null : mapNameProblem(name));
@@ -25,23 +24,15 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (!ok || busy) return;
-    busy = true;
-    failure = null;
-    try {
-      // Rust says, in a notice, to switch a character on for a gated map.
-      if (gated) await commands.createGatedMap(name, policyIds(policy));
-      else await commands.createMap(name);
-      onClose();
-    } catch (e) {
-      failure = errorMessage(e);
-    } finally {
-      busy = false;
-    }
+    if (!ok) return;
+    // Rust says, in a notice, to switch a character on for a gated map.
+    await command.run(() =>
+      gated ? commands.createGatedMap(name, policyIds(policy)) : commands.createMap(name),
+    );
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onClose} aria-labelledby="create-title">
+<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} aria-labelledby="create-title">
   <form onsubmit={submit}>
     <h2 id="create-title">Create a map</h2>
     <label>
@@ -75,12 +66,12 @@
         <p class="warning">{ANONYMITY_WARNING}</p>
       </div>
     {/if}
-    {#if failure}
-      <p class="error" role="alert">{failure}</p>
+    {#if command.failure}
+      <p class="error" role="alert">{command.failure}</p>
     {/if}
     <div class="actions">
-      <button type="button" onclick={() => dialog.close()}>Cancel</button>
-      <button type="submit" class="primary" disabled={busy || !ok}>Create</button>
+      <button type="button" onclick={() => dialog.close()} disabled={command.busy}>Cancel</button>
+      <button type="submit" class="primary" disabled={command.busy || !ok}>Create</button>
     </div>
   </form>
 </dialog>
