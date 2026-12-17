@@ -1,5 +1,6 @@
 <script lang="ts">
   import { commands, type SystemHit } from "./bindings";
+  import { SearchAnswers } from "./systemSearch";
 
   let {
     placeholder = "Find a system",
@@ -21,24 +22,27 @@
 
   let query = $state("");
   let hits = $state.raw<SystemHit[]>([]);
-  let asked = 0;
+  const answers = new SearchAnswers<SystemHit>(
+    async (q) => (q.trim() === "" && !quickPicks ? [] : find(q)),
+    (found) => (hits = found),
+  );
 
-  async function search() {
-    const ask = ++asked;
-    const found = query.trim() === "" && !quickPicks ? [] : await find(query);
-    // Only the newest search's answer counts.
-    if (ask === asked) hits = found;
+  function search() {
+    answers.ask(query);
   }
 
   async function pick(hit: SystemHit) {
     query = "";
-    hits = [];
+    answers.clear();
     await onPick(hit);
   }
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (hits.length > 0) pick(hits[0]);
+    // Only a hit for the text in the box; while a newer search is pending,
+    // Enter does nothing.
+    const hit = answers.committable();
+    if (hit) pick(hit);
   }
 </script>
 
