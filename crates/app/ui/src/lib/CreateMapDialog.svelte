@@ -32,7 +32,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} aria-labelledby="create-title">
+<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} onkeydown={command.keydown} aria-labelledby="create-title">
   <form onsubmit={submit}>
     <h2 id="create-title">Create a map</h2>
     <label>

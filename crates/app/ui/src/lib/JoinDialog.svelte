@@ -47,7 +47,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} aria-labelledby="join-title" class="join-dialog">
+<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} onkeydown={command.keydown} aria-labelledby="join-title" class="join-dialog">
   <form onsubmit={submit}>
     <h2 id="join-title">Join a map</h2>
     <label>

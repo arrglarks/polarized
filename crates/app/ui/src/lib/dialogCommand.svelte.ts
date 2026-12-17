@@ -35,4 +35,12 @@ export class DialogCommand {
   cancel = (event: Event): void => {
     if (this.busy) event.preventDefault();
   };
+
+  /** The dialog's `keydown` handler: holds Esc back while a command runs.
+   * `cancel` alone isn't enough in Chromium (WebView2 on Windows), which
+   * lets a page cancel it only once per user activation, so a second Esc
+   * would close the dialog anyway. */
+  keydown = (event: KeyboardEvent): void => {
+    if (this.busy && event.key === "Escape") event.preventDefault();
+  };
 }

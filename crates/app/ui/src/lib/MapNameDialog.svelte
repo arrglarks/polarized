@@ -35,7 +35,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} aria-labelledby="map-name-title">
+<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} onkeydown={command.keydown} aria-labelledby="map-name-title">
   <form onsubmit={submit}>
     <h2 id="map-name-title">{title}</h2>
     <label>

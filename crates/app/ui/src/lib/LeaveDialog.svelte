@@ -17,7 +17,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} aria-labelledby="leave-title" class="leave-dialog">
+<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} onkeydown={command.keydown} aria-labelledby="leave-title" class="leave-dialog">
   <form onsubmit={leave}>
     <h2 id="leave-title">Leave “{map.name}”?</h2>
     <p>

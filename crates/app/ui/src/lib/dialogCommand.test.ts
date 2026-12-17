@@ -71,6 +71,29 @@ describe("DialogCommand", () => {
     await running;
   });
 
+  test("a running command holds Esc back at the keypress too, where Chromium can't let it through", async () => {
+    // WebView2 (Windows) fires an uncancelable `cancel` on a second Esc with
+    // no click between, so the dialog must stop Esc before it becomes one.
+    const command = new DialogCommand(vi.fn());
+    const keydown = (key: string) => {
+      // Node has no KeyboardEvent; an Event with a `key` is all it reads.
+      const event = Object.assign(new Event("keydown", { cancelable: true }), { key });
+      command.keydown(event as KeyboardEvent);
+      return event.defaultPrevented;
+    };
+    expect(keydown("Escape")).toBe(false);
+
+    const slow = slowCommand();
+    const running = command.run(slow.run);
+    expect(keydown("Escape")).toBe(true);
+    expect(keydown("Escape")).toBe(true);
+    expect(keydown("a")).toBe(false);
+
+    slow.resolve();
+    await running;
+    expect(keydown("Escape")).toBe(false);
+  });
+
   test("submitting again clears the last failure", async () => {
     const command = new DialogCommand(vi.fn());
     await command.run(() => Promise.reject(new Error("first")));
