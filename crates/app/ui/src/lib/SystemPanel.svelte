@@ -27,11 +27,15 @@
     label !== (card.label ?? "") || notes !== (card.notes ?? ""),
   );
 
-  async function run(edit: () => Promise<unknown>) {
+  /** Runs an edit, reporting a refused one; says whether it worked, so a
+   * form can stay open with its draft when it didn't (#294). */
+  async function run(edit: () => Promise<unknown>): Promise<boolean> {
     try {
       await edit();
+      return true;
     } catch (e) {
       onError(e);
+      return false;
     }
   }
 

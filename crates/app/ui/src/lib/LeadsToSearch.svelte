@@ -33,7 +33,7 @@
      * "Unknown" here too. */
     founding?: boolean;
     /** Runs an edit, showing its error if it fails. */
-    run: (edit: () => Promise<unknown>) => Promise<void>;
+    run: (edit: () => Promise<unknown>) => Promise<unknown>;
     /** Called once the signature leads somewhere, or its correction is
      * previewed on the map. */
     onDone?: () => void;
