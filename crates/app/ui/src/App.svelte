@@ -17,7 +17,6 @@
   import { canvas, FocusFallback, type Focusable } from "./lib/focusFallback";
   import JoinDialog from "./lib/JoinDialog.svelte";
   import MapMenu from "./lib/MapMenu.svelte";
-  import MapNameDialog from "./lib/MapNameDialog.svelte";
   import MapSwitcher from "./lib/MapSwitcher.svelte";
   import MapView from "./lib/MapView.svelte";
   import Notices from "./lib/Notices.svelte";
@@ -29,7 +28,7 @@
   let maps = $state.raw<Maps | null>(null);
   let mapView = $state.raw<ActiveMapView | null>(null);
   let characters = $state.raw<Characters | null>(null);
-  let dialog = $state<"create" | "rename" | "join" | null>(null);
+  let dialog = $state<"create" | "join" | null>(null);
   /** The button that opened the dialog: focus goes back to it (rule 21). */
   let opener = $state.raw<HTMLElement | null>(null);
   let notices: Notices;
@@ -150,7 +149,6 @@
         <MapMenu
           map={activeMap}
           {eveScoutImport}
-          onRename={() => (dialog = "rename")}
           onError={failed}
         />
       {/if}
@@ -202,15 +200,6 @@
   <JoinDialog {opener} onClose={() => (dialog = null)} />
 {:else if dialog === "create"}
   <CreateMapDialog {opener} onClose={() => (dialog = null)} />
-{:else if dialog === "rename" && activeMap}
-  {@const mapId = activeMap.map_id}
-  <MapNameDialog
-    title="Rename map"
-    submitLabel="Rename"
-    initial={activeMap.name}
-    onSubmit={(name) => commands.renameMap(mapId, name)}
-    onClose={() => (dialog = null)}
-  />
 {/if}
 
 <Notices bind:this={notices} />

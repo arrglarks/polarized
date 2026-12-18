@@ -14,11 +14,30 @@ export async function changeAtOnce(
   /** Shows the refusal in the notices. */
   onError: (e: unknown) => void,
 ): Promise<boolean> {
+  return writeAtOnce(write, onError, () => (control.value = pushed()));
+}
+
+/** `changeAtOnce` for a checkbox: a refused switch goes back to the
+ * latest pushed state. */
+export function switchAtOnce(
+  control: { checked: boolean },
+  pushed: () => boolean,
+  write: () => Promise<unknown>,
+  onError: (e: unknown) => void,
+): Promise<boolean> {
+  return writeAtOnce(write, onError, () => (control.checked = pushed()));
+}
+
+async function writeAtOnce(
+  write: () => Promise<unknown>,
+  onError: (e: unknown) => void,
+  goBack: () => void,
+): Promise<boolean> {
   try {
     await write();
     return true;
   } catch (e) {
-    control.value = pushed();
+    goBack();
     onError(e);
     return false;
   }

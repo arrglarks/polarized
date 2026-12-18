@@ -6,8 +6,10 @@
 import { getContext, setContext } from "svelte";
 
 export interface ClosingSurface {
-  /** Runs `hook` when the surface closes; returns what unregisters it. */
-  onClosing(hook: () => void): () => void;
+  /** Runs `hook` when the surface closes; returns what unregisters it.
+   * A hook that returns a field's commit holds the surface open until it
+   * lands, and keeps it open if it fails (`false`), with the error shown. */
+  onClosing(hook: () => void | Promise<boolean>): () => void;
 }
 
 const KEY = Symbol("closing surface");
