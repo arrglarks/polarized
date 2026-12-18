@@ -220,7 +220,10 @@
   function pointerDown(event: PointerEvent) {
     if (naming === null) return;
     const inside = (event.target as Element | null)?.closest?.("[data-leads-to]");
-    if (!inside) naming = null;
+    // A removal question open in it stays: leaving a question by click
+    // neither confirms nor cancels it, and the map shows its preview.
+    const asking = document.querySelector(".leads-to-search .ask") !== null;
+    if (!inside && !asking) naming = null;
   }
 
   /** The fix's pick on each conflicted row, by sig ID: a claimant's
