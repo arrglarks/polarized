@@ -81,7 +81,10 @@ sharedTest("the Map menu renames in place and asks before switching EVE-Scout of
 
   // A failed commit on closing keeps the menu open with the error.
   const nameA = await openMapName(ba);
-  await nameA.clearValue();
+  // Typed away key by key: WebKit's clearValue fires no input event.
+  await nameA.click();
+  await ba.keys(["End", ...Array("Ops chain".length).fill("Backspace")]);
+  assert.equal(await nameA.getValue(), "");
   await (await mapMenuToggle(ba)).click();
   const error = await ba.$(`//p[@role="alert" and normalize-space(.)="The name can't be empty."]`);
   await error.waitForDisplayed({ timeoutMsg: "the failed commit showed no error" });
