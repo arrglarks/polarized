@@ -22,7 +22,6 @@
   import MapView from "./lib/MapView.svelte";
   import Notices from "./lib/Notices.svelte";
   import PeersMenu from "./lib/PeersMenu.svelte";
-  import UndoToast from "./lib/UndoToast.svelte";
   import { torHelp, torText, waitingTroubleText } from "./lib/sharing";
   import { subscribe } from "./lib/topic";
 
@@ -187,7 +186,6 @@
 {/if}
 
 <Notices bind:this={notices} />
-<UndoToast activeMap={installation?.active_map ?? null} onError={(m) => notices.show(m)} />
 
 <style>
   .shell {
