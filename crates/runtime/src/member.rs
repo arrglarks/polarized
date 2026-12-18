@@ -760,20 +760,41 @@ impl Member {
         self.set_pinned(system, false).await
     }
 
-    /// Sets the label and notes of a system on the map, keeping its pin.
-    pub async fn set_label_and_notes(
+    /// Sets the label of a system on the map, leaving its notes and pin.
+    /// An unchanged label writes nothing.
+    pub async fn set_label(
         &self,
         system: SystemId,
         label: Option<String>,
+    ) -> Result<(), MemberError> {
+        self.edit_system(system, move |current| current.label = label)
+            .await
+    }
+
+    /// Sets the notes of a system on the map, leaving its label and pin.
+    /// Unchanged notes write nothing.
+    pub async fn set_notes(
+        &self,
+        system: SystemId,
         notes: Option<String>,
+    ) -> Result<(), MemberError> {
+        self.edit_system(system, move |current| current.notes = notes)
+            .await
+    }
+
+    /// Changes one field of a system on the map as it is now, so the other
+    /// fields are written back as they are, which writes nothing for them.
+    async fn edit_system(
+        &self,
+        system: SystemId,
+        change: impl FnOnce(&mut polarized_core::System) + Send + 'static,
     ) -> Result<(), MemberError> {
         self.edit(move |doc| {
             let mut current = read(doc)?
                 .systems
                 .remove(&system)
                 .ok_or(EditError::UnknownSystem(system))?;
-            current.label = label;
-            current.notes = notes;
+            change(&mut current);
             doc.put_system(&current)
         })
         .await

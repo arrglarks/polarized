@@ -97,8 +97,10 @@ export const commands = {
 	pinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_system", { mapId, systemId }, options),
 	/**  Unpins `system_id`. */
 	unpinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("unpin_system", { mapId, systemId }, options),
-	/**  Sets a system's label and notes; blank or `null` clears them. */
-	setLabelAndNotes: (mapId: MapId, systemId: number, label: string | null, notes: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_label_and_notes", { mapId, systemId, label, notes }, options),
+	/**  Sets a system's label, leaving its notes; blank or `null` clears it. */
+	setLabel: (mapId: MapId, systemId: number, label: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_label", { mapId, systemId, label }, options),
+	/**  Sets a system's notes, leaving its label; blank or `null` clears them. */
+	setNotes: (mapId: MapId, systemId: number, notes: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_notes", { mapId, systemId, notes }, options),
 	/**  Connects two systems, adding either to the map if needed. */
 	connect: (mapId: MapId, a: number, b: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("connect", { mapId, a, b }, options),
 	/**  Solar systems whose name starts with `query`. */

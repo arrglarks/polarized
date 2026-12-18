@@ -466,7 +466,7 @@ async fn a_claimed_signature_carries_where_its_wormhole_leads() {
         .unwrap();
     claim(&shell, &id, &conn, J105443, "XYZ-987", "K162").await;
     shell
-        .set_label_and_notes(id.clone(), J105443, Some("Farm".into()), None)
+        .set_label(id.clone(), J105443, Some("Farm".into()))
         .await
         .unwrap();
 
