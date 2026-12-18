@@ -38,30 +38,38 @@ export class Disclosure {
   readonly #others: OnlyOne;
   readonly #closing = new Set<ClosingHook>();
   /** A close waiting for a field's commit to land, if one is. */
-  #pending: Promise<void> | null = null;
+  #pending: Promise<boolean> | null = null;
 
   constructor(others: OnlyOne = menus) {
     this.#others = others;
   }
 
-  /** A click on the toggle. */
+  /** A click on the toggle. Another menu open closes first; if it can't
+   * (its field's commit failed), this one stays shut. */
   toggle = (): void => {
     if (this.open) this.close();
-    else {
-      this.open = true;
-      this.#others.opened(this.close);
-    }
+    else this.#others.opening(this.close, () => (this.open = true));
   };
 
-  /** Closes the menu, after running what is open in it. */
-  close = (): void => {
-    if (!this.open || this.#pending) return;
+  /**
+   * Closes the menu, after running what is open in it. Says whether it
+   * closed: `false`, or a promise of it, when a field's commit failed and
+   * the menu stays open with its error.
+   */
+  close = (): boolean | Promise<boolean> => {
+    if (!this.open) return true;
+    if (this.#pending) return this.#pending;
     const commits = [...this.#closing].map((hook) => hook()).filter((r) => r instanceof Promise);
-    if (commits.length === 0) return this.#shut();
+    if (commits.length === 0) {
+      this.#shut();
+      return true;
+    }
     this.#pending = Promise.all(commits).then((landed) => {
       this.#pending = null;
       if (landed.every(Boolean)) this.#shut();
+      return !this.open;
     });
+    return this.#pending;
   };
 
   #shut(): void {

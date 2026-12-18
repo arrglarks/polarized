@@ -27,9 +27,10 @@ export class FollowUp {
   /** The control's click: opens the question in its place. */
   ask = (): void => {
     if (this.asking) return;
-    this.failure = null;
-    this.asking = true;
-    this.#others.opened(this.#closeUnanswered);
+    this.#others.opening(this.#closeUnanswered, () => {
+      this.failure = null;
+      this.asking = true;
+    });
   };
 
   /** Cancel, or Esc: closes it unless its verb is running. */

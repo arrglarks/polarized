@@ -163,4 +163,44 @@ describe("Disclosure", () => {
     await Promise.resolve();
     expect(map.open).toBe(true);
   });
+
+  test("a menu whose field refuses to close keeps another from opening: never two open", async () => {
+    const window = new OnlyOne();
+    const map = new Disclosure(window);
+    map.onClosing(() => Promise.resolve(false));
+    map.toggle();
+    const peers = new Disclosure(window);
+    peers.toggle();
+    await vi.waitFor(() => expect(map.open).toBe(true));
+    await Promise.resolve();
+    expect(peers.open).toBe(false);
+    // A third menu can't open past it either.
+    const characters = new Disclosure(window);
+    characters.toggle();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(map.open).toBe(true);
+    expect(characters.open).toBe(false);
+  });
+
+  test("another menu opens once the first one's field commit lands", async () => {
+    const window = new OnlyOne();
+    const map = new Disclosure(window);
+    let land!: (ok: boolean) => void;
+    map.onClosing(() => new Promise<boolean>((r) => (land = r)));
+    map.toggle();
+    const peers = new Disclosure(window);
+    const characters = new Disclosure(window);
+    peers.toggle();
+    characters.toggle(); // the newest wins while the commit runs
+    expect(peers.open).toBe(false);
+    land(true);
+    await vi.waitFor(() => expect(characters.open).toBe(true));
+    expect(map.open).toBe(false);
+    expect(peers.open).toBe(false);
+    // Characters is now the open one: opening Peers closes it.
+    peers.toggle();
+    expect(characters.open).toBe(false);
+    expect(peers.open).toBe(true);
+  });
 });
