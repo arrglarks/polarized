@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    KeepChoice, MapView, RemovalPreview, ScanGroup, SignatureGroup, UiMapId,
+    KeepChoice, MapView, RemovalChoice, RemovalPreview, ScanGroup, SignatureGroup, UiMapId,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -140,7 +140,10 @@ async fn remove_hides_what_the_preview_showed_and_deletes_the_kept_ends_signatur
         .await
         .unwrap();
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
 
     let after = view(&shell).await;
     assert_eq!(after.removal, None);
@@ -172,7 +175,10 @@ async fn remove_hides_what_the_preview_showed_and_deletes_the_kept_ends_signatur
 async fn remove_without_a_preview_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = chain(tmp.path()).await;
-    let err = shell.confirm_removal(id.clone()).await.unwrap_err();
+    let err = shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap_err();
     assert_eq!(err.kind, ErrorKind::InvalidArgument);
     let err = shell
         .preview_connection_removal(id.clone(), link(HOME, C), None)
@@ -226,7 +232,10 @@ async fn with_no_home_reached_each_keep_choice_previews_and_confirms() {
         .unwrap();
     assert_eq!(view(&shell).await.removal.unwrap().systems, vec![f]);
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Keep(e))
+        .await
+        .unwrap();
     let after = view(&shell).await;
     assert!(shown(&after).contains(&e), "kept end stays, as an island");
     assert!(!shown(&after).contains(&f));
@@ -243,7 +252,10 @@ async fn the_selection_is_cleared_when_its_system_is_removed() {
         .await
         .unwrap();
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
     assert_eq!(view(&shell).await.selected, None);
 
     // Bringing C back doesn't select it again.
@@ -263,7 +275,41 @@ async fn the_selection_stays_when_its_system_survives() {
         .preview_connection_removal(id.clone(), link(A, B), None)
         .await
         .unwrap();
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
     assert_eq!(view(&shell).await.selected, Some(A));
+    shell.shutdown().await;
+}
+
+/// HOME - A - B - C, B - D with D pinned, and E - F, which no home reaches.
+const E: u32 = 31000003;
+const F: u32 = 31000004;
+
+async fn with_island(dir: &Path) -> (Shell<Recorder>, UiMapId) {
+    let (shell, id) = chain(dir).await;
+    shell.connect(id.clone(), E, F).await.unwrap();
+    (shell, id)
+}
+
+#[tokio::test]
+async fn keep_confirms_the_chosen_end_in_one_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = with_island(tmp.path()).await;
+    shell
+        .preview_connection_removal(id.clone(), link(E, F), None)
+        .await
+        .unwrap();
+
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Keep(F))
+        .await
+        .unwrap();
+
+    let after = view(&shell).await;
+    assert_eq!(after.removal, None);
+    assert!(shown(&after).contains(&F), "the kept end stays");
+    assert!(!shown(&after).contains(&E));
     shell.shutdown().await;
 }

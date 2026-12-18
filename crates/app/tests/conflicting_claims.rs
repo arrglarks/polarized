@@ -11,8 +11,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    ConnectionLine, ConnectionPick, LeadsTo, MapView, Notice, RepointPreview, ScanGroup,
-    SignatureGroup, SignatureLine, UiMapId,
+    ConnectionLine, ConnectionPick, LeadsTo, MapView, Notice, RemovalChoice, RepointPreview,
+    ScanGroup, SignatureGroup, SignatureLine, UiMapId,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -215,7 +215,10 @@ async fn keeping_the_later_claim_previews_removing_the_founding_one_then_undoes(
     );
     assert_eq!(row(&v).conflict.len(), 2, "nothing written yet");
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
 
     let v = view(&shell).await;
     assert_eq!(shown(&v), vec![A, X, HOME]);
@@ -245,7 +248,10 @@ async fn keeping_neither_brings_the_unknown_system_back() {
         })
     );
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
 
     let v = view(&shell).await;
     assert_eq!(v.unknowns.len(), 1);
@@ -284,7 +290,10 @@ async fn removing_a_conflicted_sig_previews_one_cascade_from_every_claimant() {
     assert!(preview.connections.contains(&founded()));
     assert!(preview.connections.contains(&bare(X)));
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
 
     let v = view(&shell).await;
     assert_eq!(shown(&v), vec![A, HOME]);

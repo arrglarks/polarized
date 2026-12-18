@@ -239,8 +239,12 @@ export const commands = {
 	removeSignature: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signature", { mapId, systemId, sigId }, options),
 	/**  Drops the map's removal preview, writing nothing. */
 	cancelRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_removal", { mapId }, options),
-	/**  Confirms the map's previewed removal, in one commit. */
-	confirmRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId }, options),
+	/**
+	 *  Confirms the map's previewed removal with the alternative `choice`
+	 *  names, in one commit. Refused, writing nothing, if the map no longer
+	 *  offers that alternative.
+	 */
+	confirmRemoval: (mapId: MapId, choice: RemovalChoice, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId, choice }, options),
 	/**
 	 *  Undoes the confirmed removal whose `Removed` notice carried `map_id` and
 	 *  `token`, in one commit. Refused once the token has stopped working:
@@ -1277,6 +1281,22 @@ export type PromptQuestion =
  *  the system, or a jump between systems already connected.
  */
 "HoleTo";
+
+/**
+ *  The alternative a confirmed cascade removal takes (spec #316 §3.5): what
+ *  the question's chosen chip names. Rust confirms exactly this one, and
+ *  refuses it, writing nothing, if the map no longer offers it.
+ */
+export type RemovalChoice = 
+/**
+ *  The removal as previewed when there is nothing to choose. On a
+ *  paste's offer, the same as `Paste("All")`.
+ */
+"Remove" | 
+/**  "Keep ‹A›": neither end reaches a home, and this end stays. */
+({ Keep: number }) & { Paste?: never } | 
+/**  A paste's offer: "All missing" or "Only the N taking no systems". */
+({ Paste: PasteScope }) & { Keep?: never };
 
 /**
  *  What a cascade removal would take, worked out from the map as it is now.
