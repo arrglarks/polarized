@@ -74,7 +74,7 @@
         <li class:alliance={e.kind === "Alliance"}>
           <span class="kind">{kindLabel(e.kind)}</span>
           {e.name}
-          <button type="button" aria-label="Remove {e.name}" onclick={() => remove(e)}>×</button>
+          <button type="button" class="icon" aria-label="Remove {e.name}" onclick={() => remove(e)}>×</button>
         </li>
       {/each}
     </ul>
@@ -154,9 +154,8 @@
   }
 
   .chips button {
-    border: none;
-    background: none;
     padding: 0 0.3rem;
+    font-size: inherit;
   }
 
   .suggest {

@@ -48,7 +48,7 @@
 <aside aria-label="System {card.name}">
   <header>
     <h2>{card.name}</h2>
-    <button class="close" onclick={onClose} aria-label="Close">×</button>
+    <button class="icon" onclick={onClose} aria-label="Close">×</button>
   </header>
   <p class="facts">
     {card.class ?? "Unknown class"}{card.region ? ` · ${card.region}` : ""}
@@ -131,12 +131,6 @@
   h3 {
     margin: 0 0 0.3rem;
     font-size: 0.9rem;
-  }
-
-  .close {
-    border: none;
-    font-size: 1.2rem;
-    padding: 0 0.4rem;
   }
 
   .facts {

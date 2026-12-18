@@ -116,7 +116,7 @@
 <aside aria-label="Connection {nameOf(line.a)} to {nameOf(line.b)}">
   <header>
     <h2>{nameOf(line.a)} ↔ {nameOf(line.b)}</h2>
-    <button class="close" onclick={onClose} aria-label="Close">×</button>
+    <button class="icon" onclick={onClose} aria-label="Close">×</button>
   </header>
 
   <p class="status life-{life}" role="status">
@@ -345,12 +345,6 @@
     color: var(--es);
   }
 
-  .close {
-    border: none;
-    font-size: 1.2rem;
-    padding: 0 0.4rem;
-  }
-
   .status {
     margin: 0;
     font-weight: 600;
@@ -425,10 +419,6 @@
     gap: 0.4rem;
   }
 
-  .danger {
-    color: var(--danger);
-  }
-
   .remove {
     border-top: 1px solid var(--border);
     padding-top: 0.75rem;
@@ -445,15 +435,6 @@
   .end > :global(.chips),
   .end > :global(.warn) {
     margin-top: 0.3rem;
-  }
-
-  .link {
-    border: none;
-    padding: 0;
-    background: none;
-    color: var(--accent);
-    text-decoration: underline;
-    cursor: pointer;
   }
 
   .hint {

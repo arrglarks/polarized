@@ -155,13 +155,7 @@
     white-space: nowrap;
   }
 
-  .danger {
-    border-color: var(--danger);
-    background: var(--danger);
-    color: var(--surface);
-  }
-
-  .danger.chosen {
+  .chosen {
     outline: 2px solid var(--danger);
     outline-offset: 2px;
   }

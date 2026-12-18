@@ -19,5 +19,7 @@ export default defineConfig({
   },
   test: {
     include: ["src/**/*.test.ts"],
+    // Vitest blanks CSS by default; `styles.test.ts` reads app.css as text.
+    css: { include: [/app\.css/] },
   },
 });

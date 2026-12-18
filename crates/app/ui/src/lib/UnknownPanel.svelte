@@ -105,7 +105,7 @@
 <aside aria-label="Unknown system through {unknown.sig_id}">
   <header>
     <h2>Unknown system</h2>
-    <button class="close" onclick={onClose} aria-label="Close">×</button>
+    <button class="icon" onclick={onClose} aria-label="Close">×</button>
   </header>
   <p class="via">
     Through <code>{unknown.sig_id}</code> in
@@ -247,12 +247,6 @@
     font-size: 0.9rem;
   }
 
-  .close {
-    border: none;
-    font-size: 1.2rem;
-    padding: 0 0.4rem;
-  }
-
   .via {
     margin: 0;
     color: var(--muted);
@@ -262,16 +256,6 @@
   code {
     font-weight: 700;
     color: var(--text);
-  }
-
-  .link {
-    border: none;
-    background: none;
-    padding: 0;
-    font: inherit;
-    color: var(--accent);
-    text-decoration: underline;
-    cursor: pointer;
   }
 
   .status {

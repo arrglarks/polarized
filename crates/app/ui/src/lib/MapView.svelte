@@ -517,12 +517,11 @@
     touch-action: none;
   }
 
+  /* Focused, it shows the ring every control does (spec #316 §1.3). */
   .resize:hover,
-  .resize:focus-visible,
   .resize.dragging {
     background: var(--accent);
     opacity: 0.5;
-    outline: none;
   }
 
   .toolbar {
