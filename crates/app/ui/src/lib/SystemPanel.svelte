@@ -41,7 +41,10 @@
 
   function save(event: SubmitEvent) {
     event.preventDefault();
-    run(() => commands.setLabelAndNotes(mapId, card.id, label, notes));
+    run(async () => {
+      await commands.setLabel(mapId, card.id, label);
+      await commands.setNotes(mapId, card.id, notes);
+    });
   }
 </script>
 

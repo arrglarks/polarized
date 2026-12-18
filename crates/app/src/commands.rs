@@ -275,19 +275,28 @@ pub async fn unpin_system(
     shell.unpin_system(map_id, system_id).await
 }
 
-/// Sets a system's label and notes; blank or `null` clears them.
+/// Sets a system's label, leaving its notes; blank or `null` clears it.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_label_and_notes(
+pub async fn set_label(
     shell: AppShell<'_>,
     map_id: UiMapId,
     system_id: u32,
     label: Option<String>,
+) -> Result<(), CommandError> {
+    shell.set_label(map_id, system_id, label).await
+}
+
+/// Sets a system's notes, leaving its label; blank or `null` clears them.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_notes(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
     notes: Option<String>,
 ) -> Result<(), CommandError> {
-    shell
-        .set_label_and_notes(map_id, system_id, label, notes)
-        .await
+    shell.set_notes(map_id, system_id, notes).await
 }
 
 /// Connects two systems, adding either to the map if needed.

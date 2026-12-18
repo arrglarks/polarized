@@ -60,22 +60,32 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Sets the label and notes of `system`, which must be on the map. Text
-    /// is trimmed, and blank text clears them.
-    pub async fn set_label_and_notes(
+    /// Sets the label of `system`, which must be on the map, leaving its
+    /// notes. Text is trimmed, and blank text clears it.
+    pub async fn set_label(
         &self,
         map_id: UiMapId,
         system: u32,
         label: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .set_label(args::known_system(system)?, args::blank_to_none(label))
+            .await?;
+        Ok(())
+    }
+
+    /// Sets the notes of `system`, which must be on the map, leaving its
+    /// label. Text is trimmed, and blank text clears them.
+    pub async fn set_notes(
+        &self,
+        map_id: UiMapId,
+        system: u32,
         notes: Option<String>,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         member
-            .set_label_and_notes(
-                args::known_system(system)?,
-                args::blank_to_none(label),
-                args::blank_to_none(notes),
-            )
+            .set_notes(args::known_system(system)?, args::blank_to_none(notes))
             .await?;
         Ok(())
     }
