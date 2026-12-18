@@ -13,6 +13,8 @@
     type UnknownSystem,
   } from "./bindings";
   import { clock } from "./clock.svelte";
+  import { markHandled } from "./shortcuts";
+  import { closesPanel, commitAll } from "./sidePanel";
   import FieldWarning from "./FieldWarning.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
@@ -54,6 +56,20 @@
   const life = $derived(lifeState(unknown, clock.now));
   const status = $derived(connectionLabel(unknown, clock.now));
   const when = (ms: number) => new Date(ms).toLocaleString();
+
+  /** Commits a field being edited, as the panel does before it closes or
+   * swaps (rule 5). Whether nothing uncommitted is left. Its fields join
+   * this list as they become editable fields (spec #316 §18, §19). */
+  export function commit(): Promise<boolean> {
+    return commitAll([]);
+  }
+
+  /** Esc that no inner layer handled closes the panel, like × (rule 17). */
+  function keydown(event: KeyboardEvent) {
+    if (!closesPanel(event)) return;
+    markHandled(event);
+    onClose();
+  }
 
   async function run(edit: () => Promise<unknown>) {
     try {
@@ -102,7 +118,8 @@
   }
 </script>
 
-<aside aria-label="Unknown system through {unknown.sig_id}">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<aside aria-label="Unknown system through {unknown.sig_id}" onkeydown={keydown}>
   <header>
     <h2>Unknown system</h2>
     <button class="icon" onclick={onClose} aria-label="Close">×</button>
