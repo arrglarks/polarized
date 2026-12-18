@@ -57,8 +57,9 @@
       .join(" ") || undefined,
   );
 
-  /** Commits the field now, as a closing surface does first (rule 5). */
-  export function commit(): Promise<void> {
+  /** Commits the field now, as a closing surface does first (rule 5).
+   * Whether it holds nothing uncommitted afterwards. */
+  export function commit(): Promise<boolean> {
     return field.commit();
   }
 

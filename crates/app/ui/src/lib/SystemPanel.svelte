@@ -2,6 +2,8 @@
   import { commands, type MapId, type SystemCard } from "./bindings";
   import EditableField from "./EditableField.svelte";
   import type { Outline } from "./flow";
+  import { markHandled } from "./shortcuts";
+  import { closesPanel, commitAll } from "./sidePanel";
   import { canvas, type FocusFallback } from "./focusFallback";
   import SignaturePanel from "./SignaturePanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
@@ -27,6 +29,8 @@
     fallback: FocusFallback;
   } = $props();
 
+  let labelField = $state<EditableField>();
+  let notesField = $state<EditableField>();
   let panel: HTMLElement;
 
   let labelEditing = $state(false);
@@ -34,6 +38,19 @@
   $effect(() => {
     editing = labelEditing || notesEditing;
   });
+
+  /** Commits a field being edited, as the panel does before it closes or
+   * swaps (rule 5). Whether nothing uncommitted is left. */
+  export function commit(): Promise<boolean> {
+    return commitAll([labelField, notesField]);
+  }
+
+  /** Esc that no inner layer handled closes the panel, like × (rule 17). */
+  function keydown(event: KeyboardEvent) {
+    if (!closesPanel(event)) return;
+    markHandled(event);
+    onClose();
+  }
 
   /** Runs an edit, reporting a refused one; says whether it worked, so a
    * form can stay open with its draft when it didn't (#294). */
@@ -58,9 +75,11 @@
   }
 </script>
 
-<aside aria-label="System {card.name}" bind:this={panel}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<aside aria-label="System {card.name}" onkeydown={keydown} bind:this={panel}>
   <header>
-    <h2>{card.name}</h2>
+    <!-- Focus lands here from code, when a Connection panel over it closes. -->
+    <h2 tabindex="-1">{card.name}</h2>
     <button class="icon" onclick={onClose} aria-label="Close">×</button>
   </header>
   <p class="facts">
@@ -108,6 +127,7 @@
       maxlength={40}
       onCommit={(v) => commands.setLabel(mapId, card.id, v)}
       bind:editing={labelEditing}
+      bind:this={labelField}
     />
     <EditableField
       label="Notes"
@@ -115,6 +135,7 @@
       multiline
       onCommit={(v) => commands.setNotes(mapId, card.id, v)}
       bind:editing={notesEditing}
+      bind:this={notesField}
     />
   </div>
 
