@@ -321,7 +321,7 @@ appTest("a signature row edits its name and group in place", "signature-row", as
     "opening Leads to moved focus",
   );
   await browser.keys("Tab");
-  assert.equal(await focused(), "INPUT");
+  assert.equal(await focused(), "Leads to which system?", "Tab didn't go into Leads to");
   await browser.keys("Escape");
   await browser.waitUntil(async () => (await expanded("ABC-123")) === "false", {
     timeoutMsg: "Esc didn't close Leads to",
