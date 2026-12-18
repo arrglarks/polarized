@@ -1,0 +1,58 @@
+<!--
+  The disclosure menu (spec #316 §1.10, rule 18). The owner draws the toggle
+  and the popover, so its own styles apply to them:
+
+    <DisclosureMenu>
+      {#snippet toggle(attrs)}<button {...attrs}>Peers</button>{/snippet}
+      {#snippet children(close)}<div class="panel">…</div>{/snippet}
+    </DisclosureMenu>
+
+  `attrs` carries `onclick` and `aria-expanded`; the toggle must be the
+  menu's first element. Logic lives in `disclosure.svelte.ts`.
+-->
+<script lang="ts">
+  import { onDestroy, type Snippet } from "svelte";
+  import { provideClosingSurface } from "./closingSurface";
+  import { Disclosure } from "./disclosure.svelte";
+
+  let {
+    toggle,
+    children,
+  }: {
+    toggle: Snippet<[{ onclick: () => void; "aria-expanded": boolean }]>;
+    /** The popover, shown while open; `close` closes the menu. */
+    children: Snippet<[close: () => void]>;
+  } = $props();
+
+  const menu = new Disclosure();
+  provideClosingSurface(menu);
+  let root = $state<HTMLDivElement>();
+
+  const toggleButton = () => root?.firstElementChild as HTMLElement | null | undefined;
+
+  // Esc on the menu's own element only, while focus is inside it (rule 16).
+  $effect(() => {
+    const el = root;
+    if (!el) return;
+    const keydown = (e: KeyboardEvent) => menu.keydown(e, toggleButton());
+    el.addEventListener("keydown", keydown);
+    return () => el.removeEventListener("keydown", keydown);
+  });
+
+  onDestroy(menu.close);
+</script>
+
+<svelte:document onpointerdown={(e) => root && menu.pointerdown(e.target, root)} />
+
+<div class="disclosure" bind:this={root}>
+  {@render toggle({ onclick: menu.toggle, "aria-expanded": menu.open })}
+  {#if menu.open}
+    {@render children(menu.close)}
+  {/if}
+</div>
+
+<style>
+  .disclosure {
+    position: relative;
+  }
+</style>

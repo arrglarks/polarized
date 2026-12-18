@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
   import { untrack } from "svelte";
+  import { closingSurface } from "./closingSurface";
   import { FieldEdit } from "./fieldEdit.svelte";
 
   let {
@@ -44,6 +45,10 @@
   $effect(() => {
     editing = field.editing;
   });
+
+  // A closing surface (a menu) commits the field first (rule 5).
+  const surface = closingSurface();
+  $effect(() => surface?.onClosing(() => void field.commit()));
 
   const describedBy = $derived(
     [field.peerValue !== null && `${id}-peer`, field.failure !== null && `${id}-error`]
