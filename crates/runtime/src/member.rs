@@ -12,7 +12,7 @@ use polarized_core::{
     Listings, MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope,
     PeerSyncState, Removal, Removed, Repoint, Retirement, ScanGroup, SigId, Signature,
     SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses, SystemId, TargetClass,
-    Timestamp, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
+    Timestamp, Unpinned, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
     signature_cascade,
 };
 use polarized_net::{
@@ -756,8 +756,17 @@ impl Member {
     }
 
     /// Unpins `system`, which must be on the map. It stays on the map.
-    pub async fn unpin_system(&self, system: SystemId) -> Result<(), MemberError> {
-        self.set_pinned(system, false).await
+    /// Returns what [`Member::undo_unpin`] needs.
+    pub async fn unpin_system(&self, system: SystemId) -> Result<Unpinned, MemberError> {
+        self.edit(move |doc| doc.unpin(system)).await
+    }
+
+    /// Pins back what an Unpin by this member took off, if nothing has
+    /// pinned or removed the system since (see [`MapDocument::undo_unpin`]),
+    /// in one commit. Refused with [`EditError::OtherEpoch`] once the map
+    /// has started a new epoch.
+    pub async fn undo_unpin(&self, unpinned: Unpinned) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.undo_unpin(&unpinned)).await
     }
 
     /// Sets the label and notes of a system on the map, keeping its pin.
