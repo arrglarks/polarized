@@ -3,6 +3,14 @@
 // (`--e2e-network`, never the real Tor network), and a tauri-driver in front
 // of WebKitWebDriver. Build first with `npm run build`. `sharedTest` runs two
 // apps on one test network, each with its own data directory and driver.
+//
+// `npm test` runs everything on a private D-Bus session bus
+// (`dbus-run-session`) under Xvfb. Without it the app finds the machine's
+// session bus, if there is one, through $XDG_RUNTIME_DIR/bus. On GitHub's
+// ubuntu-26.04 image 20261214 that bus lists the desktop portal, but asking
+// it to start never answers: GTK waits out a 25 s D-Bus timeout, then 5 s
+// more, at every app launch (#309). The app needs no bus in e2e: its
+// keychain is in memory.
 
 import { execFile, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
