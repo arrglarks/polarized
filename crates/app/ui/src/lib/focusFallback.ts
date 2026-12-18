@@ -66,6 +66,23 @@ export function nearestContainer(opener: Nested): Focusable {
 }
 
 /**
+ * One place made of several, tried in order: the first of `places` still
+ * on the page. Each is looked up when used, so a place that appears later
+ * (a card shown after a push) counts.
+ */
+export function firstOf(...places: (() => Focusable | null | undefined)[]): Focusable {
+  const first = () => places.map((p) => p()).find((p) => !!p && p.isConnected);
+  return {
+    get isConnected() {
+      return first() !== undefined;
+    },
+    focus(options) {
+      first()?.focus(options);
+    },
+  };
+}
+
+/**
  * Where focus may go, in rule 21's order. Leave out any that don't apply.
  * For an item removed from a list: `next`, `previous`, then the list's
  * `container` or heading. For a closed surface: the `opener`, then the

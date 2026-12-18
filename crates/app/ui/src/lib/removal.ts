@@ -1,8 +1,14 @@
 /**
- * The words of the bar over the map while a cascade removal is previewed
- * (#84 §6). Rust works out what goes; this only says it.
+ * The words of the cascade removal question while its removal is previewed
+ * (#84 §6, spec #316 §13). Rust works out what goes; this only says it.
  */
-import type { PastePreview, PresenceEntry, RemovalPreview } from "./bindings";
+import type {
+  PastePreview,
+  PresenceEntry,
+  RemovalChoice,
+  RemovalPreview,
+  RemovalTrigger,
+} from "./bindings";
 
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -69,4 +75,119 @@ export function removalNotes(
       .filter((c) => c.system_id !== null && gone.has(c.system_id))
       .map((c) => `${c.name} is inside ${nameOf(c.system_id!)}`),
   ];
+}
+
+/** One of the question's chips: its label and the alternative it names. */
+export interface RemovalChip {
+  label: string;
+  choice: RemovalChoice;
+}
+
+/** What the cascade removal question says and offers (spec #316 §13). */
+export interface RemovalQuestionText {
+  /** Asks with the verb: "Remove 4 systems?", "Point ABC-123 at X?" */
+  message: string;
+  /** The preview: what goes, pins left alone, characters inside. */
+  detail: string;
+  /** Names the result: "Remove", "Point at ‹X›", "Set back to unknown". */
+  verb: string;
+  /** The verb's label while it runs. */
+  busyVerb: string;
+  /** The alternatives, if there is more than one. */
+  chips: RemovalChip[];
+  /** The alternative the preview shows, or `null` before one is chosen. */
+  chosen: RemovalChoice | null;
+}
+
+export function removalQuestion(
+  p: RemovalPreview,
+  nameOf: (id: number) => string,
+  characters: PresenceEntry[],
+): RemovalQuestionText {
+  const chips = removalChips(p, nameOf);
+  const chosen: RemovalChoice | null = p.keep
+    ? p.keep.kept === null
+      ? null
+      : { Keep: p.keep.kept }
+    : chips.length > 0 && p.paste
+      ? { Paste: p.paste.scope }
+      : "Remove";
+  const asked = { chips, chosen };
+  if (p.keep && p.keep.kept === null) {
+    const [a, b] = p.keep.ends.map(nameOf);
+    return {
+      message: `Remove ${a} ↔ ${b}?`,
+      detail: "Neither end reaches a home: keep one.",
+      verb: "Remove",
+      busyVerb: "Removing…",
+      ...asked,
+    };
+  }
+  const detail = [removalHeadline(p, nameOf), ...removalNotes(p, nameOf, characters)]
+    .map((line) => `${line}.`)
+    .join(" ");
+  const sig = p.sig_id ?? "the signature";
+  if (p.repoint?.to === null) {
+    return {
+      message: `Set ${sig} back to unknown?`,
+      detail,
+      verb: "Set back to unknown",
+      busyVerb: "Setting…",
+      ...asked,
+    };
+  }
+  if (p.repoint) {
+    const to = p.repoint.to_name ?? nameOf(p.repoint.to);
+    return {
+      message: `Point ${sig} at ${to}?`,
+      detail,
+      verb: `Point at ${to}`,
+      busyVerb: "Pointing…",
+      ...asked,
+    };
+  }
+  const what =
+    p.systems.length > 0
+      ? plural(p.systems.length, "system")
+      : p.paste
+        ? plural(p.paste.going.length, "missing signature")
+        : (p.sig_id ?? `the connection to ${nameOf(p.to)}`);
+  return { message: `Remove ${what}?`, detail, verb: "Remove", busyVerb: "Removing…", ...asked };
+}
+
+function removalChips(p: RemovalPreview, nameOf: (id: number) => string): RemovalChip[] {
+  if (p.keep) {
+    return p.keep.ends.map((end) => ({ label: `Keep ${nameOf(end)}`, choice: { Keep: end } }));
+  }
+  const sparing = sparingLabel(p.paste);
+  if (sparing) {
+    return [
+      { label: "All missing", choice: { Paste: "All" } },
+      { label: sparing, choice: { Paste: "OnlySparing" } },
+    ];
+  }
+  return [];
+}
+
+/** Whether two alternatives are the same. */
+export function sameChoice(a: RemovalChoice | null, b: RemovalChoice | null): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * The alternative the verb confirms: the chip picked here, while the
+ * question still offers it (the preview follows it a push later), or else
+ * the one the preview shows.
+ */
+export function chosenAlternative(
+  q: RemovalQuestionText,
+  picked: RemovalChoice | null,
+): RemovalChoice | null {
+  if (picked !== null && q.chips.some((c) => sameChoice(c.choice, picked))) return picked;
+  return q.chosen;
+}
+
+/** Whether `b` names the same control as `a`. */
+export function sameTrigger(a: RemovalTrigger, b: RemovalTrigger | null | undefined): boolean {
+  return !!b && JSON.stringify(a) === JSON.stringify(b);
 }
