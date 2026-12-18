@@ -1604,7 +1604,12 @@ export type UndoAction =
  *  A founding signature's "Unknown", confirmed: "Set ABC-123 back to
  *  unknown".
  */
-{ kind: "SetUnknown"; sig_id: string };
+{ kind: "SetUnknown"; sig_id: string } | 
+/**
+ *  An Unpin took the system named `system` off the view: "Unpinned
+ *  Jita".
+ */
+{ kind: "Unpinned"; system: string };
 
 /**
  *  An unknown system: the far side of an unclaimed wormhole signature,

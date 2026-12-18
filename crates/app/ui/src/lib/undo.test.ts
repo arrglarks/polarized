@@ -27,6 +27,9 @@ describe("undoText", () => {
       "Set ABC-123 back to unknown",
     );
   });
+  test("an Unpin that took the system off the view names it", () => {
+    expect(undoText({ kind: "Unpinned", system: "Jita" })).toBe("Unpinned Jita");
+  });
 });
 
 describe("isUndoShortcut", () => {
