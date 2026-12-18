@@ -128,10 +128,33 @@ describe("FieldEdit", () => {
     field.draft = "Farm";
     const running = field.commit();
     expect(field.editing).toBe(true);
-    await field.commit();
     finish();
     await running;
     expect(field.editing).toBe(false);
+  });
+
+  test("a commit while one runs writes nothing more and waits for it", async () => {
+    let finish!: () => void;
+    const write = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    const field = new FieldEdit("Staging", write);
+    field.draft = "Farm";
+    const first = field.commit();
+    let closed = false;
+    const second = field.commit().then((done) => (closed = done));
+    await Promise.resolve();
+    expect(closed).toBe(false);
+    finish();
+    await Promise.all([first, second]);
+    expect(write).toHaveBeenCalledOnce();
+    expect(closed).toBe(true);
+  });
+
+  test("a commit says whether the field holds nothing uncommitted afterwards", async () => {
+    const field = new FieldEdit("Staging", () => Promise.reject(new Error("refused")));
+    expect(await field.commit()).toBe(true);
+    field.draft = "Farm";
+    expect(await field.commit()).toBe(false);
+    expect(field.draft).toBe("Farm");
   });
 
   test("a peer's change while you edit shows as their value, and your text stays", () => {
