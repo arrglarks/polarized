@@ -62,6 +62,7 @@ appTest("Collapsed is reported under Report and undone from its toast", "seen-in
     async () => !(await (await connectionPanel.$("h3=Seen in game")).isExisting()),
     { timeoutMsg: "Seen in game stayed on a collapsed connection" },
   );
+  await waitForText(browser, await browser.$(".connection-label"), /^collapsed$/);
   await app.shot("collapsed");
 
   // Undo brings both back.
@@ -70,8 +71,12 @@ appTest("Collapsed is reported under Report and undone from its toast", "seen-in
   await (await connectionPanel.$("h3=Seen in game")).waitForDisplayed({
     timeoutMsg: "Undo didn't bring back Seen in game",
   });
-  // The label may have been drawn anew: find it again.
-  await waitForText(browser, await browser.$(".connection-label"), /^L$/);
+  // The line's label is drawn anew, with its size and the mass report:
+  // find it afresh each time.
+  await browser.waitUntil(
+    async () => (await (await browser.$(".connection-label")).getText()) === "L · crit",
+    { timeoutMsg: "the line's size and mass report didn't come back" },
+  );
   assert.match(await connectionPanel.getText(), /Mass critical reported/);
   await app.shot("collapsed-undone");
 });
