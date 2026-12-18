@@ -102,6 +102,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::resolve_conflict,
             commands::select_system,
             commands::paste_scan,
+            commands::add_signature,
             commands::set_signature,
             commands::remove_signatures,
             commands::preview_missing_removal,

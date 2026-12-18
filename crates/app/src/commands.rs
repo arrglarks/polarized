@@ -410,6 +410,24 @@ pub async fn paste_scan(
     shell.paste_scan(map_id, system_id, text).await
 }
 
+/// Adds a new signature by hand ("Add signature"). A blank name is none.
+/// An ID the system already has is refused with a message to show.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_signature(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    scan_group: topic::ScanGroup,
+    group: topic::SignatureGroup,
+    name: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .add_signature(map_id, system_id, sig_id, scan_group, group, name)
+        .await
+}
+
 /// Adds a signature by hand, or sets the scan group, group and name of an
 /// existing one. A blank name clears it.
 #[tauri::command]
