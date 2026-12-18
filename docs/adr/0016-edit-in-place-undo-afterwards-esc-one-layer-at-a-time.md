@@ -84,14 +84,14 @@ Each is a surface that departs from a rule above, with its reason.
 - **× and Remove on a signature may open a cascade removal's question without "…"** (rule 29). Whether removing a signature cascades depends on the map, not on the button, and × can't carry "…". Both ways end in undo, so the surprise costs nothing. ([Decide: which surfaces keep their own pattern, and why](https://github.com/arrglarks/polarized/issues/300))
 - **An open native popup handles its own keys** (rules 16 and 19). While a native `<select>` dropdown or the date-and-time picker is open, Enter and Esc belong to it. First seen commits when you leave the whole field, not when you move between its parts. ([#300](https://github.com/arrglarks/polarized/issues/300))
 - **Notes commits when you leave it and on Cmd/Ctrl+Enter, not on Enter** (rules 1 and 19), because Enter adds a line. ([Decide: what Enter, Esc and focus do during an edit](https://github.com/arrglarks/polarized/issues/280))
-- **Enter in Join's invite box adds a line, and Cmd/Ctrl+Enter submits** (rule 19), because Enter adds a line there, as in Notes. ([#280](https://github.com/arrglarks/polarized/issues/280))
+- **Enter in Join's invite box adds a line, and Cmd/Ctrl+Enter submits** (rule 19), because the box takes several lines, as Notes does. ([#280](https://github.com/arrglarks/polarized/issues/280))
 - **Enter in PolicyPicker's name box presses its Add, not the dialog's Create** (rule 19), because the box is an action argument with its own button. ([#280](https://github.com/arrglarks/polarized/issues/280))
 - **Login's Cancel works while its command runs** (rule 20), because `cancel_login` really stops the login. ([#280](https://github.com/arrglarks/polarized/issues/280))
 
 ## Considered options
 
 - **Keep drafts behind Save on panels** (as before): a draft is a copy taken when the panel opened, so Save overwrites a peer's newer edit, and a draft has to be either kept across selection changes or dropped. Committing each field on its own, with a peer note while you edit, removes both.
-- **Confirm every destructive action first:** people learn to answer a frequent question without thinking, so it doesn't catch the mistake it is there for. Undo is, so asking is kept for the four reasons in rule 10.
+- **Confirm every destructive action first:** people learn to answer a frequent question without thinking, so it doesn't catch the mistake it is there for. Undo does, so asking is kept for the four reasons in rule 10.
 - **Modal confirmations** (as Leave was): a modal blocks the whole app and takes you out of context for a question about one control. An inline question keeps the context in view and follows the same focus rules as every other surface.
 - **One window-wide Esc** (as RemovalBar had): it fired while a field had focus and couldn't tell which layer the user meant. Per-layer handlers only act where focus is.
 - **Focusable connection lines:** Svelte Flow renders every line before every card, so every line on the map would come in Tab order ahead of the first card.
