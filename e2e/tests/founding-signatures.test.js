@@ -44,7 +44,7 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   // Re-pointing to Amarr previews J214534's removal first.
   await leadToFromRow(browser, "ABC-123", "Amarr");
   // Its question takes the search's place in the row (#337).
-  const bar = await row.$("[role=group]");
+  const bar = await row.$(".ask[role=group]");
   await bar.waitForDisplayed({ timeoutMsg: "re-pointing showed no removal question" });
   assert.match(await bar.getText(), /Point ABC-123 at Amarr\?/);
   assert.match(

@@ -83,7 +83,7 @@ sharedTest("a conflicting claim is shown on the row and resolved", "conflicting-
   await (await row.$("select[aria-label='Which hole ABC-123 is']")).selectByVisibleText("J214534");
   await (await row.$("button=Keep")).click();
   // The question takes Keep's place (#337).
-  const question = await row.$("[role=group]");
+  const question = await row.$(".ask[role=group]");
   await question.waitForDisplayed({ timeoutMsg: "the losing founding claim showed no removal question" });
   assert.match(await question.getText(), /Point ABC-123 at J214534\?/);
   await a.shot("resolve-preview");

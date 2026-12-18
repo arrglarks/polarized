@@ -59,7 +59,7 @@ appTest("the removal question asks in the control's place", "removal-question", 
   await browser.keys("Enter");
 
   // It replaces Remove…, asks with its verb and has Cancel focused.
-  const question = await aside.$("[role=group]");
+  const question = await aside.$(".ask[role=group]");
   await question.waitForDisplayed({ timeoutMsg: "Remove… opened no question" });
   await waitForText(browser, question, /Remove 1 system\?/);
   assert.match(await question.getText(), /Removing Jita ↔ J164417 hides 1 system and 1 connection/);
@@ -77,7 +77,7 @@ appTest("the removal question asks in the control's place", "removal-question", 
 
   // Confirming removes it; focus lands in the System panel, never the toast.
   await (await aside.$("button=Remove…")).click();
-  const again = await aside.$("[role=group]");
+  const again = await aside.$(".ask[role=group]");
   await again.waitForDisplayed();
   // From the keyboard: a WebKit pointer press leaves focus on body, so
   // nothing moves it then.
@@ -109,7 +109,7 @@ appTest("the removal question asks in the control's place", "removal-question", 
   await fitView(browser);
   aside = await openConnection(browser, AMARR, DODIXIE, "Amarr to Dodixie");
   await (await aside.$("button=Remove…")).click();
-  const keep = await aside.$("[role=group]");
+  const keep = await aside.$(".ask[role=group]");
   await keep.waitForDisplayed();
   const verb = await keep.$("button=Remove");
   assert.equal(await verb.isEnabled(), false, "Remove works before an end is kept");
