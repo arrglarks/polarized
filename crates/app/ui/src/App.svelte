@@ -14,6 +14,7 @@
   import EveScoutChip from "./lib/EveScoutChip.svelte";
   import { clock, useClock } from "./lib/clock.svelte";
   import { errorMessage } from "./lib/errors";
+  import { canvas, FocusFallback, type Focusable } from "./lib/focusFallback";
   import JoinDialog from "./lib/JoinDialog.svelte";
   import LeaveDialog from "./lib/LeaveDialog.svelte";
   import MapMenu from "./lib/MapMenu.svelte";
@@ -30,7 +31,29 @@
   let mapView = $state.raw<ActiveMapView | null>(null);
   let characters = $state.raw<Characters | null>(null);
   let dialog = $state<"create" | "rename" | "join" | "leave" | null>(null);
+  /** The button that opened the dialog: focus goes back to it (rule 21). */
+  let opener = $state.raw<HTMLElement | null>(null);
   let notices: Notices;
+  let emptyState: HTMLElement | undefined = $state();
+
+  // The empty state goes when the first map arrives, as after a join from
+  // it, whose dialog put focus back on its "Join a map…". Focus then goes
+  // to the canvas, or the main area while the map hasn't arrived (rule 21).
+  const focusFallback = new FocusFallback();
+  const mainArea: Focusable = {
+    get isConnected() {
+      return canvas() !== null;
+    },
+    focus: () => canvas()?.focus(),
+  };
+  $effect.pre(() => {
+    void maps;
+    if (emptyState?.isConnected) focusFallback.leaving(emptyState, { openerContainer: mainArea });
+  });
+  $effect(() => {
+    void maps;
+    focusFallback.settle();
+  });
 
   const activeMap = $derived(maps?.maps.find((m) => m.active) ?? null);
   /** The active map's EVE-Scout switch, once its view has arrived. */
@@ -77,6 +100,11 @@
     notices.show(errorMessage(e));
   }
 
+  function openDialog(kind: NonNullable<typeof dialog>, event: MouseEvent) {
+    opener = event.currentTarget as HTMLElement;
+    dialog = kind;
+  }
+
   async function switchTo(mapId: MapId) {
     try {
       await commands.setActiveMap(mapId);
@@ -98,17 +126,17 @@
   {#if maps === null || installation === null}
     <main class="empty" aria-busy="true" tabindex="-1"></main>
   {:else if maps.maps.length === 0}
-    <main class="empty" tabindex="-1">
+    <main class="empty" tabindex="-1" bind:this={emptyState}>
       <h1>No maps yet</h1>
       <p>
         A map holds the systems and wormholes you and your group find. Create
         one to start mapping.
       </p>
       <div class="empty-actions">
-        <button class="primary" onclick={() => (dialog = "create")}>
+        <button class="primary" onclick={(e) => openDialog("create", e)}>
           Create a map…
         </button>
-        <button onclick={() => (dialog = "join")}>Join a map…</button>
+        <button onclick={(e) => openDialog("join", e)}>Join a map…</button>
       </div>
       <p class="empty-tor">{@render tor()}</p>
     </main>
@@ -139,8 +167,8 @@
       <span class="spacer"></span>
       {@render tor()}
       <CharactersMenu onError={failed} />
-      <button onclick={() => (dialog = "join")}>Join a map…</button>
-      <button onclick={() => (dialog = "create")}>Create a map…</button>
+      <button onclick={(e) => openDialog("join", e)}>Join a map…</button>
+      <button onclick={(e) => openDialog("create", e)}>Create a map…</button>
     </header>
     <main class="map" tabindex="-1">
       {#if activeMap && !activeMap.arrived}
@@ -169,7 +197,7 @@
 </div>
 
 {#if dialog === "join"}
-  <JoinDialog onClose={() => (dialog = null)} />
+  <JoinDialog {opener} onClose={() => (dialog = null)} />
 {:else if dialog === "leave" && activeMap}
   <LeaveDialog map={activeMap} onClose={() => (dialog = null)} />
 {:else if dialog === "create"}
