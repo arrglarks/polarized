@@ -6,7 +6,9 @@ use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use polarized_app::topic::{MapView, Notice, PasteScope, ScanGroup, SignatureGroup, UiMapId};
+use polarized_app::topic::{
+    MapView, Notice, PasteScope, RemovalChoice, ScanGroup, SignatureGroup, UiMapId,
+};
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -118,7 +120,10 @@ async fn remove(shell: &Shell<Recorder>, id: &UiMapId, a: u32, b: u32) -> u32 {
         .preview_connection_removal(id.clone(), link(a, b), None)
         .await
         .unwrap();
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
     last_token(shell)
 }
 
@@ -172,7 +177,10 @@ async fn the_x_on_a_claimed_signature_gets_the_toast_and_undo_writes_the_signatu
         .remove_signature(id.clone(), A, "ABC-123".into())
         .await
         .unwrap();
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
     let token = last_token(&shell);
     assert_eq!(shown(&view(&shell).await), [A, HOME]);
 
@@ -204,7 +212,10 @@ async fn a_pastes_remove_gets_the_toast_and_undo_brings_back_all_it_took() {
         .remove_signatures(id.clone(), A, missing)
         .await
         .unwrap();
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
     let token = last_token(&shell);
     assert!(!shown(&view(&shell).await).contains(&C));
 
@@ -224,7 +235,10 @@ async fn a_pastes_remove_only_those_that_take_no_systems_gets_the_toast_too() {
         .preview_missing_removal(id.clone(), A, missing, PasteScope::OnlySparing)
         .await
         .unwrap();
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Paste(PasteScope::OnlySparing))
+        .await
+        .unwrap();
     let notices = shell.sink().all::<Notice>();
     let Some(Notice::Removed {
         token,
@@ -326,7 +340,10 @@ async fn a_removal_that_writes_no_mark_keeps_the_undo_record() {
         .preview_missing_removal(id.clone(), A, missing, PasteScope::OnlySparing)
         .await
         .unwrap();
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Paste(PasteScope::OnlySparing))
+        .await
+        .unwrap();
     assert_eq!(last_token(&shell), token, "no new toast");
 
     shell.undo_removal(id.clone(), token).await.unwrap();
