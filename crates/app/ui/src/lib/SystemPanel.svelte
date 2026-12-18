@@ -1,5 +1,6 @@
 <script lang="ts">
   import { commands, type MapId, type SystemCard } from "./bindings";
+  import EditableField from "./EditableField.svelte";
   import type { Outline } from "./flow";
   import SignaturePanel from "./SignaturePanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
@@ -10,22 +11,23 @@
     onClose,
     onError,
     onOutline,
+    editing = $bindable(false),
   }: {
     mapId: MapId;
     card: SystemCard;
     onClose: () => void;
     onError: (e: unknown) => void;
     onOutline: (outline: Outline | null) => void;
+    /** Whether a field in the panel is being edited, so the panel's swap
+     * can wait for it (rule 6). */
+    editing?: boolean;
   } = $props();
 
-  // The panel is keyed by system, so these start from the card once.
-  // svelte-ignore state_referenced_locally
-  let label = $state(card.label ?? "");
-  // svelte-ignore state_referenced_locally
-  let notes = $state(card.notes ?? "");
-  const edited = $derived(
-    label !== (card.label ?? "") || notes !== (card.notes ?? ""),
-  );
+  let labelEditing = $state(false);
+  let notesEditing = $state(false);
+  $effect(() => {
+    editing = labelEditing || notesEditing;
+  });
 
   /** Runs an edit, reporting a refused one; says whether it worked, so a
    * form can stay open with its draft when it didn't (#294). */
@@ -39,13 +41,6 @@
     }
   }
 
-  function save(event: SubmitEvent) {
-    event.preventDefault();
-    run(async () => {
-      await commands.setLabel(mapId, card.id, label);
-      await commands.setNotes(mapId, card.id, notes);
-    });
-  }
 </script>
 
 <aside aria-label="System {card.name}">
@@ -87,17 +82,22 @@
 
   <SignaturePanel {mapId} {card} {run} {onOutline} />
 
-  <form onsubmit={save}>
-    <label>
-      Label
-      <input bind:value={label} maxlength="40" />
-    </label>
-    <label>
-      Notes
-      <textarea bind:value={notes} rows="4"></textarea>
-    </label>
-    <button type="submit" disabled={!edited}>Save</button>
-  </form>
+  <div class="fields">
+    <EditableField
+      label="Label"
+      value={card.label}
+      maxlength={40}
+      onCommit={(v) => commands.setLabel(mapId, card.id, v)}
+      bind:editing={labelEditing}
+    />
+    <EditableField
+      label="Notes"
+      value={card.notes}
+      multiline
+      onCommit={(v) => commands.setNotes(mapId, card.id, v)}
+      bind:editing={notesEditing}
+    />
+  </div>
 
   <section>
     <h3>Connect to</h3>
@@ -147,27 +147,8 @@
     gap: 0.5rem;
   }
 
-  form {
+  .fields {
     display: grid;
     gap: 0.5rem;
-  }
-
-  label {
-    display: grid;
-    gap: 0.2rem;
-    font-size: 0.9rem;
-  }
-
-  input,
-  textarea {
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-    resize: vertical;
-  }
-
-  form button {
-    justify-self: start;
   }
 </style>
