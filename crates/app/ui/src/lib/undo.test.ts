@@ -27,6 +27,15 @@ describe("undoText", () => {
       "Set ABC-123 back to unknown",
     );
   });
+
+  test("one deleted signature is named, several are counted", () => {
+    expect(undoText({ kind: "DeletedSignatures", sig_ids: ["ABC-123"] })).toBe(
+      "Deleted signature ABC-123",
+    );
+    expect(
+      undoText({ kind: "DeletedSignatures", sig_ids: ["AAA-111", "BBB-222", "CCC-333"] }),
+    ).toBe("Deleted 3 signatures");
+  });
 });
 
 describe("isUndoShortcut", () => {
