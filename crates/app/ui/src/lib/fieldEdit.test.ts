@@ -177,4 +177,34 @@ describe("FieldEdit", () => {
     await field.keydown(key("Escape"));
     expect(field.draft).toBe("Hold");
   });
+
+  test("a value chosen over typed text replaces it and commits once", async () => {
+    const commit = vi.fn(() => Promise.resolve());
+    const field = new FieldEdit("", commit);
+    field.draft = "B27";
+
+    await field.replace("B274");
+
+    expect(commit).toHaveBeenCalledExactlyOnceWith("B274");
+    expect(field.draft).toBe("B274");
+    expect(field.editing).toBe(false);
+  });
+
+  test("a value chosen while a commit runs waits for it, then commits", async () => {
+    let finish = () => {};
+    const commit = vi
+      .fn<(v: string) => Promise<void>>()
+      .mockImplementationOnce(() => new Promise<void>((done) => (finish = done)))
+      .mockResolvedValue(undefined);
+    const field = new FieldEdit("", commit);
+    field.draft = "B27";
+    const typed = field.commit();
+
+    const chosen = field.replace("B274");
+    finish();
+    await Promise.all([typed, chosen]);
+
+    expect(commit.mock.calls).toEqual([["B27"], ["B274"]]);
+    expect(field.draft).toBe("B274");
+  });
 });

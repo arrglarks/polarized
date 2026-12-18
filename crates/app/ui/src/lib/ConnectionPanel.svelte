@@ -11,7 +11,9 @@
     type Size,
     type WormholeLine,
   } from "./bindings";
+  import { changeAtOnce } from "./atOnce";
   import { clock } from "./clock.svelte";
+  import EditableField from "./EditableField.svelte";
   import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
   import FieldWarning from "./FieldWarning.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
@@ -20,7 +22,7 @@
     NO_TYPE_FITS,
     connectionLabel,
     eolReportText,
-    fromLocalInput,
+    firstSeenAt,
     lifeState,
     lifetimeText,
     massText,
@@ -52,12 +54,9 @@
     onError: (e: unknown) => void;
   } = $props();
 
-  // The panel is keyed by connection, so the drafts start from it once.
-  const draft = (w: WormholeLine) => ({ hole_type: w.hole_type ?? "" });
-  // svelte-ignore state_referenced_locally
-  let ends = $state([draft(line.a_wormhole), draft(line.b_wormhole)]);
-  // svelte-ignore state_referenced_locally
-  let firstSeen = $state(toLocalInput(line.first_seen));
+  // Each end's Type field, so a possible-type chip can replace its text.
+  // Read only on a pick, so it needn't be reactive.
+  const typeFields: EditableField[] = [];
 
   const wormholes = $derived([line.a_wormhole, line.b_wormhole]);
   const life = $derived(lifeState(line, clock.now));
@@ -72,36 +71,27 @@
     }
   }
 
-  // A pick is the ordinary hole type edit, exactly as typing it, and on
-  // the clicked end alone: the other end's type stays inferred.
-  function pick(i: number, code: string) {
-    ends[i].hole_type = code;
-    run(() => commands.setHoleType(mapId, line.id, wormholes[i].system, code));
+  // Writes one end's hole type, and that alone: the other end's type stays
+  // inferred, and the sig changes by claiming, below.
+  function setHoleType(w: WormholeLine, code: string) {
+    return commands.setHoleType(mapId, line.id, w.system, code);
   }
 
-  // Saves only the hole type: the sig changes by claiming, below.
-  function saveEnd(event: SubmitEvent, i: number) {
-    event.preventDefault();
-    const w = wormholes[i];
-    run(() => commands.setHoleType(mapId, line.id, w.system, ends[i].hole_type));
-  }
-
-  // Picking a sig claims it for this end; "none" un-claims the one there.
-  function claim(event: Event, w: WormholeLine) {
-    const sig = (event.currentTarget as HTMLSelectElement).value;
-    run(() => commands.claimSignature(mapId, line.id, w.system, sig || null));
+  // Picking a sig claims it for this end at once; "none" un-claims the one
+  // there. A refused pick goes back to the claimed sig (rule 9).
+  function claim(select: HTMLSelectElement, i: number) {
+    const sig = select.value;
+    changeAtOnce(
+      select,
+      () => wormholes[i].sig_id ?? "",
+      () => commands.claimSignature(mapId, line.id, wormholes[i].system, sig || null),
+      onError,
+    );
   }
 
   // The pair's size set by hand (#256): `null` clears it.
   function setSize(value: Size | null) {
-    run(() => commands.setConnectionSize(mapId, line.id, value));
-  }
-
-  function saveFirstSeen(event: SubmitEvent) {
-    event.preventDefault();
-    const at = fromLocalInput(firstSeen);
-    if (at === null) return;
-    run(() => commands.setFirstSeen(mapId, line.id, at));
+    return commands.setConnectionSize(mapId, line.id, value);
   }
 
   function reportEol(stage: EolStage) {
@@ -128,7 +118,9 @@
   </p>
 
   {#each wormholes as w, i (w.system)}
-    <form class="end" onsubmit={(e) => saveEnd(e, i)}>
+    <!-- Each end edits in place (rule 1): the sig applies at once, the
+         type commits on its own. -->
+    <section class="end">
       <h3>In {nameOf(w.system)}</h3>
       <div class="fields">
         {#if w.founding}
@@ -141,7 +133,7 @@
         {:else}
           <label>
             Sig
-            <select value={w.sig_id ?? ""} onchange={(e) => claim(e, w)}>
+            <select value={w.sig_id ?? ""} onchange={(e) => claim(e.currentTarget, i)}>
               <option value="">none</option>
               {#if w.sig_id}
                 <option value={w.sig_id}>{w.sig_id}</option>
@@ -152,22 +144,24 @@
             </select>
           </label>
         {/if}
-        <label>
-          Type
-          <!-- An inferred type (#259) is the placeholder: typing overrides it. -->
-          <input
-            bind:value={ends[i].hole_type}
-            maxlength="8"
+        <!-- An inferred type (#259) is the placeholder: typing overrides it. -->
+        <div class="type">
+          <EditableField
+            label="Type"
+            value={w.hole_type}
+            maxlength={8}
             placeholder={w.inferred_hole_type ?? ""}
-            class:inferred={w.inferred_hole_type !== null}
+            onCommit={(code) => setHoleType(w, code)}
+            bind:this={typeFields[i]}
           />
-        </label>
-        <button type="submit">Save</button>
+        </div>
       </div>
+      <!-- A pick is the ordinary hole type edit, on the clicked end alone,
+           and replaces any typed text (rule 8). -->
       <PossibleTypes
         possible={w.possible_hole_types ?? []}
         label="Possible hole types in {nameOf(w.system)}"
-        onPick={(code) => pick(i, code)}
+        onPick={(code) => typeFields[i]?.replace(code)}
       />
       <!-- A warning (#261) never blocks an edit: it sits under its field. -->
       {#if w.no_type_fits}
@@ -200,7 +194,7 @@
           {#if w.details.class}· to {w.details.class}{/if}
         </p>
       {/if}
-    </form>
+    </section>
   {/each}
 
   {#if !line.collapsed}
@@ -215,13 +209,14 @@
         given={line.size_given}
         options={sizes}
         onChange={setSize}
+        {onError}
       />
     </div>
     {#if line.overridden_size !== null}
       <FieldWarning
         text={overriddenText("Size", line.overridden_size, line.size)}
         clear={line.overridden_size}
-        onClear={() => setSize(null)}
+        onClear={() => run(() => setSize(null))}
       />
     {/if}
   {/if}
@@ -238,15 +233,14 @@
     </dl>
   {/if}
 
-  <form class="first-seen" onsubmit={saveFirstSeen}>
-    <label>
-      First seen
-      <input type="datetime-local" bind:value={firstSeen} />
-    </label>
-    <button type="submit" disabled={fromLocalInput(firstSeen) === null}>
-      Set
-    </button>
-  </form>
+  <div class="first-seen">
+    <EditableField
+      label="First seen"
+      type="datetime-local"
+      value={toLocalInput(line.first_seen)}
+      onCommit={(text) => commands.setFirstSeen(mapId, line.id, firstSeenAt(text))}
+    />
+  </div>
 
   {#if !line.collapsed}
     <section>
@@ -369,8 +363,8 @@
     font-size: 0.85rem;
   }
 
-  .fields input {
-    width: 5.5rem;
+  .type {
+    width: 6.5rem;
   }
 
   output {
@@ -379,13 +373,6 @@
   }
 
   select {
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-  }
-
-  input {
     padding: 0.3rem 0.5rem;
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -402,15 +389,8 @@
     justify-self: start;
   }
 
-  input.inferred::placeholder {
-    font-style: italic;
-    color: var(--muted);
-  }
-
   .first-seen {
-    display: flex;
-    align-items: end;
-    gap: 0.4rem;
+    justify-self: start;
   }
 
   .actions {
