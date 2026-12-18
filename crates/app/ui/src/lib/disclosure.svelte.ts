@@ -4,7 +4,9 @@
 // and puts focus back on the toggle; a click outside closes it without
 // moving focus. Opening one menu closes any other. Closing it first commits
 // a field being edited in it and cancels a follow-up question open in it:
-// they register through `onClosing` (see `closingSurface.ts`).
+// they register through `onClosing` (see `closingSurface.ts`). The menu
+// closes once that commit lands; if it fails, the menu stays open with the
+// field's error, so a draft is never dropped (rule 5).
 //
 // It reads only a few properties, so it can be tested with plain objects.
 
@@ -19,11 +21,16 @@ export interface MenuKey {
   preventDefault(): void;
 }
 
+/** What runs as the menu closes. A field's commit says whether it landed. */
+export type ClosingHook = () => void | Promise<boolean>;
+
 export class Disclosure {
   open = $state(false);
 
   readonly #others: OnlyOne;
-  readonly #closing = new Set<() => void>();
+  readonly #closing = new Set<ClosingHook>();
+  /** A close waiting for a field's commit to land, if one is. */
+  #pending: Promise<void> | null = null;
 
   constructor(others: OnlyOne = menus) {
     this.#others = others;
@@ -40,17 +47,28 @@ export class Disclosure {
 
   /** Closes the menu, after running what is open in it. */
   close = (): void => {
+    if (!this.open || this.#pending) return;
+    const commits = [...this.#closing].map((hook) => hook()).filter((r) => r instanceof Promise);
+    if (commits.length === 0) return this.#shut();
+    this.#pending = Promise.all(commits).then((landed) => {
+      this.#pending = null;
+      if (landed.every(Boolean)) this.#shut();
+    });
+  };
+
+  #shut(): void {
     if (!this.open) return;
-    for (const hook of [...this.#closing]) hook();
     this.open = false;
     this.#others.closed(this.close);
-  };
+  }
 
   /**
    * Runs `hook` whenever the menu closes, before its contents go: a field
-   * commits, a question cancels. Returns what unregisters it.
+   * commits, a question cancels. A hook that returns a promise holds the
+   * menu open until it settles, and `false` keeps it open: a failed commit
+   * shows its error in the menu. Returns what unregisters it.
    */
-  onClosing(hook: () => void): () => void {
+  onClosing(hook: ClosingHook): () => void {
     this.#closing.add(hook);
     return () => this.#closing.delete(hook);
   }

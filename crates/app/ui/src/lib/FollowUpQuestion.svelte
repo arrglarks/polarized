@@ -12,11 +12,11 @@
   Cancel takes focus when it opens; there is no default button. Esc cancels
   it. Afterwards focus goes to the control once it is back, or else to
   `fallback` (rule 21). Inside a closing surface (a menu), closing the
-  surface cancels it. Logic lives in `followUp.svelte.ts`.
-
-  A question opened by something other than its control's click (the
-  cascade removal question opens when Rust's preview arrives) passes its
-  own `question` and opens it with the exported `ask`.
+  surface cancels it. A question the app asks itself, after a command,
+  opens through the exported `open()` (bind:this); an owner that must
+  read or close it (the cascade removal question, opened when Rust's
+  preview arrives) passes its own `question`. Logic lives in
+  `followUp.svelte.ts`.
 -->
 <script lang="ts">
   import { onDestroy, tick, untrack, type Snippet } from "svelte";
@@ -100,11 +100,18 @@
   $effect(() => surface?.onClosing(question.dispose));
   onDestroy(question.dispose);
 
-  /** Opens the question in the control's place, with focus on Cancel. */
-  export async function ask() {
+  async function ask() {
     question.ask();
     await tick();
     cancelButton?.focus();
+  }
+
+  /**
+   * Opens the question without its control being clicked: for a question
+   * the app asks after a command, as Rust's follow-ups to a map switch.
+   */
+  export function open() {
+    void ask();
   }
 
   async function confirm() {

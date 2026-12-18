@@ -15,7 +15,7 @@
 //! [`UndoAction`] a variant for its toast's wording, and call
 //! `keep_for_undo` once the action has written.
 
-use polarized_runtime::{EditError, Removed, Unpinned};
+use polarized_runtime::{EditError, Removed, ReportWritten, Unpinned};
 
 use super::*;
 use crate::topic::UndoAction;
@@ -28,6 +28,9 @@ pub(super) enum Undoable {
     Removal(Removed),
     /// An Unpin that took its system off the view (spec #316 §3.1).
     Unpin(Unpinned),
+    /// A Seen in game report: Mass reduced, Mass critical or Collapsed
+    /// (#336).
+    Report(ReportWritten),
 }
 
 impl Undoable {
@@ -37,6 +40,7 @@ impl Undoable {
         match self {
             Self::Removal(removed) => member.undo_removal(removed).await,
             Self::Unpin(unpinned) => member.undo_unpin(unpinned).await,
+            Self::Report(written) => member.undo_report(written).await,
         }
     }
 }

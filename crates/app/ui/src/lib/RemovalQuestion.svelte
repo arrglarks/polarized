@@ -96,7 +96,7 @@
     picked = null;
     starterFallback = fallback?.();
     ownPanel = place?.closest("aside")?.querySelector<HTMLElement>("h2[tabindex]") ?? null;
-    void follow?.ask();
+    follow?.open();
     onOpen?.();
   }
 
