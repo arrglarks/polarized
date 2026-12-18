@@ -151,7 +151,9 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Adds signature `sig_id` to `system` by hand, or sets the scan group,
-    /// group and name of the one it has. A blank name clears it.
+    /// group and name of the one it has. A blank name clears it. No command
+    /// reaches it any more (the UI writes each field alone, spec #316
+    /// §3.4); tests use it to set signatures up.
     pub async fn set_signature(
         &self,
         map_id: UiMapId,
@@ -308,6 +310,55 @@ impl<S: Sink> Shell<S> {
         let member = self.member(&map_id)?;
         member
             .report_mass(args::connection_id(&connection)?, mass.into(), now())
+            .await?;
+        Ok(())
+    }
+
+    /// Sets the scan group of signature `sig_id` in `system`, and nothing
+    /// else of it (spec #316 §3.4).
+    pub async fn set_signature_scan_group(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        scan_group: topic::ScanGroup,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member
+            .set_signature_scan_group(key, scan_group.into())
+            .await?;
+        Ok(())
+    }
+
+    /// Sets the group of signature `sig_id` in `system`, and nothing else
+    /// of it (spec #316 §3.4).
+    pub async fn set_signature_group(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        group: topic::SignatureGroup,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member.set_signature_group(key, group.into()).await?;
+        Ok(())
+    }
+
+    /// Sets the name of signature `sig_id` in `system`, and nothing else of
+    /// it (spec #316 §3.4). Blank clears it.
+    pub async fn set_signature_name(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        name: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member
+            .set_signature_name(key, args::blank_to_none(name))
             .await?;
         Ok(())
     }

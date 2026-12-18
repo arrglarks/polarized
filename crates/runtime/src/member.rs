@@ -874,6 +874,37 @@ impl Member {
         self.edit(move |doc| doc.report_mass(id, mass, at)).await
     }
 
+    /// Sets the scan group of signature `key` alone (spec #316 §3.4).
+    pub async fn set_signature_scan_group(
+        &self,
+        key: SignatureKey,
+        scan_group: ScanGroup,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_signature_scan_group(&key, scan_group))
+            .await
+    }
+
+    /// Sets the group of signature `key` alone (spec #316 §3.4).
+    pub async fn set_signature_group(
+        &self,
+        key: SignatureKey,
+        group: SignatureGroup,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_signature_group(&key, group))
+            .await
+    }
+
+    /// Sets the name of signature `key` alone (spec #316 §3.4). `None`
+    /// clears it.
+    pub async fn set_signature_name(
+        &self,
+        key: SignatureKey,
+        name: Option<String>,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_signature_name(&key, name.as_deref()))
+            .await
+    }
+
     /// Sets the hole type seen on wormhole signature `key` before anyone
     /// jumped through it (ADR 0009). `None` clears it.
     pub async fn set_signature_hole(

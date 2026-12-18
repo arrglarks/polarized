@@ -428,21 +428,49 @@ pub async fn add_signature(
         .await
 }
 
-/// Adds a signature by hand, or sets the scan group, group and name of an
-/// existing one. A blank name clears it.
+/// Sets the scan group of an existing signature, and nothing else of it.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_signature(
+pub async fn set_signature_scan_group(
     shell: AppShell<'_>,
     map_id: UiMapId,
     system_id: u32,
     sig_id: String,
     scan_group: topic::ScanGroup,
+) -> Result<(), CommandError> {
+    shell
+        .set_signature_scan_group(map_id, system_id, sig_id, scan_group)
+        .await
+}
+
+/// Sets the group of an existing signature, and nothing else of it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_signature_group(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
     group: topic::SignatureGroup,
+) -> Result<(), CommandError> {
+    shell
+        .set_signature_group(map_id, system_id, sig_id, group)
+        .await
+}
+
+/// Sets the name of an existing signature, and nothing else of it. Blank
+/// or `null` clears it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_signature_name(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
     name: Option<String>,
 ) -> Result<(), CommandError> {
     shell
-        .set_signature(map_id, system_id, sig_id, scan_group, group, name)
+        .set_signature_name(map_id, system_id, sig_id, name)
         .await
 }
 
