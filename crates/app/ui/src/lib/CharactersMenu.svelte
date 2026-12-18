@@ -25,6 +25,7 @@
     switchRows,
     type SwitchNote,
   } from "./characters";
+  import DisclosureMenu from "./DisclosureMenu.svelte";
   import { isCommandError } from "./errors";
   import { subscribe } from "./topic";
   import { verdictTitle } from "./verdict";
@@ -33,7 +34,6 @@
 
   let characters = $state.raw<Characters | null>(null);
   let maps = $state.raw<Maps | null>(null);
-  let open = $state(false);
   let loggingIn = $state(false);
   /** A switch-on waiting for the one-time shared-character confirmation. */
   let asking = $state.raw<{
@@ -196,17 +196,18 @@
   }
 </script>
 
-<div class="menu">
-  <button
-    onclick={() => (open = !open)}
-    aria-expanded={open}
-    class:trouble
-    title={trouble ? "A character needs attention" : "Characters"}
-  >
-    Characters ({list.length}){#if trouble}<span class="badge" aria-label="needs attention">!</span>{/if}
-  </button>
-  {#if open}
-    <div class="panel">
+<DisclosureMenu>
+  {#snippet toggle(attrs)}
+    <button
+      {...attrs}
+      class:trouble
+      title={trouble ? "A character needs attention" : "Characters"}
+    >
+      Characters ({list.length}){#if trouble}<span class="badge" aria-label="needs attention">!</span>{/if}
+    </button>
+  {/snippet}
+  {#snippet children()}
+    <div class="panel" role="region" aria-label="Characters">
       {#if asking}
         <div class="ask" role="alertdialog" aria-label="Share a character between maps">
           <p>{asking.question}</p>
@@ -332,14 +333,10 @@
         <p class="muted" role="status">{loginLabels.hint}</p>
       {/if}
     </div>
-  {/if}
-</div>
+  {/snippet}
+</DisclosureMenu>
 
 <style>
-  .menu {
-    position: relative;
-  }
-
   .panel {
     position: absolute;
     right: 0;

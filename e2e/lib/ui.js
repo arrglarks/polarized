@@ -279,7 +279,7 @@ export async function waitForText(browser, element, pattern, timeout = 10000) {
 export async function openCharacters(browser) {
   const button = await browser.$("//button[starts-with(normalize-space(.), 'Characters')]");
   if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
-  return browser.$(".menu .panel");
+  return browser.$("[role=region][aria-label=Characters]");
 }
 
 /** The peers button ("Peers: …", after a 🔒 on a gated map). */

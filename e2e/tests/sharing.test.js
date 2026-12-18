@@ -76,15 +76,19 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   await waitForSyncedCard(bb, J214534);
   await a.shot("edits-synced");
 
-  // B leaves, after confirming.
+  // B leaves, after confirming in the question that replaces Leave map….
   peers = await openPeers(bb);
   await (await peers.$("button=Leave map…")).click();
-  const confirm = await bb.$("dialog[open]");
+  const confirm = await peers.$("[role=group]");
   await confirm.waitForDisplayed();
-  assert.match(await confirm.getText(), /Leave “Shared chain”\?/);
+  assert.match(await confirm.getText(), /Leave Shared chain\?\s+You'll need a new invite to rejoin\./);
   await b.shot("leave-confirm");
   await (await confirm.$("button=Leave map")).click();
   await (await bb.$("h1=No maps yet")).waitForDisplayed();
+  await bb.waitUntil(
+    () => bb.execute(() => document.activeElement?.tagName === "MAIN"),
+    { timeout: 5000, timeoutMsg: "focus goes to the main area once the header has gone" },
+  );
   await b.shot("left");
 
   // A only finds B unreachable.
