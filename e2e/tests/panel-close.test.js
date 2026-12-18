@@ -33,6 +33,19 @@ function focusedCard(browser) {
   return browser.execute(() => document.activeElement?.closest(".svelte-flow__node")?.dataset.id);
 }
 
+/**
+ * Waits until the page shows the panel `selector` names, then returns it.
+ * Asking the page first avoids WebKitWebDriver's stale-element lookups
+ * while one panel replaces another.
+ */
+async function shownAside(browser, selector) {
+  await browser.waitUntil(() => browser.execute((s) => !!document.querySelector(s), selector), {
+    timeout: 10000,
+    timeoutMsg: `${selector} never showed`,
+  });
+  return browser.$(selector);
+}
+
 /** Waits until `check` says where focus is. */
 async function waitForFocus(browser, check, message) {
   await browser.waitUntil(check, { timeout: 5000, timeoutMsg: message });
@@ -47,11 +60,11 @@ appTest("panels commit a field being edited and close with × or Esc", "panel-cl
 
   // Typed into Label, then another card clicked: the text is committed.
   await jita.click();
-  const jitaPanel = await browser.$("aside[aria-label='System Jita']");
+  const jitaPanel = await shownAside(browser, "aside[aria-label='System Jita']");
   await jitaPanel.waitForDisplayed();
   await (await field(jitaPanel, "Label")).setValue("Staging");
   await amarr.click();
-  const amarrPanel = await browser.$("aside[aria-label='System Amarr']");
+  const amarrPanel = await shownAside(browser, "aside[aria-label='System Amarr']");
   await amarrPanel.waitForDisplayed();
   await waitForText(browser, await card(browser, JITA), /Staging/, 10000);
   await app.shot("committed-on-card-click");
@@ -99,7 +112,7 @@ appTest("panels commit a field being edited and close with × or Esc", "panel-cl
   await searchAndPick(browser, "Connect to a system", "Amarr", jitaPanel);
   await fitView(browser);
   await clickConnection(browser, JITA, AMARR);
-  const connectionPanel = await browser.$("aside[aria-label^='Connection ']");
+  const connectionPanel = await shownAside(browser, "aside[aria-label^='Connection ']");
   await connectionPanel.waitForDisplayed();
   await (await connectionPanel.$("input")).click();
   await browser.keys("Escape");
@@ -118,7 +131,7 @@ appTest("panels commit a field being edited and close with × or Esc", "panel-cl
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   const abc = await ghost(browser, JITA, "ABC-123");
   await abc.click();
-  const unknownPanel = await browser.$("aside[aria-label='Unknown system through ABC-123']");
+  const unknownPanel = await shownAside(browser, "aside[aria-label='Unknown system through ABC-123']");
   await unknownPanel.waitForDisplayed();
   await (await unknownPanel.$("button[aria-label=Close]")).click();
   await unknownPanel.waitForDisplayed({ reverse: true });
