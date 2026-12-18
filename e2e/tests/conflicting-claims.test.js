@@ -79,9 +79,15 @@ sharedTest("a conflicting claim is shown on the row and resolved", "conflicting-
 
   // A keeps J214534: J120335's connection, founded on ABC-123, is
   // previewed for removal and removed.
+  // "Which hole" and Keep are one unit, and Keep waits for a choice (#341).
   const row = await signatureRow(ba, "ABC-123");
-  await (await row.$("select[aria-label='Which hole ABC-123 is']")).selectByVisibleText("J214534");
-  await (await row.$("button=Keep")).click();
+  const fix = await row.$(".argument[role=group]");
+  assert.match(await fix.getText(), /Which hole/i);
+  const keep = await fix.$("button=Keep");
+  assert.equal(await keep.isEnabled(), false, "Keep waits for a hole to be chosen");
+  await (await fix.$("select[aria-label='Which hole ABC-123 is']")).selectByVisibleText("J214534");
+  await keep.waitForEnabled();
+  await keep.click();
   // The question takes Keep's place (#337).
   const question = await row.$(".ask[role=group]");
   await question.waitForDisplayed({ timeoutMsg: "the losing founding claim showed no removal question" });

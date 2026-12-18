@@ -1644,6 +1644,13 @@ export type UndoAction =
  */
 { kind: "SetUnknown"; sig_id: string } | 
 /**
+ *  A conflict's Keep that un-claimed only plain claims (no founding
+ *  one lost): signature `sig_id` is now the hole to the system named
+ *  `to`: "Kept ABC-123 as the hole to J123456". Keeping none of them
+ *  reads as [`SetUnknown`](Self::SetUnknown).
+ */
+{ kind: "Kept"; sig_id: string; to: string } | 
+/**
  *  An Unpin took the system named `system` off the view: "Unpinned
  *  Jita".
  */

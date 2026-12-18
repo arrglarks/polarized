@@ -13,7 +13,7 @@
   } from "./bindings";
   import { changeAtOnce } from "./atOnce";
   import { clock } from "./clock.svelte";
-  import { claimantName, conflictText } from "./conflict";
+  import ConflictFix from "./ConflictFix.svelte";
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import EditableField from "./EditableField.svelte";
   import { farEndText } from "./farEnd";
@@ -196,21 +196,6 @@
   function remove(event: Event, ids: string[]) {
     const offer = (event.currentTarget as HTMLElement).closest<HTMLElement>(".offer");
     if (offer) deleting(offer, {}, () => commands.removeSignatures(mapId, card.id, ids));
-  }
-
-  /** The fix's pick on each conflicted row, by sig ID: a claimant's
-   * connection ID, or `""` for "Neither (unknown)". */
-  let keeping = $state<Record<string, string>>({});
-
-  /** Keeps one claim of a conflicted signature, or none (spec #100 §9.5).
-   * A founding claim that loses previews its cascade removal, and its
-   * question takes Keep's place. */
-  function resolve(event: SubmitEvent, sig: SignatureLine) {
-    event.preventDefault();
-    const keep = keeping[sig.sig_id] ?? sig.conflict[0].connection_id;
-    run(() =>
-      commands.resolveConflict(mapId, card.id, sig.sig_id, keep === "" ? null : keep),
-    );
   }
 
   /** The × on a row. A claimed signature previews its cascade removal,
@@ -418,27 +403,7 @@
           </div>
         {/if}
         {#if sig.conflict.length > 0}
-          <form class="conflict" onsubmit={(e) => resolve(e, sig)}>
-            <p role="alert">⚠ {conflictText(sig.conflict)}</p>
-            <select
-              aria-label="Which hole {sig.sig_id} is"
-              value={keeping[sig.sig_id] ?? sig.conflict[0].connection_id}
-              onchange={(e) =>
-                (keeping[sig.sig_id] = (e.currentTarget as HTMLSelectElement).value)}
-            >
-              {#each sig.conflict as c (c.connection_id)}
-                <option value={c.connection_id}>{claimantName(c)}</option>
-              {/each}
-              <option value="">Neither (unknown)</option>
-            </select>
-            <RemovalQuestion
-              trigger={{ kind: "Conflict", system: card.id, sig_id: sig.sig_id }}
-            >
-              {#snippet control()}
-                <button type="submit" class="primary">Keep</button>
-              {/snippet}
-            </RemovalQuestion>
-          </form>
+          <ConflictFix {mapId} system={card.id} {sig} />
         {:else if sig.far_end}
           <div class="leads-to">{farEndText(sig.far_end)}</div>
         {:else}
@@ -524,21 +489,6 @@
 
   /* Facts about its wormhole that can't all be true (#261). */
   .warn-mark {
-    color: var(--danger);
-  }
-
-  /* A sig claimed for more than one connection (spec #100 §9). */
-  .conflict {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem;
-    margin: 0.2rem 0 0;
-  }
-
-  .conflict p {
-    flex-basis: 100%;
-    margin: 0;
     color: var(--danger);
   }
 

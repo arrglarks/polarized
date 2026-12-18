@@ -22,6 +22,12 @@ describe("undoText", () => {
     );
   });
 
+  test("a conflict's Keep names the signature and the hole it kept", () => {
+    expect(undoText({ kind: "Kept", sig_id: "ABC-123", to: "J123456" })).toBe(
+      "Kept ABC-123 as the hole to J123456",
+    );
+  });
+
   test("a founding signature set back to unknown names it", () => {
     expect(undoText({ kind: "SetUnknown", sig_id: "ABC-123" })).toBe(
       "Set ABC-123 back to unknown",
