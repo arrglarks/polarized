@@ -361,13 +361,16 @@
 
   /**
    * Enter or Space on a focused card does what a click does, and Esc
-   * closes its panel (rule 19). Focus stays on the card. An Esc that
-   * closes nothing passes up.
+   * closes its panel (rule 19). Focus stays on the card. Runs while the
+   * key heads for the card and stops it there: Svelte Flow's own node keys
+   * would only highlight the card, and its Esc blurs it, dropping focus to
+   * `body`. An Esc that closes nothing isn't marked handled.
    */
   function cardKeydown(event: KeyboardEvent) {
     const key = cardKey(event);
     const node = key && nodes.find((n) => n.id === key.id);
     if (!key || !node) return;
+    event.stopPropagation();
     if (key.action === "open") {
       markHandled(event);
       openCard(node);
@@ -443,7 +446,7 @@
     tabindex="-1"
     role="region"
     aria-label="Map"
-    onkeydown={cardKeydown}
+    onkeydowncapture={cardKeydown}
   >
     {#if view.removal}
       <RemovalBar

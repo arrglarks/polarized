@@ -144,9 +144,10 @@ appTest("the side panel can be resized", "panel-resize", async (app, browser) =>
   assert.ok(Math.abs((await again.getSize()).width - after) <= 1, "the width is kept");
 
   // Esc during a drag puts the old width back.
+  const newEdge = await browser.$("[role='separator'][aria-label='Resize panel']");
   await browser
     .action("pointer")
-    .move({ origin: edge })
+    .move({ origin: newEdge })
     .down()
     .move({ origin: "pointer", x: -120, y: 0 })
     .perform(true);
