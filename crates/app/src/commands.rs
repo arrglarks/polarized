@@ -702,11 +702,17 @@ pub async fn cancel_removal(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), 
     shell.cancel_removal(map_id).await
 }
 
-/// Confirms the map's previewed removal, in one commit.
+/// Confirms the map's previewed removal with the alternative `choice`
+/// names, in one commit. Refused, writing nothing, if the map no longer
+/// offers that alternative.
 #[tauri::command]
 #[specta::specta]
-pub async fn confirm_removal(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
-    shell.confirm_removal(map_id).await
+pub async fn confirm_removal(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    choice: topic::RemovalChoice,
+) -> Result<(), CommandError> {
+    shell.confirm_removal(map_id, choice).await
 }
 
 /// Undoes the confirmed removal whose `Removed` notice carried `map_id` and
