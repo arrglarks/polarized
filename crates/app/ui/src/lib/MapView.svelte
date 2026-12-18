@@ -25,6 +25,7 @@
   import {
     flowGraph,
     groupNodeId,
+    keepMeasured,
     withCharacters,
     withImports,
     withOutline,
@@ -333,7 +334,7 @@
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
       const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
-      nodes = withCharacters(marked.nodes, placed.onCards);
+      nodes = keepMeasured(withCharacters(marked.nodes, placed.onCards), nodes);
       edges = marked.edges;
     });
   });
