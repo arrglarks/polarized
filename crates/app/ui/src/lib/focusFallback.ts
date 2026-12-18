@@ -54,15 +54,7 @@ export function nearestContainer(opener: Nested): Focusable {
   for (let el = opener.parentElement; el; el = el.parentElement) {
     if (el.hasAttribute("tabindex")) chain.push(el);
   }
-  const surviving = () => chain.find((el) => el.isConnected);
-  return {
-    get isConnected() {
-      return surviving() !== undefined;
-    },
-    focus(options) {
-      surviving()?.focus(options);
-    },
-  };
+  return firstOf(...chain.map((el) => () => el));
 }
 
 /**

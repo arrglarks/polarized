@@ -1,4 +1,5 @@
 import { errorMessage } from "./errors";
+import { isSubmitChord } from "./keys";
 import { markHandled } from "./shortcuts";
 
 /**
@@ -71,8 +72,9 @@ export class FieldEdit {
       this.#reset();
       return;
     }
-    const commits = this.#multiline ? event.metaKey || event.ctrlKey : true;
-    if (event.key === "Enter" && commits) {
+    // Enter commits; in a multi-line field Enter adds a line, and
+    // Cmd/Ctrl+Enter commits.
+    if (this.#multiline ? isSubmitChord(event) : event.key === "Enter") {
       event.preventDefault();
       await this.commit();
     }
