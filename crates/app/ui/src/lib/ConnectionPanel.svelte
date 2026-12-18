@@ -55,7 +55,8 @@
   } = $props();
 
   // Each end's Type field, so a possible-type chip can replace its text.
-  const typeFields: EditableField[] = $state([]);
+  // Read only on a pick, so it needn't be reactive.
+  const typeFields: EditableField[] = [];
 
   const wormholes = $derived([line.a_wormhole, line.b_wormhole]);
   const life = $derived(lifeState(line, clock.now));
