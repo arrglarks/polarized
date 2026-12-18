@@ -40,7 +40,7 @@
   import { unknownKey } from "./layout";
   import { setOpenConnection } from "./openConnection";
   import { stillOpen } from "./openPanel";
-  import { isTextEntry } from "./paste";
+  import { shortcutFires } from "./shortcuts";
   import { placePresence } from "./presence";
   import PresenceList from "./PresenceList.svelte";
   import RemovalBar from "./RemovalBar.svelte";
@@ -295,9 +295,9 @@
     }
   }
 
-  /** Ctrl+V outside a text field: a probe scan for the selected system. */
+  /** Ctrl+V that passes the shortcut filter: a probe scan for the selected system. */
   async function paste(event: ClipboardEvent) {
-    if (isTextEntry(event.target as HTMLElement | null)) return;
+    if (!shortcutFires(event)) return;
     const text = event.clipboardData?.getData("text/plain") ?? "";
     if (text === "") return;
     event.preventDefault();
