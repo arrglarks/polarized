@@ -468,6 +468,11 @@ pub enum UndoAction {
     /// A founding signature's "Unknown", confirmed: "Set ABC-123 back to
     /// unknown".
     SetUnknown { sig_id: String },
+    /// A conflict's Keep that un-claimed only plain claims (no founding
+    /// one lost): signature `sig_id` is now the hole to the system named
+    /// `to`: "Kept ABC-123 as the hole to J123456". Keeping none of them
+    /// reads as [`SetUnknown`](Self::SetUnknown).
+    Kept { sig_id: String, to: String },
     /// An Unpin took the system named `system` off the view: "Unpinned
     /// Jita".
     Unpinned { system: String },
