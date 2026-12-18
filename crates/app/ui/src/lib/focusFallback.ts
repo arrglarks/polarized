@@ -34,6 +34,37 @@ export function canvas(): HTMLElement | null {
   return document.getElementById(CANVAS_ID) ?? document.querySelector("main");
 }
 
+/** An element whose ancestors `nearestContainer` reads. */
+export interface Nested {
+  readonly parentElement: (Nested & ContainerLike) | null;
+}
+
+/** An ancestor that may take focus: one with a `tabindex`. */
+interface ContainerLike extends Focusable {
+  hasAttribute(name: string): boolean;
+}
+
+/**
+ * `opener`'s nearest surviving container, for `Places.openerContainer`:
+ * of its ancestors now that take focus (a `tabindex`, as a panel's card
+ * or the canvas has), the nearest still on the page when it is used.
+ */
+export function nearestContainer(opener: Nested): Focusable {
+  const chain: ContainerLike[] = [];
+  for (let el = opener.parentElement; el; el = el.parentElement) {
+    if (el.hasAttribute("tabindex")) chain.push(el);
+  }
+  const surviving = () => chain.find((el) => el.isConnected);
+  return {
+    get isConnected() {
+      return surviving() !== undefined;
+    },
+    focus(options) {
+      surviving()?.focus(options);
+    },
+  };
+}
+
 /**
  * Where focus may go, in rule 21's order. Leave out any that don't apply.
  * For an item removed from a list: `next`, `previous`, then the list's

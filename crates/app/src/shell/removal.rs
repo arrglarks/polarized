@@ -138,6 +138,29 @@ impl PendingRemoval {
         Ok(chosen)
     }
 
+    /// How the undo toast words this removal once it wrote `removed`.
+    fn told(&self, removed: &Removed) -> topic::UndoAction {
+        use topic::UndoAction as Told;
+        match self {
+            Self::Repoint { key, repoint } => match repoint {
+                Repoint::To { target, .. } => Told::Pointed {
+                    sig_id: key.sig_id.to_string(),
+                    to: map_view::system_name(*target),
+                },
+                Repoint::Unknown => Told::SetUnknown {
+                    sig_id: key.sig_id.to_string(),
+                },
+            },
+            _ => {
+                let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+                Told::Removed {
+                    systems: count(removed.systems_marked()),
+                    connections: count(removed.connections_marked()),
+                }
+            }
+        }
+    }
+
     /// Writes the removal to `member`'s map, worked out from the map as it
     /// is then, in one commit.
     async fn confirm(&self, member: &Member) -> Result<Result<Removed, CascadeError>, MemberError> {
@@ -305,8 +328,9 @@ impl<S: Sink> Shell<S> {
     /// Refused, writing nothing, if the map no longer offers `choice`, so a
     /// peer's edit since the preview can't swap it for another. If the
     /// selected system is removed, the selection is cleared. What was
-    /// written is kept for undo, and a [`Notice::Removed`] carries its
-    /// token (see [`Shell::undo_removal`]).
+    /// written is kept for undo, and a [`Notice::Undoable`] carries its
+    /// token (see [`Shell::undo`]). A removal that marked nothing gets no
+    /// toast and leaves the older record.
     pub async fn confirm_removal(
         &self,
         map_id: UiMapId,
@@ -328,7 +352,10 @@ impl<S: Sink> Shell<S> {
         {
             model.selected.insert(id, Selection::Cleared);
         }
-        model.keep_for_undo(self.sink(), id, removed);
+        if !removed.marks.is_empty() {
+            let action = chosen.told(&removed);
+            model.keep_for_undo(self.sink(), id, action, undo::Undoable::Removal(removed));
+        }
         if model.active == Some(id) {
             self.shared.view_changed.notify_one();
         }

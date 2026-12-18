@@ -62,7 +62,7 @@ export async function searchAndPick(browser, placeholder, system, scope = browse
   await input.setValue(system);
   const hit = await input
     .parentElement()
-    .$(`//li/button[contains(normalize-space(.), "${system}")]`);
+    .$(`//li[@role="option"][contains(normalize-space(.), "${system}")]`);
   await hit.waitForDisplayed();
   await hit.click();
 }

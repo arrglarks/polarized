@@ -1,24 +1,48 @@
-//! Undoing a cascade removal from its toast (#84 §7, ADR 0011).
+//! The undo toast's one slot (ADR 0011, ADR 0016 rules 12–14).
 //!
 //! The installation keeps one in-memory [`UndoRecord`]: what its latest
-//! confirmed removal wrote (see [`Removed`]). Nothing goes into the
-//! document. Confirming a removal replaces the record and sends a
-//! [`Notice::Removed`] with its map and token; the UI's Undo calls
-//! [`Shell::undo_removal`] with them. The record is dropped when the toast
-//! closes ([`Shell::forget_undo`]), by a newer removal that marks
-//! something, a switch of the active map ([`Model::set_active`]), a new
-//! epoch (found when undoing), or quitting.
+//! undoable action wrote, as an [`Undoable`]. Nothing goes into the
+//! document. Each undoable action replaces the record through
+//! [`Model::keep_for_undo`], which sends a [`Notice::Undoable`] with its
+//! map, token and wording; the UI's Undo calls [`Shell::undo`] with them.
+//! An ordinary edit leaves the record. It is dropped when the toast closes
+//! ([`Shell::forget_undo`]), by a newer undoable action, a switch of the
+//! active map ([`Model::set_active`]), a new epoch (found when undoing), or
+//! quitting.
+//!
+//! To add an undoable action: give [`Undoable`] a variant holding what its
+//! undo needs, write it back in [`Undoable::undo`] in one commit, give
+//! [`UndoAction`] a variant for its toast's wording, and call
+//! `keep_for_undo` once the action has written.
 
 use polarized_runtime::{EditError, Removed};
 
 use super::*;
+use crate::topic::UndoAction;
 
-/// What the latest confirmed removal wrote, and the token that undoes it.
+/// What an undoable action wrote: what its undo needs to put it back.
+#[derive(Debug)]
+pub(super) enum Undoable {
+    /// A confirmed cascade removal (ADR 0011).
+    Removal(Removed),
+}
+
+impl Undoable {
+    /// Puts back what the action wrote and is still as it left it, in one
+    /// commit that syncs like any edit (rule 13).
+    async fn undo(self, member: &Member) -> Result<(), MemberError> {
+        match self {
+            Self::Removal(removed) => member.undo_removal(removed).await,
+        }
+    }
+}
+
+/// The latest undoable action, and the token that undoes it.
 #[derive(Debug)]
 pub(super) struct UndoRecord {
     token: u32,
     map: MapId,
-    removed: Removed,
+    undoable: Undoable,
 }
 
 impl Model {
@@ -31,26 +55,27 @@ impl Model {
         self.active = active;
     }
 
-    /// Keeps what a confirmed removal in map `map` wrote, replacing any
-    /// older record, and tells the UI to show the undo toast. A removal
-    /// that marked nothing gets no toast and leaves the older record.
-    pub(super) fn keep_for_undo(&mut self, sink: &impl Sink, map: MapId, removed: Removed) {
-        if removed.marks.is_empty() {
-            return;
-        }
+    /// Keeps what an undoable action in map `map` wrote, replacing any
+    /// older record, and tells the UI to show the undo toast, worded from
+    /// `action`.
+    pub(super) fn keep_for_undo(
+        &mut self,
+        sink: &impl Sink,
+        map: MapId,
+        action: UndoAction,
+        undoable: Undoable,
+    ) {
         self.undo_tokens = self.undo_tokens.wrapping_add(1);
         let token = self.undo_tokens;
-        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-        sink.emit(&Notice::Removed {
+        sink.emit(&Notice::Undoable {
             map_id: map.into(),
             token,
-            systems: count(removed.systems_marked()),
-            connections: count(removed.connections_marked()),
+            action,
         });
         self.undo = Some(UndoRecord {
             token,
             map,
-            removed,
+            undoable,
         });
     }
 
@@ -62,14 +87,13 @@ impl Model {
 }
 
 impl<S: Sink> Shell<S> {
-    /// Undoes the confirmed removal in map `map_id` whose "removed" notice
-    /// carried `token`, in one commit that syncs like any edit. Marks and
-    /// signatures written over since are left as they are, without a
-    /// notice (see `MapDocument::undo_removal`). A token works once, only
-    /// with the map it was given for, and only until its toast closes
-    /// ([`Shell::forget_undo`]), a newer removal, a switch of the active
-    /// map or a new epoch.
-    pub async fn undo_removal(&self, map_id: UiMapId, token: u32) -> Result<(), CommandError> {
+    /// Undoes the action in map `map_id` whose undoable notice carried
+    /// `token`, in one commit that syncs like any edit. Whatever was
+    /// written over since is left as it is, without a notice (rule 13). A
+    /// token works once, only with the map it was given for, and only until
+    /// its toast closes ([`Shell::forget_undo`]), a newer undoable action, a
+    /// switch of the active map or a new epoch.
+    pub async fn undo(&self, map_id: UiMapId, token: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let record = self
             .model()
@@ -77,13 +101,13 @@ impl<S: Sink> Shell<S> {
             .ok_or_else(|| {
                 CommandError::new(
                     ErrorKind::InvalidArgument,
-                    "that removal can no longer be undone",
+                    "that action can no longer be undone",
                 )
             })?;
-        match member.undo_removal(record.removed).await {
+        match record.undoable.undo(&member).await {
             Err(MemberError::Edit(EditError::OtherEpoch)) => Err(CommandError::new(
                 ErrorKind::InvalidArgument,
-                "that removal can no longer be undone: the map has started a new epoch",
+                "that action can no longer be undone: the map has started a new epoch",
             )),
             other => Ok(other?),
         }

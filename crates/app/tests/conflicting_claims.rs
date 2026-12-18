@@ -123,7 +123,7 @@ fn removed_notices(shell: &Shell<Recorder>) -> Vec<u32> {
         .all::<Notice>()
         .into_iter()
         .filter_map(|n| match n {
-            Notice::Removed { token, .. } => Some(token),
+            Notice::Undoable { token, .. } => Some(token),
             _ => None,
         })
         .collect()
@@ -226,7 +226,7 @@ async fn keeping_the_later_claim_previews_removing_the_founding_one_then_undoes(
     assert_eq!(row(&v).far_end.as_ref().unwrap().system.id, X);
 
     let token = *removed_notices(&shell).last().expect("an undo toast");
-    shell.undo_removal(id.clone(), token).await.unwrap();
+    shell.undo(id.clone(), token).await.unwrap();
 
     assert_eq!(row(&view(&shell).await).conflict.len(), 2);
     shell.shutdown().await;

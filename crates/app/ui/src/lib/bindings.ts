@@ -248,12 +248,12 @@ export const commands = {
 	 */
 	confirmRemoval: (mapId: MapId, choice: RemovalChoice, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId, choice }, options),
 	/**
-	 *  Undoes the confirmed removal whose `Removed` notice carried `map_id` and
-	 *  `token`, in one commit. Refused once the token has stopped working:
-	 *  after its toast closed, a newer removal, a switch of the active map, or
-	 *  a new epoch.
+	 *  Undoes the action whose `Undoable` notice carried `map_id` and `token`,
+	 *  in one commit. Refused once the token has stopped working: after its
+	 *  toast closed, a newer undoable action, a switch of the active map, or a
+	 *  new epoch.
 	 */
-	undoRemoval: (mapId: MapId, token: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("undo_removal", { mapId, token }, options),
+	undo: (mapId: MapId, token: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("undo", { mapId, token }, options),
 	/**
 	 *  The undo toast for `map_id` and `token` closed without Undo: the token
 	 *  stops working.
@@ -1013,18 +1013,13 @@ missing: string[] } |
  */
 { kind: "PasteIgnored"; reason: string } | 
 /**
- *  This installation confirmed a cascade removal that wrote marks
- *  (#84 §7). The UI shows the undo toast; its Undo calls
- *  `undo_removal(map_id, token)`, and closing it without Undo calls
+ *  This installation did an undoable action (ADR 0016 rules 12–14): the
+ *  UI shows the undo toast, worded from `action`. Its Undo calls
+ *  `undo(map_id, token)`, and closing it without Undo calls
  *  `forget_undo(map_id, token)`. The token stops working then, or after
- *  a newer removal, a switch of the active map, or a new epoch.
+ *  a newer undoable action, a switch of the active map, or a new epoch.
  */
-{ kind: "Removed"; map_id: MapId; token: number; 
-/**
- *  How many systems and connections were marked removed, the
- *  starting connection included.
- */
-systems: number; connections: number } | 
+{ kind: "Undoable"; map_id: MapId; token: number; action: UndoAction } | 
 /**
  *  A gated map was created. No character is switched on for it, so it
  *  can't sync until the user switches one on in Characters.
@@ -1591,6 +1586,27 @@ export type TorState =
 { kind: "Ready" } | 
 /**  The last attempt failed; the next one starts at `retrying_at`. */
 { kind: "Failed"; retrying_at: UtcMillis };
+
+/**
+ *  What an undoable action did, as its undo toast words it: past tense,
+ *  verb first (spec #316 §3.1). One variant per kind of toast.
+ */
+export type UndoAction = 
+/**
+ *  A confirmed cascade removal marked these removed, the starting
+ *  connection included: "Removed 4 systems".
+ */
+{ kind: "Removed"; systems: number; connections: number } | 
+/**
+ *  A founding signature's "Leads to", confirmed: signature `sig_id` now
+ *  leads to the system named `to`: "Pointed ABC-123 at J123456".
+ */
+{ kind: "Pointed"; sig_id: string; to: string } | 
+/**
+ *  A founding signature's "Unknown", confirmed: "Set ABC-123 back to
+ *  unknown".
+ */
+{ kind: "SetUnknown"; sig_id: string };
 
 /**
  *  An unknown system: the far side of an unclaimed wormhole signature,

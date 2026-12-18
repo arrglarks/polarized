@@ -102,8 +102,7 @@
   <section>
     <h3>Connect to</h3>
     <SystemSearch
-      placeholder="Connect to a system"
-      actionLabel="Connect"
+      label="Connect to a system"
       onPick={(hit) => run(() => commands.connect(mapId, card.id, hit.id))}
     />
   </section>

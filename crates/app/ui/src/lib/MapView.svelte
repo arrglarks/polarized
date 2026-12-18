@@ -44,6 +44,7 @@
   import { placePresence } from "./presence";
   import PresenceList from "./PresenceList.svelte";
   import RemovalBar from "./RemovalBar.svelte";
+  import UndoToast from "./UndoToast.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
   import { CANVAS_ID } from "./focusFallback";
   import { subscribe } from "./topic";
@@ -337,15 +338,13 @@
   <div class="toolbar">
     <div class="tool">
       <SystemSearch
-        placeholder="Add a home"
-        actionLabel="Add home"
+        label="Add a home"
         onPick={(hit) => addHome(hit.id)}
       />
     </div>
     <div class="tool">
       <SystemSearch
-        placeholder="Pin a system"
-        actionLabel="Pin"
+        label="Pin a system"
         onPick={(hit) => pin(hit.id)}
       />
     </div>
@@ -365,6 +364,7 @@
         {onError}
       />
     {/if}
+    <UndoToast mapId={view.map_id} {onError} />
     {#if fold.unfolded.length > 0}
       <div class="folds">
         {#each fold.unfolded as g (g.hub)}

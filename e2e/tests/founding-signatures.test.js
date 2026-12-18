@@ -1,7 +1,8 @@
 // #110: correcting a founding signature. Re-pointing it with "Leads to"
 // previews the removal of its connection and what goes with it; Remove
 // writes it and the new connection, and Undo restores the old one. Setting
-// it to "Unknown" removes the connection and brings the ghost back.
+// it to "Unknown" removes the connection and brings the ghost back, and
+// Ctrl+Z undoes that from the keyboard (#323).
 
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste } from "../lib/scans.js";
@@ -62,6 +63,15 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   // Undo brings J214534 back and takes the new connection away.
   const toast = await browser.$(".toast");
   await toast.waitForDisplayed();
+  await waitForText(browser, toast, /Pointed ABC-123 at Amarr/);
+  // It sits beside the panel, never over it.
+  const [toastBox, panelBox] = await browser.execute(() =>
+    [".toast", "aside[aria-label='System Jita']"].map((s) => {
+      const r = document.querySelector(s).getBoundingClientRect();
+      return { left: r.left, right: r.right };
+    }),
+  );
+  assert.ok(toastBox.right <= panelBox.left, "the toast covers the panel");
   await (await toast.$("button=Undo")).click();
   await waitForConnection(browser, JITA, J214534, { via: VIA });
   await waitForCard(browser, J214534);
@@ -81,4 +91,12 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   await fitView(browser);
   await app.shot("unknown-again");
+
+  // Ctrl+Z presses the toast's Undo: J214534 comes back.
+  await waitForText(browser, toast, /Set ABC-123 back to unknown/);
+  await browser.keys(["Control", "z"]);
+  await toast.waitForExist({ reverse: true });
+  await waitForConnection(browser, JITA, J214534, { via: VIA });
+  await waitForCard(browser, J214534);
+  await waitForText(browser, row, /→ J214534/);
 });

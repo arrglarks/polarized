@@ -124,7 +124,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::remove_signature,
             commands::cancel_removal,
             commands::confirm_removal,
-            commands::undo_removal,
+            commands::undo,
             commands::forget_undo,
             commands::get_active_map_peers,
             commands::copy_invite,
