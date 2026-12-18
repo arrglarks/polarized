@@ -148,9 +148,9 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   // Deleted at once, with an undo (#338).
   await waitForText(browser, await browser.$(".toast"), /Deleted signature ABC-123/);
   assert.equal(
-    await (await browser.$("[role=alertdialog][aria-label='Confirm removal']")).isExisting(),
+    await (await browser.$("aside .ask")).isExisting(),
     false,
-    "no removal preview",
+    "no removal question",
   );
   await app.shot("removed");
 });

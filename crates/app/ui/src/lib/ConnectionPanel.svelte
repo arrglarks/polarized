@@ -19,6 +19,7 @@
   import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
   import FieldWarning from "./FieldWarning.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
+  import RemovalQuestion from "./RemovalQuestion.svelte";
   import ValueSelect from "./ValueSelect.svelte";
   import {
     NO_TYPE_FITS,
@@ -122,7 +123,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside aria-label="Connection {nameOf(line.a)} to {nameOf(line.b)}" onkeydown={keydown}>
   <header>
-    <h2>{nameOf(line.a)} ↔ {nameOf(line.b)}</h2>
+    <h2 tabindex="-1">{nameOf(line.a)} ↔ {nameOf(line.b)}</h2>
     <button class="icon" onclick={onClose} aria-label="Close">×</button>
   </header>
 
@@ -299,14 +300,16 @@
   </ul>
 
   <section class="remove">
-    <button
-      class="danger"
-      onclick={() =>
-        run(() => commands.previewConnectionRemoval(mapId, line.id, null))}
-    >
-      Remove
-    </button>
-    <p class="hint">Shows on the map what goes with it before anything is removed.</p>
+    <RemovalQuestion trigger={{ kind: "Connection", connection: line.id }}>
+      {#snippet control()}
+        <button
+          class="danger"
+          onclick={() => run(() => commands.previewConnectionRemoval(mapId, line.id, null))}
+        >
+          Remove…
+        </button>
+      {/snippet}
+    </RemovalQuestion>
   </section>
 </aside>
 

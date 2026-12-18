@@ -47,7 +47,7 @@
   import { placePresence } from "./presence";
   import { shownSystem, type Committable } from "./sidePanel";
   import PresenceList from "./PresenceList.svelte";
-  import RemovalBar from "./RemovalBar.svelte";
+  import { provideRemovalHost } from "./removalHost";
   import UndoToast from "./UndoToast.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
   import { CANVAS_ID, canvas, FocusFallback, focusOnceShown } from "./focusFallback";
@@ -365,6 +365,24 @@
     setWidth(panelWidth + by, true);
   }
 
+  // The cascade removal question attaches to the control that started it,
+  // wherever that is (spec #316 §13): it reads the preview from here.
+  provideRemovalHost({
+    get mapId() {
+      return view.map_id;
+    },
+    get removal() {
+      return view.removal;
+    },
+    get characters() {
+      return presence?.map_id === view.map_id ? presence.characters : [];
+    },
+    nameOf,
+    onError: (e) => onError(e),
+    panel: () => panelBox?.querySelector<HTMLElement>("aside h2[tabindex]") ?? null,
+    card: () => (shown === null ? null : cardElement(String(shown))),
+  });
+
   function nameOf(systemId: number): string {
     return view.systems.find((s) => s.id === systemId)?.name ?? String(systemId);
   }
@@ -527,15 +545,6 @@
     aria-label="Map"
     onkeydowncapture={cardKeydown}
   >
-    {#if view.removal}
-      <RemovalBar
-        mapId={view.map_id}
-        removal={view.removal}
-        {nameOf}
-        characters={presence?.map_id === view.map_id ? presence.characters : []}
-        {onError}
-      />
-    {/if}
     <UndoToast mapId={view.map_id} {onError} />
     {#if fold.unfolded.length > 0}
       <div class="folds">
