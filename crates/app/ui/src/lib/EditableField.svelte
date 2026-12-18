@@ -18,6 +18,7 @@
     maxlength,
     placeholder,
     type = "text",
+    unavailable = null,
     editing = $bindable(false),
   }: {
     label: string;
@@ -33,6 +34,9 @@
      * stay inside the one input), and an open picker keeps its own keys
      * (rules 16, 19). */
     type?: "text" | "datetime-local";
+    /** Why the field can't be edited for now: it is disabled, with this
+     * reason in text under it (rule 32). */
+    unavailable?: string | null;
     editing?: boolean;
   } = $props();
 
@@ -52,12 +56,17 @@
     editing = field.editing;
   });
 
-  // A closing surface (a menu) commits the field first (rule 5).
+  // A closing surface (a menu) commits the field first, and stays open
+  // with the error if that fails (rule 5).
   const surface = closingSurface();
-  $effect(() => surface?.onClosing(() => void field.commit()));
+  $effect(() => surface?.onClosing(() => (field.editing ? field.commit() : undefined)));
 
   const describedBy = $derived(
-    [field.peerValue !== null && `${id}-peer`, field.failure !== null && `${id}-error`]
+    [
+      unavailable !== null && `${id}-why`,
+      field.peerValue !== null && `${id}-peer`,
+      field.failure !== null && `${id}-error`,
+    ]
       .filter(Boolean)
       .join(" ") || undefined,
   );
@@ -104,6 +113,7 @@
         bind:this={input}
         bind:value={field.draft}
         aria-describedby={describedBy}
+        disabled={unavailable !== null}
         rows="3"
         {placeholder}
         onkeydown={field.keydown}
@@ -114,12 +124,16 @@
         {type}
         bind:value={field.draft}
         aria-describedby={describedBy}
+        disabled={unavailable !== null}
         {maxlength}
         {placeholder}
         onkeydown={field.keydown}
       />
     {/if}
   </label>
+  {#if unavailable !== null}
+    <p class="why" id="{id}-why">{unavailable}</p>
+  {/if}
   {#if field.peerValue !== null}
     <p class="peer" id="{id}-peer" role="status">
       A peer changed this to “{field.peerValue}”.
@@ -196,6 +210,15 @@
   p {
     margin: 0;
     font-size: 0.8rem;
+  }
+
+  .why {
+    color: var(--muted);
+  }
+
+  input:disabled:hover,
+  textarea:disabled:hover {
+    border-color: transparent;
   }
 
   .peer {

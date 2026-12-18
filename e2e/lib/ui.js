@@ -10,11 +10,32 @@ export async function createMap(browser, name) {
   await submitName(browser, name, "Create");
 }
 
-/** Renames the active map through the header's Map menu. */
+/** The header's Map menu toggle. */
+export function mapMenuToggle(browser) {
+  return browser.$("button=Map");
+}
+
+/** Opens the header's Map menu and returns its Map name field. */
+export async function openMapName(browser) {
+  const toggle = await mapMenuToggle(browser);
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  const input = await browser.$(`.//label[span[normalize-space(.)="Map name"]]/input`);
+  await input.waitForDisplayed();
+  return input;
+}
+
+/** Renames the active map in the Map menu's Map name field, and closes
+ * the menu, which commits it. */
 export async function renameActiveMap(browser, name) {
-  await (await browser.$("button=Map")).click();
-  await (await browser.$("button=Rename…")).click();
-  await submitName(browser, name, "Rename");
+  const input = await openMapName(browser);
+  await input.waitForEnabled();
+  await input.clearValue();
+  await input.setValue(name);
+  const toggle = await mapMenuToggle(browser);
+  await toggle.click();
+  await browser.waitUntil(async () => (await toggle.getAttribute("aria-expanded")) === "false", {
+    timeoutMsg: "the Map menu didn't close after renaming",
+  });
 }
 
 async function submitName(browser, name, submit) {
