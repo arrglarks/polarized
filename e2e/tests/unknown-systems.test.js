@@ -130,7 +130,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   assert.ok(await unknownPanel.isDisplayed(), "the unknown system's panel stays open");
 
   // The panel's link goes back to Jita's, where × removes the signature
-  // and its ghost at once: no preview, no undo toast.
+  // and its ghost at once: no preview, and an undo.
   await (await unknownPanel.$("button=Jita")).click();
   await systemPanel.waitForDisplayed();
 
@@ -145,8 +145,8 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
 
   await (await row.$("button[aria-label='Remove ABC-123']")).click();
   await waitForGhosts(browser, [`${JITA}/GHI-789`]);
-  await browser.pause(1000);
-  assert.equal(await (await browser.$(".toast")).isExisting(), false, "no undo toast");
+  // Deleted at once, with an undo (#338).
+  await waitForText(browser, await browser.$(".toast"), /Deleted signature ABC-123/);
   assert.equal(
     await (await browser.$("[role=alertdialog][aria-label='Confirm removal']")).isExisting(),
     false,
