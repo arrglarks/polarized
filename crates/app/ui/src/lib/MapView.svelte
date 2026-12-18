@@ -48,7 +48,7 @@
   import RemovalBar from "./RemovalBar.svelte";
   import UndoToast from "./UndoToast.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
-  import { CANVAS_ID, focusOnceShown } from "./focusFallback";
+  import { CANVAS_ID, FocusFallback, focusOnceShown } from "./focusFallback";
   import { subscribe } from "./topic";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
@@ -217,6 +217,13 @@
   const selectedCard = $derived(
     view.systems.find((s) => s.id === selected) ?? null,
   );
+  // An Unpin or Remove home that takes the system off the view closes its
+  // panel; focus then goes to the canvas, not to the page (rule 21).
+  const panelFallback = new FocusFallback();
+  $effect(() => {
+    void selectedCard;
+    panelFallback.settle();
+  });
 
   // Lay the whole map out again on every push, and when an unknown system
   // expires. Reads `view`, `selected`, `openUnknown` and `expired`, writes
@@ -564,6 +571,7 @@
         onClose={() => select(null)}
         {onError}
         onOutline={(o) => (outline = o)}
+        fallback={panelFallback}
       />
     {/key}
   {/if}
