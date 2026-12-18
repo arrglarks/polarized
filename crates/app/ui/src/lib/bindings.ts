@@ -148,11 +148,15 @@ export const commands = {
 	 *  An ID the system already has is refused with a message to show.
 	 */
 	addSignature: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, group: SignatureGroup, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_signature", { mapId, systemId, sigId, scanGroup, group, name }, options),
+	/**  Sets the scan group of an existing signature, and nothing else of it. */
+	setSignatureScanGroup: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_scan_group", { mapId, systemId, sigId, scanGroup }, options),
+	/**  Sets the group of an existing signature, and nothing else of it. */
+	setSignatureGroup: (mapId: MapId, systemId: number, sigId: string, group: SignatureGroup, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_group", { mapId, systemId, sigId, group }, options),
 	/**
-	 *  Adds a signature by hand, or sets the scan group, group and name of an
-	 *  existing one. A blank name clears it.
+	 *  Sets the name of an existing signature, and nothing else of it. Blank
+	 *  or `null` clears it.
 	 */
-	setSignature: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, group: SignatureGroup, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature", { mapId, systemId, sigId, scanGroup, group, name }, options),
+	setSignatureName: (mapId: MapId, systemId: number, sigId: string, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_name", { mapId, systemId, sigId, name }, options),
 	/**
 	 *  Remove in a paste's offer to remove these missing signatures from a
 	 *  system. If any is claimed, it previews the cascade removal of what they
