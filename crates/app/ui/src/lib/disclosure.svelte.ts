@@ -10,6 +10,7 @@
 //
 // It reads only a few properties, so it can be tested with plain objects.
 
+import { ClosingHooks, type ClosingHook, type ClosingSurface } from "./closingSurface";
 import type { Focusable } from "./focusFallback";
 import { menus, type OnlyOne } from "./onlyOne";
 import { markHandled } from "./shortcuts";
@@ -29,14 +30,11 @@ interface Closest {
   closest(selector: string): unknown;
 }
 
-/** What runs as the menu closes. A field's commit says whether it landed. */
-export type ClosingHook = () => void | Promise<boolean>;
-
-export class Disclosure {
+export class Disclosure implements ClosingSurface {
   open = $state(false);
 
   readonly #others: OnlyOne;
-  readonly #closing = new Set<ClosingHook>();
+  readonly #closing = new ClosingHooks();
   /** A close waiting for a field's commit to land, if one is. */
   #pending: Promise<boolean> | null = null;
 
@@ -59,14 +57,14 @@ export class Disclosure {
   close = (): boolean | Promise<boolean> => {
     if (!this.open) return true;
     if (this.#pending) return this.#pending;
-    const commits = [...this.#closing].map((hook) => hook()).filter((r) => r instanceof Promise);
-    if (commits.length === 0) {
+    const closing = this.#closing.run();
+    if (closing === true) {
       this.#shut();
       return true;
     }
-    this.#pending = Promise.all(commits).then((landed) => {
+    this.#pending = closing.then((landed) => {
       this.#pending = null;
-      if (landed.every(Boolean)) this.#shut();
+      if (landed) this.#shut();
       return !this.open;
     });
     return this.#pending;
@@ -85,8 +83,12 @@ export class Disclosure {
    * shows its error in the menu. Returns what unregisters it.
    */
   onClosing(hook: ClosingHook): () => void {
-    this.#closing.add(hook);
-    return () => this.#closing.delete(hook);
+    return this.#closing.add(hook);
+  }
+
+  /** A question cancels as the menu closes, like a hook of `onClosing`. */
+  onClose(hook: () => void): () => void {
+    return this.#closing.add(hook);
   }
 
   /** A keydown anywhere in the menu, toggle included (rule 16). */

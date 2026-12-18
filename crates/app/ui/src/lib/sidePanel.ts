@@ -2,6 +2,9 @@
 // 16, 17; spec #316 §11.2, §11.3): a field being edited commits before a
 // panel closes or swaps, and nothing typed is dropped.
 
+import { ClosingHooks, provideClosingSurface } from "./closingSurface";
+import { markHandled } from "./shortcuts";
+
 /** The key properties `closesPanel` reads. */
 export interface PanelKey {
   key: string;
@@ -44,20 +47,46 @@ export function shownSystem({
   return holds ? shown : selected;
 }
 
-/** A field that commits before its panel closes. */
+/** A side panel, as its map view holds it. */
 export interface Committable {
-  /** Whether the field holds nothing uncommitted afterwards. */
+  /** Commits a field being edited in it; whether nothing uncommitted is left. */
   commit(): Promise<boolean>;
 }
 
 /**
- * Commits every field drawn in a panel (rule 5). Whether all of them hold
- * nothing uncommitted afterwards: a failed commit keeps its field open, and
- * its panel then stays.
+ * Makes the panel being initialised a closing surface: every editable
+ * field drawn in it registers itself. Returns the panel's commit, run
+ * before it closes or swaps (rule 5): whether nothing uncommitted is left.
+ * A failed commit keeps its field open, and the panel then stays. Call
+ * during the panel's component init.
  */
-export async function commitAll(
-  fields: readonly (Committable | null | undefined)[],
-): Promise<boolean> {
-  const results = await Promise.all(fields.map((f) => f?.commit() ?? true));
-  return results.every(Boolean);
+export function panelSurface(): () => Promise<boolean> {
+  const fields = new ClosingHooks();
+  provideClosingSurface({ onClosing: fields.add });
+  return async () => fields.run();
+}
+
+/** A panel's keydown: Esc that no inner layer handled closes it, as its ×
+ * does (rule 17). */
+export function closesOnEsc(onClose: () => void) {
+  return (event: PanelKey & { preventDefault(): void }): void => {
+    if (!closesPanel(event)) return;
+    markHandled(event);
+    onClose();
+  };
+}
+
+/** A panel's runner for its edits: a refused one is reported through
+ * `onError`. Says whether it worked, so a form can stay open with its
+ * draft when it didn't (#294). */
+export function reportingRun(onError: (e: unknown) => void) {
+  return async (edit: () => Promise<unknown>): Promise<boolean> => {
+    try {
+      await edit();
+      return true;
+    } catch (e) {
+      onError(e);
+      return false;
+    }
+  };
 }

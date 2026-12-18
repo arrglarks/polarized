@@ -3,7 +3,7 @@
 // like any field, and the Add box, whose fields never commit one at a time,
 // keeps what was typed in it.
 
-import { commitAll, type Committable } from "./sidePanel";
+import type { ClosingHook } from "./closingSurface";
 
 /** Whether the Add box holds something typed that closing would drop. */
 export function holdsDraft(added: { sigId: string; name: string }): boolean {
@@ -11,17 +11,13 @@ export function holdsDraft(added: { sigId: string; name: string }): boolean {
 }
 
 /**
- * Commits each row's name, as the panel does before it closes or swaps.
- * `showDraft` is given while the Add box holds a draft: it is called, and
- * the section isn't settled, so the panel stays with the box to finish or
- * cancel. Whether nothing uncommitted is left.
+ * The Add box's hook on its panel's close: while it `holds` a draft, it is
+ * shown (`show`) and the panel stays, to finish or cancel it.
  */
-export async function commitSection(
-  names: readonly (Committable | null | undefined)[],
-  showDraft: (() => void) | null,
-): Promise<boolean> {
-  const committed = await commitAll(names);
-  if (showDraft === null) return committed;
-  showDraft();
-  return false;
+export function keepDraft(holds: () => boolean, show: () => void): ClosingHook {
+  return () => {
+    if (!holds()) return;
+    show();
+    return Promise.resolve(false);
+  };
 }

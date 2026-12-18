@@ -106,7 +106,7 @@
   };
 
   const surface = closingSurface();
-  $effect(() => surface?.onClosing(question.dispose));
+  $effect(() => surface?.onClose?.(question.dispose));
   onDestroy(question.dispose);
 
   async function ask() {

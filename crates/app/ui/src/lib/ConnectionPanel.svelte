@@ -14,8 +14,7 @@
   import { changeAtOnce } from "./atOnce";
   import { clock } from "./clock.svelte";
   import EditableField from "./EditableField.svelte";
-  import { markHandled } from "./shortcuts";
-  import { closesPanel, commitAll } from "./sidePanel";
+  import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
   import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
   import FieldWarning from "./FieldWarning.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
@@ -62,32 +61,20 @@
   // Each end's Type field, so a possible-type chip can replace its text.
   // Read only on a pick, so it needn't be reactive.
   const typeFields: EditableField[] = [];
-  let firstSeenField = $state<EditableField>();
 
   const wormholes = $derived([line.a_wormhole, line.b_wormhole]);
   const life = $derived(lifeState(line, clock.now));
   const status = $derived(connectionLabel(line, clock.now));
   const when = (ms: number) => new Date(ms).toLocaleString();
 
+  const commitFields = panelSurface();
+  const keydown = closesOnEsc(() => onClose());
+  const run = reportingRun((e) => onError(e));
+
   /** Commits a field being edited, as the panel does before it closes or
    * swaps (rule 5). Whether nothing uncommitted is left. */
   export function commit(): Promise<boolean> {
-    return commitAll([...typeFields, firstSeenField]);
-  }
-
-  /** Esc that no inner layer handled closes the panel, like × (rule 17). */
-  function keydown(event: KeyboardEvent) {
-    if (!closesPanel(event)) return;
-    markHandled(event);
-    onClose();
-  }
-
-  async function run(edit: () => Promise<unknown>) {
-    try {
-      await edit();
-    } catch (e) {
-      onError(e);
-    }
+    return commitFields();
   }
 
   // Writes one end's hole type, and that alone: the other end's type stays
@@ -266,7 +253,6 @@
       type="datetime-local"
       value={toLocalInput(line.first_seen)}
       onCommit={(text) => commands.setFirstSeen(mapId, line.id, firstSeenAt(text))}
-      bind:this={firstSeenField}
     />
   </div>
 

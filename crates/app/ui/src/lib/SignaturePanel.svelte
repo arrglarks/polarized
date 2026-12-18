@@ -20,7 +20,8 @@
   import { FocusFallback, firstOf } from "./focusFallback";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
-  import { commitSection, holdsDraft } from "./signatureSection";
+  import { closingSurface } from "./closingSurface";
+  import { holdsDraft, keepDraft } from "./signatureSection";
   import LeadsToSearch from "./LeadsToSearch.svelte";
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import StagedFormBox from "./StagedFormBox.svelte";
@@ -33,7 +34,7 @@
     run,
     onError,
     onOutline,
-    commitOthers,
+    commitPanel,
     editing = $bindable(false),
   }: {
     mapId: MapId;
@@ -45,9 +46,9 @@
     /** Outlines a claimed signature's connection and far system on the map
      * while its row is hovered or holds focus; `null` clears it. */
     onOutline: (outline: Outline | null) => void;
-    /** Commits the panel's fields outside this section, as opening the Add
+    /** Commits the panel's fields, this section's names too, as opening the Add
      * box does (spec #316 §16.1). */
-    commitOthers: () => Promise<boolean>;
+    commitPanel: () => Promise<boolean>;
     /** Whether a row's name is being edited or the Add box holds a draft,
      * so the panel's swap waits (rule 6). */
     editing?: boolean;
@@ -96,7 +97,7 @@
     }
     // Opening the box commits a field being edited elsewhere in the panel
     // (rule 5). A failed one keeps its text and error, so nothing is lost.
-    await Promise.all([commitOthers(), commitNames()]);
+    await commitPanel();
     added = { sigId: "", scanGroup: "Signature", group: "Unknown", name: "" };
     announced = "";
     adding = true;
@@ -114,8 +115,7 @@
 
   const id = $props.id();
 
-  /** Each row's name field, and whether it is being edited, by sig ID. */
-  let nameFields = $state<Record<string, EditableField | null>>({});
+  /** Whether each row's name is being edited, by sig ID. */
   let namesEditing = $state<Record<string, boolean>>({});
 
   $effect(() => {
@@ -123,19 +123,11 @@
       card.signatures.some((s) => namesEditing[s.sig_id]) || (adding && holdsDraft(added));
   });
 
-  function commitNames(): Promise<boolean> {
-    return commitSection(Object.values(nameFields), null);
-  }
-
-  /** Commits each row's name, as the panel does before it closes or swaps
-   * (rule 5). A draft in the Add box isn't dropped: the box takes focus
-   * and the panel stays, to add it or cancel it. */
-  export function commit(): Promise<boolean> {
-    return commitSection(
-      Object.values(nameFields),
-      adding && holdsDraft(added) ? focusAdd : null,
-    );
-  }
+  // Each row's name commits with the panel, as any field in it does. A
+  // draft in the Add box isn't dropped: the box takes focus and the panel
+  // stays, to add it or cancel it (rule 5).
+  const surface = closingSurface();
+  $effect(() => surface?.onClosing(keepDraft(() => adding && holdsDraft(added), focusAdd)));
 
   /** The latest pushed line of signature `sigId`. */
   const line = (sigId: string) => card.signatures.find((s) => s.sig_id === sigId);
@@ -385,7 +377,6 @@
           bind:editing={
             () => namesEditing[sig.sig_id] ?? false, (v) => (namesEditing[sig.sig_id] = v)
           }
-          bind:this={nameFields[sig.sig_id]}
         />
         {#if sig.eol_reported !== null}
           <!-- Offered here too, as an unknown system its report expired

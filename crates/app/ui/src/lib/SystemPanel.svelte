@@ -3,8 +3,7 @@
   import ConnectionsSection from "./ConnectionsSection.svelte";
   import EditableField from "./EditableField.svelte";
   import type { Outline } from "./flow";
-  import { markHandled } from "./shortcuts";
-  import { closesPanel, commitAll } from "./sidePanel";
+  import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
   import { canvas, type FocusFallback } from "./focusFallback";
   import SignaturePanel from "./SignaturePanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
@@ -39,11 +38,7 @@
     fallback: FocusFallback;
   } = $props();
 
-  let labelField = $state<EditableField>();
-  let notesField = $state<EditableField>();
   let panel: HTMLElement;
-
-  let signatures = $state<SignaturePanel>();
 
   let labelEditing = $state(false);
   let notesEditing = $state(false);
@@ -52,29 +47,14 @@
     editing = labelEditing || notesEditing || signaturesEditing;
   });
 
+  const commitFields = panelSurface();
+  const keydown = closesOnEsc(() => onClose());
+  const run = reportingRun((e) => onError(e));
+
   /** Commits a field being edited, as the panel does before it closes or
    * swaps (rule 5). Whether nothing uncommitted is left. */
   export function commit(): Promise<boolean> {
-    return commitAll([labelField, notesField, signatures]);
-  }
-
-  /** Esc that no inner layer handled closes the panel, like × (rule 17). */
-  function keydown(event: KeyboardEvent) {
-    if (!closesPanel(event)) return;
-    markHandled(event);
-    onClose();
-  }
-
-  /** Runs an edit, reporting a refused one; says whether it worked, so a
-   * form can stay open with its draft when it didn't (#294). */
-  async function run(edit: () => Promise<unknown>): Promise<boolean> {
-    try {
-      await edit();
-      return true;
-    } catch (e) {
-      onError(e);
-      return false;
-    }
+    return commitFields();
   }
 
   /**
@@ -146,9 +126,8 @@
     {run}
     {onError}
     {onOutline}
-    commitOthers={() => commitAll([labelField, notesField])}
+    commitPanel={commit}
     bind:editing={signaturesEditing}
-    bind:this={signatures}
   />
 
   <div class="fields">
@@ -158,7 +137,6 @@
       maxlength={40}
       onCommit={(v) => commands.setLabel(mapId, card.id, v)}
       bind:editing={labelEditing}
-      bind:this={labelField}
     />
     <EditableField
       label="Notes"
@@ -166,7 +144,6 @@
       multiline
       onCommit={(v) => commands.setNotes(mapId, card.id, v)}
       bind:editing={notesEditing}
-      bind:this={notesField}
     />
   </div>
 

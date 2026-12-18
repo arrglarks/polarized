@@ -14,8 +14,7 @@
   } from "./bindings";
   import { clock } from "./clock.svelte";
   import EditableField from "./EditableField.svelte";
-  import { markHandled } from "./shortcuts";
-  import { closesPanel, commitAll } from "./sidePanel";
+  import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
   import FieldWarning from "./FieldWarning.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
@@ -58,25 +57,14 @@
   const status = $derived(connectionLabel(unknown, clock.now));
   const when = (ms: number) => new Date(ms).toLocaleString();
 
+  const commitFields = panelSurface();
+  const keydown = closesOnEsc(() => onClose());
+  const run = reportingRun((e) => onError(e));
+
   /** Commits a field being edited, as the panel does before it closes or
    * swaps (rule 5). Whether nothing uncommitted is left. */
   export function commit(): Promise<boolean> {
-    return commitAll([holeTypeField]);
-  }
-
-  /** Esc that no inner layer handled closes the panel, like × (rule 17). */
-  function keydown(event: KeyboardEvent) {
-    if (!closesPanel(event)) return;
-    markHandled(event);
-    onClose();
-  }
-
-  async function run(edit: () => Promise<unknown>) {
-    try {
-      await edit();
-    } catch (e) {
-      onError(e);
-    }
+    return commitFields();
   }
 
   function setHoleType(code: string) {
