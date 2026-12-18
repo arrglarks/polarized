@@ -75,8 +75,7 @@
 
 {#if choosing === null}
   <SystemSearch
-    placeholder="Leads to which system?"
-    actionLabel="Leads here"
+    label="Leads to which system?"
     quickPicks
     search={(q) => commands.searchLeadsTo(mapId, system, q)}
     onPick={(hit) => name(hit, { kind: "Decide" })}

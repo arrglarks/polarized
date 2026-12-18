@@ -1,77 +1,87 @@
 <script lang="ts">
   import { commands, type SystemHit } from "./bindings";
-  import { SearchAnswers } from "./systemSearch";
+  import { SearchBox } from "./searchBox.svelte";
 
   let {
-    placeholder = "Find a system",
-    actionLabel,
+    label,
     search: find = commands.searchSystems,
     quickPicks = false,
     onPick,
   }: {
-    placeholder?: string;
-    actionLabel: string;
+    /** The field's label and placeholder; it names the verb, since the
+     * hits don't (rule 31). */
+    label: string;
     /** Finds the systems to offer for a query; any system by default. */
     search?: (query: string) => Promise<SystemHit[]>;
-    /** Asks `search` with an empty query too, when the box gets focus, for
-     * the systems it offers before anything is typed. */
+    /** Asks `search` with an empty query too, when the field gets focus,
+     * for the systems it offers before anything is typed. */
     quickPicks?: boolean;
-    /** Called with the chosen system; the box clears afterwards. */
+    /** Called with the chosen system; the field clears and keeps focus. */
     onPick: (hit: SystemHit) => unknown;
   } = $props();
 
-  let query = $state("");
-  let hits = $state.raw<SystemHit[]>([]);
-  const answers = new SearchAnswers<SystemHit>(
+  const id = $props.id();
+  const box = new SearchBox<SystemHit>(
     async (q) => (q.trim() === "" && !quickPicks ? [] : find(q)),
-    (found) => (hits = found),
+    (hit) => onPick(hit),
   );
 
-  function search() {
-    answers.ask(query);
-  }
+  let root: HTMLElement;
+  let list = $state<HTMLElement>();
 
-  async function pick(hit: SystemHit) {
-    query = "";
-    answers.clear();
-    await onPick(hit);
-  }
+  // Keeps the active hit in sight as Up and Down move it.
+  $effect(() => {
+    list?.children[box.active]?.scrollIntoView({ block: "nearest" });
+  });
 
-  function submit(event: SubmitEvent) {
-    event.preventDefault();
-    // Only a hit for the text in the box; while a newer search is pending,
-    // Enter does nothing.
-    const hit = answers.committable();
-    if (hit) pick(hit);
+  /** A press outside closes the list; one on a hit keeps focus in the field. */
+  function pointerdown(event: PointerEvent) {
+    if (!root.contains(event.target as Node)) box.close();
   }
 </script>
 
-<form class="search" onsubmit={submit}>
+<svelte:window onpointerdown={pointerdown} />
+
+<div class="search" bind:this={root}>
   <input
-    type="search"
-    bind:value={query}
-    oninput={search}
-    onfocus={() => quickPicks && search()}
-    {placeholder}
-    aria-label={placeholder}
+    type="text"
+    role="combobox"
+    aria-label={label}
+    aria-expanded={box.expanded}
+    aria-controls="{id}-hits"
+    aria-autocomplete="list"
+    aria-activedescendant={box.expanded ? `${id}-hit-${box.active}` : undefined}
+    placeholder={label}
     autocomplete="off"
     spellcheck="false"
+    value={box.query}
+    oninput={(e) => box.type(e.currentTarget.value)}
+    onfocus={() => quickPicks && box.search()}
+    onblur={() => box.close()}
+    onkeydown={(e) => box.keydown(e)}
   />
-  {#if hits.length > 0}
-    <ul role="listbox" aria-label="Systems">
-      {#each hits as hit (hit.id)}
-        <li>
-          <button type="button" onclick={() => pick(hit)}>
-            <b>{hit.class ?? "?"}</b>
-            {hit.name}
-            <span class="region">{hit.region ?? ""}</span>
-            <span class="action">{actionLabel}</span>
-          </button>
+  {#if box.expanded}
+    <ul id="{id}-hits" class="options" role="listbox" aria-label="Systems" bind:this={list}>
+      {#each box.hits as hit, i (hit.id)}
+        <!-- The field keeps focus and takes the keys (APG combobox), so a
+             hit needs only the pointer; pressing it doesn't blur the field. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <li
+          id="{id}-hit-{i}"
+          class="option"
+          role="option"
+          aria-selected={i === box.active}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => box.pick(hit)}
+        >
+          <b>{hit.class ?? "?"}</b>
+          {hit.name}
+          <span class="region">{hit.region ?? ""}</span>
         </li>
       {/each}
     </ul>
   {/if}
-</form>
+</div>
 
 <style>
   .search {
@@ -91,28 +101,19 @@
     z-index: 10;
     left: 0;
     right: 0;
-    margin: 2px 0 0;
-    padding: 0;
-    list-style: none;
+    margin-top: 2px;
     background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 6px;
     max-height: 18rem;
     overflow-y: auto;
   }
 
-  li button {
+  li.option {
     display: flex;
     gap: 0.4rem;
-    width: 100%;
-    border: none;
-    border-radius: 0;
-    text-align: left;
     white-space: nowrap;
   }
 
-  li button:hover,
-  li button:focus-visible {
+  li.option:hover {
     background: var(--bg);
   }
 
@@ -120,10 +121,5 @@
     color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .action {
-    margin-left: auto;
-    color: var(--accent);
   }
 </style>
