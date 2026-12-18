@@ -57,18 +57,3 @@ export function offerText(count: number): string {
     ? "1 signature wasn't in this scan — remove it?"
     : `${count} signatures weren't in this scan — remove them?`;
 }
-
-/**
- * Whether a paste aimed at `target` belongs to a text field rather than to
- * the selected system.
- */
-export function isTextEntry(
-  target: { tagName?: string; isContentEditable?: boolean } | null,
-): boolean {
-  if (target === null) return false;
-  return (
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.isContentEditable === true
-  );
-}
