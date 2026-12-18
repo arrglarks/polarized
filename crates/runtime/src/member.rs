@@ -1099,25 +1099,26 @@ impl Member {
         self.edit(move |doc| doc.remove_signature(&key)).await
     }
 
-    /// Removes those of `sig_ids` that `system` has, in one change, and
-    /// returns how many there were.
+    /// Deletes those of `sig_ids` that `system` has, in one change at
+    /// `at`, and returns what it wrote: a copy of each signature deleted,
+    /// which [`Member::undo_removal`] writes back (#338).
     pub async fn remove_signatures(
         &self,
         system: SystemId,
         sig_ids: Vec<SigId>,
-    ) -> Result<usize, MemberError> {
-        self.edit(move |doc| {
-            let mut removed = 0;
-            for sig_id in sig_ids {
-                let key = SignatureKey {
+        at: Timestamp,
+    ) -> Result<Removed, MemberError> {
+        let removal = Removal {
+            signatures: sig_ids
+                .into_iter()
+                .map(|sig_id| SignatureKey {
                     system_id: system,
                     sig_id,
-                };
-                removed += usize::from(doc.remove_signature(&key)?);
-            }
-            Ok(removed)
-        })
-        .await
+                })
+                .collect(),
+            ..Removal::default()
+        };
+        self.edit(move |doc| doc.remove(&removal, at)).await
     }
 
     /// Adds a signature to `system` by hand, or sets the scan group, group

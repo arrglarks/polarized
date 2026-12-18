@@ -1606,7 +1606,12 @@ export type UndoAction =
  *  A founding signature's "Unknown", confirmed: "Set ABC-123 back to
  *  unknown".
  */
-{ kind: "SetUnknown"; sig_id: string };
+{ kind: "SetUnknown"; sig_id: string } | 
+/**
+ *  Unclaimed signatures deleted at once, by the × on a row or a paste
+ *  offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
+ */
+{ kind: "DeletedSignatures"; sig_ids: string[] };
 
 /**
  *  An unknown system: the far side of an unclaimed wormhole signature,

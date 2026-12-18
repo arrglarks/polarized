@@ -23,6 +23,9 @@ export function undoText(action: UndoAction): string {
       return `Pointed ${action.sig_id} at ${action.to}`;
     case "SetUnknown":
       return `Set ${action.sig_id} back to unknown`;
+    case "DeletedSignatures":
+      if (action.sig_ids.length === 1) return `Deleted signature ${action.sig_ids[0]}`;
+      return `Deleted ${plural(action.sig_ids.length, "signature")}`;
   }
 }
 

@@ -256,11 +256,20 @@ async fn removing_several_signatures_is_one_change_and_skips_unknown_ones() {
     let mut status = member.status();
 
     let removed = member
-        .remove_signatures(A, vec![sig("ABC-123"), sig("GHI-789"), sig("NOT-000")])
+        .remove_signatures(
+            A,
+            vec![sig("ABC-123"), sig("GHI-789"), sig("NOT-000")],
+            Timestamp(20),
+        )
         .await
         .unwrap();
 
-    assert_eq!(removed, 2);
+    let gone: Vec<String> = removed
+        .signatures
+        .iter()
+        .map(|s| s.sig_id.to_string())
+        .collect();
+    assert_eq!(gone, ["ABC-123", "GHI-789"]);
     assert!(status.try_recv().is_ok());
     assert!(status.try_recv().is_err(), "one edit, one Changed");
     assert_eq!(count(&member, A).await, 1);
