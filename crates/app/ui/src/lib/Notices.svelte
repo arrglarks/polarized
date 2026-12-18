@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { events, type Notice } from "./bindings";
+  import { canvas, FocusFallback } from "./focusFallback";
   import { noticeText } from "./paste";
 
   type Shown = { id: number; text: string; info: boolean };
@@ -27,8 +28,26 @@
     show(noticeText(notice), notice.kind === "PasteAccepted");
   }
 
-  function dismiss(id: number) {
+  let list: HTMLUListElement;
+  const fallback = new FocusFallback();
+
+  /**
+   * Takes notice `id` away. If it had focus, focus goes to the next
+   * notice's ×, the previous one's, or else the canvas (rule 21).
+   */
+  async function dismiss(id: number) {
+    const item = list.querySelector<HTMLElement>(`[data-notice="${id}"]`);
+    if (item) {
+      const dismissOf = (li: Element | null) => li?.querySelector<HTMLElement>("button") ?? null;
+      fallback.leaving(item, {
+        next: dismissOf(item.nextElementSibling),
+        previous: dismissOf(item.previousElementSibling),
+        openerContainer: canvas(),
+      });
+    }
     shown = shown.filter((n) => n.id !== id);
+    await tick();
+    fallback.settle();
   }
 
   // Notices are one-off events, not a topic: there is nothing to `get`.
@@ -45,9 +64,9 @@
   });
 </script>
 
-<ul class="notices" aria-live="polite">
+<ul class="notices" aria-live="polite" bind:this={list}>
   {#each shown as notice (notice.id)}
-    <li class:info={notice.info}>
+    <li class:info={notice.info} data-notice={notice.id}>
       <span>{notice.text}</span>
       <button class="icon" onclick={() => dismiss(notice.id)} aria-label="Dismiss">×</button>
     </li>

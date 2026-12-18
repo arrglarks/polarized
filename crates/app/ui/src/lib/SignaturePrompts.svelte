@@ -4,7 +4,11 @@
   // They sit in a corner of the map and block nothing. Choosing a
   // candidate claims it onto that end; × dismisses the prompt and claims
   // nothing. Rust drops a prompt once its end is claimed.
+  //
+  // Once a prompt goes, focus that was in it moves to the next prompt, the
+  // previous one, or else the canvas (rule 21).
   import { commands, type MapId, type SignaturePrompt } from "./bindings";
+  import { canvas, FocusFallback } from "./focusFallback";
   import { promptKey, promptQuestion } from "./prompts";
 
   let {
@@ -19,35 +23,74 @@
     onError: (e: unknown) => void;
   } = $props();
 
-  async function choose(prompt: SignaturePrompt, sigId: string) {
+  const fallback = new FocusFallback();
+
+  // Rust's push removes the prompt; by now the DOM shows it gone.
+  $effect(() => {
+    void prompts;
+    fallback.settle();
+  });
+
+  /**
+   * Plans where focus goes if the prompt that `control` sits in leaves:
+   * the same control in the next prompt or the previous one, or else the
+   * canvas.
+   */
+  function leaving(control: HTMLElement, selector: string) {
+    const prompt = control.closest("section");
+    if (!prompt) return;
+    const same = (section: Element | null) =>
+      section?.querySelector<HTMLElement>(selector) ?? null;
+    fallback.leaving(prompt, {
+      next: same(prompt.nextElementSibling),
+      previous: same(prompt.previousElementSibling),
+      openerContainer: canvas(),
+    });
+  }
+
+  async function act(event: Event, selector: string, command: () => Promise<unknown>) {
+    leaving(event.currentTarget as HTMLElement, selector);
     try {
-      await commands.claimSignature(mapId, prompt.connection, prompt.system_id, sigId);
+      await command();
     } catch (e) {
+      fallback.cancel();
       onError(e);
     }
   }
 
-  async function dismiss(prompt: SignaturePrompt) {
-    try {
-      await commands.dismissSignaturePrompt(mapId, prompt.connection, prompt.system_id);
-    } catch (e) {
-      onError(e);
-    }
+  function choose(event: Event, prompt: SignaturePrompt, sigId: string) {
+    return act(event, ".option", () =>
+      commands.claimSignature(mapId, prompt.connection, prompt.system_id, sigId),
+    );
+  }
+
+  function dismiss(event: Event, prompt: SignaturePrompt) {
+    return act(event, ".dismiss", () =>
+      commands.dismissSignaturePrompt(mapId, prompt.connection, prompt.system_id),
+    );
   }
 </script>
 
 {#if prompts.length > 0}
   <div class="prompts">
     {#each prompts as prompt (promptKey(prompt))}
+      {@const question = `prompt-${promptKey(prompt)}`}
       <section class="prompt" role="status" aria-live="polite">
         <div class="head">
-          <strong>{promptQuestion(prompt)}</strong>
-          <button class="icon" onclick={() => dismiss(prompt)} aria-label="Dismiss">×</button>
+          <strong id={question}>{promptQuestion(prompt)}</strong>
+          <button class="icon dismiss" onclick={(e) => dismiss(e, prompt)} aria-label="Dismiss"
+            >×</button
+          >
         </div>
-        <span class="where">In {nameOf(prompt.system_id)}</span>
-        <div class="candidates">
+        <span class="where">In {nameOf(prompt.system_id)}. Pick one to claim it.</span>
+        <div class="options" role="listbox" aria-labelledby={question}>
           {#each prompt.candidates as sigId (sigId)}
-            <button class="sig" onclick={() => choose(prompt, sigId)}>{sigId}</button>
+            <button
+              class="option"
+              role="option"
+              aria-selected="false"
+              onclick={(e) => choose(e, prompt, sigId)}>{sigId}</button
+            >
           {/each}
         </div>
       </section>
@@ -93,13 +136,7 @@
     font-size: 0.8rem;
   }
 
-  .candidates {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-  }
-
-  .sig {
+  .option {
     font-family: monospace;
   }
 </style>
