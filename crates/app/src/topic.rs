@@ -471,6 +471,9 @@ pub enum UndoAction {
     /// An Unpin took the system named `system` off the view: "Unpinned
     /// Jita".
     Unpinned { system: String },
+    /// Unclaimed signatures deleted at once, by the × on a row or a paste
+    /// offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
+    DeletedSignatures { sig_ids: Vec<String> },
 }
 
 /// The corporations and alliances of a gated map's access policy, as the UI

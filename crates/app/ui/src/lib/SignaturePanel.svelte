@@ -12,6 +12,7 @@
   import { clock } from "./clock.svelte";
   import { claimantName, conflictText } from "./conflict";
   import { farEndText } from "./farEnd";
+  import { FocusFallback } from "./focusFallback";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
   import LeadsToSearch from "./LeadsToSearch.svelte";
@@ -82,8 +83,41 @@
     if (saved) editing = null;
   }
 
-  function remove(ids: string[]) {
-    run(() => commands.removeSignatures(mapId, card.id, ids));
+  /** The section's heading: where focus goes once no row is left. */
+  let heading = $state<HTMLElement>();
+
+  const fallback = new FocusFallback();
+
+  // Rust's push deletes the rows; by now the DOM shows them gone.
+  $effect(() => {
+    void card.signatures;
+    void card.offered_for_removal;
+    fallback.settle();
+  });
+
+  /** Runs a delete that may take away `origin`, which may hold focus:
+   * focus then goes to the × on the `next` row, the `previous` one, or
+   * else the heading (rule 21). */
+  async function deleting(
+    origin: HTMLElement,
+    rows: { next?: Element | null; previous?: Element | null },
+    edit: () => Promise<unknown>,
+  ) {
+    const x = (row: Element | null | undefined) =>
+      row?.querySelector<HTMLElement>("button.remove") ?? null;
+    fallback.leaving(origin, {
+      next: x(rows.next),
+      previous: x(rows.previous),
+      container: heading,
+    });
+    if (!(await run(edit))) fallback.cancel();
+  }
+
+  /** The offer's Remove. With nothing it takes claimed, Rust deletes them
+   * at once with one undo; otherwise it previews the cascade removal. */
+  function remove(event: Event, ids: string[]) {
+    const offer = (event.currentTarget as HTMLElement).closest<HTMLElement>(".offer");
+    if (offer) deleting(offer, {}, () => commands.removeSignatures(mapId, card.id, ids));
   }
 
   /** The row whose "Leads to" search is open, by sig ID. */
@@ -104,15 +138,19 @@
   }
 
   /** The × on a row. A claimed signature previews its cascade removal on
-   * the map; an unclaimed one goes at once (Rust decides which). */
-  function removeOne(sigId: string) {
-    run(() => commands.removeSignature(mapId, card.id, sigId));
+   * the map; an unclaimed one is deleted at once with an undo (Rust
+   * decides which). */
+  function removeOne(event: Event, sigId: string) {
+    const row = (event.currentTarget as HTMLElement).closest("li");
+    if (!row) return;
+    const rows = { next: row.nextElementSibling, previous: row.previousElementSibling };
+    deleting(row, rows, () => commands.removeSignature(mapId, card.id, sigId));
   }
 </script>
 
 <section aria-label="Signatures">
   <header>
-    <h3>Signatures ({card.signatures.length})</h3>
+    <h3 tabindex="-1" bind:this={heading}>Signatures ({card.signatures.length})</h3>
     <button onclick={startAdd} disabled={editing === "new"}>Add</button>
   </header>
 
@@ -120,7 +158,7 @@
     <div class="offer" role="alert">
       <p>{offerText(card.offered_for_removal.length)}</p>
       <p class="ids">{card.offered_for_removal.join(", ")}</p>
-      <button class="primary" onclick={() => remove(card.offered_for_removal)}>
+      <button class="danger" onclick={(e) => remove(e, card.offered_for_removal)}>
         Remove
       </button>
     </div>
@@ -203,8 +241,8 @@
               ✎
             </button>
             <button
-              class="icon danger"
-              onclick={() => removeOne(sig.sig_id)}
+              class="icon danger remove"
+              onclick={(e) => removeOne(e, sig.sig_id)}
               aria-label="Remove {sig.sig_id}">×</button
             >
           </div>

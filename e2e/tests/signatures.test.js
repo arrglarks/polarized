@@ -3,7 +3,15 @@
 
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, SMALLER_SCAN, paste } from "../lib/scans.js";
-import { assert, createMap, searchAndPick, waitForCard, waitForNotice } from "../lib/ui.js";
+import {
+  assert,
+  createMap,
+  hasClass,
+  searchAndPick,
+  waitForCard,
+  waitForNotice,
+  waitForText,
+} from "../lib/ui.js";
 
 const JITA = 30000142;
 
@@ -40,12 +48,68 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
   assert.match(await offer.getText(), /DEF-456/);
   await app.shot("removal-offer");
 
-  await (await offer.$("button=Remove")).click();
+  const remove = await offer.$("button=Remove");
+  assert.ok(await hasClass(remove, "danger"), "the offer's Remove isn't danger");
+  await remove.click();
   await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123", {
     timeoutMsg: "DEF-456 was never removed",
   });
   await offer.waitForExist({ reverse: true });
+  // Nothing it took was claimed: deleted at once, with an undo (#338).
+  const toast = await browser.$(".toast");
+  await waitForText(browser, toast, /Deleted signature DEF-456/);
   await app.shot("removed");
+});
+
+// #338: the × on an unclaimed signature deletes it at once with an undo,
+// and focus moves to the next row, the previous one, or the heading.
+appTest("deleting a signature gets an undo and keeps focus in the list", "signature-delete", async (app, browser) => {
+  await createMap(browser, "Deletes");
+  await searchAndPick(browser, "Add a home", "Jita");
+  await (await waitForCard(browser, JITA)).click();
+  const signatures = await browser.$("aside[aria-label='System Jita'] section[aria-label=Signatures]");
+  await signatures.waitForDisplayed();
+  await paste(browser, FULL_SCAN);
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,DEF-456", {
+    timeoutMsg: "the signatures never showed",
+  });
+
+  /** Presses the × on `sig`'s row from the keyboard. */
+  async function deleteByKey(sig) {
+    const x = await signatures.$(`button[aria-label='Remove ${sig}']`);
+    await browser.execute((el) => el.focus(), x);
+    await browser.keys("Enter");
+  }
+  const focused = () =>
+    browser.execute(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+
+  await deleteByKey("ABC-123");
+  await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456", {
+    timeoutMsg: "ABC-123 was never deleted",
+  });
+  const toast = await browser.$(".toast");
+  await waitForText(browser, toast, /Deleted signature ABC-123/);
+  await browser.waitUntil(async () => (await focused()) === "Remove DEF-456", {
+    timeoutMsg: "focus didn't go to the next row",
+  });
+  await app.shot("deleted");
+
+  await (await toast.$("button=Undo")).click();
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,DEF-456", {
+    timeoutMsg: "Undo never brought ABC-123 back",
+  });
+  await toast.waitForExist({ reverse: true });
+
+  // The last row: focus goes to the previous one, then to the heading.
+  await deleteByKey("DEF-456");
+  await browser.waitUntil(async () => (await focused()) === "Remove ABC-123", {
+    timeoutMsg: "focus didn't go to the previous row",
+  });
+  await deleteByKey("ABC-123");
+  await browser.waitUntil(async () => (await focused()) === "H3", {
+    timeoutMsg: "focus didn't go to the heading",
+  });
+  await app.shot("emptied");
 });
 
 // #294: a Save that Rust refuses leaves the form open with what was typed,

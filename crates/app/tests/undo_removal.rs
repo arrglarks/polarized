@@ -407,3 +407,130 @@ async fn closing_an_older_toast_keeps_the_newer_record() {
     assert_eq!(shown(&view(&shell).await), [A, B, HOME]);
     shell.shutdown().await;
 }
+
+/// The last notice, which must be an `Undoable`: its token and wording.
+fn last_undoable(shell: &Shell<Recorder>) -> (u32, UndoAction) {
+    match shell.sink().all::<Notice>().last() {
+        Some(Notice::Undoable { token, action, .. }) => (*token, action.clone()),
+        other => panic!("expected an Undoable notice, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn the_x_on_an_unclaimed_signature_deletes_it_with_an_undo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+    add_signature(&shell, &id, A, "ABC-123").await;
+    let before = view(&shell).await;
+
+    shell
+        .remove_signature(id.clone(), A, "ABC-123".into())
+        .await
+        .unwrap();
+    let (token, action) = last_undoable(&shell);
+    assert_eq!(
+        action,
+        UndoAction::DeletedSignatures {
+            sig_ids: vec!["ABC-123".into()]
+        }
+    );
+    assert_ne!(view(&shell).await, before, "deleted at once");
+
+    shell.undo(id.clone(), token).await.unwrap();
+
+    assert_eq!(view(&shell).await, before);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_pastes_remove_with_nothing_claimed_deletes_them_with_one_undo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+    for sig in ["AAA-111", "BBB-222", "CCC-333"] {
+        add_signature(&shell, &id, A, sig).await;
+    }
+    let before = view(&shell).await;
+
+    shell
+        .remove_signatures(
+            id.clone(),
+            A,
+            ["AAA-111", "CCC-333", "ZZZ-999"].map(String::from).to_vec(),
+        )
+        .await
+        .unwrap();
+    let (token, action) = last_undoable(&shell);
+    assert_eq!(
+        action,
+        UndoAction::DeletedSignatures {
+            sig_ids: vec!["AAA-111".into(), "CCC-333".into()]
+        },
+        "only those the system had"
+    );
+
+    shell.undo(id.clone(), token).await.unwrap();
+
+    assert_eq!(view(&shell).await, before);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn undoing_a_delete_leaves_a_signature_added_again_since() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+    add_signature(&shell, &id, A, "ABC-123").await;
+    shell
+        .remove_signature(id.clone(), A, "ABC-123".into())
+        .await
+        .unwrap();
+    let (token, _) = last_undoable(&shell);
+    shell
+        .set_signature(
+            id.clone(),
+            A,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Relic,
+            None,
+        )
+        .await
+        .unwrap();
+    let again = view(&shell).await;
+
+    shell.undo(id.clone(), token).await.unwrap();
+
+    assert_eq!(view(&shell).await, again, "the newer one stays as it is");
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn deleting_a_signature_replaces_an_older_removals_record() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+    add_signature(&shell, &id, HOME, "ABC-123").await;
+    let older = remove(&shell, &id, B, C).await;
+
+    shell
+        .remove_signature(id.clone(), HOME, "ABC-123".into())
+        .await
+        .unwrap();
+
+    let refused = shell.undo(id.clone(), older).await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::InvalidArgument);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn deleting_a_signature_that_isnt_there_gets_no_toast() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+    let token = remove(&shell, &id, B, C).await;
+
+    shell
+        .remove_signature(id.clone(), A, "ABC-123".into())
+        .await
+        .unwrap();
+
+    assert_eq!(last_token(&shell), token, "no new toast");
+    shell.shutdown().await;
+}
