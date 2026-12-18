@@ -1611,7 +1611,12 @@ export type UndoAction =
  *  An Unpin took the system named `system` off the view: "Unpinned
  *  Jita".
  */
-{ kind: "Unpinned"; system: string };
+{ kind: "Unpinned"; system: string } | 
+/**
+ *  Unclaimed signatures deleted at once, by the × on a row or a paste
+ *  offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
+ */
+{ kind: "DeletedSignatures"; sig_ids: string[] };
 
 /**
  *  An unknown system: the far side of an unclaimed wormhole signature,

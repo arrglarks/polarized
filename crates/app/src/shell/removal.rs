@@ -208,8 +208,8 @@ impl<S: Sink> Shell<S> {
     /// The × on signature `sig_id`'s row in `system`, map `map_id`. A
     /// claimed signature previews the cascade removal from the connection
     /// that claims it (in the view's `removal`, replacing any other),
-    /// writing nothing. An unclaimed one never cascades: it is removed at
-    /// once.
+    /// writing nothing. An unclaimed one never cascades: it is deleted at
+    /// once, with an undo.
     pub async fn remove_signature(
         &self,
         map_id: UiMapId,
@@ -221,18 +221,17 @@ impl<S: Sink> Shell<S> {
             system_id: args::known_system(system)?,
             sig_id: SigId::parse(&sig_id)?,
         };
-        let delete = member.remove_signature(key);
-        self.preview_or_delete(&member, PendingRemoval::Signature { key }, async {
-            delete.await.map(drop)
-        })
-        .await
+        let delete = member.remove_signatures(key.system_id, vec![key.sig_id], now());
+        self.preview_or_delete(&member, PendingRemoval::Signature { key }, delete)
+            .await
     }
 
     /// Remove in a paste's offer to remove the missing signatures `sig_ids`
     /// of `system`, map `map_id`. If any of them is claimed, it previews the
     /// one cascade removal of what they take together (in the view's
     /// `removal`, replacing any other), writing nothing. If none is, they
-    /// are removed at once. IDs the system doesn't have are skipped.
+    /// are deleted at once, with one undo. IDs the system doesn't have are
+    /// skipped.
     pub async fn remove_signatures(
         &self,
         map_id: UiMapId,
@@ -242,14 +241,13 @@ impl<S: Sink> Shell<S> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
         let sig_ids = args::sig_ids(&sig_ids)?;
-        let delete = member.remove_signatures(system, sig_ids.iter().cloned().collect());
+        let delete = member.remove_signatures(system, sig_ids.iter().cloned().collect(), now());
         let pending = PendingRemoval::Paste {
             system,
             sig_ids,
             scope: PasteScope::All,
         };
-        self.preview_or_delete(&member, pending, async { delete.await.map(drop) })
-            .await
+        self.preview_or_delete(&member, pending, delete).await
     }
 
     /// Previews a paste's Remove of the missing signatures `sig_ids` of
@@ -378,15 +376,33 @@ impl<S: Sink> Shell<S> {
 
     /// Shows `pending` as the map's preview, or, if no connection claims
     /// the signatures it names, runs `delete` at once instead: an
-    /// unclaimed signature never cascades.
+    /// unclaimed signature never cascades. What `delete` deleted is kept
+    /// for undo ("Deleted signature ABC-123"); deleting none gets no toast
+    /// and leaves the older record.
     async fn preview_or_delete(
         &self,
         member: &Member,
         pending: PendingRemoval,
-        delete: impl Future<Output = Result<(), MemberError>>,
+        delete: impl Future<Output = Result<Removed, MemberError>>,
     ) -> Result<(), CommandError> {
         match self.show_preview(member, pending).await? {
-            Err(CascadeError::NotClaimed { .. }) => Ok(delete.await?),
+            Err(CascadeError::NotClaimed { .. }) => {
+                let deleted = delete.await?;
+                if !deleted.signatures.is_empty() {
+                    let sig_ids = deleted
+                        .signatures
+                        .iter()
+                        .map(|s| s.sig_id.to_string())
+                        .collect();
+                    self.model().keep_for_undo(
+                        self.sink(),
+                        member.map_id(),
+                        topic::UndoAction::DeletedSignatures { sig_ids },
+                        undo::Undoable::Removal(deleted),
+                    );
+                }
+                Ok(())
+            }
             shown => shown.map_err(cannot_remove),
         }
     }
