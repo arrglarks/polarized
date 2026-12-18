@@ -128,10 +128,33 @@ describe("FieldEdit", () => {
     field.draft = "Farm";
     const running = field.commit();
     expect(field.editing).toBe(true);
-    await field.commit();
     finish();
     await running;
     expect(field.editing).toBe(false);
+  });
+
+  test("a commit while one runs writes nothing more and waits for it", async () => {
+    let finish!: () => void;
+    const write = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    const field = new FieldEdit("Staging", write);
+    field.draft = "Farm";
+    const first = field.commit();
+    let closed = false;
+    const second = field.commit().then((done) => (closed = done));
+    await Promise.resolve();
+    expect(closed).toBe(false);
+    finish();
+    await Promise.all([first, second]);
+    expect(write).toHaveBeenCalledOnce();
+    expect(closed).toBe(true);
+  });
+
+  test("a commit says whether the field holds nothing uncommitted afterwards", async () => {
+    const field = new FieldEdit("Staging", () => Promise.reject(new Error("refused")));
+    expect(await field.commit()).toBe(true);
+    field.draft = "Farm";
+    expect(await field.commit()).toBe(false);
+    expect(field.draft).toBe("Farm");
   });
 
   test("a peer's change while you edit shows as their value, and your text stays", () => {
@@ -176,5 +199,35 @@ describe("FieldEdit", () => {
     field.pushed("Hold");
     await field.keydown(key("Escape"));
     expect(field.draft).toBe("Hold");
+  });
+
+  test("a value chosen over typed text replaces it and commits once", async () => {
+    const commit = vi.fn(() => Promise.resolve());
+    const field = new FieldEdit("", commit);
+    field.draft = "B27";
+
+    await field.replace("B274");
+
+    expect(commit).toHaveBeenCalledExactlyOnceWith("B274");
+    expect(field.draft).toBe("B274");
+    expect(field.editing).toBe(false);
+  });
+
+  test("a value chosen while a commit runs waits for it, then commits", async () => {
+    let finish = () => {};
+    const commit = vi
+      .fn<(v: string) => Promise<void>>()
+      .mockImplementationOnce(() => new Promise<void>((done) => (finish = done)))
+      .mockResolvedValue(undefined);
+    const field = new FieldEdit("", commit);
+    field.draft = "B27";
+    const typed = field.commit();
+
+    const chosen = field.replace("B274");
+    finish();
+    await Promise.all([typed, chosen]);
+
+    expect(commit.mock.calls).toEqual([["B27"], ["B274"]]);
+    expect(field.draft).toBe("B274");
   });
 });

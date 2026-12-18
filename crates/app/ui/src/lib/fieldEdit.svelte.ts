@@ -20,6 +20,8 @@ export class FieldEdit {
   #pushed = $state("");
 
   #write: (value: string) => Promise<unknown>;
+  /** The commit running, if one is. */
+  #running: Promise<boolean> | null = null;
   #multiline: boolean;
 
   constructor(
@@ -76,15 +78,31 @@ export class FieldEdit {
     }
   };
 
-  /** Commits what you typed, unless it is unchanged or a commit is running.
-   * A failure keeps the text and shows the error. */
-  async commit(): Promise<void> {
-    if (this.busy) return;
+  /** Puts `value` in place of what you typed and commits it, once: a
+   * possible-type chip clicked over typed text (rule 8). A commit already
+   * running finishes first. */
+  async replace(value: string): Promise<void> {
+    await this.#running;
+    this.draft = value;
+    await this.commit();
+  }
+
+  /** Commits what you typed, unless it is unchanged. A commit while one
+   * runs writes nothing more and waits for that one. A failure keeps the
+   * text and shows the error. Says whether the field holds nothing
+   * uncommitted afterwards, so a closing surface knows it may close
+   * (rule 5). */
+  commit(): Promise<boolean> {
+    this.#running ??= this.#commit().finally(() => (this.#running = null));
+    return this.#running;
+  }
+
+  async #commit(): Promise<boolean> {
     const value = this.draft;
     if (same(value, this.#base)) {
       this.#base = value;
       this.failure = null;
-      return;
+      return true;
     }
     this.busy = true;
     this.failure = null;
@@ -96,6 +114,7 @@ export class FieldEdit {
     } finally {
       this.busy = false;
     }
+    return !this.editing;
   }
 
   /** Shows the latest pushed value and drops your change and its error. */

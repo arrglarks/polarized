@@ -5,6 +5,7 @@ import {
   countdown,
   eolReportText,
   eolStageText,
+  firstSeenAt,
   fromLocalInput,
   lifeState,
   lifetimeText,
@@ -218,6 +219,12 @@ describe("local date inputs", () => {
   test("blank or broken text is no moment", () => {
     expect(fromLocalInput("")).toBeNull();
     expect(fromLocalInput("soon")).toBeNull();
+  });
+
+  test("first seen commits a whole moment, and refuses a partial one with why", () => {
+    const t = Date.UTC(2026, 11, 7, 12, 34, 0);
+    expect(firstSeenAt(toLocalInput(t))).toBe(t);
+    expect(() => firstSeenAt("")).toThrow("Enter a date and a time.");
   });
 });
 

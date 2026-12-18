@@ -13,6 +13,9 @@
     type UnknownSystem,
   } from "./bindings";
   import { clock } from "./clock.svelte";
+  import EditableField from "./EditableField.svelte";
+  import { markHandled } from "./shortcuts";
+  import { closesPanel, commitAll } from "./sidePanel";
   import FieldWarning from "./FieldWarning.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
@@ -47,13 +50,25 @@
     onError: (e: unknown) => void;
   } = $props();
 
-  // The panel is keyed by unknown system, so the draft starts from it once.
-  // svelte-ignore state_referenced_locally
-  let holeType = $state(unknown.hole_type ?? "");
+  // The Hole type field, so a possible-type chip can replace its text.
+  let holeTypeField = $state<EditableField>();
 
   const life = $derived(lifeState(unknown, clock.now));
   const status = $derived(connectionLabel(unknown, clock.now));
   const when = (ms: number) => new Date(ms).toLocaleString();
+
+  /** Commits a field being edited, as the panel does before it closes or
+   * swaps (rule 5). Whether nothing uncommitted is left. */
+  export function commit(): Promise<boolean> {
+    return commitAll([holeTypeField]);
+  }
+
+  /** Esc that no inner layer handled closes the panel, like × (rule 17). */
+  function keydown(event: KeyboardEvent) {
+    if (!closesPanel(event)) return;
+    markHandled(event);
+    onClose();
+  }
 
   async function run(edit: () => Promise<unknown>) {
     try {
@@ -63,30 +78,19 @@
     }
   }
 
-  function saveHoleType(event: SubmitEvent) {
-    event.preventDefault();
-    run(() =>
-      commands.setSignatureHole(mapId, unknown.system, unknown.sig_id, holeType),
-    );
-  }
-
-  // A pick is the ordinary hole type edit, exactly as typing it.
-  function pick(code: string) {
-    holeType = code;
-    run(() =>
-      commands.setSignatureHole(mapId, unknown.system, unknown.sig_id, code),
-    );
+  function setHoleType(code: string) {
+    return commands.setSignatureHole(mapId, unknown.system, unknown.sig_id, code);
   }
 
   // The class set by hand (#171): `null` clears it.
   function setClass(value: string | null) {
-    run(() => commands.setSignatureClass(mapId, unknown.system, unknown.sig_id, value));
+    return commands.setSignatureClass(mapId, unknown.system, unknown.sig_id, value);
   }
 
   // The size set by hand (#256): `null` clears it. On a K162 it is the far
   // end's size.
   function setSize(value: Size | null) {
-    run(() => commands.setSignatureSize(mapId, unknown.system, unknown.sig_id, value));
+    return commands.setSignatureSize(mapId, unknown.system, unknown.sig_id, value);
   }
 
   function reportEol(stage: EolStage) {
@@ -102,7 +106,8 @@
   }
 </script>
 
-<aside aria-label="Unknown system through {unknown.sig_id}">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<aside aria-label="Unknown system through {unknown.sig_id}" onkeydown={keydown}>
   <header>
     <h2>Unknown system</h2>
     <button class="icon" onclick={onClose} aria-label="Close">×</button>
@@ -116,24 +121,24 @@
     <p class="status life-{life}" role="status">{status}</p>
   {/if}
 
-  <form class="hole" onsubmit={saveHoleType}>
-    <label>
-      Hole type
-      <!-- An inferred type (#258) is the placeholder: typing overrides it. -->
-      <input
-        bind:value={holeType}
-        maxlength="8"
-        placeholder={unknown.inferred_hole_type ?? ""}
-        class:inferred={unknown.inferred_hole_type !== null}
-      />
-    </label>
-    <button type="submit">Save</button>
-  </form>
+  <!-- An inferred type (#258) is the placeholder: typing overrides it. -->
+  <div class="hole">
+    <EditableField
+      label="Hole type"
+      value={unknown.hole_type}
+      maxlength={8}
+      placeholder={unknown.inferred_hole_type ?? ""}
+      onCommit={setHoleType}
+      bind:this={holeTypeField}
+    />
+  </div>
 
+  <!-- A pick is the ordinary hole type edit, and replaces any typed text
+       (rule 8). -->
   <PossibleTypes
     possible={unknown.possible_hole_types ?? []}
     label="Possible hole types"
-    onPick={pick}
+    onPick={(code) => holeTypeField?.replace(code)}
   />
 
   <!-- A warning (#261) never blocks an edit: it sits under its field. -->
@@ -151,6 +156,7 @@
       given={unknown.class_given}
       options={classes}
       onChange={setClass}
+      {onError}
     />
     <ValueSelect
       label="Size"
@@ -159,20 +165,21 @@
       given={unknown.size_given}
       options={sizes}
       onChange={setSize}
+      {onError}
     />
   </div>
   {#if unknown.overridden_class !== null}
     <FieldWarning
       text={overriddenText("Class", unknown.overridden_class, unknown.class)}
       clear={unknown.overridden_class}
-      onClear={() => setClass(null)}
+      onClear={() => run(() => setClass(null))}
     />
   {/if}
   {#if unknown.overridden_size !== null}
     <FieldWarning
       text={overriddenText("Size", unknown.overridden_size, unknown.size)}
       clear={unknown.overridden_size}
-      onClear={() => setSize(null)}
+      onClear={() => run(() => setSize(null))}
     />
   {/if}
 
@@ -265,33 +272,12 @@
   }
 
   .hole {
-    display: flex;
-    align-items: end;
-    gap: 0.4rem;
-  }
-
-  label {
-    display: grid;
-    gap: 0.2rem;
-    font-size: 0.85rem;
+    width: 6.5rem;
   }
 
   .class-size {
     display: flex;
     gap: 0.6rem;
-  }
-
-  input.inferred::placeholder {
-    font-style: italic;
-    color: var(--muted);
-  }
-
-  input {
-    width: 5.5rem;
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
   }
 
   dl {

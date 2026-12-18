@@ -17,6 +17,7 @@
     multiline = false,
     maxlength,
     placeholder,
+    type = "text",
     editing = $bindable(false),
   }: {
     label: string;
@@ -27,6 +28,11 @@
     multiline?: boolean;
     maxlength?: number;
     placeholder?: string;
+    /** A single-line field's kind. A `datetime-local` field commits when you
+     * leave the whole field, not when you move between its parts (which
+     * stay inside the one input), and an open picker keeps its own keys
+     * (rules 16, 19). */
+    type?: "text" | "datetime-local";
     editing?: boolean;
   } = $props();
 
@@ -56,9 +62,16 @@
       .join(" ") || undefined,
   );
 
-  /** Commits the field now, as a closing surface does first (rule 5). */
-  export function commit(): Promise<void> {
+  /** Commits the field now, as a closing surface does first (rule 5).
+   * Whether it holds nothing uncommitted afterwards. */
+  export function commit(): Promise<boolean> {
     return field.commit();
+  }
+
+  /** Puts `value` in place of what you typed and commits it once: a
+   * possible-type chip clicked over typed text (rule 8). */
+  export function replace(value: string): Promise<void> {
+    return field.replace(value);
   }
 
   /** Leaving the field commits it, unless focus moves to its own Use theirs. */
@@ -98,6 +111,7 @@
     {:else}
       <input
         bind:this={input}
+        {type}
         bind:value={field.draft}
         aria-describedby={describedBy}
         {maxlength}
@@ -148,6 +162,14 @@
     border-radius: 6px;
     background: transparent;
     resize: vertical;
+  }
+
+  /* A placeholder stands for a value given elsewhere, such as an inferred
+     hole type (#259): typing overrides it. */
+  input::placeholder,
+  textarea::placeholder {
+    font-style: italic;
+    color: var(--muted);
   }
 
   input:hover,

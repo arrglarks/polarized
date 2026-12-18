@@ -74,8 +74,10 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   assert.equal(await holeType.getValue(), "");
   assert.equal((await holeType.getAttribute("placeholder")) ?? "", "");
   // An O128 spawns in high-sec, so it fits in Jita (#261), and leads to C4.
+  // The panel edits in place: Enter commits it, and there is no Save (#327).
+  assert.equal(await unknownPanel.$("button=Save").isExisting(), false, "the panel has a Save");
   await holeType.setValue("O128");
-  await (await unknownPanel.$("button=Save")).click();
+  await browser.keys("Enter");
   await waitForText(browser, meta, /^O128 → C4$/);
   assert.equal(await badge.getText(), "C4");
   assert.equal(await cls.getValue(), "C4");
@@ -87,9 +89,10 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await app.shot("hole-type");
 
   // Cleared, the hole type gives no class, so the hand-set one counts again.
-  // Typed, so the draft sees it: a blank type clears it.
+  // Typed, so the field sees it: a blank type clears it. Leaving the field
+  // commits it, as Enter does (#327).
   await holeType.setValue(" ");
-  await (await unknownPanel.$("button=Save")).click();
+  await (await unknownPanel.$("h2")).click();
   await waitForText(browser, meta, /^type \? → C3$/);
   assert.ok(await cls.isEnabled());
   // "not known" clears it.
@@ -97,7 +100,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await waitForText(browser, meta, /^type \?$/);
   assert.equal(await badge.getText(), "?");
   await holeType.setValue("O128");
-  await (await unknownPanel.$("button=Save")).click();
+  await browser.keys("Enter");
   await waitForText(browser, meta, /^O128 → C4$/);
 
   // An EOL report is undone from the panel (#113).
