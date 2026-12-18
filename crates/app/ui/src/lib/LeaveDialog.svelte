@@ -64,12 +64,6 @@
     color: var(--danger);
   }
 
-  .danger {
-    border-color: var(--danger);
-    background: var(--danger);
-    color: var(--surface);
-  }
-
   .actions {
     display: flex;
     justify-content: flex-end;

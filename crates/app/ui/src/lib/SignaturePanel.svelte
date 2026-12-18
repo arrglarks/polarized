@@ -199,10 +199,11 @@
                 Leads to
               </button>
             {/if}
-            <button onclick={() => startEdit(sig)} aria-label="Edit {sig.sig_id}">
+            <button class="icon" onclick={() => startEdit(sig)} aria-label="Edit {sig.sig_id}">
               ✎
             </button>
             <button
+              class="icon danger"
               onclick={() => removeOne(sig.sig_id)}
               aria-label="Remove {sig.sig_id}">×</button
             >

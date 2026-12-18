@@ -245,7 +245,6 @@
                 <div class="row-note">
                   <p class="trouble" role="alert">{expired}</p>
                   <button
-                    class="primary"
                     onclick={() => renewGateLogin(character.character_id)}
                     >Log in for gating</button
                   >
@@ -296,7 +295,6 @@
                         >Cancel</button
                       >
                       <button
-                        class="primary"
                         onclick={() => gateLogin(character.character_id, row.mapId)}
                         >Log in for gating</button
                       >
@@ -323,7 +321,7 @@
         </ul>
       {/if}
       <div class="login">
-        <button class="primary" onclick={login} disabled={phase !== null}>
+        <button onclick={login} disabled={phase !== null}>
           {loginLabels.button}
         </button>
         {#if phase !== null}
@@ -415,12 +413,6 @@
     font-weight: 700;
   }
 
-  .danger {
-    border-color: var(--danger);
-    background: var(--danger);
-    color: var(--surface);
-  }
-
   p.trouble {
     margin: 0;
   }
@@ -457,7 +449,7 @@
     gap: 0.5rem;
   }
 
-  .login .primary {
+  .login button:first-child {
     flex: 1;
   }
 

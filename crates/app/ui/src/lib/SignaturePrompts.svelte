@@ -42,7 +42,7 @@
       <section class="prompt" role="status" aria-live="polite">
         <div class="head">
           <strong>{promptQuestion(prompt)}</strong>
-          <button class="close" onclick={() => dismiss(prompt)} aria-label="Dismiss">×</button>
+          <button class="icon" onclick={() => dismiss(prompt)} aria-label="Dismiss">×</button>
         </div>
         <span class="where">In {nameOf(prompt.system_id)}</span>
         <div class="candidates">
@@ -101,11 +101,5 @@
 
   .sig {
     font-family: monospace;
-  }
-
-  .close {
-    border: none;
-    padding: 0 0.25rem;
-    background: none;
   }
 </style>

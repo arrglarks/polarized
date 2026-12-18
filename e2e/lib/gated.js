@@ -39,9 +39,7 @@ export async function setUpEve(app) {
 
 /** Opens the create dialog and picks "Only characters in these…". */
 export async function openGatedCreate(browser, name) {
-  const empty = await browser.$("button=Create a map");
-  const button = (await empty.isExisting()) ? empty : await browser.$("button=New map");
-  await button.click();
+  await (await browser.$("button=Create a map…")).click();
   const dialog = await browser.$("dialog[open]");
   const input = await dialog.$("input");
   await input.waitForDisplayed();

@@ -135,7 +135,7 @@ appTest("the side panel can be resized", "panel-resize", async (app, browser) =>
   await app.shot("wider");
 
   // Closing and reopening the panel keeps the width.
-  await (await aside.$("button.close")).click();
+  await (await aside.$("button[aria-label='Close']")).click();
   await aside.waitForDisplayed({ reverse: true });
   await home.click();
   const again = await browser.$("aside[aria-label='System Jita']");

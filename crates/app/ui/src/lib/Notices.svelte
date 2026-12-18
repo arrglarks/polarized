@@ -49,7 +49,7 @@
   {#each shown as notice (notice.id)}
     <li class:info={notice.info}>
       <span>{notice.text}</span>
-      <button onclick={() => dismiss(notice.id)} aria-label="Dismiss">×</button>
+      <button class="icon" onclick={() => dismiss(notice.id)} aria-label="Dismiss">×</button>
     </li>
   {/each}
 </ul>
@@ -84,11 +84,5 @@
 
   span {
     flex: 1;
-  }
-
-  button {
-    border: none;
-    padding: 0 0.25rem;
-    background: none;
   }
 </style>

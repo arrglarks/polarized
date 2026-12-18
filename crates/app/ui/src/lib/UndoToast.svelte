@@ -74,7 +74,7 @@
   >
     <span>{removedText(shown)}</span>
     <button onclick={undo}>Undo</button>
-    <button class="close" onclick={dismiss} aria-label="Dismiss">×</button>
+    <button class="icon" onclick={dismiss} aria-label="Dismiss">×</button>
   </div>
 {/if}
 
@@ -97,11 +97,5 @@
 
   span {
     flex: 1;
-  }
-
-  .close {
-    border: none;
-    padding: 0 0.25rem;
-    background: none;
   }
 </style>

@@ -107,9 +107,9 @@
       </p>
       <div class="empty-actions">
         <button class="primary" onclick={() => (dialog = "create")}>
-          Create a map
+          Create a map…
         </button>
-        <button onclick={() => (dialog = "join")}>Join a map</button>
+        <button onclick={() => (dialog = "join")}>Join a map…</button>
       </div>
       <p class="empty-tor">{@render tor()}</p>
     </main>
@@ -140,8 +140,8 @@
       <span class="spacer"></span>
       {@render tor()}
       <CharactersMenu onError={failed} />
-      <button onclick={() => (dialog = "join")}>Join map</button>
-      <button onclick={() => (dialog = "create")}>New map</button>
+      <button onclick={() => (dialog = "join")}>Join a map…</button>
+      <button onclick={() => (dialog = "create")}>Create a map…</button>
     </header>
     <main class="map">
       {#if activeMap && !activeMap.arrived}
