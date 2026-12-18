@@ -11,7 +11,10 @@
 
   Cancel takes focus when it opens; there is no default button. Esc cancels
   it. Afterwards focus goes to the control once it is back, or else to
-  `fallback` (rule 21). Inside a closing surface (a menu), closing the
+  `fallback` (rule 21). A question answered by picking one of several
+  list options (Leads to's "Which hole?") draws them with `answers` in
+  place of the verb: each option calls `answer` with what it runs, and
+  only Cancel stays. Inside a closing surface (a menu), closing the
   surface cancels it. A question the app asks itself, after a command,
   opens through the exported `open()` (bind:this); an owner that must
   read or close it (the cascade removal question, opened when Rust's
@@ -38,20 +41,23 @@
     question: given,
     control,
     chips,
+    answers,
   }: {
     /** Bold, ending in a question that uses the verb: "Leave Ops?" */
     message: string;
     /** The muted second line: the cost, or a preview. */
     detail?: string;
-    verb: string;
+    /** The verb's label; none with `answers`. */
+    verb?: string;
     /** The verb's label while it runs: "Leaving…" */
     busyVerb?: string;
     /** Only for a destructive action (rule 26). */
     danger?: boolean;
     /** False while the chips have no choice the verb can act on. */
     canConfirm?: boolean;
-    /** Runs the verb; a rejection keeps the question open with why. */
-    onConfirm: () => Promise<unknown>;
+    /** Runs the verb; a rejection keeps the question open with why. None
+     * with `answers`. */
+    onConfirm?: () => Promise<unknown>;
     /** After the verb succeeded and the question closed. */
     onAnswered?: () => void;
     /** After it closed unanswered, however that happened. */
@@ -64,6 +70,9 @@
     control: Snippet<[ask: () => void]>;
     /** Chips between the message and the buttons, if any. */
     chips?: Snippet;
+    /** List options that each answer it, in place of the verb: an option
+     * calls `answer` with what it runs, as the verb runs `onConfirm`. */
+    answers?: Snippet<[answer: (run: () => Promise<unknown>) => void]>;
   } = $props();
 
   const question = untrack(() => given) ?? new FollowUp();
@@ -114,9 +123,9 @@
     void ask();
   }
 
-  async function confirm() {
+  async function confirm(run: () => Promise<unknown>) {
     leaving();
-    await question.answer(onConfirm);
+    await question.answer(run);
     if (question.asking) {
       focus.cancel();
       return;
@@ -143,6 +152,7 @@
         <p class="detail" id="{id}-detail">{detail}</p>
       {/if}
       {@render chips?.()}
+      {@render answers?.((run) => void confirm(run))}
       {#if question.failure}
         <p class="failure" role="alert">{question.failure}</p>
       {/if}
@@ -153,15 +163,17 @@
           onclick={question.cancel}
           disabled={question.busy}>Cancel</button
         >
-        <button
-          type="button"
-          class:danger
-          onclick={confirm}
-          disabled={!canConfirm}
-          aria-disabled={question.busy}
-        >
-          {question.busy && busyVerb ? busyVerb : verb}
-        </button>
+        {#if !answers && onConfirm}
+          <button
+            type="button"
+            class:danger
+            onclick={() => confirm(onConfirm)}
+            disabled={!canConfirm}
+            aria-disabled={question.busy}
+          >
+            {question.busy && busyVerb ? busyVerb : verb}
+          </button>
+        {/if}
       </div>
     </div>
   {:else}

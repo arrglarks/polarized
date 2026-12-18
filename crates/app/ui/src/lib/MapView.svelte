@@ -25,6 +25,7 @@
   import {
     flowGraph,
     groupNodeId,
+    keepMeasured,
     withCharacters,
     withImports,
     withOutline,
@@ -182,6 +183,18 @@
     );
     if (kept !== openUnknown) openUnknown = kept;
   });
+  // When a claim (or expiry) takes the open unknown system away, its panel
+  // goes, maybe with focus in it: focus goes to the card of the system
+  // its signature is in, or else the canvas (spec #316 §19.3). Before the
+  // DOM update, while the panel still shows whether it holds focus.
+  let shownUnknown: number | null = null;
+  $effect.pre(() => {
+    const was = shownUnknown;
+    shownUnknown = unknown?.system ?? null;
+    if (unknown !== null || was === null || untrack(() => openUnknown) === null) return;
+    if (!holdsFocus(panelBox)) return;
+    focusOnceShown(() => cardElement(String(was)) ?? canvas());
+  });
 
   // The selected system lives in Rust: the paste target, which follows your
   // character's jumps; a click shows here before the push.
@@ -321,7 +334,7 @@
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
       const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
-      nodes = withCharacters(marked.nodes, placed.onCards);
+      nodes = keepMeasured(withCharacters(marked.nodes, placed.onCards), nodes);
       edges = marked.edges;
     });
   });
