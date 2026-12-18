@@ -88,14 +88,64 @@ function listInWords(names: string[]): string {
 }
 
 /**
- * The one-time question asked before a character is switched on in a second
- * map, making it a shared character.
+ * A follow-up question on a character's row (spec #316 §7): Rust's answer
+ * to a switch that needs asking first, in the switch's place.
  */
-export function sharedCharacterQuestion(character: string, maps: string[]): string {
-  return (
-    `Switch ${character} on in ${listInWords(maps)}? Anyone in two of these maps ` +
-    "could tell they are yours. You're only asked this once."
-  );
+export type SwitchQuestion = {
+  kind: "share" | "gateLogin" | "lastOff";
+  message: string;
+  detail: string;
+  verb: string;
+  busyVerb?: string;
+  danger: boolean;
+};
+
+/** The question to ask in the switch's place for `outcome`, or `null` when none. */
+export function switchQuestion(outcome: SwitchOutcome): SwitchQuestion | null {
+  switch (outcome.kind) {
+    case "NeedsConfirmation":
+      // It reveals something to peers that can't be taken back (rule 10d),
+      // but takes nothing away, so its verb is plain.
+      return {
+        kind: "share",
+        message: `Switch ${outcome.character} on in ${listInWords(outcome.maps)}?`,
+        detail: "Anyone in two of these maps could tell they are yours. You're only asked this once.",
+        verb: "Switch on",
+        busyVerb: "Switching on…",
+        danger: false,
+      };
+    case "NeedsGateLogin":
+      return {
+        kind: "gateLogin",
+        message: `Log in ${outcome.character} for gating on ${outcome.map}?`,
+        detail:
+          `${outcome.character} passes. Members of ${outcome.map} check it themselves, ` +
+          "so it needs a gate login: a second EVE login that proves who it is and grants no access.",
+        verb: "Log in for gating",
+        danger: false,
+      };
+    case "NeedsLastOffConfirmation":
+      return {
+        kind: "lastOff",
+        message: `Switch ${outcome.character} off ${outcome.map}?`,
+        detail:
+          `It's your last character on ${outcome.map}. ` +
+          "Switching it off disconnects you: you keep your copy, but get no new updates.",
+        verb: "Switch off",
+        busyVerb: "Switching off…",
+        danger: true,
+      };
+    default:
+      return null;
+  }
+}
+
+/** The question "Log out…" asks on the character's row. */
+export function logoutQuestion(character: string): { message: string; detail: string } {
+  return {
+    message: `Log out ${character}?`,
+    detail: "You'll need to log in through EVE again to use it.",
+  };
 }
 
 /**
@@ -153,17 +203,14 @@ export function checkingText(character: string): string {
 export const GATE_LOGIN_WAITING = "Finish the gate login in your browser…";
 
 /**
- * What a gated switch row shows after `set_character_switch` answered: a
- * red `failure` line, the `gateLogin` box, or the `lastOff` question.
+ * The red line a gated switch row shows after `set_character_switch`
+ * refused it. A switch that needs asking first gets a `SwitchQuestion`.
  */
-export type SwitchNote = { kind: "failure" | "gateLogin" | "lastOff"; text: string };
+export type SwitchNote = { kind: "failure"; text: string };
 
-/** The row's note for `outcome`, or `null` when there's nothing to show. */
+/** The row's red line for `outcome`, or `null` when there's nothing to show. */
 export function switchNote(outcome: SwitchOutcome): SwitchNote | null {
   switch (outcome.kind) {
-    case "Switched":
-    case "NeedsConfirmation":
-      return null;
     case "NotAllowed":
       return {
         kind: "failure",
@@ -174,19 +221,7 @@ export function switchNote(outcome: SwitchOutcome): SwitchNote | null {
         kind: "failure",
         text: `Can't check ${outcome.character}: the EVE servers are unreachable. Try again later.`,
       };
-    case "NeedsGateLogin":
-      return {
-        kind: "gateLogin",
-        text:
-          `${outcome.character} passes. Members of ${outcome.map} check it themselves, ` +
-          "so it needs a gate login: a second EVE login that proves who it is and grants no access.",
-      };
-    case "NeedsLastOffConfirmation":
-      return {
-        kind: "lastOff",
-        text:
-          `${outcome.character} is your last character on ${outcome.map}. ` +
-          "Switching it off disconnects you: you keep your copy, but get no new updates.",
-      };
+    default:
+      return null;
   }
 }
