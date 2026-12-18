@@ -70,7 +70,7 @@ async fn with_unknown(dir: &Path) -> (Shell<Recorder>, UiMapId) {
     let id = shell.create_map("Home".into()).await.unwrap();
     shell.add_home(id.clone(), J123555).await.unwrap();
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             J123555,
             "ABC-123".into(),

@@ -299,9 +299,9 @@ async fn every_edit_naming_a_system_static_data_doesnt_know_is_refused_alike() {
             shell.select_system(id.clone(), Some(bad)).await,
         ),
         (
-            "set_signature",
+            "add_signature",
             shell
-                .set_signature(
+                .add_signature(
                     id.clone(),
                     bad,
                     "ABC-123".into(),

@@ -58,7 +58,7 @@ fn link(a: u32, b: u32) -> String {
 
 async fn add_signature(shell: &Shell<Recorder>, id: &UiMapId, system: u32, sig: &str) {
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             system,
             sig.into(),

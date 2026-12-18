@@ -1216,46 +1216,6 @@ impl Member {
         .await
     }
 
-    /// Adds a signature to `system` by hand, or sets the scan group, group
-    /// and name of one it has. An existing signature keeps its signal
-    /// strength and creation time; a new one starts at 0 %.
-    pub async fn set_signature(
-        &self,
-        system: SystemId,
-        sig_id: SigId,
-        scan_group: ScanGroup,
-        group: SignatureGroup,
-        name: Option<String>,
-        at: Timestamp,
-    ) -> Result<(), MemberError> {
-        self.edit(move |doc| {
-            let key = SignatureKey {
-                system_id: system,
-                sig_id,
-            };
-            let signal_strength = read(doc)?
-                .signatures
-                .get(&key)
-                .map_or(0.0, |s| s.signal_strength);
-            doc.upsert_signature(&Signature {
-                system_id: system,
-                sig_id: key.sig_id,
-                scan_group,
-                group,
-                name,
-                signal_strength,
-                created_at: at,
-                updated_at: at,
-                hole_type: None,
-                class: None,
-                size: None,
-                eol: None,
-                mass: None,
-            })
-        })
-        .await
-    }
-
     /// Merges a probe-scanner paste into the signatures of `system`, which
     /// must be on the map.
     ///

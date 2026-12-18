@@ -255,7 +255,7 @@ async fn an_ignored_offer_keeps_the_signatures_until_the_system_changes() {
 
     // The next change to the system's signatures withdraws it.
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             J123555,
             "JKL-012".into(),
@@ -351,7 +351,7 @@ async fn signatures_edited_by_hand_survive_a_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = with_map(tmp.path()).await;
     let set = |sig: &str, group, name: Option<&str>| {
-        shell.set_signature(
+        shell.add_signature(
             id.clone(),
             J123555,
             sig.into(),
@@ -365,13 +365,19 @@ async fn signatures_edited_by_hand_survive_a_restart() {
     set("DEF-456", SignatureGroup::Data, Some("  "))
         .await
         .unwrap();
-    set(
-        "ABC-123",
-        SignatureGroup::Gas,
-        Some("Bountiful Frontier Reservoir"),
-    )
-    .await
-    .unwrap();
+    shell
+        .set_signature_group(id.clone(), J123555, "ABC-123".into(), SignatureGroup::Gas)
+        .await
+        .unwrap();
+    shell
+        .set_signature_name(
+            id.clone(),
+            J123555,
+            "ABC-123".into(),
+            Some("Bountiful Frontier Reservoir".into()),
+        )
+        .await
+        .unwrap();
     shell
         .remove_signatures(id.clone(), J123555, vec!["DEF-456".into()])
         .await
@@ -564,7 +570,7 @@ async fn a_claimed_signature_carries_where_its_wormhole_leads() {
     let (shell, id, conn) = with_connection(tmp.path()).await;
     claim(&shell, &id, &conn, J123555, "ABC-123", "N062").await;
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             J105443,
             "XYZ-987".into(),
@@ -609,7 +615,7 @@ async fn the_far_end_shows_a_collapsed_connection_and_a_home() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id, conn) = with_connection(tmp.path()).await;
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             J105443,
             "XYZ-987".into(),

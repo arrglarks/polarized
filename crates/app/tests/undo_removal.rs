@@ -71,7 +71,7 @@ async fn chain(dir: &Path) -> (Shell<Recorder>, UiMapId) {
 
 async fn add_signature(shell: &Shell<Recorder>, id: &UiMapId, system: u32, sig: &str) {
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             system,
             sig.into(),
@@ -499,7 +499,7 @@ async fn undoing_a_delete_leaves_a_signature_added_again_since() {
         .unwrap();
     let (token, _) = last_undoable(&shell);
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             A,
             "ABC-123".into(),

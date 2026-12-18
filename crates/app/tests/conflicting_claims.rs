@@ -67,7 +67,7 @@ async fn conflict(dir: &Path) -> (Shell<Recorder>, UiMapId) {
     shell.add_home(id.clone(), HOME).await.unwrap();
     shell.connect(id.clone(), HOME, A).await.unwrap();
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             A,
             "ABC-123".into(),
@@ -242,7 +242,7 @@ async fn keeping_neither_with_no_founding_claimant_sets_it_back_to_unknown_with_
     shell.add_home(id.clone(), HOME).await.unwrap();
     shell.connect(id.clone(), HOME, A).await.unwrap();
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             A,
             "ABC-123".into(),

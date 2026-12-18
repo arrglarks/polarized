@@ -197,7 +197,7 @@ async fn a_scan_for_a_system_not_on_the_map_is_an_edit_error() {
 }
 
 #[tokio::test]
-async fn a_signature_set_by_hand_keeps_its_signal_and_creation_time() {
+async fn a_signature_edited_by_hand_keeps_its_signal_and_creation_time() {
     let tmp = tempfile::tempdir().unwrap();
     let (installation, member) = member(tmp.path()).await;
     member
@@ -206,19 +206,20 @@ async fn a_signature_set_by_hand_keeps_its_signal_and_creation_time() {
         .unwrap()
         .unwrap();
 
+    let def_key = SignatureKey {
+        system_id: A,
+        sig_id: sig("DEF-456"),
+    };
     member
-        .set_signature(
-            A,
-            sig("DEF-456"),
-            ScanGroup::CosmicSignature,
-            SignatureGroup::Gas,
-            Some("Barren Perimeter Reservoir".into()),
-            Timestamp(20),
-        )
+        .set_signature_group(def_key, SignatureGroup::Gas)
         .await
         .unwrap();
     member
-        .set_signature(
+        .set_signature_name(def_key, Some("Barren Perimeter Reservoir".into()))
+        .await
+        .unwrap();
+    member
+        .add_signature(
             A,
             sig("XYZ-000"),
             ScanGroup::CosmicAnomaly,
@@ -233,10 +234,7 @@ async fn a_signature_set_by_hand_keeps_its_signal_and_creation_time() {
     assert_eq!(def.group, SignatureGroup::Gas);
     assert_eq!(def.name.as_deref(), Some("Barren Perimeter Reservoir"));
     assert_eq!(def.signal_strength, 12.5);
-    assert_eq!(
-        (def.created_at, def.updated_at),
-        (Timestamp(10), Timestamp(20))
-    );
+    assert_eq!(def.created_at, Timestamp(10));
     let xyz = signature(&member, A, "XYZ-000").await.unwrap();
     assert_eq!(xyz.scan_group, ScanGroup::CosmicAnomaly);
     assert_eq!(xyz.signal_strength, 0.0);

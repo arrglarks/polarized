@@ -62,7 +62,7 @@ fn link(a: u32, b: u32) -> String {
 /// Claims `sig` in `system` for `system`'s wormhole of connection `a`-`b`.
 async fn claim(shell: &Shell<Recorder>, id: &UiMapId, system: u32, other: u32, sig: &str) {
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             system,
             sig.into(),

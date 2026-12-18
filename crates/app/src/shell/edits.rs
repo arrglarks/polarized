@@ -160,35 +160,6 @@ impl<S: Sink> Shell<S> {
         }
     }
 
-    /// Adds signature `sig_id` to `system` by hand, or sets the scan group,
-    /// group and name of the one it has. A blank name clears it. No command
-    /// reaches it any more (the UI writes each field alone, spec #316
-    /// §3.4); tests use it to set signatures up.
-    pub async fn set_signature(
-        &self,
-        map_id: UiMapId,
-        system: u32,
-        sig_id: String,
-        scan_group: topic::ScanGroup,
-        group: topic::SignatureGroup,
-        name: Option<String>,
-    ) -> Result<(), CommandError> {
-        let member = self.member(&map_id)?;
-        let sig_id = SigId::parse(sig_id.trim())?;
-        let name = args::blank_to_none(name);
-        member
-            .set_signature(
-                args::known_system(system)?,
-                sig_id,
-                scan_group.into(),
-                group.into(),
-                name,
-                now(),
-            )
-            .await?;
-        Ok(())
-    }
-
     /// Test fixture: writes the sig ID and hole type of the wormhole in
     /// `system` at one end of `connection` (its ID, as in
     /// `ConnectionLine::id`) as given, skipping the claim rules, as a merge

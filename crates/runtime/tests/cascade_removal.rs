@@ -34,7 +34,7 @@ fn key(system: SystemId, sig: &str) -> SignatureKey {
 async fn claim(member: &Member, connection: ConnectionId, system: SystemId, sig: &str) {
     let sig_id = SigId::parse(sig).unwrap();
     member
-        .set_signature(
+        .add_signature(
             system,
             sig_id,
             ScanGroup::CosmicSignature,
@@ -242,7 +242,7 @@ async fn an_unclaimed_signature_starts_no_cascade_removal() {
     let (installation, member) = member(tmp.path()).await;
     member.connect(H, A, Timestamp(1)).await.unwrap();
     member
-        .set_signature(
+        .add_signature(
             A,
             SigId::parse("ABC-123").unwrap(),
             ScanGroup::CosmicSignature,
@@ -271,7 +271,7 @@ const D: SystemId = SystemId(31000005);
 /// Adds unclaimed signature `sig` in `system`.
 async fn unclaimed(member: &Member, system: SystemId, sig: &str) {
     member
-        .set_signature(
+        .add_signature(
             system,
             SigId::parse(sig).unwrap(),
             ScanGroup::CosmicSignature,
