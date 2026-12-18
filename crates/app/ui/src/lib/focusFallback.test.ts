@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { FocusFallback, fallbackTarget, nearestContainer, type FocusPage } from "./focusFallback";
+import {
+  FocusFallback,
+  fallbackTarget,
+  focusOnceShown,
+  nearestContainer,
+  type FocusPage,
+} from "./focusFallback";
 
 /** A stand-in for the few DOM properties the fallback reads. */
 interface FakeElement {
@@ -241,5 +247,70 @@ describe("nearestContainer", () => {
 
     panel.isConnected = false;
     expect(container.isConnected).toBe(false);
+  });
+});
+
+describe("focusOnceShown", () => {
+  /** Runs queued frames one at a time. */
+  function frames() {
+    const queue: (() => void)[] = [];
+    return {
+      frame: (run: () => void) => void queue.push(run),
+      next() {
+        queue.shift()?.();
+      },
+      get pending() {
+        return queue.length;
+      },
+    };
+  }
+
+  /** An element that takes focus only once shown, as a Svelte Flow card isn't until measured. */
+  function hidden(p: FakePage) {
+    const element = el("card", p);
+    let shown = false;
+    element.focus = () => {
+      if (shown) p.activeElement = element;
+    };
+    return { element, show: () => (shown = true) };
+  }
+
+  test("focuses an element as soon as it is there and can take focus", () => {
+    const p = page();
+    const f = frames();
+    const card = hidden(p);
+    let found: FakeElement | null = null;
+    focusOnceShown(() => found, p, f.frame);
+    f.next();
+    found = card.element;
+    f.next();
+    card.show();
+    f.next();
+    expect(p.activeElement).toBe(card.element);
+    expect(f.pending).toBe(0);
+  });
+
+  test("gives up after a while, so an element that never comes leaves no loop", () => {
+    const p = page();
+    const f = frames();
+    focusOnceShown(() => null, p, f.frame, 3);
+    f.next();
+    f.next();
+    f.next();
+    expect(f.pending).toBe(0);
+    expect(p.activeElement).toBe(p.body);
+  });
+
+  test("stops once the user has moved focus somewhere", () => {
+    const p = page();
+    const f = frames();
+    const card = hidden(p);
+    const field = el("field", p);
+    focusOnceShown(() => card.element, p, f.frame);
+    f.next();
+    field.focus();
+    card.show();
+    f.next();
+    expect(p.activeElement).toBe(field);
   });
 });
