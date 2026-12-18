@@ -22,7 +22,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN echo "refresh: $REFRESH" && apt-get update && apt-get install -y \
       libwebkit2gtk-4.1-dev build-essential curl wget file \
       libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-      xvfb webkitgtk-webdriver \
+      xvfb webkitgtk-webdriver dbus \
       ca-certificates rsync \
     && rm -rf /var/lib/apt/lists/*
 
