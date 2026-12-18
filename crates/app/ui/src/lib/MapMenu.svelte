@@ -1,48 +1,49 @@
 <script lang="ts">
-  // The header's Map menu (spec #131 §12.6): renaming the active map, and
-  // the shared switch "Import EVE-Scout connections" with when it last
-  // changed. Any member flips it for everyone; Rust retires and restores
-  // the imports.
+  // The header's Map menu (spec #316 §5): the map's name, edited in place,
+  // and the shared switch "Import EVE-Scout connections" with when it last
+  // changed. Any member renames the map or flips the switch for everyone;
+  // Rust retires and restores the imports. Switching it on applies at once;
+  // switching it off asks first (rule 10c), and has no undo.
   import { commands, type EveScoutImport, type MapEntry } from "./bindings";
+  import { switchAtOnce } from "./atOnce";
   import { clock, useClock } from "./clock.svelte";
   import DisclosureMenu from "./DisclosureMenu.svelte";
+  import EditableField from "./EditableField.svelte";
   import { switchText } from "./eveScout";
+  import FollowUpQuestion from "./FollowUpQuestion.svelte";
+  import { renameWith } from "./mapName";
   import { onMount } from "svelte";
 
   let {
     map,
     eveScoutImport,
-    onRename,
     onError,
   }: {
     /** The active map's entry in the `maps` topic. */
     map: MapEntry;
     /** The active map's switch, `null` until its view has arrived. */
     eveScoutImport: EveScoutImport | null;
-    onRename: () => void;
     onError: (e: unknown) => void;
   } = $props();
 
   let saving = $state(false);
 
   const changed = $derived(eveScoutImport ? switchText(eveScoutImport, clock.now) : null);
+  const pushedOn = () => eveScoutImport?.on ?? true;
 
   onMount(() => useClock());
 
-  function rename(close: () => void) {
-    close();
-    onRename();
-  }
-
-  async function setImport(on: boolean) {
-    saving = true;
-    try {
-      await commands.setEveScoutImport(map.map_id, on);
-    } catch (e) {
-      onError(e);
-    } finally {
-      saving = false;
+  /** The checkbox changed: on applies at once, off asks first. */
+  async function change(checkbox: HTMLInputElement, ask: () => void) {
+    if (!checkbox.checked) {
+      // It stays on until the question is answered.
+      checkbox.checked = true;
+      ask();
+      return;
     }
+    saving = true;
+    await switchAtOnce(checkbox, pushedOn, () => commands.setEveScoutImport(map.map_id, true), onError);
+    saving = false;
   }
 </script>
 
@@ -50,18 +51,36 @@
   {#snippet toggle(attrs)}
     <button {...attrs} class="map-button">Map</button>
   {/snippet}
-  {#snippet children(close)}
+  {#snippet children()}
+    {@const mapId = map.map_id}
     <div class="map-panel" role="region" aria-label="Map {map.name}">
-      <button class="rename" onclick={() => rename(close)} disabled={!map.arrived}>Rename…</button>
-      <label class="switch">
-        <input
-          type="checkbox"
-          checked={eveScoutImport?.on ?? true}
-          disabled={eveScoutImport === null || saving}
-          onchange={(e) => setImport(e.currentTarget.checked)}
+      {#key mapId}
+        <EditableField
+          label="Map name"
+          value={map.name}
+          unavailable={map.arrived ? null : "It can be renamed once the map has arrived."}
+          onCommit={renameWith((name) => commands.renameMap(mapId, name))}
         />
-        Import EVE-Scout connections
-      </label>
+      {/key}
+      <FollowUpQuestion
+        message="Switch off EVE-Scout for everyone?"
+        detail="Every imported connection leaves the map for all members."
+        verb="Switch off for everyone"
+        danger
+        onConfirm={() => commands.setEveScoutImport(mapId, false)}
+      >
+        {#snippet control(ask)}
+          <label class="switch">
+            <input
+              type="checkbox"
+              checked={pushedOn()}
+              disabled={eveScoutImport === null || saving}
+              onchange={(e) => change(e.currentTarget, ask)}
+            />
+            Import EVE-Scout connections
+          </label>
+        {/snippet}
+      </FollowUpQuestion>
       {#if changed}
         <p class="changed">{changed}</p>
       {/if}
@@ -77,8 +96,7 @@
     z-index: 10;
     display: grid;
     gap: 0.5rem;
-    justify-items: start;
-    width: max-content;
+    width: 20rem;
     max-width: calc(100vw - 2rem);
     padding: 0.75rem;
     border: 1px solid var(--border);
