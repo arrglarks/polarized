@@ -23,6 +23,8 @@ export function undoText(action: UndoAction): string {
       return `Pointed ${action.sig_id} at ${action.to}`;
     case "SetUnknown":
       return `Set ${action.sig_id} back to unknown`;
+    case "Kept":
+      return `Kept ${action.sig_id} as the hole to ${action.to}`;
     case "Unpinned":
       return `Unpinned ${action.system}`;
     case "DeletedSignatures":

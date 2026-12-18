@@ -290,8 +290,9 @@ impl<S: Sink> Shell<S> {
     /// previews the cascade removal from it that keeps the signature (in
     /// the view's `removal`, replacing any other), written by
     /// `confirm_removal` with the rest of the fix. Otherwise the losers are
-    /// un-claimed at once, as plain edits, with no preview and no toast.
-    /// Refuses a `keep` that doesn't claim the signature.
+    /// un-claimed at once, with no preview, and kept for undo ("Kept
+    /// ABC-123 as the hole to J123456", or with `null` "Set ABC-123 back
+    /// to unknown"). Refuses a `keep` that doesn't claim the signature.
     pub async fn resolve_conflict(
         &self,
         map_id: UiMapId,
@@ -315,11 +316,33 @@ impl<S: Sink> Shell<S> {
             .show_preview(&member, PendingRemoval::Conflict { key, keep })
             .await?
         {
-            Err(CascadeError::NotClaimed { .. }) => member
-                .resolve_conflict(key, keep, now())
-                .await?
-                .map(drop)
-                .map_err(cannot_remove),
+            Err(CascadeError::NotClaimed { .. }) => {
+                let removed = member
+                    .resolve_conflict(key, keep, now())
+                    .await?
+                    .map_err(cannot_remove)?;
+                if !removed.cleared_claims.is_empty() {
+                    let sig_id = key.sig_id.to_string();
+                    let action = match keep {
+                        Some(kept) => topic::UndoAction::Kept {
+                            sig_id,
+                            to: map_view::system_name(if kept.low() == key.system_id {
+                                kept.high()
+                            } else {
+                                kept.low()
+                            }),
+                        },
+                        None => topic::UndoAction::SetUnknown { sig_id },
+                    };
+                    self.model().keep_for_undo(
+                        self.sink(),
+                        member.map_id(),
+                        action,
+                        undo::Undoable::Removal(removed),
+                    );
+                }
+                Ok(())
+            }
             shown => shown.map_err(cannot_remove),
         }
     }
