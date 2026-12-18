@@ -19,6 +19,7 @@
   import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
   import FieldWarning from "./FieldWarning.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
+  import RemovalQuestion from "./RemovalQuestion.svelte";
   import SeenInGame from "./SeenInGame.svelte";
   import ValueSelect from "./ValueSelect.svelte";
   import {
@@ -295,14 +296,16 @@
   </ul>
 
   <section class="remove">
-    <button
-      class="danger"
-      onclick={() =>
-        run(() => commands.previewConnectionRemoval(mapId, line.id, null))}
-    >
-      Remove
-    </button>
-    <p class="hint">Shows on the map what goes with it before anything is removed.</p>
+    <RemovalQuestion trigger={{ kind: "Connection", connection: line.id }}>
+      {#snippet control()}
+        <button
+          class="danger"
+          onclick={() => run(() => commands.previewConnectionRemoval(mapId, line.id, null))}
+        >
+          Remove…
+        </button>
+      {/snippet}
+    </RemovalQuestion>
   </section>
 </aside>
 

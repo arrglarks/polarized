@@ -35,7 +35,12 @@
   onDestroy(menu.close);
 </script>
 
-<svelte:document onpointerdown={(e) => root && menu.pointerdown(e.target, root)} />
+<!-- Something asking inside (a cascade removal question) marks itself
+     `data-holds-open`: an outside press then leaves the menu open. -->
+<svelte:document
+  onpointerdown={(e) =>
+    root && menu.pointerdown(e.target, root, !!root.querySelector("[data-holds-open]"))}
+/>
 
 <!-- Esc on the menu's own element only, while focus is inside it (rule 16).
      Svelte's delegated onkeydown, not a native listener, so an inner layer's

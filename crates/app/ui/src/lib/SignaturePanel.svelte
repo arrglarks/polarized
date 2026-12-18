@@ -17,11 +17,12 @@
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import EditableField from "./EditableField.svelte";
   import { farEndText } from "./farEnd";
-  import { FocusFallback } from "./focusFallback";
+  import { FocusFallback, firstOf } from "./focusFallback";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
   import { commitSection, holdsDraft } from "./signatureSection";
   import LeadsToSearch from "./LeadsToSearch.svelte";
+  import RemovalQuestion from "./RemovalQuestion.svelte";
   import StagedFormBox from "./StagedFormBox.svelte";
   import { isExpired, rowKnown } from "./unknown";
   import { eolStageText } from "./wormhole";
@@ -190,7 +191,8 @@
   }
 
   /** The offer's Remove. With nothing it takes claimed, Rust deletes them
-   * at once with one undo; otherwise it previews the cascade removal. */
+   * at once with one undo; otherwise it previews the cascade removal, and
+   * its question takes the button's place. */
   function remove(event: Event, ids: string[]) {
     const offer = (event.currentTarget as HTMLElement).closest<HTMLElement>(".offer");
     if (offer) deleting(offer, {}, () => commands.removeSignatures(mapId, card.id, ids));
@@ -201,7 +203,8 @@
   let keeping = $state<Record<string, string>>({});
 
   /** Keeps one claim of a conflicted signature, or none (spec #100 §9.5).
-   * A founding claim that loses previews its cascade removal on the map. */
+   * A founding claim that loses previews its cascade removal, and its
+   * question takes Keep's place. */
   function resolve(event: SubmitEvent, sig: SignatureLine) {
     event.preventDefault();
     const keep = keeping[sig.sig_id] ?? sig.conflict[0].connection_id;
@@ -210,14 +213,32 @@
     );
   }
 
-  /** The × on a row. A claimed signature previews its cascade removal on
-   * the map; an unclaimed one is deleted at once with an undo (Rust
-   * decides which). */
+  /** The × on a row. A claimed signature previews its cascade removal,
+   * and its question takes the ×'s place; an unclaimed one is deleted at
+   * once with an undo (Rust decides which). */
   function removeOne(event: Event, sigId: string) {
     const row = (event.currentTarget as HTMLElement).closest("li");
     if (!row) return;
     const rows = { next: row.nextElementSibling, previous: row.previousElementSibling };
     deleting(row, rows, () => commands.removeSignature(mapId, card.id, sigId));
+  }
+
+  /** Each row's element, by sig ID. */
+  const rows: Record<string, HTMLElement> = $state({});
+
+  /** Where focus goes once a row's removal took the row: the × on the
+   * next row, the previous one, or else the heading (rule 21). */
+  function afterRow(sigId: string) {
+    const row = rows[sigId];
+    const x = (el: Element | null | undefined) =>
+      el?.querySelector<HTMLElement>("button.remove") ?? null;
+    const next = x(row?.nextElementSibling);
+    const previous = x(row?.previousElementSibling);
+    return firstOf(
+      () => next,
+      () => previous,
+      () => heading,
+    );
   }
 </script>
 
@@ -232,9 +253,17 @@
     <div class="offer" role="alert">
       <p>{offerText(card.offered_for_removal.length)}</p>
       <p class="ids">{card.offered_for_removal.join(", ")}</p>
-      <button class="danger" onclick={(e) => remove(e, card.offered_for_removal)}>
-        Remove
-      </button>
+      <RemovalQuestion
+        trigger={{ kind: "Paste", system: card.id }}
+        fallback={() => heading}
+        onOpen={() => fallback.cancel()}
+      >
+        {#snippet control()}
+          <button class="danger" onclick={(e) => remove(e, card.offered_for_removal)}>
+            Remove
+          </button>
+        {/snippet}
+      </RemovalQuestion>
     </div>
   {/if}
 
@@ -285,6 +314,7 @@
   <ul>
     {#each card.signatures as sig (sig.sig_id)}
       <li
+        bind:this={rows[sig.sig_id]}
         class:missing={card.offered_for_removal.includes(sig.sig_id)}
         class:expired={isExpired(sig, clock.now)}
         onmouseenter={() => outline(sig)}
@@ -340,16 +370,26 @@
                     founding={sig.far_end?.founding ?? false}
                     {run}
                     onDone={close}
+                    fallback={() =>
+                      rows[sig.sig_id]?.querySelector<HTMLElement>(".leads-to-toggle") ?? null}
                   />
                 </div>
               {/snippet}
             </DisclosureMenu>
           {/if}
-          <button
-            class="icon danger remove"
-            onclick={(e) => removeOne(e, sig.sig_id)}
-            aria-label="Remove {sig.sig_id}">×</button
+          <RemovalQuestion
+            trigger={{ kind: "Signature", system: card.id, sig_id: sig.sig_id }}
+            fallback={() => afterRow(sig.sig_id)}
+            onOpen={() => fallback.cancel()}
           >
+            {#snippet control()}
+              <button
+                class="icon danger remove"
+                onclick={(e) => removeOne(e, sig.sig_id)}
+                aria-label="Remove {sig.sig_id}">×</button
+              >
+            {/snippet}
+          </RemovalQuestion>
         </div>
         <EditableField
           label="Name of {sig.sig_id}"
@@ -391,7 +431,13 @@
               {/each}
               <option value="">Neither (unknown)</option>
             </select>
-            <button type="submit" class="primary">Keep</button>
+            <RemovalQuestion
+              trigger={{ kind: "Conflict", system: card.id, sig_id: sig.sig_id }}
+            >
+              {#snippet control()}
+                <button type="submit" class="primary">Keep</button>
+              {/snippet}
+            </RemovalQuestion>
           </form>
         {:else if sig.far_end}
           <div class="leads-to">{farEndText(sig.far_end)}</div>

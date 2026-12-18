@@ -254,6 +254,7 @@ describe("unknown systems", () => {
       keep: null,
       paste: null,
       repoint: null,
+      trigger: { kind: "Connection", connection: "1:2" },
     });
 
     expect(ghosts(nodes)[0].class).toBe("removing");
@@ -327,6 +328,7 @@ describe("withRemoval", () => {
       keep: null,
       paste: null,
       repoint: null,
+      trigger: { kind: "Connection", connection: "1:2" },
     });
 
     const node = (id: number) => classes(nodes.find((n) => n.id === String(id))!.class);
@@ -352,6 +354,7 @@ describe("withRemoval", () => {
         keep: null,
         paste: null,
         repoint: null,
+        trigger: { kind: "Connection", connection: "1:2" },
       });
     const id = `group:${NEXT}`;
 
@@ -379,6 +382,7 @@ describe("withRemoval", () => {
       keep: null,
       paste: null,
       repoint: null,
+      trigger: { kind: "Connection", connection: "1:2" },
     });
     const next = removing.nodes.find((n) => n.id === String(NEXT))!;
     expect(classes(next.class)).toEqual(["outlined", "removing"]);

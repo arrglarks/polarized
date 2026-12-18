@@ -43,15 +43,17 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
 
   // Re-pointing to Amarr previews J214534's removal first.
   await leadToFromRow(browser, "ABC-123", "Amarr");
-  const bar = await browser.$("[role=alertdialog][aria-label='Confirm removal']");
-  await bar.waitForDisplayed({ timeoutMsg: "re-pointing showed no removal preview" });
+  // Its question takes the search's place in the row (#337).
+  const bar = await row.$(".ask[role=group]");
+  await bar.waitForDisplayed({ timeoutMsg: "re-pointing showed no removal question" });
+  assert.match(await bar.getText(), /Point ABC-123 at Amarr\?/);
   assert.match(
     await bar.getText(),
     /Pointing ABC-123 at Amarr instead of J214534 hides 1 system and 1 connection/,
   );
   await fitView(browser);
   await app.shot("repoint-preview");
-  await (await bar.$("button=Remove")).click();
+  await (await bar.$("button=Point at Amarr")).click();
   await bar.waitForExist({ reverse: true });
   await waitForConnection(browser, JITA, AMARR, { via: VIA });
   await waitForConnection(browser, JITA, J214534, { via: VIA, gone: true });
@@ -83,8 +85,9 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   // "Unknown": the connection goes, and the ghost comes back.
   await openLeadsTo(browser, "ABC-123");
   await (await row.$("button=Unknown")).click();
-  await bar.waitForDisplayed({ timeoutMsg: "Unknown showed no removal preview" });
-  await (await bar.$("button=Remove")).click();
+  await bar.waitForDisplayed({ timeoutMsg: "Unknown showed no removal question" });
+  assert.match(await bar.getText(), /Set ABC-123 back to unknown\?/);
+  await (await bar.$("button=Set back to unknown")).click();
   await bar.waitForExist({ reverse: true });
   await waitForConnection(browser, JITA, J214534, { via: VIA, gone: true });
   await waitForCardGone(browser, J214534);

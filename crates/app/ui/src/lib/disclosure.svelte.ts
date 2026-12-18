@@ -93,9 +93,14 @@ export class Disclosure {
    * One on another menu's toggle is left to that toggle's click, which
    * opens its menu and so closes this one: closing on the press could move
    * that toggle (Leads to on the next row) from under the pointer before
-   * the click lands. */
-  pointerdown = (target: unknown, root: { contains(node: unknown): boolean }): void => {
-    if (!this.open || root.contains(target)) return;
+   * the click lands. While `held` (a cascade removal question asks in it,
+   * whose preview is on the map) it stays open. */
+  pointerdown = (
+    target: unknown,
+    root: { contains(node: unknown): boolean },
+    held = false,
+  ): void => {
+    if (!this.open || held || root.contains(target)) return;
     if ((target as Partial<Closest> | null)?.closest?.(MENU_TOGGLE)) return;
     this.close();
   };

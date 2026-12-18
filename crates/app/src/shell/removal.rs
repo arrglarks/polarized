@@ -138,10 +138,21 @@ impl PendingRemoval {
         Ok(chosen)
     }
 
-    /// How the undo toast words this removal once it wrote `removed`.
-    fn told(&self, removed: &Removed) -> topic::UndoAction {
+    /// How the undo toast words this removal once it wrote `removed`, or
+    /// `None` when it wrote nothing to undo. One that marked nothing but
+    /// deleted signatures (a paste's "Only the N taking no systems" with
+    /// only unclaimed ones) reads as deleting them.
+    fn told(&self, removed: &Removed) -> Option<topic::UndoAction> {
         use topic::UndoAction as Told;
-        match self {
+        if removed.marks.is_empty() {
+            let sig_ids: Vec<String> = removed
+                .signatures
+                .iter()
+                .map(|s| s.sig_id.to_string())
+                .collect();
+            return (!sig_ids.is_empty()).then_some(Told::DeletedSignatures { sig_ids });
+        }
+        Some(match self {
             Self::Repoint { key, repoint } => match repoint {
                 Repoint::To { target, .. } => Told::Pointed {
                     sig_id: key.sig_id.to_string(),
@@ -158,7 +169,7 @@ impl PendingRemoval {
                     connections: count(removed.connections_marked()),
                 }
             }
-        }
+        })
     }
 
     /// Writes the removal to `member`'s map, worked out from the map as it
@@ -327,8 +338,9 @@ impl<S: Sink> Shell<S> {
     /// peer's edit since the preview can't swap it for another. If the
     /// selected system is removed, the selection is cleared. What was
     /// written is kept for undo, and a [`Notice::Undoable`] carries its
-    /// token (see [`Shell::undo`]). A removal that marked nothing gets no
-    /// toast and leaves the older record.
+    /// token (see [`Shell::undo`]). One that marked nothing but deleted
+    /// signatures reads "Deleted signature ABC-123"; one that wrote nothing
+    /// gets no toast and leaves the older record.
     pub async fn confirm_removal(
         &self,
         map_id: UiMapId,
@@ -350,8 +362,7 @@ impl<S: Sink> Shell<S> {
         {
             model.selected.insert(id, Selection::Cleared);
         }
-        if !removed.marks.is_empty() {
-            let action = chosen.told(&removed);
+        if let Some(action) = chosen.told(&removed) {
             model.keep_for_undo(self.sink(), id, action, undo::Undoable::Removal(removed));
         }
         if model.active == Some(id) {

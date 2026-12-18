@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { PastePreview, PresenceEntry, RemovalPreview } from "./bindings";
-import { removalHeadline, removalNotes, sparingLabel } from "./removal";
+import {
+  chosenAlternative,
+  removalHeadline,
+  removalNotes,
+  removalQuestion,
+  sameTrigger,
+  sparingLabel,
+} from "./removal";
 
 const A = 1;
 const B = 2;
@@ -26,6 +33,7 @@ function preview(extra: Partial<RemovalPreview> = {}): RemovalPreview {
     keep: null,
     paste: null,
     repoint: null,
+    trigger: { kind: "Signature", system: A, sig_id: "ABC-123" },
     ...extra,
   };
 }
@@ -163,5 +171,109 @@ describe("removalNotes", () => {
       character("Cy", null),
     ]);
     expect(notes).toEqual(["J222914 stays alone, pinned", "Ana is inside J105443"]);
+  });
+});
+
+describe("removalQuestion", () => {
+  const ask = (p: RemovalPreview, characters: PresenceEntry[] = []) =>
+    removalQuestion(p, nameOf, characters);
+
+  test("asks with the verb what goes, and the preview is the second line", () => {
+    const q = ask(preview({ lone_pins: [P] }));
+    expect(q.message).toBe("Remove 2 systems?");
+    expect(q.detail).toBe(
+      "Removing ABC-123 (to J150401) hides 2 systems and 2 connections. J222914 stays alone, pinned.",
+    );
+    expect(q.verb).toBe("Remove");
+    expect(q.chips).toEqual([]);
+    expect(q.chosen).toBe("Remove");
+  });
+
+  test("a removal taking no system names the signature, or else the connection", () => {
+    const only = { systems: [], connections: [`${A}:${B}`] };
+    expect(ask(preview(only)).message).toBe("Remove ABC-123?");
+    expect(ask(preview({ ...only, sig_id: null })).message).toBe(
+      "Remove the connection to J150401?",
+    );
+  });
+
+  test("a repoint asks to point the signature, and Unknown to set it back", () => {
+    const to = ask(preview({ repoint: { to: C, to_name: "J105443" } }));
+    expect(to.message).toBe("Point ABC-123 at J105443?");
+    expect(to.verb).toBe("Point at J105443");
+    const unknown = ask(preview({ repoint: { to: null, to_name: null } }));
+    expect(unknown.message).toBe("Set ABC-123 back to unknown?");
+    expect(unknown.verb).toBe("Set back to unknown");
+  });
+
+  test("with no home reached, Keep chips choose the end and nothing is chosen at first", () => {
+    const asked = ask(preview({ keep: { ends: [A, B], kept: null }, systems: [] }));
+    expect(asked.message).toBe("Remove J123555 ↔ J150401?");
+    expect(asked.detail).toBe("Neither end reaches a home: keep one.");
+    expect(asked.chips).toEqual([
+      { label: "Keep J123555", choice: { Keep: A } },
+      { label: "Keep J150401", choice: { Keep: B } },
+    ]);
+    expect(asked.chosen).toBeNull();
+
+    const kept = ask(preview({ keep: { ends: [A, B], kept: A } }));
+    expect(kept.chosen).toEqual({ Keep: A });
+    expect(kept.message).toBe("Remove 2 systems?");
+    expect(kept.verb).toBe("Remove");
+  });
+
+  test("a paste offer that splits has its two chips, following the previewed scope", () => {
+    const paste = (scope: PastePreview["scope"]): PastePreview => ({
+      missing: ["ABC-123", "DEF-456"],
+      sparing: ["DEF-456"],
+      going: scope === "All" ? ["ABC-123", "DEF-456"] : ["DEF-456"],
+      scope,
+    });
+    const all = ask(preview({ sig_id: null, paste: paste("All") }));
+    expect(all.chips).toEqual([
+      { label: "All missing", choice: { Paste: "All" } },
+      { label: "Only DEF-456, taking no systems", choice: { Paste: "OnlySparing" } },
+    ]);
+    expect(all.chosen).toEqual({ Paste: "All" });
+    const only = ask(
+      preview({ sig_id: null, systems: [], connections: [], paste: paste("OnlySparing") }),
+    );
+    expect(only.chosen).toEqual({ Paste: "OnlySparing" });
+    expect(only.message).toBe("Remove 1 missing signature?");
+  });
+
+  test("a paste offer with no split has no chips", () => {
+    const p = preview({
+      sig_id: null,
+      paste: { missing: ["ABC-123"], sparing: null, going: ["ABC-123"], scope: "All" },
+    });
+    expect(ask(p).chips).toEqual([]);
+    expect(ask(p).chosen).toBe("Remove");
+  });
+});
+
+describe("chosenAlternative", () => {
+  const keep = removalQuestion(preview({ keep: { ends: [A, B], kept: A } }), nameOf, []);
+
+  test("a chip picked here wins over the preview until the preview catches up", () => {
+    expect(chosenAlternative(keep, { Keep: B })).toEqual({ Keep: B });
+    expect(chosenAlternative(keep, null)).toEqual({ Keep: A });
+  });
+
+  test("a pick the question no longer offers is dropped", () => {
+    expect(chosenAlternative(keep, { Paste: "All" })).toEqual({ Keep: A });
+    const plain = removalQuestion(preview(), nameOf, []);
+    expect(chosenAlternative(plain, { Keep: B })).toBe("Remove");
+  });
+});
+
+describe("sameTrigger", () => {
+  test("matches the same control only", () => {
+    const x = { kind: "Signature", system: A, sig_id: "ABC-123" } as const;
+    expect(sameTrigger(x, { ...x })).toBe(true);
+    expect(sameTrigger(x, { ...x, sig_id: "DEF-456" })).toBe(false);
+    expect(sameTrigger(x, { kind: "LeadsTo", system: A, sig_id: "ABC-123" })).toBe(false);
+    expect(sameTrigger({ kind: "Paste", system: A }, { kind: "Paste", system: A })).toBe(true);
+    expect(sameTrigger(x, null)).toBe(false);
   });
 });

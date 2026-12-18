@@ -8,8 +8,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    ConnectionPick, LeadsTo, MapView, Notice, RemovalChoice, RepointPreview, ScanGroup,
-    SignatureGroup, UiMapId, UndoAction,
+    ConnectionPick, LeadsTo, MapView, Notice, RemovalChoice, RemovalTrigger, RepointPreview,
+    ScanGroup, SignatureGroup, UiMapId, UndoAction,
 };
 use polarized_app::{Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -134,6 +134,14 @@ async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
     assert_eq!(preview.connection, founded(B));
     assert_eq!((preview.from, preview.to), (A, B));
     assert_eq!(preview.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(
+        preview.trigger,
+        RemovalTrigger::LeadsTo {
+            system: A,
+            sig_id: "ABC-123".into()
+        },
+        "the question shows on the row's Leads to"
+    );
     assert_eq!(preview.systems, vec![C, B], "ordered by ID");
     assert_eq!(
         preview.repoint,

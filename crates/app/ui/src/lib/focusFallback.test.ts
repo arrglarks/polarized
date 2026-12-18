@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   FocusFallback,
   fallbackTarget,
+  firstOf,
   focusOnceShown,
   nearestContainer,
   type FocusPage,
@@ -312,5 +313,31 @@ describe("focusOnceShown", () => {
     card.show();
     f.next();
     expect(p.activeElement).toBe(field);
+  });
+});
+
+describe("firstOf", () => {
+  test("focuses the first place on the page when focused, read then, not before", () => {
+    const p = page();
+    const panel = el("panel", p);
+    const card = el("card", p);
+    let found: FakeElement | null = null;
+    const place = firstOf(() => found, () => panel, () => card);
+
+    panel.isConnected = false;
+    expect(place.isConnected).toBe(true);
+    place.focus();
+    expect(p.activeElement).toBe(card);
+
+    found = el("later", p);
+    place.focus();
+    expect(p.activeElement).toBe(found);
+  });
+
+  test("is gone once every place is", () => {
+    const panel = el("panel");
+    const place = firstOf(() => panel, () => null);
+    panel.isConnected = false;
+    expect(place.isConnected).toBe(false);
   });
 });

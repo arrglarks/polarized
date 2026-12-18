@@ -1351,7 +1351,34 @@ export type RemovalPreview = {
 	 *  new system.
 	 */
 	repoint: RepointPreview | null,
+	/**
+	 *  The control that started it, where the UI asks the question (spec
+	 *  #316 §13). The chips' previews keep it.
+	 */
+	trigger: RemovalTrigger,
 };
+
+/**
+ *  The control that started a cascade removal: its question is attached
+ *  there, replacing it (spec #316 §13.1).
+ */
+export type RemovalTrigger = 
+/**
+ *  Remove… in the Connection panel of `connection` (as in
+ *  [`ConnectionLine::id`]).
+ */
+{ kind: "Connection"; connection: string } | 
+/**  The × on claimed signature `sig_id`'s row in `system`. */
+{ kind: "Signature"; system: number; sig_id: string } | 
+/**  Remove in the paste offer of `system`. */
+{ kind: "Paste"; system: number } | 
+/**
+ *  "Leads to" on founding signature `sig_id`'s row in `system`: another
+ *  system, or Unknown.
+ */
+{ kind: "LeadsTo"; system: number; sig_id: string } | 
+/**  Keep on conflicted signature `sig_id`'s row in `system`. */
+{ kind: "Conflict"; system: number; sig_id: string };
 
 /**  Where a founding signature leads once its removal is confirmed. */
 export type RepointPreview = {

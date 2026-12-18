@@ -75,6 +75,17 @@ describe("Disclosure", () => {
     expect(menu.open).toBe(false);
   });
 
+  test("a click outside leaves it open while something in it holds it, as a removal question", () => {
+    // The map shows the question's preview: looking at it, or panning,
+    // neither confirms nor cancels the question.
+    const menu = new Disclosure(new OnlyOne());
+    menu.toggle();
+    menu.pointerdown("outside", root, true);
+    expect(menu.open).toBe(true);
+    menu.pointerdown("outside", root, false);
+    expect(menu.open).toBe(false);
+  });
+
   test("a press on another menu's toggle is left to its click, which opens that menu instead", () => {
     // Closing on the press could move that toggle (Leads to on the next
     // signature row) from under the pointer before the click lands.
