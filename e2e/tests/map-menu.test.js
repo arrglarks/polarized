@@ -83,7 +83,8 @@ sharedTest("the Map menu renames in place and asks before switching EVE-Scout of
   const nameA = await openMapName(ba);
   // Typed away key by key: WebKit's clearValue fires no input event.
   await nameA.click();
-  await ba.keys(["End", ...Array("Ops chain".length).fill("Backspace")]);
+  await ba.keys("End");
+  for (let i = 0; i < "Ops chain".length; i++) await ba.keys("Backspace");
   assert.equal(await nameA.getValue(), "");
   await (await mapMenuToggle(ba)).click();
   const error = await ba.$(`//p[@role="alert" and normalize-space(.)="The name can't be empty."]`);
