@@ -356,6 +356,22 @@
             >
               Leads to
             </button>
+            {#if naming === sig.sig_id}
+              <!-- Next to its toggle, so Tab goes in from it; drawn under the
+                   row. The keys belong to the search; Esc it leaves closes
+                   Leads to. -->
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div class="leads-to-search" data-leads-to={sig.sig_id} onkeydown={leadsToKey}>
+                <LeadsToSearch
+                  {mapId}
+                  system={card.id}
+                  sigId={sig.sig_id}
+                  founding={sig.far_end?.founding ?? false}
+                  {run}
+                  onDone={() => (naming = null)}
+                />
+              </div>
+            {/if}
           {/if}
           <button
             class="icon danger remove"
@@ -411,20 +427,6 @@
           <!-- What is known of its wormhole, kept once it expires (#260). -->
           {@const known = rowKnown(sig)}
           {#if known !== null}<div class="leads-to">{known}</div>{/if}
-        {/if}
-        {#if sig.can_lead_to && naming === sig.sig_id}
-          <!-- The keys belong to the search; Esc it leaves closes Leads to. -->
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="leads-to-search" data-leads-to={sig.sig_id} onkeydown={leadsToKey}>
-            <LeadsToSearch
-              {mapId}
-              system={card.id}
-              sigId={sig.sig_id}
-              founding={sig.far_end?.founding ?? false}
-              {run}
-              onDone={() => (naming = null)}
-            />
-          </div>
         {/if}
       </li>
     {/each}
@@ -524,6 +526,7 @@
 
   .row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.4rem;
   }
@@ -535,6 +538,15 @@
 
   .spacer {
     flex: 1;
+  }
+
+  /* Leads to's popover: after its toggle in Tab order, on a line of its
+     own under the row. */
+  .leads-to-search {
+    order: 1;
+    flex-basis: 100%;
+    display: grid;
+    gap: 0.3rem;
   }
 
   /* Variant B of the prototype (#299): quiet selects that read as text
