@@ -211,11 +211,14 @@
     row?.querySelector<HTMLElement>("button.leads-to-toggle")?.focus();
   }
 
-  /** A press outside the open Leads to closes it, without moving focus. */
+  /** A press outside the open Leads to closes it, without moving focus.
+   * Another row's toggle is left to its click, which opens that row's in
+   * its place: closing this one first would move that toggle away from
+   * under the pointer before the click lands. */
   function pointerDown(event: PointerEvent) {
     if (naming === null) return;
     const inside = (event.target as Element | null)?.closest?.("[data-leads-to]");
-    if (inside?.getAttribute("data-leads-to") !== naming) naming = null;
+    if (!inside) naming = null;
   }
 
   /** The fix's pick on each conflicted row, by sig ID: a claimant's
