@@ -1,70 +1,68 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { events, type Notice } from "./bindings";
-  import { noticeText } from "./paste";
+  // Draws the window's notices (`noticeList.svelte.ts`) where it is placed: in
+  // the map area's bottom stack, above the undo toast, or at the bottom of
+  // the window when no map shows. Its container positions it.
+  import { tick } from "svelte";
+  import { canvas, FocusFallback } from "./focusFallback";
+  import { notices } from "./noticeList.svelte";
 
-  type Shown = { id: number; text: string; info: boolean };
+  let list = $state<HTMLUListElement>();
+  const fallback = new FocusFallback();
 
-  let shown = $state<Shown[]>([]);
-  let next = 0;
-
-  /** How long good news stays up. */
-  const INFO_MS = 6000;
-
-  /** Shows a notice; the app can also call this for its own failures. */
-  export function show(message: string, info = false) {
-    shown = [...shown, { id: next++, text: message, info }];
-    // Good news goes away by itself; problems stay until dismissed.
-    if (info) {
-      const id = next - 1;
-      setTimeout(() => dismiss(id), INFO_MS);
-    }
+  /** Plans where focus goes if `item` has it as it leaves (rule 21): the
+   * next notice's ×, the previous one's, or else the canvas. */
+  function leaving(item: HTMLElement) {
+    const dismissOf = (li: Element | null) => li?.querySelector<HTMLElement>("button") ?? null;
+    fallback.leaving(item, {
+      next: dismissOf(item.nextElementSibling),
+      previous: dismissOf(item.previousElementSibling),
+      openerContainer: canvas(),
+    });
   }
 
-  function received(notice: Notice) {
-    // The undo toast shows these.
-    if (notice.kind === "Removed") return;
-    show(noticeText(notice), notice.kind === "PasteAccepted");
+  async function dismiss(id: number) {
+    const item = list?.querySelector<HTMLElement>(`[data-notice="${id}"]`);
+    if (item) leaving(item);
+    notices.dismiss(id);
+    await tick();
+    fallback.settle();
   }
 
-  function dismiss(id: number) {
-    shown = shown.filter((n) => n.id !== id);
-  }
-
-  // Notices are one-off events, not a topic: there is nothing to `get`.
-  onMount(() => {
-    let stop: (() => void) | undefined;
-    let stopped = false;
-    events.notice
-      .listen(({ payload }) => received(payload))
-      .then((unlisten) => (stopped ? unlisten() : (stop = unlisten)));
-    return () => {
-      stopped = true;
-      stop?.();
-    };
+  // Good news goes by itself: if it had focus, focus moves on too.
+  $effect.pre(() => {
+    void notices.shown;
+    const active = document.activeElement;
+    const item = [...(list?.children ?? [])].find((li) => li.contains(active));
+    if (item instanceof HTMLElement) leaving(item);
+  });
+  $effect(() => {
+    void notices.shown;
+    fallback.settle();
   });
 </script>
 
-<ul class="notices" aria-live="polite">
-  {#each shown as notice (notice.id)}
-    <li class:info={notice.info}>
+<ul class="notices" aria-live="polite" bind:this={list}>
+  {#each notices.shown as notice (notice.id)}
+    <li class:info={notice.info} data-notice={notice.id}>
       <span>{notice.text}</span>
-      <button onclick={() => dismiss(notice.id)} aria-label="Dismiss">×</button>
+      <button class="icon" onclick={() => dismiss(notice.id)} aria-label="Dismiss">×</button>
     </li>
   {/each}
 </ul>
 
 <style>
   .notices {
-    position: fixed;
-    right: 1rem;
-    bottom: 1rem;
     display: grid;
     gap: 0.5rem;
     margin: 0;
     padding: 0;
     list-style: none;
-    max-width: min(28rem, calc(100vw - 2rem));
+    width: min(28rem, 100%);
+  }
+
+  /* Apart from the undo toast below it, if one shows. */
+  li:last-child {
+    margin-bottom: 0.5rem;
   }
 
   li {
@@ -84,11 +82,5 @@
 
   span {
     flex: 1;
-  }
-
-  button {
-    border: none;
-    padding: 0 0.25rem;
-    background: none;
   }
 </style>

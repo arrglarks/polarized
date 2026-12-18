@@ -1,20 +1,20 @@
 <script lang="ts">
-  // "Leads to" (spec #100 §5): names the system a wormhole signature leads
-  // to. Rust claims it onto the one connection there whose end is open, or
-  // adds a new hole; with several open ends, the member picks here. On a
+  // "Leads to" (spec #100 §5; spec #316 §17): names the system a wormhole
+  // signature leads to, with the system search labelled "Leads to". Rust
+  // claims it onto the one connection there whose end is open, or adds a
+  // new hole. With several open ends, a follow-up question asks which, in
+  // the search's place: each hole and "A new hole" are list options, and
+  // picking one answers it; Esc or Cancel returns to the search. On a
   // founding signature (spec #100 §8), naming another system or "Unknown"
-  // previews the cascade removal of its connection on the map instead, and
-  // Remove in the bar over the map writes it.
-  import {
-    commands,
-    type ConnectionPick,
-    type LeadsTo,
-    type MapId,
-    type OpenConnection,
-    type SystemHit,
-  } from "./bindings";
+  // previews the cascade removal of its connection instead: its question
+  // (spec #316 §13) takes the search's place, and its verb writes it.
+  import { commands, type ConnectionPick, type LeadsTo, type MapId, type SystemHit } from "./bindings";
   import { clock } from "./clock.svelte";
-  import { openConnectionText } from "./leadsTo";
+  import type { Focusable } from "./focusFallback";
+  import FollowUpQuestion from "./FollowUpQuestion.svelte";
+  import { FollowUp } from "./followUp.svelte";
+  import { holeChoices, whichHoleQuestion, type HoleChoice } from "./leadsTo";
+  import RemovalQuestion from "./RemovalQuestion.svelte";
   import SystemSearch from "./SystemSearch.svelte";
 
   let {
@@ -24,6 +24,7 @@
     founding = false,
     run,
     onDone,
+    fallback,
   }: {
     mapId: MapId;
     /** The system the signature is in. */
@@ -33,100 +34,121 @@
      * "Unknown" here too. */
     founding?: boolean;
     /** Runs an edit, showing its error if it fails. */
-    run: (edit: () => Promise<unknown>) => Promise<void>;
+    run: (edit: () => Promise<unknown>) => Promise<unknown>;
     /** Called once the signature leads somewhere, or its correction is
-     * previewed on the map. */
+     * confirmed. */
     onDone?: () => void;
+    /** Where focus goes once the search has closed after an answer. */
+    fallback?: () => Focusable | null | undefined;
   } = $props();
 
-  /** The named system and its open connections, while the member picks. */
-  let choosing = $state<{ target: SystemHit; connections: OpenConnection[] } | null>(null);
+  /** The named system and its open holes, while the question asks which. */
+  let choosing = $state<{ target: SystemHit; choices: HoleChoice[] } | null>(null);
+  const which = new FollowUp();
+  let follow = $state<ReturnType<typeof FollowUpQuestion>>();
+  /** What the last option picked did: only a claim closes the search. A
+   * correction's removal question opens in the search's place instead. */
+  let chosen: LeadsTo["kind"] | null = null;
 
-  async function name(target: SystemHit, pick: ConnectionPick) {
+  const afterwards: Focusable = {
+    get isConnected() {
+      return !!fallback?.()?.isConnected;
+    },
+    focus: (options) => fallback?.()?.focus(options),
+  };
+
+  function leadTo(target: SystemHit, pick: ConnectionPick) {
+    return commands.leadTo(mapId, system, sigId, target.id, pick);
+  }
+
+  /** A pick in the search. A founding signature's correction opens its
+   * removal question, through Rust's preview. */
+  async function name(target: SystemHit) {
     const answer: { outcome?: LeadsTo } = {};
     await run(async () => {
-      answer.outcome = await commands.leadTo(
-        mapId,
-        system,
-        sigId,
-        target.id,
-        pick,
-      );
+      answer.outcome = await leadTo(target, { kind: "Decide" });
     });
     const outcome = answer.outcome;
-    if (outcome === undefined) return;
+    if (outcome?.kind === "Choose") ask(target, outcome.connections);
+    else if (outcome?.kind === "Done") onDone?.();
+  }
+
+  function ask(target: SystemHit, holes: Parameters<typeof holeChoices>[0]) {
+    choosing = { target, choices: holeChoices(holes, clock.now) };
+    follow?.open();
+  }
+
+  /** A list option: answers the question with that hole. If the holes
+   * changed meanwhile, it stays open with the new ones. */
+  async function choose(pick: ConnectionPick) {
+    const target = choosing?.target;
+    if (!target) return;
+    const outcome = await leadTo(target, pick);
+    chosen = outcome.kind;
     if (outcome.kind === "Choose") {
-      choosing = { target, connections: outcome.connections };
-    } else {
-      choosing = null;
-      onDone?.();
+      choosing = { target, choices: holeChoices(outcome.connections, clock.now) };
+      throw new Error(`The open holes to ${target.name} changed. Pick again.`);
     }
   }
 
-  async function unknown() {
-    let ok = false;
-    await run(async () => {
-      await commands.leadToUnknown(mapId, system, sigId);
-      ok = true;
-    });
-    if (ok) onDone?.();
+  /** Only a founding signature offers it: it previews its correction,
+   * whose question opens in the search's place. */
+  function unknown() {
+    run(() => commands.leadToUnknown(mapId, system, sigId));
   }
 </script>
 
-{#if choosing === null}
-  <SystemSearch
-    placeholder="Leads to which system?"
-    actionLabel="Leads here"
-    quickPicks
-    search={(q) => commands.searchLeadsTo(mapId, system, q)}
-    onPick={(hit) => name(hit, { kind: "Decide" })}
-  />
-  {#if founding}
-    <button class="unknown" onclick={unknown}>Unknown</button>
-  {/if}
-{:else}
-  {@const target = choosing.target}
-  <div class="choose" role="group" aria-label="Which hole to {target.name}?">
-    <p>Which hole to {target.name}?</p>
-    {#each choosing.connections as hole (hole.connection_id)}
-      <button
-        onclick={() =>
-          name(target, { kind: "Existing", connection_id: hole.connection_id })}
+<RemovalQuestion
+  trigger={{ kind: "LeadsTo", system, sig_id: sigId }}
+  {fallback}
+  onAnswered={onDone}
+>
+  {#snippet control()}
+    <!-- While it asks which hole, a Leads to menu stays open on an outside
+         press: the user may be looking at the holes on the map. -->
+    <div class="which" data-holds-open={which.asking || undefined}>
+      <FollowUpQuestion
+        bind:this={follow}
+        question={which}
+        message={choosing ? whichHoleQuestion(choosing.target.name) : ""}
+        onAnswered={() => chosen === "Done" && onDone?.()}
+        fallback={afterwards}
       >
-        {openConnectionText(hole, clock.now)}
-      </button>
-    {/each}
-    <button onclick={() => name(target, { kind: "New" })}>A new hole</button>
-    <button class="cancel" onclick={() => (choosing = null)}>Cancel</button>
-  </div>
-{/if}
+        {#snippet control()}
+          <SystemSearch
+            label="Leads to"
+            quickPicks
+            search={(q) => commands.searchLeadsTo(mapId, system, q)}
+            onPick={name}
+          />
+          {#if founding}
+            <button class="unknown" onclick={unknown}>Unknown</button>
+          {/if}
+        {/snippet}
+        {#snippet answers(answer)}
+          <div class="options" role="listbox" aria-label="Holes">
+            {#each choosing?.choices ?? [] as choice, i (i)}
+              <button
+                type="button"
+                class="option"
+                role="option"
+                aria-selected="false"
+                onclick={() => answer(() => choose(choice.pick))}>{choice.label}</button
+              >
+            {/each}
+          </div>
+        {/snippet}
+      </FollowUpQuestion>
+    </div>
+  {/snippet}
+</RemovalQuestion>
 
 <style>
-  .choose {
-    display: grid;
-    gap: 0.3rem;
-    padding: 0.4rem 0.5rem;
-    border: 1px solid var(--border);
-    border-left: 4px solid var(--accent);
-    border-radius: 6px;
-    background: var(--bg);
-    font-size: 0.9rem;
-  }
-
-  .choose p {
-    margin: 0;
-  }
-
-  .choose button {
-    text-align: left;
+  .which {
+    display: contents;
   }
 
   .unknown {
     justify-self: start;
-  }
-
-  .choose .cancel {
-    justify-self: start;
-    color: var(--muted);
   }
 </style>

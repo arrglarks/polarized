@@ -97,8 +97,10 @@ export const commands = {
 	pinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_system", { mapId, systemId }, options),
 	/**  Unpins `system_id`. */
 	unpinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("unpin_system", { mapId, systemId }, options),
-	/**  Sets a system's label and notes; blank or `null` clears them. */
-	setLabelAndNotes: (mapId: MapId, systemId: number, label: string | null, notes: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_label_and_notes", { mapId, systemId, label, notes }, options),
+	/**  Sets a system's label, leaving its notes; blank or `null` clears it. */
+	setLabel: (mapId: MapId, systemId: number, label: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_label", { mapId, systemId, label }, options),
+	/**  Sets a system's notes, leaving its label; blank or `null` clears them. */
+	setNotes: (mapId: MapId, systemId: number, notes: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_notes", { mapId, systemId, notes }, options),
 	/**  Connects two systems, adding either to the map if needed. */
 	connect: (mapId: MapId, a: number, b: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("connect", { mapId, a, b }, options),
 	/**  Solar systems whose name starts with `query`. */
@@ -142,10 +144,19 @@ export const commands = {
 	 */
 	pasteScan: (mapId: MapId, systemId: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("paste_scan", { mapId, systemId, text }, options),
 	/**
-	 *  Adds a signature by hand, or sets the scan group, group and name of an
-	 *  existing one. A blank name clears it.
+	 *  Adds a new signature by hand ("Add signature"). A blank name is none.
+	 *  An ID the system already has is refused with a message to show.
 	 */
-	setSignature: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, group: SignatureGroup, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature", { mapId, systemId, sigId, scanGroup, group, name }, options),
+	addSignature: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, group: SignatureGroup, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_signature", { mapId, systemId, sigId, scanGroup, group, name }, options),
+	/**  Sets the scan group of an existing signature, and nothing else of it. */
+	setSignatureScanGroup: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_scan_group", { mapId, systemId, sigId, scanGroup }, options),
+	/**  Sets the group of an existing signature, and nothing else of it. */
+	setSignatureGroup: (mapId: MapId, systemId: number, sigId: string, group: SignatureGroup, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_group", { mapId, systemId, sigId, group }, options),
+	/**
+	 *  Sets the name of an existing signature, and nothing else of it. Blank
+	 *  or `null` clears it.
+	 */
+	setSignatureName: (mapId: MapId, systemId: number, sigId: string, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_name", { mapId, systemId, sigId, name }, options),
 	/**
 	 *  Remove in a paste's offer to remove these missing signatures from a
 	 *  system. If any is claimed, it previews the cascade removal of what they
@@ -239,15 +250,19 @@ export const commands = {
 	removeSignature: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signature", { mapId, systemId, sigId }, options),
 	/**  Drops the map's removal preview, writing nothing. */
 	cancelRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_removal", { mapId }, options),
-	/**  Confirms the map's previewed removal, in one commit. */
-	confirmRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId }, options),
 	/**
-	 *  Undoes the confirmed removal whose `Removed` notice carried `map_id` and
-	 *  `token`, in one commit. Refused once the token has stopped working:
-	 *  after its toast closed, a newer removal, a switch of the active map, or
-	 *  a new epoch.
+	 *  Confirms the map's previewed removal with the alternative `choice`
+	 *  names, in one commit. Refused, writing nothing, if the map no longer
+	 *  offers that alternative.
 	 */
-	undoRemoval: (mapId: MapId, token: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("undo_removal", { mapId, token }, options),
+	confirmRemoval: (mapId: MapId, choice: RemovalChoice, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId, choice }, options),
+	/**
+	 *  Undoes the action whose `Undoable` notice carried `map_id` and `token`,
+	 *  in one commit. Refused once the token has stopped working: after its
+	 *  toast closed, a newer undoable action, a switch of the active map, or a
+	 *  new epoch.
+	 */
+	undo: (mapId: MapId, token: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("undo", { mapId, token }, options),
 	/**
 	 *  The undo toast for `map_id` and `token` closed without Undo: the token
 	 *  stops working.
@@ -1007,18 +1022,13 @@ missing: string[] } |
  */
 { kind: "PasteIgnored"; reason: string } | 
 /**
- *  This installation confirmed a cascade removal that wrote marks
- *  (#84 §7). The UI shows the undo toast; its Undo calls
- *  `undo_removal(map_id, token)`, and closing it without Undo calls
+ *  This installation did an undoable action (ADR 0016 rules 12–14): the
+ *  UI shows the undo toast, worded from `action`. Its Undo calls
+ *  `undo(map_id, token)`, and closing it without Undo calls
  *  `forget_undo(map_id, token)`. The token stops working then, or after
- *  a newer removal, a switch of the active map, or a new epoch.
+ *  a newer undoable action, a switch of the active map, or a new epoch.
  */
-{ kind: "Removed"; map_id: MapId; token: number; 
-/**
- *  How many systems and connections were marked removed, the
- *  starting connection included.
- */
-systems: number; connections: number } | 
+{ kind: "Undoable"; map_id: MapId; token: number; action: UndoAction } | 
 /**
  *  A gated map was created. No character is switched on for it, so it
  *  can't sync until the user switches one on in Characters.
@@ -1279,6 +1289,22 @@ export type PromptQuestion =
 "HoleTo";
 
 /**
+ *  The alternative a confirmed cascade removal takes (spec #316 §3.5): what
+ *  the question's chosen chip names. Rust confirms exactly this one, and
+ *  refuses it, writing nothing, if the map no longer offers it.
+ */
+export type RemovalChoice = 
+/**
+ *  The removal as previewed when there is nothing to choose. On a
+ *  paste's offer, the same as `Paste("All")`.
+ */
+"Remove" | 
+/**  "Keep ‹A›": neither end reaches a home, and this end stays. */
+({ Keep: number }) & { Paste?: never } | 
+/**  A paste's offer: "All missing" or "Only the N taking no systems". */
+({ Paste: PasteScope }) & { Keep?: never };
+
+/**
  *  What a cascade removal would take, worked out from the map as it is now.
  *  It is re-worked on every push, so it stays true to the map until the
  *  user confirms or cancels.
@@ -1325,7 +1351,34 @@ export type RemovalPreview = {
 	 *  new system.
 	 */
 	repoint: RepointPreview | null,
+	/**
+	 *  The control that started it, where the UI asks the question (spec
+	 *  #316 §13). The chips' previews keep it.
+	 */
+	trigger: RemovalTrigger,
 };
+
+/**
+ *  The control that started a cascade removal: its question is attached
+ *  there, replacing it (spec #316 §13.1).
+ */
+export type RemovalTrigger = 
+/**
+ *  Remove… in the Connection panel of `connection` (as in
+ *  [`ConnectionLine::id`]).
+ */
+{ kind: "Connection"; connection: string } | 
+/**  The × on claimed signature `sig_id`'s row in `system`. */
+{ kind: "Signature"; system: number; sig_id: string } | 
+/**  Remove in the paste offer of `system`. */
+{ kind: "Paste"; system: number } | 
+/**
+ *  "Leads to" on founding signature `sig_id`'s row in `system`: another
+ *  system, or Unknown.
+ */
+{ kind: "LeadsTo"; system: number; sig_id: string } | 
+/**  Keep on conflicted signature `sig_id`'s row in `system`. */
+{ kind: "Conflict"; system: number; sig_id: string };
 
 /**  Where a founding signature leads once its removal is confirmed. */
 export type RepointPreview = {
@@ -1569,6 +1622,56 @@ export type TorState =
 { kind: "Ready" } | 
 /**  The last attempt failed; the next one starts at `retrying_at`. */
 { kind: "Failed"; retrying_at: UtcMillis };
+
+/**
+ *  What an undoable action did, as its undo toast words it: past tense,
+ *  verb first (spec #316 §3.1). One variant per kind of toast.
+ */
+export type UndoAction = 
+/**
+ *  A confirmed cascade removal marked these removed, the starting
+ *  connection included: "Removed 4 systems".
+ */
+{ kind: "Removed"; systems: number; connections: number } | 
+/**
+ *  A founding signature's "Leads to", confirmed: signature `sig_id` now
+ *  leads to the system named `to`: "Pointed ABC-123 at J123456".
+ */
+{ kind: "Pointed"; sig_id: string; to: string } | 
+/**
+ *  A founding signature's "Unknown", confirmed: "Set ABC-123 back to
+ *  unknown".
+ */
+{ kind: "SetUnknown"; sig_id: string } | 
+/**
+ *  A conflict's Keep that un-claimed only plain claims (no founding
+ *  one lost): signature `sig_id` is now the hole to the system named
+ *  `to`: "Kept ABC-123 as the hole to J123456". Keeping none of them
+ *  reads as [`SetUnknown`](Self::SetUnknown).
+ */
+{ kind: "Kept"; sig_id: string; to: string } | 
+/**
+ *  An Unpin took the system named `system` off the view: "Unpinned
+ *  Jita".
+ */
+{ kind: "Unpinned"; system: string } | 
+/**
+ *  Unclaimed signatures deleted at once, by the × on a row or a paste
+ *  offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
+ */
+{ kind: "DeletedSignatures"; sig_ids: string[] } | 
+/**
+ *  Mass reduced or Mass critical, seen in game (#336), `reported_on`
+ *  a connection, by its ends' names ("Jita → J123456"), or on a
+ *  signature's wormhole, by the signature's ID ("ABC-123"): "Reported
+ *  Jita → J123456 mass critical".
+ */
+{ kind: "ReportedMass"; reported_on: string; mass: MassState } | 
+/**
+ *  Collapsed, seen in game (#336), on `connection`, by its ends' names
+ *  ("Jita → J123456"): "Marked Jita → J123456 collapsed".
+ */
+{ kind: "MarkedCollapsed"; connection: string };
 
 /**
  *  An unknown system: the far side of an unclaimed wormhole signature,

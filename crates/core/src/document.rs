@@ -130,6 +130,20 @@ pub struct MapState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkOp(ObjId);
 
+/// One field a Seen in game report wrote (#336): enough for
+/// [`MapDocument::undo_report`] to put back what the field held before.
+/// Opaque: only the document can compare it with what the field holds now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReportWritten {
+    epoch: Epoch,
+    obj: ObjId,
+    key: String,
+    /// The op that wrote the report.
+    op: ObjId,
+    /// What the field held before, if anything.
+    was: Option<ScalarValue>,
+}
+
 /// The fields of a removed connection that adding it again cleared or
 /// overwrote, as they were before (see [`AddedConnection`]). Opaque: only
 /// the document can write them back.
@@ -435,6 +449,15 @@ pub struct MapDocument {
     doc: AutoCommit,
 }
 
+/// What an Unpin wrote, for its undo (ADR 0016 rule 13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unpinned {
+    /// The epoch it was written in; undo is refused in another.
+    pub epoch: Epoch,
+    /// The system that was unpinned.
+    pub system: SystemId,
+}
+
 impl MapDocument {
     /// Creates a new map named `name`, in a fresh random epoch with `seq` 0.
     ///
@@ -651,6 +674,33 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Unpins `system`, which must be on the map, returning what
+    /// [`MapDocument::undo_unpin`] needs to pin it back.
+    pub fn unpin(&mut self, system: SystemId) -> Result<Unpinned, EditError> {
+        self.set_pinned(system, false)?;
+        Ok(Unpinned {
+            epoch: self.id.epoch,
+            system,
+        })
+    }
+
+    /// Pins back the system `unpinned` took the pin off, if it is still on
+    /// the map, not removed and unpinned: a pin or removal written since is
+    /// left as it is, and then nothing is written (ADR 0016 rule 13).
+    /// Refused with [`EditError::OtherEpoch`] in another epoch.
+    pub fn undo_unpin(&mut self, unpinned: &Unpinned) -> Result<(), EditError> {
+        if unpinned.epoch != self.id.epoch {
+            return Err(EditError::OtherEpoch);
+        }
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        match state.systems.get(&unpinned.system) {
+            Some(s) if !s.pinned && s.removed_at.is_none() => {
+                self.set_pinned(unpinned.system, true)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Adds the connection between `a` and `b`, which must both be on the map.
     ///
     /// The connection's ID doesn't depend on direction, so adding it again,
@@ -826,27 +876,37 @@ impl MapDocument {
     }
 
     /// Records that this member saw the connection's mass at `mass` at `at`.
+    /// It replaces any mass report. Returns what it wrote, for
+    /// [`MapDocument::undo_report`].
     pub fn report_mass(
         &mut self,
         id: ConnectionId,
         mass: MassState,
         at: Timestamp,
-    ) -> Result<(), EditError> {
+    ) -> Result<Option<ReportWritten>, EditError> {
         let connections = self.require_connection(id)?;
         let report = encode_report(Some(mass_byte(mass)), at, &self.actor_id());
-        self.put_if_changed(&connections, &format!("{id}/mass"), report);
-        Ok(())
+        Ok(self.put_report(&connections, &format!("{id}/mass"), report))
     }
 
     /// Marks the connection collapsed, as seen by this member at `at`.
     ///
-    /// Written once: marking an already collapsed connection changes nothing.
-    /// The connection stays on the map; only a re-base prunes it (ADR 0002).
-    pub fn mark_collapsed(&mut self, id: ConnectionId, at: Timestamp) -> Result<(), EditError> {
+    /// Written once: marking an already collapsed connection changes nothing
+    /// and returns `None`. The connection stays on the map; only a re-base
+    /// prunes it (ADR 0002). Its size and reports are hidden, not cleared,
+    /// so [`MapDocument::undo_report`] with what it returns brings them back.
+    pub fn mark_collapsed(
+        &mut self,
+        id: ConnectionId,
+        at: Timestamp,
+    ) -> Result<Option<ReportWritten>, EditError> {
         let connections = self.require_connection(id)?;
+        let key = format!("{id}/collapsed");
+        if self.reader().scalar(&connections, &key).is_some() {
+            return Ok(None);
+        }
         let report = encode_report(None, at, &self.actor_id());
-        self.put_once(&connections, &format!("{id}/collapsed"), report);
-        Ok(())
+        Ok(self.put_report(&connections, &key, report))
     }
 
     /// Marks a system on the map removed at `at` (ADR 0011). It stays in the
@@ -1154,6 +1214,36 @@ impl MapDocument {
         Ok(Ok(removed))
     }
 
+    /// Undoes a Seen in game report (#336): the mass report or collapsed
+    /// mark `written` goes, and the older report it replaced comes back,
+    /// only if the field still holds exactly what the report wrote (rule
+    /// 13). A report written over it since, here or by a peer, stays and
+    /// nothing is written. A record from another epoch is refused with
+    /// [`EditError::OtherEpoch`].
+    pub fn undo_report(&mut self, written: &ReportWritten) -> Result<(), EditError> {
+        if written.epoch != self.id.epoch {
+            return Err(EditError::OtherEpoch);
+        }
+        let held = self
+            .doc
+            .get_all(&written.obj, written.key.as_str())
+            .expect("reading an existing map can't fail");
+        let [(_, op)] = held.as_slice() else {
+            return Ok(());
+        };
+        if *op != written.op {
+            return Ok(());
+        }
+        match &written.was {
+            Some(was) => self.put(&written.obj, &written.key, was.clone()),
+            None => self
+                .doc
+                .delete(&written.obj, written.key.as_str())
+                .expect("deleting from an existing map can't fail"),
+        }
+        Ok(())
+    }
+
     /// Undoes what [`MapDocument::remove`] wrote (#84 §7), as far as nothing
     /// written since stands in the way:
     ///
@@ -1366,6 +1456,44 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Sets the scan group of signature `key`, and nothing else of it, so
+    /// a member's edit of another field merges beside it (spec #316 §3.4).
+    pub fn set_signature_scan_group(
+        &mut self,
+        key: &SignatureKey,
+        scan_group: ScanGroup,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let field = format!("{}/scan_group", signature_entity(key));
+        self.put_if_changed(&signatures, &field, scan_group_str(scan_group));
+        Ok(())
+    }
+
+    /// Sets the group of signature `key`, and nothing else of it.
+    pub fn set_signature_group(
+        &mut self,
+        key: &SignatureKey,
+        group: SignatureGroup,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let field = format!("{}/group", signature_entity(key));
+        self.put_if_changed(&signatures, &field, group_str(group));
+        Ok(())
+    }
+
+    /// Sets the name of signature `key`, and nothing else of it. `None`
+    /// clears it.
+    pub fn set_signature_name(
+        &mut self,
+        key: &SignatureKey,
+        name: Option<&str>,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let field = format!("{}/name", signature_entity(key));
+        self.put_opt(&signatures, &field, name);
+        Ok(())
+    }
+
     /// Sets the hole type of the wormhole signature `key` stands for, as
     /// seen before anyone jumped through it (ADR 0009). `None` clears it.
     pub fn set_signature_hole(
@@ -1457,15 +1585,11 @@ impl MapDocument {
         key: &SignatureKey,
         mass: MassState,
         at: Timestamp,
-    ) -> Result<(), EditError> {
+    ) -> Result<Option<ReportWritten>, EditError> {
         let signatures = self.require_signature(key)?;
         let report = encode_report(Some(mass_byte(mass)), at, &self.actor_id());
-        self.put_if_changed(
-            &signatures,
-            &format!("{}/mass", signature_entity(key)),
-            report,
-        );
-        Ok(())
+        let field = format!("{}/mass", signature_entity(key));
+        Ok(self.put_report(&signatures, &field, report))
     }
 
     /// Names `target` as the system wormhole signature `key` leads to ("Leads
@@ -2490,6 +2614,29 @@ impl MapDocument {
         if later {
             self.put(to_obj, to, value);
         }
+    }
+
+    /// Writes report `value` unless the key already holds exactly that, and
+    /// returns what [`MapDocument::undo_report`] needs to put back what the
+    /// key held.
+    fn put_report(&mut self, obj: &ObjId, key: &str, value: Vec<u8>) -> Option<ReportWritten> {
+        let value = ScalarValue::Bytes(value);
+        let was = self.reader().scalar(obj, key);
+        if was.as_ref() == Some(&value) {
+            return None;
+        }
+        self.put(obj, key, value);
+        let (_, op) = self
+            .reader()
+            .get(obj, key)
+            .expect("a value just written can be read");
+        Some(ReportWritten {
+            epoch: self.id.epoch,
+            obj: obj.clone(),
+            key: key.to_owned(),
+            op,
+            was,
+        })
     }
 
     /// Writes `value` unless the key already holds a value.

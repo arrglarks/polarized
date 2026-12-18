@@ -1,0 +1,58 @@
+// The window's notices: problems, and good news that goes by itself. One
+// list for the whole window, so `Notices` can be drawn where it fits: above
+// the undo toast at the bottom of the map area, beside the panel (spec #316
+// §1.8), or at the bottom of the window when no map shows.
+
+import { events, type Notice } from "./bindings";
+import { noticeText } from "./paste";
+
+export interface Shown {
+  id: number;
+  text: string;
+  info: boolean;
+}
+
+/** How long good news stays up. */
+export const INFO_MS = 6000;
+
+export class NoticeList {
+  shown = $state<Shown[]>([]);
+  #next = 0;
+
+  /** Shows a notice; the app can also call this for its own failures. */
+  show = (message: string, info = false): void => {
+    const id = this.#next++;
+    this.shown = [...this.shown, { id, text: message, info }];
+    // Good news goes away by itself; problems stay until dismissed.
+    if (info) setTimeout(() => this.dismiss(id), INFO_MS);
+  };
+
+  /** Takes notice `id` away. */
+  dismiss = (id: number): void => {
+    this.shown = this.shown.filter((n) => n.id !== id);
+  };
+
+  /** A notice from Rust. The undo toast shows the undoable ones. */
+  received = (notice: Notice): void => {
+    if (notice.kind === "Undoable") return;
+    this.show(noticeText(notice), notice.kind === "PasteAccepted");
+  };
+}
+
+export const notices = new NoticeList();
+
+/**
+ * Listens for Rust's notices, for as long as the app runs. Notices are
+ * one-off events, not a topic: there is nothing to `get`. Returns what stops it.
+ */
+export function listenForNotices(list: NoticeList = notices): () => void {
+  let stop: (() => void) | undefined;
+  let stopped = false;
+  events.notice
+    .listen(({ payload }) => list.received(payload))
+    .then((unlisten) => (stopped ? unlisten() : (stop = unlisten)));
+  return () => {
+    stopped = true;
+    stop?.();
+  };
+}

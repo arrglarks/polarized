@@ -43,7 +43,8 @@ pub use connection::{
 };
 pub use document::{
     ConnectionChoice, ConnectionFields, EditError, Heads, LedTo, LoadError, MapDocument, MapState,
-    MappedJump, MarkOp, PeerSyncState, ReadError, Repoint, SyncError, check_lead_to,
+    MappedJump, MarkOp, PeerSyncState, ReadError, Repoint, ReportWritten, SyncError, Unpinned,
+    check_lead_to,
 };
 pub use eve_scout::{
     EVE_SCOUT_SOURCE, Entry, EntryAction, EntryId, ImportPlan, ImportSwitch, Listed, Listings,

@@ -74,8 +74,10 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   assert.equal(await holeType.getValue(), "");
   assert.equal((await holeType.getAttribute("placeholder")) ?? "", "");
   // An O128 spawns in high-sec, so it fits in Jita (#261), and leads to C4.
+  // The panel edits in place: Enter commits it, and there is no Save (#327).
+  assert.equal(await unknownPanel.$("button=Save").isExisting(), false, "the panel has a Save");
   await holeType.setValue("O128");
-  await (await unknownPanel.$("button=Save")).click();
+  await browser.keys("Enter");
   await waitForText(browser, meta, /^O128 → C4$/);
   assert.equal(await badge.getText(), "C4");
   assert.equal(await cls.getValue(), "C4");
@@ -87,9 +89,10 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await app.shot("hole-type");
 
   // Cleared, the hole type gives no class, so the hand-set one counts again.
-  // Typed, so the draft sees it: a blank type clears it.
+  // Typed, so the field sees it: a blank type clears it. Leaving the field
+  // commits it, as Enter does (#327).
   await holeType.setValue(" ");
-  await (await unknownPanel.$("button=Save")).click();
+  await (await unknownPanel.$("h2")).click();
   await waitForText(browser, meta, /^type \? → C3$/);
   assert.ok(await cls.isEnabled());
   // "not known" clears it.
@@ -97,13 +100,13 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await waitForText(browser, meta, /^type \?$/);
   assert.equal(await badge.getText(), "?");
   await holeType.setValue("O128");
-  await (await unknownPanel.$("button=Save")).click();
+  await browser.keys("Enter");
   await waitForText(browser, meta, /^O128 → C4$/);
 
-  // An EOL report is undone from the panel (#113).
+  // An EOL report is cleared from the panel (#113, #336).
   await (await unknownPanel.$("button=EOL 4h")).click();
   await waitForText(browser, unknownPanel, /EOL 4h reported/);
-  await (await unknownPanel.$("button=Undo EOL")).click();
+  await (await unknownPanel.$("button=Clear EOL")).click();
   await waitForText(browser, unknownPanel, /EOL\s+not reported/);
   // Reported EOL 1h, the hole is EOL 1h at once (#137): red.
   await (await unknownPanel.$("button=EOL 1h")).click();
@@ -127,27 +130,27 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   assert.ok(await unknownPanel.isDisplayed(), "the unknown system's panel stays open");
 
   // The panel's link goes back to Jita's, where × removes the signature
-  // and its ghost at once: no preview, no undo toast.
+  // and its ghost at once: no preview, and an undo.
   await (await unknownPanel.$("button=Jita")).click();
   await systemPanel.waitForDisplayed();
 
-  // The signature's row offers the undo too, for when its report has
+  // The signature's row offers Clear EOL too, for when its report has
   // expired the ghost and its panel can't be opened (#113).
   const row = await signatureRow(browser, "ABC-123");
   await waitForText(browser, row, /EOL 4h reported/);
-  await (await row.$("button[aria-label='Undo EOL on ABC-123']")).click();
+  await (await row.$("button[aria-label='Clear EOL on ABC-123']")).click();
   await browser.waitUntil(async () => !/EOL \dh reported/.test(await row.getText()), {
     timeoutMsg: "the row still shows the EOL report",
   });
 
   await (await row.$("button[aria-label='Remove ABC-123']")).click();
   await waitForGhosts(browser, [`${JITA}/GHI-789`]);
-  await browser.pause(1000);
-  assert.equal(await (await browser.$(".toast")).isExisting(), false, "no undo toast");
+  // Deleted at once, with an undo (#338).
+  await waitForText(browser, await browser.$(".toast"), /Deleted signature ABC-123/);
   assert.equal(
-    await (await browser.$("[role=alertdialog][aria-label='Confirm removal']")).isExisting(),
+    await (await browser.$("aside .ask")).isExisting(),
     false,
-    "no removal preview",
+    "no removal question",
   );
   await app.shot("removed");
 });

@@ -409,18 +409,15 @@ pub enum Notice {
     /// Text that looked like a scanner paste couldn't be used. Nothing
     /// changed. Text that doesn't look like a scan is ignored without one.
     PasteIgnored { reason: String },
-    /// This installation confirmed a cascade removal that wrote marks
-    /// (#84 §7). The UI shows the undo toast; its Undo calls
-    /// `undo_removal(map_id, token)`, and closing it without Undo calls
+    /// This installation did an undoable action (ADR 0016 rules 12–14): the
+    /// UI shows the undo toast, worded from `action`. Its Undo calls
+    /// `undo(map_id, token)`, and closing it without Undo calls
     /// `forget_undo(map_id, token)`. The token stops working then, or after
-    /// a newer removal, a switch of the active map, or a new epoch.
-    Removed {
+    /// a newer undoable action, a switch of the active map, or a new epoch.
+    Undoable {
         map_id: UiMapId,
         token: u32,
-        /// How many systems and connections were marked removed, the
-        /// starting connection included.
-        systems: u32,
-        connections: u32,
+        action: UndoAction,
     },
     /// A gated map was created. No character is switched on for it, so it
     /// can't sync until the user switches one on in Characters.
@@ -455,6 +452,44 @@ pub enum Notice {
     /// EVE's servers couldn't be reached to re-check gated map `map`'s
     /// characters. Those checked in the last 24 h keep passing.
     EsiUnreachableInGrace { map_id: UiMapId, map: String },
+}
+
+/// What an undoable action did, as its undo toast words it: past tense,
+/// verb first (spec #316 §3.1). One variant per kind of toast.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum UndoAction {
+    /// A confirmed cascade removal marked these removed, the starting
+    /// connection included: "Removed 4 systems".
+    Removed { systems: u32, connections: u32 },
+    /// A founding signature's "Leads to", confirmed: signature `sig_id` now
+    /// leads to the system named `to`: "Pointed ABC-123 at J123456".
+    Pointed { sig_id: String, to: String },
+    /// A founding signature's "Unknown", confirmed: "Set ABC-123 back to
+    /// unknown".
+    SetUnknown { sig_id: String },
+    /// A conflict's Keep that un-claimed only plain claims (no founding
+    /// one lost): signature `sig_id` is now the hole to the system named
+    /// `to`: "Kept ABC-123 as the hole to J123456". Keeping none of them
+    /// reads as [`SetUnknown`](Self::SetUnknown).
+    Kept { sig_id: String, to: String },
+    /// An Unpin took the system named `system` off the view: "Unpinned
+    /// Jita".
+    Unpinned { system: String },
+    /// Unclaimed signatures deleted at once, by the × on a row or a paste
+    /// offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
+    DeletedSignatures { sig_ids: Vec<String> },
+    /// Mass reduced or Mass critical, seen in game (#336), `reported_on`
+    /// a connection, by its ends' names ("Jita → J123456"), or on a
+    /// signature's wormhole, by the signature's ID ("ABC-123"): "Reported
+    /// Jita → J123456 mass critical".
+    ReportedMass {
+        reported_on: String,
+        mass: MassState,
+    },
+    /// Collapsed, seen in game (#336), on `connection`, by its ends' names
+    /// ("Jita → J123456"): "Marked Jita → J123456 collapsed".
+    MarkedCollapsed { connection: String },
 }
 
 /// The corporations and alliances of a gated map's access policy, as the UI
@@ -947,6 +982,28 @@ pub struct RemovalPreview {
     /// (spec #100 §8): the signature is kept, and Remove points it at the
     /// new system.
     pub repoint: Option<RepointPreview>,
+    /// The control that started it, where the UI asks the question (spec
+    /// #316 §13). The chips' previews keep it.
+    pub trigger: RemovalTrigger,
+}
+
+/// The control that started a cascade removal: its question is attached
+/// there, replacing it (spec #316 §13.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum RemovalTrigger {
+    /// Remove… in the Connection panel of `connection` (as in
+    /// [`ConnectionLine::id`]).
+    Connection { connection: String },
+    /// The × on claimed signature `sig_id`'s row in `system`.
+    Signature { system: u32, sig_id: String },
+    /// Remove in the paste offer of `system`.
+    Paste { system: u32 },
+    /// "Leads to" on founding signature `sig_id`'s row in `system`: another
+    /// system, or Unknown.
+    LeadsTo { system: u32, sig_id: String },
+    /// Keep on conflicted signature `sig_id`'s row in `system`.
+    Conflict { system: u32, sig_id: String },
 }
 
 /// Where a founding signature leads once its removal is confirmed.
@@ -1013,6 +1070,20 @@ pub struct KeepChoice {
     /// The end being previewed, or `null` before one is chosen. Until then
     /// the preview takes nothing.
     pub kept: Option<u32>,
+}
+
+/// The alternative a confirmed cascade removal takes (spec #316 §3.5): what
+/// the question's chosen chip names. Rust confirms exactly this one, and
+/// refuses it, writing nothing, if the map no longer offers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+pub enum RemovalChoice {
+    /// The removal as previewed when there is nothing to choose. On a
+    /// paste's offer, the same as `Paste("All")`.
+    Remove,
+    /// "Keep ‹A›": neither end reaches a home, and this end stays.
+    Keep(u32),
+    /// A paste's offer: "All missing" or "Only the N taking no systems".
+    Paste(PasteScope),
 }
 
 /// What a system's card shows.

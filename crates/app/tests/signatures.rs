@@ -255,7 +255,7 @@ async fn an_ignored_offer_keeps_the_signatures_until_the_system_changes() {
 
     // The next change to the system's signatures withdraws it.
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             J123555,
             "JKL-012".into(),
@@ -351,7 +351,7 @@ async fn signatures_edited_by_hand_survive_a_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = with_map(tmp.path()).await;
     let set = |sig: &str, group, name: Option<&str>| {
-        shell.set_signature(
+        shell.add_signature(
             id.clone(),
             J123555,
             sig.into(),
@@ -365,13 +365,19 @@ async fn signatures_edited_by_hand_survive_a_restart() {
     set("DEF-456", SignatureGroup::Data, Some("  "))
         .await
         .unwrap();
-    set(
-        "ABC-123",
-        SignatureGroup::Gas,
-        Some("Bountiful Frontier Reservoir"),
-    )
-    .await
-    .unwrap();
+    shell
+        .set_signature_group(id.clone(), J123555, "ABC-123".into(), SignatureGroup::Gas)
+        .await
+        .unwrap();
+    shell
+        .set_signature_name(
+            id.clone(),
+            J123555,
+            "ABC-123".into(),
+            Some("Bountiful Frontier Reservoir".into()),
+        )
+        .await
+        .unwrap();
     shell
         .remove_signatures(id.clone(), J123555, vec!["DEF-456".into()])
         .await
@@ -404,6 +410,116 @@ async fn signatures_edited_by_hand_survive_a_restart() {
     let reopened = open(tmp.path()).await;
     assert_eq!(card(&reopened, J123555).await.signatures, before.signatures);
     reopened.shutdown().await;
+}
+
+#[tokio::test]
+async fn adding_a_signature_the_system_already_has_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = with_map(tmp.path()).await;
+    let add = |sig: &str, group, name: Option<&str>| {
+        shell.add_signature(
+            id.clone(),
+            J123555,
+            sig.into(),
+            ScanGroup::Signature,
+            group,
+            name.map(String::from),
+        )
+    };
+
+    add("ABC-123", SignatureGroup::Data, Some("Ruined Site"))
+        .await
+        .unwrap();
+    let before = card(&shell, J123555).await.signatures;
+
+    let err = add(" abc-123 ", SignatureGroup::Gas, Some("Reservoir"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::InvalidArgument);
+    assert_eq!(
+        err.message,
+        "J123555 already has ABC-123. Edit it on its row."
+    );
+    assert_eq!(
+        card(&shell, J123555).await.signatures,
+        before,
+        "kept as it was"
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_signatures_scan_group_group_and_name_are_each_set_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = with_map(tmp.path()).await;
+    shell
+        .add_signature(
+            id.clone(),
+            J123555,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Data,
+            Some("Ruined Site".into()),
+        )
+        .await
+        .unwrap();
+    let line = |card: SystemCard| {
+        let s = &card.signatures[0];
+        (s.scan_group, s.group, s.name.clone())
+    };
+
+    shell
+        .set_signature_group(id.clone(), J123555, "abc-123".into(), SignatureGroup::Relic)
+        .await
+        .unwrap();
+    assert_eq!(
+        line(card(&shell, J123555).await),
+        (
+            ScanGroup::Signature,
+            SignatureGroup::Relic,
+            Some("Ruined Site".into())
+        )
+    );
+
+    shell
+        .set_signature_scan_group(id.clone(), J123555, "ABC-123".into(), ScanGroup::Anomaly)
+        .await
+        .unwrap();
+    shell
+        .set_signature_name(
+            id.clone(),
+            J123555,
+            "ABC-123".into(),
+            Some(" Forgotten Frontier ".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        line(card(&shell, J123555).await),
+        (
+            ScanGroup::Anomaly,
+            SignatureGroup::Relic,
+            Some("Forgotten Frontier".into())
+        )
+    );
+
+    shell
+        .set_signature_name(id.clone(), J123555, "ABC-123".into(), Some("  ".into()))
+        .await
+        .unwrap();
+    assert_eq!(line(card(&shell, J123555).await).2, None, "blank clears it");
+
+    let err = shell
+        .set_signature_group(id.clone(), J123555, "XYZ-999".into(), SignatureGroup::Gas)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::InvalidArgument);
+    assert_eq!(
+        sig_ids(&card(&shell, J123555).await),
+        ["ABC-123"],
+        "nothing added"
+    );
+    shell.shutdown().await;
 }
 
 /// A shell with an active map whose only home is J123555, connected to
@@ -454,7 +570,7 @@ async fn a_claimed_signature_carries_where_its_wormhole_leads() {
     let (shell, id, conn) = with_connection(tmp.path()).await;
     claim(&shell, &id, &conn, J123555, "ABC-123", "N062").await;
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             J105443,
             "XYZ-987".into(),
@@ -466,7 +582,7 @@ async fn a_claimed_signature_carries_where_its_wormhole_leads() {
         .unwrap();
     claim(&shell, &id, &conn, J105443, "XYZ-987", "K162").await;
     shell
-        .set_label_and_notes(id.clone(), J105443, Some("Farm".into()), None)
+        .set_label(id.clone(), J105443, Some("Farm".into()))
         .await
         .unwrap();
 
@@ -499,7 +615,7 @@ async fn the_far_end_shows_a_collapsed_connection_and_a_home() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id, conn) = with_connection(tmp.path()).await;
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             J105443,
             "XYZ-987".into(),

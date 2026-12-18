@@ -37,14 +37,28 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   assert.match(invite, /^polarized:[a-z2-7]+$/);
   await closePeers(ba);
 
-  // B joins from its empty state.
+  // B joins from its empty state, from the keyboard (#332): Enter in the
+  // invite adds a line, Ctrl+Enter joins.
   await waitForText(bb, await bb.$(".tor"), /Tor connected/);
-  const dialog = await openJoin(bb);
-  await (await dialog.$("textarea")).setValue(invite);
+  await bb.execute((el) => el.focus(), await bb.$("button=Join a map…"));
+  await bb.keys("Enter");
+  const dialog = await bb.$("dialog[open]");
+  await dialog.waitForDisplayed();
+  const box = await dialog.$("textarea");
+  assert.ok(await box.isFocused(), "the invite box takes focus");
+  await box.setValue(invite);
+  await bb.keys("Enter");
+  assert.equal(await box.getValue(), `${invite}\n`, "Enter adds a line");
+  assert.ok(await dialog.isDisplayed(), "Enter doesn't join");
   await b.shot("join-dialog");
-  await (await dialog.$("button=Join")).click();
+  await bb.keys(["Control", "Enter"]);
   await dialog.waitForExist({ reverse: true });
   await waitForSwitcher(bb, ["Shared chain"], "Shared chain");
+  // Before waitForSyncedCard, whose Fit View click takes focus.
+  await bb.waitUntil(
+    () => bb.execute(() => document.activeElement?.matches("main, #map-canvas") ?? false),
+    { timeout: 5000, timeoutMsg: "focus goes to the main area once the empty state has gone" },
+  );
   await waitForSyncedCard(bb, JITA);
   await b.shot("joined");
 
@@ -62,15 +76,19 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   await waitForSyncedCard(bb, J214534);
   await a.shot("edits-synced");
 
-  // B leaves, after confirming.
+  // B leaves, after confirming in the question that replaces Leave map….
   peers = await openPeers(bb);
   await (await peers.$("button=Leave map…")).click();
-  const confirm = await bb.$("dialog[open]");
+  const confirm = await peers.$("[role=group]");
   await confirm.waitForDisplayed();
-  assert.match(await confirm.getText(), /Leave “Shared chain”\?/);
+  assert.match(await confirm.getText(), /Leave Shared chain\?\s+You'll need a new invite to rejoin\./);
   await b.shot("leave-confirm");
   await (await confirm.$("button=Leave map")).click();
   await (await bb.$("h1=No maps yet")).waitForDisplayed();
+  await bb.waitUntil(
+    () => bb.execute(() => document.activeElement?.tagName === "MAIN"),
+    { timeout: 5000, timeoutMsg: "focus goes to the main area once the header has gone" },
+  );
   await b.shot("left");
 
   // A only finds B unreachable.
@@ -88,6 +106,11 @@ appTest("the join dialog rejects a malformed invite", "join-malformed", async (a
   assert.match(await alert.getText(), /^this isn't a usable invite: /);
   await app.shot("rejected");
   assert.ok(await dialog.isDisplayed(), "the dialog stays open to fix the invite");
-  await (await dialog.$("button=Cancel")).click();
+  await browser.keys("Escape");
+  await dialog.waitForExist({ reverse: true });
   await (await browser.$("h1=No maps yet")).waitForDisplayed();
+  assert.ok(
+    await (await browser.$("button=Join a map…")).isFocused(),
+    "focus goes back to the Join a map… that opened it",
+  );
 });

@@ -22,10 +22,7 @@ async fn connecting_adds_missing_systems_and_keeps_existing_ones() {
     let tmp = tempfile::tempdir().unwrap();
     let (installation, member) = member(tmp.path()).await;
     member.pin_system(A, Timestamp(1)).await.unwrap();
-    member
-        .set_label_and_notes(A, Some("Staging".into()), None)
-        .await
-        .unwrap();
+    member.set_label(A, Some("Staging".into())).await.unwrap();
     let mut status = member.status();
 
     let id = member.connect(B, A, Timestamp(5)).await.unwrap();
@@ -55,10 +52,7 @@ async fn a_jump_restores_both_ends_and_their_connection() {
     let (installation, member) = member(tmp.path()).await;
     member.connect(A, B, Timestamp(1)).await.unwrap();
     let id = member.connect(B, C, Timestamp(1)).await.unwrap();
-    member
-        .set_label_and_notes(C, Some("Staging".into()), None)
-        .await
-        .unwrap();
+    member.set_label(C, Some("Staging".into())).await.unwrap();
     // Takes B, C and both connections.
     member
         .remove_connection(ConnectionId::new(A, B).unwrap(), Some(A), Timestamp(2))
@@ -151,11 +145,38 @@ async fn labels_need_the_system_on_the_map() {
     let tmp = tempfile::tempdir().unwrap();
     let (installation, member) = member(tmp.path()).await;
 
-    let err = member
-        .set_label_and_notes(A, Some("x".into()), None)
-        .await
-        .unwrap_err();
-
+    let err = member.set_label(A, Some("x".into())).await.unwrap_err();
     assert!(matches!(err, MemberError::Edit(EditError::UnknownSystem(s)) if s == A));
+    let err = member.set_notes(A, Some("x".into())).await.unwrap_err();
+    assert!(matches!(err, MemberError::Edit(EditError::UnknownSystem(s)) if s == A));
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn label_and_notes_are_written_separately_and_an_unchanged_value_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    member.pin_system(A, Timestamp(1)).await.unwrap();
+
+    member.set_label(A, Some("Staging".into())).await.unwrap();
+    member.set_notes(A, Some("Ask first".into())).await.unwrap();
+    let state = member.state().await.unwrap();
+    assert_eq!(state.systems[&A].label.as_deref(), Some("Staging"));
+    assert_eq!(state.systems[&A].notes.as_deref(), Some("Ask first"));
+
+    // Clearing one leaves the other.
+    member.set_label(A, None).await.unwrap();
+    let state = member.state().await.unwrap();
+    assert_eq!(state.systems[&A].label, None);
+    assert_eq!(state.systems[&A].notes.as_deref(), Some("Ask first"));
+    assert!(state.systems[&A].pinned);
+
+    let mut status = member.status();
+    member.set_notes(A, Some("Ask first".into())).await.unwrap();
+    member.set_label(A, None).await.unwrap();
+    assert!(
+        status.try_recv().is_err(),
+        "nothing changed, nothing written"
+    );
     installation.shutdown().await.unwrap();
 }

@@ -172,6 +172,14 @@ export function toLocalInput(ms: number): string {
   );
 }
 
+/** First seen's field as Unix ms, to commit it. Throws when the field
+ * doesn't hold a whole date and time, so the field keeps it and shows why. */
+export function firstSeenAt(text: string): number {
+  const at = fromLocalInput(text);
+  if (at === null) throw new Error("Enter a date and a time.");
+  return at;
+}
+
 /** A `datetime-local` input value as Unix ms, or `null` if it isn't one. */
 export function fromLocalInput(text: string): number | null {
   const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)$/.exec(text);

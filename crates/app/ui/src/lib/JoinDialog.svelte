@@ -1,25 +1,21 @@
 <script lang="ts">
   import { commands, type InvitePreview } from "./bindings";
-  import { errorMessage } from "./errors";
+  import Dialog from "./Dialog.svelte";
+  import type { Focusable } from "./focusFallback";
   import { ANONYMITY_WARNING, checkText, kindLabel, policyNameText } from "./gated";
+  import { isSubmitChord } from "./keys";
   import { canJoin } from "./sharing";
+  import { markHandled } from "./shortcuts";
 
   /** How long after the last keystroke a pasted invite is previewed. */
   const PREVIEW_DELAY_MS = 300;
 
-  let { onClose }: { onClose: () => void } = $props();
+  let { opener, onClose }: { opener: Focusable | null; onClose: () => void } = $props();
 
   let invite = $state("");
-  let failure = $state<string | null>(null);
-  let busy = $state(false);
   let preview = $state.raw<InvitePreview | null>(null);
-  let dialog: HTMLDialogElement;
 
   const gate = $derived(preview?.gate ?? null);
-
-  $effect(() => {
-    dialog.showModal();
-  });
 
   // What the invite is for, once it reads as one. A gated map shows what it
   // allows and how your characters fare; joining is never blocked by it.
@@ -41,41 +37,41 @@
     };
   });
 
-  async function submit(event: SubmitEvent) {
-    event.preventDefault();
-    if (!canJoin(invite) || busy) return;
-    busy = true;
-    failure = null;
-    try {
-      await commands.joinMap(invite);
-      onClose();
-    } catch (e) {
-      failure = errorMessage(e);
-    } finally {
-      busy = false;
-    }
+  /** Enter adds a line to the invite; Cmd/Ctrl+Enter joins (ADR 0016 rule 19). */
+  function keydown(event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }) {
+    if (!isSubmitChord(event)) return;
+    markHandled(event);
+    event.currentTarget.form?.requestSubmit();
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onClose} aria-labelledby="join-title" class="join-dialog">
-  <form onsubmit={submit}>
-    <h2 id="join-title">Join a map</h2>
+<Dialog
+  title="Join a map"
+  verb="Join"
+  busyVerb="Joining…"
+  canSubmit={canJoin(invite)}
+  submit={() => commands.joinMap(invite)}
+  {opener}
+  {onClose}
+>
+  {#snippet children({ failed, errorId })}
     <label>
       Invite
       <!-- svelte-ignore a11y_autofocus -->
       <textarea
         bind:value={invite}
+        onkeydown={keydown}
         autofocus
         rows="4"
         spellcheck="false"
         placeholder="polarized:…"
-        aria-invalid={failure !== null}
-        aria-describedby="join-help"
+        aria-invalid={failed}
+        aria-describedby={failed ? `join-help ${errorId}` : "join-help"}
       ></textarea>
     </label>
     <p id="join-help">
       Paste the invite a member of the map sent you. The map arrives with the
-      first sync with a member who is online.
+      first sync with a member who is online. Cmd/Ctrl+Enter joins.
     </p>
     {#if preview && gate}
       <section class="gated" aria-label="Who can join">
@@ -106,37 +102,10 @@
         {/if}
       </section>
     {/if}
-    {#if failure}
-      <p class="error" role="alert">{failure}</p>
-    {/if}
-    <div class="actions">
-      <button type="button" onclick={() => dialog.close()}>Cancel</button>
-      <button type="submit" class="primary" disabled={busy || !canJoin(invite)}>
-        {busy ? "Joining…" : "Join"}
-      </button>
-    </div>
-  </form>
-</dialog>
+  {/snippet}
+</Dialog>
 
 <style>
-  dialog {
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--surface);
-    color: var(--text);
-    padding: 1.25rem;
-    width: min(30rem, calc(100vw - 2rem));
-  }
-
-  dialog::backdrop {
-    background: rgb(0 0 0 / 0.4);
-  }
-
-  h2 {
-    margin: 0 0 1rem;
-    font-size: 1.15rem;
-  }
-
   label {
     display: grid;
     gap: 0.3rem;
@@ -159,10 +128,6 @@
     margin: 0.4rem 0 0;
     color: var(--muted);
     font-size: 0.85rem;
-  }
-
-  .error {
-    color: var(--danger);
   }
 
   .gated {
@@ -205,12 +170,5 @@
   .affiliation {
     color: var(--muted);
     font-size: 0.85rem;
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 1.25rem;
   }
 </style>

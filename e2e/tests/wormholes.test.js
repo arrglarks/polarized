@@ -40,14 +40,18 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   assert.match(await status.getText(), /No estimate/);
 
   // The wormhole in J164417 leading to Jita: its static B274 lives 24 h.
-  const end = await connectionPanel.$("//form[h3[normalize-space(.)='In J164417']]");
+  const end = await connectionPanel.$("//section[h3[normalize-space(.)='In J164417']]");
   // Neither end's type is known yet, and nothing passes for one (#155).
   for (const type of await connectionPanel.$$(".//label[contains(., 'Type')]/input")) {
     assert.equal(await type.getValue(), "");
     assert.equal((await type.getAttribute("placeholder")) ?? "", "");
   }
+  // The panel edits in place: no Save or Set (#327). Enter commits a type.
+  for (const verb of ["Save", "Set"]) {
+    assert.equal(await connectionPanel.$(`button=${verb}`).isExisting(), false, `the panel has ${verb}`);
+  }
   await (await end.$(".//label[contains(., 'Type')]/input")).setValue("B274");
-  await (await end.$("button=Save")).click();
+  await browser.keys("Enter");
   // Fresh, ~20 h before EOL: no countdown, in the panel or on the line.
   await waitForText(browser, status, /^$/);
   // A B274 lets through up to 375M kg: size L (#153), on the line and with
@@ -96,24 +100,27 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   });
   const reopenedStatus = await reopened.$("[role=status]");
 
-  // Undoing the report (#113) puts the estimate back on the hole type:
+  // Clearing the report (#113, #336) puts the estimate back on the hole type:
   // fresh again, so the line's countdown goes and its size stays.
-  await (await reopened.$("button=Undo EOL")).click();
+  await (await reopened.$("button=Clear EOL")).click();
   await waitForText(browser, reopenedStatus, /^$/);
   assert.doesNotMatch(await reopened.getText(), /EOL \dh reported/);
-  assert.equal(await (await reopened.$("button=Undo EOL")).isExisting(), false);
+  assert.equal(await (await reopened.$("button=Clear EOL")).isExisting(), false);
   await waitForText(browser, label, /^L$/);
   await app.shot("eol-cleared");
 
   // First seen 21 h ago: at EOL by its type alone, it counts down to expiry.
+  // Enter commits it (#327).
   await setFirstSeen(browser, reopened, 21 * 60);
+  await browser.keys("Enter");
   await waitForText(browser, reopenedStatus, /^EOL · (2h 5\d|3h 00)m$/);
   await waitForText(browser, label, /^L · EOL · (2h 5\d|3h 00)m$/);
   await app.shot("eol-by-type");
 
   // First seen 17 h ago: EOL is ~3 h off, but the hole is still fresh, so
-  // nothing counts down to EOL (#179).
+  // nothing counts down to EOL (#179). Leaving the field commits it too.
   await setFirstSeen(browser, reopened, 17 * 60);
+  await (await reopened.$("h2")).click();
   await waitForText(browser, reopenedStatus, /^$/);
   await waitForText(browser, label, /^L$/);
   assert.doesNotMatch(await reopened.getText(), /EOL in/);
@@ -122,6 +129,7 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   // First seen 23 h 30 m ago: the hole is at end of life by its type alone,
   // and in the last hour the countdown shows seconds.
   await setFirstSeen(browser, reopened, 23 * 60 + 30);
+  await browser.keys("Enter");
   const first = await waitForText(browser, label, /^L · EOL · (29m \d\d|30m 00)s$/);
   await browser.waitUntil(async () => (await label.getText()) !== first, {
     timeout: 3000,
@@ -133,14 +141,17 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   await app.shot("eol-last-30-minutes");
 });
 
-/** Sets the connection's first seen to `minutesAgo` minutes ago, in `panel`. */
+/**
+ * Types `minutesAgo` minutes ago into the connection's First seen field, in
+ * `panel`, leaving focus in it: the caller commits it.
+ */
 async function setFirstSeen(browser, panel, minutesAgo) {
-  const form = await panel.$("form.first-seen");
-  const input = await form.$("input[type=datetime-local]");
+  const input = await panel.$(".//label[span[normalize-space(.)='First seen']]/input");
   // WebDriver typing into a datetime-local input differs between engines:
   // set the value as the page would and tell Svelte's binding.
   await browser.execute(
     (el, minutes) => {
+      el.focus();
       const d = new Date(Date.now() - minutes * 60_000);
       const two = (n) => String(n).padStart(2, "0");
       el.value =
@@ -151,7 +162,6 @@ async function setFirstSeen(browser, panel, minutesAgo) {
     input,
     minutesAgo,
   );
-  await (await form.$("button=Set")).click();
 }
 
 /**

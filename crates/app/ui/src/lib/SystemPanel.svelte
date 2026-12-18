@@ -1,50 +1,80 @@
 <script lang="ts">
-  import { commands, type MapId, type SystemCard } from "./bindings";
+  import { commands, type ConnectionLine, type MapId, type SystemCard } from "./bindings";
+  import ConnectionsSection from "./ConnectionsSection.svelte";
+  import EditableField from "./EditableField.svelte";
   import type { Outline } from "./flow";
+  import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
+  import { canvas, type FocusFallback } from "./focusFallback";
   import SignaturePanel from "./SignaturePanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
 
   let {
     mapId,
     card,
+    connections,
+    nameOf,
+    onOpenConnection,
     onClose,
     onError,
     onOutline,
+    editing = $bindable(false),
+    fallback,
   }: {
     mapId: MapId;
     card: SystemCard;
+    /** Every connection on the map, folded away or not: the Connections
+     * section lists those at this system. */
+    connections: ConnectionLine[];
+    nameOf: (systemId: number) => string;
+    /** Opens a connection's panel from its row (rule 34). */
+    onOpenConnection: (connectionId: string) => void;
     onClose: () => void;
     onError: (e: unknown) => void;
     onOutline: (outline: Outline | null) => void;
+    /** Whether a field in the panel is being edited, so the panel's swap
+     * can wait for it (rule 6). */
+    editing?: boolean;
+    /** Settled by the map view once the panel may have gone. */
+    fallback: FocusFallback;
   } = $props();
 
-  // The panel is keyed by system, so these start from the card once.
-  // svelte-ignore state_referenced_locally
-  let label = $state(card.label ?? "");
-  // svelte-ignore state_referenced_locally
-  let notes = $state(card.notes ?? "");
-  const edited = $derived(
-    label !== (card.label ?? "") || notes !== (card.notes ?? ""),
-  );
+  let panel: HTMLElement;
 
-  async function run(edit: () => Promise<unknown>) {
-    try {
-      await edit();
-    } catch (e) {
-      onError(e);
-    }
+  let labelEditing = $state(false);
+  let notesEditing = $state(false);
+  let signaturesEditing = $state(false);
+  $effect(() => {
+    editing = labelEditing || notesEditing || signaturesEditing;
+  });
+
+  const commitFields = panelSurface();
+  const keydown = closesOnEsc(() => onClose());
+  const run = reportingRun((e) => onError(e));
+
+  /** Commits a field being edited, as the panel does before it closes or
+   * swaps (rule 5). Whether nothing uncommitted is left. */
+  export function commit(): Promise<boolean> {
+    return commitFields();
   }
 
-  function save(event: SubmitEvent) {
-    event.preventDefault();
-    run(() => commands.setLabelAndNotes(mapId, card.id, label, notes));
+  /**
+   * Runs a home or pin toggle. Its button stays, relabelled, so focus stays
+   * on it; but Remove home or Unpin can take the system off the view and
+   * close the panel, and then focus goes to the canvas (rule 21).
+   */
+  async function toggle(edit: () => Promise<unknown>) {
+    fallback.leaving(panel, { openerContainer: canvas() });
+    if (!(await run(edit))) fallback.cancel();
   }
 </script>
 
-<aside aria-label="System {card.name}">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<aside aria-label="System {card.name}" onkeydown={keydown} bind:this={panel}>
   <header>
-    <h2>{card.name}</h2>
-    <button class="close" onclick={onClose} aria-label="Close">×</button>
+    <!-- Focus lands here from code, when a Connection panel over it closes
+         and its connection has no row here. -->
+    <h2 tabindex="-1">{card.name}</h2>
+    <button class="icon" onclick={onClose} aria-label="Close">×</button>
   </header>
   <p class="facts">
     {card.class ?? "Unknown class"}{card.region ? ` · ${card.region}` : ""}
@@ -57,46 +87,70 @@
     {/if}
   </p>
 
+  <!-- One button per toggle, labelled with what pressing it will do, so
+       focus stays on it across the change (spec #316 §15.2). -->
   <div class="actions">
-    {#if card.home}
-      <button onclick={() => run(() => commands.removeHome(mapId, card.id))}>
-        Remove home
-      </button>
-    {:else}
-      <button onclick={() => run(() => commands.addHome(mapId, card.id))}>
-        Make home
-      </button>
-    {/if}
-    {#if card.pinned}
-      <button onclick={() => run(() => commands.unpinSystem(mapId, card.id))}>
-        Unpin
-      </button>
-    {:else}
-      <button onclick={() => run(() => commands.pinSystem(mapId, card.id))}>
-        Pin
-      </button>
-    {/if}
+    <button
+      onclick={() =>
+        toggle(() =>
+          card.home
+            ? commands.removeHome(mapId, card.id)
+            : commands.addHome(mapId, card.id),
+        )}
+    >
+      {card.home ? "Remove home" : "Make home"}
+    </button>
+    <button
+      onclick={() =>
+        toggle(() =>
+          card.pinned
+            ? commands.unpinSystem(mapId, card.id)
+            : commands.pinSystem(mapId, card.id),
+        )}
+    >
+      {card.pinned ? "Unpin" : "Pin"}
+    </button>
   </div>
 
-  <SignaturePanel {mapId} {card} {run} {onOutline} />
+  <ConnectionsSection
+    system={card.id}
+    {connections}
+    {nameOf}
+    onOpen={onOpenConnection}
+    {onOutline}
+  />
 
-  <form onsubmit={save}>
-    <label>
-      Label
-      <input bind:value={label} maxlength="40" />
-    </label>
-    <label>
-      Notes
-      <textarea bind:value={notes} rows="4"></textarea>
-    </label>
-    <button type="submit" disabled={!edited}>Save</button>
-  </form>
+  <SignaturePanel
+    {mapId}
+    {card}
+    {run}
+    {onError}
+    {onOutline}
+    commitPanel={commit}
+    bind:editing={signaturesEditing}
+  />
+
+  <div class="fields">
+    <EditableField
+      label="Label"
+      value={card.label}
+      maxlength={40}
+      onCommit={(v) => commands.setLabel(mapId, card.id, v)}
+      bind:editing={labelEditing}
+    />
+    <EditableField
+      label="Notes"
+      value={card.notes}
+      multiline
+      onCommit={(v) => commands.setNotes(mapId, card.id, v)}
+      bind:editing={notesEditing}
+    />
+  </div>
 
   <section>
     <h3>Connect to</h3>
     <SystemSearch
-      placeholder="Connect to a system"
-      actionLabel="Connect"
+      label="Connect to a system"
       onPick={(hit) => run(() => commands.connect(mapId, card.id, hit.id))}
     />
   </section>
@@ -129,12 +183,6 @@
     font-size: 0.9rem;
   }
 
-  .close {
-    border: none;
-    font-size: 1.2rem;
-    padding: 0 0.4rem;
-  }
-
   .facts {
     margin: 0;
     color: var(--muted);
@@ -146,27 +194,8 @@
     gap: 0.5rem;
   }
 
-  form {
+  .fields {
     display: grid;
     gap: 0.5rem;
-  }
-
-  label {
-    display: grid;
-    gap: 0.2rem;
-    font-size: 0.9rem;
-  }
-
-  input,
-  textarea {
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-    resize: vertical;
-  }
-
-  form button {
-    justify-self: start;
   }
 </style>
