@@ -97,9 +97,9 @@
 
 <div class="shell">
   {#if maps === null || installation === null}
-    <main class="empty" aria-busy="true"></main>
+    <main class="empty" aria-busy="true" tabindex="-1"></main>
   {:else if maps.maps.length === 0}
-    <main class="empty">
+    <main class="empty" tabindex="-1">
       <h1>No maps yet</h1>
       <p>
         A map holds the systems and wormholes you and your group find. Create
@@ -143,7 +143,7 @@
       <button onclick={() => (dialog = "join")}>Join a map…</button>
       <button onclick={() => (dialog = "create")}>Create a map…</button>
     </header>
-    <main class="map">
+    <main class="map" tabindex="-1">
       {#if activeMap && !activeMap.arrived}
         <div class="waiting" role="status">
           <h1>Waiting for “{activeMap.name}” to arrive</h1>

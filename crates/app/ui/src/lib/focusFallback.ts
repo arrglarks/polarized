@@ -23,6 +23,17 @@ export interface FocusPage {
 
 type Place = Focusable | null | undefined;
 
+/** The id of the map canvas, the fallback of last resort. */
+export const CANVAS_ID = "map-canvas";
+
+/**
+ * The last place focus can go: the map canvas, or else the main area when
+ * no map is showing. Both take focus from code only (`tabindex="-1"`).
+ */
+export function canvas(): HTMLElement | null {
+  return document.getElementById(CANVAS_ID) ?? document.querySelector("main");
+}
+
 /**
  * Where focus may go, in rule 21's order. Leave out any that don't apply.
  * For an item removed from a list: `next`, `previous`, then the list's
