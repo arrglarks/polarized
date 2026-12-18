@@ -20,6 +20,8 @@ export class FieldEdit {
   #pushed = $state("");
 
   #write: (value: string) => Promise<unknown>;
+  /** The commit running, if one is. */
+  #running: Promise<void> | null = null;
   #multiline: boolean;
 
   constructor(
@@ -76,10 +78,24 @@ export class FieldEdit {
     }
   };
 
+  /** Puts `value` in place of what you typed and commits it, once: a
+   * possible-type chip clicked over typed text (rule 8). A commit already
+   * running finishes first. */
+  async replace(value: string): Promise<void> {
+    await this.#running;
+    this.draft = value;
+    await this.commit();
+  }
+
   /** Commits what you typed, unless it is unchanged or a commit is running.
    * A failure keeps the text and shows the error. */
-  async commit(): Promise<void> {
-    if (this.busy) return;
+  commit(): Promise<void> {
+    if (this.busy) return Promise.resolve();
+    this.#running = this.#commit().finally(() => (this.#running = null));
+    return this.#running;
+  }
+
+  async #commit(): Promise<void> {
     const value = this.draft;
     if (same(value, this.#base)) {
       this.#base = value;
