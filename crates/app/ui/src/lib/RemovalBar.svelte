@@ -5,7 +5,14 @@
   // When no home is reached, Keep ‹A› / Keep ‹B› replace Remove: each
   // previews its end on hover or focus, and a click confirms it. Rust holds
   // the preview; this only asks.
-  import { commands, type MapId, type PasteScope, type PresenceEntry, type RemovalPreview } from "./bindings";
+  import {
+    commands,
+    type MapId,
+    type PasteScope,
+    type PresenceEntry,
+    type RemovalChoice,
+    type RemovalPreview,
+  } from "./bindings";
   import { removalHeadline, removalNotes, sparingLabel } from "./removal";
 
   let {
@@ -34,18 +41,13 @@
   }
 
   const cancel = () => run(() => commands.cancelRemoval(mapId));
-  const confirm = () => run(() => commands.confirmRemoval(mapId));
+  // Each button confirms its own alternative in one call. Rust refuses
+  // one a peer's edit has since taken away, writing nothing.
+  const confirm = (choice: RemovalChoice) => run(() => commands.confirmRemoval(mapId, choice));
 
   function preview(keep: number) {
     if (removal.keep?.kept === keep) return;
     run(() => commands.previewConnectionRemoval(mapId, removal.connection, keep));
-  }
-
-  function keep(end: number) {
-    run(async () => {
-      await commands.previewConnectionRemoval(mapId, removal.connection, end);
-      await commands.confirmRemoval(mapId);
-    });
   }
 
   // A paste's Remove: Remove takes every missing signature, the second
@@ -55,15 +57,8 @@
 
   function previewPaste(scope: PasteScope) {
     const paste = removal.paste;
-    if (!paste || paste.scope === scope) return Promise.resolve();
-    return commands.previewMissingRemoval(mapId, removal.from, paste.missing, scope);
-  }
-
-  function removePaste(scope: PasteScope) {
-    run(async () => {
-      await previewPaste(scope);
-      await commands.confirmRemoval(mapId);
-    });
+    if (!paste || paste.scope === scope) return;
+    run(() => commands.previewMissingRemoval(mapId, removal.from, paste.missing, scope));
   }
 </script>
 
@@ -84,7 +79,7 @@
         class:chosen={removal.keep.kept === end}
         onmouseenter={() => preview(end)}
         onfocus={() => preview(end)}
-        onclick={() => keep(end)}
+        onclick={() => confirm({ Keep: end })}
       >
         Keep {nameOf(end)}
       </button>
@@ -93,23 +88,23 @@
     <button
       class="danger"
       class:chosen={removal.paste.scope === "All"}
-      onmouseenter={() => run(() => previewPaste("All"))}
-      onfocus={() => run(() => previewPaste("All"))}
-      onclick={() => removePaste("All")}
+      onmouseenter={() => previewPaste("All")}
+      onfocus={() => previewPaste("All")}
+      onclick={() => confirm({ Paste: "All" })}
     >
       Remove
     </button>
     <button
       class="danger"
       class:chosen={removal.paste.scope === "OnlySparing"}
-      onmouseenter={() => run(() => previewPaste("OnlySparing"))}
-      onfocus={() => run(() => previewPaste("OnlySparing"))}
-      onclick={() => removePaste("OnlySparing")}
+      onmouseenter={() => previewPaste("OnlySparing")}
+      onfocus={() => previewPaste("OnlySparing")}
+      onclick={() => confirm({ Paste: "OnlySparing" })}
     >
       {sparing}
     </button>
   {:else}
-    <button class="danger" onclick={confirm}>Remove</button>
+    <button class="danger" onclick={() => confirm("Remove")}>Remove</button>
   {/if}
   <button onclick={cancel}>Cancel <kbd>Esc</kbd></button>
 </div>
