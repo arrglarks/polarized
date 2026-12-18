@@ -3,29 +3,38 @@
   // search, so a name must be exact (as EVE matches it: any case, or a
   // ticker); your own characters' corps and alliances are offered first.
   // A name that matches several is offered as a choice.
-  import { onMount } from "svelte";
+  //
+  // The name box and Add are an action with its argument (spec #316 §9):
+  // Enter in the box presses Add, Esc clears it, and Esc in an empty box
+  // closes the dialog.
+  import { onMount, tick } from "svelte";
+  import { ActionArgument } from "./actionArgument.svelte";
+  import ActionWithArgument from "./ActionWithArgument.svelte";
   import { commands, POLICY_MAX, type PolicyEntity } from "./bindings";
-  import { errorMessage } from "./errors";
-  import {
-    addToPolicy,
-    choiceText,
-    kindLabel,
-    lookedUp,
-    policyCountText,
-    suggestionsToShow,
-  } from "./gated";
+  import { FocusFallback, type Focusable } from "./focusFallback";
+  import { addToPolicy, kindLabel, lookedUp, policyCountText, suggestionsToShow } from "./gated";
 
   let { policy = $bindable() }: { policy: PolicyEntity[] } = $props();
 
   let suggestions = $state.raw<PolicyEntity[]>([]);
-  let text = $state("");
-  let busy = $state(false);
-  let problem = $state<string | null>(null);
   /** The last name's matches, when it had several. */
   let choices = $state.raw<PolicyEntity[]>([]);
+  let nameBox = $state<HTMLInputElement>();
 
   const offered = $derived(suggestionsToShow(suggestions, policy));
   const full = $derived(policy.length >= POLICY_MAX);
+  const fallback = new FocusFallback();
+
+  const lookup = new ActionArgument<string>({
+    empty: "",
+    isEmpty: (name) => name.trim() === "",
+    action: async (name) => {
+      choices = [];
+      const found = lookedUp(policy, await commands.resolvePolicyName(name.trim()));
+      policy = found.policy;
+      choices = found.choices;
+    },
+  });
 
   onMount(() => {
     let stopped = false;
@@ -38,93 +47,114 @@
     return () => (stopped = true);
   });
 
-  async function lookUp(event: Event) {
-    event.preventDefault();
-    const name = text.trim();
-    if (name === "" || busy) return;
-    busy = true;
-    problem = null;
-    choices = [];
-    try {
-      const found = lookedUp(policy, await commands.resolvePolicyName(name));
-      policy = found.policy;
-      choices = found.choices;
-      text = "";
-    } catch (e) {
-      problem = errorMessage(e);
-    } finally {
-      busy = false;
-    }
+  const key = (e: PolicyEntity) => `${e.kind}:${e.id}`;
+
+  /**
+   * Changes the policy from a control in a list that may then leave. Focus
+   * goes to the next item, the previous one, or else the name box (rule 21).
+   */
+  async function fromList(event: Event, change: () => void) {
+    const origin = event.currentTarget as HTMLElement;
+    const item = origin.closest("li") ?? origin;
+    const control = (el: Element | null) => (el?.matches("button") ? el : el?.querySelector("button")) as Focusable | null;
+    fallback.leaving(origin, {
+      next: control(item.nextElementSibling),
+      previous: control(item.previousElementSibling),
+      container: nameBox,
+    });
+    change();
+    await tick();
+    fallback.settle();
   }
 
-  function choose(entity: PolicyEntity) {
-    policy = addToPolicy(policy, [entity]);
-    choices = [];
+  function add(event: Event, entity: PolicyEntity) {
+    void fromList(event, () => {
+      policy = addToPolicy(policy, [entity]);
+      choices = [];
+    });
   }
 
-  function remove(entity: PolicyEntity) {
-    policy = policy.filter((e) => !(e.id === entity.id && e.kind === entity.kind));
+  function remove(event: Event, entity: PolicyEntity) {
+    void fromList(event, () => {
+      policy = policy.filter((e) => key(e) !== key(entity));
+    });
   }
 </script>
 
 <div class="picker">
   {#if policy.length > 0}
-    <ul class="chips" aria-label="Allowed corps and alliances">
-      {#each policy as e (`${e.kind}:${e.id}`)}
+    <ul class="entries" aria-label="Allowed corps and alliances">
+      {#each policy as e (key(e))}
         <li class:alliance={e.kind === "Alliance"}>
           <span class="kind">{kindLabel(e.kind)}</span>
           {e.name}
-          <button type="button" class="icon" aria-label="Remove {e.name}" onclick={() => remove(e)}>×</button>
+          <button type="button" class="icon" aria-label="Remove {e.name}" onclick={(ev) => remove(ev, e)}>×</button>
         </li>
       {/each}
     </ul>
   {/if}
 
   {#if offered.length > 0}
-    <div class="suggest">
-      <span>Your characters':</span>
-      {#each offered as e (`${e.kind}:${e.id}`)}
-        <button type="button" onclick={() => (policy = addToPolicy(policy, [e]))}>
-          + {e.name}
-        </button>
-      {/each}
+    <div class="offer">
+      <p id="policy-suggested">Add one of your characters':</p>
+      <div class="options" role="listbox" aria-labelledby="policy-suggested">
+        {#each offered as e (key(e))}
+          <button type="button" class="option" role="option" aria-selected="false" onclick={(ev) => add(ev, e)}>
+            <span class="kind">{kindLabel(e.kind)}</span>
+            {e.name}
+          </button>
+        {/each}
+      </div>
     </div>
   {/if}
 
-  <div class="lookup">
-    <input
-      bind:value={text}
-      placeholder="Exact corp or alliance name"
-      aria-label="Exact corp or alliance name"
-      disabled={full}
-      onkeydown={(e) => e.key === "Enter" && lookUp(e)}
-    />
-    <button type="button" onclick={lookUp} disabled={busy || text.trim() === "" || full}>
-      {busy ? "Looking up…" : "Add"}
-    </button>
-  </div>
+  <ActionWithArgument label="Add a corp or alliance" verb="Add" busyVerb="Looking up…" arg={lookup} disabled={full}>
+    {#snippet control({ failed, errorId })}
+      <input
+        bind:this={nameBox}
+        bind:value={lookup.value}
+        onkeydown={(e) => lookup.keydown(e)}
+        placeholder="Exact corp or alliance name"
+        aria-label="Exact corp or alliance name"
+        aria-invalid={failed}
+        aria-describedby={failed ? errorId : undefined}
+        disabled={full}
+      />
+    {/snippet}
+    {#snippet current()}
+      <span class="count">{policyCountText(policy.length)}</span>
+    {/snippet}
+  </ActionWithArgument>
+
   {#if choices.length > 0}
-    <div class="suggest" role="group" aria-label="Which one?">
-      <span>Which one?</span>
-      {#each choices as e (`${e.kind}:${e.id}`)}
-        <button type="button" disabled={full} onclick={() => choose(e)}>
-          + {choiceText(e)}
-        </button>
-      {/each}
+    <div class="offer">
+      <p id="policy-which">Add which one?</p>
+      <div class="options" role="listbox" aria-labelledby="policy-which">
+        {#each choices as e (key(e))}
+          <button
+            type="button"
+            class="option"
+            role="option"
+            aria-selected="false"
+            disabled={full}
+            onclick={(ev) => add(ev, e)}
+          >
+            <span class="kind">{kindLabel(e.kind)}</span>
+            {e.name}
+          </button>
+        {/each}
+      </div>
     </div>
   {/if}
-  <p class="count" class:error={problem !== null} role={problem ? "alert" : undefined}>
-    {problem ?? policyCountText(policy.length)}
-  </p>
 </div>
 
 <style>
   .picker {
     display: grid;
-    gap: 0.4rem;
+    gap: 0.5rem;
   }
 
-  .chips {
+  .entries {
     display: flex;
     flex-wrap: wrap;
     gap: 0.3rem;
@@ -133,7 +163,7 @@
     list-style: none;
   }
 
-  .chips li {
+  .entries li {
     display: flex;
     align-items: center;
     gap: 0.3rem;
@@ -143,58 +173,40 @@
     font-size: 0.85rem;
   }
 
-  .chips li.alliance {
+  .entries li.alliance {
     border-color: var(--accent);
   }
 
+  .entries button {
+    padding: 0 0.3rem;
+    font-size: inherit;
+  }
+
   .kind {
+    display: inline-block;
+    min-width: 3.5rem;
     font-size: 0.7rem;
     text-transform: uppercase;
     color: var(--muted);
   }
 
-  .chips button {
-    padding: 0 0.3rem;
-    font-size: inherit;
+  .offer {
+    display: grid;
+    gap: 0.25rem;
+    font-size: 0.85rem;
   }
 
-  .suggest {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.3rem;
-    font-size: 0.85rem;
+  .offer p {
+    margin: 0;
     color: var(--muted);
   }
 
-  .suggest button {
-    font-size: 0.8rem;
-    padding: 0.1rem 0.45rem;
-    border-radius: 999px;
-  }
-
-  .lookup {
-    display: flex;
-    gap: 0.4rem;
-  }
-
-  .lookup input {
-    flex: 1;
+  input {
     font: inherit;
     padding: 0.3rem 0.5rem;
     border: 1px solid var(--border);
     border-radius: 6px;
     background: var(--bg);
     color: inherit;
-  }
-
-  .count {
-    margin: 0;
-    font-size: 0.8rem;
-    color: var(--muted);
-  }
-
-  .error {
-    color: var(--danger);
   }
 </style>

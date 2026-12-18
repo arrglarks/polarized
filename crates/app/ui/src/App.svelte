@@ -201,7 +201,7 @@
 {:else if dialog === "leave" && activeMap}
   <LeaveDialog map={activeMap} onClose={() => (dialog = null)} />
 {:else if dialog === "create"}
-  <CreateMapDialog onClose={() => (dialog = null)} />
+  <CreateMapDialog {opener} onClose={() => (dialog = null)} />
 {:else if dialog === "rename" && activeMap}
   {@const mapId = activeMap.map_id}
   <MapNameDialog

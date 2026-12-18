@@ -1,40 +1,36 @@
 <script lang="ts">
   // Creating a map: its name and who can join. A gated map's corps and
-  // alliances are fixed for its life (ADR 0014).
+  // alliances are fixed for its life (ADR 0014). Enter in Name creates it.
   import { commands, type PolicyEntity } from "./bindings";
-  import { DialogCommand } from "./dialogCommand.svelte";
+  import Dialog from "./Dialog.svelte";
+  import type { Focusable } from "./focusFallback";
   import { ANONYMITY_WARNING, canCreate, policyIds } from "./gated";
   import { MAP_NAME_MAX_BYTES, mapNameProblem } from "./mapName";
   import PolicyPicker from "./PolicyPicker.svelte";
 
-  let { onClose }: { onClose: () => void } = $props();
+  let { opener, onClose }: { opener: Focusable | null; onClose: () => void } = $props();
 
   let name = $state("");
   let gated = $state(false);
   let policy = $state.raw<PolicyEntity[]>([]);
-  const command = new DialogCommand(() => onClose());
-  let dialog: HTMLDialogElement;
 
   const problem = $derived(name === "" ? null : mapNameProblem(name));
-  const ok = $derived(canCreate(name, gated, policy));
 
-  $effect(() => {
-    dialog.showModal();
-  });
-
-  async function submit(event: SubmitEvent) {
-    event.preventDefault();
-    if (!ok) return;
-    // Rust says, in a notice, to switch a character on for a gated map.
-    await command.run(() =>
-      gated ? commands.createGatedMap(name, policyIds(policy)) : commands.createMap(name),
-    );
-  }
+  // Rust says, in a notice, to switch a character on for a gated map.
+  const create = () =>
+    gated ? commands.createGatedMap(name, policyIds(policy)) : commands.createMap(name);
 </script>
 
-<dialog bind:this={dialog} onclose={onClose} oncancel={command.cancel} onkeydown={command.keydown} aria-labelledby="create-title">
-  <form onsubmit={submit}>
-    <h2 id="create-title">Create a map</h2>
+<Dialog
+  title="Create a map"
+  verb="Create"
+  busyVerb="Creating…"
+  canSubmit={canCreate(name, gated, policy)}
+  submit={create}
+  {opener}
+  {onClose}
+>
+  {#snippet children({ failed, errorId })}
     <label>
       Name
       <!-- svelte-ignore a11y_autofocus -->
@@ -42,11 +38,11 @@
         bind:value={name}
         autofocus
         required
-        aria-invalid={problem !== null}
-        aria-describedby="create-name-help"
+        aria-invalid={problem !== null || failed}
+        aria-describedby={failed ? `create-name-help ${errorId}` : "create-name-help"}
       />
     </label>
-    <p id="create-name-help" class:error={problem !== null}>
+    <p id="create-name-help" class:problem={problem !== null}>
       {problem ?? `Up to ${MAP_NAME_MAX_BYTES} bytes. Everyone on the map sees it.`}
     </p>
     <fieldset>
@@ -66,41 +62,18 @@
         <p class="warning">{ANONYMITY_WARNING}</p>
       </div>
     {/if}
-    {#if command.failure}
-      <p class="error" role="alert">{command.failure}</p>
-    {/if}
-    <div class="actions">
-      <button type="button" onclick={() => dialog.close()} disabled={command.busy}>Cancel</button>
-      <button type="submit" class="primary" disabled={command.busy || !ok}>Create</button>
-    </div>
-  </form>
-</dialog>
+  {/snippet}
+</Dialog>
 
 <style>
-  dialog {
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--surface);
-    color: var(--text);
-    padding: 1.25rem;
-    width: min(32rem, calc(100vw - 2rem));
-  }
-
-  dialog::backdrop {
-    background: rgb(0 0 0 / 0.4);
-  }
-
-  h2 {
-    margin: 0 0 1rem;
-    font-size: 1.15rem;
-  }
-
   label {
     display: grid;
     gap: 0.3rem;
   }
 
   input:not([type="radio"]) {
+    font: inherit;
+    color: inherit;
     padding: 0.4rem 0.5rem;
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -139,14 +112,7 @@
     color: var(--text);
   }
 
-  .error {
+  .problem {
     color: var(--danger);
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 1.25rem;
   }
 </style>

@@ -55,11 +55,6 @@ export function lookedUp(
   return { policy, choices: found.filter((f) => !policy.some((p) => same(p, f))) };
 }
 
-/** One of several matches, as the picker offers it: "corp Hard Knocks Inc.". */
-export function choiceText(e: PolicyEntity): string {
-  return `${kindLabel(e.kind).toLowerCase()} ${e.name}`;
-}
-
 /** The policy as `create_gated_map` takes it. */
 export function policyIds(policy: PolicyEntity[]): PolicyIds {
   return {

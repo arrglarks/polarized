@@ -4,7 +4,6 @@ import {
   addToPolicy,
   canCreate,
   checkText,
-  choiceText,
   lookedUp,
   policyCountText,
   policyIds,
@@ -49,13 +48,6 @@ describe("lookedUp", () => {
 
   it("offers only those of several matches not listed yet", () => {
     expect(lookedUp([CORP], [CORP, ALLIANCE])).toEqual({ policy: [CORP], choices: [ALLIANCE] });
-  });
-});
-
-describe("choiceText", () => {
-  it("names each match with its kind", () => {
-    expect(choiceText(CORP)).toBe("corp Hard Knocks Inc.");
-    expect(choiceText(ALLIANCE)).toBe("alliance Hard Knocks Citizens");
   });
 });
 
