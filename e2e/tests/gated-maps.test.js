@@ -26,6 +26,7 @@ import {
   mapSwitch,
   openGatedCreate,
   peerItem,
+  rowQuestion,
   setUpEve,
   switchOnWithGateLogin,
   waitForCheckMark,
@@ -496,5 +497,43 @@ appTest(
     // login.
     await app.eve.setPublicDown(false);
     await switchOnWithGateLogin(app, BEE, MAP);
+
+    // Switching BEE off asks nothing: ARR is still on.
+    const panel2 = await openCharacters(browser);
+    const bee = await characterRow(panel2, BEE.name);
+    await (await mapSwitch(bee, MAP)).click();
+    await browser.waitUntil(async () => !(await (await mapSwitch(bee, MAP)).isSelected()), {
+      timeoutMsg: `${BEE.name} was never switched off`,
+    });
+
+    // The last gated character off asks on its row, in the switch's place;
+    // Cancel puts focus back on the switch.
+    const arr = await characterRow(panel2, ARR.name);
+    await (await mapSwitch(arr, MAP)).click();
+    const question = await rowQuestion(arr, "Switch off");
+    await question.waitForDisplayed({ timeoutMsg: "switching the last character off didn't ask" });
+    assert.match(
+      await question.getText(),
+      new RegExp(`Switch ${ARR.name} off ${MAP}\\?\\s+It's your last character on ${MAP}\\.`),
+    );
+    assert.equal(await (await mapSwitch(arr, MAP)).isExisting(), false, "the question replaces the switch");
+    assert.match(await (await question.$("button=Switch off")).getAttribute("class"), /danger/, "Switch off is danger");
+    await app.shot("last-off-question");
+    await browser.keys("Escape");
+    await question.waitForExist({ reverse: true });
+    await browser.waitUntil(
+      async () => browser.execute((el) => el === document.activeElement, await mapSwitch(arr, MAP)),
+      { timeout: 5000, timeoutMsg: "focus never went back to the switch" },
+    );
+    assert.equal(await (await mapSwitch(arr, MAP)).isSelected(), true, "Cancel leaves it on");
+
+    // Switch off switches it off.
+    await (await mapSwitch(arr, MAP)).click();
+    await question.waitForDisplayed();
+    await (await question.$("button=Switch off")).click();
+    await question.waitForExist({ reverse: true });
+    await browser.waitUntil(async () => !(await (await mapSwitch(arr, MAP)).isSelected()), {
+      timeoutMsg: `${ARR.name} was never switched off`,
+    });
   },
 );
