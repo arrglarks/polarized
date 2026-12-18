@@ -369,7 +369,9 @@
           placeholder="Name"
           value={sig.name}
           onCommit={(v) => commands.setSignatureName(mapId, card.id, sig.sig_id, v)}
-          bind:editing={namesEditing[sig.sig_id]}
+          bind:editing={
+            () => namesEditing[sig.sig_id] ?? false, (v) => (namesEditing[sig.sig_id] = v)
+          }
           bind:this={nameFields[sig.sig_id]}
         />
         {#if sig.eol_reported !== null}
