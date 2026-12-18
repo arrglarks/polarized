@@ -104,9 +104,9 @@ appTest("With several open holes, Leads to asks which one", "leads-to-which-hole
   await paste(browser, wormholeScan("MNO-345", "PQR-678"));
   await waitForNotice(browser, "Scan pasted into Amarr: 2 added");
   await leadToFromRow(browser, "MNO-345", "Jita");
-  await waitForText(browser, await signatureRow(browser, "MNO-345"), /→ Jita/);
+  await waitForText(browser, await signatureRow(browser, "MNO-345"), /→ (⌂ )?Jita/);
   await leadToFromRow(browser, "PQR-678", "Jita");
-  await waitForText(browser, await signatureRow(browser, "PQR-678"), /→ Jita/);
+  await waitForText(browser, await signatureRow(browser, "PQR-678"), /→ (⌂ )?Jita/);
   const founded = connectionId(JITA, AMARR, { system: AMARR, sig: "PQR-678" });
   await waitForConnection(browser, JITA, AMARR, { via: { system: AMARR, sig: "PQR-678" } });
 
@@ -120,8 +120,8 @@ appTest("With several open holes, Leads to asks which one", "leads-to-which-hole
   const question = await row.$(".ask[role=group]");
   await question.waitForDisplayed({ timeoutMsg: "two open holes asked nothing" });
   assert.match(await question.getText(), /Which hole leads to Amarr\?/);
-  const options = await question.$$("[role=listbox] [role=option]");
-  const labels = await Promise.all(options.map((o) => o.getText()));
+  const labels = [];
+  for (const option of await question.$$("[role=listbox] [role=option]")) labels.push(await option.getText());
   assert.equal(labels.length, 3, `options: ${labels.join(" | ")}`);
   assert.match(labels[0], /^far side MNO-345 · first seen/);
   assert.match(labels[1], /^far side PQR-678 · first seen/);
@@ -131,7 +131,6 @@ appTest("With several open holes, Leads to asks which one", "leads-to-which-hole
     "Cancel",
     "Cancel didn't take focus",
   );
-  await fitView(browser);
   await app.shot("which-hole");
 
   // Esc cancels it and returns to the search, with focus in the field;
@@ -152,7 +151,7 @@ appTest("With several open holes, Leads to asks which one", "leads-to-which-hole
   // PQR-678, and no line is added.
   await searchAndPick(browser, "Leads to", "Amarr", row);
   await question.waitForDisplayed({ timeoutMsg: "naming Amarr again asked nothing" });
-  await (await question.$("[role=option]*=far side PQR-678")).click();
+  await (await question.$(`.//*[@role="option"][contains(., "far side PQR-678")]`)).click();
   await waitForText(browser, await signatureRow(browser, "JKL-012"), /→ Amarr/);
   await browser.waitUntil(
     async () =>
