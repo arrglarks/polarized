@@ -435,6 +435,15 @@ pub struct MapDocument {
     doc: AutoCommit,
 }
 
+/// What an Unpin wrote, for its undo (ADR 0016 rule 13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unpinned {
+    /// The epoch it was written in; undo is refused in another.
+    pub epoch: Epoch,
+    /// The system that was unpinned.
+    pub system: SystemId,
+}
+
 impl MapDocument {
     /// Creates a new map named `name`, in a fresh random epoch with `seq` 0.
     ///
@@ -649,6 +658,33 @@ impl MapDocument {
         let systems = self.require_system(system)?;
         self.put_flag(&systems, &format!("{system}/pinned"), pinned);
         Ok(())
+    }
+
+    /// Unpins `system`, which must be on the map, returning what
+    /// [`MapDocument::undo_unpin`] needs to pin it back.
+    pub fn unpin(&mut self, system: SystemId) -> Result<Unpinned, EditError> {
+        self.set_pinned(system, false)?;
+        Ok(Unpinned {
+            epoch: self.id.epoch,
+            system,
+        })
+    }
+
+    /// Pins back the system `unpinned` took the pin off, if it is still on
+    /// the map, not removed and unpinned: a pin or removal written since is
+    /// left as it is, and then nothing is written (ADR 0016 rule 13).
+    /// Refused with [`EditError::OtherEpoch`] in another epoch.
+    pub fn undo_unpin(&mut self, unpinned: &Unpinned) -> Result<(), EditError> {
+        if unpinned.epoch != self.id.epoch {
+            return Err(EditError::OtherEpoch);
+        }
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        match state.systems.get(&unpinned.system) {
+            Some(s) if !s.pinned && s.removed_at.is_none() => {
+                self.set_pinned(unpinned.system, true)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Adds the connection between `a` and `b`, which must both be on the map.

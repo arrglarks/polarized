@@ -54,9 +54,28 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Unpins `system`. It leaves the view unless it is a home or connected.
+    /// When it leaves, the selection is cleared if it was selected, and the
+    /// Unpin gets the undo toast (spec #316 §3.1): a [`Notice::Undoable`]
+    /// carries its token (see [`Shell::undo`]).
     pub async fn unpin_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        member.unpin_system(args::known_system(system)?).await?;
+        let system = args::known_system(system)?;
+        let unpinned = member.unpin_system(system).await?;
+        if map_view::on_view(&member.state().await?, system) {
+            return Ok(());
+        }
+        let id = member.map_id();
+        let mut model = self.model();
+        if self.shared.selected(&model, &member) == Some(system) {
+            model.selected.insert(id, Selection::Cleared);
+        }
+        let action = topic::UndoAction::Unpinned {
+            system: map_view::system_name(system),
+        };
+        model.keep_for_undo(self.sink(), id, action, undo::Undoable::Unpin(unpinned));
+        if model.active == Some(id) {
+            self.shared.view_changed.notify_one();
+        }
         Ok(())
     }
 
