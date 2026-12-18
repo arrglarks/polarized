@@ -8,6 +8,7 @@ import type {
 } from "./bindings";
 import {
   flowGraph,
+  keepMeasured,
   withCharacters,
   withImports,
   withOutline,
@@ -254,6 +255,7 @@ describe("unknown systems", () => {
       keep: null,
       paste: null,
       repoint: null,
+      trigger: { kind: "Connection", connection: "1:2" },
     });
 
     expect(ghosts(nodes)[0].class).toBe("removing");
@@ -327,6 +329,7 @@ describe("withRemoval", () => {
       keep: null,
       paste: null,
       repoint: null,
+      trigger: { kind: "Connection", connection: "1:2" },
     });
 
     const node = (id: number) => classes(nodes.find((n) => n.id === String(id))!.class);
@@ -352,6 +355,7 @@ describe("withRemoval", () => {
         keep: null,
         paste: null,
         repoint: null,
+        trigger: { kind: "Connection", connection: "1:2" },
       });
     const id = `group:${NEXT}`;
 
@@ -379,6 +383,7 @@ describe("withRemoval", () => {
       keep: null,
       paste: null,
       repoint: null,
+      trigger: { kind: "Connection", connection: "1:2" },
     });
     const next = removing.nodes.find((n) => n.id === String(NEXT))!;
     expect(classes(next.class)).toEqual(["outlined", "removing"]);
@@ -612,5 +617,19 @@ describe("label ends (#255)", () => {
     expect(ends[`${HOME}:${B}`]).toBeNull();
     // A label alone on its side of a card still goes there.
     expect(ends[`${NEXT}:${A}`]).toBe("target");
+  });
+});
+
+describe("keepMeasured", () => {
+  // Svelte Flow draws a line only between cards it has measured, and a
+  // card laid out again is a new node: without its size it would lose its
+  // lines until measured again, a flicker on every push.
+  test("a card laid out again keeps the size it was measured at; a new one has none", () => {
+    const before = flowGraph(view, null).nodes.map((n) =>
+      n.id === String(HOME) ? { ...n, measured: { width: 168, height: 64 } } : n,
+    );
+    const after = keepMeasured(flowGraph(view, null).nodes, before);
+    expect(after.find((n) => n.id === String(HOME))!.measured).toEqual({ width: 168, height: 64 });
+    expect(after.find((n) => n.id === String(JITA))!.measured).toBeUndefined();
   });
 });

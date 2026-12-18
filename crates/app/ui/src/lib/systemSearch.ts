@@ -39,10 +39,10 @@ export class SearchAnswers<Hit> {
     this.#answer(++this.#asked, []);
   }
 
-  /** The hit Enter commits: the first hit, but only if it answers the newest
-   * search. */
-  committable(): Hit | undefined {
-    return this.#answered === this.#asked ? this.#hits[0] : undefined;
+  /** The hit Enter commits: the hit at `index` (the first by default), but
+   * only if it answers the newest search. */
+  committable(index = 0): Hit | undefined {
+    return this.#answered === this.#asked ? this.#hits[index] : undefined;
   }
 
   #answer(ask: number, hits: Hit[]) {

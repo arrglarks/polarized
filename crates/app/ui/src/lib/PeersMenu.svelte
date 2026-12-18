@@ -11,6 +11,8 @@
     type MapEntry,
   } from "./bindings";
   import { clock, useClock } from "./clock.svelte";
+  import DisclosureMenu from "./DisclosureMenu.svelte";
+  import FollowUpQuestion from "./FollowUpQuestion.svelte";
   import { kindLabel, policyNameText } from "./gated";
   import {
     affiliationText,
@@ -27,18 +29,15 @@
     map,
     onError,
     onInfo,
-    onLeave,
   }: {
     /** The active map's entry in the `maps` topic. */
     map: MapEntry;
     onError: (e: unknown) => void;
     onInfo: (message: string) => void;
-    /** The user wants to leave the map; ask first. */
-    onLeave: () => void;
   } = $props();
 
   let peers = $state.raw<ActiveMapPeers | null>(null);
-  let open = $state(false);
+  let toggleButton = $state<HTMLButtonElement>();
   let copying = $state(false);
 
   const current = $derived(peers?.map_id === map.map_id ? peers : null);
@@ -74,17 +73,19 @@
   }
 </script>
 
-<div class="peers-menu">
-  <button
-    class="peers-button"
-    onclick={() => (open = !open)}
-    aria-expanded={open}
-    class:trouble={map.refusal !== null}
-    title={map.refusal ? mapRefusalText(map.refusal) : "Who this map syncs with"}
-  >
-    {#if map.gated}<span title="Gated map">🔒</span> {/if}Peers: {peerCountText(map)}
-  </button>
-  {#if open}
+<DisclosureMenu>
+  {#snippet toggle(attrs)}
+    <button
+      {...attrs}
+      class="peers-button"
+      bind:this={toggleButton}
+      class:trouble={map.refusal !== null}
+      title={map.refusal ? mapRefusalText(map.refusal) : "Who this map syncs with"}
+    >
+      {#if map.gated}<span title="Gated map">🔒</span> {/if}Peers: {peerCountText(map)}
+    </button>
+  {/snippet}
+  {#snippet children(close)}
     <div class="peers-panel" role="region" aria-label="Peers of {map.name}">
       {#if gate}
         <section class="gate" aria-label="Access policy">
@@ -137,9 +138,21 @@
         </ul>
       {/if}
       <div class="actions">
-        <button class="leave" onclick={onLeave}>Leave map…</button>
+        <FollowUpQuestion
+          message="Leave {map.name}?"
+          detail="You'll need a new invite to rejoin."
+          verb="Leave map"
+          busyVerb="Leaving…"
+          danger
+          onConfirm={() => commands.leaveMap(map.map_id)}
+          onAnswered={close}
+          fallback={toggleButton}
+        >
+          {#snippet control(ask)}
+            <button class="danger" onclick={ask}>Leave map…</button>
+          {/snippet}
+        </FollowUpQuestion>
         <button
-          class="primary copy-invite"
           onclick={copyInvite}
           disabled={copying || !map.arrived}
           title={map.arrived ? undefined : "You can invite others once the map has arrived"}
@@ -148,14 +161,10 @@
         </button>
       </div>
     </div>
-  {/if}
-</div>
+  {/snippet}
+</DisclosureMenu>
 
 <style>
-  .peers-menu {
-    position: relative;
-  }
-
   .peers-panel {
     position: absolute;
     right: 0;
@@ -259,6 +268,7 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: 0.5rem;
   }

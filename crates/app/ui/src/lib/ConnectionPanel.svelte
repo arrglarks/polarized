@@ -11,16 +11,21 @@
     type Size,
     type WormholeLine,
   } from "./bindings";
+  import { changeAtOnce } from "./atOnce";
   import { clock } from "./clock.svelte";
+  import EditableField from "./EditableField.svelte";
+  import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
   import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
   import FieldWarning from "./FieldWarning.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
+  import RemovalQuestion from "./RemovalQuestion.svelte";
+  import SeenInGame from "./SeenInGame.svelte";
   import ValueSelect from "./ValueSelect.svelte";
   import {
     NO_TYPE_FITS,
     connectionLabel,
     eolReportText,
-    fromLocalInput,
+    firstSeenAt,
     lifeState,
     lifetimeText,
     massText,
@@ -45,63 +50,54 @@
     /** How fresh EVE-Scout's feed is here: an import's Checked row. */
     eveScout: EveScoutState;
     nameOf: (systemId: number) => string;
-    /** Selects a system, showing its panel: where a conflicted sig's row
-     * offers the fix. */
+    /** Selects a system, showing its panel, once a field being edited has
+     * committed: "In X", and the fix on a conflicted sig's row there.
+     * Focus goes to this connection's row in it (rule 34). */
     onSelectSystem: (systemId: number) => void;
     onClose: () => void;
     onError: (e: unknown) => void;
   } = $props();
 
-  // The panel is keyed by connection, so the drafts start from it once.
-  const draft = (w: WormholeLine) => ({ hole_type: w.hole_type ?? "" });
-  // svelte-ignore state_referenced_locally
-  let ends = $state([draft(line.a_wormhole), draft(line.b_wormhole)]);
-  // svelte-ignore state_referenced_locally
-  let firstSeen = $state(toLocalInput(line.first_seen));
+  // Each end's Type field, so a possible-type chip can replace its text.
+  // Read only on a pick, so it needn't be reactive.
+  const typeFields: EditableField[] = [];
 
   const wormholes = $derived([line.a_wormhole, line.b_wormhole]);
   const life = $derived(lifeState(line, clock.now));
   const status = $derived(connectionLabel(line, clock.now));
   const when = (ms: number) => new Date(ms).toLocaleString();
 
-  async function run(edit: () => Promise<unknown>) {
-    try {
-      await edit();
-    } catch (e) {
-      onError(e);
-    }
+  const commitFields = panelSurface();
+  const keydown = closesOnEsc(() => onClose());
+  const run = reportingRun((e) => onError(e));
+
+  /** Commits a field being edited, as the panel does before it closes or
+   * swaps (rule 5). Whether nothing uncommitted is left. */
+  export function commit(): Promise<boolean> {
+    return commitFields();
   }
 
-  // A pick is the ordinary hole type edit, exactly as typing it, and on
-  // the clicked end alone: the other end's type stays inferred.
-  function pick(i: number, code: string) {
-    ends[i].hole_type = code;
-    run(() => commands.setHoleType(mapId, line.id, wormholes[i].system, code));
+  // Writes one end's hole type, and that alone: the other end's type stays
+  // inferred, and the sig changes by claiming, below.
+  function setHoleType(w: WormholeLine, code: string) {
+    return commands.setHoleType(mapId, line.id, w.system, code);
   }
 
-  // Saves only the hole type: the sig changes by claiming, below.
-  function saveEnd(event: SubmitEvent, i: number) {
-    event.preventDefault();
-    const w = wormholes[i];
-    run(() => commands.setHoleType(mapId, line.id, w.system, ends[i].hole_type));
-  }
-
-  // Picking a sig claims it for this end; "none" un-claims the one there.
-  function claim(event: Event, w: WormholeLine) {
-    const sig = (event.currentTarget as HTMLSelectElement).value;
-    run(() => commands.claimSignature(mapId, line.id, w.system, sig || null));
+  // Picking a sig claims it for this end at once; "none" un-claims the one
+  // there. A refused pick goes back to the claimed sig (rule 9).
+  function claim(select: HTMLSelectElement, i: number) {
+    const sig = select.value;
+    changeAtOnce(
+      select,
+      () => wormholes[i].sig_id ?? "",
+      () => commands.claimSignature(mapId, line.id, wormholes[i].system, sig || null),
+      onError,
+    );
   }
 
   // The pair's size set by hand (#256): `null` clears it.
   function setSize(value: Size | null) {
-    run(() => commands.setConnectionSize(mapId, line.id, value));
-  }
-
-  function saveFirstSeen(event: SubmitEvent) {
-    event.preventDefault();
-    const at = fromLocalInput(firstSeen);
-    if (at === null) return;
-    run(() => commands.setFirstSeen(mapId, line.id, at));
+    return commands.setConnectionSize(mapId, line.id, value);
   }
 
   function reportEol(stage: EolStage) {
@@ -113,10 +109,12 @@
   }
 </script>
 
-<aside aria-label="Connection {nameOf(line.a)} to {nameOf(line.b)}">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<aside aria-label="Connection {nameOf(line.a)} to {nameOf(line.b)}" onkeydown={keydown}>
   <header>
-    <h2>{nameOf(line.a)} ↔ {nameOf(line.b)}</h2>
-    <button class="close" onclick={onClose} aria-label="Close">×</button>
+    <!-- Focus lands here when the panel is opened from its row (rule 34). -->
+    <h2 tabindex="-1">{nameOf(line.a)} ↔ {nameOf(line.b)}</h2>
+    <button class="icon" onclick={onClose} aria-label="Close">×</button>
   </header>
 
   <p class="status life-{life}" role="status">
@@ -128,8 +126,16 @@
   </p>
 
   {#each wormholes as w, i (w.system)}
-    <form class="end" onsubmit={(e) => saveEnd(e, i)}>
-      <h3>In {nameOf(w.system)}</h3>
+    <!-- Each end edits in place (rule 1): the sig applies at once, the
+         type commits on its own. -->
+    <section class="end">
+      <!-- Following it walks the chain on: X's panel, with focus on this
+           connection's row there (rule 34). -->
+      <h3>
+        <button type="button" class="link" onclick={() => onSelectSystem(w.system)}>
+          In {nameOf(w.system)}
+        </button>
+      </h3>
       <div class="fields">
         {#if w.founding}
           <label>
@@ -141,7 +147,7 @@
         {:else}
           <label>
             Sig
-            <select value={w.sig_id ?? ""} onchange={(e) => claim(e, w)}>
+            <select value={w.sig_id ?? ""} onchange={(e) => claim(e.currentTarget, i)}>
               <option value="">none</option>
               {#if w.sig_id}
                 <option value={w.sig_id}>{w.sig_id}</option>
@@ -152,22 +158,24 @@
             </select>
           </label>
         {/if}
-        <label>
-          Type
-          <!-- An inferred type (#259) is the placeholder: typing overrides it. -->
-          <input
-            bind:value={ends[i].hole_type}
-            maxlength="8"
+        <!-- An inferred type (#259) is the placeholder: typing overrides it. -->
+        <div class="type">
+          <EditableField
+            label="Type"
+            value={w.hole_type}
+            maxlength={8}
             placeholder={w.inferred_hole_type ?? ""}
-            class:inferred={w.inferred_hole_type !== null}
+            onCommit={(code) => setHoleType(w, code)}
+            bind:this={typeFields[i]}
           />
-        </label>
-        <button type="submit">Save</button>
+        </div>
       </div>
+      <!-- A pick is the ordinary hole type edit, on the clicked end alone,
+           and replaces any typed text (rule 8). -->
       <PossibleTypes
         possible={w.possible_hole_types ?? []}
         label="Possible hole types in {nameOf(w.system)}"
-        onPick={(code) => pick(i, code)}
+        onPick={(code) => typeFields[i]?.replace(code)}
       />
       <!-- A warning (#261) never blocks an edit: it sits under its field. -->
       {#if w.no_type_fits}
@@ -200,7 +208,7 @@
           {#if w.details.class}· to {w.details.class}{/if}
         </p>
       {/if}
-    </form>
+    </section>
   {/each}
 
   {#if !line.collapsed}
@@ -215,13 +223,14 @@
         given={line.size_given}
         options={sizes}
         onChange={setSize}
+        {onError}
       />
     </div>
     {#if line.overridden_size !== null}
       <FieldWarning
         text={overriddenText("Size", line.overridden_size, line.size)}
         clear={line.overridden_size}
-        onClear={() => setSize(null)}
+        onClear={() => run(() => setSize(null))}
       />
     {/if}
   {/if}
@@ -238,37 +247,23 @@
     </dl>
   {/if}
 
-  <form class="first-seen" onsubmit={saveFirstSeen}>
-    <label>
-      First seen
-      <input type="datetime-local" bind:value={firstSeen} />
-    </label>
-    <button type="submit" disabled={fromLocalInput(firstSeen) === null}>
-      Set
-    </button>
-  </form>
+  <div class="first-seen">
+    <EditableField
+      label="First seen"
+      type="datetime-local"
+      value={toLocalInput(line.first_seen)}
+      onCommit={(text) => commands.setFirstSeen(mapId, line.id, firstSeenAt(text))}
+    />
+  </div>
 
   {#if !line.collapsed}
-    <section>
-      <h3>Seen in game</h3>
-      <div class="actions">
-        <button onclick={() => reportEol("Eol4h")}>EOL 4h</button>
-        <button onclick={() => reportEol("Eol1h")}>EOL 1h</button>
-        {#if line.reported.eol !== null}
-          <button onclick={() => run(() => commands.clearEol(mapId, line.id))}>
-            Undo EOL
-          </button>
-        {/if}
-        <button onclick={() => reportMass("Reduced")}>Mass reduced</button>
-        <button onclick={() => reportMass("Critical")}>Mass critical</button>
-        <button
-          class="danger"
-          onclick={() => run(() => commands.markCollapsed(mapId, line.id))}
-        >
-          Collapsed
-        </button>
-      </div>
-    </section>
+    <SeenInGame
+      eolReported={line.reported.eol !== null}
+      onEol={reportEol}
+      onClearEol={() => run(() => commands.clearEol(mapId, line.id))}
+      onMass={reportMass}
+      onCollapsed={() => run(() => commands.markCollapsed(mapId, line.id))}
+    />
   {/if}
 
   <ul class="reports">
@@ -287,14 +282,16 @@
   </ul>
 
   <section class="remove">
-    <button
-      class="danger"
-      onclick={() =>
-        run(() => commands.previewConnectionRemoval(mapId, line.id, null))}
-    >
-      Remove
-    </button>
-    <p class="hint">Shows on the map what goes with it before anything is removed.</p>
+    <RemovalQuestion trigger={{ kind: "Connection", connection: line.id }}>
+      {#snippet control()}
+        <button
+          class="danger"
+          onclick={() => run(() => commands.previewConnectionRemoval(mapId, line.id, null))}
+        >
+          Remove…
+        </button>
+      {/snippet}
+    </RemovalQuestion>
   </section>
 </aside>
 
@@ -325,6 +322,11 @@
     font-size: 0.9rem;
   }
 
+  /* "In X" reads as the heading it is. */
+  h3 button {
+    font: inherit;
+  }
+
   .source {
     display: grid;
     grid-template-columns: auto 1fr;
@@ -343,12 +345,6 @@
 
   .source a {
     color: var(--es);
-  }
-
-  .close {
-    border: none;
-    font-size: 1.2rem;
-    padding: 0 0.4rem;
   }
 
   .status {
@@ -375,8 +371,8 @@
     font-size: 0.85rem;
   }
 
-  .fields input {
-    width: 5.5rem;
+  .type {
+    width: 6.5rem;
   }
 
   output {
@@ -385,13 +381,6 @@
   }
 
   select {
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-  }
-
-  input {
     padding: 0.3rem 0.5rem;
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -408,25 +397,8 @@
     justify-self: start;
   }
 
-  input.inferred::placeholder {
-    font-style: italic;
-    color: var(--muted);
-  }
-
   .first-seen {
-    display: flex;
-    align-items: end;
-    gap: 0.4rem;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
-
-  .danger {
-    color: var(--danger);
+    justify-self: start;
   }
 
   .remove {
@@ -445,15 +417,6 @@
   .end > :global(.chips),
   .end > :global(.warn) {
     margin-top: 0.3rem;
-  }
-
-  .link {
-    border: none;
-    padding: 0;
-    background: none;
-    color: var(--accent);
-    text-decoration: underline;
-    cursor: pointer;
   }
 
   .hint {

@@ -79,7 +79,7 @@ impl Setup {
     /// Adds wormhole signature `sig` in `system` by hand.
     async fn wormhole_sig(&self, system: u32, sig: &str) {
         self.shell
-            .set_signature(
+            .add_signature(
                 self.map.clone(),
                 system,
                 sig.into(),

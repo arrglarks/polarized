@@ -8,9 +8,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    MapView, PastePreview, PasteScope, RemovalPreview, ScanGroup, SignatureGroup, UiMapId,
+    MapView, PastePreview, PasteScope, RemovalChoice, RemovalPreview, RemovalTrigger, ScanGroup,
+    SignatureGroup, UiMapId,
 };
-use polarized_app::{Login, Shell, Sink, UiEvent};
+use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
 
@@ -59,7 +60,7 @@ fn link(a: u32, b: u32) -> String {
 
 async fn add_signature(shell: &Shell<Recorder>, id: &UiMapId, system: u32, sig: &str) {
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             system,
             sig.into(),
@@ -138,6 +139,7 @@ async fn remove_previews_what_the_missing_signatures_take_together_and_cancel_wr
                 scope: PasteScope::All,
             }),
             repoint: None,
+            trigger: RemovalTrigger::Paste { system: A },
         })
     );
     assert_eq!(
@@ -175,7 +177,10 @@ async fn confirming_marks_what_they_take_and_deletes_every_missing_signature() {
         "an unclaimed signature takes no systems"
     );
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
 
     let after = view(&shell).await;
     assert_eq!(after.removal, None);
@@ -224,7 +229,10 @@ async fn the_second_choice_removes_only_the_missing_signatures_that_take_no_syst
         })
     );
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Paste(PasteScope::OnlySparing))
+        .await
+        .unwrap();
 
     let after = view(&shell).await;
     assert_eq!(after.removal, None);
@@ -267,5 +275,72 @@ async fn with_no_missing_signature_claimed_remove_deletes_them_at_once() {
     let after = view(&shell).await;
     assert_eq!(after.removal, None, "no preview");
     assert!(signatures(&after, A).is_empty());
+    shell.shutdown().await;
+}
+
+/// AAA-111 leads to B, which HOME reaches another way; BBB-222 leads to C,
+/// a dead end; CCC-333 is unclaimed. Remove previews all three.
+async fn split_offer(dir: &Path) -> (Shell<Recorder>, UiMapId, Vec<String>) {
+    let (shell, id) = map(dir, &[(HOME, A), (HOME, B), (A, B), (A, C)]).await;
+    claim(&shell, &id, A, B, "AAA-111").await;
+    claim(&shell, &id, A, C, "BBB-222").await;
+    add_signature(&shell, &id, A, "CCC-333").await;
+    let missing = ids(&["AAA-111", "BBB-222", "CCC-333"]);
+    shell
+        .remove_signatures(id.clone(), A, missing.clone())
+        .await
+        .unwrap();
+    (shell, id, missing)
+}
+
+#[tokio::test]
+async fn all_missing_removes_every_one_whichever_set_was_previewed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id, missing) = split_offer(tmp.path()).await;
+    shell
+        .preview_missing_removal(id.clone(), A, missing, PasteScope::OnlySparing)
+        .await
+        .unwrap();
+
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Paste(PasteScope::All))
+        .await
+        .unwrap();
+
+    let after = view(&shell).await;
+    assert!(!shown(&after).contains(&C), "BBB-222's C goes too");
+    assert!(signatures(&after, A).is_empty());
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn only_those_taking_no_systems_is_confirmed_in_one_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id, _) = split_offer(tmp.path()).await;
+
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Paste(PasteScope::OnlySparing))
+        .await
+        .unwrap();
+
+    let after = view(&shell).await;
+    assert!(shown(&after).contains(&C));
+    assert_eq!(signatures(&after, A), ids(&["BBB-222"]));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_alternative_the_removal_doesnt_offer_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id, _) = split_offer(tmp.path()).await;
+    let before = view(&shell).await;
+
+    let err = shell
+        .confirm_removal(id.clone(), RemovalChoice::Keep(A))
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.kind, ErrorKind::InvalidArgument);
+    assert_eq!(view(&shell).await, before, "nothing is written");
     shell.shutdown().await;
 }

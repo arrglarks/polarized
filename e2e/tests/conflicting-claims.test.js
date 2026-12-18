@@ -8,6 +8,7 @@ import { sharedTest } from "../lib/harness.js";
 import { paste, wormholeScan } from "../lib/scans.js";
 import {
   addHome,
+  assert,
   card,
   closePeers,
   createMap,
@@ -78,14 +79,22 @@ sharedTest("a conflicting claim is shown on the row and resolved", "conflicting-
 
   // A keeps J214534: J120335's connection, founded on ABC-123, is
   // previewed for removal and removed.
+  // "Which hole" and Keep are one unit, and Keep waits for a choice (#341).
   const row = await signatureRow(ba, "ABC-123");
-  await (await row.$("select[aria-label='Which hole ABC-123 is']")).selectByVisibleText("J214534");
-  await (await row.$("button=Keep")).click();
-  const bar = await ba.$("[role=alertdialog][aria-label='Confirm removal']");
-  await bar.waitForDisplayed({ timeoutMsg: "the losing founding claim showed no removal preview" });
+  const fix = await row.$(".argument[role=group]");
+  assert.match(await fix.getText(), /Which hole/i);
+  const keep = await fix.$("button=Keep");
+  assert.equal(await keep.isEnabled(), false, "Keep waits for a hole to be chosen");
+  await (await fix.$("select[aria-label='Which hole ABC-123 is']")).selectByVisibleText("J214534");
+  await keep.waitForEnabled();
+  await keep.click();
+  // The question takes Keep's place (#337).
+  const question = await row.$(".ask[role=group]");
+  await question.waitForDisplayed({ timeoutMsg: "the losing founding claim showed no removal question" });
+  assert.match(await question.getText(), /Point ABC-123 at J214534\?/);
   await a.shot("resolve-preview");
-  await (await bar.$("button=Remove")).click();
-  await bar.waitForExist({ reverse: true });
+  await (await question.$("button=Point at J214534")).click();
+  await question.waitForExist({ reverse: true });
   await waitForText(ba, row, /^(?![\s\S]*Conflict)[\s\S]*→ J214534/);
   await waitForConnection(ba, JITA, J120335, { via: VIA, gone: true });
   await a.shot("resolved");

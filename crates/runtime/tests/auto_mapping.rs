@@ -162,7 +162,7 @@ async fn wormhole_sig(member: &Member, system: SystemId, id: &str) -> SignatureK
     member.pin_system(system, Timestamp(1)).await.unwrap();
     let sig_id = SigId::parse(id).unwrap();
     member
-        .set_signature(
+        .add_signature(
             system,
             sig_id,
             ScanGroup::CosmicSignature,

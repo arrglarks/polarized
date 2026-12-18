@@ -275,19 +275,28 @@ pub async fn unpin_system(
     shell.unpin_system(map_id, system_id).await
 }
 
-/// Sets a system's label and notes; blank or `null` clears them.
+/// Sets a system's label, leaving its notes; blank or `null` clears it.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_label_and_notes(
+pub async fn set_label(
     shell: AppShell<'_>,
     map_id: UiMapId,
     system_id: u32,
     label: Option<String>,
+) -> Result<(), CommandError> {
+    shell.set_label(map_id, system_id, label).await
+}
+
+/// Sets a system's notes, leaving its label; blank or `null` clears them.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_notes(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
     notes: Option<String>,
 ) -> Result<(), CommandError> {
-    shell
-        .set_label_and_notes(map_id, system_id, label, notes)
-        .await
+    shell.set_notes(map_id, system_id, notes).await
 }
 
 /// Connects two systems, adding either to the map if needed.
@@ -401,11 +410,11 @@ pub async fn paste_scan(
     shell.paste_scan(map_id, system_id, text).await
 }
 
-/// Adds a signature by hand, or sets the scan group, group and name of an
-/// existing one. A blank name clears it.
+/// Adds a new signature by hand ("Add signature"). A blank name is none.
+/// An ID the system already has is refused with a message to show.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_signature(
+pub async fn add_signature(
     shell: AppShell<'_>,
     map_id: UiMapId,
     system_id: u32,
@@ -415,7 +424,53 @@ pub async fn set_signature(
     name: Option<String>,
 ) -> Result<(), CommandError> {
     shell
-        .set_signature(map_id, system_id, sig_id, scan_group, group, name)
+        .add_signature(map_id, system_id, sig_id, scan_group, group, name)
+        .await
+}
+
+/// Sets the scan group of an existing signature, and nothing else of it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_signature_scan_group(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    scan_group: topic::ScanGroup,
+) -> Result<(), CommandError> {
+    shell
+        .set_signature_scan_group(map_id, system_id, sig_id, scan_group)
+        .await
+}
+
+/// Sets the group of an existing signature, and nothing else of it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_signature_group(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    group: topic::SignatureGroup,
+) -> Result<(), CommandError> {
+    shell
+        .set_signature_group(map_id, system_id, sig_id, group)
+        .await
+}
+
+/// Sets the name of an existing signature, and nothing else of it. Blank
+/// or `null` clears it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_signature_name(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+    name: Option<String>,
+) -> Result<(), CommandError> {
+    shell
+        .set_signature_name(map_id, system_id, sig_id, name)
         .await
 }
 
@@ -693,25 +748,27 @@ pub async fn cancel_removal(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), 
     shell.cancel_removal(map_id).await
 }
 
-/// Confirms the map's previewed removal, in one commit.
+/// Confirms the map's previewed removal with the alternative `choice`
+/// names, in one commit. Refused, writing nothing, if the map no longer
+/// offers that alternative.
 #[tauri::command]
 #[specta::specta]
-pub async fn confirm_removal(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
-    shell.confirm_removal(map_id).await
-}
-
-/// Undoes the confirmed removal whose `Removed` notice carried `map_id` and
-/// `token`, in one commit. Refused once the token has stopped working:
-/// after its toast closed, a newer removal, a switch of the active map, or
-/// a new epoch.
-#[tauri::command]
-#[specta::specta]
-pub async fn undo_removal(
+pub async fn confirm_removal(
     shell: AppShell<'_>,
     map_id: UiMapId,
-    token: u32,
+    choice: topic::RemovalChoice,
 ) -> Result<(), CommandError> {
-    shell.undo_removal(map_id, token).await
+    shell.confirm_removal(map_id, choice).await
+}
+
+/// Undoes the action whose `Undoable` notice carried `map_id` and `token`,
+/// in one commit. Refused once the token has stopped working: after its
+/// toast closed, a newer undoable action, a switch of the active map, or a
+/// new epoch.
+#[tauri::command]
+#[specta::specta]
+pub async fn undo(shell: AppShell<'_>, map_id: UiMapId, token: u32) -> Result<(), CommandError> {
+    shell.undo(map_id, token).await
 }
 
 /// The undo toast for `map_id` and `token` closed without Undo: the token

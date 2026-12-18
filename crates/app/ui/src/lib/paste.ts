@@ -4,7 +4,7 @@
  * outcome arrives as a notice.
  */
 import type { GateRefusal, Notice } from "./bindings";
-import { removedText } from "./undo";
+import { undoText } from "./undo";
 
 /** The one line a notice is shown as. */
 export function noticeText(notice: Notice): string {
@@ -22,8 +22,8 @@ export function noticeText(notice: Notice): string {
     }
     case "PasteIgnored":
       return `Scan ignored: ${notice.reason}`;
-    case "Removed":
-      return removedText(notice);
+    case "Undoable":
+      return undoText(notice.action);
     case "GatedMapCreated":
       return `Switch on a character for ${notice.name} in Characters to start syncing.`;
     case "GatedMapJoined":
@@ -56,19 +56,4 @@ export function offerText(count: number): string {
   return count === 1
     ? "1 signature wasn't in this scan — remove it?"
     : `${count} signatures weren't in this scan — remove them?`;
-}
-
-/**
- * Whether a paste aimed at `target` belongs to a text field rather than to
- * the selected system.
- */
-export function isTextEntry(
-  target: { tagName?: string; isContentEditable?: boolean } | null,
-): boolean {
-  if (target === null) return false;
-  return (
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.isContentEditable === true
-  );
 }

@@ -13,3 +13,19 @@ export function mapNameProblem(name: string): string | null {
   }
   return null;
 }
+
+/**
+ * The Map name field's commit (spec #316 §5): checks the name first, so a
+ * bad one stays in the field with why, then writes it without the spaces
+ * around it (the field compares names trimmed).
+ */
+export function renameWith(
+  write: (name: string) => Promise<unknown>,
+): (name: string) => Promise<unknown> {
+  return async (typed) => {
+    const name = typed.trim();
+    const problem = mapNameProblem(name);
+    if (problem !== null) throw new Error(problem);
+    return write(name);
+  };
+}

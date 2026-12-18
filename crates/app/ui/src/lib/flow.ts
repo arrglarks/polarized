@@ -366,3 +366,17 @@ export function withCharacters(
       : n,
   );
 }
+
+/**
+ * `next` with each card's measured size from `previous`, by node ID. Svelte
+ * Flow draws a line only between cards it has measured, and treats a card
+ * laid out again as a new node: without its size, every line would leave
+ * the page on each push until the cards were measured again.
+ */
+export function keepMeasured(next: MapNode[], previous: MapNode[]): MapNode[] {
+  const sizes = new Map(previous.map((n) => [n.id, n.measured]));
+  return next.map((n) => {
+    const measured = sizes.get(n.id);
+    return measured ? { ...n, measured } : n;
+  });
+}

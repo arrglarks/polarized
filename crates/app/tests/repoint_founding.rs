@@ -8,7 +8,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    ConnectionPick, LeadsTo, MapView, Notice, RepointPreview, ScanGroup, SignatureGroup, UiMapId,
+    ConnectionPick, LeadsTo, MapView, Notice, RemovalChoice, RemovalTrigger, RepointPreview,
+    ScanGroup, SignatureGroup, UiMapId, UndoAction,
 };
 use polarized_app::{Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -63,7 +64,7 @@ async fn chain(dir: &Path) -> (Shell<Recorder>, UiMapId) {
     shell.add_home(id.clone(), HOME).await.unwrap();
     shell.connect(id.clone(), HOME, A).await.unwrap();
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             A,
             "ABC-123".into(),
@@ -106,10 +107,18 @@ fn shown(view: &MapView) -> Vec<u32> {
     ids
 }
 
+/// What the last notice's undo toast says was done.
+fn last_action(shell: &Shell<Recorder>) -> UndoAction {
+    match shell.sink().all::<Notice>().last() {
+        Some(Notice::Undoable { action, .. }) => action.clone(),
+        other => panic!("expected an Undoable notice, got {other:?}"),
+    }
+}
+
 fn last_token(shell: &Shell<Recorder>) -> u32 {
     match shell.sink().all::<Notice>().last() {
-        Some(Notice::Removed { token, .. }) => *token,
-        other => panic!("expected a Removed notice, got {other:?}"),
+        Some(Notice::Undoable { token, .. }) => *token,
+        other => panic!("expected an Undoable notice, got {other:?}"),
     }
 }
 
@@ -125,6 +134,14 @@ async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
     assert_eq!(preview.connection, founded(B));
     assert_eq!((preview.from, preview.to), (A, B));
     assert_eq!(preview.sig_id.as_deref(), Some("ABC-123"));
+    assert_eq!(
+        preview.trigger,
+        RemovalTrigger::LeadsTo {
+            system: A,
+            sig_id: "ABC-123".into()
+        },
+        "the question shows on the row's Leads to"
+    );
     assert_eq!(preview.systems, vec![C, B], "ordered by ID");
     assert_eq!(
         preview.repoint,
@@ -135,7 +152,10 @@ async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
     );
     assert!(shown(&v).contains(&B), "nothing written yet");
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
 
     let v = view(&shell).await;
     assert!(v.removal.is_none());
@@ -144,11 +164,15 @@ async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
     assert_eq!(row.sig_id, "ABC-123", "the signature is kept");
     let far = row.far_end.as_ref().unwrap();
     assert_eq!((far.system.id, far.founding), (X, true));
+    assert_eq!(
+        last_action(&shell),
+        UndoAction::Pointed {
+            sig_id: "ABC-123".into(),
+            to: "J160837".into()
+        }
+    );
 
-    shell
-        .undo_removal(id.clone(), last_token(&shell))
-        .await
-        .unwrap();
+    shell.undo(id.clone(), last_token(&shell)).await.unwrap();
 
     let v = view(&shell).await;
     assert!(v.connections.iter().all(|c| c.id != founded(X)));
@@ -189,7 +213,10 @@ async fn choosing_unknown_previews_then_brings_the_unknown_system_back() {
     );
     assert_eq!(preview.connection, founded(B));
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
 
     let v = view(&shell).await;
     assert_eq!(v.unknowns.len(), 1);
@@ -198,11 +225,14 @@ async fn choosing_unknown_previews_then_brings_the_unknown_system_back() {
         (A, "ABC-123")
     );
     assert!(!shown(&v).contains(&B));
+    assert_eq!(
+        last_action(&shell),
+        UndoAction::SetUnknown {
+            sig_id: "ABC-123".into()
+        }
+    );
 
-    shell
-        .undo_removal(id.clone(), last_token(&shell))
-        .await
-        .unwrap();
+    shell.undo(id.clone(), last_token(&shell)).await.unwrap();
 
     let v = view(&shell).await;
     assert!(v.unknowns.is_empty(), "the claim is restored");

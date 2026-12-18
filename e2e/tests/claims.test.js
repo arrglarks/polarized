@@ -41,19 +41,32 @@ appTest("a signature is claimed from the prompt and the Sig picker", "claims", a
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   await app.shot("prompt");
 
-  await (await asking.$("button=ABC-123")).click();
+  // Claimed from the keyboard: the candidate is a list option labelled
+  // with the ID alone. With no other prompt left, focus lands on the canvas
+  // and never on `body` (#321, rule 21).
+  const option = await asking.$(
+    `.//*[@role="listbox"]//button[@role="option"][normalize-space(.)="ABC-123"]`,
+  );
+  await browser.execute((el) => el.focus(), option);
+  await browser.keys("Enter");
   await asking.waitForExist({ reverse: true, timeoutMsg: "the prompt stayed after the pick" });
   await waitForGhosts(browser, []);
+  await browser.waitUntil(
+    async () => (await browser.execute(() => document.activeElement?.id)) === "map-canvas",
+    { timeoutMsg: "focus didn't land on the canvas after the claim" },
+  );
 
   // The Connection panel shows the claim; "none" un-claims it.
   await fitView(browser);
   await clickConnection(browser, JITA, J214534);
   const connectionPanel = await browser.$("aside[aria-label='Connection Jita to J214534']");
   await connectionPanel.waitForDisplayed();
-  const sig = await connectionPanel.$("//form[h3[normalize-space(.)='In Jita']]//select");
+  const sig = await connectionPanel.$("//section[h3[normalize-space(.)='In Jita']]//select");
   assert.equal(await sig.getValue(), "ABC-123");
   await app.shot("claimed");
 
+  // The Sig picker applies at once: no Save anywhere on the panel (#327).
+  assert.equal(await connectionPanel.$("button=Save").isExisting(), false, "the panel has a Save");
   await sig.selectByVisibleText("none");
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   assert.equal(await (await browser.$(".toast")).isExisting(), false, "un-claiming is a plain edit");
@@ -65,4 +78,21 @@ appTest("a signature is claimed from the prompt and the Sig picker", "claims", a
     timeoutMsg: "the picker never showed ABC-123 claimed again",
   });
   await app.shot("claimed-again");
+
+  // A refused pick goes back (rule 9, #327). The picker offers a sig that
+  // is gone, as a list pushed before a peer removed it would: Rust refuses
+  // the claim, the notice says why, and the picker shows the claimed sig
+  // again instead of the refused one.
+  await browser.execute((el) => {
+    const gone = document.createElement("option");
+    gone.value = gone.textContent = "XYZ-999";
+    el.append(gone);
+  }, sig);
+  await sig.selectByVisibleText("XYZ-999");
+  await waitForNotice(browser, "signature XYZ-999 isn't in system");
+  await browser.waitUntil(async () => (await sig.getValue()) === "ABC-123", {
+    timeoutMsg: "the picker kept showing the refused sig",
+  });
+  await waitForGhosts(browser, []);
+  await app.shot("refused-pick");
 });

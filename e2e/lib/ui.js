@@ -4,19 +4,57 @@
 
 import assert from "node:assert/strict";
 
+/**
+ * Makes mouse presses on buttons leave focus on body, as the Mac's WebKit
+ * does (it never focuses a clicked button); WebKitGTK under test focuses
+ * them. The press and click still land, so the app sees a real mouse press.
+ */
+export async function pressesLikeMacWebKit(browser) {
+  await browser.execute(() => {
+    document.addEventListener(
+      "mousedown",
+      (e) => {
+        if (!e.target.closest?.("button")) return;
+        e.preventDefault();
+        document.activeElement?.blur?.();
+      },
+      true,
+    );
+  });
+}
+
 /** Creates a map through the empty state's or the header's button. */
 export async function createMap(browser, name) {
-  const empty = await browser.$("button=Create a map");
-  const button = (await empty.isExisting()) ? empty : await browser.$("button=New map");
-  await button.click();
+  await (await browser.$("button=Create a map…")).click();
   await submitName(browser, name, "Create");
 }
 
-/** Renames the active map through the header's Map menu. */
+/** The header's Map menu toggle. */
+export function mapMenuToggle(browser) {
+  return browser.$("button=Map");
+}
+
+/** Opens the header's Map menu and returns its Map name field. */
+export async function openMapName(browser) {
+  const toggle = await mapMenuToggle(browser);
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  const input = await browser.$(`.//label[span[normalize-space(.)="Map name"]]/input`);
+  await input.waitForDisplayed();
+  return input;
+}
+
+/** Renames the active map in the Map menu's Map name field, and closes
+ * the menu, which commits it. */
 export async function renameActiveMap(browser, name) {
-  await (await browser.$("button=Map")).click();
-  await (await browser.$("button=Rename…")).click();
-  await submitName(browser, name, "Rename");
+  const input = await openMapName(browser);
+  await input.waitForEnabled();
+  await input.clearValue();
+  await input.setValue(name);
+  const toggle = await mapMenuToggle(browser);
+  await toggle.click();
+  await browser.waitUntil(async () => (await toggle.getAttribute("aria-expanded")) === "false", {
+    timeoutMsg: "the Map menu didn't close after renaming",
+  });
 }
 
 async function submitName(browser, name, submit) {
@@ -64,7 +102,7 @@ export async function searchAndPick(browser, placeholder, system, scope = browse
   await input.setValue(system);
   const hit = await input
     .parentElement()
-    .$(`//li/button[contains(normalize-space(.), "${system}")]`);
+    .$(`//li[@role="option"][contains(normalize-space(.), "${system}")]`);
   await hit.waitForDisplayed();
   await hit.click();
 }
@@ -212,7 +250,7 @@ export async function openLeadsTo(browser, sig) {
 /** Names the system a signature leads to from its row's "Leads to". */
 export async function leadToFromRow(browser, sig, system) {
   const row = await openLeadsTo(browser, sig);
-  await searchAndPick(browser, "Leads to which system?", system, row);
+  await searchAndPick(browser, "Leads to", system, row);
   return row;
 }
 
@@ -281,7 +319,7 @@ export async function waitForText(browser, element, pattern, timeout = 10000) {
 export async function openCharacters(browser) {
   const button = await browser.$("//button[starts-with(normalize-space(.), 'Characters')]");
   if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
-  return browser.$(".menu .panel");
+  return browser.$("[role=region][aria-label=Characters]");
 }
 
 /** The peers button ("Peers: …", after a 🔒 on a gated map). */
@@ -305,9 +343,7 @@ export async function closePeers(browser) {
 
 /** Opens the join dialog from the empty state or the header. */
 export async function openJoin(browser) {
-  const empty = await browser.$("button=Join a map");
-  const button = (await empty.isExisting()) ? empty : await browser.$("button=Join map");
-  await button.click();
+  await (await browser.$("button=Join a map…")).click();
   const dialog = await browser.$("dialog[open]");
   await dialog.waitForDisplayed();
   return dialog;

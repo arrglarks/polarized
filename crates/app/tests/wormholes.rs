@@ -89,7 +89,7 @@ async fn a_hole_type_gives_a_countdown_from_first_seen() {
     assert_eq!(before.estimate, None);
 
     shell
-        .set_signature(
+        .add_signature(
             map.clone(),
             J123555,
             "abc-123".into(),
@@ -132,7 +132,7 @@ async fn setting_a_hole_type_leaves_the_claimed_sig_alone() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;
     shell
-        .set_signature(
+        .add_signature(
             map.clone(),
             J123555,
             "ABC-123".into(),
@@ -427,7 +427,7 @@ async fn with_unknown(dir: &Path) -> (Shell<Recorder>, UiMapId) {
     let id = shell.create_map("Home".into()).await.unwrap();
     shell.add_home(id.clone(), J123555).await.unwrap();
     shell
-        .set_signature(
+        .add_signature(
             id.clone(),
             J123555,
             "ABC-123".into(),
@@ -787,7 +787,7 @@ async fn a_claim_takes_only_a_signature_of_that_end_on_the_map() {
 
 async fn add_wormhole_sig(shell: &Shell<Recorder>, map: &UiMapId, system: u32, sig: &str) {
     shell
-        .set_signature(
+        .add_signature(
             map.clone(),
             system,
             sig.into(),
@@ -1382,7 +1382,7 @@ async fn a_class_every_possible_type_agrees_on_is_inferred_while_several_are_lef
     let map = shell.create_map("Home".into()).await.unwrap();
     shell.add_home(map.clone(), J105443).await.unwrap();
     shell
-        .set_signature(
+        .add_signature(
             map.clone(),
             J105443,
             "ABC-123".into(),
@@ -1712,7 +1712,7 @@ async fn a_row_lists_an_inferred_type_class_and_size_the_same_as_entered_ones() 
     // one: the class is inferred.
     shell.connect(map.clone(), J123555, J105443).await.unwrap();
     shell
-        .set_signature(
+        .add_signature(
             map.clone(),
             J105443,
             "DEF-456".into(),

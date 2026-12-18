@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { isTextEntry, noticeText, offerText } from "./paste";
+import { noticeText, offerText } from "./paste";
 
 test("an accepted paste names the system and counts what changed", () => {
   expect(
@@ -86,19 +86,4 @@ test("a gated map's re-check says who was dropped or switched off", () => {
 test("the removal offer counts the signatures", () => {
   expect(offerText(1)).toBe("1 signature wasn't in this scan — remove it?");
   expect(offerText(3)).toBe("3 signatures weren't in this scan — remove them?");
-});
-
-test("pastes into text fields are left to the field", () => {
-  const el = (tagName: string, isContentEditable = false) => ({
-    tagName,
-    isContentEditable,
-  });
-
-  expect(isTextEntry(el("INPUT"))).toBe(true);
-  expect(isTextEntry(el("TEXTAREA"))).toBe(true);
-  expect(isTextEntry(el("DIV", true))).toBe(true);
-  expect(isTextEntry(el("SELECT"))).toBe(false);
-  expect(isTextEntry(el("DIV"))).toBe(false);
-  expect(isTextEntry(el("BODY"))).toBe(false);
-  expect(isTextEntry(null)).toBe(false);
 });
