@@ -468,6 +468,13 @@ pub enum UndoAction {
     /// A founding signature's "Unknown", confirmed: "Set ABC-123 back to
     /// unknown".
     SetUnknown { sig_id: String },
+    /// Mass reduced or Mass critical, seen in game (#336), on `hole`: a
+    /// connection's ends' names, "Jita → J123456", or a signature's ID for
+    /// its wormhole: "Reported Jita → J123456 mass critical".
+    ReportedMass { hole: String, mass: MassState },
+    /// Collapsed, seen in game (#336), on connection `hole` ("Jita →
+    /// J123456"): "Marked Jita → J123456 collapsed".
+    MarkedCollapsed { hole: String },
 }
 
 /// The corporations and alliances of a gated map's access policy, as the UI

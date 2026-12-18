@@ -10,9 +10,9 @@ use polarized_core::{
     AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
     EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, Homes, ImportPlan, LastHome, LedTo,
     Listings, MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope,
-    PeerSyncState, Removal, Removed, Repoint, Retirement, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses, SystemId, TargetClass,
-    Timestamp, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
+    PeerSyncState, Removal, Removed, Repoint, ReportWritten, Retirement, ScanGroup, SigId,
+    Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses, SystemId,
+    TargetClass, Timestamp, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
     signature_cascade,
 };
 use polarized_net::{
@@ -835,12 +835,14 @@ impl Member {
         self.edit(move |doc| doc.clear_eol(id)).await
     }
 
+    /// Records a mass report on connection `id`, returning what it wrote
+    /// for [`Member::undo_report`].
     pub async fn report_mass(
         &self,
         id: ConnectionId,
         mass: MassState,
         at: Timestamp,
-    ) -> Result<(), MemberError> {
+    ) -> Result<Option<ReportWritten>, MemberError> {
         self.edit(move |doc| doc.report_mass(id, mass, at)).await
     }
 
@@ -930,19 +932,32 @@ impl Member {
         self.edit(move |doc| doc.clear_signature_eol(&key)).await
     }
 
-    /// Records a mass report on wormhole signature `key`.
+    /// Records a mass report on wormhole signature `key`, returning what it
+    /// wrote for [`Member::undo_report`].
     pub async fn report_signature_mass(
         &self,
         key: SignatureKey,
         mass: MassState,
         at: Timestamp,
-    ) -> Result<(), MemberError> {
+    ) -> Result<Option<ReportWritten>, MemberError> {
         self.edit(move |doc| doc.report_signature_mass(&key, mass, at))
             .await
     }
 
-    pub async fn mark_collapsed(&self, id: ConnectionId, at: Timestamp) -> Result<(), MemberError> {
+    /// Marks connection `id` collapsed, returning what it wrote for
+    /// [`Member::undo_report`]; `None` if it was collapsed already.
+    pub async fn mark_collapsed(
+        &self,
+        id: ConnectionId,
+        at: Timestamp,
+    ) -> Result<Option<ReportWritten>, MemberError> {
         self.edit(move |doc| doc.mark_collapsed(id, at)).await
+    }
+
+    /// Undoes a Seen in game report in one commit: see
+    /// [`MapDocument::undo_report`].
+    pub async fn undo_report(&self, written: ReportWritten) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.undo_report(&written)).await
     }
 
     /// Removes connection `id` by hand (the Connection panel's Remove, #84

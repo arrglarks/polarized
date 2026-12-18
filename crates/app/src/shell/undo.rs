@@ -15,7 +15,7 @@
 //! [`UndoAction`] a variant for its toast's wording, and call
 //! `keep_for_undo` once the action has written.
 
-use polarized_runtime::{EditError, Removed};
+use polarized_runtime::{EditError, Removed, ReportWritten};
 
 use super::*;
 use crate::topic::UndoAction;
@@ -25,6 +25,9 @@ use crate::topic::UndoAction;
 pub(super) enum Undoable {
     /// A confirmed cascade removal (ADR 0011).
     Removal(Removed),
+    /// A Seen in game report: Mass reduced, Mass critical or Collapsed
+    /// (#336).
+    Report(ReportWritten),
 }
 
 impl Undoable {
@@ -33,6 +36,7 @@ impl Undoable {
     async fn undo(self, member: &Member) -> Result<(), MemberError> {
         match self {
             Self::Removal(removed) => member.undo_removal(removed).await,
+            Self::Report(written) => member.undo_report(written).await,
         }
     }
 }

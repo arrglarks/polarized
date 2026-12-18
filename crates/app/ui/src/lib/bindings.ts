@@ -1604,7 +1604,18 @@ export type UndoAction =
  *  A founding signature's "Unknown", confirmed: "Set ABC-123 back to
  *  unknown".
  */
-{ kind: "SetUnknown"; sig_id: string };
+{ kind: "SetUnknown"; sig_id: string } | 
+/**
+ *  Mass reduced or Mass critical, seen in game (#336), on `hole`: a
+ *  connection's ends' names, "Jita → J123456", or a signature's ID for
+ *  its wormhole: "Reported Jita → J123456 mass critical".
+ */
+{ kind: "ReportedMass"; hole: string; mass: MassState } | 
+/**
+ *  Collapsed, seen in game (#336), on connection `hole` ("Jita →
+ *  J123456"): "Marked Jita → J123456 collapsed".
+ */
+{ kind: "MarkedCollapsed"; hole: string };
 
 /**
  *  An unknown system: the far side of an unclaimed wormhole signature,
