@@ -10,10 +10,10 @@ use polarized_core::{
     AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
     EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, Homes, ImportPlan, LastHome, LedTo,
     Listings, MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope,
-    PeerSyncState, Removal, Removed, Repoint, Retirement, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses, SystemId, TargetClass,
-    Timestamp, cascade_removal, merge, missing_cascade, parse_scan, should_map_jump,
-    signature_cascade,
+    PeerSyncState, Removal, Removed, Repoint, ReportWritten, Retirement, ScanGroup, SigId,
+    Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses, SystemId,
+    TargetClass, Timestamp, Unpinned, cascade_removal, merge, missing_cascade, parse_scan,
+    should_map_jump, signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES, MapSecret,
@@ -756,24 +756,54 @@ impl Member {
     }
 
     /// Unpins `system`, which must be on the map. It stays on the map.
-    pub async fn unpin_system(&self, system: SystemId) -> Result<(), MemberError> {
-        self.set_pinned(system, false).await
+    /// Returns what [`Member::undo_unpin`] needs.
+    pub async fn unpin_system(&self, system: SystemId) -> Result<Unpinned, MemberError> {
+        self.edit(move |doc| doc.unpin(system)).await
     }
 
-    /// Sets the label and notes of a system on the map, keeping its pin.
-    pub async fn set_label_and_notes(
+    /// Pins back what an Unpin by this member took off, if nothing has
+    /// pinned or removed the system since (see [`MapDocument::undo_unpin`]),
+    /// in one commit. Refused with [`EditError::OtherEpoch`] once the map
+    /// has started a new epoch.
+    pub async fn undo_unpin(&self, unpinned: Unpinned) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.undo_unpin(&unpinned)).await
+    }
+
+    /// Sets the label of a system on the map, leaving its notes and pin.
+    /// An unchanged label writes nothing.
+    pub async fn set_label(
         &self,
         system: SystemId,
         label: Option<String>,
+    ) -> Result<(), MemberError> {
+        self.edit_system(system, move |current| current.label = label)
+            .await
+    }
+
+    /// Sets the notes of a system on the map, leaving its label and pin.
+    /// Unchanged notes write nothing.
+    pub async fn set_notes(
+        &self,
+        system: SystemId,
         notes: Option<String>,
+    ) -> Result<(), MemberError> {
+        self.edit_system(system, move |current| current.notes = notes)
+            .await
+    }
+
+    /// Changes one field of a system on the map as it is now, so the other
+    /// fields are written back as they are, which writes nothing for them.
+    async fn edit_system(
+        &self,
+        system: SystemId,
+        change: impl FnOnce(&mut polarized_core::System) + Send + 'static,
     ) -> Result<(), MemberError> {
         self.edit(move |doc| {
             let mut current = read(doc)?
                 .systems
                 .remove(&system)
                 .ok_or(EditError::UnknownSystem(system))?;
-            current.label = label;
-            current.notes = notes;
+            change(&mut current);
             doc.put_system(&current)
         })
         .await
@@ -835,13 +865,46 @@ impl Member {
         self.edit(move |doc| doc.clear_eol(id)).await
     }
 
+    /// Records a mass report on connection `id`, returning what it wrote
+    /// for [`Member::undo_report`].
     pub async fn report_mass(
         &self,
         id: ConnectionId,
         mass: MassState,
         at: Timestamp,
-    ) -> Result<(), MemberError> {
+    ) -> Result<Option<ReportWritten>, MemberError> {
         self.edit(move |doc| doc.report_mass(id, mass, at)).await
+    }
+
+    /// Sets the scan group of signature `key` alone (spec #316 §3.4).
+    pub async fn set_signature_scan_group(
+        &self,
+        key: SignatureKey,
+        scan_group: ScanGroup,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_signature_scan_group(&key, scan_group))
+            .await
+    }
+
+    /// Sets the group of signature `key` alone (spec #316 §3.4).
+    pub async fn set_signature_group(
+        &self,
+        key: SignatureKey,
+        group: SignatureGroup,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_signature_group(&key, group))
+            .await
+    }
+
+    /// Sets the name of signature `key` alone (spec #316 §3.4). `None`
+    /// clears it.
+    pub async fn set_signature_name(
+        &self,
+        key: SignatureKey,
+        name: Option<String>,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_signature_name(&key, name.as_deref()))
+            .await
     }
 
     /// Sets the hole type seen on wormhole signature `key` before anyone
@@ -930,19 +993,32 @@ impl Member {
         self.edit(move |doc| doc.clear_signature_eol(&key)).await
     }
 
-    /// Records a mass report on wormhole signature `key`.
+    /// Records a mass report on wormhole signature `key`, returning what it
+    /// wrote for [`Member::undo_report`].
     pub async fn report_signature_mass(
         &self,
         key: SignatureKey,
         mass: MassState,
         at: Timestamp,
-    ) -> Result<(), MemberError> {
+    ) -> Result<Option<ReportWritten>, MemberError> {
         self.edit(move |doc| doc.report_signature_mass(&key, mass, at))
             .await
     }
 
-    pub async fn mark_collapsed(&self, id: ConnectionId, at: Timestamp) -> Result<(), MemberError> {
+    /// Marks connection `id` collapsed, returning what it wrote for
+    /// [`Member::undo_report`]; `None` if it was collapsed already.
+    pub async fn mark_collapsed(
+        &self,
+        id: ConnectionId,
+        at: Timestamp,
+    ) -> Result<Option<ReportWritten>, MemberError> {
         self.edit(move |doc| doc.mark_collapsed(id, at)).await
+    }
+
+    /// Undoes a Seen in game report in one commit: see
+    /// [`MapDocument::undo_report`].
+    pub async fn undo_report(&self, written: ReportWritten) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.undo_report(&written)).await
     }
 
     /// Removes connection `id` by hand (the Connection panel's Remove, #84
@@ -1078,31 +1154,32 @@ impl Member {
         self.edit(move |doc| doc.remove_signature(&key)).await
     }
 
-    /// Removes those of `sig_ids` that `system` has, in one change, and
-    /// returns how many there were.
+    /// Deletes those of `sig_ids` that `system` has, in one change at
+    /// `at`, and returns what it wrote: a copy of each signature deleted,
+    /// which [`Member::undo_removal`] writes back (#338).
     pub async fn remove_signatures(
         &self,
         system: SystemId,
         sig_ids: Vec<SigId>,
-    ) -> Result<usize, MemberError> {
-        self.edit(move |doc| {
-            let mut removed = 0;
-            for sig_id in sig_ids {
-                let key = SignatureKey {
+        at: Timestamp,
+    ) -> Result<Removed, MemberError> {
+        let removal = Removal {
+            signatures: sig_ids
+                .into_iter()
+                .map(|sig_id| SignatureKey {
                     system_id: system,
                     sig_id,
-                };
-                removed += usize::from(doc.remove_signature(&key)?);
-            }
-            Ok(removed)
-        })
-        .await
+                })
+                .collect(),
+            ..Removal::default()
+        };
+        self.edit(move |doc| doc.remove(&removal, at)).await
     }
 
-    /// Adds a signature to `system` by hand, or sets the scan group, group
-    /// and name of one it has. An existing signature keeps its signal
-    /// strength and creation time; a new one starts at 0 %.
-    pub async fn set_signature(
+    /// Adds a new signature to `system` by hand, at 0 % signal. Says whether
+    /// it did: if `system` already has `sig_id`, nothing is written and it
+    /// returns `false` (#339).
+    pub async fn add_signature(
         &self,
         system: SystemId,
         sig_id: SigId,
@@ -1110,23 +1187,22 @@ impl Member {
         group: SignatureGroup,
         name: Option<String>,
         at: Timestamp,
-    ) -> Result<(), MemberError> {
+    ) -> Result<bool, MemberError> {
         self.edit(move |doc| {
             let key = SignatureKey {
                 system_id: system,
                 sig_id,
             };
-            let signal_strength = read(doc)?
-                .signatures
-                .get(&key)
-                .map_or(0.0, |s| s.signal_strength);
+            if read(doc)?.signatures.contains_key(&key) {
+                return Ok(false);
+            }
             doc.upsert_signature(&Signature {
                 system_id: system,
                 sig_id: key.sig_id,
                 scan_group,
                 group,
                 name,
-                signal_strength,
+                signal_strength: 0.0,
                 created_at: at,
                 updated_at: at,
                 hole_type: None,
@@ -1134,7 +1210,8 @@ impl Member {
                 size: None,
                 eol: None,
                 mass: None,
-            })
+            })?;
+            Ok(true)
         })
         .await
     }

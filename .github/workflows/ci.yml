@@ -68,12 +68,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # e2e/Dockerfile installs the same list, for scripts/e2e-linux.sh.
+      # dbus gives `npm test` its private session bus (e2e/lib/harness.js).
       - name: Install Tauri's system libraries, Xvfb and WebKitWebDriver
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-            xvfb webkitgtk-webdriver
+            xvfb webkitgtk-webdriver dbus
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy

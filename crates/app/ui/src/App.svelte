@@ -14,15 +14,14 @@
   import EveScoutChip from "./lib/EveScoutChip.svelte";
   import { clock, useClock } from "./lib/clock.svelte";
   import { errorMessage } from "./lib/errors";
+  import { canvas, FocusFallback, type Focusable } from "./lib/focusFallback";
   import JoinDialog from "./lib/JoinDialog.svelte";
-  import LeaveDialog from "./lib/LeaveDialog.svelte";
   import MapMenu from "./lib/MapMenu.svelte";
-  import MapNameDialog from "./lib/MapNameDialog.svelte";
   import MapSwitcher from "./lib/MapSwitcher.svelte";
   import MapView from "./lib/MapView.svelte";
   import Notices from "./lib/Notices.svelte";
+  import { listenForNotices, notices } from "./lib/noticeList.svelte";
   import PeersMenu from "./lib/PeersMenu.svelte";
-  import UndoToast from "./lib/UndoToast.svelte";
   import { torHelp, torText, waitingTroubleText } from "./lib/sharing";
   import { subscribe } from "./lib/topic";
 
@@ -30,10 +29,42 @@
   let maps = $state.raw<Maps | null>(null);
   let mapView = $state.raw<ActiveMapView | null>(null);
   let characters = $state.raw<Characters | null>(null);
-  let dialog = $state<"create" | "rename" | "join" | "leave" | null>(null);
-  let notices: Notices;
+  let dialog = $state<"create" | "join" | null>(null);
+  /** The button that opened the dialog: focus goes back to it (rule 21). */
+  let opener = $state.raw<HTMLElement | null>(null);
+  let emptyState: HTMLElement | undefined = $state();
+  let header: HTMLElement | undefined = $state();
+
+  // The empty state goes when the first map arrives, as after a join from
+  // it, whose dialog put focus back on its "Join a map…". Focus then goes
+  // to the canvas, or the main area while the map hasn't arrived (rule 21).
+  const focusFallback = new FocusFallback();
+  const mainArea: Focusable = {
+    get isConnected() {
+      return canvas() !== null;
+    },
+    focus: () => canvas()?.focus(),
+  };
+  $effect.pre(() => {
+    void maps;
+    if (emptyState?.isConnected) focusFallback.leaving(emptyState, { openerContainer: mainArea });
+    // The header goes with the last map, as after leaving it from the
+    // Peers menu, whose toggle then had focus.
+    else if (header?.isConnected) focusFallback.leaving(header, { openerContainer: mainArea });
+  });
+  $effect(() => {
+    void maps;
+    focusFallback.settle();
+  });
 
   const activeMap = $derived(maps?.maps.find((m) => m.active) ?? null);
+  /** Whether the map view shows: as the template below decides. */
+  const mapShown = $derived(
+    installation !== null &&
+      !!maps?.maps.length &&
+      !(activeMap && !activeMap.arrived) &&
+      !!mapView?.map,
+  );
   /** The active map's EVE-Scout switch, once its view has arrived. */
   const eveScoutImport = $derived(
     mapView?.map && mapView.map.map_id === activeMap?.map_id
@@ -48,6 +79,7 @@
 
   onMount(() => {
     const stops = [
+      listenForNotices(),
       subscribe(
         events.installation,
         commands.getInstallation,
@@ -78,6 +110,11 @@
     notices.show(errorMessage(e));
   }
 
+  function openDialog(kind: NonNullable<typeof dialog>, event: MouseEvent) {
+    opener = event.currentTarget as HTMLElement;
+    dialog = kind;
+  }
+
   async function switchTo(mapId: MapId) {
     try {
       await commands.setActiveMap(mapId);
@@ -97,30 +134,29 @@
 
 <div class="shell">
   {#if maps === null || installation === null}
-    <main class="empty" aria-busy="true"></main>
+    <main class="empty" aria-busy="true" tabindex="-1"></main>
   {:else if maps.maps.length === 0}
-    <main class="empty">
+    <main class="empty" tabindex="-1" bind:this={emptyState}>
       <h1>No maps yet</h1>
       <p>
         A map holds the systems and wormholes you and your group find. Create
         one to start mapping.
       </p>
       <div class="empty-actions">
-        <button class="primary" onclick={() => (dialog = "create")}>
-          Create a map
+        <button class="primary" onclick={(e) => openDialog("create", e)}>
+          Create a map…
         </button>
-        <button onclick={() => (dialog = "join")}>Join a map</button>
+        <button onclick={(e) => openDialog("join", e)}>Join a map…</button>
       </div>
       <p class="empty-tor">{@render tor()}</p>
     </main>
   {:else}
-    <header>
+    <header bind:this={header}>
       <MapSwitcher maps={maps.maps} onSwitch={switchTo} />
       {#if activeMap}
         <MapMenu
           map={activeMap}
           {eveScoutImport}
-          onRename={() => (dialog = "rename")}
           onError={failed}
         />
       {/if}
@@ -134,16 +170,15 @@
           map={activeMap}
           onError={failed}
           onInfo={(message) => notices.show(message, true)}
-          onLeave={() => (dialog = "leave")}
         />
       {/if}
       <span class="spacer"></span>
       {@render tor()}
       <CharactersMenu onError={failed} />
-      <button onclick={() => (dialog = "join")}>Join map</button>
-      <button onclick={() => (dialog = "create")}>New map</button>
+      <button onclick={(e) => openDialog("join", e)}>Join a map…</button>
+      <button onclick={(e) => openDialog("create", e)}>Create a map…</button>
     </header>
-    <main class="map">
+    <main class="map" tabindex="-1">
       {#if activeMap && !activeMap.arrived}
         <div class="waiting" role="status">
           <h1>Waiting for “{activeMap.name}” to arrive</h1>
@@ -170,26 +205,34 @@
 </div>
 
 {#if dialog === "join"}
-  <JoinDialog onClose={() => (dialog = null)} />
-{:else if dialog === "leave" && activeMap}
-  <LeaveDialog map={activeMap} onClose={() => (dialog = null)} />
+  <JoinDialog {opener} onClose={() => (dialog = null)} />
 {:else if dialog === "create"}
-  <CreateMapDialog onClose={() => (dialog = null)} />
-{:else if dialog === "rename" && activeMap}
-  {@const mapId = activeMap.map_id}
-  <MapNameDialog
-    title="Rename map"
-    submitLabel="Rename"
-    initial={activeMap.name}
-    onSubmit={(name) => commands.renameMap(mapId, name)}
-    onClose={() => (dialog = null)}
-  />
+  <CreateMapDialog {opener} onClose={() => (dialog = null)} />
 {/if}
 
-<Notices bind:this={notices} />
-<UndoToast activeMap={installation?.active_map ?? null} onError={(m) => notices.show(m)} />
+<!-- With a map showing, its map area draws the notices above the undo
+     toast, beside the panel (spec #316 §1.8). -->
+{#if !mapShown}
+  <div class="window-notices">
+    <Notices />
+  </div>
+{/if}
 
 <style>
+  .window-notices {
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    left: 1rem;
+    display: flex;
+    justify-content: flex-end;
+    pointer-events: none;
+  }
+
+  .window-notices > :global(*) {
+    pointer-events: auto;
+  }
+
   .shell {
     display: grid;
     grid-template-rows: auto 1fr;

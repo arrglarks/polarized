@@ -10,9 +10,10 @@ import {
   loginText,
   menuNeedsAttention,
   needsAttention,
-  sharedCharacterQuestion,
+  logoutQuestion,
   statusText,
   switchNote,
+  switchQuestion,
   switchRows,
 } from "./characters";
 
@@ -87,13 +88,64 @@ describe("switchRows", () => {
   });
 });
 
-describe("sharedCharacterQuestion", () => {
-  test("names the character and the maps it would be on in", () => {
-    expect(sharedCharacterQuestion("Arr Glarks", ["Corp", "Home"])).toBe(
-      "Switch Arr Glarks on in Corp and Home? Anyone in two of these maps " +
-        "could tell they are yours. You're only asked this once.",
-    );
-    expect(sharedCharacterQuestion("Arr", ["A", "B", "C"])).toContain("in A, B and C?");
+describe("switchQuestion", () => {
+  test("asks before a character is shared by two maps, with a plain Switch on", () => {
+    expect(
+      switchQuestion({ kind: "NeedsConfirmation", character: "Arr Glarks", maps: ["Corp", "Home"] }),
+    ).toEqual({
+      kind: "share",
+      message: "Switch Arr Glarks on in Corp and Home?",
+      detail: "Anyone in two of these maps could tell they are yours. You're only asked this once.",
+      verb: "Switch on",
+      busyVerb: "Switching on…",
+      danger: false,
+    });
+    expect(
+      switchQuestion({ kind: "NeedsConfirmation", character: "Arr", maps: ["A", "B", "C"] })
+        ?.message,
+    ).toBe("Switch Arr on in A, B and C?");
+  });
+
+  test("asks for the gate login a passing character needs, with a plain Log in for gating", () => {
+    expect(switchQuestion({ kind: "NeedsGateLogin", character: "Arr", map: "Night Ops" })).toEqual({
+      kind: "gateLogin",
+      message: "Log in Arr for gating on Night Ops?",
+      detail:
+        "Arr passes. Members of Night Ops check it themselves, so it needs a gate login: " +
+        "a second EVE login that proves who it is and grants no access.",
+      verb: "Log in for gating",
+      danger: false,
+    });
+  });
+
+  test("asks before the last character on a gated map is switched off, with a danger Switch off", () => {
+    expect(
+      switchQuestion({ kind: "NeedsLastOffConfirmation", character: "Arr", map: "Night Ops" }),
+    ).toEqual({
+      kind: "lastOff",
+      message: "Switch Arr off Night Ops?",
+      detail:
+        "It's your last character on Night Ops. Switching it off disconnects you: " +
+        "you keep your copy, but get no new updates.",
+      verb: "Switch off",
+      busyVerb: "Switching off…",
+      danger: true,
+    });
+  });
+
+  test("asks nothing when switched or refused", () => {
+    expect(switchQuestion({ kind: "Switched" })).toBeNull();
+    expect(switchQuestion({ kind: "NotAllowed", character: "Scout", map: "Night Ops" })).toBeNull();
+    expect(switchQuestion({ kind: "Unverifiable", character: "Scout", map: "Night Ops" })).toBeNull();
+  });
+});
+
+describe("logoutQuestion", () => {
+  test("names the character and what logging out costs", () => {
+    expect(logoutQuestion("Arr Glarks")).toEqual({
+      message: "Log out Arr Glarks?",
+      detail: "You'll need to log in through EVE again to use it.",
+    });
   });
 });
 
@@ -150,35 +202,15 @@ describe("gated switches", () => {
     });
   });
 
-  test("explains the gate login a passing character needs", () => {
-    expect(
-      switchNote({
-        kind: "NeedsGateLogin",
-        character: "Arr",
-        map: "Night Ops",
-      }),
-    ).toEqual({
-      kind: "gateLogin",
-      text:
-        "Arr passes. Members of Night Ops check it themselves, so it needs a gate login: " +
-        "a second EVE login that proves who it is and grants no access.",
-    });
+  test("says where the gate login is waiting", () => {
     expect(GATE_LOGIN_WAITING).toBe("Finish the gate login in your browser…");
   });
 
-  test("asks before the last character on a gated map is switched off", () => {
+  test("has no red line for a question", () => {
+    expect(switchNote({ kind: "NeedsGateLogin", character: "Arr", map: "Night Ops" })).toBeNull();
     expect(
-      switchNote({
-        kind: "NeedsLastOffConfirmation",
-        character: "Arr",
-        map: "Night Ops",
-      }),
-    ).toEqual({
-      kind: "lastOff",
-      text:
-        "Arr is your last character on Night Ops. Switching it off disconnects you: " +
-        "you keep your copy, but get no new updates.",
-    });
+      switchNote({ kind: "NeedsLastOffConfirmation", character: "Arr", map: "Night Ops" }),
+    ).toBeNull();
   });
 
   test("has nothing to say once switched", () => {

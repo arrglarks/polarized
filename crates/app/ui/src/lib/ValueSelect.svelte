@@ -2,7 +2,9 @@
   // A class or size select (#258, #259). While something gives the value,
   // that one counts: shown, and not set here. An inferred value is the
   // default option, in italic, so choosing any value overrides it; the
-  // "not known" default clears a value set by hand.
+  // "not known" default clears a value set by hand. It applies at once, and
+  // a refused pick goes back to the pushed value (rule 9).
+  import { changeAtOnce } from "./atOnce";
   import { valueSelect } from "./valueSelect";
 
   let {
@@ -12,6 +14,7 @@
     given,
     options,
     onChange,
+    onError,
   }: {
     label: string;
     value: T | null;
@@ -20,11 +23,18 @@
     given: boolean;
     /** The values that can be set by hand, from the view. */
     options: T[];
-    /** The value picked, or `null` for the default option. */
-    onChange: (value: T | null) => void;
+    /** Writes the value picked, or `null` for the default option. */
+    onChange: (value: T | null) => Promise<unknown>;
+    /** Shows a refused pick in the notices. */
+    onError: (e: unknown) => void;
   } = $props();
 
   const pick = $derived(valueSelect(value, inferred));
+
+  function change(select: HTMLSelectElement) {
+    const chosen = (select.value || null) as T | null;
+    changeAtOnce(select, () => pick.value, () => onChange(chosen), onError);
+  }
 </script>
 
 <label>
@@ -34,7 +44,7 @@
     value={pick.value}
     disabled={given}
     class:inferred={pick.inferredDefault}
-    onchange={(e) => onChange((e.currentTarget.value || null) as T | null)}
+    onchange={(e) => change(e.currentTarget)}
   >
     <option value="" class:inferred={pick.inferredDefault}>{pick.defaultLabel}</option>
     {#each options as o (o)}

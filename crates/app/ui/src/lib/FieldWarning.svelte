@@ -27,14 +27,4 @@
     color: var(--danger);
     font-size: 0.85rem;
   }
-
-  .link {
-    border: none;
-    padding: 0;
-    background: none;
-    font: inherit;
-    color: var(--accent);
-    text-decoration: underline;
-    cursor: pointer;
-  }
 </style>

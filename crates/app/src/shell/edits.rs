@@ -1,12 +1,22 @@
 //! Edits to a map's contents: homes, pins, labels, connections, signatures
 //! and wormholes. Each names its map (ADR 0008) and mirrors a `Member` edit.
 
-use polarized_runtime::{ConnectionId, Repoint, SignatureKey};
+use polarized_runtime::{ConnectionId, Repoint, ReportWritten, SignatureKey};
 
-use crate::topic::Size;
+use crate::topic::{Size, UndoAction};
 
 use super::removal::{PendingRemoval, cannot_remove};
 use super::*;
+
+/// Connection `id` as an undo toast names it: its ends' names, "Jita →
+/// J123456".
+fn connection_name(id: ConnectionId) -> String {
+    format!(
+        "{} → {}",
+        map_view::system_name(id.low()),
+        map_view::system_name(id.high())
+    )
+}
 
 /// "Leads to"'s answer when the member picks among the open connections `ids`.
 fn choose(state: &MapState, key: SignatureKey, ids: Vec<ConnectionId>) -> topic::LeadsTo {
@@ -54,28 +64,57 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Unpins `system`. It leaves the view unless it is a home or connected.
+    /// When it leaves, the selection is cleared if it was selected, and the
+    /// Unpin gets the undo toast (spec #316 §3.1): a [`Notice::Undoable`]
+    /// carries its token (see [`Shell::undo`]).
     pub async fn unpin_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        member.unpin_system(args::known_system(system)?).await?;
+        let system = args::known_system(system)?;
+        let unpinned = member.unpin_system(system).await?;
+        if map_view::on_view(&member.state().await?, system) {
+            return Ok(());
+        }
+        let id = member.map_id();
+        let mut model = self.model();
+        if self.shared.selected(&model, &member) == Some(system) {
+            model.selected.insert(id, Selection::Cleared);
+        }
+        let action = topic::UndoAction::Unpinned {
+            system: map_view::system_name(system),
+        };
+        model.keep_for_undo(self.sink(), id, action, undo::Undoable::Unpin(unpinned));
+        if model.active == Some(id) {
+            self.shared.view_changed.notify_one();
+        }
         Ok(())
     }
 
-    /// Sets the label and notes of `system`, which must be on the map. Text
-    /// is trimmed, and blank text clears them.
-    pub async fn set_label_and_notes(
+    /// Sets the label of `system`, which must be on the map, leaving its
+    /// notes. Text is trimmed, and blank text clears it.
+    pub async fn set_label(
         &self,
         map_id: UiMapId,
         system: u32,
         label: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member
+            .set_label(args::known_system(system)?, args::blank_to_none(label))
+            .await?;
+        Ok(())
+    }
+
+    /// Sets the notes of `system`, which must be on the map, leaving its
+    /// label. Text is trimmed, and blank text clears them.
+    pub async fn set_notes(
+        &self,
+        map_id: UiMapId,
+        system: u32,
         notes: Option<String>,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         member
-            .set_label_and_notes(
-                args::known_system(system)?,
-                args::blank_to_none(label),
-                args::blank_to_none(notes),
-            )
+            .set_notes(args::known_system(system)?, args::blank_to_none(notes))
             .await?;
         Ok(())
     }
@@ -89,9 +128,10 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Adds signature `sig_id` to `system` by hand, or sets the scan group,
-    /// group and name of the one it has. A blank name clears it.
-    pub async fn set_signature(
+    /// Adds signature `sig_id` to `system` by hand. A blank name is none.
+    /// An ID the system already has is refused, as the add form can't
+    /// overwrite a row (#339).
+    pub async fn add_signature(
         &self,
         map_id: UiMapId,
         system: u32,
@@ -101,19 +141,23 @@ impl<S: Sink> Shell<S> {
         name: Option<String>,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
+        let system = args::known_system(system)?;
         let sig_id = SigId::parse(sig_id.trim())?;
         let name = args::blank_to_none(name);
-        member
-            .set_signature(
-                args::known_system(system)?,
-                sig_id,
-                scan_group.into(),
-                group.into(),
-                name,
-                now(),
-            )
+        let added = member
+            .add_signature(system, sig_id, scan_group.into(), group.into(), name, now())
             .await?;
-        Ok(())
+        if added {
+            Ok(())
+        } else {
+            Err(CommandError::new(
+                ErrorKind::InvalidArgument,
+                format!(
+                    "{} already has {sig_id}. Edit it on its row.",
+                    map_view::system_name(system)
+                ),
+            ))
+        }
     }
 
     /// Test fixture: writes the sig ID and hole type of the wormhole in
@@ -245,8 +289,61 @@ impl<S: Sink> Shell<S> {
         mass: topic::MassState,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
+        let id = args::connection_id(&connection)?;
+        let written = member.report_mass(id, mass.into(), now()).await?;
+        let action = UndoAction::ReportedMass {
+            reported_on: connection_name(id),
+            mass,
+        };
+        self.keep_report_for_undo(&member, action, written);
+        Ok(())
+    }
+
+    /// Sets the scan group of signature `sig_id` in `system`, and nothing
+    /// else of it (spec #316 §3.4).
+    pub async fn set_signature_scan_group(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        scan_group: topic::ScanGroup,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
         member
-            .report_mass(args::connection_id(&connection)?, mass.into(), now())
+            .set_signature_scan_group(key, scan_group.into())
+            .await?;
+        Ok(())
+    }
+
+    /// Sets the group of signature `sig_id` in `system`, and nothing else
+    /// of it (spec #316 §3.4).
+    pub async fn set_signature_group(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        group: topic::SignatureGroup,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member.set_signature_group(key, group.into()).await?;
+        Ok(())
+    }
+
+    /// Sets the name of signature `sig_id` in `system`, and nothing else of
+    /// it (spec #316 §3.4). Blank clears it.
+    pub async fn set_signature_name(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        name: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member
+            .set_signature_name(key, args::blank_to_none(name))
             .await?;
         Ok(())
     }
@@ -458,9 +555,14 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
-        member
+        let written = member
             .report_signature_mass(key, mass.into(), now())
             .await?;
+        let action = UndoAction::ReportedMass {
+            reported_on: key.sig_id.to_string(),
+            mass,
+        };
+        self.keep_report_for_undo(&member, action, written);
         Ok(())
     }
 
@@ -471,10 +573,31 @@ impl<S: Sink> Shell<S> {
         connection: String,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        member
-            .mark_collapsed(args::connection_id(&connection)?, now())
-            .await?;
+        let id = args::connection_id(&connection)?;
+        let written = member.mark_collapsed(id, now()).await?;
+        let action = UndoAction::MarkedCollapsed {
+            connection: connection_name(id),
+        };
+        self.keep_report_for_undo(&member, action, written);
         Ok(())
+    }
+
+    /// Offers an undo for a Seen in game report (#336), if it wrote
+    /// anything.
+    fn keep_report_for_undo(
+        &self,
+        member: &Member,
+        action: UndoAction,
+        written: Option<ReportWritten>,
+    ) {
+        if let Some(written) = written {
+            self.model().keep_for_undo(
+                self.sink(),
+                member.map_id(),
+                action,
+                undo::Undoable::Report(written),
+            );
+        }
     }
 
     /// Overrides when `connection` was first seen.

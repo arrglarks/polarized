@@ -222,12 +222,11 @@ async fn labels_and_notes_are_kept_when_the_system_is_connected_later() {
     shell.pin_system(id.clone(), J105443).await.unwrap();
 
     shell
-        .set_label_and_notes(
-            id.clone(),
-            J105443,
-            Some("Staging".into()),
-            Some("Ask before rolling".into()),
-        )
+        .set_label(id.clone(), J105443, Some("Staging".into()))
+        .await
+        .unwrap();
+    shell
+        .set_notes(id.clone(), J105443, Some("Ask before rolling".into()))
         .await
         .unwrap();
     shell.connect(id.clone(), J123555, J105443).await.unwrap();
@@ -238,14 +237,19 @@ async fn labels_and_notes_are_kept_when_the_system_is_connected_later() {
     assert_eq!(c.notes.as_deref(), Some("Ask before rolling"));
     assert!(c.pinned, "connecting doesn't unpin");
 
-    // Blank text clears them.
+    // Blank text clears one, and leaves the other.
     shell
-        .set_label_and_notes(id.clone(), J105443, Some("  ".into()), None)
+        .set_label(id.clone(), J105443, Some("  ".into()))
         .await
         .unwrap();
     let v = view(&shell).await;
     assert_eq!(card(&v, J105443).label, None);
-    assert_eq!(card(&v, J105443).notes, None);
+    assert_eq!(
+        card(&v, J105443).notes.as_deref(),
+        Some("Ask before rolling")
+    );
+    shell.set_notes(id.clone(), J105443, None).await.unwrap();
+    assert_eq!(card(&view(&shell).await, J105443).notes, None);
     shell.shutdown().await;
 }
 
@@ -264,11 +268,7 @@ async fn edits_naming_bad_systems_or_maps_are_refused() {
         ErrorKind::InvalidArgument
     );
     assert_eq!(
-        kind(
-            shell
-                .set_label_and_notes(id.clone(), JITA, None, None)
-                .await
-        ),
+        kind(shell.set_label(id.clone(), JITA, None).await),
         ErrorKind::InvalidArgument,
         "Jita isn't on the map"
     );
@@ -291,19 +291,17 @@ async fn every_edit_naming_a_system_static_data_doesnt_know_is_refused_alike() {
         ("remove_home", shell.remove_home(id.clone(), bad).await),
         ("pin_system", shell.pin_system(id.clone(), bad).await),
         ("unpin_system", shell.unpin_system(id.clone(), bad).await),
-        (
-            "set_label_and_notes",
-            shell.set_label_and_notes(id.clone(), bad, None, None).await,
-        ),
+        ("set_label", shell.set_label(id.clone(), bad, None).await),
+        ("set_notes", shell.set_notes(id.clone(), bad, None).await),
         ("connect", shell.connect(id.clone(), JITA, bad).await),
         (
             "select_system",
             shell.select_system(id.clone(), Some(bad)).await,
         ),
         (
-            "set_signature",
+            "add_signature",
             shell
-                .set_signature(
+                .add_signature(
                     id.clone(),
                     bad,
                     "ABC-123".into(),

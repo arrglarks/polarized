@@ -32,6 +32,16 @@ export function folded(view: MapView, unfolded: ReadonlySet<number>): Folded {
   };
 }
 
+/** The hub whose folded `groups` card holds `line`, so opening it unfolds
+ * that hub (spec #316 §15.5); `null` when the line shows on the map. */
+export function foldingHub(
+  groups: DeadEnds[],
+  line: { a: number; b: number },
+): number | null {
+  const group = groups.find((g) => g.systems.includes(line.a) || g.systems.includes(line.b));
+  return group?.hub ?? null;
+}
+
 /** A group's count per class, `2 HS · 1 NS`, leaving out classes it has none of. */
 export function countsText(g: DeadEnds): string {
   return (

@@ -373,7 +373,7 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     switch(&shell, &corp, true).await;
     // A wormhole out of J123555: a jump from there would resolve it.
     shell
-        .set_signature(
+        .add_signature(
             home.clone(),
             J123555,
             "ABC-123".into(),

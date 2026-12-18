@@ -1,7 +1,9 @@
 <script lang="ts">
   // A wormhole's possible hole types (#257, #259) as chips, statics marked
   // ★: the first few, the rest behind "+N more". A pick is the ordinary
-  // hole type edit, exactly as typing it.
+  // hole type edit, exactly as typing it. A click doesn't take focus from
+  // the hole type field, so the pick replaces typed text and commits once,
+  // instead of the field committing it first on leaving (rule 8).
   import type { PossibleHoleType } from "./bindings";
 
   let {
@@ -29,6 +31,7 @@
         class="chip"
         class:static={p.is_static}
         title={p.is_static ? `${p.code}, static` : p.code}
+        onmousedown={(e) => e.preventDefault()}
         onclick={() => onPick(p.code)}
       >
         {#if p.is_static}★{/if}{p.code}
