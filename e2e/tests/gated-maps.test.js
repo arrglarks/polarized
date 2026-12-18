@@ -81,35 +81,80 @@ async function joinWith(b, invite) {
 }
 
 appTest(
-  "a gated map is created with the policy picker, choosing between a corp and an alliance of one name",
+  "a gated map is created from the keyboard with the policy picker, choosing between a corp and an alliance of one name",
   "gated-create",
   async (app, browser) => {
     await setUpEve(app);
-    const dialog = await openGatedCreate(browser, MAP);
+    /** Focuses `element` as Tab would. */
+    const focus = async (element) => browser.execute((el) => el.focus(), element);
+    const focused = (element) => element.isFocused();
+
+    // Create a map… opens the dialog, and its Name field takes focus.
+    await focus(await browser.$("button=Create a map…"));
+    await browser.keys("Enter");
+    const dialog = await browser.$("dialog[open]");
+    await dialog.waitForDisplayed();
+    const name = await dialog.$("input");
+    assert.ok(await focused(name), "Name takes focus");
+    await browser.keys(MAP);
+    await focus(await dialog.$(".//label[contains(., 'Only characters in these')]/input"));
+    await browser.keys(" ");
+    const box = await dialog.$('input[aria-label="Exact corp or alliance name"]');
+    await box.waitForDisplayed();
     assert.match(await dialog.getText(), ANONYMITY);
 
-    // An exact name, in any case, that matches one corp is added at once.
-    await lookUpName(dialog, "hole dwellers");
+    // An exact name, in any case, that matches one corp is added at once
+    // by Enter in the box (#333), which keeps focus and clears.
+    await focus(box);
+    await browser.keys("hole dwellers");
+    await browser.keys("Enter");
     await waitForChips(browser, dialog, ["Corp Hole Dwellers"]);
+    assert.equal(await box.getValue(), "", "the box clears once the name is added");
+    assert.ok(await focused(box), "the box keeps focus");
+    assert.ok(await dialog.isDisplayed(), "Enter in the box doesn't create the map");
 
-    // One that matches a corp and an alliance is offered as a choice.
-    await lookUpName(dialog, "Holes");
-    const which = await dialog.$('[role=group][aria-label="Which one?"]');
+    // Esc clears what was typed, and the dialog stays.
+    await browser.keys("nobody");
+    await browser.keys("Escape");
+    assert.equal(await box.getValue(), "", "Esc clears the box");
+    assert.ok(await dialog.isDisplayed(), "the first Esc doesn't close the dialog");
+
+    // One that matches a corp and an alliance is offered as a choice, as
+    // list options with the name alone.
+    await browser.keys("Holes");
+    await browser.keys("Enter");
+    const which = await dialog.$('[role=listbox][aria-labelledby="policy-which"]');
     await which.waitForDisplayed({ timeoutMsg: "a name matching two was never offered as a choice" });
     const offered = [];
-    for (const button of await which.$$("button")) offered.push((await button.getText()).trim());
-    assert.deepEqual(offered, ["+ corp Holes", "+ alliance Holes"]);
+    for (const option of await which.$$("[role=option]")) {
+      offered.push((await option.getText()).replace(/\s+/g, " ").trim().toLowerCase());
+    }
+    assert.deepEqual(offered, ["corp holes", "alliance holes"]);
     await app.shot("which-one");
-    await (await which.$("button*=alliance Holes")).click();
+    await focus((await which.$$("[role=option]"))[1]);
+    await browser.keys("Enter");
     await waitForChips(browser, dialog, ["Corp Hole Dwellers", "Alliance Holes"]);
     assert.equal(await which.isExisting(), false, "the choice is gone once made");
+    assert.ok(await focused(box), "focus goes back to the box once the choice has gone");
+
+    // Removing an entry moves focus to the next one's ×.
+    await focus(await dialog.$('button[aria-label="Remove Hole Dwellers"]'));
+    await browser.keys("Enter");
+    await waitForChips(browser, dialog, ["Alliance Holes"]);
+    assert.ok(await focused(await dialog.$('button[aria-label="Remove Holes"]')), "focus goes to the next entry");
+    await focus(box);
+    await browser.keys("Hole Dwellers");
+    await browser.keys("Enter");
+    await waitForChips(browser, dialog, ["Alliance Holes", "Corp Hole Dwellers"]);
     assert.match(
       await (await dialog.$(".count")).getText(),
       /^2 of \d+\. A character passes if its corp, or its corp's alliance, is listed\.$/,
     );
     await app.shot("policy");
 
-    await (await dialog.$("button=Create")).click();
+    // Enter in Name creates it.
+    await focus(name);
+    await browser.keys("Enter");
     await dialog.waitForExist({ reverse: true });
     await waitForSwitcher(browser, [MAP], MAP);
     await waitForNotice(browser, `Switch on a character for ${MAP} in Characters to start syncing.`);
@@ -377,7 +422,7 @@ appTest(
 
     // While ESI is up, the picker suggests the character's corp.
     let dialog = await openGatedCreate(browser, "Day chain");
-    const suggestion = await dialog.$(`button*=+ ${DWELLERS.name}`);
+    const suggestion = await dialog.$(`button[role=option]*=${DWELLERS.name}`);
     await suggestion.waitForDisplayed({ timeoutMsg: "the character's corp was never suggested" });
     await (await dialog.$("button=Cancel")).click();
     await dialog.waitForExist({ reverse: true });
@@ -409,11 +454,19 @@ appTest(
     const problem = await dialog.$("[role=alert]");
     await problem.waitForDisplayed({ timeoutMsg: "a lookup with ESI down said nothing" });
     assert.equal(await problem.getText(), "Can't reach the EVE servers to look that up. Try again in a moment.");
-    assert.equal(await (await dialog.$(`button*=+ ${DWELLERS.name}`)).isExisting(), false, "nothing suggested");
+    assert.equal(await (await dialog.$(`button[role=option]*=${DWELLERS.name}`)).isExisting(), false, "nothing suggested");
     assert.equal(await (await dialog.$("button=Create")).isEnabled(), false, "no policy to create with");
     await app.shot("lookup-unreachable");
-    await (await dialog.$("button=Cancel")).click();
+    // In the name box, Esc clears what was typed, and a second Esc closes
+    // the dialog (#333).
+    const box = await dialog.$('input[aria-label="Exact corp or alliance name"]');
+    await browser.execute((el) => el.focus(), box);
+    await browser.keys("Escape");
+    assert.equal(await box.getValue(), "", "the first Esc clears the box");
+    assert.ok(await dialog.isDisplayed(), "the first Esc doesn't close the dialog");
+    await browser.keys("Escape");
     await dialog.waitForExist({ reverse: true });
+    assert.ok(await (await browser.$("button=Create a map…")).isFocused(), "focus goes back to Create a map…");
 
     // A gated invite previews its policy by raw ID, and no character can be
     // checked.
