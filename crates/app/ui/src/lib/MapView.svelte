@@ -336,15 +336,13 @@
   <div class="toolbar">
     <div class="tool">
       <SystemSearch
-        placeholder="Add a home"
-        actionLabel="Add home"
+        label="Add a home"
         onPick={(hit) => addHome(hit.id)}
       />
     </div>
     <div class="tool">
       <SystemSearch
-        placeholder="Pin a system"
-        actionLabel="Pin"
+        label="Pin a system"
         onPick={(hit) => pin(hit.id)}
       />
     </div>
