@@ -40,6 +40,21 @@ describe("undoText", () => {
       undoText({ kind: "DeletedSignatures", sig_ids: ["AAA-111", "BBB-222", "CCC-333"] }),
     ).toBe("Deleted 3 signatures");
   });
+
+  test("a mass report names the hole and the mass seen", () => {
+    expect(undoText({ kind: "ReportedMass", hole: "Jita → J123456", mass: "Critical" })).toBe(
+      "Reported Jita → J123456 mass critical",
+    );
+    expect(undoText({ kind: "ReportedMass", hole: "ABC-123", mass: "Reduced" })).toBe(
+      "Reported ABC-123 mass reduced",
+    );
+  });
+
+  test("a collapse names the connection", () => {
+    expect(undoText({ kind: "MarkedCollapsed", hole: "Jita → J123456" })).toBe(
+      "Marked Jita → J123456 collapsed",
+    );
+  });
 });
 
 describe("isUndoShortcut", () => {

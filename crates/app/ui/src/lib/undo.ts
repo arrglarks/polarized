@@ -28,6 +28,10 @@ export function undoText(action: UndoAction): string {
     case "DeletedSignatures":
       if (action.sig_ids.length === 1) return `Deleted signature ${action.sig_ids[0]}`;
       return `Deleted ${plural(action.sig_ids.length, "signature")}`;
+    case "ReportedMass":
+      return `Reported ${action.hole} mass ${action.mass.toLowerCase()}`;
+    case "MarkedCollapsed":
+      return `Marked ${action.hole} collapsed`;
   }
 }
 
