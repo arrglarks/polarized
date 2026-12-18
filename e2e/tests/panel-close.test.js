@@ -10,6 +10,7 @@ import {
   assert,
   card,
   clickConnection,
+  connectionId,
   createMap,
   fitView,
   ghost,
@@ -106,7 +107,7 @@ appTest("panels commit a field being edited and close with × or Esc", "panel-cl
   );
 
   // Closing a Connection panel brings back its system's panel, selection
-  // kept, with focus there.
+  // kept, with focus on the connection's row there (#328).
   await jita.click();
   await jitaPanel.waitForDisplayed();
   await searchAndPick(browser, "Connect to a system", "Amarr", jitaPanel);
@@ -120,8 +121,13 @@ appTest("panels commit a field being edited and close with × or Esc", "panel-cl
   await jitaPanel.waitForDisplayed();
   await waitForFocus(
     browser,
-    () => browser.execute(() => !!document.activeElement?.closest("aside[aria-label='System Jita']")),
-    "focus didn't go to Jita's panel",
+    () =>
+      browser.execute(
+        (id) =>
+          document.activeElement?.matches(`aside[aria-label='System Jita'] [data-connection="${id}"]`) === true,
+        connectionId(JITA, AMARR),
+      ),
+    "focus didn't go to the connection's row in Jita's panel",
   );
 
   // Closing an Unknown panel puts focus on its ghost card.

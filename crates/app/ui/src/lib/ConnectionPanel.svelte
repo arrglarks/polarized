@@ -49,8 +49,9 @@
     /** How fresh EVE-Scout's feed is here: an import's Checked row. */
     eveScout: EveScoutState;
     nameOf: (systemId: number) => string;
-    /** Selects a system, showing its panel: where a conflicted sig's row
-     * offers the fix. */
+    /** Selects a system, showing its panel, once a field being edited has
+     * committed: "In X", and the fix on a conflicted sig's row there.
+     * Focus goes to this connection's row in it (rule 34). */
     onSelectSystem: (systemId: number) => void;
     onClose: () => void;
     onError: (e: unknown) => void;
@@ -122,7 +123,8 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside aria-label="Connection {nameOf(line.a)} to {nameOf(line.b)}" onkeydown={keydown}>
   <header>
-    <h2>{nameOf(line.a)} ↔ {nameOf(line.b)}</h2>
+    <!-- Focus lands here when the panel is opened from its row (rule 34). -->
+    <h2 tabindex="-1">{nameOf(line.a)} ↔ {nameOf(line.b)}</h2>
     <button class="icon" onclick={onClose} aria-label="Close">×</button>
   </header>
 
@@ -138,7 +140,13 @@
     <!-- Each end edits in place (rule 1): the sig applies at once, the
          type commits on its own. -->
     <section class="end">
-      <h3>In {nameOf(w.system)}</h3>
+      <!-- Following it walks the chain on: X's panel, with focus on this
+           connection's row there (rule 34). -->
+      <h3>
+        <button type="button" class="link" onclick={() => onSelectSystem(w.system)}>
+          In {nameOf(w.system)}
+        </button>
+      </h3>
       <div class="fields">
         {#if w.founding}
           <label>
@@ -335,6 +343,11 @@
   h3 {
     margin: 0 0 0.3rem;
     font-size: 0.9rem;
+  }
+
+  /* "In X" reads as the heading it is. */
+  h3 button {
+    font: inherit;
   }
 
   .source {
