@@ -21,8 +21,10 @@
   import { clock, useClock } from "./clock.svelte";
   import ConnectionPathLine from "./ConnectionPath.svelte";
   import ConnectionPanel from "./ConnectionPanel.svelte";
+  import { cardKey } from "./cardKeys";
   import {
     flowGraph,
+    groupNodeId,
     withCharacters,
     withImports,
     withOutline,
@@ -40,13 +42,13 @@
   import { unknownKey } from "./layout";
   import { setOpenConnection } from "./openConnection";
   import { stillOpen } from "./openPanel";
-  import { shortcutFires } from "./shortcuts";
+  import { markHandled, shortcutFires } from "./shortcuts";
   import { placePresence } from "./presence";
   import PresenceList from "./PresenceList.svelte";
   import RemovalBar from "./RemovalBar.svelte";
   import UndoToast from "./UndoToast.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
-  import { CANVAS_ID } from "./focusFallback";
+  import { CANVAS_ID, focusOnceShown } from "./focusFallback";
   import { subscribe } from "./topic";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
@@ -101,14 +103,34 @@
   });
   const fold = $derived(folded(view, unfolded));
 
+  // Unfolding and folding swap a group card for its Fold button and back.
+  // Focus on the one that goes moves to the one that comes (rule 21).
   function unfold(hub: number) {
+    const hadFocus = holdsFocus(cardElement(groupNodeId(hub)));
     unfoldedHubs.unfold(view.map_id, hub);
     foldChanges++;
+    if (hadFocus) focusOnceShown(() => foldButtons[hub]);
   }
 
-  function foldAgain(hub: number) {
+  function foldAgain(hub: number, button: HTMLElement) {
+    const hadFocus = holdsFocus(button);
     unfoldedHubs.fold(view.map_id, hub);
     foldChanges++;
+    if (hadFocus) focusOnceShown(() => cardElement(groupNodeId(hub)));
+  }
+
+  /** Each unfolded hub's Fold button. */
+  const foldButtons: Record<number, HTMLElement> = $state({});
+
+  function holdsFocus(element: Element | null | undefined): boolean {
+    return !!element && element.contains(document.activeElement);
+  }
+
+  /** A card on the canvas, by its Svelte Flow node ID. */
+  function cardElement(id: string): HTMLElement | null {
+    return document.querySelector<HTMLElement>(
+      `#${CANVAS_ID} .svelte-flow__node[data-id="${CSS.escape(id)}"]`,
+    );
   }
 
   // One local 1 s tick drives every countdown on the map.
@@ -247,7 +269,9 @@
   const panelWidth = $derived(
     mapWidth > 0 ? clampWidth(chosenWidth, mapWidth) : chosenWidth,
   );
-  let resizing = $state(false);
+  // A drag in progress: the width before it, which Esc puts back.
+  let drag = $state<{ before: number; pointer: number } | null>(null);
+  const resizing = $derived(drag !== null);
 
   function setWidth(width: number, save: boolean) {
     chosenWidth = clampWidth(width, mapWidth);
@@ -257,8 +281,21 @@
   function startResize(event: PointerEvent) {
     if (event.button !== 0) return;
     event.preventDefault();
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    resizing = true;
+    const handle = event.currentTarget as HTMLElement;
+    handle.setPointerCapture(event.pointerId);
+    // The handle takes focus, as a control does on press, so it hears Esc.
+    handle.focus();
+    drag = { before: chosenWidth, pointer: event.pointerId };
+  }
+
+  /** Esc during a drag puts the old width back (rule 16). */
+  function cancelResize(event: KeyboardEvent) {
+    if (!drag) return;
+    markHandled(event);
+    const handle = event.currentTarget as HTMLElement;
+    if (handle.hasPointerCapture(drag.pointer)) handle.releasePointerCapture(drag.pointer);
+    chosenWidth = drag.before;
+    drag = null;
   }
 
   function moveResize(event: PointerEvent) {
@@ -269,12 +306,13 @@
   }
 
   function endResize() {
-    if (!resizing) return;
-    resizing = false;
+    if (!drag) return;
+    drag = null;
     saveWidth(chosenWidth);
   }
 
   function resizeByKey(event: KeyboardEvent) {
+    if (event.key === "Escape") return cancelResize(event);
     const by =
       event.key === "ArrowLeft" ? KEY_STEP : event.key === "ArrowRight" ? -KEY_STEP : 0;
     if (by === 0) return;
@@ -294,6 +332,51 @@
       await commands.selectSystem(view.map_id, systemId);
     } catch (e) {
       onError(e);
+    }
+  }
+
+  /** What a click on a card, or Enter or Space on it, does. */
+  function openCard(node: MapNode) {
+    if (node.type === "deadEnds") {
+      unfold((node as GroupNode).data.group.hub);
+    } else if (node.type === "unknown") {
+      openConnection = null;
+      openUnknown = unknownKey((node as UnknownNode).data.unknown);
+    } else {
+      select(Number(node.id));
+    }
+  }
+
+  /** Closes `node`'s own panel, if it is open. Whether it was. */
+  function closeCard(node: MapNode): boolean {
+    if (node.type === "unknown") {
+      if (openUnknown !== unknownKey((node as UnknownNode).data.unknown)) return false;
+      openUnknown = null;
+      return true;
+    }
+    if (node.type !== "system" || Number(node.id) !== selected) return false;
+    if (selectedCard === null || connectionLine !== null || unknown !== null) return false;
+    select(null);
+    return true;
+  }
+
+  /**
+   * Enter or Space on a focused card does what a click does, and Esc
+   * closes its panel (rule 19). Focus stays on the card. Runs while the
+   * key heads for the card and stops it there: Svelte Flow's own node keys
+   * would only highlight the card, and its Esc blurs it, dropping focus to
+   * `body`. An Esc that closes nothing isn't marked handled.
+   */
+  function cardKeydown(event: KeyboardEvent) {
+    const key = cardKey(event);
+    const node = key && nodes.find((n) => n.id === key.id);
+    if (!key || !node) return;
+    event.stopPropagation();
+    if (key.action === "open") {
+      markHandled(event);
+      openCard(node);
+    } else if (closeCard(node)) {
+      markHandled(event);
     }
   }
 
@@ -353,8 +436,17 @@
     </div>
   </div>
 
-  <!-- Focus lands here from code only, when nowhere nearer is left (rule 21). -->
-  <div class="canvas" id={CANVAS_ID} tabindex="-1" role="region" aria-label="Map">
+  <!-- Focus lands here from code only, when nowhere nearer is left (rule 21).
+       Keys on its focused cards reach it from inside (rule 19). -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div
+    class="canvas"
+    id={CANVAS_ID}
+    tabindex="-1"
+    role="region"
+    aria-label="Map"
+    onkeydowncapture={cardKeydown}
+  >
     {#if view.removal}
       <RemovalBar
         mapId={view.map_id}
@@ -368,7 +460,10 @@
     {#if fold.unfolded.length > 0}
       <div class="folds">
         {#each fold.unfolded as g (g.hub)}
-          <button onclick={() => foldAgain(g.hub)}>
+          <button
+            bind:this={foldButtons[g.hub]}
+            onclick={(e) => foldAgain(g.hub, e.currentTarget)}
+          >
             Fold {nameOf(g.hub)}'s {g.systems.length} dead ends
           </button>
         {/each}
@@ -399,16 +494,7 @@
           selectionKey={null}
           multiSelectionKey={null}
           proOptions={{ hideAttribution: true }}
-          onnodeclick={({ node }) => {
-            if (node.type === "deadEnds") {
-              unfold((node as GroupNode).data.group.hub);
-            } else if (node.type === "unknown") {
-              openConnection = null;
-              openUnknown = unknownKey((node as UnknownNode).data.unknown);
-            } else {
-              select(Number(node.id));
-            }
-          }}
+          onnodeclick={({ node }) => openCard(node as MapNode)}
           onpaneclick={() => select(null)}
           onedgeclick={({ edge }) => {
             if (edge.type === "connection") openConnectionPanel(edge.id);
