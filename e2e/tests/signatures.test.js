@@ -112,45 +112,88 @@ appTest("deleting a signature gets an undo and keeps focus in the list", "signat
   await app.shot("emptied");
 });
 
-// #294: a Save that Rust refuses leaves the form open with what was typed,
-// so it can be corrected and saved again.
-appTest("a refused signature Save keeps the draft", "signature-save-refused", async (app, browser) => {
+// #339 (spec #316 §1.5, §16.1): Add opens a staged form box that applies
+// nothing until Add is pressed. A refusal keeps what was typed and shows the
+// error in the box (#294); an ID the system already has is refused.
+appTest("adding a signature, and a duplicate ID is refused", "signature-add", async (app, browser) => {
   await createMap(browser, "Drafts");
   await searchAndPick(browser, "Add a home", "Jita");
   await (await waitForCard(browser, JITA)).click();
   const signatures = await browser.$("aside[aria-label='System Jita'] section[aria-label=Signatures]");
   await signatures.waitForDisplayed();
+  const focused = () =>
+    browser.execute(() => {
+      const el = document.activeElement;
+      return el?.getAttribute("name") ?? el?.textContent.trim();
+    });
 
-  await (await signatures.$("button=Add")).click();
-  const form = await signatures.$("form");
+  const add = await signatures.$("button=Add");
+  await add.click();
+  const form = await signatures.$("form.staged");
   await form.waitForDisplayed();
-  const sigId = await form.$("input[aria-label='Sig ID']");
-  const scanGroup = await form.$("select[aria-label='Scan group']");
-  const group = await form.$("select[aria-label='Group']");
-  const name = await form.$("input[aria-label='Name']");
+  assert.match(await form.getText(), /^Add signature/);
+  assert.equal(await focused(), "id", "opening the box focuses its first field");
+  const sigId = await form.$("input[name=id]");
+  const scanGroup = await form.$("select[name=scan-group]");
+  const group = await form.$("select[name=group]");
+  const name = await form.$("input[name=name]");
   // Right length, wrong shape: the form takes it, Rust doesn't.
   await sigId.setValue("ABCDEFG");
   await scanGroup.selectByVisibleText("Anomaly");
   await group.selectByVisibleText("Combat");
   await name.setValue("Blood Hideaway");
-  await (await form.$("button=Save")).click();
+  await browser.keys("Enter");
 
-  await waitForNotice(browser, "is not a sig ID like ABC-123");
-  assert.ok(await form.isDisplayed(), "the refused Save closed the form");
+  const error = await form.$("[role=alert]");
+  await waitForText(browser, error, /is not a sig ID like ABC-123/);
   assert.equal(await sigId.getValue(), "ABCDEFG");
   assert.equal(await scanGroup.getValue(), "Anomaly");
   assert.equal(await group.getValue(), "Combat");
   assert.equal(await name.getValue(), "Blood Hideaway");
+  assert.equal(await focused(), "id", "focus goes to the field with the error");
+  assert.equal(await sigId.getAttribute("aria-describedby"), await error.getAttribute("id"));
   assert.deepEqual(await listed(browser), []);
   await app.shot("refused");
 
   await sigId.setValue("ABC-123");
-  await (await form.$("button=Save")).click();
+  await (await form.$("button=Add")).click();
   await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123", {
     timeoutMsg: "the corrected signature was never added",
   });
   await form.waitForExist({ reverse: true });
   assert.match(await signatures.getText(), /Combat \(anomaly\)/);
   assert.match(await signatures.getText(), /Blood Hideaway/);
-  await app.shot("saved");
+  assert.equal(await focused(), "Add", "focus goes back to Add, not to the new row");
+  assert.equal(
+    await (await signatures.$("[role=status]")).getProperty("textContent"),
+    "Added signature ABC-123",
+  );
+  await app.shot("added");
+
+  // The same ID again is refused, and the row is left as it was.
+  await add.click();
+  const again = await signatures.$("form.staged");
+  await again.waitForDisplayed();
+  const againId = await again.$("input[name=id]");
+  await (await again.$("select[name=group]")).selectByVisibleText("Gas");
+  await againId.setValue("abc-123");
+  await browser.keys("Enter");
+  await waitForText(
+    browser,
+    await again.$("[role=alert]"),
+    /^Jita already has ABC-123\. Edit it on its row\.$/,
+  );
+  assert.equal(await againId.getValue(), "abc-123");
+  assert.deepEqual(await listed(browser), ["ABC-123"]);
+  assert.match(await signatures.getText(), /Combat \(anomaly\)/);
+  await app.shot("duplicate");
+
+  // Esc clears the typed field, then cancels from the empty one.
+  await browser.keys("Escape");
+  assert.equal(await againId.getValue(), "");
+  assert.ok(await again.isDisplayed(), "the first Esc only cleared the field");
+  await browser.keys("Escape");
+  await again.waitForExist({ reverse: true });
+  assert.equal(await focused(), "Add", "Esc from an empty field cancels, and focus goes back to Add");
+  assert.deepEqual(await listed(browser), ["ABC-123"]);
 });

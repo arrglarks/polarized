@@ -16,6 +16,7 @@
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
   import LeadsToSearch from "./LeadsToSearch.svelte";
+  import StagedFormBox from "./StagedFormBox.svelte";
   import { isExpired, rowKnown } from "./unknown";
   import { eolStageText } from "./wormhole";
 
@@ -51,24 +52,45 @@
     "Ore",
   ];
 
-  /** The row being edited, or `"new"` for the add form. */
+  /** Whether the "Add signature" box is open (spec #316 §16.1). */
+  let adding = $state(false);
+  let addButton = $state<HTMLButtonElement>();
+  let added = $state({
+    sigId: "",
+    scanGroup: "Signature" as ScanGroup,
+    group: "Unknown" as SignatureGroup,
+    name: "",
+  });
+  /** Says a new row was added, without moving focus to it. */
+  let announced = $state("");
+
+  function startAdd() {
+    if (adding) {
+      // Already open: back to its first field.
+      document.getElementById(`${id}-add-id`)?.focus();
+      return;
+    }
+    added = { sigId: "", scanGroup: "Signature", group: "Unknown", name: "" };
+    announced = "";
+    adding = true;
+  }
+
+  async function add() {
+    const { sigId, scanGroup, group, name } = added;
+    await commands.addSignature(mapId, card.id, sigId, scanGroup, group, name);
+    announced = `Added signature ${sigId.trim().toUpperCase()}`;
+  }
+
+  const id = $props.id();
+
+  /** The row being edited by its ✎ form, by sig ID. */
   let editing = $state<string | null>(null);
-  let sigId = $state("");
   let scanGroup = $state<ScanGroup>("Signature");
   let group = $state<SignatureGroup>("Unknown");
   let name = $state("");
 
-  function startAdd() {
-    editing = "new";
-    sigId = "";
-    scanGroup = "Signature";
-    group = "Unknown";
-    name = "";
-  }
-
   function startEdit(sig: SignatureLine) {
     editing = sig.sig_id;
-    sigId = sig.sig_id;
     scanGroup = sig.scan_group;
     group = sig.group;
     name = sig.name ?? "";
@@ -76,6 +98,8 @@
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
+    const sigId = editing;
+    if (sigId === null) return;
     const saved = await run(() =>
       commands.setSignature(mapId, card.id, sigId, scanGroup, group, name),
     );
@@ -151,8 +175,9 @@
 <section aria-label="Signatures">
   <header>
     <h3 tabindex="-1" bind:this={heading}>Signatures ({card.signatures.length})</h3>
-    <button onclick={startAdd} disabled={editing === "new"}>Add</button>
+    <button bind:this={addButton} onclick={startAdd} aria-expanded={adding}>Add</button>
   </header>
+  <p class="visually-hidden" role="status">{announced}</p>
 
   {#if card.offered_for_removal.length > 0}
     <div class="offer" role="alert">
@@ -166,15 +191,6 @@
 
   {#snippet form()}
     <form onsubmit={save}>
-      {#if editing === "new"}
-        <input
-          bind:value={sigId}
-          placeholder="ABC-123"
-          aria-label="Sig ID"
-          maxlength="7"
-          required
-        />
-      {/if}
       <select bind:value={scanGroup} aria-label="Scan group">
         <option value="Signature">Signature</option>
         <option value="Anomaly">Anomaly</option>
@@ -190,11 +206,47 @@
     </form>
   {/snippet}
 
-  {#if editing === "new"}
-    {@render form()}
+  {#if adding}
+    <StagedFormBox
+      title="Add signature"
+      verb="Add"
+      opener={addButton}
+      onApply={add}
+      onClose={() => (adding = false)}
+      errorField="id"
+    >
+      <label>
+        ID
+        <input
+          id="{id}-add-id"
+          name="id"
+          bind:value={added.sigId}
+          placeholder="ABC-123"
+          maxlength="7"
+          autocomplete="off"
+        />
+      </label>
+      <label>
+        Scan group
+        <select name="scan-group" bind:value={added.scanGroup}>
+          <option value="Signature">Signature</option>
+          <option value="Anomaly">Anomaly</option>
+        </select>
+      </label>
+      <label>
+        Group
+        <select name="group" bind:value={added.group}>
+          {#each GROUPS as g (g)}<option value={g}>{g}</option>{/each}
+        </select>
+      </label>
+      <label>
+        Name
+        <input name="name" bind:value={added.name} placeholder="optional" autocomplete="off" />
+      </label>
+    </StagedFormBox>
   {/if}
 
-  {#if card.signatures.length === 0 && editing !== "new"}
+  {#if card.signatures.length === 0 && !adding}
     <p class="hint">Copy the probe scanner's results and press Ctrl+V.</p>
   {/if}
 
@@ -450,5 +502,14 @@
   .buttons {
     display: flex;
     gap: 0.4rem;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 </style>

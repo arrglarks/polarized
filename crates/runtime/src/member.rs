@@ -1130,6 +1130,46 @@ impl Member {
         self.edit(move |doc| doc.remove(&removal, at)).await
     }
 
+    /// Adds a new signature to `system` by hand, at 0 % signal. Says whether
+    /// it did: if `system` already has `sig_id`, nothing is written and it
+    /// returns `false` (#339).
+    pub async fn add_signature(
+        &self,
+        system: SystemId,
+        sig_id: SigId,
+        scan_group: ScanGroup,
+        group: SignatureGroup,
+        name: Option<String>,
+        at: Timestamp,
+    ) -> Result<bool, MemberError> {
+        self.edit(move |doc| {
+            let key = SignatureKey {
+                system_id: system,
+                sig_id,
+            };
+            if read(doc)?.signatures.contains_key(&key) {
+                return Ok(false);
+            }
+            doc.upsert_signature(&Signature {
+                system_id: system,
+                sig_id: key.sig_id,
+                scan_group,
+                group,
+                name,
+                signal_strength: 0.0,
+                created_at: at,
+                updated_at: at,
+                hole_type: None,
+                class: None,
+                size: None,
+                eol: None,
+                mass: None,
+            })?;
+            Ok(true)
+        })
+        .await
+    }
+
     /// Adds a signature to `system` by hand, or sets the scan group, group
     /// and name of one it has. An existing signature keeps its signal
     /// strength and creation time; a new one starts at 0 %.

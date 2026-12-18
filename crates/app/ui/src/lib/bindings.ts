@@ -144,6 +144,11 @@ export const commands = {
 	 */
 	pasteScan: (mapId: MapId, systemId: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("paste_scan", { mapId, systemId, text }, options),
 	/**
+	 *  Adds a new signature by hand ("Add signature"). A blank name is none.
+	 *  An ID the system already has is refused with a message to show.
+	 */
+	addSignature: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, group: SignatureGroup, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_signature", { mapId, systemId, sigId, scanGroup, group, name }, options),
+	/**
 	 *  Adds a signature by hand, or sets the scan group, group and name of an
 	 *  existing one. A blank name clears it.
 	 */
