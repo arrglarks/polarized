@@ -21,6 +21,14 @@ export interface MenuKey {
   preventDefault(): void;
 }
 
+/** Marks every menu's toggle (DisclosureMenu sets it). */
+export const MENU_TOGGLE = "[data-menu-toggle]";
+
+/** The one Element method `pointerdown` reads off its target. */
+interface Closest {
+  closest(selector: string): unknown;
+}
+
 /** What runs as the menu closes. A field's commit says whether it landed. */
 export type ClosingHook = () => void | Promise<boolean>;
 
@@ -81,8 +89,14 @@ export class Disclosure {
     toggle?.focus();
   };
 
-  /** A pointerdown anywhere in the window: outside the menu closes it. */
+  /** A pointerdown anywhere in the window: outside the menu closes it.
+   * One on another menu's toggle is left to that toggle's click, which
+   * opens its menu and so closes this one: closing on the press could move
+   * that toggle (Leads to on the next row) from under the pointer before
+   * the click lands. */
   pointerdown = (target: unknown, root: { contains(node: unknown): boolean }): void => {
-    if (this.open && !root.contains(target)) this.close();
+    if (!this.open || root.contains(target)) return;
+    if ((target as Partial<Closest> | null)?.closest?.(MENU_TOGGLE)) return;
+    this.close();
   };
 }

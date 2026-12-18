@@ -7,6 +7,7 @@ import {
   assert,
   createMap,
   hasClass,
+  mapMenuToggle,
   searchAndPick,
   signatureRow,
   waitForCard,
@@ -332,11 +333,35 @@ appTest("a signature row edits its name and group in place", "signature-row", as
     "focus didn't go back to the toggle",
   );
   assert.ok(await (await browser.$(panelSelector)).isDisplayed(), "Esc closed the panel too");
-  await (await toggle("ABC-123")).click();
+
+  // It is one of the window's disclosure menus: opening it closes the Map
+  // menu, by keyboard too (no press outside the Map menu to close it).
+  const mapToggle = await mapMenuToggle(browser);
+  await browser.execute((el) => el.focus(), mapToggle);
+  await browser.keys("Enter");
+  await browser.waitUntil(async () => (await mapToggle.getAttribute("aria-expanded")) === "true", {
+    timeoutMsg: "the Map menu never opened",
+  });
+  await browser.execute((el) => el.focus(), await toggle("ABC-123"));
+  await browser.keys("Enter");
+  await browser.waitUntil(async () => (await expanded("ABC-123")) === "true", {
+    timeoutMsg: "Leads to never opened over the Map menu",
+  });
+  await browser.waitUntil(async () => (await mapToggle.getAttribute("aria-expanded")) === "false", {
+    timeoutMsg: "opening Leads to left the Map menu open",
+  });
+
+  // Only one row has it open: another row's toggle opens its own in its place.
   await (await toggle("DEF-456")).click();
   await browser.waitUntil(async () => (await expanded("DEF-456")) === "true", {
     timeoutMsg: "Leads to on DEF-456 never opened",
   });
   assert.equal(await expanded("ABC-123"), "false", "two rows have Leads to open");
   await app.shot("leads-to");
+
+  // A click outside closes it.
+  await (await browser.$(`${panelSelector} h2`)).click();
+  await browser.waitUntil(async () => (await expanded("DEF-456")) === "false", {
+    timeoutMsg: "a click outside didn't close Leads to",
+  });
 });
