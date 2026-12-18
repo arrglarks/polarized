@@ -23,6 +23,10 @@ export function undoText(action: UndoAction): string {
       return `Pointed ${action.sig_id} at ${action.to}`;
     case "SetUnknown":
       return `Set ${action.sig_id} back to unknown`;
+    case "ReportedMass":
+      return `Reported ${action.hole} mass ${action.mass.toLowerCase()}`;
+    case "MarkedCollapsed":
+      return `Marked ${action.hole} collapsed`;
   }
 }
 

@@ -100,10 +100,10 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await (await unknownPanel.$("button=Save")).click();
   await waitForText(browser, meta, /^O128 → C4$/);
 
-  // An EOL report is undone from the panel (#113).
+  // An EOL report is cleared from the panel (#113, #336).
   await (await unknownPanel.$("button=EOL 4h")).click();
   await waitForText(browser, unknownPanel, /EOL 4h reported/);
-  await (await unknownPanel.$("button=Undo EOL")).click();
+  await (await unknownPanel.$("button=Clear EOL")).click();
   await waitForText(browser, unknownPanel, /EOL\s+not reported/);
   // Reported EOL 1h, the hole is EOL 1h at once (#137): red.
   await (await unknownPanel.$("button=EOL 1h")).click();
@@ -131,11 +131,11 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await (await unknownPanel.$("button=Jita")).click();
   await systemPanel.waitForDisplayed();
 
-  // The signature's row offers the undo too, for when its report has
+  // The signature's row offers Clear EOL too, for when its report has
   // expired the ghost and its panel can't be opened (#113).
   const row = await signatureRow(browser, "ABC-123");
   await waitForText(browser, row, /EOL 4h reported/);
-  await (await row.$("button[aria-label='Undo EOL on ABC-123']")).click();
+  await (await row.$("button[aria-label='Clear EOL on ABC-123']")).click();
   await browser.waitUntil(async () => !/EOL \dh reported/.test(await row.getText()), {
     timeoutMsg: "the row still shows the EOL report",
   });

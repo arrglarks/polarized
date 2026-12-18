@@ -27,6 +27,21 @@ describe("undoText", () => {
       "Set ABC-123 back to unknown",
     );
   });
+
+  test("a mass report names the hole and the mass seen", () => {
+    expect(undoText({ kind: "ReportedMass", hole: "Jita → J123456", mass: "Critical" })).toBe(
+      "Reported Jita → J123456 mass critical",
+    );
+    expect(undoText({ kind: "ReportedMass", hole: "ABC-123", mass: "Reduced" })).toBe(
+      "Reported ABC-123 mass reduced",
+    );
+  });
+
+  test("a collapse names the connection", () => {
+    expect(undoText({ kind: "MarkedCollapsed", hole: "Jita → J123456" })).toBe(
+      "Marked Jita → J123456 collapsed",
+    );
+  });
 });
 
 describe("isUndoShortcut", () => {

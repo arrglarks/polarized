@@ -15,6 +15,7 @@
   import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
   import FieldWarning from "./FieldWarning.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
+  import SeenInGame from "./SeenInGame.svelte";
   import ValueSelect from "./ValueSelect.svelte";
   import {
     NO_TYPE_FITS,
@@ -249,26 +250,13 @@
   </form>
 
   {#if !line.collapsed}
-    <section>
-      <h3>Seen in game</h3>
-      <div class="actions">
-        <button onclick={() => reportEol("Eol4h")}>EOL 4h</button>
-        <button onclick={() => reportEol("Eol1h")}>EOL 1h</button>
-        {#if line.reported.eol !== null}
-          <button onclick={() => run(() => commands.clearEol(mapId, line.id))}>
-            Undo EOL
-          </button>
-        {/if}
-        <button onclick={() => reportMass("Reduced")}>Mass reduced</button>
-        <button onclick={() => reportMass("Critical")}>Mass critical</button>
-        <button
-          class="danger"
-          onclick={() => run(() => commands.markCollapsed(mapId, line.id))}
-        >
-          Collapsed
-        </button>
-      </div>
-    </section>
+    <SeenInGame
+      eolReported={line.reported.eol !== null}
+      onEol={reportEol}
+      onClearEol={() => run(() => commands.clearEol(mapId, line.id))}
+      onMass={reportMass}
+      onCollapsed={() => run(() => commands.markCollapsed(mapId, line.id))}
+    />
   {/if}
 
   <ul class="reports">
@@ -410,12 +398,6 @@
   .first-seen {
     display: flex;
     align-items: end;
-    gap: 0.4rem;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
     gap: 0.4rem;
   }
 

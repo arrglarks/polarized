@@ -16,6 +16,7 @@
   import FieldWarning from "./FieldWarning.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
+  import SeenInGame from "./SeenInGame.svelte";
   import ValueSelect from "./ValueSelect.svelte";
   import {
     NO_TYPE_FITS,
@@ -198,25 +199,13 @@
     <LeadsToSearch {mapId} system={unknown.system} sigId={unknown.sig_id} {run} />
   </section>
 
-  <section>
-    <h3>Seen in game</h3>
-    <div class="actions">
-      <button onclick={() => reportEol("Eol4h")}>EOL 4h</button>
-      <button onclick={() => reportEol("Eol1h")}>EOL 1h</button>
-      {#if unknown.reported.eol !== null}
-        <button
-          onclick={() =>
-            run(() =>
-              commands.clearSignatureEol(mapId, unknown.system, unknown.sig_id),
-            )}
-        >
-          Undo EOL
-        </button>
-      {/if}
-      <button onclick={() => reportMass("Reduced")}>Mass reduced</button>
-      <button onclick={() => reportMass("Critical")}>Mass critical</button>
-    </div>
-  </section>
+  <SeenInGame
+    eolReported={unknown.reported.eol !== null}
+    onEol={reportEol}
+    onClearEol={() =>
+      run(() => commands.clearSignatureEol(mapId, unknown.system, unknown.sig_id))}
+    onMass={reportMass}
+  />
 </aside>
 
 <style>
@@ -308,11 +297,5 @@
 
   dd {
     margin: 0;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
   }
 </style>

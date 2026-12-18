@@ -96,12 +96,12 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   });
   const reopenedStatus = await reopened.$("[role=status]");
 
-  // Undoing the report (#113) puts the estimate back on the hole type:
+  // Clearing the report (#113, #336) puts the estimate back on the hole type:
   // fresh again, so the line's countdown goes and its size stays.
-  await (await reopened.$("button=Undo EOL")).click();
+  await (await reopened.$("button=Clear EOL")).click();
   await waitForText(browser, reopenedStatus, /^$/);
   assert.doesNotMatch(await reopened.getText(), /EOL \dh reported/);
-  assert.equal(await (await reopened.$("button=Undo EOL")).isExisting(), false);
+  assert.equal(await (await reopened.$("button=Clear EOL")).isExisting(), false);
   await waitForText(browser, label, /^L$/);
   await app.shot("eol-cleared");
 
