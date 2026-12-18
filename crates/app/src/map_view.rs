@@ -40,21 +40,10 @@ pub(crate) fn build(
         .as_ref()
         .map(|h| h.as_slice().to_vec())
         .unwrap_or_default();
-    // Removed systems and connections are hidden (ADR 0011). A connection
-    // counts towards keeping its ends on the view even when it is hidden,
-    // so an unmarked system left without visible connections is an island.
-    let connected = |id: SystemId| {
-        state
-            .connections
-            .keys()
-            .any(|c| c.low() == id || c.high() == id)
-    };
     let systems = state
         .systems
         .values()
-        .filter(|s| {
-            homes.contains(&s.id) || (s.removed_at.is_none() && (s.pinned || connected(s.id)))
-        })
+        .filter(|s| on_view(state, s.id))
         .map(|s| {
             let mut card = card(s.id);
             card.label = s.label.clone();
@@ -873,6 +862,28 @@ pub(crate) fn open_connection(
 }
 
 /// The name of `id`, or the ID itself when static data doesn't know it.
+/// Whether `system` shows on the view of `state`: a home, or not removed
+/// and pinned or connected. Removed systems and connections are hidden (ADR
+/// 0011). A connection counts towards keeping its ends on the view even
+/// when it is hidden, so an unmarked system left without visible
+/// connections is an island.
+pub(crate) fn on_view(state: &MapState, system: SystemId) -> bool {
+    let home = state
+        .homes
+        .as_ref()
+        .is_some_and(|h| h.as_slice().contains(&system));
+    let connected = || {
+        state
+            .connections
+            .keys()
+            .any(|c| c.low() == system || c.high() == system)
+    };
+    home || state
+        .systems
+        .get(&system)
+        .is_some_and(|s| s.removed_at.is_none() && (s.pinned || connected()))
+}
+
 pub(crate) fn system_name(id: SystemId) -> String {
     Sde::embedded()
         .system(id)

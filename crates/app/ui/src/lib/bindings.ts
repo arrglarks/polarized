@@ -1613,6 +1613,11 @@ export type UndoAction =
  */
 { kind: "SetUnknown"; sig_id: string } | 
 /**
+ *  An Unpin took the system named `system` off the view: "Unpinned
+ *  Jita".
+ */
+{ kind: "Unpinned"; system: string } | 
+/**
  *  Unclaimed signatures deleted at once, by the × on a row or a paste
  *  offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
  */

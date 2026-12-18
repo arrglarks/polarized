@@ -15,7 +15,7 @@
 //! [`UndoAction`] a variant for its toast's wording, and call
 //! `keep_for_undo` once the action has written.
 
-use polarized_runtime::{EditError, Removed};
+use polarized_runtime::{EditError, Removed, Unpinned};
 
 use super::*;
 use crate::topic::UndoAction;
@@ -26,6 +26,8 @@ pub(super) enum Undoable {
     /// A confirmed cascade removal (ADR 0011), or unclaimed signatures
     /// deleted at once (a removal that only deletes signatures).
     Removal(Removed),
+    /// An Unpin that took its system off the view (spec #316 §3.1).
+    Unpin(Unpinned),
 }
 
 impl Undoable {
@@ -34,6 +36,7 @@ impl Undoable {
     async fn undo(self, member: &Member) -> Result<(), MemberError> {
         match self {
             Self::Removal(removed) => member.undo_removal(removed).await,
+            Self::Unpin(unpinned) => member.undo_unpin(unpinned).await,
         }
     }
 }

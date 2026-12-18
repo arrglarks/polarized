@@ -28,6 +28,10 @@ describe("undoText", () => {
     );
   });
 
+  test("an Unpin that took the system off the view names it", () => {
+    expect(undoText({ kind: "Unpinned", system: "Jita" })).toBe("Unpinned Jita");
+  });
+
   test("one deleted signature is named, several are counted", () => {
     expect(undoText({ kind: "DeletedSignatures", sig_ids: ["ABC-123"] })).toBe(
       "Deleted signature ABC-123",
