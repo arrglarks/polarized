@@ -12,15 +12,9 @@
 
 import { ClosingHooks, type ClosingHook, type ClosingSurface } from "./closingSurface";
 import type { Focusable } from "./focusFallback";
+import { isUnhandledEsc, type HandledKey } from "./keys";
 import { menus, type OnlyOne } from "./onlyOne";
 import { markHandled } from "./shortcuts";
-
-/** The keydown properties the menu reads. */
-export interface MenuKey {
-  key: string;
-  defaultPrevented: boolean;
-  preventDefault(): void;
-}
 
 /** Marks every menu's toggle (DisclosureMenu sets it). */
 export const MENU_TOGGLE = "[data-menu-toggle]";
@@ -92,8 +86,8 @@ export class Disclosure implements ClosingSurface {
   }
 
   /** A keydown anywhere in the menu, toggle included (rule 16). */
-  keydown = (event: MenuKey, toggle: Focusable | null | undefined): void => {
-    if (event.key !== "Escape" || event.defaultPrevented || !this.open) return;
+  keydown = (event: HandledKey, toggle: Focusable | null | undefined): void => {
+    if (!isUnhandledEsc(event) || !this.open) return;
     markHandled(event);
     this.close();
     toggle?.focus();

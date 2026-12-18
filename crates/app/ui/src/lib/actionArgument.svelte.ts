@@ -7,6 +7,7 @@
 // It reads only a few properties, so it can be tested with plain objects.
 
 import { errorMessage } from "./errors";
+import type { HandledKey } from "./keys";
 import { markHandled } from "./shortcuts";
 
 export interface ActionArgumentOptions<T> {
@@ -22,13 +23,6 @@ export interface ActionArgumentOptions<T> {
   options?: () => readonly unknown[];
   /** Whether `value` counts as nothing chosen: `value === empty` by default. */
   isEmpty?: (value: T) => boolean;
-}
-
-/** The key event properties the argument's control hands over. */
-export interface ArgumentKey {
-  key: string;
-  isComposing?: boolean;
-  preventDefault(): void;
 }
 
 export class ActionArgument<T> {
@@ -103,7 +97,7 @@ export class ActionArgument<T> {
    * action (and never submits a form around it), Esc clears what was typed,
    * and Esc in an empty box passes up, as to the dialog it sits in.
    */
-  keydown(event: ArgumentKey): void {
+  keydown(event: HandledKey): void {
     if (event.key === "Enter" && !event.isComposing) {
       markHandled(event);
       void this.press();

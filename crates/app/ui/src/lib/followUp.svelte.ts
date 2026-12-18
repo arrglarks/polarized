@@ -9,7 +9,7 @@
 import { errorMessage } from "./errors";
 import { questions, type OnlyOne } from "./onlyOne";
 import { markHandled } from "./shortcuts";
-import type { MenuKey } from "./disclosure.svelte";
+import { isUnhandledEsc, type HandledKey } from "./keys";
 
 export class FollowUp {
   asking = $state(false);
@@ -54,8 +54,8 @@ export class FollowUp {
   };
 
   /** A keydown inside the question: Esc cancels it, and no outer layer sees it. */
-  keydown = (event: MenuKey): void => {
-    if (event.key !== "Escape" || event.defaultPrevented || !this.asking) return;
+  keydown = (event: HandledKey): void => {
+    if (!isUnhandledEsc(event) || !this.asking) return;
     markHandled(event);
     this.cancel();
   };

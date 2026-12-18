@@ -3,26 +3,16 @@
 // panel closes or swaps, and nothing typed is dropped.
 
 import { ClosingHooks, provideClosingSurface } from "./closingSurface";
+import { isUnhandledEsc, type HandledKey, type KeyPress } from "./keys";
 import { markHandled } from "./shortcuts";
-
-/** The key properties `closesPanel` reads. */
-export interface PanelKey {
-  key: string;
-  defaultPrevented: boolean;
-  isComposing: boolean;
-  altKey: boolean;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  shiftKey: boolean;
-}
 
 /**
  * Whether a key pressed inside a side panel closes it, as its × does: Esc
  * that no inner layer (a changed field, a search's list, a question) has
  * handled (rule 16).
  */
-export function closesPanel(event: PanelKey): boolean {
-  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return false;
+export function closesPanel(event: KeyPress): boolean {
+  if (!isUnhandledEsc(event) || event.isComposing) return false;
   return !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey);
 }
 
@@ -69,7 +59,7 @@ export function panelSurface(): () => Promise<boolean> {
 /** A panel's keydown: Esc that no inner layer handled closes it, as its ×
  * does (rule 17). */
 export function closesOnEsc(onClose: () => void) {
-  return (event: PanelKey & { preventDefault(): void }): void => {
+  return (event: HandledKey): void => {
     if (!closesPanel(event)) return;
     markHandled(event);
     onClose();

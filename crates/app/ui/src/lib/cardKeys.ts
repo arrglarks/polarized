@@ -3,6 +3,8 @@
 // card's panel. Svelte Flow's own node keys only highlight the card, so
 // the map canvas reads the key itself.
 
+import type { KeyPress } from "./keys";
+
 /** What a key on a focused card asks for. */
 export interface CardKey {
   /** The card's Svelte Flow node ID. */
@@ -28,7 +30,7 @@ const ACTIONS: Record<string, CardKey["action"]> = {
  * with no modifier on a card itself (Svelte Flow's node wrapper, which
  * takes the focus), and no nearer layer has handled it.
  */
-export function cardKey(event: KeyboardEvent): CardKey | null {
+export function cardKey(event: KeyPress & { target: unknown }): CardKey | null {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return null;
   const action = ACTIONS[event.key];
   if (!action) return null;

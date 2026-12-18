@@ -28,7 +28,7 @@ function key(
     altKey: false,
     defaultPrevented: false,
     ...extra,
-  } as unknown as KeyboardEvent;
+  };
 }
 
 describe("a key on a focused card", () => {

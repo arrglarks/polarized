@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { isSubmitChord } from "./keys";
+import { isSubmitChord, isUnhandledEsc } from "./keys";
 
 const key = (key: string, mods: { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; isComposing?: boolean } = {}) => ({
   key,
@@ -28,5 +28,16 @@ describe("isSubmitChord", () => {
 
   test("Enter that ends an input method's composition doesn't submit", () => {
     expect(isSubmitChord(key("Enter", { metaKey: true, isComposing: true }))).toBe(false);
+  });
+});
+
+describe("isUnhandledEsc", () => {
+  test("Esc no nearer layer handled reaches this one", () => {
+    expect(isUnhandledEsc({ key: "Escape", defaultPrevented: false })).toBe(true);
+  });
+
+  test("an Esc a nearer layer handled, or another key, doesn't", () => {
+    expect(isUnhandledEsc({ key: "Escape", defaultPrevented: true })).toBe(false);
+    expect(isUnhandledEsc({ key: "Enter", defaultPrevented: false })).toBe(false);
   });
 });
