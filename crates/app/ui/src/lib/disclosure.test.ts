@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { Disclosure } from "./disclosure.svelte";
+import { Disclosure, MENU_TOGGLE } from "./disclosure.svelte";
 import { OnlyOne } from "./onlyOne";
 
 /** A toggle stand-in that records whether it got focus. */
@@ -73,6 +73,32 @@ describe("Disclosure", () => {
     expect(menu.open).toBe(true);
     menu.pointerdown("outside", root);
     expect(menu.open).toBe(false);
+  });
+
+  test("a click outside leaves it open while something in it holds it, as a removal question", () => {
+    // The map shows the question's preview: looking at it, or panning,
+    // neither confirms nor cancels the question.
+    const menu = new Disclosure(new OnlyOne());
+    menu.toggle();
+    menu.pointerdown("outside", root, true);
+    expect(menu.open).toBe(true);
+    menu.pointerdown("outside", root, false);
+    expect(menu.open).toBe(false);
+  });
+
+  test("a press on another menu's toggle is left to its click, which opens that menu instead", () => {
+    // Closing on the press could move that toggle (Leads to on the next
+    // signature row) from under the pointer before the click lands.
+    const window = new OnlyOne();
+    const above = new Disclosure(window);
+    const below = new Disclosure(window);
+    above.toggle();
+    const belowToggle = { closest: (selector: string) => (selector === MENU_TOGGLE ? {} : null) };
+    above.pointerdown(belowToggle, root);
+    expect(above.open).toBe(true);
+    below.toggle();
+    expect(above.open).toBe(false);
+    expect(below.open).toBe(true);
   });
 
   test("closing it first runs what is open in it: commits a field, cancels a question", () => {

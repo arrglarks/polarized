@@ -14,13 +14,12 @@
   import { changeAtOnce } from "./atOnce";
   import { clock } from "./clock.svelte";
   import { claimantName, conflictText } from "./conflict";
+  import DisclosureMenu from "./DisclosureMenu.svelte";
   import EditableField from "./EditableField.svelte";
   import { farEndText } from "./farEnd";
   import { FocusFallback, firstOf } from "./focusFallback";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
-  import { markHandled } from "./shortcuts";
-  import { closesPanel } from "./sidePanel";
   import { commitSection, holdsDraft } from "./signatureSection";
   import LeadsToSearch from "./LeadsToSearch.svelte";
   import RemovalQuestion from "./RemovalQuestion.svelte";
@@ -199,33 +198,6 @@
     if (offer) deleting(offer, {}, () => commands.removeSignatures(mapId, card.id, ids));
   }
 
-  /** The row whose "Leads to" disclosure is open, by sig ID: one at a
-   * time (spec #316 §16.7). */
-  let naming = $state<string | null>(null);
-
-  /** Esc that nothing inside handled closes Leads to and puts focus back
-   * on its toggle (rule 18). */
-  function leadsToKey(event: KeyboardEvent) {
-    if (naming === null || !closesPanel(event)) return;
-    markHandled(event);
-    const row = (event.currentTarget as HTMLElement).closest("li");
-    naming = null;
-    row?.querySelector<HTMLElement>("button.leads-to-toggle")?.focus();
-  }
-
-  /** A press outside the open Leads to closes it, without moving focus.
-   * Another row's toggle is left to its click, which opens that row's in
-   * its place: closing this one first would move that toggle away from
-   * under the pointer before the click lands. */
-  function pointerDown(event: PointerEvent) {
-    if (naming === null) return;
-    const inside = (event.target as Element | null)?.closest?.("[data-leads-to]");
-    // A removal question open in it stays: leaving a question by click
-    // neither confirms nor cancels it, and the map shows its preview.
-    const asking = document.querySelector(".leads-to-search .ask") !== null;
-    if (!inside && !asking) naming = null;
-  }
-
   /** The fix's pick on each conflicted row, by sig ID: a claimant's
    * connection ID, or `""` for "Neither (unknown)". */
   let keeping = $state<Record<string, string>>({});
@@ -269,8 +241,6 @@
     );
   }
 </script>
-
-<svelte:document onpointerdown={pointerDown} />
 
 <section aria-label="Signatures">
   <header>
@@ -383,33 +353,29 @@
           {/if}
           <span class="spacer"></span>
           {#if sig.can_lead_to}
-            <button
-              class="leads-to-toggle"
-              data-leads-to={sig.sig_id}
-              onclick={() => (naming = naming === sig.sig_id ? null : sig.sig_id)}
-              onkeydown={leadsToKey}
-              aria-expanded={naming === sig.sig_id}
-            >
-              Leads to
-            </button>
-            {#if naming === sig.sig_id}
-              <!-- Next to its toggle, so Tab goes in from it; drawn under the
-                   row. The keys belong to the search; Esc it leaves closes
-                   Leads to. -->
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="leads-to-search" data-leads-to={sig.sig_id} onkeydown={leadsToKey}>
-                <LeadsToSearch
-                  {mapId}
-                  system={card.id}
-                  sigId={sig.sig_id}
-                  founding={sig.far_end?.founding ?? false}
-                  {run}
-                  onDone={() => (naming = null)}
-                  fallback={() =>
-                    rows[sig.sig_id]?.querySelector<HTMLElement>(".leads-to-toggle") ?? null}
-                />
-              </div>
-            {/if}
+            <!-- One of the window's disclosure menus (rule 18, spec #316
+                 §16.7): opening it closes any other, another row's Leads to
+                 included. The search comes right after its toggle, so Tab
+                 goes in from it; it is drawn under the row. -->
+            <DisclosureMenu>
+              {#snippet toggle(attrs)}
+                <button {...attrs} class="leads-to-toggle">Leads to</button>
+              {/snippet}
+              {#snippet children(close)}
+                <div class="leads-to-search">
+                  <LeadsToSearch
+                    {mapId}
+                    system={card.id}
+                    sigId={sig.sig_id}
+                    founding={sig.far_end?.founding ?? false}
+                    {run}
+                    onDone={close}
+                    fallback={() =>
+                      rows[sig.sig_id]?.querySelector<HTMLElement>(".leads-to-toggle") ?? null}
+                  />
+                </div>
+              {/snippet}
+            </DisclosureMenu>
           {/if}
           <RemovalQuestion
             trigger={{ kind: "Signature", system: card.id, sig_id: sig.sig_id }}
@@ -592,8 +558,13 @@
     flex: 1;
   }
 
-  /* Leads to's popover: after its toggle in Tab order, on a line of its
-     own under the row. */
+  /* Leads to's menu lays its toggle and popover out in the row itself:
+     the popover after its toggle in Tab order, on a line of its own under
+     the row. */
+  .row > :global(.disclosure) {
+    display: contents;
+  }
+
   .leads-to-search {
     order: 1;
     flex-basis: 100%;

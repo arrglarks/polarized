@@ -7,8 +7,8 @@
       {#snippet children(close)}<div class="panel">…</div>{/snippet}
     </DisclosureMenu>
 
-  `attrs` carries `onclick` and `aria-expanded`; the toggle must be the
-  menu's first element. Logic lives in `disclosure.svelte.ts`.
+  `attrs` carries `onclick`, `aria-expanded` and `data-menu-toggle`; the
+  toggle must be the menu's first element. Logic lives in `disclosure.svelte.ts`.
 -->
 <script lang="ts">
   import { onDestroy, type Snippet } from "svelte";
@@ -19,7 +19,9 @@
     toggle,
     children,
   }: {
-    toggle: Snippet<[{ onclick: () => void; "aria-expanded": boolean }]>;
+    toggle: Snippet<
+      [{ onclick: () => void; "aria-expanded": boolean; "data-menu-toggle": true }]
+    >;
     /** The popover, shown while open; `close` closes the menu. */
     children: Snippet<[close: () => void]>;
   } = $props();
@@ -33,7 +35,12 @@
   onDestroy(menu.close);
 </script>
 
-<svelte:document onpointerdown={(e) => root && menu.pointerdown(e.target, root)} />
+<!-- Something asking inside (a cascade removal question) marks itself
+     `data-holds-open`: an outside press then leaves the menu open. -->
+<svelte:document
+  onpointerdown={(e) =>
+    root && menu.pointerdown(e.target, root, !!root.querySelector("[data-holds-open]"))}
+/>
 
 <!-- Esc on the menu's own element only, while focus is inside it (rule 16).
      Svelte's delegated onkeydown, not a native listener, so an inner layer's
@@ -44,7 +51,7 @@
   bind:this={root}
   onkeydown={(e) => menu.keydown(e, toggleButton())}
 >
-  {@render toggle({ onclick: menu.toggle, "aria-expanded": menu.open })}
+  {@render toggle({ onclick: menu.toggle, "aria-expanded": menu.open, "data-menu-toggle": true })}
   {#if menu.open}
     {@render children(menu.close)}
   {/if}
