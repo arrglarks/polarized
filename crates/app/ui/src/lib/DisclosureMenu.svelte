@@ -30,21 +30,20 @@
 
   const toggleButton = () => root?.firstElementChild as HTMLElement | null | undefined;
 
-  // Esc on the menu's own element only, while focus is inside it (rule 16).
-  $effect(() => {
-    const el = root;
-    if (!el) return;
-    const keydown = (e: KeyboardEvent) => menu.keydown(e, toggleButton());
-    el.addEventListener("keydown", keydown);
-    return () => el.removeEventListener("keydown", keydown);
-  });
-
   onDestroy(menu.close);
 </script>
 
 <svelte:document onpointerdown={(e) => root && menu.pointerdown(e.target, root)} />
 
-<div class="disclosure" bind:this={root}>
+<!-- Esc on the menu's own element only, while focus is inside it (rule 16).
+     Svelte's delegated onkeydown, not a native listener, so an inner layer's
+     onkeydown (a field, a question) sees the key first and can mark it handled. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="disclosure"
+  bind:this={root}
+  onkeydown={(e) => menu.keydown(e, toggleButton())}
+>
   {@render toggle({ onclick: menu.toggle, "aria-expanded": menu.open })}
   {#if menu.open}
     {@render children(menu.close)}
