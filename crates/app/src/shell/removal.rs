@@ -66,6 +66,78 @@ impl PendingRemoval {
         }
     }
 
+    /// This removal with `choice` taken, judged against `state`. Refused,
+    /// with nothing written, if the removal doesn't offer `choice` (any
+    /// more): a Keep once a home is reached, "Only the N taking no systems"
+    /// once no such choice is left, or an alternative of another trigger.
+    fn choose(&self, choice: topic::RemovalChoice, state: &MapState) -> Result<Self, CommandError> {
+        use topic::RemovalChoice as Choice;
+        let chosen = match (self, choice) {
+            (Self::Connection { start, .. }, Choice::Remove) => Self::Connection {
+                start: *start,
+                keep: None,
+            },
+            (Self::Connection { start, .. }, Choice::Keep(end)) => {
+                let end = args::known_system(end)?;
+                if polarized_runtime::cascade_removal(state, *start, None).is_ok() {
+                    return Err(no_longer(format!(
+                        "a home is reached now, so there is no end to keep: Keep {} no longer applies",
+                        map_view::system_name(end)
+                    )));
+                }
+                Self::Connection {
+                    start: *start,
+                    keep: Some(end),
+                }
+            }
+            (
+                Self::Paste {
+                    system, sig_ids, ..
+                },
+                Choice::Remove | Choice::Paste(topic::PasteScope::All),
+            ) => Self::Paste {
+                system: *system,
+                sig_ids: sig_ids.clone(),
+                scope: PasteScope::All,
+            },
+            (
+                Self::Paste {
+                    system, sig_ids, ..
+                },
+                Choice::Paste(topic::PasteScope::OnlySparing),
+            ) => {
+                let sparing = map_view::missing_removal_preview(
+                    state,
+                    *system,
+                    sig_ids,
+                    PasteScope::OnlySparing,
+                )
+                .ok()
+                .and_then(|p| p.paste)
+                .and_then(|p| p.sparing);
+                if sparing.is_none() {
+                    return Err(no_longer(
+                        "the missing signatures no longer split into those that take systems and those that don't"
+                            .into(),
+                    ));
+                }
+                Self::Paste {
+                    system: *system,
+                    sig_ids: sig_ids.clone(),
+                    scope: PasteScope::OnlySparing,
+                }
+            }
+            (other, Choice::Remove) => other.clone(),
+            (_, choice) => {
+                return Err(CommandError::new(
+                    ErrorKind::InvalidArgument,
+                    format!("this removal doesn't offer {choice:?}"),
+                ));
+            }
+        };
+        Ok(chosen)
+    }
+
     /// Writes the removal to `member`'s map, worked out from the map as it
     /// is then, in one commit.
     async fn confirm(&self, member: &Member) -> Result<Result<Removed, CascadeError>, MemberError> {
@@ -227,18 +299,26 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Confirms map `map_id`'s previewed removal: one commit marks
+    /// Confirms map `map_id`'s previewed removal with the alternative
+    /// `choice` names, whichever one the preview showed: one commit marks
     /// everything it takes removed and deletes the signatures it deletes.
-    /// If the selected system is removed, the selection is cleared. What
-    /// was written is kept for undo, and a [`Notice::Removed`] carries its
+    /// Refused, writing nothing, if the map no longer offers `choice`, so a
+    /// peer's edit since the preview can't swap it for another. If the
+    /// selected system is removed, the selection is cleared. What was
+    /// written is kept for undo, and a [`Notice::Removed`] carries its
     /// token (see [`Shell::undo_removal`]).
-    pub async fn confirm_removal(&self, map_id: UiMapId) -> Result<(), CommandError> {
+    pub async fn confirm_removal(
+        &self,
+        map_id: UiMapId,
+        choice: topic::RemovalChoice,
+    ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let id = member.map_id();
         let pending = self.model().removals.get(&id).cloned().ok_or_else(|| {
             CommandError::new(ErrorKind::InvalidArgument, "there is no removal to confirm")
         })?;
-        let removed = pending.confirm(&member).await?.map_err(cannot_remove)?;
+        let chosen = pending.choose(choice, &member.state().await?)?;
+        let removed = chosen.confirm(&member).await?.map_err(cannot_remove)?;
         let mut model = self.model();
         if model.removals.get(&id) == Some(&pending) {
             model.removals.remove(&id);
@@ -295,6 +375,11 @@ impl<S: Sink> Shell<S> {
             self.shared.view_changed.notify_one();
         }
     }
+}
+
+/// The chosen alternative of a removal stopped applying since its preview.
+fn no_longer(message: String) -> CommandError {
+    CommandError::new(ErrorKind::InvalidArgument, message)
 }
 
 pub(super) fn cannot_remove(e: CascadeError) -> CommandError {
