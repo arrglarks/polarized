@@ -16,7 +16,6 @@
   import { errorMessage } from "./lib/errors";
   import { canvas, FocusFallback, type Focusable } from "./lib/focusFallback";
   import JoinDialog from "./lib/JoinDialog.svelte";
-  import LeaveDialog from "./lib/LeaveDialog.svelte";
   import MapMenu from "./lib/MapMenu.svelte";
   import MapNameDialog from "./lib/MapNameDialog.svelte";
   import MapSwitcher from "./lib/MapSwitcher.svelte";
@@ -30,11 +29,12 @@
   let maps = $state.raw<Maps | null>(null);
   let mapView = $state.raw<ActiveMapView | null>(null);
   let characters = $state.raw<Characters | null>(null);
-  let dialog = $state<"create" | "rename" | "join" | "leave" | null>(null);
+  let dialog = $state<"create" | "rename" | "join" | null>(null);
   /** The button that opened the dialog: focus goes back to it (rule 21). */
   let opener = $state.raw<HTMLElement | null>(null);
   let notices: Notices;
   let emptyState: HTMLElement | undefined = $state();
+  let header: HTMLElement | undefined = $state();
 
   // The empty state goes when the first map arrives, as after a join from
   // it, whose dialog put focus back on its "Join a map…". Focus then goes
@@ -49,6 +49,9 @@
   $effect.pre(() => {
     void maps;
     if (emptyState?.isConnected) focusFallback.leaving(emptyState, { openerContainer: mainArea });
+    // The header goes with the last map, as after leaving it from the
+    // Peers menu, whose toggle then had focus.
+    else if (header?.isConnected) focusFallback.leaving(header, { openerContainer: mainArea });
   });
   $effect(() => {
     void maps;
@@ -141,7 +144,7 @@
       <p class="empty-tor">{@render tor()}</p>
     </main>
   {:else}
-    <header>
+    <header bind:this={header}>
       <MapSwitcher maps={maps.maps} onSwitch={switchTo} />
       {#if activeMap}
         <MapMenu
@@ -161,7 +164,6 @@
           map={activeMap}
           onError={failed}
           onInfo={(message) => notices.show(message, true)}
-          onLeave={() => (dialog = "leave")}
         />
       {/if}
       <span class="spacer"></span>
@@ -198,8 +200,6 @@
 
 {#if dialog === "join"}
   <JoinDialog {opener} onClose={() => (dialog = null)} />
-{:else if dialog === "leave" && activeMap}
-  <LeaveDialog map={activeMap} onClose={() => (dialog = null)} />
 {:else if dialog === "create"}
   <CreateMapDialog {opener} onClose={() => (dialog = null)} />
 {:else if dialog === "rename" && activeMap}

@@ -5,6 +5,7 @@
   // the imports.
   import { commands, type EveScoutImport, type MapEntry } from "./bindings";
   import { clock, useClock } from "./clock.svelte";
+  import DisclosureMenu from "./DisclosureMenu.svelte";
   import { switchText } from "./eveScout";
   import { onMount } from "svelte";
 
@@ -22,15 +23,14 @@
     onError: (e: unknown) => void;
   } = $props();
 
-  let open = $state(false);
   let saving = $state(false);
 
   const changed = $derived(eveScoutImport ? switchText(eveScoutImport, clock.now) : null);
 
   onMount(() => useClock());
 
-  function rename() {
-    open = false;
+  function rename(close: () => void) {
+    close();
     onRename();
   }
 
@@ -46,13 +46,13 @@
   }
 </script>
 
-<div class="map-menu">
-  <button class="map-button" onclick={() => (open = !open)} aria-expanded={open}>
-    Map
-  </button>
-  {#if open}
+<DisclosureMenu>
+  {#snippet toggle(attrs)}
+    <button {...attrs} class="map-button">Map</button>
+  {/snippet}
+  {#snippet children(close)}
     <div class="map-panel" role="region" aria-label="Map {map.name}">
-      <button class="rename" onclick={rename} disabled={!map.arrived}>Rename…</button>
+      <button class="rename" onclick={() => rename(close)} disabled={!map.arrived}>Rename…</button>
       <label class="switch">
         <input
           type="checkbox"
@@ -66,14 +66,10 @@
         <p class="changed">{changed}</p>
       {/if}
     </div>
-  {/if}
-</div>
+  {/snippet}
+</DisclosureMenu>
 
 <style>
-  .map-menu {
-    position: relative;
-  }
-
   .map-panel {
     position: absolute;
     left: 0;

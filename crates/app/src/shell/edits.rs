@@ -1,12 +1,22 @@
 //! Edits to a map's contents: homes, pins, labels, connections, signatures
 //! and wormholes. Each names its map (ADR 0008) and mirrors a `Member` edit.
 
-use polarized_runtime::{ConnectionId, Repoint, SignatureKey};
+use polarized_runtime::{ConnectionId, Repoint, ReportWritten, SignatureKey};
 
-use crate::topic::Size;
+use crate::topic::{Size, UndoAction};
 
 use super::removal::{PendingRemoval, cannot_remove};
 use super::*;
+
+/// Connection `id` as an undo toast names it: its ends' names, "Jita →
+/// J123456".
+fn hole_name(id: ConnectionId) -> String {
+    format!(
+        "{} → {}",
+        map_view::system_name(id.low()),
+        map_view::system_name(id.high())
+    )
+}
 
 /// "Leads to"'s answer when the member picks among the open connections `ids`.
 fn choose(state: &MapState, key: SignatureKey, ids: Vec<ConnectionId>) -> topic::LeadsTo {
@@ -308,9 +318,13 @@ impl<S: Sink> Shell<S> {
         mass: topic::MassState,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        member
-            .report_mass(args::connection_id(&connection)?, mass.into(), now())
-            .await?;
+        let id = args::connection_id(&connection)?;
+        let written = member.report_mass(id, mass.into(), now()).await?;
+        let action = UndoAction::ReportedMass {
+            hole: hole_name(id),
+            mass,
+        };
+        self.keep_report_for_undo(&member, action, written);
         Ok(())
     }
 
@@ -570,9 +584,14 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
-        member
+        let written = member
             .report_signature_mass(key, mass.into(), now())
             .await?;
+        let action = UndoAction::ReportedMass {
+            hole: key.sig_id.to_string(),
+            mass,
+        };
+        self.keep_report_for_undo(&member, action, written);
         Ok(())
     }
 
@@ -583,10 +602,31 @@ impl<S: Sink> Shell<S> {
         connection: String,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        member
-            .mark_collapsed(args::connection_id(&connection)?, now())
-            .await?;
+        let id = args::connection_id(&connection)?;
+        let written = member.mark_collapsed(id, now()).await?;
+        let action = UndoAction::MarkedCollapsed {
+            hole: hole_name(id),
+        };
+        self.keep_report_for_undo(&member, action, written);
         Ok(())
+    }
+
+    /// Offers an undo for a Seen in game report (#336), if it wrote
+    /// anything.
+    fn keep_report_for_undo(
+        &self,
+        member: &Member,
+        action: UndoAction,
+        written: Option<ReportWritten>,
+    ) {
+        if let Some(written) = written {
+            self.model().keep_for_undo(
+                self.sink(),
+                member.map_id(),
+                action,
+                undo::Undoable::Report(written),
+            );
+        }
     }
 
     /// Overrides when `connection` was first seen.

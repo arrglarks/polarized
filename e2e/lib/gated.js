@@ -151,6 +151,15 @@ export async function logIn(app, character) {
 }
 
 /**
+ * The follow-up question on `row` whose verb is `verb` ("Switch on",
+ * "Log in for gating", "Switch off", "Log out"). It sits in the place of
+ * the control that started it.
+ */
+export function rowQuestion(row, verb) {
+  return row.$(`.//div[@role="group"][.//button[normalize-space(.)="${verb}"]]`);
+}
+
+/**
  * Clicks `character`'s switch for `map` in the (open) characters `panel`.
  * If that asks, once, whether a character may be on in two maps, says yes.
  * `settled` is the element whose showing means the switch was answered.
@@ -158,7 +167,7 @@ export async function logIn(app, character) {
 export async function clickSwitch(browser, panel, character, map, settled) {
   const row = await characterRow(panel, character.name);
   await (await mapSwitch(row, map)).click();
-  const question = await panel.$('[role=alertdialog][aria-label="Share a character between maps"]');
+  const question = await rowQuestion(row, "Switch on");
   await browser.waitUntil(async () => (await question.isDisplayed()) || (await settled.isDisplayed()), {
     timeoutMsg: `switching ${character.name} on for ${map} was never answered`,
   });
@@ -170,20 +179,23 @@ export async function clickSwitch(browser, panel, character, map, settled) {
 
 /**
  * Switches `character` on for gated map `map` in the characters menu, going
- * through its gate login: the box that asks for it, then the login itself.
- * Returns the row.
+ * through its gate login: the question on its row that asks for it, then
+ * the login itself. Returns the row.
  */
 export async function switchOnWithGateLogin(app, character, map) {
   const browser = app.browser;
   const panel = await openCharacters(browser);
   const row = await characterRow(panel, character.name);
-  const toggle = await mapSwitch(row, map);
-  const box = await row.$('[role=alertdialog][aria-label="Gate login"]');
+  const box = await rowQuestion(row, "Log in for gating");
   await clickSwitch(browser, panel, character, map, box);
   await box.waitForDisplayed({ timeoutMsg: `switching ${character.name} on never asked for a gate login` });
+  assert.match(await box.getText(), new RegExp(`Log in ${character.name} for gating on ${map}\\?`));
   assert.match(await box.getText(), new RegExp(`${character.name} passes\\. Members of ${map} check it themselves`));
   await app.eve.willLogIn(character.id, character.name);
   await (await box.$("button=Log in for gating")).click();
+  // The question goes, and the switch is back in its place.
+  await box.waitForExist({ reverse: true });
+  const toggle = await mapSwitch(row, map);
   await browser.waitUntil(async () => toggle.isSelected(), {
     timeoutMsg: `${character.name} was never switched on for ${map}`,
   });
