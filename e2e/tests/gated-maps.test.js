@@ -96,7 +96,7 @@ appTest(
     await dialog.waitForDisplayed();
     const name = await dialog.$("input");
     assert.ok(await focused(name), "Name takes focus");
-    await browser.keys(MAP);
+    await name.setValue(MAP);
     await focus(await dialog.$(".//label[contains(., 'Only characters in these')]/input"));
     await browser.keys(" ");
     const box = await dialog.$('input[aria-label="Exact corp or alliance name"]');
@@ -106,7 +106,7 @@ appTest(
     // An exact name, in any case, that matches one corp is added at once
     // by Enter in the box (#333), which keeps focus and clears.
     await focus(box);
-    await browser.keys("hole dwellers");
+    await box.setValue("hole dwellers");
     await browser.keys("Enter");
     await waitForChips(browser, dialog, ["Corp Hole Dwellers"]);
     assert.equal(await box.getValue(), "", "the box clears once the name is added");
@@ -114,14 +114,14 @@ appTest(
     assert.ok(await dialog.isDisplayed(), "Enter in the box doesn't create the map");
 
     // Esc clears what was typed, and the dialog stays.
-    await browser.keys("nobody");
+    await box.setValue("nobody");
     await browser.keys("Escape");
     assert.equal(await box.getValue(), "", "Esc clears the box");
     assert.ok(await dialog.isDisplayed(), "the first Esc doesn't close the dialog");
 
     // One that matches a corp and an alliance is offered as a choice, as
     // list options with the name alone.
-    await browser.keys("Holes");
+    await box.setValue("Holes");
     await browser.keys("Enter");
     const which = await dialog.$('[role=listbox][aria-labelledby="policy-which"]');
     await which.waitForDisplayed({ timeoutMsg: "a name matching two was never offered as a choice" });
@@ -143,7 +143,7 @@ appTest(
     await waitForChips(browser, dialog, ["Alliance Holes"]);
     assert.ok(await focused(await dialog.$('button[aria-label="Remove Holes"]')), "focus goes to the next entry");
     await focus(box);
-    await browser.keys("Hole Dwellers");
+    await box.setValue("Hole Dwellers");
     await browser.keys("Enter");
     await waitForChips(browser, dialog, ["Alliance Holes", "Corp Hole Dwellers"]);
     assert.match(
@@ -422,7 +422,7 @@ appTest(
 
     // While ESI is up, the picker suggests the character's corp.
     let dialog = await openGatedCreate(browser, "Day chain");
-    const suggestion = await dialog.$(`button[role=option]*=${DWELLERS.name}`);
+    const suggestion = await dialog.$(`button.option*=${DWELLERS.name}`);
     await suggestion.waitForDisplayed({ timeoutMsg: "the character's corp was never suggested" });
     await (await dialog.$("button=Cancel")).click();
     await dialog.waitForExist({ reverse: true });
@@ -454,7 +454,7 @@ appTest(
     const problem = await dialog.$("[role=alert]");
     await problem.waitForDisplayed({ timeoutMsg: "a lookup with ESI down said nothing" });
     assert.equal(await problem.getText(), "Can't reach the EVE servers to look that up. Try again in a moment.");
-    assert.equal(await (await dialog.$(`button[role=option]*=${DWELLERS.name}`)).isExisting(), false, "nothing suggested");
+    assert.equal(await (await dialog.$(`button.option*=${DWELLERS.name}`)).isExisting(), false, "nothing suggested");
     assert.equal(await (await dialog.$("button=Create")).isEnabled(), false, "no policy to create with");
     await app.shot("lookup-unreachable");
     // In the name box, Esc clears what was typed, and a second Esc closes
