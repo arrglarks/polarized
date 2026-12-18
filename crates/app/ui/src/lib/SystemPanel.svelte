@@ -33,16 +33,19 @@
   let notesField = $state<EditableField>();
   let panel: HTMLElement;
 
+  let signatures = $state<SignaturePanel>();
+
   let labelEditing = $state(false);
   let notesEditing = $state(false);
+  let signaturesEditing = $state(false);
   $effect(() => {
-    editing = labelEditing || notesEditing;
+    editing = labelEditing || notesEditing || signaturesEditing;
   });
 
   /** Commits a field being edited, as the panel does before it closes or
    * swaps (rule 5). Whether nothing uncommitted is left. */
   export function commit(): Promise<boolean> {
-    return commitAll([labelField, notesField]);
+    return commitAll([labelField, notesField, signatures]);
   }
 
   /** Esc that no inner layer handled closes the panel, like × (rule 17). */
@@ -118,7 +121,16 @@
     </button>
   </div>
 
-  <SignaturePanel {mapId} {card} {run} {onOutline} />
+  <SignaturePanel
+    {mapId}
+    {card}
+    {run}
+    {onError}
+    {onOutline}
+    commitOthers={() => commitAll([labelField, notesField])}
+    bind:editing={signaturesEditing}
+    bind:this={signatures}
+  />
 
   <div class="fields">
     <EditableField

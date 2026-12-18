@@ -1,6 +1,8 @@
 <script lang="ts">
   // The selected system's signatures: the offer to remove the ones a scan
-  // didn't contain, and adding, editing and removing them by hand.
+  // didn't contain, and adding, editing and removing them by hand. A row
+  // edits in place (spec #316 §16.2): its scan group and group apply at
+  // once and its name is an editable field.
   import {
     commands,
     type MapId,
@@ -9,12 +11,17 @@
     type SignatureLine,
     type SystemCard,
   } from "./bindings";
+  import { changeAtOnce } from "./atOnce";
   import { clock } from "./clock.svelte";
   import { claimantName, conflictText } from "./conflict";
+  import EditableField from "./EditableField.svelte";
   import { farEndText } from "./farEnd";
   import { FocusFallback } from "./focusFallback";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
+  import { markHandled } from "./shortcuts";
+  import { closesPanel } from "./sidePanel";
+  import { commitSection, holdsDraft } from "./signatureSection";
   import LeadsToSearch from "./LeadsToSearch.svelte";
   import StagedFormBox from "./StagedFormBox.svelte";
   import { isExpired, rowKnown } from "./unknown";
@@ -24,20 +31,37 @@
     mapId,
     card,
     run,
+    onError,
     onOutline,
+    commitOthers,
+    editing = $bindable(false),
   }: {
     mapId: MapId;
     card: SystemCard;
     /** Runs an edit, reporting a refused one; says whether it worked. */
     run: (edit: () => Promise<unknown>) => Promise<boolean>;
+    /** Reports a refused at-once change in the notices. */
+    onError: (e: unknown) => void;
     /** Outlines a claimed signature's connection and far system on the map
-     * while its row is hovered; `null` clears it. */
+     * while its row is hovered or holds focus; `null` clears it. */
     onOutline: (outline: Outline | null) => void;
+    /** Commits the panel's fields outside this section, as opening the Add
+     * box does (spec #316 §16.1). */
+    commitOthers: () => Promise<boolean>;
+    /** Whether a row's name is being edited or the Add box holds a draft,
+     * so the panel's swap waits (rule 6). */
+    editing?: boolean;
   } = $props();
 
   function outline(sig: SignatureLine) {
     const far = sig.far_end;
     onOutline(far && { connection: far.connection_id, system: far.system.id });
+  }
+
+  /** Focus leaving a row clears its outline, unless it stays in the row. */
+  function rowFocusOut(event: FocusEvent) {
+    const row = event.currentTarget as HTMLElement;
+    if (!row.contains(event.relatedTarget as Node | null)) onOutline(null);
   }
 
   const when = (ms: number) => new Date(ms).toLocaleString();
@@ -64,15 +88,22 @@
   /** Says a new row was added, without moving focus to it. */
   let announced = $state("");
 
-  function startAdd() {
+  async function startAdd() {
     if (adding) {
       // Already open: back to its first field.
-      document.getElementById(`${id}-add-id`)?.focus();
+      focusAdd();
       return;
     }
+    // Opening the box commits a field being edited elsewhere in the panel
+    // (rule 5). A failed one keeps its text and error, so nothing is lost.
+    await Promise.all([commitOthers(), commitNames()]);
     added = { sigId: "", scanGroup: "Signature", group: "Unknown", name: "" };
     announced = "";
     adding = true;
+  }
+
+  function focusAdd() {
+    document.getElementById(`${id}-add-id`)?.focus();
   }
 
   async function add() {
@@ -83,28 +114,50 @@
 
   const id = $props.id();
 
-  /** The row being edited by its ✎ form, by sig ID. */
-  let editing = $state<string | null>(null);
-  let scanGroup = $state<ScanGroup>("Signature");
-  let group = $state<SignatureGroup>("Unknown");
-  let name = $state("");
+  /** Each row's name field, and whether it is being edited, by sig ID. */
+  let nameFields = $state<Record<string, EditableField | null>>({});
+  let namesEditing = $state<Record<string, boolean>>({});
 
-  function startEdit(sig: SignatureLine) {
-    editing = sig.sig_id;
-    scanGroup = sig.scan_group;
-    group = sig.group;
-    name = sig.name ?? "";
+  $effect(() => {
+    editing =
+      card.signatures.some((s) => namesEditing[s.sig_id]) || (adding && holdsDraft(added));
+  });
+
+  function commitNames(): Promise<boolean> {
+    return commitSection(Object.values(nameFields), null);
   }
 
-  async function save(event: SubmitEvent) {
-    event.preventDefault();
-    const sigId = editing;
-    if (sigId === null) return;
-    const saved = await run(() =>
-      commands.setSignature(mapId, card.id, sigId, scanGroup, group, name),
+  /** Commits each row's name, as the panel does before it closes or swaps
+   * (rule 5). A draft in the Add box isn't dropped: the box takes focus
+   * and the panel stays, to add it or cancel it. */
+  export function commit(): Promise<boolean> {
+    return commitSection(
+      Object.values(nameFields),
+      adding && holdsDraft(added) ? focusAdd : null,
     );
-    // A refused Save keeps the form open with the draft, to be corrected.
-    if (saved) editing = null;
+  }
+
+  /** The latest pushed line of signature `sigId`. */
+  const line = (sigId: string) => card.signatures.find((s) => s.sig_id === sigId);
+
+  /** A row's scan group or group select: it writes that field alone, at
+   * once, and goes back to the pushed value when Rust refuses (rule 9). */
+  function setScanGroup(select: HTMLSelectElement, sigId: string) {
+    changeAtOnce(
+      select,
+      () => line(sigId)?.scan_group ?? "",
+      () => commands.setSignatureScanGroup(mapId, card.id, sigId, select.value as ScanGroup),
+      onError,
+    );
+  }
+
+  function setGroup(select: HTMLSelectElement, sigId: string) {
+    changeAtOnce(
+      select,
+      () => line(sigId)?.group ?? "",
+      () => commands.setSignatureGroup(mapId, card.id, sigId, select.value as SignatureGroup),
+      onError,
+    );
   }
 
   /** The section's heading: where focus goes once no row is left. */
@@ -144,8 +197,26 @@
     if (offer) deleting(offer, {}, () => commands.removeSignatures(mapId, card.id, ids));
   }
 
-  /** The row whose "Leads to" search is open, by sig ID. */
+  /** The row whose "Leads to" disclosure is open, by sig ID: one at a
+   * time (spec #316 §16.7). */
   let naming = $state<string | null>(null);
+
+  /** Esc that nothing inside handled closes Leads to and puts focus back
+   * on its toggle (rule 18). */
+  function leadsToKey(event: KeyboardEvent) {
+    if (naming === null || !closesPanel(event)) return;
+    markHandled(event);
+    const row = (event.currentTarget as HTMLElement).closest("li");
+    naming = null;
+    row?.querySelector<HTMLElement>("button.leads-to-toggle")?.focus();
+  }
+
+  /** A press outside the open Leads to closes it, without moving focus. */
+  function pointerDown(event: PointerEvent) {
+    if (naming === null) return;
+    const inside = (event.target as Element | null)?.closest?.("[data-leads-to]");
+    if (inside?.getAttribute("data-leads-to") !== naming) naming = null;
+  }
 
   /** The fix's pick on each conflicted row, by sig ID: a claimant's
    * connection ID, or `""` for "Neither (unknown)". */
@@ -172,6 +243,8 @@
   }
 </script>
 
+<svelte:document onpointerdown={pointerDown} />
+
 <section aria-label="Signatures">
   <header>
     <h3 tabindex="-1" bind:this={heading}>Signatures ({card.signatures.length})</h3>
@@ -188,23 +261,6 @@
       </button>
     </div>
   {/if}
-
-  {#snippet form()}
-    <form onsubmit={save}>
-      <select bind:value={scanGroup} aria-label="Scan group">
-        <option value="Signature">Signature</option>
-        <option value="Anomaly">Anomaly</option>
-      </select>
-      <select bind:value={group} aria-label="Group">
-        {#each GROUPS as g (g)}<option value={g}>{g}</option>{/each}
-      </select>
-      <input bind:value={name} placeholder="Name" aria-label="Name" />
-      <div class="buttons">
-        <button type="submit" class="primary">Save</button>
-        <button type="button" onclick={() => (editing = null)}>Cancel</button>
-      </div>
-    </form>
-  {/snippet}
 
   {#if adding}
     <StagedFormBox
@@ -257,87 +313,107 @@
         class:expired={isExpired(sig, clock.now)}
         onmouseenter={() => outline(sig)}
         onmouseleave={() => onOutline(null)}
+        onfocusin={() => outline(sig)}
+        onfocusout={rowFocusOut}
       >
-        {#if editing === sig.sig_id}
+        <div class="row">
           <strong>{sig.sig_id}</strong>
-          {@render form()}
-        {:else}
-          <div class="row">
-            <strong>{sig.sig_id}</strong>
-            <span class="group">
-              {sig.group === "Unknown" ? "?" : sig.group}{sig.scan_group ===
-              "Anomaly"
-                ? " (anomaly)"
-                : ""}
-            </span>
-            {#if isExpired(sig, clock.now)}
-              <span class="expired-mark">expired</span>
-            {/if}
-            {#if sig.warning}
-              <!-- Facts about its wormhole that can't all be true (#261):
-                   the panel the row leads to says which. -->
-              <span class="warn-mark" title="The facts about this wormhole can't all be true"
-                >⚠</span
-              >
-            {/if}
-            {#if sig.can_lead_to}
-              <button
-                class="leads-to-toggle"
-                onclick={() => (naming = naming === sig.sig_id ? null : sig.sig_id)}
-                aria-expanded={naming === sig.sig_id}
-              >
-                Leads to
-              </button>
-            {/if}
-            <button class="icon" onclick={() => startEdit(sig)} aria-label="Edit {sig.sig_id}">
-              ✎
-            </button>
-            <button
-              class="icon danger remove"
-              onclick={(e) => removeOne(e, sig.sig_id)}
-              aria-label="Remove {sig.sig_id}">×</button
+          <select
+            class="quiet"
+            aria-label="Scan group of {sig.sig_id}"
+            value={sig.scan_group}
+            onchange={(e) => setScanGroup(e.currentTarget, sig.sig_id)}
+          >
+            <option value="Signature">Signature</option>
+            <option value="Anomaly">Anomaly</option>
+          </select>
+          <select
+            class="quiet"
+            aria-label="Group of {sig.sig_id}"
+            value={sig.group}
+            onchange={(e) => setGroup(e.currentTarget, sig.sig_id)}
+          >
+            {#each GROUPS as g (g)}<option value={g}>{g}</option>{/each}
+          </select>
+          {#if isExpired(sig, clock.now)}
+            <span class="expired-mark">expired</span>
+          {/if}
+          {#if sig.warning}
+            <!-- Facts about its wormhole that can't all be true (#261):
+                 the panel the row leads to says which. -->
+            <span class="warn-mark" title="The facts about this wormhole can't all be true"
+              >⚠</span
             >
+          {/if}
+          <span class="spacer"></span>
+          {#if sig.can_lead_to}
+            <button
+              class="leads-to-toggle"
+              data-leads-to={sig.sig_id}
+              onclick={() => (naming = naming === sig.sig_id ? null : sig.sig_id)}
+              onkeydown={leadsToKey}
+              aria-expanded={naming === sig.sig_id}
+            >
+              Leads to
+            </button>
+          {/if}
+          <button
+            class="icon danger remove"
+            onclick={(e) => removeOne(e, sig.sig_id)}
+            aria-label="Remove {sig.sig_id}">×</button
+          >
+        </div>
+        <EditableField
+          label="Name of {sig.sig_id}"
+          labelHidden
+          placeholder="Name"
+          value={sig.name}
+          onCommit={(v) => commands.setSignatureName(mapId, card.id, sig.sig_id, v)}
+          bind:editing={namesEditing[sig.sig_id]}
+          bind:this={nameFields[sig.sig_id]}
+        />
+        {#if sig.eol_reported !== null}
+          <!-- Offered here too, as an unknown system its report expired
+               can't be opened on the map (#113). -->
+          <div class="eol">
+            {eolStageText(sig.eol_reported.stage)} reported
+            {when(sig.eol_reported.at)}
+            <button
+              onclick={() =>
+                run(() => commands.clearSignatureEol(mapId, card.id, sig.sig_id))}
+              aria-label="Undo EOL on {sig.sig_id}"
+            >
+              Undo
+            </button>
           </div>
-          {#if sig.name}<div class="name">{sig.name}</div>{/if}
-          {#if sig.eol_reported !== null}
-            <!-- Offered here too, as an unknown system its report expired
-                 can't be opened on the map (#113). -->
-            <div class="eol">
-              {eolStageText(sig.eol_reported.stage)} reported
-              {when(sig.eol_reported.at)}
-              <button
-                onclick={() =>
-                  run(() => commands.clearSignatureEol(mapId, card.id, sig.sig_id))}
-                aria-label="Undo EOL on {sig.sig_id}"
-              >
-                Undo
-              </button>
-            </div>
-          {/if}
-          {#if sig.conflict.length > 0}
-            <form class="conflict" onsubmit={(e) => resolve(e, sig)}>
-              <p role="alert">⚠ {conflictText(sig.conflict)}</p>
-              <select
-                aria-label="Which hole {sig.sig_id} is"
-                value={keeping[sig.sig_id] ?? sig.conflict[0].connection_id}
-                onchange={(e) =>
-                  (keeping[sig.sig_id] = (e.currentTarget as HTMLSelectElement).value)}
-              >
-                {#each sig.conflict as c (c.connection_id)}
-                  <option value={c.connection_id}>{claimantName(c)}</option>
-                {/each}
-                <option value="">Neither (unknown)</option>
-              </select>
-              <button type="submit" class="primary">Keep</button>
-            </form>
-          {:else if sig.far_end}
-            <div class="leads-to">{farEndText(sig.far_end)}</div>
-          {:else}
-            <!-- What is known of its wormhole, kept once it expires (#260). -->
-            {@const known = rowKnown(sig)}
-            {#if known !== null}<div class="leads-to">{known}</div>{/if}
-          {/if}
-          {#if sig.can_lead_to && naming === sig.sig_id}
+        {/if}
+        {#if sig.conflict.length > 0}
+          <form class="conflict" onsubmit={(e) => resolve(e, sig)}>
+            <p role="alert">⚠ {conflictText(sig.conflict)}</p>
+            <select
+              aria-label="Which hole {sig.sig_id} is"
+              value={keeping[sig.sig_id] ?? sig.conflict[0].connection_id}
+              onchange={(e) =>
+                (keeping[sig.sig_id] = (e.currentTarget as HTMLSelectElement).value)}
+            >
+              {#each sig.conflict as c (c.connection_id)}
+                <option value={c.connection_id}>{claimantName(c)}</option>
+              {/each}
+              <option value="">Neither (unknown)</option>
+            </select>
+            <button type="submit" class="primary">Keep</button>
+          </form>
+        {:else if sig.far_end}
+          <div class="leads-to">{farEndText(sig.far_end)}</div>
+        {:else}
+          <!-- What is known of its wormhole, kept once it expires (#260). -->
+          {@const known = rowKnown(sig)}
+          {#if known !== null}<div class="leads-to">{known}</div>{/if}
+        {/if}
+        {#if sig.can_lead_to && naming === sig.sig_id}
+          <!-- The keys belong to the search; Esc it leaves closes Leads to. -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="leads-to-search" data-leads-to={sig.sig_id} onkeydown={leadsToKey}>
             <LeadsToSearch
               {mapId}
               system={card.id}
@@ -346,7 +422,7 @@
               {run}
               onDone={() => (naming = null)}
             />
-          {/if}
+          </div>
         {/if}
       </li>
     {/each}
@@ -415,8 +491,7 @@
 
   /* An unclaimed wormhole signature whose hole can no longer exist: kept,
      dimmed, its unknown system hidden (spec #100 §2). */
-  li.expired .row,
-  li.expired .name {
+  li.expired .row {
     opacity: 0.55;
   }
 
@@ -456,11 +531,30 @@
     white-space: nowrap;
   }
 
-  .group {
+  .spacer {
     flex: 1;
   }
 
-  .name,
+  /* Variant B of the prototype (#299): quiet selects that read as text
+     until hovered or focused. */
+  select.quiet {
+    padding: 0.1rem 0.2rem;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+
+  select.quiet:hover {
+    border-color: var(--border);
+  }
+
+  select.quiet:focus {
+    border-color: var(--accent);
+    background: var(--bg);
+  }
+
   .leads-to,
   .eol,
   .hint {
@@ -482,26 +576,6 @@
     color: var(--accent);
     font-size: 0.85rem;
     white-space: nowrap;
-  }
-
-  form {
-    display: grid;
-    gap: 0.3rem;
-    margin: 0.3rem 0;
-  }
-
-  input,
-  select {
-    padding: 0.25rem 0.4rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-    color: inherit;
-  }
-
-  .buttons {
-    display: flex;
-    gap: 0.4rem;
   }
 
   .visually-hidden {

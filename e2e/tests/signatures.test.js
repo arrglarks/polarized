@@ -8,6 +8,7 @@ import {
   createMap,
   hasClass,
   searchAndPick,
+  signatureRow,
   waitForCard,
   waitForNotice,
   waitForText,
@@ -24,6 +25,20 @@ function listed(browser) {
   );
 }
 
+/** What signature `sig`'s row shows: its scan group, group and name. */
+function rowFields(browser, sig) {
+  return browser.execute((sig) => {
+    const row = [...document.querySelectorAll("section[aria-label=Signatures] li")].find(
+      (li) => li.querySelector("strong")?.textContent.trim() === sig,
+    );
+    return [
+      row?.querySelector(`select[aria-label='Scan group of ${sig}']`)?.value,
+      row?.querySelector(`select[aria-label='Group of ${sig}']`)?.value,
+      row?.querySelector("input")?.value,
+    ];
+  }, sig);
+}
+
 appTest("a pasted scan adds signatures and offers to remove missing ones", "signatures", async (app, browser) => {
   await createMap(browser, "Scans");
   await searchAndPick(browser, "Add a home", "Jita");
@@ -37,7 +52,7 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
     timeoutMsg: "the signatures never showed",
   });
   assert.match(await signatures.getText(), /Signatures \(2\)/);
-  assert.match(await signatures.getText(), /Unstable Wormhole/);
+  assert.deepEqual(await rowFields(browser, "ABC-123"), ["Signature", "Wormhole", "Unstable Wormhole"]);
   await app.shot("pasted");
 
   await paste(browser, SMALLER_SCAN);
@@ -161,8 +176,7 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
     timeoutMsg: "the corrected signature was never added",
   });
   await form.waitForExist({ reverse: true });
-  assert.match(await signatures.getText(), /Combat \(anomaly\)/);
-  assert.match(await signatures.getText(), /Blood Hideaway/);
+  assert.deepEqual(await rowFields(browser, "ABC-123"), ["Anomaly", "Combat", "Blood Hideaway"]);
   assert.equal(await focused(), "Add", "focus goes back to Add, not to the new row");
   assert.equal(
     await (await signatures.$("[role=status]")).getProperty("textContent"),
@@ -185,7 +199,7 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   );
   assert.equal(await againId.getValue(), "abc-123");
   assert.deepEqual(await listed(browser), ["ABC-123"]);
-  assert.match(await signatures.getText(), /Combat \(anomaly\)/);
+  assert.deepEqual(await rowFields(browser, "ABC-123"), ["Anomaly", "Combat", "Blood Hideaway"]);
   await app.shot("duplicate");
 
   // Esc clears the typed field, then cancels from the empty one.
@@ -196,4 +210,133 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   await again.waitForExist({ reverse: true });
   assert.equal(await focused(), "Add", "Esc from an empty field cancels, and focus goes back to Add");
   assert.deepEqual(await listed(browser), ["ABC-123"]);
+});
+
+// #340 (spec #316 §16.2, §16.7, §16.1): a row's scan group and group apply
+// at once and its name is an editable field; Leads to is a disclosure, one
+// open at a time. The System panel commits a row's name before it closes or
+// swaps, opening the Add box commits it too, and a draft in the Add box is
+// never dropped.
+appTest("a signature row edits its name and group in place", "signature-row", async (app, browser) => {
+  const AMARR = 30002187;
+  await createMap(browser, "Rows");
+  await searchAndPick(browser, "Add a home", "Jita");
+  await searchAndPick(browser, "Pin a system", "Amarr");
+  const jita = await waitForCard(browser, JITA);
+  const amarr = await waitForCard(browser, AMARR);
+  await jita.click();
+  const panelSelector = "aside[aria-label='System Jita']";
+  let signatures = await browser.$(`${panelSelector} section[aria-label=Signatures]`);
+  await signatures.waitForDisplayed();
+  await paste(browser, FULL_SCAN);
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,DEF-456", {
+    timeoutMsg: "the signatures never showed",
+  });
+
+  /** Jita's panel, opened again from its card so every row shows what Rust holds. */
+  async function reopen() {
+    const panel = await browser.$(panelSelector);
+    if (await panel.isExisting()) {
+      await (await panel.$("button[aria-label=Close]")).click();
+      await panel.waitForExist({ reverse: true });
+    }
+    await jita.click();
+    signatures = await browser.$(`${panelSelector} section[aria-label=Signatures]`);
+    await signatures.waitForDisplayed();
+  }
+  const group = (sig) => signatures.$(`select[aria-label='Group of ${sig}']`);
+  const scanGroup = (sig) => signatures.$(`select[aria-label='Scan group of ${sig}']`);
+  const name = (sig) => signatures.$(`.//label[span[normalize-space(.)="Name of ${sig}"]]/input`);
+  const focused = () =>
+    browser.execute(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+
+  assert.equal(await signatures.$("button*=✎").isExisting(), false, "a row still has ✎");
+  assert.equal(await signatures.$("button=Save").isExisting(), false, "a row still has Save");
+  assert.equal(await (await name("ABC-123")).getValue(), "Unstable Wormhole");
+
+  // The group applies at once and writes only itself.
+  await (await group("DEF-456")).selectByVisibleText("Wormhole");
+  await (await (await signatureRow(browser, "DEF-456")).$("button=Leads to")).waitForExist({
+    timeout: 10000,
+  });
+  await reopen();
+  assert.equal(await (await group("DEF-456")).getValue(), "Wormhole");
+  assert.equal(await (await scanGroup("DEF-456")).getValue(), "Signature");
+
+  // The name commits on Enter, and focus stays in it.
+  await (await name("DEF-456")).setValue("Forgotten Frontier");
+  await browser.keys("Enter");
+  assert.equal(await focused(), "INPUT");
+  // Esc in a changed name puts it back and leaves the panel open.
+  await (await name("DEF-456")).setValue("Typo");
+  await browser.keys("Escape");
+  assert.equal(await (await name("DEF-456")).getValue(), "Forgotten Frontier");
+  assert.ok(await (await browser.$(panelSelector)).isDisplayed(), "Esc in a changed name closed the panel");
+  await app.shot("edited");
+
+  // Closing the panel commits a name being edited.
+  await (await name("ABC-123")).setValue("Big hole");
+  await reopen();
+  assert.equal(await (await name("ABC-123")).getValue(), "Big hole");
+  assert.equal(await (await name("DEF-456")).getValue(), "Forgotten Frontier");
+  assert.equal(await (await group("ABC-123")).getValue(), "Wormhole", "the name wrote only itself");
+
+  // So does swapping it for another system's.
+  await (await name("ABC-123")).setValue("Bigger hole");
+  await amarr.click();
+  await (await browser.$("aside[aria-label='System Amarr']")).waitForDisplayed();
+  await reopen();
+  assert.equal(await (await name("ABC-123")).getValue(), "Bigger hole");
+
+  // Opening the Add box commits a name being edited elsewhere in the panel.
+  await (await name("DEF-456")).setValue("Ruined Site");
+  await (await signatures.$("button=Add")).click();
+  const form = await signatures.$("form.staged");
+  await form.waitForDisplayed();
+  // What is typed in the Add box isn't dropped: the panel stays with it.
+  await (await form.$("input[name=id]")).setValue("GHI-789");
+  await (await browser.$(`${panelSelector} button[aria-label=Close]`)).click();
+  await browser.waitUntil(
+    () => browser.execute(() => document.activeElement?.getAttribute("name") === "id"),
+    { timeout: 5000, timeoutMsg: "focus didn't go to the Add box" },
+  );
+  assert.ok(await form.isDisplayed(), "closing dropped the Add box's draft");
+  await (await form.$("button=Cancel")).click();
+  await form.waitForExist({ reverse: true });
+  await reopen();
+  assert.equal(await (await name("DEF-456")).getValue(), "Ruined Site");
+
+  // Leads to is a disclosure: focus stays on its toggle, Esc inside closes
+  // it and puts focus back, and only one row has it open.
+  const toggle = async (sig) => (await signatureRow(browser, sig)).$("button=Leads to");
+  const expanded = async (sig) => (await toggle(sig)).getAttribute("aria-expanded");
+  await browser.execute((el) => el.focus(), await toggle("ABC-123"));
+  await browser.keys("Enter");
+  await browser.waitUntil(async () => (await expanded("ABC-123")) === "true", {
+    timeoutMsg: "Leads to never opened",
+  });
+  assert.equal(
+    await browser.execute(() => document.activeElement?.textContent.trim()),
+    "Leads to",
+    "opening Leads to moved focus",
+  );
+  await browser.keys("Tab");
+  assert.equal(await focused(), "INPUT");
+  await browser.keys("Escape");
+  await browser.waitUntil(async () => (await expanded("ABC-123")) === "false", {
+    timeoutMsg: "Esc didn't close Leads to",
+  });
+  assert.equal(
+    await browser.execute(() => document.activeElement?.textContent.trim()),
+    "Leads to",
+    "focus didn't go back to the toggle",
+  );
+  assert.ok(await (await browser.$(panelSelector)).isDisplayed(), "Esc closed the panel too");
+  await (await toggle("ABC-123")).click();
+  await (await toggle("DEF-456")).click();
+  await browser.waitUntil(async () => (await expanded("DEF-456")) === "true", {
+    timeoutMsg: "Leads to on DEF-456 never opened",
+  });
+  assert.equal(await expanded("ABC-123"), "false", "two rows have Leads to open");
+  await app.shot("leads-to");
 });
