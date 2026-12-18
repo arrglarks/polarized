@@ -109,21 +109,38 @@ export function fallbackTarget(places: Places): Focusable | undefined {
   return order.find((p): p is Focusable => !!p && p.isConnected);
 }
 
+/** The target of the window's latest pointer press. */
+let lastPressed: unknown = null;
+if (typeof document !== "undefined") {
+  document.addEventListener("pointerdown", (e) => (lastPressed = e.target), { capture: true });
+}
+
 /**
  * Moves focus to the fallback once a focused element has gone. Call
  * `leaving` before the action that may remove the element, then `settle`
  * after each DOM update. Focus moves only if the element had focus when it
  * left and focus has since fallen to `body`; `cancel` drops the plan, as
  * when the action failed and the element stays.
+ *
+ * While focus is on `body`, a pointer press on a control in the element
+ * counts as focus there: WebKit doesn't focus a clicked button, so after a
+ * mouse press on a menu's verb focus would otherwise stay on `body`.
  */
 export class FocusFallback {
   private plan: { origin: Leaving; places: Places } | null = null;
 
-  constructor(private readonly page: FocusPage = document) {}
+  constructor(
+    private readonly page: FocusPage = document,
+    /** The target of the window's latest pointer press. */
+    private readonly pressed: () => unknown = () => lastPressed,
+  ) {}
 
   /** `origin` may be about to go; plans where focus goes if it had it. */
   leaving(origin: Leaving, places: Places) {
-    this.plan = origin.contains(this.page.activeElement) ? { origin, places } : null;
+    const had =
+      origin.contains(this.page.activeElement) ||
+      (this.lost() && origin.contains(this.pressed()));
+    this.plan = had ? { origin, places } : null;
   }
 
   /** After a DOM update: moves focus if the planned-for element has gone. */

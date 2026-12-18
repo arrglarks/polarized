@@ -2,7 +2,7 @@
 // follow-up question in its place. Driven from the keyboard.
 
 import { appTest } from "../lib/harness.js";
-import { assert, createMap, waitForSwitcher } from "../lib/ui.js";
+import { assert, createMap, pressesLikeMacWebKit, waitForSwitcher } from "../lib/ui.js";
 
 /** Whether `element` has focus. */
 async function focused(browser, element) {
@@ -79,4 +79,22 @@ appTest("the Peers menu leaves a map, and cancels, from the keyboard", "peers-me
   await waitForFocus(browser, peers, "the Peers toggle after leaving");
   assert.equal(await peers.getAttribute("aria-expanded"), "false");
   await app.shot("left");
+});
+
+appTest("leaving by mouse puts focus on the Peers toggle", "peers-menu-mouse", async (app, browser) => {
+  await createMap(browser, "Home chain");
+  await createMap(browser, "Spare chain");
+  await waitForSwitcher(browser, ["Home chain", "Spare chain"], "Spare chain");
+
+  await pressesLikeMacWebKit(browser);
+  // Real mouse presses: WebKit leaves focus on body after each, so the
+  // focus fallback has to count the press as focus in the question.
+  const peers = await browser.$("//button[contains(normalize-space(.), 'Peers:')]");
+  await peers.click();
+  await (await browser.$("button=Leave map…")).click();
+  const question = await browser.$(".peers-panel [role=group]");
+  await question.waitForDisplayed();
+  await (await question.$("button=Leave map")).click();
+  await waitForSwitcher(browser, ["Home chain"], "Home chain");
+  await waitForFocus(browser, peers, "the Peers toggle after leaving by mouse");
 });

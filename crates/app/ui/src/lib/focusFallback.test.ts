@@ -147,6 +147,54 @@ describe("FocusFallback", () => {
     expect(p.activeElement).toBe(p.body);
   });
 
+  test("a pointer press in the item counts as focus there, as WebKit leaves focus on body", () => {
+    const p = page();
+    const verb = el("verb", p);
+    const item = el("question", p, verb);
+    const toggle = el("toggle", p);
+    let pressed: unknown = null;
+    const fallback = new FocusFallback(p, () => pressed);
+
+    pressed = verb;
+    fallback.leaving(item, { opener: toggle });
+    gone(item);
+    fallback.settle();
+
+    expect(p.activeElement).toBe(toggle);
+  });
+
+  test("a press in the item moves nothing if focus is somewhere else", () => {
+    const p = page();
+    const verb = el("verb", p);
+    const item = el("question", p, verb);
+    const toggle = el("toggle", p);
+    const field = el("a field", p);
+    let pressed: unknown = null;
+    const fallback = new FocusFallback(p, () => pressed);
+    field.focus();
+
+    pressed = verb;
+    fallback.leaving(item, { opener: toggle });
+    gone(item);
+    fallback.settle();
+
+    expect(p.activeElement).toBe(field);
+  });
+
+  test("a press outside the item, with focus on body, moves nothing", () => {
+    const p = page();
+    const item = el("prompt", p);
+    const next = el("next prompt", p);
+    const elsewhere = el("elsewhere", p);
+    const fallback = new FocusFallback(p, () => elsewhere);
+
+    fallback.leaving(item, { next });
+    gone(item);
+    fallback.settle();
+
+    expect(p.activeElement).toBe(p.body);
+  });
+
   test("focus the user has moved elsewhere meanwhile is left alone", () => {
     const p = page();
     const item = el("prompt", p);

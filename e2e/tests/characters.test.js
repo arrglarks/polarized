@@ -3,7 +3,7 @@
 // menu's questions ask on the character's row, and Log out… asks first.
 
 import { appTest } from "../lib/harness.js";
-import { assert, createMap, openCharacters, waitForSwitcher, waitForText } from "../lib/ui.js";
+import { assert, createMap, openCharacters, pressesLikeMacWebKit, waitForSwitcher, waitForText } from "../lib/ui.js";
 
 const PILOT = 90000001;
 const NAME = "Test Pilot";
@@ -152,13 +152,13 @@ appTest("Log out… asks on its row, and focus moves on after it", "characters-l
   await (await row(panel, firstName)).waitForExist({ reverse: true, timeoutMsg: `${firstName} was never logged out` });
   await waitForFocus(browser, await row(panel, otherName), "the next row");
 
-  // With no next row, focus goes to "Log in a character".
-  await browser.execute((el) => el.focus(), await (await row(panel, otherName)).$("button=Log out…"));
-  await browser.keys("Enter");
+  // With no next row, focus goes to "Log in a character". By mouse this
+  // time: WebKit leaves focus on body after a press, and focus still moves.
+  await pressesLikeMacWebKit(browser);
+  await (await (await row(panel, otherName)).$("button=Log out…")).click();
   question = await (await row(panel, otherName)).$("[role=group]");
-  await waitForFocus(browser, await question.$("button=Cancel"), "Cancel");
-  await browser.keys("Tab");
-  await browser.keys("Enter");
+  await question.waitForDisplayed();
+  await (await question.$("button=Log out")).click();
   await (await row(panel, otherName)).waitForExist({ reverse: true, timeoutMsg: `${otherName} was never logged out` });
   await waitForFocus(browser, await panel.$("button=Log in a character"), "Log in a character");
   await app.shot("logged-out");

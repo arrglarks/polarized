@@ -4,6 +4,25 @@
 
 import assert from "node:assert/strict";
 
+/**
+ * Makes mouse presses on buttons leave focus on body, as the Mac's WebKit
+ * does (it never focuses a clicked button); WebKitGTK under test focuses
+ * them. The press and click still land, so the app sees a real mouse press.
+ */
+export async function pressesLikeMacWebKit(browser) {
+  await browser.execute(() => {
+    document.addEventListener(
+      "mousedown",
+      (e) => {
+        if (!e.target.closest?.("button")) return;
+        e.preventDefault();
+        document.activeElement?.blur?.();
+      },
+      true,
+    );
+  });
+}
+
 /** Creates a map through the empty state's or the header's button. */
 export async function createMap(browser, name) {
   await (await browser.$("button=Create a map…")).click();

@@ -12,6 +12,7 @@ import {
   fitView,
   createMap,
   panel,
+  pressesLikeMacWebKit,
   searchAndPick,
   waitForCard,
   waitForCardGone,
@@ -101,13 +102,14 @@ appTest("the removal question asks in the control's place", "removal-question", 
   );
   await app.shot("removed");
 
-  // With no home reached, Keep chips choose the end.
+  // With no home reached, Keep chips choose the end. By mouse, as on a Mac.
   await searchAndPick(browser, "Pin a system", "Amarr");
   await (await waitForCard(browser, AMARR)).click();
   await searchAndPick(browser, "Connect to a system", "Dodixie", await panel(browser));
   await waitForCard(browser, DODIXIE);
   await fitView(browser);
   aside = await openConnection(browser, AMARR, DODIXIE, "Amarr to Dodixie");
+  await pressesLikeMacWebKit(browser);
   await (await aside.$("button=Remove…")).click();
   const keep = await aside.$(".ask[role=group]");
   await keep.waitForDisplayed();
@@ -120,7 +122,17 @@ appTest("the removal question asks in the control's place", "removal-question", 
   });
   await waitForText(browser, keep, /Remove 1 system\?/);
   await app.shot("keep-chosen");
+  // A mouse press on the verb leaves focus on body in WebKit; the
+  // removal still moves it on, to the System panel's heading.
   await verb.click();
   await waitForCardGone(browser, DODIXIE);
   await waitForCard(browser, AMARR);
+  await browser
+    .waitUntil(async () => (await focused(browser)).text === "Amarr", { timeout: 5000 })
+    .catch(() => {});
+  assert.deepEqual(
+    await focused(browser),
+    { text: "Amarr", inToast: false, onBody: false },
+    "after a mouse press on the verb, focus didn't go to the System panel's heading",
+  );
 });
