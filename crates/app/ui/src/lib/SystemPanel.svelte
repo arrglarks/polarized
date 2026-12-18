@@ -4,6 +4,7 @@
   import type { Outline } from "./flow";
   import { markHandled } from "./shortcuts";
   import { closesPanel, commitAll } from "./sidePanel";
+  import { canvas, type FocusFallback } from "./focusFallback";
   import SignaturePanel from "./SignaturePanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
 
@@ -14,6 +15,7 @@
     onError,
     onOutline,
     editing = $bindable(false),
+    fallback,
   }: {
     mapId: MapId;
     card: SystemCard;
@@ -23,10 +25,14 @@
     /** Whether a field in the panel is being edited, so the panel's swap
      * can wait for it (rule 6). */
     editing?: boolean;
+    /** Settled by the map view once the panel may have gone. */
+    fallback: FocusFallback;
   } = $props();
 
   let labelField = $state<EditableField>();
   let notesField = $state<EditableField>();
+  let panel: HTMLElement;
+
   let labelEditing = $state(false);
   let notesEditing = $state(false);
   $effect(() => {
@@ -58,10 +64,19 @@
     }
   }
 
+  /**
+   * Runs a home or pin toggle. Its button stays, relabelled, so focus stays
+   * on it; but Remove home or Unpin can take the system off the view and
+   * close the panel, and then focus goes to the canvas (rule 21).
+   */
+  async function toggle(edit: () => Promise<unknown>) {
+    fallback.leaving(panel, { openerContainer: canvas() });
+    if (!(await run(edit))) fallback.cancel();
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<aside aria-label="System {card.name}" onkeydown={keydown}>
+<aside aria-label="System {card.name}" onkeydown={keydown} bind:this={panel}>
   <header>
     <!-- Focus lands here from code, when a Connection panel over it closes. -->
     <h2 tabindex="-1">{card.name}</h2>
@@ -78,25 +93,29 @@
     {/if}
   </p>
 
+  <!-- One button per toggle, labelled with what pressing it will do, so
+       focus stays on it across the change (spec #316 §15.2). -->
   <div class="actions">
-    {#if card.home}
-      <button onclick={() => run(() => commands.removeHome(mapId, card.id))}>
-        Remove home
-      </button>
-    {:else}
-      <button onclick={() => run(() => commands.addHome(mapId, card.id))}>
-        Make home
-      </button>
-    {/if}
-    {#if card.pinned}
-      <button onclick={() => run(() => commands.unpinSystem(mapId, card.id))}>
-        Unpin
-      </button>
-    {:else}
-      <button onclick={() => run(() => commands.pinSystem(mapId, card.id))}>
-        Pin
-      </button>
-    {/if}
+    <button
+      onclick={() =>
+        toggle(() =>
+          card.home
+            ? commands.removeHome(mapId, card.id)
+            : commands.addHome(mapId, card.id),
+        )}
+    >
+      {card.home ? "Remove home" : "Make home"}
+    </button>
+    <button
+      onclick={() =>
+        toggle(() =>
+          card.pinned
+            ? commands.unpinSystem(mapId, card.id)
+            : commands.pinSystem(mapId, card.id),
+        )}
+    >
+      {card.pinned ? "Unpin" : "Pin"}
+    </button>
   </div>
 
   <SignaturePanel {mapId} {card} {run} {onOutline} />

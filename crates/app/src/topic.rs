@@ -468,6 +468,9 @@ pub enum UndoAction {
     /// A founding signature's "Unknown", confirmed: "Set ABC-123 back to
     /// unknown".
     SetUnknown { sig_id: String },
+    /// An Unpin took the system named `system` off the view: "Unpinned
+    /// Jita".
+    Unpinned { system: String },
 }
 
 /// The corporations and alliances of a gated map's access policy, as the UI

@@ -50,7 +50,7 @@
   import RemovalBar from "./RemovalBar.svelte";
   import UndoToast from "./UndoToast.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
-  import { CANVAS_ID, canvas, focusOnceShown } from "./focusFallback";
+  import { CANVAS_ID, canvas, FocusFallback, focusOnceShown } from "./focusFallback";
   import { subscribe } from "./topic";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
@@ -241,6 +241,13 @@
   const selectedCard = $derived(
     view.systems.find((s) => s.id === shown) ?? null,
   );
+  // An Unpin or Remove home that takes the system off the view closes its
+  // panel; focus then goes to the canvas, not to the page (rule 21).
+  const panelFallback = new FocusFallback();
+  $effect(() => {
+    void selectedCard;
+    panelFallback.settle();
+  });
 
   /** Commits a field being edited in the open panel. Whether the panel may
    * close or swap: a failed commit keeps it, with what you typed. */
@@ -641,6 +648,7 @@
         onOutline={(o) => (outline = o)}
         bind:editing={panelEditing}
         bind:this={panel}
+        fallback={panelFallback}
       />
     {/key}
   {/if}
