@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { FocusFallback, fallbackTarget, type FocusPage } from "./focusFallback";
+import { FocusFallback, fallbackTarget, nearestContainer, type FocusPage } from "./focusFallback";
 
 /** A stand-in for the few DOM properties the fallback reads. */
 interface FakeElement {
@@ -187,5 +187,59 @@ describe("FocusFallback", () => {
     fallback.settle();
 
     expect(p.activeElement).toBe(p.body);
+  });
+});
+
+describe("nearestContainer", () => {
+  /** An element in a tree; `takesFocus` as if it had a tabindex. */
+  type Node = {
+    isConnected: boolean;
+    parentElement: Node | null;
+    focused: boolean;
+    hasAttribute(name: string): boolean;
+    focus(): void;
+  };
+  function node(parentElement: Node | null, takesFocus: boolean): Node {
+    const n: Node = {
+      isConnected: true,
+      parentElement,
+      focused: false,
+      hasAttribute: (name) => name === "tabindex" && takesFocus,
+      focus: () => (n.focused = true),
+    };
+    return n;
+  }
+
+  test("is the opener's nearest ancestor that takes focus", () => {
+    const canvas = node(null, true);
+    const panel = node(canvas, true);
+    const row = node(panel, false);
+    const button = node(row, false);
+    const container = nearestContainer(button);
+
+    expect(container.isConnected).toBe(true);
+    container.focus();
+    expect(panel.focused).toBe(true);
+  });
+
+  test("skips a container that has gone since", () => {
+    const canvas = node(null, true);
+    const panel = node(canvas, true);
+    const button = node(panel, false);
+    const container = nearestContainer(button);
+
+    panel.isConnected = false;
+    button.isConnected = false;
+    container.focus();
+    expect(canvas.focused).toBe(true);
+  });
+
+  test("with every container gone it isn't there", () => {
+    const panel = node(null, true);
+    const button = node(panel, false);
+    const container = nearestContainer(button);
+
+    panel.isConnected = false;
+    expect(container.isConnected).toBe(false);
   });
 });

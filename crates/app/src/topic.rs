@@ -409,18 +409,15 @@ pub enum Notice {
     /// Text that looked like a scanner paste couldn't be used. Nothing
     /// changed. Text that doesn't look like a scan is ignored without one.
     PasteIgnored { reason: String },
-    /// This installation confirmed a cascade removal that wrote marks
-    /// (#84 §7). The UI shows the undo toast; its Undo calls
-    /// `undo_removal(map_id, token)`, and closing it without Undo calls
+    /// This installation did an undoable action (ADR 0016 rules 12–14): the
+    /// UI shows the undo toast, worded from `action`. Its Undo calls
+    /// `undo(map_id, token)`, and closing it without Undo calls
     /// `forget_undo(map_id, token)`. The token stops working then, or after
-    /// a newer removal, a switch of the active map, or a new epoch.
-    Removed {
+    /// a newer undoable action, a switch of the active map, or a new epoch.
+    Undoable {
         map_id: UiMapId,
         token: u32,
-        /// How many systems and connections were marked removed, the
-        /// starting connection included.
-        systems: u32,
-        connections: u32,
+        action: UndoAction,
     },
     /// A gated map was created. No character is switched on for it, so it
     /// can't sync until the user switches one on in Characters.
@@ -455,6 +452,22 @@ pub enum Notice {
     /// EVE's servers couldn't be reached to re-check gated map `map`'s
     /// characters. Those checked in the last 24 h keep passing.
     EsiUnreachableInGrace { map_id: UiMapId, map: String },
+}
+
+/// What an undoable action did, as its undo toast words it: past tense,
+/// verb first (spec #316 §3.1). One variant per kind of toast.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum UndoAction {
+    /// A confirmed cascade removal marked these removed, the starting
+    /// connection included: "Removed 4 systems".
+    Removed { systems: u32, connections: u32 },
+    /// A founding signature's "Leads to", confirmed: signature `sig_id` now
+    /// leads to the system named `to`: "Pointed ABC-123 at J123456".
+    Pointed { sig_id: String, to: String },
+    /// A founding signature's "Unknown", confirmed: "Set ABC-123 back to
+    /// unknown".
+    SetUnknown { sig_id: String },
 }
 
 /// The corporations and alliances of a gated map's access policy, as the UI
