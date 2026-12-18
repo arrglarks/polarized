@@ -483,7 +483,10 @@ pub enum UndoAction {
     /// a connection, by its ends' names ("Jita → J123456"), or on a
     /// signature's wormhole, by the signature's ID ("ABC-123"): "Reported
     /// Jita → J123456 mass critical".
-    ReportedMass { reported_on: String, mass: MassState },
+    ReportedMass {
+        reported_on: String,
+        mass: MassState,
+    },
     /// Collapsed, seen in game (#336), on `connection`, by its ends' names
     /// ("Jita → J123456"): "Marked Jita → J123456 collapsed".
     MarkedCollapsed { connection: String },
