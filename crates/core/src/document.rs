@@ -1456,6 +1456,44 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Sets the scan group of signature `key`, and nothing else of it, so
+    /// a member's edit of another field merges beside it (spec #316 §3.4).
+    pub fn set_signature_scan_group(
+        &mut self,
+        key: &SignatureKey,
+        scan_group: ScanGroup,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let field = format!("{}/scan_group", signature_entity(key));
+        self.put_if_changed(&signatures, &field, scan_group_str(scan_group));
+        Ok(())
+    }
+
+    /// Sets the group of signature `key`, and nothing else of it.
+    pub fn set_signature_group(
+        &mut self,
+        key: &SignatureKey,
+        group: SignatureGroup,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let field = format!("{}/group", signature_entity(key));
+        self.put_if_changed(&signatures, &field, group_str(group));
+        Ok(())
+    }
+
+    /// Sets the name of signature `key`, and nothing else of it. `None`
+    /// clears it.
+    pub fn set_signature_name(
+        &mut self,
+        key: &SignatureKey,
+        name: Option<&str>,
+    ) -> Result<(), EditError> {
+        let signatures = self.require_signature(key)?;
+        let field = format!("{}/name", signature_entity(key));
+        self.put_opt(&signatures, &field, name);
+        Ok(())
+    }
+
     /// Sets the hole type of the wormhole signature `key` stands for, as
     /// seen before anyone jumped through it (ADR 0009). `None` clears it.
     pub fn set_signature_hole(

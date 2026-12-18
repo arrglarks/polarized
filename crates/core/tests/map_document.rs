@@ -1078,6 +1078,56 @@ fn a_signatures_facts_merge_field_by_field() {
 }
 
 #[test]
+fn a_signatures_scan_group_group_and_name_are_each_written_alone() {
+    let (mut a, mut b) = two_members();
+    a.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Unknown, 2_000))
+        .unwrap();
+    sync(&mut a, &mut b);
+    let abc = key(HOME, "ABC-123");
+
+    // Offline, A changes the group and B the scan group and the name: each
+    // write touches only its own field, so all three survive the merge.
+    a.set_signature_group(&abc, SignatureGroup::Relic).unwrap();
+    b.set_signature_scan_group(&abc, ScanGroup::CosmicAnomaly)
+        .unwrap();
+    b.set_signature_name(&abc, Some("Forgotten Frontier"))
+        .unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    let s = &state.signatures[&abc];
+    assert_eq!(s.group, SignatureGroup::Relic);
+    assert_eq!(s.scan_group, ScanGroup::CosmicAnomaly);
+    assert_eq!(s.name.as_deref(), Some("Forgotten Frontier"));
+    assert_eq!(s.signal_strength, 100.0, "the rest is as it was");
+    assert_eq!(state, b.state().unwrap());
+
+    a.set_signature_name(&abc, None).unwrap();
+    assert_eq!(a.state().unwrap().signatures[&abc].name, None);
+}
+
+#[test]
+fn writing_one_field_of_a_signature_that_is_not_on_the_map_is_refused() {
+    let (mut doc, _) = with_wormhole_sig();
+    let missing = key(HOME, "XYZ-999");
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.set_signature_scan_group(&missing, ScanGroup::CosmicAnomaly),
+        Err(EditError::UnknownSignature(missing))
+    );
+    assert_eq!(
+        doc.set_signature_group(&missing, SignatureGroup::Data),
+        Err(EditError::UnknownSignature(missing))
+    );
+    assert_eq!(
+        doc.set_signature_name(&missing, Some("Ruined Site")),
+        Err(EditError::UnknownSignature(missing))
+    );
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
 fn rescanning_a_signature_keeps_its_facts() {
     let (mut doc, abc) = with_wormhole_sig();
     doc.set_signature_hole(&abc, Some(&h296())).unwrap();

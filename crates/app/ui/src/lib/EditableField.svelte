@@ -18,10 +18,14 @@
     maxlength,
     placeholder,
     type = "text",
+    labelHidden = false,
     unavailable = null,
     editing = $bindable(false),
   }: {
     label: string;
+    /** Keeps the label for assistive technology only, where the field's
+     * place says what it is (a signature row's name). */
+    labelHidden?: boolean;
     /** The latest pushed value; `null` shows as empty. */
     value: string | null;
     /** Writes the field's value; a rejection keeps the field open with it. */
@@ -107,7 +111,7 @@
   onfocusout={focusout}
 >
   <label>
-    <span class="label">{label}</span>
+    <span class="label" class:visually-hidden={labelHidden}>{label}</span>
     {#if multiline}
       <textarea
         bind:this={input}
@@ -223,6 +227,15 @@
 
   .peer {
     color: var(--eol-4h);
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .failure {
