@@ -6,9 +6,7 @@ import assert from "node:assert/strict";
 
 /** Creates a map through the empty state's or the header's button. */
 export async function createMap(browser, name) {
-  const empty = await browser.$("button=Create a map");
-  const button = (await empty.isExisting()) ? empty : await browser.$("button=New map");
-  await button.click();
+  await (await browser.$("button=Create a map…")).click();
   await submitName(browser, name, "Create");
 }
 
@@ -305,9 +303,7 @@ export async function closePeers(browser) {
 
 /** Opens the join dialog from the empty state or the header. */
 export async function openJoin(browser) {
-  const empty = await browser.$("button=Join a map");
-  const button = (await empty.isExisting()) ? empty : await browser.$("button=Join map");
-  await button.click();
+  await (await browser.$("button=Join a map…")).click();
   const dialog = await browser.$("dialog[open]");
   await dialog.waitForDisplayed();
   return dialog;

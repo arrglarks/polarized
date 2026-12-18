@@ -139,7 +139,6 @@
       <div class="actions">
         <button class="leave" onclick={onLeave}>Leave map…</button>
         <button
-          class="primary copy-invite"
           onclick={copyInvite}
           disabled={copying || !map.arrived}
           title={map.arrived ? undefined : "You can invite others once the map has arrived"}
