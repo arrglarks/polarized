@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
     ConnectionPick, LeadsTo, MapView, Notice, RemovalChoice, RepointPreview, ScanGroup,
-    SignatureGroup, UiMapId,
+    SignatureGroup, UiMapId, UndoAction,
 };
 use polarized_app::{Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -107,10 +107,18 @@ fn shown(view: &MapView) -> Vec<u32> {
     ids
 }
 
+/// What the last notice's undo toast says was done.
+fn last_action(shell: &Shell<Recorder>) -> UndoAction {
+    match shell.sink().all::<Notice>().last() {
+        Some(Notice::Undoable { action, .. }) => action.clone(),
+        other => panic!("expected an Undoable notice, got {other:?}"),
+    }
+}
+
 fn last_token(shell: &Shell<Recorder>) -> u32 {
     match shell.sink().all::<Notice>().last() {
-        Some(Notice::Removed { token, .. }) => *token,
-        other => panic!("expected a Removed notice, got {other:?}"),
+        Some(Notice::Undoable { token, .. }) => *token,
+        other => panic!("expected an Undoable notice, got {other:?}"),
     }
 }
 
@@ -148,11 +156,15 @@ async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
     assert_eq!(row.sig_id, "ABC-123", "the signature is kept");
     let far = row.far_end.as_ref().unwrap();
     assert_eq!((far.system.id, far.founding), (X, true));
+    assert_eq!(
+        last_action(&shell),
+        UndoAction::Pointed {
+            sig_id: "ABC-123".into(),
+            to: "J160837".into()
+        }
+    );
 
-    shell
-        .undo_removal(id.clone(), last_token(&shell))
-        .await
-        .unwrap();
+    shell.undo(id.clone(), last_token(&shell)).await.unwrap();
 
     let v = view(&shell).await;
     assert!(v.connections.iter().all(|c| c.id != founded(X)));
@@ -205,11 +217,14 @@ async fn choosing_unknown_previews_then_brings_the_unknown_system_back() {
         (A, "ABC-123")
     );
     assert!(!shown(&v).contains(&B));
+    assert_eq!(
+        last_action(&shell),
+        UndoAction::SetUnknown {
+            sig_id: "ABC-123".into()
+        }
+    );
 
-    shell
-        .undo_removal(id.clone(), last_token(&shell))
-        .await
-        .unwrap();
+    shell.undo(id.clone(), last_token(&shell)).await.unwrap();
 
     let v = view(&shell).await;
     assert!(v.unknowns.is_empty(), "the claim is restored");

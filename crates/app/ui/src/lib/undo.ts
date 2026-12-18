@@ -1,24 +1,53 @@
 /**
- * The undo toast after a cascade removal (#84 §7). Rust keeps what to undo
- * and decides whether the token still works; this only says what went and
- * times the toast.
+ * The undo toast (ADR 0016 rules 12–14, 23). Rust keeps what to undo and
+ * decides whether the token still works; this words the toast, times it
+ * and recognises the shortcut that presses its Undo.
  */
+import type { UndoAction } from "./bindings";
 import { plural } from "./removal";
 
-/** How long the undo toast shows, not counting time under the pointer. */
+/** How long the undo toast shows, not counting time it is held. */
 export const UNDO_MS = 15_000;
 
-/** "Removed 5 systems and 6 connections", or "Removed the connection". */
-export function removedText(n: { systems: number; connections: number }): string {
-  if (n.systems === 0 && n.connections === 1) return "Removed the connection";
-  return `Removed ${plural(n.systems, "system")} and ${plural(n.connections, "connection")}`;
+/**
+ * What the toast says was done: past tense, verb first, naming the object
+ * by its glossary noun (spec #316 §3.1).
+ */
+export function undoText(action: UndoAction): string {
+  switch (action.kind) {
+    case "Removed":
+      if (action.systems > 0) return `Removed ${plural(action.systems, "system")}`;
+      if (action.connections === 1) return "Removed the connection";
+      return `Removed ${plural(action.connections, "connection")}`;
+    case "Pointed":
+      return `Pointed ${action.sig_id} at ${action.to}`;
+    case "SetUnknown":
+      return `Set ${action.sig_id} back to unknown`;
+  }
 }
 
+/** The keys of a keydown the shortcut reads. */
+export type UndoKeys = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
+
+/** Whether `e` is Cmd+Z (on macOS, `mac`) or Ctrl+Z: no redo, no others. */
+export function isUndoShortcut(e: UndoKeys, mac: boolean): boolean {
+  const command = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  return command && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z";
+}
+
+/** Whether the app runs on macOS, where the shortcut is Cmd+Z. */
+export function onMac(): boolean {
+  return /Mac/.test(navigator.platform || navigator.userAgent);
+}
+
+/** Why the toast is held: the pointer is over it, or focus is inside it. */
+export type HoldReason = "pointer" | "focus";
+
 export type HoldTimer = {
-  /** Pauses the countdown (the pointer is over the toast). */
-  hold(): void;
-  /** Resumes it with the time that was left. */
-  release(): void;
+  /** Pauses the countdown for `reason`. */
+  hold(reason: HoldReason): void;
+  /** Ends the hold for `reason`; with no hold left it resumes with the time that was left. */
+  release(reason: HoldReason): void;
   /** Cancels it for good. */
   stop(): void;
 };
@@ -29,9 +58,10 @@ export function holdTimer(ms: number, expired: () => void): HoldTimer {
   let startedAt = 0;
   let handle: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
+  const holds = new Set<HoldReason>();
 
   const run = () => {
-    if (stopped || handle !== null) return;
+    if (stopped || handle !== null || holds.size > 0) return;
     startedAt = Date.now();
     handle = setTimeout(() => {
       handle = null;
@@ -48,8 +78,14 @@ export function holdTimer(ms: number, expired: () => void): HoldTimer {
 
   run();
   return {
-    hold: pause,
-    release: run,
+    hold(reason) {
+      holds.add(reason);
+      pause();
+    },
+    release(reason) {
+      holds.delete(reason);
+      run();
+    },
     stop() {
       pause();
       stopped = true;

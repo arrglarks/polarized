@@ -706,18 +706,14 @@ pub async fn confirm_removal(
     shell.confirm_removal(map_id, choice).await
 }
 
-/// Undoes the confirmed removal whose `Removed` notice carried `map_id` and
-/// `token`, in one commit. Refused once the token has stopped working:
-/// after its toast closed, a newer removal, a switch of the active map, or
-/// a new epoch.
+/// Undoes the action whose `Undoable` notice carried `map_id` and `token`,
+/// in one commit. Refused once the token has stopped working: after its
+/// toast closed, a newer undoable action, a switch of the active map, or a
+/// new epoch.
 #[tauri::command]
 #[specta::specta]
-pub async fn undo_removal(
-    shell: AppShell<'_>,
-    map_id: UiMapId,
-    token: u32,
-) -> Result<(), CommandError> {
-    shell.undo_removal(map_id, token).await
+pub async fn undo(shell: AppShell<'_>, map_id: UiMapId, token: u32) -> Result<(), CommandError> {
+    shell.undo(map_id, token).await
 }
 
 /// The undo toast for `map_id` and `token` closed without Undo: the token

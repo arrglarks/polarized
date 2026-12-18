@@ -4,7 +4,7 @@
  * outcome arrives as a notice.
  */
 import type { GateRefusal, Notice } from "./bindings";
-import { removedText } from "./undo";
+import { undoText } from "./undo";
 
 /** The one line a notice is shown as. */
 export function noticeText(notice: Notice): string {
@@ -22,8 +22,8 @@ export function noticeText(notice: Notice): string {
     }
     case "PasteIgnored":
       return `Scan ignored: ${notice.reason}`;
-    case "Removed":
-      return removedText(notice);
+    case "Undoable":
+      return undoText(notice.action);
     case "GatedMapCreated":
       return `Switch on a character for ${notice.name} in Characters to start syncing.`;
     case "GatedMapJoined":

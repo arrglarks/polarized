@@ -1,13 +1,13 @@
-//! Undoing a cascade removal from its toast (#91, #84 §7): the "removed"
-//! notice with its undo token, `undo_removal(map_id, token)`, and when the
-//! token stops working.
+//! The undo toast's one slot (#91, #84 §7, #323): a cascade removal's
+//! "undoable" notice with its undo token, `undo(map_id, token)`, and when
+//! the token stops working.
 
 use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    MapView, Notice, PasteScope, RemovalChoice, ScanGroup, SignatureGroup, UiMapId,
+    MapView, Notice, PasteScope, RemovalChoice, ScanGroup, SignatureGroup, UiMapId, UndoAction,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -93,11 +93,11 @@ async fn claim(shell: &Shell<Recorder>, id: &UiMapId, system: u32, other: u32, s
         .unwrap();
 }
 
-/// The undo token of the last notice, which must be a `Removed`.
+/// The undo token of the last notice, which must be an `Undoable`.
 fn last_token(shell: &Shell<Recorder>) -> u32 {
     match shell.sink().all::<Notice>().last() {
-        Some(Notice::Removed { token, .. }) => *token,
-        other => panic!("expected a Removed notice, got {other:?}"),
+        Some(Notice::Undoable { token, .. }) => *token,
+        other => panic!("expected an Undoable notice, got {other:?}"),
     }
 }
 
@@ -135,17 +135,17 @@ async fn confirming_a_removal_sends_a_removed_notice_with_an_undo_token() {
     remove(&shell, &id, A, B).await;
 
     let notices = shell.sink().all::<Notice>();
-    let Some(Notice::Removed {
-        map_id,
-        systems,
-        connections,
-        ..
-    }) = notices.last()
-    else {
-        panic!("no Removed notice in {notices:?}");
+    let Some(Notice::Undoable { map_id, action, .. }) = notices.last() else {
+        panic!("no Undoable notice in {notices:?}");
     };
     assert_eq!(map_id, &id);
-    assert_eq!((*systems, *connections), (2, 2));
+    assert_eq!(
+        action,
+        &UndoAction::Removed {
+            systems: 2,
+            connections: 2
+        }
+    );
     shell.shutdown().await;
 }
 
@@ -157,11 +157,11 @@ async fn undo_brings_back_everything_the_removal_took() {
     let token = remove(&shell, &id, A, B).await;
     assert_eq!(shown(&view(&shell).await), [A, HOME]);
 
-    shell.undo_removal(id.clone(), token).await.unwrap();
+    shell.undo(id.clone(), token).await.unwrap();
 
     assert_eq!(view(&shell).await, before);
     // A token works once.
-    let again = shell.undo_removal(id.clone(), token).await.unwrap_err();
+    let again = shell.undo(id.clone(), token).await.unwrap_err();
     assert_eq!(again.kind, ErrorKind::InvalidArgument);
     shell.shutdown().await;
 }
@@ -184,7 +184,7 @@ async fn the_x_on_a_claimed_signature_gets_the_toast_and_undo_writes_the_signatu
     let token = last_token(&shell);
     assert_eq!(shown(&view(&shell).await), [A, HOME]);
 
-    shell.undo_removal(id.clone(), token).await.unwrap();
+    shell.undo(id.clone(), token).await.unwrap();
 
     // The signature is back and leads to B again, with no other work.
     assert_eq!(view(&shell).await, before);
@@ -219,7 +219,7 @@ async fn a_pastes_remove_gets_the_toast_and_undo_brings_back_all_it_took() {
     let token = last_token(&shell);
     assert!(!shown(&view(&shell).await).contains(&C));
 
-    shell.undo_removal(id.clone(), token).await.unwrap();
+    shell.undo(id.clone(), token).await.unwrap();
 
     assert_eq!(view(&shell).await, before);
     shell.shutdown().await;
@@ -240,18 +240,18 @@ async fn a_pastes_remove_only_those_that_take_no_systems_gets_the_toast_too() {
         .await
         .unwrap();
     let notices = shell.sink().all::<Notice>();
-    let Some(Notice::Removed {
-        token,
-        systems,
-        connections,
-        ..
-    }) = notices.last().cloned()
-    else {
-        panic!("no Removed notice in {notices:?}");
+    let Some(Notice::Undoable { token, action, .. }) = notices.last().cloned() else {
+        panic!("no Undoable notice in {notices:?}");
     };
-    assert_eq!((systems, connections), (0, 1));
+    assert_eq!(
+        action,
+        UndoAction::Removed {
+            systems: 0,
+            connections: 1
+        }
+    );
 
-    shell.undo_removal(id.clone(), token).await.unwrap();
+    shell.undo(id.clone(), token).await.unwrap();
 
     assert_eq!(view(&shell).await, before);
     shell.shutdown().await;
@@ -265,11 +265,11 @@ async fn a_newer_removal_replaces_the_undo_record() {
     let newer = remove(&shell, &id, A, B).await;
     assert_ne!(older, newer);
 
-    let refused = shell.undo_removal(id.clone(), older).await.unwrap_err();
+    let refused = shell.undo(id.clone(), older).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidArgument);
     assert_eq!(shown(&view(&shell).await), [A, HOME]);
 
-    shell.undo_removal(id.clone(), newer).await.unwrap();
+    shell.undo(id.clone(), newer).await.unwrap();
     // Only the newer removal comes back: C stays removed.
     assert_eq!(shown(&view(&shell).await), [A, B, HOME]);
     shell.shutdown().await;
@@ -286,7 +286,7 @@ async fn switching_the_active_map_drops_the_undo_record() {
     shell.set_active_map(other).await.unwrap();
     shell.set_active_map(id.clone()).await.unwrap();
 
-    let refused = shell.undo_removal(id.clone(), token).await.unwrap_err();
+    let refused = shell.undo(id.clone(), token).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidArgument);
     assert_eq!(shown(&view(&shell).await), [A, HOME]);
     shell.shutdown().await;
@@ -304,7 +304,7 @@ async fn quitting_drops_the_undo_record() {
         .await
         .unwrap();
 
-    let refused = shell.undo_removal(id.clone(), token).await.unwrap_err();
+    let refused = shell.undo(id.clone(), token).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidArgument);
     assert_eq!(shown(&view(&shell).await), [A, HOME]);
     shell.shutdown().await;
@@ -318,7 +318,7 @@ async fn setting_the_same_map_active_again_keeps_the_undo_record() {
 
     shell.set_active_map(id.clone()).await.unwrap();
 
-    shell.undo_removal(id.clone(), token).await.unwrap();
+    shell.undo(id.clone(), token).await.unwrap();
     // Ordered by ID, as in the view.
     assert_eq!(shown(&view(&shell).await), [C, A, B, HOME]);
     shell.shutdown().await;
@@ -346,7 +346,20 @@ async fn a_removal_that_writes_no_mark_keeps_the_undo_record() {
         .unwrap();
     assert_eq!(last_token(&shell), token, "no new toast");
 
-    shell.undo_removal(id.clone(), token).await.unwrap();
+    shell.undo(id.clone(), token).await.unwrap();
+    assert_eq!(shown(&view(&shell).await), [C, A, B, HOME]);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_ordinary_edit_keeps_the_undo_record() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+    let token = remove(&shell, &id, A, B).await;
+
+    add_signature(&shell, &id, HOME, "XYZ-789").await;
+
+    shell.undo(id.clone(), token).await.unwrap();
     assert_eq!(shown(&view(&shell).await), [C, A, B, HOME]);
     shell.shutdown().await;
 }
@@ -359,10 +372,10 @@ async fn a_token_works_only_with_the_map_it_was_given_for() {
     shell.set_active_map(id.clone()).await.unwrap();
     let token = remove(&shell, &id, A, B).await;
 
-    let refused = shell.undo_removal(other, token).await.unwrap_err();
+    let refused = shell.undo(other, token).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidArgument);
 
-    shell.undo_removal(id.clone(), token).await.unwrap();
+    shell.undo(id.clone(), token).await.unwrap();
     assert_eq!(shown(&view(&shell).await), [C, A, B, HOME]);
     shell.shutdown().await;
 }
@@ -375,7 +388,7 @@ async fn closing_the_toast_stops_its_token_working() {
 
     shell.forget_undo(id.clone(), token).await.unwrap();
 
-    let refused = shell.undo_removal(id.clone(), token).await.unwrap_err();
+    let refused = shell.undo(id.clone(), token).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidArgument);
     assert_eq!(shown(&view(&shell).await), [A, HOME]);
     shell.shutdown().await;
@@ -390,7 +403,7 @@ async fn closing_an_older_toast_keeps_the_newer_record() {
 
     shell.forget_undo(id.clone(), older).await.unwrap();
 
-    shell.undo_removal(id.clone(), newer).await.unwrap();
+    shell.undo(id.clone(), newer).await.unwrap();
     assert_eq!(shown(&view(&shell).await), [A, B, HOME]);
     shell.shutdown().await;
 }
