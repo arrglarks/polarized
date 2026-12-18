@@ -26,8 +26,6 @@
     onError: (e: unknown) => void;
   } = $props();
 
-  let saving = $state(false);
-
   const changed = $derived(eveScoutImport ? switchText(eveScoutImport, clock.now) : null);
   const pushedOn = () => eveScoutImport?.on ?? true;
 
@@ -41,9 +39,7 @@
       ask();
       return;
     }
-    saving = true;
     await switchAtOnce(checkbox, pushedOn, () => commands.setEveScoutImport(map.map_id, true), onError);
-    saving = false;
   }
 </script>
 
@@ -74,7 +70,7 @@
             <input
               type="checkbox"
               checked={pushedOn()}
-              disabled={eveScoutImport === null || saving}
+              disabled={eveScoutImport === null}
               onchange={(e) => change(e.currentTarget, ask)}
             />
             Import EVE-Scout connections
