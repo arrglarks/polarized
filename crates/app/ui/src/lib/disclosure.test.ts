@@ -101,4 +101,40 @@ describe("Disclosure", () => {
     new Disclosure(window).toggle();
     expect(commit).toHaveBeenCalledOnce();
   });
+  test("a field whose commit fails on closing keeps the menu open with its error", async () => {
+    const window = new OnlyOne();
+    const menu = new Disclosure(window);
+    menu.onClosing(() => Promise.resolve(false));
+    menu.toggle();
+    menu.close();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(menu.open).toBe(true);
+  });
+
+  test("a field whose commit succeeds on closing lets the menu close once it lands", async () => {
+    const menu = new Disclosure(new OnlyOne());
+    let land!: (ok: boolean) => void;
+    menu.onClosing(() => new Promise<boolean>((r) => (land = r)));
+    menu.toggle();
+    menu.close();
+    menu.close(); // a second close while the commit runs waits for the same one
+    land(true);
+    await vi.waitFor(() => expect(menu.open).toBe(false));
+  });
+
+  test("a menu kept open by a failed commit still counts as the open one", async () => {
+    const window = new OnlyOne();
+    const map = new Disclosure(window);
+    map.onClosing(() => Promise.resolve(false));
+    map.toggle();
+    map.close();
+    await vi.waitFor(() => expect(map.open).toBe(true));
+    const peers = new Disclosure(window);
+    peers.toggle();
+    // Opening Peers asks Map to close again: its commit fails again, so it stays.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(map.open).toBe(true);
+  });
 });

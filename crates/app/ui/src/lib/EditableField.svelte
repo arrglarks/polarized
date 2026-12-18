@@ -52,9 +52,10 @@
     editing = field.editing;
   });
 
-  // A closing surface (a menu) commits the field first (rule 5).
+  // A closing surface (a menu) commits the field first, and stays open
+  // with the error if that fails (rule 5).
   const surface = closingSurface();
-  $effect(() => surface?.onClosing(() => void field.commit()));
+  $effect(() => surface?.onClosing(() => (field.editing ? field.commit() : undefined)));
 
   const describedBy = $derived(
     [field.peerValue !== null && `${id}-peer`, field.failure !== null && `${id}-error`]
