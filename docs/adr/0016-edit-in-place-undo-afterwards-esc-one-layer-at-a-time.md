@@ -1,0 +1,105 @@
+# The UI edits in place, undoes rather than asks, and handles Esc one layer at a time
+
+The [inventory of edit surfaces](https://github.com/arrglarks/polarized/issues/276) found 15 surfaces that each commit in their own way. Panels held drafts behind Save buttons, so Save overwrote a peer's newer edit, and a draft was dropped without a word when the selection changed. The only undo was the one after a cascade removal, while some actions that can't be undone ran without asking. One window-wide Esc handler served the whole UI, and nothing outside the dialogs managed focus. This ADR sets one set of rules for every edit surface. They follow the desktop and accessibility conventions in [Research: desktop and accessibility conventions for committing and cancelling edits](https://github.com/arrglarks/polarized/issues/277): a modeless surface applies a change at once, a frequent action that can be undone gets undo and no confirmation, and Esc closes and gives focus back to whatever opened it. The decisions are [when an edit applies](https://github.com/arrglarks/polarized/issues/278), [undo or confirm](https://github.com/arrglarks/polarized/issues/279), [Enter, Esc and focus](https://github.com/arrglarks/polarized/issues/280), [button roles, styles and labels](https://github.com/arrglarks/polarized/issues/281), [the exceptions](https://github.com/arrglarks/polarized/issues/300) and [reaching a connection by keyboard](https://github.com/arrglarks/polarized/issues/301). A surface follows these rules unless it is listed under **Exceptions**. [Spec: consistent editing interactions](https://github.com/arrglarks/polarized/issues/314) lists what changes on each surface and what each shared component does.
+
+## Terms
+
+These are interaction terms, not domain words, so they are defined here and not in `GLOSSARY.md`.
+
+- **Edit surface:** anything that changes the map, a setting or the app's state when you act on it: panels, dialogs, menus, searches that commit a choice, signature prompts and confirmations. Things that only show information, and controls that only move the view (unfolding a group, Fold), are not edit surfaces.
+- **Edit in place:** a control on a modeless surface (a panel or menu) that applies its change by itself, with no Save.
+- **Staged form:** a boxed set of fields on a modeless surface that applies nothing until its verb button is pressed.
+- **Action argument:** a control that only picks what an action button acts on. It belongs to that action and is never written on its own.
+- **Layer:** one level that Esc can handle. From the inside out: a field; a staged form or follow-up question; a menu, panel or dialog.
+- **Follow-up question:** a question attached to the control that started an action, asked before the action goes ahead. An **inline confirmation** is one kind of follow-up question: it asks whether to go ahead with a destructive action.
+- **Undo toast:** the toast that offers to undo your latest undoable action. *Undo* means only this.
+- **Focus fallback:** where focus goes when the focused element disappears (rule 21).
+- **Connections section:** the System panel's list of the connections at the selected system.
+- **Primary, plain, danger, link:** the four button styles (rule 24). **Chip** and **list option:** the two styles for a choice (rule 31).
+
+## Rules
+
+### When an edit applies
+
+1. **Edit in place is the default.** On a panel or menu, selects, chips and buttons apply when you use them. A single-line field commits when you press Enter or leave it, and Esc puts the old value back. Each commit writes only its own field. Panels and menus have no Save or Set buttons.
+2. **A modal dialog is only for an action that needs several inputs before anything can be written and isn't about the selected item.** Join and Create are dialogs. Rename is a field.
+3. **A staged form is the only allowed mix** of a commit button and edit in place on one surface. It is used only to create something whose fields must be set together (Add signature). It sits in a box, applies nothing until its verb is pressed, has a Cancel, and refuses an ID the system already has. Once the item exists, its fields are edited in place.
+4. **An action argument doesn't count as mixing.** It is drawn as one unit with its button and is cleared when its options change.
+5. **Leaving a field commits it**, however it is left: Tab, a click elsewhere, closing the panel or menu, its row being removed, or another form opening. A failed commit leaves the field open with what you typed and the error. A draft is never dropped.
+6. **A selection change you didn't make** (your character jumping) moves the Rust selection at once, so pastes go to the system you're in. The panel waits to swap until the field being edited commits or is cancelled.
+7. **A peer's change to a value you're editing** shows as a note on the field, with a way to take their value. Your text stays. If you commit, your value wins. A field you aren't editing always shows the latest pushed value, so nothing holds a copy taken when the panel opened.
+8. **A chip clicked over typed text** replaces the text and commits once with the chip's value.
+9. **A refused at-once change** puts the control back to the last pushed value and shows the error in a notice.
+
+### Undo afterwards or ask first
+
+10. **A destructive action gets undo afterwards, and no confirmation.** It asks first only when at least one of these holds:
+    - (a) the app can't undo it, and redoing it costs effort outside the map: a new invite, an SSO login, a gate check;
+    - (b) you can't see what it takes until it runs: a cascade removal, which keeps its preview **and** gets undo afterwards;
+    - (c) it changes every member's map at once and isn't a routine map edit: switching off the EVE-Scout import;
+    - (d) it reveals something to peers that can't be taken back: letting two maps link your characters.
+11. **Not destructive, so neither undo nor a confirmation:** toggles and clears you can redo in the same place, overwrites from a paste (newer scan data is meant to win), and dismissals.
+12. **One undo slot.** Rust holds one undo, for your latest undoable action. A newer undoable action replaces it, and its toast replaces the old toast. An ordinary edit doesn't end it. Switching map ends it.
+13. **An undo puts back only what the action wrote and is still as the action left it.** Anything written since, by you or a peer, stays. One action is one undo, however much it wrote. Only the member who acted can undo, on that installation, and peers see no toast. This is the rule of ADR 0011, extended to every undoable action.
+14. **The undo toast** lasts 15 s and pauses while the pointer is over it or focus is inside it. It is announced through a live region and never takes focus when it appears. When it closes, the undo record is dropped.
+15. **A follow-up question is inline, never modal.** It is attached to the control that started it, doesn't block the rest of the app, and waits for an answer. Leaving it by Tab or click neither confirms nor cancels it. It closes when you answer it, when its control disappears, or when another follow-up question opens (both count as Cancel). Only one is open at a time.
+
+### Esc, Enter and focus
+
+16. **Esc handles the innermost layer, one per press.** A layer handles Esc only while focus is inside it, and then marks the key as handled. In a field you've changed, Esc puts the old value back and keeps focus there. In a field you haven't changed, Esc passes up. No Esc handler listens on the whole window.
+17. **Esc closes a panel or menu**, like its ×. Closing a System panel deselects. Closing a Connection panel brings back its system's panel and keeps the selection.
+18. **Menus are disclosures.** They open on click, keep focus on the toggle, and don't trap focus. Esc or a click outside closes them. Opening one menu closes the others.
+19. **Enter or Space on a focused card does what a click does.** After Enter commits a single-line field, focus stays in it. In a dialog, Enter in a single-line field submits. In a staged form, Enter presses its verb, and its fields never commit one at a time. A follow-up question opens with focus on Cancel and has no default button.
+20. **A running command can't be cancelled from its dialog.** Its Cancel is disabled and Esc is ignored until the command succeeds or fails.
+21. **Focus never falls to `body`.** When the focused element disappears or a surface closes, focus goes, in order of preference:
+    1. for an item removed from a list, to the next item, the previous one, or the list's container or heading;
+    2. for a closed surface, to the control that opened it;
+    3. if that control is gone, to its nearest surviving container: a menu's toggle, or for a panel its card or else the canvas.
+
+    Our code restores focus explicitly and doesn't rely on `<dialog>` doing it, because WebKitGTK and WKWebView aren't known to.
+22. **One filter guards every window-wide shortcut.** A window shortcut is ignored when its target is a field (`input`, `textarea`, `select` or contenteditable), sits inside `.nokey`, or a modal dialog is open, or an earlier handler has marked the key as handled. `.nokey` is the one marker, the class Svelte Flow already respects.
+23. **Cmd+Z (macOS) or Ctrl+Z presses the undo toast's Undo** while the toast shows, through that filter. In a text field it stays the field's own undo. There is no redo.
+
+### Buttons and labels
+
+24. **Four button styles, all defined in `app.css`.** **Primary** completes the surface's task. **Plain** is the default. **Danger** starts an action that removes something from the map or ends your membership. **Link** is text only, for going somewhere or a small fix inside a sentence.
+25. **At most one primary per surface**, and only where something is committed: a dialog's or staged form's verb, or an empty screen's main action. Panels and menus have none. A destructive button is never primary.
+26. **Danger marks the button that starts a destructive action.** It is never a status report, a reversible toggle or the safe choice in a follow-up question. Focus never starts on a danger button.
+27. **A label is a verb that names the result**, in sentence case. OK, Yes, No and Save aren't used. Each action has one wording everywhere. An icon button has an `aria-label` made of a verb and an object.
+28. **Cancel means abandoning without applying anything.** It appears only in dialogs, staged forms, follow-up questions and the login wait. Modeless surfaces close with ×, labelled "Close".
+29. **"…" means the button asks for more before anything happens**: it opens a dialog or a follow-up question. The only other use is a busy label ("Joining…"), shown only for commands that go over the network or wait on a person. A local map edit only disables its button until the change lands.
+30. **Buttons run safe-first**: Cancel or the safe choice first, the verb last on the trailing side, on every OS.
+31. **A choice isn't an action button.** Options are labelled with their own name and no verb, as a **chip** or a **list option**. The verb goes in the heading or question around them.
+32. **Unavailable actions:** hide an action that doesn't apply in the current state. Disable one that applies but is blocked for now, and give the reason in text tied to it, not just a `title`.
+
+### Reaching a connection
+
+33. **Connection lines stay out of Tab order.** A keyboard user reaches a connection through the **Connections section** of the System panel, which lists every connection at the selected system. Hovering or focusing a row outlines the line, as signature rows do.
+34. **Opening a Connection panel from a row moves focus to its heading**, and closing it returns focus to that row. Following "In X" lands focus on the same connection's row in X's panel, so a chain can be walked system → connection → system. Opening one with the pointer doesn't move focus.
+
+## Exceptions
+
+Each is a surface that departs from a rule above, with its reason.
+
+- **× and Remove on a signature may open a cascade removal's question without "…"** (rule 29). Whether removing a signature cascades depends on the map, not on the button, and × can't carry "…". Both ways end in undo, so the surprise costs nothing. ([Decide: which surfaces keep their own pattern, and why](https://github.com/arrglarks/polarized/issues/300))
+- **An open native popup handles its own keys** (rules 16 and 19). While a native `<select>` dropdown or the date-and-time picker is open, Enter and Esc belong to it. First seen commits when you leave the whole field, not when you move between its parts. ([#300](https://github.com/arrglarks/polarized/issues/300))
+- **Notes commits when you leave it and on Cmd/Ctrl+Enter, not on Enter** (rules 1 and 19), because Enter adds a line. ([Decide: what Enter, Esc and focus do during an edit](https://github.com/arrglarks/polarized/issues/280))
+- **Enter in Join's invite box adds a line, and Cmd/Ctrl+Enter submits** (rule 19), because Enter adds a line there, as in Notes. ([#280](https://github.com/arrglarks/polarized/issues/280))
+- **Enter in PolicyPicker's name box presses its Add, not the dialog's Create** (rule 19), because the box is an action argument with its own button. ([#280](https://github.com/arrglarks/polarized/issues/280))
+- **Login's Cancel works while its command runs** (rule 20), because `cancel_login` really stops the login. ([#280](https://github.com/arrglarks/polarized/issues/280))
+
+## Considered options
+
+- **Keep drafts behind Save on panels** (as before): a draft is a copy taken when the panel opened, so Save overwrites a peer's newer edit, and a draft has to be either kept across selection changes or dropped. Committing each field on its own, with a peer note while you edit, removes both.
+- **Confirm every destructive action first:** people learn to answer a frequent question without thinking, so it doesn't catch the mistake it is there for. Undo is, so asking is kept for the four reasons in rule 10.
+- **Modal confirmations** (as Leave was): a modal blocks the whole app and takes you out of context for a question about one control. An inline question keeps the context in view and follows the same focus rules as every other surface.
+- **One window-wide Esc** (as RemovalBar had): it fired while a field had focus and couldn't tell which layer the user meant. Per-layer handlers only act where focus is.
+- **Focusable connection lines:** Svelte Flow renders every line before every card, so every line on the map would come in Tab order ahead of the first card.
+
+## Consequences
+
+- **Rust gains undo** for deleting an unclaimed signature, Collapsed, Mass reduced and Mass critical, Keep on a conflict that isn't founding, and Unpin when it takes the system off the view. Each keeps an in-memory record like the cascade removal's (ADR 0011). ADR 0011's record was dropped by a newer removal; it is now dropped by any newer undoable action.
+- Label and Notes are no longer saved together, and Leave stops being a dialog.
+- "Undo EOL" is renamed "Clear EOL", so *undo* only means the undo toast. `GLOSSARY.md`'s **EOL report** says the same.
+- The shared components (editable field, staged form box, action with its argument, follow-up question, undo toast, dialog shell, disclosure menu, notice, button styles, choice styles and focus ring) take their look from variant B of [Prototype: the shared edit components](https://github.com/arrglarks/polarized/issues/299). The spec says what each one does.
+- What gets written to the map document doesn't change. Staging several edits into one Automerge change was ruled out of scope.

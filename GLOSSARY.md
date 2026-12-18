@@ -114,7 +114,7 @@ The second stage of end of life, when a wormhole has one hour or less left. An E
 _Avoid_: Critical (that is a mass state)
 
 **EOL report**:
-A member's report that a wormhole was at EOL 4h or EOL 1h when they saw it, or an imported connection's source reporting EOL 4h. It sets how long the wormhole has left, its stage's four hours or one hour from the report, in place of the estimate from first seen, whatever its hole type. A wormhole or signature has at most one: a newer report replaces it, whatever its stage. Undoing it puts the wormhole back on its estimate.
+A member's report that a wormhole was at EOL 4h or EOL 1h when they saw it, or an imported connection's source reporting EOL 4h. It sets how long the wormhole has left, its stage's four hours or one hour from the report, in place of the estimate from first seen, whatever its hole type. A wormhole or signature has at most one: a newer report replaces it, whatever its stage. Clearing it puts the wormhole back on its estimate.
 _Avoid_: EOL 1h report and EOL 4h report as separate things, EOL as a flag apart from how long the wormhole has left
 
 **Mass reduced**:
