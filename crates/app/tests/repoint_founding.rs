@@ -8,7 +8,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    ConnectionPick, LeadsTo, MapView, Notice, RepointPreview, ScanGroup, SignatureGroup, UiMapId,
+    ConnectionPick, LeadsTo, MapView, Notice, RemovalChoice, RepointPreview, ScanGroup,
+    SignatureGroup, UiMapId,
 };
 use polarized_app::{Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -135,7 +136,10 @@ async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
     );
     assert!(shown(&v).contains(&B), "nothing written yet");
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
 
     let v = view(&shell).await;
     assert!(v.removal.is_none());
@@ -189,7 +193,10 @@ async fn choosing_unknown_previews_then_brings_the_unknown_system_back() {
     );
     assert_eq!(preview.connection, founded(B));
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
 
     let v = view(&shell).await;
     assert_eq!(v.unknowns.len(), 1);

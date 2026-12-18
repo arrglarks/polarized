@@ -41,9 +41,20 @@ appTest("a signature is claimed from the prompt and the Sig picker", "claims", a
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   await app.shot("prompt");
 
-  await (await asking.$("button=ABC-123")).click();
+  // Claimed from the keyboard: the candidate is a list option labelled
+  // with the ID alone. With no other prompt left, focus lands on the canvas
+  // and never on `body` (#321, rule 21).
+  const option = await asking.$(
+    `.//*[@role="listbox"]//button[@role="option"][normalize-space(.)="ABC-123"]`,
+  );
+  await browser.execute((el) => el.focus(), option);
+  await browser.keys("Enter");
   await asking.waitForExist({ reverse: true, timeoutMsg: "the prompt stayed after the pick" });
   await waitForGhosts(browser, []);
+  await browser.waitUntil(
+    async () => (await browser.execute(() => document.activeElement?.id)) === "map-canvas",
+    { timeoutMsg: "focus didn't land on the canvas after the claim" },
+  );
 
   // The Connection panel shows the claim; "none" un-claims it.
   await fitView(browser);

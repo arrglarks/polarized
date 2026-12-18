@@ -1,0 +1,191 @@
+import { describe, expect, test } from "vitest";
+import { FocusFallback, fallbackTarget, type FocusPage } from "./focusFallback";
+
+/** A stand-in for the few DOM properties the fallback reads. */
+interface FakeElement {
+  name: string;
+  isConnected: boolean;
+  children: FakeElement[];
+  focus(): void;
+  contains(other: unknown): boolean;
+}
+
+function el(name: string, page?: FakePage, ...children: FakeElement[]): FakeElement {
+  const element: FakeElement = {
+    name,
+    isConnected: true,
+    children,
+    focus() {
+      if (page) page.activeElement = element;
+    },
+    contains(other) {
+      return other === element || children.some((c) => c.contains(other));
+    },
+  };
+  return element;
+}
+
+type FakePage = { activeElement: FakeElement | null; body: FakeElement } & FocusPage;
+
+function page(): FakePage {
+  const body = el("body");
+  const p = { activeElement: body, body } as FakePage;
+  return p;
+}
+
+function gone(element: FakeElement) {
+  element.isConnected = false;
+}
+
+describe("fallbackTarget follows rule 21's order", () => {
+  const all = () => ({
+    next: el("next"),
+    previous: el("previous"),
+    container: el("container"),
+    opener: el("opener"),
+    openerContainer: el("opener's container"),
+  });
+
+  test("the next item comes first", () => {
+    const places = all();
+    expect(fallbackTarget(places)).toBe(places.next);
+  });
+
+  test("then the previous item", () => {
+    const places = all();
+    gone(places.next);
+    expect(fallbackTarget(places)).toBe(places.previous);
+  });
+
+  test("then the list's container or heading", () => {
+    const places = all();
+    gone(places.next);
+    gone(places.previous);
+    expect(fallbackTarget(places)).toBe(places.container);
+  });
+
+  test("then the control that opened the surface", () => {
+    const places = all();
+    gone(places.next);
+    gone(places.previous);
+    gone(places.container);
+    expect(fallbackTarget(places)).toBe(places.opener);
+  });
+
+  test("then the opener's nearest surviving container", () => {
+    const places = all();
+    gone(places.next);
+    gone(places.previous);
+    gone(places.container);
+    gone(places.opener);
+    expect(fallbackTarget(places)).toBe(places.openerContainer);
+  });
+
+  test("places that were never there are skipped", () => {
+    const canvas = el("canvas");
+    expect(fallbackTarget({ next: null, openerContainer: canvas })).toBe(canvas);
+  });
+
+  test("with nowhere left it gives nothing", () => {
+    const places = { next: el("next") };
+    gone(places.next);
+    expect(fallbackTarget(places)).toBeUndefined();
+  });
+});
+
+describe("FocusFallback", () => {
+  test("when the focused item disappears, focus goes to the fallback", () => {
+    const p = page();
+    const button = el("claim", p);
+    const item = el("prompt", p, button);
+    const next = el("next prompt", p);
+    const fallback = new FocusFallback(p);
+    button.focus();
+
+    fallback.leaving(item, { next });
+    gone(item);
+    p.activeElement = p.body;
+    fallback.settle();
+
+    expect(p.activeElement).toBe(next);
+  });
+
+  test("while the item is still there, nothing moves and the plan waits", () => {
+    const p = page();
+    const item = el("prompt", p);
+    const next = el("next prompt", p);
+    const fallback = new FocusFallback(p);
+    item.focus();
+
+    fallback.leaving(item, { next });
+    fallback.settle();
+    expect(p.activeElement).toBe(item);
+
+    gone(item);
+    p.activeElement = p.body;
+    fallback.settle();
+    expect(p.activeElement).toBe(next);
+  });
+
+  test("an item that didn't have focus moves nothing when it goes", () => {
+    const p = page();
+    const item = el("prompt", p);
+    const next = el("next prompt", p);
+    const fallback = new FocusFallback(p);
+
+    fallback.leaving(item, { next });
+    gone(item);
+    fallback.settle();
+
+    expect(p.activeElement).toBe(p.body);
+  });
+
+  test("focus the user has moved elsewhere meanwhile is left alone", () => {
+    const p = page();
+    const item = el("prompt", p);
+    const next = el("next prompt", p);
+    const field = el("a field", p);
+    const fallback = new FocusFallback(p);
+    item.focus();
+
+    fallback.leaving(item, { next });
+    field.focus();
+    gone(item);
+    fallback.settle();
+
+    expect(p.activeElement).toBe(field);
+  });
+
+  test("a cancelled plan moves nothing, as when the action failed", () => {
+    const p = page();
+    const item = el("prompt", p);
+    const next = el("next prompt", p);
+    const fallback = new FocusFallback(p);
+    item.focus();
+
+    fallback.leaving(item, { next });
+    fallback.cancel();
+    gone(item);
+    p.activeElement = p.body;
+    fallback.settle();
+
+    expect(p.activeElement).toBe(p.body);
+  });
+
+  test("a plan is used once", () => {
+    const p = page();
+    const item = el("prompt", p);
+    const next = el("next prompt", p);
+    const fallback = new FocusFallback(p);
+    item.focus();
+    fallback.leaving(item, { next });
+    gone(item);
+    p.activeElement = p.body;
+    fallback.settle();
+
+    p.activeElement = p.body;
+    fallback.settle();
+
+    expect(p.activeElement).toBe(p.body);
+  });
+});

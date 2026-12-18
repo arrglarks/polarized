@@ -45,6 +45,7 @@
   import PresenceList from "./PresenceList.svelte";
   import RemovalBar from "./RemovalBar.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
+  import { CANVAS_ID } from "./focusFallback";
   import { subscribe } from "./topic";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
@@ -351,7 +352,8 @@
     </div>
   </div>
 
-  <div class="canvas">
+  <!-- Focus lands here from code only, when nowhere nearer is left (rule 21). -->
+  <div class="canvas" id={CANVAS_ID} tabindex="-1" role="region" aria-label="Map">
     {#if view.removal}
       <RemovalBar
         mapId={view.map_id}
@@ -544,7 +546,6 @@
     position: relative;
     min-height: 0;
   }
-
   /* "Fold Thera's N dead ends", one per hub unfolded on this screen. */
   .folds {
     position: absolute;

@@ -6,7 +6,9 @@ use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use polarized_app::topic::{MapView, RemovalPreview, ScanGroup, SignatureGroup, UiMapId};
+use polarized_app::topic::{
+    MapView, RemovalChoice, RemovalPreview, ScanGroup, SignatureGroup, UiMapId,
+};
 use polarized_app::{Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -156,7 +158,10 @@ async fn remove_deletes_only_the_removed_signature_and_keeps_the_far_end_in_a_lo
         "a loop takes only the connection"
     );
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
 
     let after = view(&shell).await;
     assert_eq!(after.removal, None);
@@ -188,7 +193,10 @@ async fn with_no_home_reached_the_removed_signatures_system_is_the_anchor() {
     assert_eq!((preview.from, preview.to), (C, B));
     assert_eq!(preview.systems, vec![B]);
 
-    shell.confirm_removal(id.clone()).await.unwrap();
+    shell
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .await
+        .unwrap();
     let after = view(&shell).await;
     assert!(shown(&after).contains(&C), "the anchor stays, as an island");
     assert!(!shown(&after).contains(&B));

@@ -1,0 +1,99 @@
+// The focus fallback (ADR 0016 rule 21, spec #316 §2.4): focus never falls
+// to `body`. When the focused element disappears or a surface closes, focus
+// goes to the first of these places still on the page.
+//
+// It reads only a few properties, so it can be tested with plain objects.
+
+/** Somewhere focus can go. */
+export interface Focusable {
+  readonly isConnected: boolean;
+  focus(options?: FocusOptions): void;
+}
+
+/** An element that is about to leave, and may hold focus. */
+export interface Leaving extends Focusable {
+  contains(other: unknown): boolean;
+}
+
+/** The page the fallback watches: `document` in the app. */
+export interface FocusPage {
+  readonly activeElement: unknown;
+  readonly body: unknown;
+}
+
+type Place = Focusable | null | undefined;
+
+/** The id of the map canvas, the fallback of last resort. */
+export const CANVAS_ID = "map-canvas";
+
+/**
+ * The last place focus can go: the map canvas, or else the main area when
+ * no map is showing. Both take focus from code only (`tabindex="-1"`).
+ */
+export function canvas(): HTMLElement | null {
+  return document.getElementById(CANVAS_ID) ?? document.querySelector("main");
+}
+
+/**
+ * Where focus may go, in rule 21's order. Leave out any that don't apply.
+ * For an item removed from a list: `next`, `previous`, then the list's
+ * `container` or heading. For a closed surface: the `opener`, then the
+ * opener's nearest surviving container (a menu's toggle, a panel's card,
+ * or the canvas).
+ */
+export interface Places {
+  next?: Place;
+  previous?: Place;
+  container?: Place;
+  opener?: Place;
+  openerContainer?: Place;
+}
+
+/** The first of `places`, in rule 21's order, still on the page. */
+export function fallbackTarget(places: Places): Focusable | undefined {
+  const order = [
+    places.next,
+    places.previous,
+    places.container,
+    places.opener,
+    places.openerContainer,
+  ];
+  return order.find((p): p is Focusable => !!p && p.isConnected);
+}
+
+/**
+ * Moves focus to the fallback once a focused element has gone. Call
+ * `leaving` before the action that may remove the element, then `settle`
+ * after each DOM update. Focus moves only if the element had focus when it
+ * left and focus has since fallen to `body`; `cancel` drops the plan, as
+ * when the action failed and the element stays.
+ */
+export class FocusFallback {
+  private plan: { origin: Leaving; places: Places } | null = null;
+
+  constructor(private readonly page: FocusPage = document) {}
+
+  /** `origin` may be about to go; plans where focus goes if it had it. */
+  leaving(origin: Leaving, places: Places) {
+    this.plan = origin.contains(this.page.activeElement) ? { origin, places } : null;
+  }
+
+  /** After a DOM update: moves focus if the planned-for element has gone. */
+  settle() {
+    const plan = this.plan;
+    if (!plan || plan.origin.isConnected) return;
+    this.plan = null;
+    if (!this.lost()) return;
+    fallbackTarget(plan.places)?.focus();
+  }
+
+  cancel() {
+    this.plan = null;
+  }
+
+  /** Focus is nowhere: on `body`, or on nothing. */
+  private lost(): boolean {
+    const active = this.page.activeElement;
+    return active === null || active === this.page.body;
+  }
+}

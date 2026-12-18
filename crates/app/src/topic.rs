@@ -1015,6 +1015,20 @@ pub struct KeepChoice {
     pub kept: Option<u32>,
 }
 
+/// The alternative a confirmed cascade removal takes (spec #316 §3.5): what
+/// the question's chosen chip names. Rust confirms exactly this one, and
+/// refuses it, writing nothing, if the map no longer offers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+pub enum RemovalChoice {
+    /// The removal as previewed when there is nothing to choose. On a
+    /// paste's offer, the same as `Paste("All")`.
+    Remove,
+    /// "Keep ‹A›": neither end reaches a home, and this end stays.
+    Keep(u32),
+    /// A paste's offer: "All missing" or "Only the N taking no systems".
+    Paste(PasteScope),
+}
+
 /// What a system's card shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct SystemCard {
