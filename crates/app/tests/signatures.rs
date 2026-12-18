@@ -406,6 +406,42 @@ async fn signatures_edited_by_hand_survive_a_restart() {
     reopened.shutdown().await;
 }
 
+#[tokio::test]
+async fn adding_a_signature_the_system_already_has_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = with_map(tmp.path()).await;
+    let add = |sig: &str, group, name: Option<&str>| {
+        shell.add_signature(
+            id.clone(),
+            J123555,
+            sig.into(),
+            ScanGroup::Signature,
+            group,
+            name.map(String::from),
+        )
+    };
+
+    add("ABC-123", SignatureGroup::Data, Some("Ruined Site"))
+        .await
+        .unwrap();
+    let before = card(&shell, J123555).await.signatures;
+
+    let err = add(" abc-123 ", SignatureGroup::Gas, Some("Reservoir"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::InvalidArgument);
+    assert_eq!(
+        err.message,
+        "J123555 already has ABC-123. Edit it on its row."
+    );
+    assert_eq!(
+        card(&shell, J123555).await.signatures,
+        before,
+        "kept as it was"
+    );
+    shell.shutdown().await;
+}
+
 /// A shell with an active map whose only home is J123555, connected to
 /// J105443, with the full scan pasted into J123555.
 async fn with_connection(dir: &Path) -> (Shell<Recorder>, UiMapId, String) {

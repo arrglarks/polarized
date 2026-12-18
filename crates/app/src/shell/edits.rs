@@ -99,6 +99,38 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Adds signature `sig_id` to `system` by hand. A blank name is none.
+    /// An ID the system already has is refused, as the add form can't
+    /// overwrite a row (#339).
+    pub async fn add_signature(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+        scan_group: topic::ScanGroup,
+        group: topic::SignatureGroup,
+        name: Option<String>,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = args::known_system(system)?;
+        let sig_id = SigId::parse(sig_id.trim())?;
+        let name = args::blank_to_none(name);
+        let added = member
+            .add_signature(system, sig_id, scan_group.into(), group.into(), name, now())
+            .await?;
+        if added {
+            Ok(())
+        } else {
+            Err(CommandError::new(
+                ErrorKind::InvalidArgument,
+                format!(
+                    "{} already has {sig_id}. Edit it on its row.",
+                    map_view::system_name(system)
+                ),
+            ))
+        }
+    }
+
     /// Adds signature `sig_id` to `system` by hand, or sets the scan group,
     /// group and name of the one it has. A blank name clears it.
     pub async fn set_signature(
