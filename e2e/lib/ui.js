@@ -231,7 +231,7 @@ export async function openLeadsTo(browser, sig) {
 /** Names the system a signature leads to from its row's "Leads to". */
 export async function leadToFromRow(browser, sig, system) {
   const row = await openLeadsTo(browser, sig);
-  await searchAndPick(browser, "Leads to which system?", system, row);
+  await searchAndPick(browser, "Leads to", system, row);
   return row;
 }
 
