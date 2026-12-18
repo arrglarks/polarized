@@ -10,7 +10,7 @@ use super::*;
 
 /// Connection `id` as an undo toast names it: its ends' names, "Jita →
 /// J123456".
-fn hole_name(id: ConnectionId) -> String {
+fn connection_name(id: ConnectionId) -> String {
     format!(
         "{} → {}",
         map_view::system_name(id.low()),
@@ -321,7 +321,7 @@ impl<S: Sink> Shell<S> {
         let id = args::connection_id(&connection)?;
         let written = member.report_mass(id, mass.into(), now()).await?;
         let action = UndoAction::ReportedMass {
-            hole: hole_name(id),
+            reported_on: connection_name(id),
             mass,
         };
         self.keep_report_for_undo(&member, action, written);
@@ -588,7 +588,7 @@ impl<S: Sink> Shell<S> {
             .report_signature_mass(key, mass.into(), now())
             .await?;
         let action = UndoAction::ReportedMass {
-            hole: key.sig_id.to_string(),
+            reported_on: key.sig_id.to_string(),
             mass,
         };
         self.keep_report_for_undo(&member, action, written);
@@ -605,7 +605,7 @@ impl<S: Sink> Shell<S> {
         let id = args::connection_id(&connection)?;
         let written = member.mark_collapsed(id, now()).await?;
         let action = UndoAction::MarkedCollapsed {
-            hole: hole_name(id),
+            connection: connection_name(id),
         };
         self.keep_report_for_undo(&member, action, written);
         Ok(())

@@ -1661,16 +1661,17 @@ export type UndoAction =
  */
 { kind: "DeletedSignatures"; sig_ids: string[] } | 
 /**
- *  Mass reduced or Mass critical, seen in game (#336), on `hole`: a
- *  connection's ends' names, "Jita → J123456", or a signature's ID for
- *  its wormhole: "Reported Jita → J123456 mass critical".
+ *  Mass reduced or Mass critical, seen in game (#336), `reported_on`
+ *  a connection, by its ends' names ("Jita → J123456"), or on a
+ *  signature's wormhole, by the signature's ID ("ABC-123"): "Reported
+ *  Jita → J123456 mass critical".
  */
-{ kind: "ReportedMass"; hole: string; mass: MassState } | 
+{ kind: "ReportedMass"; reported_on: string; mass: MassState } | 
 /**
- *  Collapsed, seen in game (#336), on connection `hole` ("Jita →
- *  J123456"): "Marked Jita → J123456 collapsed".
+ *  Collapsed, seen in game (#336), on `connection`, by its ends' names
+ *  ("Jita → J123456"): "Marked Jita → J123456 collapsed".
  */
-{ kind: "MarkedCollapsed"; hole: string };
+{ kind: "MarkedCollapsed"; connection: string };
 
 /**
  *  An unknown system: the far side of an unclaimed wormhole signature,

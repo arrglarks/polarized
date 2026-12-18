@@ -126,7 +126,7 @@ async fn reporting_mass_on_a_connection_offers_an_undo_that_clears_it() {
     assert_eq!(
         action,
         UndoAction::ReportedMass {
-            hole: "J105443 → J123555".into(),
+            reported_on: "J105443 → J123555".into(),
             mass: MassState::Critical,
         }
     );
@@ -175,7 +175,7 @@ async fn undoing_collapsed_brings_back_size_and_seen_in_game() {
     assert_eq!(
         action,
         UndoAction::MarkedCollapsed {
-            hole: "J105443 → J123555".into()
+            connection: "J105443 → J123555".into()
         }
     );
     assert_eq!(line(&shell).await.size, None);
@@ -228,7 +228,7 @@ async fn reporting_mass_on_a_signatures_wormhole_offers_an_undo() {
     assert_eq!(
         action,
         UndoAction::ReportedMass {
-            hole: "ABC-123".into(),
+            reported_on: "ABC-123".into(),
             mass: MassState::Critical,
         }
     );

@@ -31,9 +31,9 @@ export function undoText(action: UndoAction): string {
       if (action.sig_ids.length === 1) return `Deleted signature ${action.sig_ids[0]}`;
       return `Deleted ${plural(action.sig_ids.length, "signature")}`;
     case "ReportedMass":
-      return `Reported ${action.hole} mass ${action.mass.toLowerCase()}`;
+      return `Reported ${action.reported_on} mass ${action.mass.toLowerCase()}`;
     case "MarkedCollapsed":
-      return `Marked ${action.hole} collapsed`;
+      return `Marked ${action.connection} collapsed`;
   }
 }
 

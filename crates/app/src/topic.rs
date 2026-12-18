@@ -479,13 +479,14 @@ pub enum UndoAction {
     /// Unclaimed signatures deleted at once, by the × on a row or a paste
     /// offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
     DeletedSignatures { sig_ids: Vec<String> },
-    /// Mass reduced or Mass critical, seen in game (#336), on `hole`: a
-    /// connection's ends' names, "Jita → J123456", or a signature's ID for
-    /// its wormhole: "Reported Jita → J123456 mass critical".
-    ReportedMass { hole: String, mass: MassState },
-    /// Collapsed, seen in game (#336), on connection `hole` ("Jita →
-    /// J123456"): "Marked Jita → J123456 collapsed".
-    MarkedCollapsed { hole: String },
+    /// Mass reduced or Mass critical, seen in game (#336), `reported_on`
+    /// a connection, by its ends' names ("Jita → J123456"), or on a
+    /// signature's wormhole, by the signature's ID ("ABC-123"): "Reported
+    /// Jita → J123456 mass critical".
+    ReportedMass { reported_on: String, mass: MassState },
+    /// Collapsed, seen in game (#336), on `connection`, by its ends' names
+    /// ("Jita → J123456"): "Marked Jita → J123456 collapsed".
+    MarkedCollapsed { connection: String },
 }
 
 /// The corporations and alliances of a gated map's access policy, as the UI
