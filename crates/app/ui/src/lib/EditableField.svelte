@@ -60,6 +60,9 @@
   function focusout(event: FocusEvent) {
     const next = event.relatedTarget as Node | null;
     if (next && wrapper?.contains(next)) return;
+    // The window lost focus (another app, another window): the field keeps
+    // it, and you come back to your edit.
+    if (document.activeElement === input) return;
     field.commit();
   }
 
