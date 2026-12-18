@@ -79,16 +79,26 @@ appTest("the removal question asks in the control's place", "removal-question", 
   await (await aside.$("button=Remove…")).click();
   const again = await aside.$("[role=group]");
   await again.waitForDisplayed();
-  await (await again.$("button=Remove")).click();
+  // From the keyboard: a WebKit pointer press leaves focus on body, so
+  // nothing moves it then.
+  await browser.keys("Tab");
+  await browser.waitUntil(async () => (await focused(browser)).text === "Remove", {
+    timeoutMsg: "Tab from Cancel didn't reach Remove",
+  });
+  await browser.keys("Enter");
   await waitForCardGone(browser, J164417);
   await waitForConnection(browser, JITA, J164417, { gone: true });
   const toast = await browser.$(".toast");
   await waitForText(browser, toast, /Removed 1 system/);
   // The panel it was in is gone: focus goes to the System panel's heading.
-  await browser.waitUntil(async () => (await focused(browser)).text === "Jita", {
-    timeoutMsg: "focus didn't go to the System panel",
-  });
-  assert.equal((await focused(browser)).inToast, false, "focus went to the toast");
+  await browser
+    .waitUntil(async () => (await focused(browser)).text === "Jita", { timeout: 5000 })
+    .catch(() => {});
+  assert.deepEqual(
+    await focused(browser),
+    { text: "Jita", inToast: false, onBody: false },
+    "focus didn't go to the System panel's heading",
+  );
   await app.shot("removed");
 
   // With no home reached, Keep chips choose the end.
@@ -103,7 +113,7 @@ appTest("the removal question asks in the control's place", "removal-question", 
   await keep.waitForDisplayed();
   const verb = await keep.$("button=Remove");
   assert.equal(await verb.isEnabled(), false, "Remove works before an end is kept");
-  const chip = await keep.$("[role=radio]=Keep Amarr");
+  const chip = await keep.$("button=Keep Amarr");
   await chip.click();
   await browser.waitUntil(async () => (await chip.getAttribute("aria-checked")) === "true", {
     timeoutMsg: "the chip never showed as chosen",

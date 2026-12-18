@@ -17,11 +17,11 @@
   the card, the canvas.
 -->
 <script lang="ts">
-  import { untrack, type Snippet } from "svelte";
+  import { onDestroy, untrack, type Snippet } from "svelte";
   import { commands, type RemovalChoice, type RemovalPreview, type RemovalTrigger } from "./bindings";
   import FollowUpQuestion from "./FollowUpQuestion.svelte";
   import { FollowUp } from "./followUp.svelte";
-  import { canvas, firstOf, type Focusable } from "./focusFallback";
+  import { canvas, firstOf, FocusFallback, focusOnceShown, type Focusable } from "./focusFallback";
   import { chosenAlternative, removalQuestion, sameChoice, sameTrigger } from "./removal";
   import { removalHost } from "./removalHost";
   import { RemovalWatch } from "./removalWatch";
@@ -64,13 +64,22 @@
   /** Captured when the question opens. */
   let starterFallback: Focusable | null | undefined = null;
   let ownPanel: HTMLElement | null = null;
-  const after = firstOf(
+  const places = firstOf(
     () => starterFallback,
     () => ownPanel,
     () => host.panel(),
     () => host.card(),
     canvas,
   );
+  // Chosen a frame later: a removal that closes the Connection panel
+  // brings the System panel back only after the push that took it.
+  const rest = new FocusFallback();
+  const after: Focusable = {
+    get isConnected() {
+      return places.isConnected;
+    },
+    focus: () => focusOnceShown(() => places),
+  };
 
   $effect(() => {
     if (preview) shown = preview;
@@ -78,6 +87,10 @@
     if (step === "ask") untrack(open);
     else if (step === "cancel") question.dispose();
   });
+
+  // The push that takes the preview away may take the control too (the
+  // Connection panel of a removed connection): the confirm waits no more.
+  onDestroy(() => watch.seen(false, question));
 
   function open() {
     picked = null;
@@ -102,10 +115,26 @@
 
   async function confirm() {
     if (chosen === null) return;
-    await commands.confirmRemoval(host.mapId, chosen);
-    // The question closes in the push that takes the preview away, so
-    // focus settles on the page as the removal left it.
+    // The control comes back when the question closes, but the removal
+    // may take it a moment later (its panel closes after the push): focus
+    // then goes on down the fallback places.
+    if (place) rest.leaving(place, { opener: after });
+    try {
+      await commands.confirmRemoval(host.mapId, chosen);
+    } catch (e) {
+      rest.cancel();
+      throw e;
+    }
+    // The question closes in the push that takes the preview away.
     await watch.gone();
+    settleForAWhile();
+  }
+
+  /** Watches for the control leaving with focus, for a few frames. */
+  function settleForAWhile(frames = 30) {
+    rest.settle();
+    if (frames > 1) requestAnimationFrame(() => settleForAWhile(frames - 1));
+    else rest.cancel();
   }
 
   /** Cancel, Esc, or the question went with its control: Rust drops the
