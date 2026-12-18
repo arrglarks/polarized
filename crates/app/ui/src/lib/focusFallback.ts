@@ -93,7 +93,37 @@ export class FocusFallback {
 
   /** Focus is nowhere: on `body`, or on nothing. */
   private lost(): boolean {
-    const active = this.page.activeElement;
-    return active === null || active === this.page.body;
+    return lost(this.page);
   }
+}
+
+function lost(page: FocusPage): boolean {
+  return page.activeElement === null || page.activeElement === page.body;
+}
+
+/**
+ * Focuses what `find` returns once it is on the page and can take focus,
+ * trying once a frame for up to `tries` frames. A Svelte Flow card is
+ * hidden until it has been measured, so it can't take focus at once.
+ * Stops early if focus moves anywhere but `body` meanwhile: the user
+ * has put it somewhere.
+ */
+export function focusOnceShown(
+  find: () => Focusable | null | undefined,
+  page: FocusPage = document,
+  frame: (run: () => void) => void = requestAnimationFrame,
+  tries = 30,
+) {
+  const start = page.activeElement;
+  const attempt = (left: number) => {
+    const active = page.activeElement;
+    if (active !== start && !lost(page)) return;
+    const target = find();
+    if (target?.isConnected) {
+      target.focus();
+      if (page.activeElement === target) return;
+    }
+    if (left > 1) frame(() => attempt(left - 1));
+  };
+  frame(() => attempt(tries));
 }
