@@ -9,6 +9,7 @@ import {
   connection,
   createMap,
   fitView,
+  hasClass,
   panel,
   searchAndPick,
   switchTo,
@@ -141,4 +142,66 @@ appTest("the side panel can be resized", "panel-resize", async (app, browser) =>
   const again = await browser.$("aside[aria-label='System Jita']");
   await again.waitForDisplayed();
   assert.ok(Math.abs((await again.getSize()).width - after) <= 1, "the width is kept");
+
+  // Esc during a drag puts the old width back.
+  const newEdge = await browser.$("[role='separator'][aria-label='Resize panel']");
+  await browser
+    .action("pointer")
+    .move({ origin: newEdge })
+    .down()
+    .move({ origin: "pointer", x: -120, y: 0 })
+    .perform(true);
+  await browser.pause(200);
+  assert.ok((await again.getSize()).width > after + 60, "the drag widens the panel");
+  await browser.keys("Escape");
+  await browser.action("pointer").up().perform();
+  await browser.pause(300);
+  assert.ok(
+    Math.abs((await again.getSize()).width - after) <= 1,
+    "Esc puts the width from before the drag back",
+  );
+});
+
+/** The Svelte Flow node ID of the focused element, if it is a card. */
+function focusedCard(browser) {
+  return browser.execute(() => document.activeElement?.closest(".svelte-flow__node")?.dataset.id);
+}
+
+// A keyboard user works the map from its cards (#324): Enter or Space on a
+// focused card does what a click does, and Esc closes its panel. Focus
+// stays on the card throughout.
+appTest("a card opens its panel from the keyboard", "card-keys", async (app, browser) => {
+  await createMap(browser, "Keys");
+  await searchAndPick(browser, "Add a home", "Jita");
+  await searchAndPick(browser, "Pin a system", "Amarr");
+  const jita = await waitForCard(browser, JITA);
+  const amarr = await waitForCard(browser, AMARR);
+
+  await browser.execute((el) => el.focus(), jita);
+  await browser.keys("Enter");
+  const jitaPanel = await browser.$("aside[aria-label='System Jita']");
+  await jitaPanel.waitForDisplayed();
+  assert.equal(await focusedCard(browser), String(JITA), "focus stays on the card");
+  // Rust's push after the selection keeps the card selected.
+  await browser.pause(500);
+  assert.ok(await hasClass(jita, "selected"), "the selection holds after the push");
+  assert.equal(await focusedCard(browser), String(JITA), "the push leaves focus on the card");
+  await app.shot("opened-by-enter");
+
+  await browser.keys("Escape");
+  await jitaPanel.waitForDisplayed({ reverse: true });
+  assert.equal(await focusedCard(browser), String(JITA), "Esc leaves focus on the card");
+
+  await browser.execute((el) => el.focus(), amarr);
+  await browser.keys(" ");
+  await (await browser.$("aside[aria-label='System Amarr']")).waitForDisplayed();
+  assert.equal(await focusedCard(browser), String(AMARR), "Space leaves focus on the card");
+
+  // Opening a panel with the pointer doesn't put focus in it.
+  await jita.click();
+  await jitaPanel.waitForDisplayed();
+  assert.ok(
+    !(await browser.execute(() => !!document.activeElement?.closest("aside"))),
+    "focus isn't moved into the panel",
+  );
 });
