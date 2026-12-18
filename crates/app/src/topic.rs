@@ -966,6 +966,28 @@ pub struct RemovalPreview {
     /// (spec #100 §8): the signature is kept, and Remove points it at the
     /// new system.
     pub repoint: Option<RepointPreview>,
+    /// The control that started it, where the UI asks the question (spec
+    /// #316 §13). The chips' previews keep it.
+    pub trigger: RemovalTrigger,
+}
+
+/// The control that started a cascade removal: its question is attached
+/// there, replacing it (spec #316 §13.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum RemovalTrigger {
+    /// Remove… in the Connection panel of `connection` (as in
+    /// [`ConnectionLine::id`]).
+    Connection { connection: String },
+    /// The × on claimed signature `sig_id`'s row in `system`.
+    Signature { system: u32, sig_id: String },
+    /// Remove in the paste offer of `system`.
+    Paste { system: u32 },
+    /// "Leads to" on founding signature `sig_id`'s row in `system`: another
+    /// system, or Unknown.
+    LeadsTo { system: u32, sig_id: String },
+    /// Keep on conflicted signature `sig_id`'s row in `system`.
+    Conflict { system: u32, sig_id: String },
 }
 
 /// Where a founding signature leads once its removal is confirmed.

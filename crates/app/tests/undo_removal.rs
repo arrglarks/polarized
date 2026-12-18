@@ -325,29 +325,43 @@ async fn setting_the_same_map_active_again_keeps_the_undo_record() {
 }
 
 #[tokio::test]
-async fn a_removal_that_writes_no_mark_keeps_the_undo_record() {
+async fn only_those_taking_no_systems_that_only_deletes_gets_the_deleted_signatures_undo() {
     let tmp = tempfile::tempdir().unwrap();
     // In A, BBB-222 leads to C (a dead end); CCC-333 is unclaimed, so
     // removing only the missing signatures that take no systems marks
-    // nothing.
+    // nothing and only deletes CCC-333.
     let (shell, id) = map(tmp.path(), &[(HOME, A), (A, C), (HOME, B)]).await;
     claim(&shell, &id, A, C, "BBB-222").await;
     add_signature(&shell, &id, A, "CCC-333").await;
-    let token = remove(&shell, &id, HOME, B).await;
+    let older = remove(&shell, &id, HOME, B).await;
+    let before = view(&shell).await;
     let missing = ["BBB-222", "CCC-333"].map(String::from).to_vec();
 
     shell
-        .preview_missing_removal(id.clone(), A, missing, PasteScope::OnlySparing)
+        .remove_signatures(id.clone(), A, missing)
         .await
         .unwrap();
     shell
         .confirm_removal(id.clone(), RemovalChoice::Paste(PasteScope::OnlySparing))
         .await
         .unwrap();
-    assert_eq!(last_token(&shell), token, "no new toast");
+    let (token, action) = last_undoable(&shell);
+    assert_ne!(token, older, "a newer toast");
+    assert_eq!(
+        action,
+        UndoAction::DeletedSignatures {
+            sig_ids: vec!["CCC-333".into()]
+        }
+    );
 
     shell.undo(id.clone(), token).await.unwrap();
-    assert_eq!(shown(&view(&shell).await), [C, A, B, HOME]);
+    assert_eq!(view(&shell).await, before);
+    let refused = shell.undo(id.clone(), older).await.unwrap_err();
+    assert_eq!(
+        refused.kind,
+        ErrorKind::InvalidArgument,
+        "the older record is replaced"
+    );
     shell.shutdown().await;
 }
 

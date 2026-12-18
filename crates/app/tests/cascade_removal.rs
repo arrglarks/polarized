@@ -7,7 +7,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    KeepChoice, MapView, RemovalChoice, RemovalPreview, ScanGroup, SignatureGroup, UiMapId,
+    KeepChoice, MapView, RemovalChoice, RemovalPreview, RemovalTrigger, ScanGroup, SignatureGroup,
+    UiMapId,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -113,6 +114,9 @@ async fn the_preview_shows_what_goes_and_cancel_leaves_the_map_untouched() {
             keep: None,
             paste: None,
             repoint: None,
+            trigger: RemovalTrigger::Connection {
+                connection: link(A, B)
+            },
         })
     );
     // Nothing is written by a preview.

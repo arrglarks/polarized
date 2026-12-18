@@ -8,8 +8,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    MapView, PastePreview, PasteScope, RemovalChoice, RemovalPreview, ScanGroup, SignatureGroup,
-    UiMapId,
+    MapView, PastePreview, PasteScope, RemovalChoice, RemovalPreview, RemovalTrigger, ScanGroup,
+    SignatureGroup, UiMapId,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -139,6 +139,7 @@ async fn remove_previews_what_the_missing_signatures_take_together_and_cancel_wr
                 scope: PasteScope::All,
             }),
             repoint: None,
+            trigger: RemovalTrigger::Paste { system: A },
         })
     );
     assert_eq!(

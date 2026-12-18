@@ -11,8 +11,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    ConnectionLine, ConnectionPick, LeadsTo, MapView, Notice, RemovalChoice, RepointPreview,
-    ScanGroup, SignatureGroup, SignatureLine, UiMapId,
+    ConnectionLine, ConnectionPick, LeadsTo, MapView, Notice, RemovalChoice, RemovalTrigger,
+    RepointPreview, ScanGroup, SignatureGroup, SignatureLine, UiMapId,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -203,6 +203,14 @@ async fn keeping_the_later_claim_previews_removing_the_founding_one_then_undoes(
 
     let v = view(&shell).await;
     let preview = v.removal.clone().expect("the map previews the removal");
+    assert_eq!(
+        preview.trigger,
+        RemovalTrigger::Conflict {
+            system: A,
+            sig_id: "ABC-123".into()
+        },
+        "the question shows on the row's Keep"
+    );
     assert_eq!(preview.connection, founded());
     assert_eq!(preview.sig_id.as_deref(), Some("ABC-123"));
     assert_eq!(preview.systems, vec![C, B], "ordered by ID");

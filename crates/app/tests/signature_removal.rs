@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use polarized_app::topic::{
-    MapView, RemovalChoice, RemovalPreview, ScanGroup, SignatureGroup, UiMapId,
+    MapView, RemovalChoice, RemovalPreview, RemovalTrigger, ScanGroup, SignatureGroup, UiMapId,
 };
 use polarized_app::{Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
@@ -124,6 +124,10 @@ async fn the_x_on_a_claimed_signature_previews_and_cancel_leaves_the_map_untouch
             keep: None,
             paste: None,
             repoint: None,
+            trigger: RemovalTrigger::Signature {
+                system: B,
+                sig_id: "XYZ-987".into()
+            },
         })
     );
     assert_eq!(
