@@ -1,71 +1,48 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
-  import { events, type Notice } from "./bindings";
+  // Draws the window's notices (`noticeList.svelte.ts`) where it is placed: in
+  // the map area's bottom stack, above the undo toast, or at the bottom of
+  // the window when no map shows. Its container positions it.
+  import { tick } from "svelte";
   import { canvas, FocusFallback } from "./focusFallback";
-  import { noticeText } from "./paste";
+  import { notices } from "./noticeList.svelte";
 
-  type Shown = { id: number; text: string; info: boolean };
-
-  let shown = $state<Shown[]>([]);
-  let next = 0;
-
-  /** How long good news stays up. */
-  const INFO_MS = 6000;
-
-  /** Shows a notice; the app can also call this for its own failures. */
-  export function show(message: string, info = false) {
-    shown = [...shown, { id: next++, text: message, info }];
-    // Good news goes away by itself; problems stay until dismissed.
-    if (info) {
-      const id = next - 1;
-      setTimeout(() => dismiss(id), INFO_MS);
-    }
-  }
-
-  function received(notice: Notice) {
-    // The undo toast shows these.
-    if (notice.kind === "Undoable") return;
-    show(noticeText(notice), notice.kind === "PasteAccepted");
-  }
-
-  let list: HTMLUListElement;
+  let list = $state<HTMLUListElement>();
   const fallback = new FocusFallback();
 
-  /**
-   * Takes notice `id` away. If it had focus, focus goes to the next
-   * notice's ×, the previous one's, or else the canvas (rule 21).
-   */
+  /** Plans where focus goes if `item` has it as it leaves (rule 21): the
+   * next notice's ×, the previous one's, or else the canvas. */
+  function leaving(item: HTMLElement) {
+    const dismissOf = (li: Element | null) => li?.querySelector<HTMLElement>("button") ?? null;
+    fallback.leaving(item, {
+      next: dismissOf(item.nextElementSibling),
+      previous: dismissOf(item.previousElementSibling),
+      openerContainer: canvas(),
+    });
+  }
+
   async function dismiss(id: number) {
-    const item = list.querySelector<HTMLElement>(`[data-notice="${id}"]`);
-    if (item) {
-      const dismissOf = (li: Element | null) => li?.querySelector<HTMLElement>("button") ?? null;
-      fallback.leaving(item, {
-        next: dismissOf(item.nextElementSibling),
-        previous: dismissOf(item.previousElementSibling),
-        openerContainer: canvas(),
-      });
-    }
-    shown = shown.filter((n) => n.id !== id);
+    const item = list?.querySelector<HTMLElement>(`[data-notice="${id}"]`);
+    if (item) leaving(item);
+    notices.dismiss(id);
     await tick();
     fallback.settle();
   }
 
-  // Notices are one-off events, not a topic: there is nothing to `get`.
-  onMount(() => {
-    let stop: (() => void) | undefined;
-    let stopped = false;
-    events.notice
-      .listen(({ payload }) => received(payload))
-      .then((unlisten) => (stopped ? unlisten() : (stop = unlisten)));
-    return () => {
-      stopped = true;
-      stop?.();
-    };
+  // Good news goes by itself: if it had focus, focus moves on too.
+  $effect.pre(() => {
+    void notices.shown;
+    const active = document.activeElement;
+    const item = [...(list?.children ?? [])].find((li) => li.contains(active));
+    if (item instanceof HTMLElement) leaving(item);
+  });
+  $effect(() => {
+    void notices.shown;
+    fallback.settle();
   });
 </script>
 
 <ul class="notices" aria-live="polite" bind:this={list}>
-  {#each shown as notice (notice.id)}
+  {#each notices.shown as notice (notice.id)}
     <li class:info={notice.info} data-notice={notice.id}>
       <span>{notice.text}</span>
       <button class="icon" onclick={() => dismiss(notice.id)} aria-label="Dismiss">×</button>
@@ -75,15 +52,17 @@
 
 <style>
   .notices {
-    position: fixed;
-    right: 1rem;
-    bottom: 1rem;
     display: grid;
     gap: 0.5rem;
     margin: 0;
     padding: 0;
     list-style: none;
-    max-width: min(28rem, calc(100vw - 2rem));
+    width: min(28rem, 100%);
+  }
+
+  /* Apart from the undo toast below it, if one shows. */
+  li:last-child {
+    margin-bottom: 0.5rem;
   }
 
   li {

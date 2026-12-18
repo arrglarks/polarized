@@ -74,6 +74,19 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
     }),
   );
   assert.ok(toastBox.right <= panelBox.left, "the toast covers the panel");
+  // A notice while the toast shows: neither covers the other, nor the panel.
+  await paste(browser, FULL_SCAN);
+  await waitForNotice(browser, "Scan pasted into Jita");
+  const [toastRect, noticeRect, panelRect] = await browser.execute(() =>
+    [".toast", ".notices li", "aside[aria-label='System Jita']"].map((s) => {
+      const r = document.querySelector(s).getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    }),
+  );
+  const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  assert.ok(!overlap(noticeRect, toastRect), "the notice and the toast overlap");
+  assert.ok(!overlap(noticeRect, panelRect), "the notice covers the panel");
+  assert.ok(!overlap(toastRect, panelRect), "the toast covers the panel");
   await (await toast.$("button=Undo")).click();
   await waitForConnection(browser, JITA, J214534, { via: VIA });
   await waitForCard(browser, J214534);

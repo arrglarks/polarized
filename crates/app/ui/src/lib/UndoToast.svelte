@@ -159,12 +159,9 @@
 {/if}
 
 <style>
-  /* At the bottom of the map area, beside the panel, never over it. */
+  /* MapView puts it at the bottom of the map area, beside the panel. */
   .toast {
-    position: absolute;
-    right: 1rem;
-    bottom: 1rem;
-    z-index: 20;
+    position: relative;
     display: flex;
     align-items: center;
     gap: 0.6rem;
@@ -174,7 +171,7 @@
     color: var(--bg);
     box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
     overflow: hidden;
-    max-width: calc(100% - 2rem);
+    max-width: 100%;
   }
 
   .toast button {

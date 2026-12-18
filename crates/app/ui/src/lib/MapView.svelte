@@ -50,6 +50,7 @@
   import PresenceList from "./PresenceList.svelte";
   import { provideRemovalHost } from "./removalHost";
   import UndoToast from "./UndoToast.svelte";
+  import Notices from "./Notices.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
   import { CANVAS_ID, canvas, FocusFallback, focusOnceShown } from "./focusFallback";
   import { subscribe } from "./topic";
@@ -599,7 +600,12 @@
     aria-label="Map"
     onkeydowncapture={cardKeydown}
   >
-    <UndoToast mapId={view.map_id} {onError} />
+    <!-- At the bottom of the map area, beside the panel and never over
+         it: the notices, then the undo toast under them (spec #316 §1.8). -->
+    <div class="bottom-stack">
+      <Notices />
+      <UndoToast mapId={view.map_id} {onError} />
+    </div>
     {#if fold.unfolded.length > 0}
       <div class="folds">
         {#each fold.unfolded as g (g.hub)}
@@ -784,6 +790,22 @@
   .canvas {
     position: relative;
     min-height: 0;
+  }
+
+  .bottom-stack {
+    position: absolute;
+    right: 1rem;
+    bottom: 1rem;
+    left: 1rem;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    pointer-events: none;
+  }
+
+  .bottom-stack > :global(*) {
+    pointer-events: auto;
   }
   /* "Fold Thera's N dead ends", one per hub unfolded on this screen. */
   .folds {

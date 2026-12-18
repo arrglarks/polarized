@@ -20,6 +20,7 @@
   import MapSwitcher from "./lib/MapSwitcher.svelte";
   import MapView from "./lib/MapView.svelte";
   import Notices from "./lib/Notices.svelte";
+  import { listenForNotices, notices } from "./lib/noticeList.svelte";
   import PeersMenu from "./lib/PeersMenu.svelte";
   import { torHelp, torText, waitingTroubleText } from "./lib/sharing";
   import { subscribe } from "./lib/topic";
@@ -31,7 +32,6 @@
   let dialog = $state<"create" | "join" | null>(null);
   /** The button that opened the dialog: focus goes back to it (rule 21). */
   let opener = $state.raw<HTMLElement | null>(null);
-  let notices: Notices;
   let emptyState: HTMLElement | undefined = $state();
   let header: HTMLElement | undefined = $state();
 
@@ -58,6 +58,13 @@
   });
 
   const activeMap = $derived(maps?.maps.find((m) => m.active) ?? null);
+  /** Whether the map view shows: as the template below decides. */
+  const mapShown = $derived(
+    installation !== null &&
+      !!maps?.maps.length &&
+      !(activeMap && !activeMap.arrived) &&
+      !!mapView?.map,
+  );
   /** The active map's EVE-Scout switch, once its view has arrived. */
   const eveScoutImport = $derived(
     mapView?.map && mapView.map.map_id === activeMap?.map_id
@@ -72,6 +79,7 @@
 
   onMount(() => {
     const stops = [
+      listenForNotices(),
       subscribe(
         events.installation,
         commands.getInstallation,
@@ -202,9 +210,29 @@
   <CreateMapDialog {opener} onClose={() => (dialog = null)} />
 {/if}
 
-<Notices bind:this={notices} />
+<!-- With a map showing, its map area draws the notices above the undo
+     toast, beside the panel (spec #316 §1.8). -->
+{#if !mapShown}
+  <div class="window-notices">
+    <Notices />
+  </div>
+{/if}
 
 <style>
+  .window-notices {
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    left: 1rem;
+    display: flex;
+    justify-content: flex-end;
+    pointer-events: none;
+  }
+
+  .window-notices > :global(*) {
+    pointer-events: auto;
+  }
+
   .shell {
     display: grid;
     grid-template-rows: auto 1fr;
