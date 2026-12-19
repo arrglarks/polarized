@@ -22,9 +22,14 @@
   import FollowUpQuestion from "./FollowUpQuestion.svelte";
   import { FollowUp } from "./followUp.svelte";
   import { canvas, firstOf, FocusFallback, focusOnceShown, type Focusable } from "./focusFallback";
-  import { chosenAlternative, removalQuestion, sameChoice, sameTrigger } from "./removal";
-  import { removalHost } from "./removalHost";
-  import { RemovalWatch } from "./removalWatch";
+  import {
+    chosenAlternative,
+    removalHost,
+    removalQuestion,
+    RemovalWatch,
+    sameChoice,
+    sameTrigger,
+  } from "./removal";
 
   let {
     trigger,

@@ -1,8 +1,12 @@
 /**
- * The words of the cascade removal question while its removal is previewed
- * (#84 §6, spec #316 §13). Rust works out what goes; this only says it.
+ * The cascade removal question (#84 §6, spec #316 §13), apart from its
+ * component, `RemovalQuestion`: the words while its removal is previewed
+ * (Rust works out what goes; this only says it), when it opens and closes,
+ * and what it needs from the map it is in.
  */
+import { getContext, setContext } from "svelte";
 import type {
+  MapId,
   PastePreview,
   PresenceEntry,
   RemovalChoice,
@@ -190,4 +194,83 @@ export function chosenAlternative(
 /** Whether `b` names the same control as `a`. */
 export function sameTrigger(a: RemovalTrigger, b: RemovalTrigger | null | undefined): boolean {
   return !!b && JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** The question's state, as `FollowUp` has it. */
+export interface QuestionState {
+  readonly asking: boolean;
+  readonly busy: boolean;
+}
+
+/**
+ * When the cascade removal question attached to a control opens and closes
+ * (spec #316 §13). Rust holds the one preview per map; each push says
+ * whether it is this control's (its trigger). The question opens when the
+ * preview becomes this control's, and closes as a Cancel when a peer's
+ * change or another control's removal takes it away. Confirming waits for
+ * the push in which the preview goes, so focus settles on the page as it
+ * is after the removal.
+ */
+export class RemovalWatch {
+  #mine = false;
+  #waiting: (() => void)[] = [];
+
+  /**
+   * After each push: whether the preview is this control's now. Says
+   * whether the question should open (`"ask"`) or close as a Cancel.
+   */
+  seen(mine: boolean, question: QuestionState): "ask" | "cancel" | null {
+    const was = this.#mine;
+    this.#mine = mine;
+    if (!mine) {
+      for (const resolve of this.#waiting.splice(0)) resolve();
+    }
+    if (mine && !was && !question.asking) return "ask";
+    if (!mine && was && question.asking && !question.busy) return "cancel";
+    return null;
+  }
+
+  /** Resolves once the preview is no longer this control's, or after `ms`. */
+  gone(ms = 3000): Promise<void> {
+    if (!this.#mine) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(done, ms);
+      function done() {
+        clearTimeout(timer);
+        resolve();
+      }
+      this.#waiting.push(done);
+    });
+  }
+}
+
+/**
+ * What a cascade removal question needs from the map it is in: Rust's
+ * preview and the places focus falls back to. MapView provides it; each
+ * `RemovalQuestion` reads it, wherever its control is.
+ */
+export interface RemovalHost {
+  readonly mapId: MapId;
+  /** The map's previewed removal, as last pushed. */
+  readonly removal: RemovalPreview | null;
+  /** Characters on the map, to say who is inside what goes. */
+  readonly characters: PresenceEntry[];
+  nameOf(id: number): string;
+  onError(e: unknown): void;
+  /** The heading of the panel showing now, if any. */
+  panel(): HTMLElement | null;
+  /** The selected system's card, if it is on the map. */
+  card(): HTMLElement | null;
+}
+
+const KEY = Symbol("removal host");
+
+export function provideRemovalHost(host: RemovalHost): void {
+  setContext(KEY, host);
+}
+
+export function removalHost(): RemovalHost {
+  const host = getContext<RemovalHost | undefined>(KEY);
+  if (!host) throw new Error("a RemovalQuestion must be inside a MapView");
+  return host;
 }
