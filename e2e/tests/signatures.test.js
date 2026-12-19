@@ -473,9 +473,17 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   // So does swapping it for another system's.
   await (await name("ABC-123")).setValue("Bigger hole");
   await amarr.click();
-  await (await browser.$("aside[aria-label='System Amarr']")).waitForDisplayed();
+  // Asking the page: WebKitWebDriver's lookup can fail while one panel
+  // replaces the other.
+  await browser.waitUntil(
+    () => browser.execute(() => document.querySelector("aside[aria-label='System Amarr']") !== null),
+    { timeoutMsg: "Amarr's panel never showed" },
+  );
   await reopen();
-  assert.equal(await (await name("ABC-123")).getValue(), "Bigger hole");
+  // The commit may reach the panel a moment after it opens.
+  await browser.waitUntil(async () => (await (await name("ABC-123")).getValue()) === "Bigger hole", {
+    timeoutMsg: "swapping panels didn't commit the name",
+  });
 
   // Opening the Add box commits a name being edited elsewhere in the panel.
   await (await name("DEF-456")).setValue("Ruined Site");
