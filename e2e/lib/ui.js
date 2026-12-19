@@ -370,6 +370,27 @@ export function panel(browser) {
   return browser.$("aside");
 }
 
+/**
+ * Waits until the open side panel is the one labelled `label`, or none for
+ * null, and stays so for 300 ms: after a click, a push that still has the
+ * old selection can bring the previous panel back for a moment. Asks the
+ * page, as WebKitWebDriver's lookups can fail while panels swap.
+ */
+export async function waitForSettledPanel(browser, label) {
+  let since = null;
+  await browser.waitUntil(
+    async () => {
+      const open = await browser.execute(
+        () => document.querySelector("aside")?.getAttribute("aria-label") ?? null,
+      );
+      if (open !== label) since = null;
+      else since ??= Date.now();
+      return since !== null && Date.now() - since >= 300;
+    },
+    { interval: 50, timeoutMsg: `the open panel never settled on ${label ?? "none"}` },
+  );
+}
+
 /** Waits for the notice that contains `text`. */
 export async function waitForNotice(browser, text, timeout = 10000) {
   const notice = await browser.$(`//ul[contains(@class, "notices")]/li[contains(., "${text}")]`);
