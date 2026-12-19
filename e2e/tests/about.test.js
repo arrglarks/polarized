@@ -1,11 +1,14 @@
 // #367: the About dialog, opened from Settings: what it shows, its links,
 // and Close and Esc giving focus back to the gear.
 
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { appTest } from "../lib/harness.js";
 import { assert } from "../lib/ui.js";
 
-const repoFile = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const repoFile = (path) => readFileSync(ROOT + path, "utf8");
 const VERSION = JSON.parse(repoFile("crates/app/ui/package.json")).version;
 const REPO = "https://github.com/arrglarks/polarized";
 
@@ -41,10 +44,12 @@ appTest("About shows the version, license and notices, and closes to the gear", 
   assert.equal(await browser.execute(() => document.querySelectorAll("dialog[open] button").length), 1);
 
   // CI builds from a git checkout, scripts/e2e-linux.sh from a copy without
-  // one: the commit shows only in the first.
+  // one, which shows the version alone.
+  const commit = existsSync(`${ROOT}.git`)
+    ? ` (${execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim()})`
+    : "";
   const version = await (await dialog.$(".version")).getText();
-  assert.match(version, /^\S+( \([0-9a-f]{7,}\))?$/);
-  assert.equal(version.split(" ")[0], VERSION);
+  assert.equal(version, VERSION + commit);
   const text = await dialog.getText();
   assert.match(text, /MIT License/);
   assert.match(text, /Polarized's own code only/);

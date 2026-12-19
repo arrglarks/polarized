@@ -22,7 +22,8 @@
   let about = $state.raw<About | null>(null);
   let closeButton: HTMLButtonElement;
   // Loading the texts or opening a link. Its error shows here: a notice
-  // would be behind the modal.
+  // would be behind the modal. Not the shell's command, so Close and Esc
+  // work meanwhile: neither changes anything (rule 20 is for edits).
   const command = new CommandRunner();
 
   onMount(() => {
