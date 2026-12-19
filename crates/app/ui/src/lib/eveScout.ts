@@ -1,5 +1,5 @@
 /**
- * Words for the header's EVE-Scout credit chip (spec #131 §12.4). Rust
+ * Words for the Network menu's EVE-Scout section (spec #131 §12.4). Rust
  * decides the state, including when it is a danger; the age is worked out
  * here against the 1 s clock.
  */
@@ -29,16 +29,24 @@ export async function openEveScout(event: MouseEvent, onError: (e: unknown) => v
 }
 
 /**
- * The chip's text, such as "EVE-Scout · 3 min ago". On a map with the
- * import off (`importOn` false) it reads "EVE-Scout · off", with no age.
+ * How fresh the feed is, such as "checked 3 min ago". On a map with the
+ * import off (`importOn` false) it reads "off", with no age. With no maps
+ * (`importOn` null) nothing is fetched.
  */
-export function eveScoutText(state: EveScoutState, now: number, importOn = true): string {
-  return `EVE-Scout · ${importOn ? checkedText(state, now) : "off"}`;
+export function eveScoutText(
+  state: EveScoutState,
+  now: number,
+  importOn: boolean | null = true,
+): string {
+  if (importOn === false) return "off";
+  if (importOn === null && state.kind === "Checking") return "not checked without a map";
+  const text = checkedText(state, now);
+  return state.kind === "Fresh" || state.kind === "Stale" ? `checked ${text}` : text;
 }
 
 /**
  * The "Checked" row of an imported connection's panel (spec #131 §12.7):
- * when this installation last fetched the feed. Local, like the chip.
+ * when this installation last fetched the feed.
  */
 export function checkedText(state: EveScoutState, now: number): string {
   switch (state.kind) {
@@ -53,14 +61,14 @@ export function checkedText(state: EveScoutState, now: number): string {
 }
 
 /**
- * Whether the chip shows in `--danger`, as Rust says: never on a map with
- * the import off, where it reads "off".
+ * Whether the feed needs attention, as Rust says: never on a map with the
+ * import off, where it reads "off".
  */
 export function eveScoutDanger(feed: EveScoutFeed, importOn = true): boolean {
   return importOn && feed.danger;
 }
 
-/** The chip's tooltip: the credit, or why the feed isn't reached. */
+/** What the feed is, or why it isn't reached. */
 export function eveScoutHelp(state: EveScoutState, importOn = true): string {
   if (!importOn) {
     return "The EVE-Scout import is off for this map. Turn it on in the Map menu.";

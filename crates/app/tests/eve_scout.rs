@@ -1,6 +1,6 @@
 //! EVE-Scout's feed in the shell (#243): one fetch per installation on its
 //! 5-minute tick, and its freshness in the `installation` topic for the
-//! header chip.
+//! Network menu.
 
 use std::any::Any;
 use std::path::Path;
@@ -74,11 +74,11 @@ fn now() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
 }
 
-fn chip<S: Sink>(shell: &Shell<S>) -> EveScoutState {
+fn feed_state<S: Sink>(shell: &Shell<S>) -> EveScoutState {
     shell.get_installation().eve_scout.state
 }
 
-/// Whether Rust says the chip is a danger.
+/// Whether Rust says the feed is a danger.
 fn danger<S: Sink>(shell: &Shell<S>) -> bool {
     shell.get_installation().eve_scout.danger
 }
@@ -108,11 +108,11 @@ async fn one_installation_fetches_once_every_5_minutes_whatever_the_number_of_ma
 }
 
 #[tokio::test]
-async fn the_chip_checks_until_the_first_fetch_then_shows_its_time() {
+async fn the_feed_checks_until_the_first_fetch_then_shows_its_time() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = FakeEveScout::start().await;
     let shell = open(tmp.path(), &fake).await;
-    assert_eq!(chip(&shell), EveScoutState::Checking);
+    assert_eq!(feed_state(&shell), EveScoutState::Checking);
     assert!(!danger(&shell));
 
     let at = now();
@@ -122,7 +122,7 @@ async fn the_chip_checks_until_the_first_fetch_then_shows_its_time() {
     let fresh = EveScoutState::Fresh {
         fetched_at: UtcMillis::from(at),
     };
-    assert_eq!(chip(&shell), fresh);
+    assert_eq!(feed_state(&shell), fresh);
     assert!(!danger(&shell));
     let pushed = shell.sink().all::<topic::Installation>();
     assert_eq!(
@@ -133,7 +133,7 @@ async fn the_chip_checks_until_the_first_fetch_then_shows_its_time() {
 }
 
 #[tokio::test]
-async fn the_chip_says_not_reached_when_the_first_fetch_fails() {
+async fn the_feed_says_not_reached_when_the_first_fetch_fails() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = FakeEveScout::start().await;
     let shell = open(tmp.path(), &fake).await;
@@ -142,7 +142,7 @@ async fn the_chip_says_not_reached_when_the_first_fetch_fails() {
     shell.poll_eve_scout_at(now()).await;
 
     assert_eq!(
-        chip(&shell),
+        feed_state(&shell),
         EveScoutState::NotReached {
             failure: FeedFailure::TimedOut
         }
@@ -152,7 +152,7 @@ async fn the_chip_says_not_reached_when_the_first_fetch_fails() {
 }
 
 #[tokio::test]
-async fn the_chip_turns_stale_after_2_missed_polls_and_clears_on_the_next_good_fetch() {
+async fn the_feed_turns_stale_after_2_missed_polls_and_clears_on_the_next_good_fetch() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = FakeEveScout::start().await;
     let shell = open(tmp.path(), &fake).await;
@@ -166,7 +166,7 @@ async fn the_chip_turns_stale_after_2_missed_polls_and_clears_on_the_next_good_f
     });
     shell.poll_eve_scout_at(start + POLL_INTERVAL).await;
     assert_eq!(
-        chip(&shell),
+        feed_state(&shell),
         EveScoutState::Fresh {
             fetched_at: UtcMillis::from(start)
         }
@@ -174,7 +174,7 @@ async fn the_chip_turns_stale_after_2_missed_polls_and_clears_on_the_next_good_f
     assert!(!danger(&shell), "one missed poll isn't a danger");
     shell.poll_eve_scout_at(start + 2 * POLL_INTERVAL).await;
     assert_eq!(
-        chip(&shell),
+        feed_state(&shell),
         EveScoutState::Stale {
             fetched_at: UtcMillis::from(start),
             failure: FeedFailure::Junk,
@@ -186,7 +186,7 @@ async fn the_chip_turns_stale_after_2_missed_polls_and_clears_on_the_next_good_f
     fake.list(&[FakeEntry::new(1, J150625, later)], later);
     shell.poll_eve_scout_at(later).await;
     assert_eq!(
-        chip(&shell),
+        feed_state(&shell),
         EveScoutState::Fresh {
             fetched_at: UtcMillis::from(later)
         }
@@ -219,7 +219,7 @@ async fn with_every_map_off_the_installation_makes_no_fetch_until_one_turns_on()
             .await;
     }
     assert!(fake.requests().is_empty(), "no fetch with every map off");
-    assert_eq!(chip(&shell), EveScoutState::Checking);
+    assert_eq!(feed_state(&shell), EveScoutState::Checking);
 
     shell.set_eve_scout_import(corp, true).await.unwrap();
     shell

@@ -11,8 +11,6 @@
   } from "./lib/bindings";
   import CharactersMenu from "./lib/CharactersMenu.svelte";
   import CreateMapDialog from "./lib/CreateMapDialog.svelte";
-  import EveScoutChip from "./lib/EveScoutChip.svelte";
-  import { clock, useClock } from "./lib/clock.svelte";
   import { errorMessage } from "./lib/errors";
   import { canvas, FocusFallback, type Focusable } from "./lib/focusFallback";
   import JoinDialog from "./lib/JoinDialog.svelte";
@@ -21,8 +19,9 @@
   import MapView from "./lib/MapView.svelte";
   import Notices from "./lib/Notices.svelte";
   import { listenForNotices, notices } from "./lib/noticeList.svelte";
-  import PeersMenu from "./lib/PeersMenu.svelte";
-  import { torHelp, torText, waitingTroubleText } from "./lib/sharing";
+  import NetworkMenu from "./lib/NetworkMenu.svelte";
+  import SettingsMenu from "./lib/SettingsMenu.svelte";
+  import { waitingTroubleText } from "./lib/sharing";
   import { subscribe } from "./lib/topic";
 
   let installation = $state.raw<Installation | null>(null);
@@ -33,7 +32,7 @@
   /** The button that opened the dialog: focus goes back to it (rule 21). */
   let opener = $state.raw<HTMLElement | null>(null);
   let emptyState: HTMLElement | undefined = $state();
-  let header: HTMLElement | undefined = $state();
+  let mapControls: HTMLElement | undefined = $state();
 
   // The empty state goes when the first map arrives, as after a join from
   // it, whose dialog put focus back on its "Join a map…". Focus then goes
@@ -48,9 +47,11 @@
   $effect.pre(() => {
     void maps;
     if (emptyState?.isConnected) focusFallback.leaving(emptyState, { openerContainer: mainArea });
-    // The header goes with the last map, as after leaving it from the
-    // Peers menu, whose toggle then had focus.
-    else if (header?.isConnected) focusFallback.leaving(header, { openerContainer: mainArea });
+    // The Map menu goes with the last map, as after leaving it from there,
+    // when its toggle has focus.
+    else if (mapControls?.isConnected) {
+      focusFallback.leaving(mapControls, { openerContainer: mainArea });
+    }
   });
   $effect(() => {
     void maps;
@@ -100,8 +101,6 @@
         (v) => (characters = v),
         failed,
       ),
-      // Tor's retry countdown and the EVE-Scout chip's age.
-      useClock(),
     ];
     return () => stops.forEach((stop) => stop());
   });
@@ -110,8 +109,8 @@
     notices.show(errorMessage(e));
   }
 
-  function openDialog(kind: NonNullable<typeof dialog>, event: MouseEvent) {
-    opener = event.currentTarget as HTMLElement;
+  function openDialog(kind: NonNullable<typeof dialog>, from: HTMLElement) {
+    opener = from;
     dialog = kind;
   }
 
@@ -124,83 +123,74 @@
   }
 </script>
 
-{#snippet tor()}
-  {#if installation}
-    <span class="tor" data-kind={installation.tor.kind} title={torHelp(installation.tor)}>
-      {torText(installation.tor, clock.now)}
-    </span>
-  {/if}
-{/snippet}
-
 <div class="shell">
   {#if maps === null || installation === null}
     <main class="empty" aria-busy="true" tabindex="-1"></main>
-  {:else if maps.maps.length === 0}
-    <main class="empty" tabindex="-1" bind:this={emptyState}>
-      <h1>No maps yet</h1>
-      <p>
-        A map holds the systems and wormholes you and your group find. Create
-        one to start mapping.
-      </p>
-      <div class="empty-actions">
-        <button class="primary" onclick={(e) => openDialog("create", e)}>
-          Create a map…
-        </button>
-        <button onclick={(e) => openDialog("join", e)}>Join a map…</button>
-      </div>
-      <p class="empty-tor">{@render tor()}</p>
-    </main>
   {:else}
-    <header bind:this={header}>
-      <MapSwitcher maps={maps.maps} onSwitch={switchTo} />
-      {#if activeMap}
-        <MapMenu
-          map={activeMap}
-          {eveScoutImport}
-          onError={failed}
-        />
-      {/if}
-      <EveScoutChip
-        feed={installation.eve_scout}
-        importOn={eveScoutImport?.on ?? true}
-        onError={failed}
-      />
-      {#if activeMap}
-        <PeersMenu
-          map={activeMap}
-          onError={failed}
-          onInfo={(message) => notices.show(message, true)}
-        />
-      {/if}
-      <span class="spacer"></span>
-      {@render tor()}
-      <CharactersMenu onError={failed} />
-      <button onclick={(e) => openDialog("join", e)}>Join a map…</button>
-      <button onclick={(e) => openDialog("create", e)}>Create a map…</button>
-    </header>
-    <main class="map" tabindex="-1">
-      {#if activeMap && !activeMap.arrived}
-        <div class="waiting" role="status">
-          <h1>Waiting for “{activeMap.name}” to arrive</h1>
-          <p>
-            The map arrives with the first sync with a member of it, as soon
-            as one is online and Tor is connected. It can't be edited until
-            then.
-          </p>
-          {#if waitingTrouble}
-            <p class="refusal">{waitingTrouble}</p>
+    <header>
+      {#if maps.maps.length > 0}
+        <div class="map-controls" bind:this={mapControls}>
+          <MapSwitcher maps={maps.maps} onSwitch={switchTo} />
+          {#if activeMap}
+            <MapMenu
+              map={activeMap}
+              {eveScoutImport}
+              onError={failed}
+              onInfo={(message) => notices.show(message, true)}
+              onOpenDialog={openDialog}
+            />
           {/if}
         </div>
-      {:else if mapView?.map}
-        {#key mapView.map.map_id}
-          <MapView
-            view={mapView.map}
-            eveScout={installation.eve_scout.state}
-            onError={failed}
-          />
-        {/key}
       {/if}
-    </main>
+      <NetworkMenu
+        tor={installation.tor}
+        map={activeMap}
+        feed={installation.eve_scout}
+        {eveScoutImport}
+        onError={failed}
+      />
+      <CharactersMenu onError={failed} />
+      <div class="settings"><SettingsMenu /></div>
+    </header>
+    {#if maps.maps.length === 0}
+      <main class="empty" tabindex="-1" bind:this={emptyState}>
+        <h1>No maps yet</h1>
+        <p>
+          A map holds the systems and wormholes you and your group find. Create
+          one to start mapping.
+        </p>
+        <div class="empty-actions">
+          <button class="primary" onclick={(e) => openDialog("create", e.currentTarget)}>
+            Create a map…
+          </button>
+          <button onclick={(e) => openDialog("join", e.currentTarget)}>Join a map…</button>
+        </div>
+      </main>
+    {:else}
+      <main class="map" tabindex="-1">
+        {#if activeMap && !activeMap.arrived}
+          <div class="waiting" role="status">
+            <h1>Waiting for “{activeMap.name}” to arrive</h1>
+            <p>
+              The map arrives with the first sync with a member of it, as soon
+              as one is online and Tor is connected. It can't be edited until
+              then.
+            </p>
+            {#if waitingTrouble}
+              <p class="refusal">{waitingTrouble}</p>
+            {/if}
+          </div>
+        {:else if mapView?.map}
+          {#key mapView.map.map_id}
+            <MapView
+              view={mapView.map}
+              eveScout={installation.eve_scout.state}
+              onError={failed}
+            />
+          {/key}
+        {/if}
+      </main>
+    {/if}
   {/if}
 </div>
 
@@ -222,11 +212,14 @@
 <style>
   .window-notices {
     position: fixed;
-    right: 1rem;
-    bottom: 1rem;
-    left: 1rem;
+    right: 0;
+    bottom: 0;
+    left: 0;
     display: flex;
     justify-content: flex-end;
+    max-height: 100%;
+    overflow-y: auto;
+    padding: 1rem;
     pointer-events: none;
   }
 
@@ -236,21 +229,33 @@
 
   .shell {
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     height: 100%;
   }
 
+  /* Short of room, the map switcher shrinks first, then the bar wraps. Its
+     spacing doesn't grow with the text, which leaves two rows enough. */
   header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.5rem 1rem;
+    gap: min(0.5rem, 7.5px);
+    padding: min(0.5rem, 7.5px) min(1rem, 15px);
+    /* WebKitGTK counts the switcher's whole name, past what it shows, and
+       would let the page scroll to it. */
+    overflow-x: clip;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
   }
 
-  .spacer {
-    flex: 1;
+  /* Laid out by the bar itself. */
+  .map-controls {
+    display: contents;
+  }
+
+  .settings {
+    margin-left: auto;
   }
 
   main {
@@ -263,9 +268,10 @@
   }
 
   .empty {
-    grid-row: 1 / -1;
     display: grid;
-    place-content: center;
+    /* Centred, but never past the top edge when taller than the window. */
+    place-content: safe center;
+    overflow-y: auto;
     justify-items: center;
     text-align: center;
     gap: 0.25rem;
@@ -278,26 +284,16 @@
 
   .empty-actions {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 0.5rem;
-  }
-
-  .tor {
-    font-size: 0.85rem;
-    color: var(--muted);
-    white-space: nowrap;
-  }
-
-  .tor[data-kind="Ready"] {
-    color: var(--accent);
-  }
-
-  .tor[data-kind="Failed"] {
-    color: var(--danger);
   }
 
   .waiting {
     display: grid;
-    place-content: center;
+    place-content: safe center;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
     justify-items: center;
     text-align: center;
     height: 100%;

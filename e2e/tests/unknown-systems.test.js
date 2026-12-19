@@ -120,7 +120,8 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
 
   // An EOL report is cleared from the panel (#113, #336).
   await (await unknownPanel.$("button=EOL 4h")).click();
-  await waitForText(browser, unknownPanel, /EOL 4h reported/);
+  // The status line too: it can show a moment later, and moves the buttons.
+  await waitForText(browser, unknownPanel, /EOL · [\s\S]*EOL 4h reported/);
   await (await unknownPanel.$("button=Clear EOL")).click();
   await waitForText(browser, unknownPanel, /EOL\s+not reported/);
   // Reported EOL 1h, the hole is EOL 1h at once (#137): red.

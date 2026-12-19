@@ -6,7 +6,7 @@
 //! scanner pastes and the clipboard (`paste`), cascade removals and their
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), gated maps' policy picker and invite preview
-//! (`gate`), names from ESI for the Peers menu (`names`), ESI polling and the `presence` topic
+//! (`gate`), names from ESI for the Network menu (`names`), ESI polling and the `presence` topic
 //! (`presence`), EVE-Scout's feed (`eve_scout`), signature prompts (`prompts`), and sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`).
 

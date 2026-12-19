@@ -6,10 +6,10 @@ import {
   MIN_CANVAS,
   MIN_WIDTH,
   saveWidth,
-  type WidthStorage,
 } from "./panelWidth";
+import type { UiStorage } from "./uiStorage";
 
-function memory(): WidthStorage {
+function memory(): UiStorage {
   const items = new Map<string, string>();
   return {
     getItem: (k) => items.get(k) ?? null,
@@ -48,7 +48,7 @@ test("a junk or missing stored width falls back to the default", () => {
 });
 
 test("storage that throws doesn't break resizing", () => {
-  const broken: WidthStorage = {
+  const broken: UiStorage = {
     getItem: () => {
       throw new Error("blocked");
     },

@@ -14,6 +14,7 @@ The **map secret is stored in a file** (`map.json`, `0600` on Unix), not in the 
 
 - Storage lives in a new `store` crate that takes a data-directory `PathBuf`. `core` stays free of I/O and only produces and accepts bytes. `app` and a future headless binary both use `store`.
 - Layout: `installation.json` (`format_version`, characters, settings), `LOCK`, `tor/`, and `maps/<map_id>/` with `map.json` (map ID, current epoch, onion nickname, actor ID, map secret, switches) and `epochs/<seq>-<id>/` holding `snapshot.am`, `changes/` and `sync/<peer>.bin`. The map name is shared, so it lives in the document, not in `map.json`.
+- A setting that only the UI reads, such as text size, isn't in `installation.json`: like the side panel's width, it is in the webview's `localStorage`, so Rust and the UI contract needn't carry it ([#265](https://github.com/arrglarks/polarized/issues/265)).
 - Writes are append-then-compact. Each change goes into its own file straight away, and once there are more than 10 of them (or on a clean shutdown) they are folded into a new snapshot. Every write goes to a temporary file, is fsynced and is then renamed into place. On load, any leftover change files are applied again, which is safe.
 - Sync state is persisted per peer, keyed by the peer's onion address, and kept per epoch, so a re-base drops it naturally.
 - One process per data directory, enforced by `LOCK`. An installation refuses to open data whose `format_version` is newer than it understands.

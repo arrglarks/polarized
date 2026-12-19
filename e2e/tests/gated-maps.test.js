@@ -35,15 +35,17 @@ import {
 import {
   addHome,
   assert,
-  closePeers,
+  closeNetwork,
   createMap,
   openCharacters,
   openJoin,
-  openPeers,
+  mapMenuToggle,
+  openNetwork,
   waitForNotice,
   waitForSwitcher,
   waitForSyncedCard,
   waitForText,
+  waitForTor,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -66,14 +68,14 @@ async function gatedMapWithArr(a) {
   await logIn(a, ARR);
   await switchOnWithGateLogin(a, ARR, MAP);
   await closeCharacters(browser);
-  await waitForText(browser, await browser.$("header .tor"), /Tor connected/);
+  await waitForTor(browser);
   return copyInvite(a);
 }
 
 /** B pastes `invite` into the join dialog and joins; the map waits to arrive. */
 async function joinWith(b, invite) {
   const browser = b.browser;
-  await waitForText(browser, await browser.$(".tor"), /Tor connected/);
+  await waitForTor(browser);
   const dialog = await openJoin(browser);
   await (await dialog.$("textarea")).setValue(invite);
   await (await dialog.$("button=Join")).click();
@@ -160,14 +162,14 @@ appTest(
     await waitForSwitcher(browser, [MAP], MAP);
     await waitForNotice(browser, `Switch on a character for ${MAP} in Characters to start syncing.`);
 
-    // The Peers menu shows the policy; nobody is shown yet.
-    const peers = await openPeers(browser);
+    // The Network menu shows the policy; nobody is shown yet.
+    const peers = await openNetwork(browser);
     const policy = await peers.$('section[aria-label="Access policy"]');
     await waitForText(browser, policy, /Gated: members must be in/);
     await waitForText(browser, policy, /corp hole dwellers[\s\S]*alliance holes/i);
     assert.match(await policy.getText(), /You're shown as nobody yet: switch a character on in Characters/);
     await app.shot("peers-policy");
-    await closePeers(browser);
+    await closeNetwork(browser);
 
     // The Characters menu says the map can't sync.
     const characters = await openCharacters(browser);
@@ -187,8 +189,7 @@ sharedTest(
     await setUpEve(a);
     const invite = await gatedMapWithArr(a);
 
-    // Characters are logged in from the Characters menu, which shows once
-    // there is a map: B has an ungated one of its own, which they go on in.
+    // B has an ungated map of its own too, which its characters go on in.
     await createMap(bb, "Home");
     await waitForSwitcher(bb, ["Home"], "Home");
     await logIn(b, BEE);
@@ -196,7 +197,7 @@ sharedTest(
     await closeCharacters(bb);
 
     // The invite's preview: who can join, and how B's characters fare.
-    await waitForText(bb, await bb.$(".tor"), /Tor connected/);
+    await waitForTor(bb);
     const dialog = await openJoin(bb);
     await (await dialog.$("textarea")).setValue(invite);
     const gated = await dialog.$('section[aria-label="Who can join"]');
@@ -244,13 +245,13 @@ sharedTest(
     await waitForSyncedCard(bb, JITA);
     await b.shot("arrived");
 
-    // Each Peers menu: the policy, who this member is shown as, and the
+    // Each Network menu: the policy, who this member is shown as, and the
     // other's gate character, passing.
     for (const [browser, self, other] of [
       [ba, ARR, BEE],
       [bb, BEE, ARR],
     ]) {
-      const peers = await openPeers(browser);
+      const peers = await openNetwork(browser);
       const policy = await peers.$('section[aria-label="Access policy"]');
       await waitForText(browser, policy, /Gated: members must be in[\s\S]*corp hole dwellers/i);
       await waitForText(browser, policy, new RegExp(`You're shown as ${self.name}`));
@@ -263,7 +264,7 @@ sharedTest(
         },
         { timeoutMsg: `${other.name} was never shown passing` },
       );
-      await closePeers(browser);
+      await closeNetwork(browser);
     }
     await a.shot("peers");
     await b.shot("peers");
@@ -318,13 +319,13 @@ sharedTest(
     );
     await a.shot("dropped-notice");
 
-    // A's Peers menu: B dropped, its character not allowed.
-    const peers = await openPeers(ba);
+    // A's Network menu: B dropped, its character not allowed.
+    const peers = await openNetwork(ba);
     const item = await peerItem(peers);
     await waitForText(ba, await item.$(".state"), /^dropped: no character allowed, tried again in \d+ min$/);
     assert.deepEqual(await gateCharacters(item), [`${BEE.name} ${OUTSIDERS.name} not allowed`]);
     await a.shot("dropped-peer");
-    await closePeers(ba);
+    await closeNetwork(ba);
 
     // B's own re-check sees it once ESI is back, and switches BEE off.
     await b.eve.setPublicDown(false);
@@ -467,7 +468,7 @@ appTest(
     assert.ok(await dialog.isDisplayed(), "the first Esc doesn't close the dialog");
     await browser.keys("Escape");
     await dialog.waitForExist({ reverse: true });
-    assert.ok(await (await browser.$("button=Create a map…")).isFocused(), "focus goes back to Create a map…");
+    assert.ok(await (await mapMenuToggle(browser)).isFocused(), "focus goes back to the Map menu that opened it");
 
     // A gated invite previews its policy by raw ID, and no character can be
     // checked.

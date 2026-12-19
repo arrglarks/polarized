@@ -10,11 +10,11 @@ import {
   addHome,
   assert,
   card,
-  closePeers,
+  closeMapMenu,
   createMap,
   leadToFromRow,
   openJoin,
-  openPeers,
+  openMapMenu,
   signatureRow,
   waitForConnection,
   waitForNotice,
@@ -45,11 +45,11 @@ sharedTest("a conflicting claim is shown on the row and resolved", "conflicting-
   await (await card(ba, JITA)).click();
   await paste(ba, wormholeScan("ABC-123"));
   await waitForNotice(ba, "Scan pasted into Jita: 1 added");
-  const peers = await openPeers(ba);
-  await (await peers.$("button=Copy invite")).click();
+  const menu = await openMapMenu(ba);
+  await (await menu.$("button=Copy invite")).click();
   await waitForNotice(ba, "Invite copied");
   const invite = await a.clipboardText();
-  await closePeers(ba);
+  await closeMapMenu(ba);
   const dialog = await openJoin(bb);
   await (await dialog.$("textarea")).setValue(invite);
   await (await dialog.$("button=Join")).click();

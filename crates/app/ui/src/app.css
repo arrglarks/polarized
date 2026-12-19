@@ -45,7 +45,9 @@
   --class-ring-shade: 30%;
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
-  font-size: 15px;
+  /* Text size (#265) scales whatever is sized in rem. At 100% a rem is
+     15px. The map canvas (MapView) keeps its own size. */
+  font-size: calc(15px * var(--text-size, 1));
 }
 
 @media (prefers-color-scheme: dark) {

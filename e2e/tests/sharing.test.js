@@ -5,14 +5,18 @@ import { appTest, sharedTest } from "../lib/harness.js";
 import {
   addHome,
   assert,
-  closePeers,
+  closeMapMenu,
+  closeNetwork,
   createMap,
   openJoin,
-  openPeers,
+  networkButton,
+  openMapMenu,
+  openNetwork,
   waitForNotice,
   waitForSwitcher,
   waitForSyncedCard,
   waitForText,
+  waitForTor,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -26,20 +30,21 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   await createMap(ba, "Shared chain");
   await waitForSwitcher(ba, ["Shared chain"], "Shared chain");
   await addHome(ba, "Jita", JITA);
-  await waitForText(ba, await ba.$("header .tor"), /Tor connected/);
+  await waitForTor(ba);
 
-  let peers = await openPeers(ba);
+  let peers = await openNetwork(ba);
   assert.match(await peers.getText(), /Nobody else is on this map yet/);
-  await (await peers.$("button=Copy invite")).click();
+  let menu = await openMapMenu(ba);
+  await (await menu.$("button=Copy invite")).click();
   await waitForNotice(ba, "Invite copied");
   await a.shot("invite-copied");
   const invite = await a.clipboardText();
   assert.match(invite, /^polarized:[a-z2-7]+$/);
-  await closePeers(ba);
+  await closeMapMenu(ba);
 
   // B joins from its empty state, from the keyboard (#332): Enter in the
   // invite adds a line, Ctrl+Enter joins.
-  await waitForText(bb, await bb.$(".tor"), /Tor connected/);
+  await waitForTor(bb);
   await bb.execute((el) => el.focus(), await bb.$("button=Join a map…"));
   await bb.keys("Enter");
   const dialog = await bb.$("dialog[open]");
@@ -63,11 +68,11 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   await b.shot("joined");
 
   // Both see each other connected and synced.
-  peers = await openPeers(bb);
+  peers = await openNetwork(bb);
   await waitForText(bb, peers, /connected[\s\S]*synced (just now|\d+ min ago)/, 30000);
-  assert.match(await (await bb.$("//button[starts-with(normalize-space(.), 'Peers:')]")).getText(), /1\/1 peer/);
+  assert.match(await (await networkButton(bb)).getText(), /1\/1 peer/);
   await b.shot("peers-connected");
-  await closePeers(bb);
+  await closeNetwork(bb);
 
   // An edit in B appears in A, and one in A appears in B.
   await addHome(bb, "Amarr", AMARR);
@@ -77,9 +82,9 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   await a.shot("edits-synced");
 
   // B leaves, after confirming in the question that replaces Leave map….
-  peers = await openPeers(bb);
-  await (await peers.$("button=Leave map…")).click();
-  const confirm = await peers.$("[role=group]");
+  menu = await openMapMenu(bb);
+  await (await menu.$("button=Leave map…")).click();
+  const confirm = await menu.$("[role=group]");
   await confirm.waitForDisplayed();
   assert.match(await confirm.getText(), /Leave Shared chain\?\s+You'll need a new invite to rejoin\./);
   await b.shot("leave-confirm");
@@ -87,12 +92,12 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   await (await bb.$("h1=No maps yet")).waitForDisplayed();
   await bb.waitUntil(
     () => bb.execute(() => document.activeElement?.tagName === "MAIN"),
-    { timeout: 5000, timeoutMsg: "focus goes to the main area once the header has gone" },
+    { timeout: 5000, timeoutMsg: "focus goes to the main area once the Map menu has gone" },
   );
   await b.shot("left");
 
   // A only finds B unreachable.
-  peers = await openPeers(ba);
+  peers = await openNetwork(ba);
   await waitForText(ba, peers, /unreachable since/, 30000);
   await a.shot("peer-unreachable");
 });

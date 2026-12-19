@@ -339,7 +339,7 @@ async fn no_fetch_while_another_member_fetched_within_the_interval_and_grace() {
         );
     }
     assert!(fake.requests().is_empty());
-    // The peer's fetch is as good as our own for the chip.
+    // The peer's fetch is as good as our own for the Network menu.
     assert_eq!(feed.freshness(), Freshness::Fresh { fetched_at: peer });
 
     // The member stopped fetching: this installation takes over.

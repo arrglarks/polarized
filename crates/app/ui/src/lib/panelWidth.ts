@@ -2,6 +2,8 @@
 // dragging its left edge or with the arrow keys on that edge. The width is
 // the user's: it's kept across panels, maps and restarts.
 
+import { browserStorage } from "./uiStorage";
+
 /** Narrowest the panel goes, in px. */
 export const MIN_WIDTH = 240;
 /** Width before the user has resized it, in px. */
@@ -17,20 +19,6 @@ const STORAGE_KEY = "polarized.panelWidth";
 export function clampWidth(width: number, containerWidth: number): number {
   const max = Math.max(MIN_WIDTH, containerWidth - MIN_CANVAS);
   return Math.round(Math.min(max, Math.max(MIN_WIDTH, width)));
-}
-
-/** Storage that may be missing or throw (private mode, blocked site data). */
-export interface WidthStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
-function browserStorage(): WidthStorage | null {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
 }
 
 export function loadWidth(storage = browserStorage()): number {

@@ -104,14 +104,14 @@
     right: 0;
     margin-top: 2px;
     background: var(--surface);
-    max-height: 18rem;
+    max-height: min(18rem, 40vh);
     overflow-y: auto;
   }
 
   li.option {
     display: flex;
-    gap: 0.4rem;
-    white-space: nowrap;
+    flex-wrap: wrap;
+    column-gap: 0.4rem;
   }
 
   li.option:hover {
@@ -119,8 +119,9 @@
   }
 
   .region {
+    /* Beside the name while a word of it fits, else under it. */
+    flex: 1 1 0;
+    min-width: min-content;
     color: var(--muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 </style>
