@@ -124,6 +124,7 @@ pub(crate) fn build(
         connections,
         unknowns,
         selected,
+        picks: 0,
         followed,
         removal: None,
         prompts: Vec::new(),

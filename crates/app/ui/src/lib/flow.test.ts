@@ -93,6 +93,7 @@ const view: MapView = {
   ],
   unknowns: [],
   selected: null,
+  picks: 0,
   followed: null,
   removal: null,
   prompts: [],

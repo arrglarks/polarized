@@ -99,6 +99,32 @@ fn notices(shell: &Shell<Recorder>) -> Vec<Notice> {
     shell.sink().all::<Notice>()
 }
 
+/// The UI tells a view read before its latest pick from a newer one by this
+/// count (#371).
+#[tokio::test]
+async fn a_view_says_how_many_picks_it_includes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = with_map(tmp.path()).await;
+    let before = view(&shell).await.picks;
+
+    let first = shell
+        .select_system(id.clone(), Some(J123555))
+        .await
+        .unwrap();
+    assert!(first > before, "a view from before the pick looks newer");
+    assert_eq!(view(&shell).await.picks, first);
+
+    let second = shell.select_system(id.clone(), None).await.unwrap();
+    assert!(second > first);
+    assert_eq!(view(&shell).await.picks, second);
+
+    shell
+        .select_system(id.clone(), Some(30000142))
+        .await
+        .unwrap_err();
+    assert_eq!(view(&shell).await.picks, second, "a refused pick counted");
+}
+
 #[tokio::test]
 async fn one_system_is_selected_at_a_time() {
     let tmp = tempfile::tempdir().unwrap();

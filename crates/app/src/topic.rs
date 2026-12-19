@@ -847,6 +847,10 @@ pub struct MapView {
     /// The selected system: where a scanner paste goes. Only ever one of
     /// [`MapView::systems`], or `null`.
     pub selected: Option<u32>,
+    /// How many selections made by hand this view includes, over all maps.
+    /// `select_system` returns the count its selection brings it to, so the
+    /// UI can tell that a view with fewer is older than the selection.
+    pub picks: u32,
     /// The followed character: of our online characters switched on for
     /// the map, the one that jumped most recently, which the selected
     /// system follows. Given whether or not a system has been picked by
