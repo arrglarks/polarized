@@ -15,6 +15,18 @@ Online Developer License Agreement
 related logos and images are trademarks or registered trademarks of CCP hf.
 
 --------------------------------------------------------------------------------
+EVE Online Image Export Collection
+https://developers.eveonline.com/docs/services/iec/
+
+The signature kind icons for wormhole, data, relic, gas, combat and ore are
+redrawn from the icons in CCP's Image Export Collection, used under the EVE
+Online Developer License Agreement
+(https://developers.eveonline.com/license-agreement).
+
+© 2014 CCP hf. All rights reserved. "EVE", "EVE Online", "CCP", and all
+related logos and images are trademarks or registered trademarks of CCP hf.
+
+--------------------------------------------------------------------------------
 Wanderer
 https://github.com/wanderer-industries/wanderer
 
@@ -50,9 +62,8 @@ SOFTWARE.
 Lucide
 https://lucide.dev
 
-The signature kind icons other than the wormhole's (circle-question-mark,
-database, amphora, cloud, swords, pickaxe and radar) come from Lucide 1.94.0,
-under the ISC License:
+The signature kind icon for an anomaly of no known group (radar) comes from
+Lucide 1.94.0, under the ISC License:
 
 ISC License
 
