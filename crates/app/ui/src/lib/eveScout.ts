@@ -12,6 +12,14 @@ import {
   type FeedFailure,
 } from "./bindings";
 
+/**
+ * Whether the app shows EVE-Scout's dog logo (spec #131 §12.1) on hub cards,
+ * on group cards and in the Network menu. Off for now: text badges stand in
+ * for it temporarily. Set it to `true` to bring the logos back.
+ * See https://github.com/arrglarks/polarized/issues/378.
+ */
+export const SHOW_EVE_SCOUT_LOGO: boolean = false;
+
 /** EVE-Scout's website, as the links show it. Rust opens its own copy. */
 export const EVE_SCOUT_WEBSITE = "https://eve-scout.com/#/";
 
