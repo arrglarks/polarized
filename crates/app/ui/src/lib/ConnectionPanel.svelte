@@ -22,6 +22,7 @@
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import SeenInGame from "./SeenInGame.svelte";
   import ValueSelect from "./ValueSelect.svelte";
+  import ClassTag from "./ClassTag.svelte";
   import {
     NO_TYPE_FITS,
     connectionLabel,
@@ -207,7 +208,9 @@
           {lifetimeText(w.details.lifetime_minutes)}
           · {massText(w.details.max_mass_kg)}
           · jump {massText(w.details.max_jump_mass_kg)} ({w.details.size})
-          {#if w.details.class}· to {w.details.class}{/if}
+          {#if w.details.class}
+            · to <ClassTag cls={w.details.class} />
+          {/if}
         </p>
       {/if}
     </section>

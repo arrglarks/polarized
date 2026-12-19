@@ -1,9 +1,9 @@
 <script lang="ts">
   // The signature prompts this installation shows (spec #100 §4.3, §6.5):
   // which signature is the hole of a connection end with no sig claimed.
-  // They sit in a corner of the map and block nothing. Choosing a
-  // candidate claims it onto that end; × dismisses the prompt and claims
-  // nothing. Rust drops a prompt once its end is claimed.
+  // They sit at the top of the map area's bottom stack and block nothing.
+  // Choosing a candidate claims it onto that end; × dismisses the prompt and
+  // claims nothing. Rust drops a prompt once its end is claimed.
   //
   // Once a prompt goes, focus that was in it moves to the next prompt, the
   // previous one, or else the canvas (rule 21).
@@ -99,14 +99,11 @@
 {/if}
 
 <style>
+  /* MapView puts it in the map area's bottom stack, above the notices. */
   .prompts {
-    position: absolute;
-    right: 0.75rem;
-    bottom: 0.75rem;
-    z-index: 9;
     display: grid;
     gap: 0.5rem;
-    max-width: min(22rem, calc(100% - 1.5rem));
+    max-width: min(22rem, 100%);
   }
 
   .prompt {

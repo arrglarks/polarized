@@ -210,8 +210,9 @@
   <CreateMapDialog {opener} onClose={() => (dialog = null)} />
 {/if}
 
-<!-- With a map showing, its map area draws the notices above the undo
-     toast, beside the panel (spec #316 §1.8). -->
+<!-- With a map showing, its map area draws the notices between the
+     signature prompts and the undo toast, beside the panel (spec #316 §1.8,
+     §14.4). -->
 {#if !mapShown}
   <div class="window-notices">
     <Notices />
