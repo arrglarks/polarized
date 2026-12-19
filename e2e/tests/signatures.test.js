@@ -165,6 +165,14 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   // Incomplete: the field takes it, Rust doesn't.
   await browser.keys("1");
   assert.equal(await sigId.getValue(), "ABC-1");
+  // Ctrl+Z stays the field's own undo (ADR 0016 rule 23): the shaping
+  // goes on its undo stack. WebKit may merge typing steps, so only check
+  // it steps back to an earlier shape.
+  await browser.keys(["Control", "z"]);
+  const undone = await sigId.getValue();
+  assert.ok(undone !== "ABC-1" && "ABC-1".startsWith(undone), `Ctrl+Z gave ${undone}`);
+  await sigId.setValue("abc1");
+  assert.equal(await sigId.getValue(), "ABC-1");
   await scanGroup.selectByVisibleText("Anomaly");
   await group.selectByVisibleText("Combat");
   await name.setValue("Blood Hideaway");

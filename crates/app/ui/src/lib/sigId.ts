@@ -54,7 +54,9 @@ function insert({ value, start, end, data }: SigIdEdit): SigIdField | null {
   const left = parts(value.slice(0, start));
   const right = parts(value.slice(end));
   let accepted = false;
-  for (const raw of (data ?? "").trim()) {
+  // A pasted line's later columns, after a space or tab, stay out.
+  const [text] = (data ?? "").trim().split(/\s/);
+  for (const raw of text) {
     const c = raw.toUpperCase();
     if (LETTER.test(c) && !left.dash && left.letters.length + right.letters.length < 3) {
       left.letters += c;
@@ -128,7 +130,11 @@ function isPrefix(text: string): boolean {
 }
 
 /** What a sig ID field keeps of `text` when it arrives some other way than
- * an edit `formatSigId` shapes, such as undo: as if pasted into it empty. */
+ * an edit `formatSigId` shapes, such as composed text: its longest start
+ * that is a prefix of `AAA-000`. It adds no dash, so it never undoes a
+ * deletion's. */
 export function sigIdPrefix(text: string): string {
-  return insert({ value: "", start: 0, end: 0, inputType: "insertFromPaste", data: text })?.value ?? "";
+  let prefix = text.toUpperCase();
+  while (!isPrefix(prefix)) prefix = prefix.slice(0, -1);
+  return prefix;
 }

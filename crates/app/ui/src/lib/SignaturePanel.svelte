@@ -260,7 +260,7 @@
           id="{id}-add-id"
           name="id"
           bind:value={added.sigId}
-          use:sigIdInput
+          {@attach sigIdInput}
           placeholder="ABC-123"
           maxlength="7"
           autocomplete="off"

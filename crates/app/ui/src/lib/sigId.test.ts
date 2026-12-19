@@ -149,9 +149,18 @@ test("an edit that isn't typing or deleting changes nothing", () => {
   expect(type("AB|", "", "historyUndo")).toBeNull();
 });
 
-test("text from elsewhere keeps only its valid start", () => {
+test("text from elsewhere keeps only its valid start, and gains no dash", () => {
   expect(sigIdPrefix("ABC-123")).toBe("ABC-123");
-  expect(sigIdPrefix("abc1234")).toBe("ABC-123");
+  expect(sigIdPrefix("abc-1234")).toBe("ABC-123");
+  expect(sigIdPrefix("ABC")).toBe("ABC");
+  expect(sigIdPrefix("ABC-")).toBe("ABC-");
+  expect(sigIdPrefix("abc1")).toBe("ABC");
   expect(sigIdPrefix("ab1")).toBe("AB");
   expect(sigIdPrefix("1")).toBe("");
+});
+
+test("a paste stops at its first space or tab, so later columns stay out", () => {
+  const paste = (marked: string, text: string) => type(marked, text, "insertFromPaste");
+  expect(paste("|", "abc-1\tCosmic Signature\t\t\t100,0%\t4,20 AU")).toBe("ABC-1|");
+  expect(paste("|", "ab c")).toBe("AB|");
 });
