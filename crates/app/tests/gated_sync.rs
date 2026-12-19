@@ -314,7 +314,7 @@ async fn a_member_whose_character_fails_never_gets_a_gated_map() {
 }
 
 #[tokio::test]
-async fn the_peers_menu_shows_the_policy_who_you_are_shown_as_and_each_peers_gate_characters() {
+async fn the_network_menu_shows_the_policy_who_you_are_shown_as_and_each_peers_gate_characters() {
     let setup = Setup::new().await;
     setup
         .sso

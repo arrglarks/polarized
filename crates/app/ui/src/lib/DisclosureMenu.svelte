@@ -3,9 +3,11 @@
   and the popover, so its own styles apply to them:
 
     <DisclosureMenu>
-      {#snippet toggle(attrs)}<button {...attrs}>Peers</button>{/snippet}
-      {#snippet children(close)}<div class="panel">…</div>{/snippet}
+      {#snippet toggle(attrs)}<button {...attrs}>Map</button>{/snippet}
+      {#snippet children(close)}<MenuPanel label="Map" …>…</MenuPanel>{/snippet}
     </DisclosureMenu>
+
+  A top bar menu's popover is a `MenuPanel`; a signature row draws its own.
 
   `attrs` carries `onclick`, `aria-expanded` and `data-menu-toggle`; the
   toggle must be the menu's first element. Logic lives in `disclosure.svelte.ts`.
@@ -33,6 +35,13 @@
 
   const toggleButton = () => root?.firstElementChild as HTMLElement | null | undefined;
 
+  /** A click on the toggle. WebKit on macOS doesn't focus a clicked button,
+   * and Esc is only heard from inside the menu (rule 16). */
+  function click() {
+    toggleButton()?.focus();
+    menu.toggle();
+  }
+
   onDestroy(menu.close);
 </script>
 
@@ -52,7 +61,7 @@
   bind:this={root}
   onkeydown={(e) => menu.keydown(e, toggleButton())}
 >
-  {@render toggle({ onclick: menu.toggle, "aria-expanded": menu.open, "data-menu-toggle": true })}
+  {@render toggle({ onclick: click, "aria-expanded": menu.open, "data-menu-toggle": true })}
   {#if menu.open}
     {@render children(menu.close)}
   {/if}

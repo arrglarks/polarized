@@ -242,6 +242,9 @@
     align-items: center;
     gap: min(0.5rem, 7.5px);
     padding: min(0.5rem, 7.5px) min(1rem, 15px);
+    /* WebKitGTK counts the switcher's whole name, past what it shows, and
+       would let the page scroll to it. */
+    overflow-x: clip;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
   }

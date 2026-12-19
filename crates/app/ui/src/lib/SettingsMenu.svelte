@@ -24,6 +24,13 @@
     saveTextSize(size);
   }
 
+  /** − or + pressed. It keeps focus, which a click doesn't give a button in
+   * WebKit on macOS, so Esc still closes the panel. */
+  function step(event: MouseEvent & { currentTarget: HTMLButtonElement }, direction: 1 | -1) {
+    event.currentTarget.focus();
+    setSize(stepTextSize(size, direction));
+  }
+
   /** Back to 100%. The button goes with it, so focus moves on first (rule 21). */
   function reset() {
     larger?.focus();
@@ -62,14 +69,14 @@
           <button
             aria-label="Decrease text size"
             aria-disabled={size === MIN_TEXT_SIZE}
-            onclick={() => setSize(stepTextSize(size, -1))}>−</button
+            onclick={(e) => step(e, -1)}>−</button
           >
           <output aria-live="polite">{size}%</output>
           <button
             bind:this={larger}
             aria-label="Increase text size"
             aria-disabled={size === MAX_TEXT_SIZE}
-            onclick={() => setSize(stepTextSize(size, 1))}>+</button
+            onclick={(e) => step(e, 1)}>+</button
           >
         </div>
         {#if size !== DEFAULT_TEXT_SIZE}

@@ -17,6 +17,7 @@ import {
   openCharacters,
   openMapMenu,
   openNetwork,
+  pressesLikeMacWebKit,
   pressMapButton,
   resetPanelWidth,
   searchAndPick,
@@ -124,6 +125,17 @@ appTest("text size steps from 50% to 200%, and is kept", "text-size", async (app
     await openNetwork(browser);
     assert.equal(await button.getAttribute("aria-expanded"), "false", "another menu closes it");
 
+    // By mouse too, where a press doesn't focus a button (macOS).
+    await pressesLikeMacWebKit(browser);
+    await button.click();
+    await panel.waitForExist();
+    assert.ok(await button.isFocused(), "a click leaves focus on the gear");
+    await smaller.click();
+    assert.ok(await smaller.isFocused(), "a click leaves focus on −");
+    await browser.keys("Escape");
+    await panel.waitForExist({ reverse: true });
+    assert.ok(await button.isFocused(), "Esc gave focus back to the gear after a click");
+
     // Kept across a restart. (The webview writes it down within a second.)
     await setTextSize(browser, 150);
     await browser.pause(1500);
@@ -151,6 +163,7 @@ function cutOff(browser) {
     const problems = [];
     const page = document.documentElement;
     if (page.scrollHeight > innerHeight) problems.push(`the page is ${page.scrollHeight} high in ${innerHeight}`);
+    if (page.scrollWidth > innerWidth) problems.push(`the page is ${page.scrollWidth} wide in ${innerWidth}`);
     const name = (el) => {
       const label = el.getAttribute("aria-label") ?? el.textContent.trim().replace(/\s+/g, " ").slice(0, 40);
       return `<${el.tagName.toLowerCase()} class="${el.getAttribute("class") ?? ""}"> ${label}`;
@@ -290,6 +303,13 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
         await look(`${step}-${as}`);
       };
       if (step === "system") {
+        const search = await aside.$('input[placeholder="Connect to a system"]');
+        for (const typed of ["J1644", "Sak"]) {
+          await search.setValue(typed);
+          await (await aside.$("li[role=option]")).waitForExist();
+          await look(`system-search-${typed}`);
+          await search.clearValue();
+        }
         await pressed("Leads to", "leads-to");
         await pressed("Add", "add");
         await pressed("Kind: Unknown", "kinds");

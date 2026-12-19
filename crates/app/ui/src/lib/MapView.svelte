@@ -746,8 +746,8 @@
   }
 
   /* Narrow for its text, as it never is at 100%: values go under their
-     names, fields under each other, a signature's name gets a line of its own, and a date, which
-     can't wrap, shrinks to fit. */
+     names, fields under each other, a signature's name gets a line of its
+     own, and a date, which can't wrap, shrinks to fit. */
   @container (max-width: 14rem) {
     .panel > :global(aside dl) {
       grid-template-columns: minmax(0, 1fr);
@@ -770,6 +770,9 @@
     .panel > :global(aside :is(.kind, .kind-toggle.named)) {
       gap: 0.2rem;
       font-size: 0.8rem;
+    }
+
+    .panel > :global(aside :is(.option, .kind-toggle.named)) {
       padding-inline: 0.2rem;
     }
 

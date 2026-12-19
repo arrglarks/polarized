@@ -33,6 +33,7 @@
     onOpenDialog: (kind: "create" | "join", opener: HTMLElement) => void;
   } = $props();
 
+  const id = $props.id();
   let toggleButton = $state<HTMLButtonElement>();
   let copying = $state(false);
 
@@ -52,7 +53,9 @@
     await switchAtOnce(checkbox, pushedOn, () => commands.setEveScoutImport(map.map_id, true), onError);
   }
 
-  async function copyInvite() {
+  async function copyInvite(button: HTMLButtonElement) {
+    if (copying) return;
+    button.focus();
     copying = true;
     try {
       await commands.copyInvite(map.map_id);
@@ -112,10 +115,12 @@
           <p class="changed">{changed}</p>
         {/if}
         <div class="actions">
+          <!-- aria-disabled, not disabled, while it copies: it keeps focus. -->
           <button
-            onclick={copyInvite}
-            disabled={copying || !map.arrived}
-            title={map.arrived ? undefined : "You can invite others once the map has arrived"}
+            onclick={(e) => copyInvite(e.currentTarget)}
+            disabled={!map.arrived}
+            aria-disabled={copying}
+            aria-describedby={map.arrived ? undefined : `${id}-no-invite`}
           >
             {copying ? "Copying…" : "Copy invite"}
           </button>
@@ -134,6 +139,9 @@
             {/snippet}
           </FollowUpQuestion>
         </div>
+        {#if !map.arrived}
+          <p class="why" id="{id}-no-invite">You can invite others once the map has arrived.</p>
+        {/if}
       </section>
       <section aria-label="Other maps">
         <div class="actions">
@@ -156,6 +164,12 @@
     margin: -0.25rem 0 0 1.6rem;
     color: var(--muted);
     font-size: 0.85rem;
+  }
+
+  .why {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.8rem;
   }
 
   .actions {

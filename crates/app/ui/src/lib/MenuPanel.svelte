@@ -1,12 +1,11 @@
 <!--
   The popover of a top bar menu: a labelled region under its toggle, inside
   the window whatever the text size, scrolling when it is taller than the
-  room below. Put it in a DisclosureMenu's `children`. It keeps the
-  toggle's gap in `menuPlacement.ts` (4px).
+  room below. Put it in a DisclosureMenu's `children`.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { underToggle } from "./menuPlacement";
+  import { GAP, MARGIN, underToggle } from "./menuPlacement";
 
   let {
     label,
@@ -23,20 +22,26 @@
   } = $props();
 </script>
 
-<div class="menu-panel {name}" role="region" aria-label={label} style:width {@attach underToggle}>
+<div
+  class="menu-panel {name}"
+  role="region"
+  aria-label={label}
+  style:width
+  style:top="calc(100% + {GAP}px)"
+  style:max-width="calc(100vw - {2 * MARGIN}px)"
+  {@attach underToggle}
+>
   {@render children()}
 </div>
 
 <style>
   .menu-panel {
     position: absolute;
-    top: calc(100% + 4px);
     z-index: 10;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: 0.5rem;
-    max-width: calc(100vw - 16px);
     overflow-y: auto;
     overflow-wrap: anywhere;
     padding: 0.75rem;

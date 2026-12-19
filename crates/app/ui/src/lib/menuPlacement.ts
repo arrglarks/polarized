@@ -4,9 +4,9 @@
 // may be anywhere along it.
 
 /** Between a menu and its toggle. */
-const GAP = 4;
+export const GAP = 4;
 /** Between a menu and the edges of the window. */
-const MARGIN = 8;
+export const MARGIN = 8;
 
 /** `left` is relative to the toggle's left edge. */
 export function placeMenu(
