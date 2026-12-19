@@ -127,15 +127,18 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   await app.shot("fresh-near-eol");
 
   // First seen 23 h 30 m ago: the hole is at end of life by its type alone,
-  // and in the last hour the countdown shows seconds.
+  // and in the last hour the countdown shows seconds. First seen holds whole
+  // minutes, so the countdown starts anywhere from 29m 00s to 30m 00s; down
+  // to 28m 00s leaves a slow run at least a minute (#347).
+  const about30m = /^L · EOL · (30m 00|2[89]m \d\d)s$/;
   await setFirstSeen(browser, reopened, 23 * 60 + 30);
   await browser.keys("Enter");
-  const first = await waitForText(browser, label, /^L · EOL · (29m \d\d|30m 00)s$/);
+  const first = await waitForText(browser, label, about30m);
   await browser.waitUntil(async () => (await label.getText()) !== first, {
     timeout: 3000,
     timeoutMsg: "the countdown didn't tick",
   });
-  assert.match(await label.getText(), /^L · EOL · 29m \d\ds$/);
+  assert.match(await label.getText(), about30m);
   // Under an hour left: EOL 1h, red everywhere the yellow was.
   await waitForLineColours(browser, "--eol-1h");
   await app.shot("eol-last-30-minutes");
