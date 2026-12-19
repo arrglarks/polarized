@@ -2,8 +2,8 @@
   // The selected system's signatures, sorted into sections by signature kind
   // (#360): the offer to remove the ones a scan didn't contain, and adding,
   // editing and removing them by hand. A row edits in place (spec #316
-  // §16.2): its kind, the icon before its sig ID (#350), applies at once and
-  // its name is an editable field.
+  // §16.2): its kind, picked from its icon and sig ID (#350, #364), applies
+  // at once and its name is an editable field.
   import {
     commands,
     type MapId,
@@ -310,8 +310,9 @@
             label="Kind of {sig.sig_id}"
             kind={kindOf(sig.scan_group, sig.group)}
             onPick={(kind) => setKind(sig.sig_id, kind)}
-          />
-          <strong>{sig.sig_id}</strong>
+          >
+            <strong>{sig.sig_id}</strong>
+          </KindPicker>
           <EditableField
             label="Name of {sig.sig_id}"
             labelHidden

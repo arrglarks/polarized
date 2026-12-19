@@ -325,9 +325,85 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   assert.deepEqual(await listed(browser), ["ABC-123"]);
 });
 
-// #340 (spec #316 §16.2, §16.7, §16.1): a row's kind, the icon before its
-// sig ID (#350), applies at once and its name is an editable field; Leads to is a disclosure, one
-// open at a time. The System panel commits a row's name before it closes or
+// #364: a row's kind icon and sig ID are one button, so the sig ID and the
+// space beside it open the kind picker too.
+appTest("a signature's sig ID opens its kind picker", "signature-id-kind", async (app, browser) => {
+  await createMap(browser, "Sig IDs");
+  await searchAndPick(browser, "Add a home", "Jita");
+  await (await waitForCard(browser, JITA)).click();
+  const signatures = await browser.$("aside[aria-label='System Jita'] section[aria-label=Signatures]");
+  await signatures.waitForDisplayed();
+  await paste(browser, FULL_SCAN);
+  await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123", {
+    timeoutMsg: "the signatures never showed",
+  });
+
+  const row = await signatureRow(browser, "ABC-123");
+  const control = await row.$("button[aria-label='Kind of ABC-123: Wormhole']");
+  const menu = () => row.$("[role=menu]");
+  const focusedLabel = () => browser.execute(() => document.activeElement?.getAttribute("aria-label"));
+  /** Clicks the row's line at `spot`: on the icon, the sig ID or between them. */
+  async function clickAt(spot) {
+    const at = await browser.execute(
+      (li, spot) => {
+        const icon = li.querySelector("svg").getBoundingClientRect();
+        const id = li.querySelector("strong").getBoundingClientRect();
+        const x = {
+          icon: icon.x + icon.width / 2,
+          between: (icon.right + id.left) / 2,
+          id: id.x + id.width / 2,
+        }[spot];
+        return { x: Math.round(x), y: Math.round(id.y + id.height / 2) };
+      },
+      row,
+      spot,
+    );
+    await browser.action("pointer").move({ ...at, origin: "viewport" }).down().up().perform();
+  }
+
+  for (const spot of ["id", "between", "icon"]) {
+    await clickAt(spot);
+    await (await menu()).waitForDisplayed({ timeoutMsg: `clicking the ${spot} didn't open the picker` });
+    if (spot === "id") await app.shot("open");
+    await clickAt(spot);
+    await (await menu()).waitForExist({
+      reverse: true,
+      timeoutMsg: `clicking the ${spot} again didn't close the picker`,
+    });
+  }
+  assert.equal(await control.getAttribute("title"), "Wormhole");
+
+  // Esc and a pick put focus back on it.
+  await clickAt("id");
+  await (await menu()).waitForDisplayed();
+  await browser.keys("Escape");
+  await browser.waitUntil(async () => (await focusedLabel()) === "Kind of ABC-123: Wormhole", {
+    timeoutMsg: "Esc didn't put focus back on the control",
+  });
+  await (await row.$("strong")).click();
+  const gas = await row.$('.//*[@role="menu"]//button[normalize-space(.)="Gas"]');
+  await gas.waitForDisplayed();
+  await gas.click();
+  await browser.waitUntil(async () => (await focusedLabel()) === "Kind of ABC-123: Gas", {
+    timeoutMsg: "the pick didn't put focus back on the control",
+  });
+
+  // A scan without it offers it for removal: its sig ID is struck through.
+  await paste(browser, SMALLER_SCAN);
+  await (await signatures.$(".offer")).waitForDisplayed();
+  const look = await browser.execute(() =>
+    [...document.querySelectorAll("section[aria-label=Signatures] li.missing strong")].map((id) => {
+      const style = getComputedStyle(id);
+      return [id.textContent, style.textDecorationLine, style.whiteSpace, Number(style.fontWeight) >= 700];
+    }),
+  );
+  assert.deepEqual(look, [["DEF-456", "line-through", "nowrap", true]]);
+  await app.shot("offered");
+});
+
+// #340 (spec #316 §16.2, §16.7, §16.1): a row's kind, picked from its
+// icon and sig ID (#350, #364), applies at once and its name is an editable
+// field; Leads to is a disclosure, one open at a time. The System panel commits a row's name before it closes or
 // swaps, opening the Add box commits it too, and a draft in the Add box is
 // never dropped.
 appTest("a signature row edits its name and kind in place", "signature-row", async (app, browser) => {
@@ -433,7 +509,7 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
     assert.ok(line.oneLine, `${sig}'s row isn't one line`);
     assert.ok(line.nameWidth >= 60, `${sig}'s name is only ${line.nameWidth}px wide`);
   }
-  // Tab goes as it reads: icon, name, Leads to.
+  // Tab goes as it reads: icon and sig ID, name, Leads to.
   const abcKind = await (await signatureRow(browser, "ABC-123")).$(".kind-toggle");
   await browser.execute((el) => el.focus(), abcKind);
   await browser.keys("Tab");
