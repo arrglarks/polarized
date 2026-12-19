@@ -12,6 +12,8 @@ import {
   card,
   createMap,
   fitView,
+  resetPanelWidth,
+  signatureLine,
   signatureRow,
   waitForGhosts,
   waitForNotice,
@@ -55,6 +57,23 @@ appTest("a wormhole signature expires: its ghost goes and its row is marked", "s
   await waitForGhosts(browser, []);
   await waitForText(browser, await row.$(".expired-mark"), /^expired$/);
   assert.ok((await opacity(row)) < 1, "the row is dimmed");
+  await resetPanelWidth(browser);
+  // Its name still fits on the line beside the mark and controls (#363).
+  const line = await signatureLine(browser, "ABC-123");
+  assert.ok(line.oneLine, "the expired row wrapped");
+  assert.ok(line.nameWidth >= 60, `the name is only ${line.nameWidth}px wide`);
   assert.ok(await (await card(browser, JITA)).isDisplayed(), "Jita stays");
   await app.shot("expired");
+  // With a warning too, the most a line can hold.
+  await browser.execute((li) => {
+    const expired = li.querySelector(".expired-mark");
+    const warning = expired.cloneNode();
+    warning.className = expired.className.replace("expired-mark", "warn-mark");
+    warning.textContent = "⚠";
+    expired.after(warning);
+  }, row);
+  const full = await signatureLine(browser, "ABC-123");
+  assert.ok(full.oneLine, "the expired row with a warning wrapped");
+  assert.ok(full.nameWidth >= 45, `the name is only ${full.nameWidth}px wide`);
+  await app.shot("expired-warning");
 });
