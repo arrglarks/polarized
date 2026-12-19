@@ -45,6 +45,8 @@ function colourOf(theme: Record<string, string>, cls: string | null): string {
 }
 
 function hexIn(theme: Record<string, string>, name: string): string {
+  const ref = theme[name]?.match(/^var\((--[\w-]+)\)$/);
+  if (ref) return hexIn(theme, ref[1]);
   const value = theme[name];
   expect(value, `${name} is not defined`).toBeDefined();
   expect(value, `${name} is not a #rrggbb colour`).toMatch(/^#[0-9a-f]{6}$/i);
@@ -86,24 +88,17 @@ describe.each(["light", "dark"] as const)("the %s theme's class colours", (name)
     const told = [...jSpace, null];
     for (const [i, a] of told.entries()) {
       for (const b of told.slice(i + 1)) {
-        // Neighbouring Drifter classes are shades of one violet: nearer,
-        // but still plain side by side.
-        const both = DRIFTER.includes(a ?? "") && DRIFTER.includes(b ?? "");
+        if (DRIFTER.includes(a ?? "") && DRIFTER.includes(b ?? "")) continue;
         const d = deltaE2000(colour(a), colour(b));
         expect(d, `${a ?? "no class"} against ${b ?? "no class"}: ΔE ${d.toFixed(1)}`).toBeGreaterThanOrEqual(
-          both ? MIN_APART_DRIFTER : MIN_APART,
+          MIN_APART,
         );
       }
     }
   });
 
-  test("lighten the Drifter shades from C14 to C18", () => {
-    for (const [i, cls] of DRIFTER.slice(1).entries()) {
-      const below = DRIFTER[i];
-      expect(luminance(colour(cls)), `${cls} is no lighter than ${below}`).toBeGreaterThan(
-        luminance(colour(below)),
-      );
-    }
+  test("give the Drifter classes one colour", () => {
+    for (const cls of DRIFTER) expect(colour(cls), cls).toBe(colour("C14"));
   });
 
   test("get warmer from C1 to C6", () => {
@@ -118,8 +113,6 @@ describe.each(["light", "dark"] as const)("the %s theme's class colours", (name)
 
 /** The least CIEDE2000 distance between two classes' colours. */
 const MIN_APART = 12;
-/** ...and between two Drifter classes' shades. */
-const MIN_APART_DRIFTER = 9;
 
 function rgb(hex: string): [number, number, number] {
   return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];

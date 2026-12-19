@@ -15,9 +15,10 @@
   /* Each class's colour (#351), the same in both themes: a badge or chip
      fills with it under dark --class-text, which is AA on every one.
      classColour() names them. C1 to C6 get warmer as the class rises; Thera,
-     shattered (C13), the Drifter classes (violets, lightening from C14 to
-     C18) and Pochven sit outside that ramp. None is near high-, low- or
-     null-sec. classPalette.test.ts checks all of this. */
+     shattered (C13), the Drifter classes (one violet for all five) and
+     Pochven sit outside that ramp. None is near high-, low- or null-sec.
+     C6, null-sec and Pochven are as dangerous as each other, so their
+     colours may sit close. classPalette.test.ts checks all of this. */
   --class-text: #0d1117;
   --class-unknown: #8b949e;
   --class-hs: #3fb950;
@@ -32,11 +33,12 @@
   --class-c5: #f5a878;
   --class-c6: #ff6f91;
   --class-c13: #c9d1d9;
-  --class-c14: #8794f5;
-  --class-c15: #b488f0;
-  --class-c16: #d4a2ee;
-  --class-c17: #b4bbff;
-  --class-c18: #e8d4fa;
+  --class-drifter: #b488f0;
+  --class-c14: var(--class-drifter);
+  --class-c15: var(--class-drifter);
+  --class-c16: var(--class-drifter);
+  --class-c17: var(--class-drifter);
+  --class-c18: var(--class-drifter);
   /* On the light theme's white, a pale class colour needs an edge: a chip
      gets a faint one, and a home outline is that much darker. */
   --class-edge: rgb(0 0 0 / 0.18);
