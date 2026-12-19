@@ -5,7 +5,7 @@ import { errorMessage } from "./errors";
  * The edit components share it; each keeps its own rules for what happens
  * around a run (ADR 0016).
  */
-export class CommandRun {
+export class CommandRunner {
   /** Why the last command failed, until the next run or until cleared. */
   failure = $state<string | null>(null);
   #busy = $state(false);

@@ -1,4 +1,4 @@
-import { CommandRun } from "./commandRun.svelte";
+import { CommandRunner } from "./commandRunner.svelte";
 import { markHandled } from "./shortcuts";
 
 /** A field as the staged form reads it from a key press's target. */
@@ -18,7 +18,7 @@ const NOT_TEXT = new Set(["button", "checkbox", "radio", "submit", "reset", "fil
  * pressed, and its fields never commit one at a time.
  */
 export class StagedForm {
-  #run = new CommandRun();
+  #runner = new CommandRunner();
   #apply: () => Promise<unknown>;
   #done: () => void;
   #cancel: () => void;
@@ -34,18 +34,18 @@ export class StagedForm {
 
   /** Why the verb was refused, until it is pressed again. */
   get failure(): string | null {
-    return this.#run.failure;
+    return this.#runner.failure;
   }
 
   /** Whether the verb is running. */
   get busy(): boolean {
-    return this.#run.busy;
+    return this.#runner.busy;
   }
 
   /** Presses the verb. Says whether it worked; a refusal keeps the form
    * open with the error. Pressed again while it runs, it does nothing. */
   async submit(): Promise<boolean> {
-    if (!(await this.#run.run(this.#apply))) return false;
+    if (!(await this.#runner.run(this.#apply))) return false;
     this.#done();
     return true;
   }

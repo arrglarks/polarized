@@ -1,4 +1,4 @@
-import { CommandRun } from "./commandRun.svelte";
+import { CommandRunner } from "./commandRunner.svelte";
 
 /**
  * The command a dialog submits. A running command can't be cancelled from
@@ -7,7 +7,7 @@ import { CommandRun } from "./commandRun.svelte";
  * dialog closes; on failure it stays open and shows `failure`.
  */
 export class DialogCommand {
-  #run = new CommandRun();
+  #runner = new CommandRunner();
   #onClose: () => void;
 
   constructor(onClose: () => void) {
@@ -15,16 +15,16 @@ export class DialogCommand {
   }
 
   get busy(): boolean {
-    return this.#run.busy;
+    return this.#runner.busy;
   }
 
   get failure(): string | null {
-    return this.#run.failure;
+    return this.#runner.failure;
   }
 
   /** Runs `command` unless one is already running. */
   async run(command: () => Promise<unknown>): Promise<void> {
-    await this.#run.run(async () => {
+    await this.#runner.run(async () => {
       await command();
       this.#onClose();
     });

@@ -6,7 +6,7 @@
 // as Cancel. While its verb runs, Esc and Cancel do nothing; a failed verb
 // keeps it open with why.
 
-import { CommandRun } from "./commandRun.svelte";
+import { CommandRunner } from "./commandRunner.svelte";
 import { questions, type OnlyOne } from "./onlyOne";
 import { markHandled } from "./shortcuts";
 import { isUnhandledEsc, type HandledKey } from "./keys";
@@ -16,7 +16,7 @@ export class FollowUp {
   /** Called whenever it closes unanswered, however that happens. */
   onCancel: (() => void) | null = null;
 
-  readonly #run = new CommandRun();
+  readonly #runner = new CommandRunner();
   readonly #others: OnlyOne;
 
   constructor(others: OnlyOne = questions) {
@@ -24,18 +24,18 @@ export class FollowUp {
   }
 
   get busy(): boolean {
-    return this.#run.busy;
+    return this.#runner.busy;
   }
 
   get failure(): string | null {
-    return this.#run.failure;
+    return this.#runner.failure;
   }
 
   /** The control's click: opens the question in its place. */
   ask = (): void => {
     if (this.asking) return;
     this.#others.opening(this.#closeUnanswered, () => {
-      this.#run.failure = null;
+      this.#runner.failure = null;
       this.asking = true;
     });
   };
@@ -48,7 +48,7 @@ export class FollowUp {
   /** Runs the verb; the question closes once it succeeds. */
   answer = async (verb: () => Promise<unknown>): Promise<void> => {
     if (!this.asking) return;
-    await this.#run.run(async () => {
+    await this.#runner.run(async () => {
       await verb();
       this.#close();
     });

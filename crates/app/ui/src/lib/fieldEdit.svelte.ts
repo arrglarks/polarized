@@ -1,4 +1,4 @@
-import { CommandRun } from "./commandRun.svelte";
+import { CommandRunner } from "./commandRunner.svelte";
 import { isSubmitChord } from "./keys";
 import { markHandled } from "./shortcuts";
 
@@ -16,7 +16,7 @@ export class FieldEdit {
   /** The latest pushed value. */
   #pushed = $state("");
 
-  #run = new CommandRun();
+  #runner = new CommandRunner();
   #write: (value: string) => Promise<unknown>;
   /** The commit running, if one is. */
   #running: Promise<boolean> | null = null;
@@ -36,12 +36,12 @@ export class FieldEdit {
 
   /** Why the last commit failed, until the next one or Esc. */
   get failure(): string | null {
-    return this.#run.failure;
+    return this.#runner.failure;
   }
 
   /** Whether a commit is running. */
   get busy(): boolean {
-    return this.#run.busy;
+    return this.#runner.busy;
   }
 
   /** Whether the field holds a change not yet committed, or is committing
@@ -112,10 +112,10 @@ export class FieldEdit {
     const value = this.draft;
     if (same(value, this.#base)) {
       this.#base = value;
-      this.#run.failure = null;
+      this.#runner.failure = null;
       return true;
     }
-    await this.#run.run(async () => {
+    await this.#runner.run(async () => {
       await this.#write(value);
       this.#base = value;
     });
@@ -126,7 +126,7 @@ export class FieldEdit {
   #reset(): void {
     this.draft = this.#pushed;
     this.#base = this.#pushed;
-    this.#run.failure = null;
+    this.#runner.failure = null;
   }
 }
 
