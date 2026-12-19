@@ -25,6 +25,7 @@
   import LeadsToSearch from "./LeadsToSearch.svelte";
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import StagedFormBox from "./StagedFormBox.svelte";
+  import { sigIdInput } from "./sigIdInput";
   import { isExpired, rowKnown } from "./unknown";
   import { eolStageText } from "./wormhole";
 
@@ -259,6 +260,7 @@
           id="{id}-add-id"
           name="id"
           bind:value={added.sigId}
+          {@attach sigIdInput}
           placeholder="ABC-123"
           maxlength="7"
           autocomplete="off"

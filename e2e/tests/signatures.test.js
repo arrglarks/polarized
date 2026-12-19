@@ -153,16 +153,41 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   const scanGroup = await form.$("select[name=scan-group]");
   const group = await form.$("select[name=group]");
   const name = await form.$("input[name=name]");
-  // Right length, wrong shape: the form takes it, Rust doesn't.
-  await sigId.setValue("ABCDEFG");
+  // #312: the field shapes what you type into AAA-000.
+  await sigId.setValue("a1b-c");
+  assert.equal(await sigId.getValue(), "ABC-", "letters go up, the dash goes in by itself");
+  await browser.keys("-");
+  assert.equal(await sigId.getValue(), "ABC-", "a typed dash makes no second one");
+  await browser.keys(["x", "1", "2", "3", "4"]);
+  assert.equal(await sigId.getValue(), "ABC-123", "only three digits after the dash");
+  // One key a call: repeated keys in one call press only once.
+  for (const left of ["ABC-12", "ABC-1", "ABC"]) {
+    await browser.keys("Backspace");
+    assert.equal(await sigId.getValue(), left, "Backspace takes the dash with the last digit");
+  }
+  // Incomplete: the field takes it, Rust doesn't.
+  await browser.keys("1");
+  assert.equal(await sigId.getValue(), "ABC-1");
+  // Ctrl+Z stays the field's own undo (ADR 0016 rule 23): each shaped edit
+  // goes on the field's undo stack. WebDriver's key presses don't reach
+  // WebKitGTK's undo binding (Ctrl+Z does nothing in a plain field either),
+  // so run the field's undo command as the key would.
+  const undone = await browser.execute(() => {
+    document.querySelector("input[name=id]").focus();
+    document.execCommand("undo");
+    return document.querySelector("input[name=id]").value;
+  });
+  assert.equal(undone, "ABC", "undo steps back one shaped edit");
+  await sigId.setValue("abc1");
+  assert.equal(await sigId.getValue(), "ABC-1");
   await scanGroup.selectByVisibleText("Anomaly");
   await group.selectByVisibleText("Combat");
   await name.setValue("Blood Hideaway");
   await browser.keys("Enter");
 
   const error = await form.$("[role=alert]");
-  await waitForText(browser, error, /is not a sig ID like ABC-123/);
-  assert.equal(await sigId.getValue(), "ABCDEFG");
+  await waitForText(browser, error, /"ABC-1" is not a sig ID like ABC-123/);
+  assert.equal(await sigId.getValue(), "ABC-1");
   assert.equal(await scanGroup.getValue(), "Anomaly");
   assert.equal(await group.getValue(), "Combat");
   assert.equal(await name.getValue(), "Blood Hideaway");
@@ -171,7 +196,8 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   assert.deepEqual(await listed(browser), []);
   await app.shot("refused");
 
-  await sigId.setValue("ABC-123");
+  await sigId.setValue("abc123");
+  assert.equal(await sigId.getValue(), "ABC-123");
   await (await form.$("button=Add")).click();
   await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123", {
     timeoutMsg: "the corrected signature was never added",
@@ -198,7 +224,7 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
     await again.$("[role=alert]"),
     /^Jita already has ABC-123\. Edit it on its row\.$/,
   );
-  assert.equal(await againId.getValue(), "abc-123");
+  assert.equal(await againId.getValue(), "ABC-123");
   assert.deepEqual(await listed(browser), ["ABC-123"]);
   assert.deepEqual(await rowFields(browser, "ABC-123"), ["Anomaly", "Combat", "Blood Hideaway"]);
   await app.shot("duplicate");
