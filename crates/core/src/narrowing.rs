@@ -27,6 +27,43 @@ pub struct PairFacts<'a> {
     pub hand_set_size: Option<Size>,
 }
 
+impl<'a> PairFacts<'a> {
+    /// What is known about the wormhole unclaimed wormhole signature
+    /// `signature` stands for: end 0 in the signature's system, with the
+    /// hole type, class and size seen on it; end 1 in its unknown system.
+    pub fn of_signature(signature: &'a Signature) -> Self {
+        let near = EndFacts {
+            system: Some(signature.system_id),
+            hole_type: signature.hole_type.as_ref(),
+            hand_set_class: signature.class,
+        };
+        Self {
+            ends: [near, EndFacts::default()],
+            hand_set_size: signature.size,
+        }
+    }
+
+    /// What is known about `connection`'s wormhole pair: end 0 its low
+    /// wormhole, end 1 its high one, each in its known system with its
+    /// entered hole type, and the connection's hand-set size.
+    pub fn of_connection(connection: &'a Connection) -> Self {
+        fn end(system: SystemId, w: &Wormhole) -> EndFacts<'_> {
+            EndFacts {
+                system: Some(system),
+                hole_type: w.hole_type.as_ref(),
+                hand_set_class: None,
+            }
+        }
+        Self {
+            ends: [
+                end(connection.id.low(), &connection.low_wormhole),
+                end(connection.id.high(), &connection.high_wormhole),
+            ],
+            hand_set_size: connection.size,
+        }
+    }
+}
+
 /// A possible hole type of one end, as ranked by [`narrow`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Possible {
@@ -187,16 +224,7 @@ pub fn narrow_signature(
     signature: &Signature,
     data: &(impl HoleTypes + HoleSpawns + SystemClasses),
 ) -> Narrowing {
-    let near = EndFacts {
-        system: Some(signature.system_id),
-        hole_type: signature.hole_type.as_ref(),
-        hand_set_class: signature.class,
-    };
-    let pair = PairFacts {
-        ends: [near, EndFacts::default()],
-        hand_set_size: signature.size,
-    };
-    narrow(&pair, data)
+    narrow(&PairFacts::of_signature(signature), data)
 }
 
 /// Narrows a connection's wormhole pair (#259): end 0 is its low wormhole,
@@ -213,21 +241,7 @@ pub fn narrow_connection(
     claimed_classes: [Option<TargetClass>; 2],
     data: &(impl HoleTypes + HoleSpawns + SystemClasses),
 ) -> Narrowing {
-    fn end(system: SystemId, w: &Wormhole) -> EndFacts<'_> {
-        EndFacts {
-            system: Some(system),
-            hole_type: w.hole_type.as_ref(),
-            hand_set_class: None,
-        }
-    }
-    let pair = PairFacts {
-        ends: [
-            end(connection.id.low(), &connection.low_wormhole),
-            end(connection.id.high(), &connection.high_wormhole),
-        ],
-        hand_set_size: connection.size,
-    };
-    let mut narrowing = narrow(&pair, data);
+    let mut narrowing = narrow(&PairFacts::of_connection(connection), data);
     for (end, hand_set) in narrowing.ends.iter_mut().zip(claimed_classes) {
         let given = end
             .class
@@ -236,6 +250,44 @@ pub fn narrow_connection(
         end.overridden_class = hand_set.filter(|&h| given.is_some_and(|g| g != h));
     }
     narrowing
+}
+
+/// The hole types whose code starts with `prefix` (ignoring case and
+/// surrounding spaces) for end `i` of `pair`, as a hole type field
+/// suggests them (#311). First the end's possible hole types, in
+/// [`EndNarrowing::possible`] order with statics flagged, worked out as
+/// if no type were entered on end `i`: the other end and the rest of what
+/// is known still count. Then every other hole type static data knows, in
+/// code order, none flagged. Each code comes once. Nothing for a blank
+/// `prefix`.
+pub fn hole_type_matches(
+    pair: &PairFacts<'_>,
+    i: usize,
+    prefix: &str,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Vec<Possible> {
+    let prefix = prefix.trim().to_ascii_uppercase();
+    if prefix.is_empty() {
+        return Vec::new();
+    }
+    let mut facts = *pair;
+    facts.ends[i].hole_type = None;
+    let mut ends = narrow(&facts, data).ends;
+    let mut matches = std::mem::take(&mut ends[i].possible);
+    matches.retain(|p| p.hole_type.as_str().starts_with(&prefix));
+    let mut rest: Vec<HoleType> = data
+        .hole_type_codes()
+        .into_iter()
+        .filter(|t| t.as_str().starts_with(&prefix))
+        .filter(|t| !matches.iter().any(|p| &p.hole_type == t))
+        .collect();
+    rest.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    rest.dedup();
+    matches.extend(rest.into_iter().map(|hole_type| Possible {
+        hole_type,
+        is_static: false,
+    }));
+    matches
 }
 
 /// The one value all of `values` are, if there is at least one and none is
@@ -626,6 +678,73 @@ mod tests {
                 format!("{star}{}", p.hole_type)
             })
             .collect()
+    }
+
+    /// The matches for `prefix` at end `i` of `facts`, as chips.
+    fn matches(facts: &PairFacts<'_>, i: usize, prefix: &str) -> Vec<String> {
+        hole_type_matches(facts, i, prefix, &data())
+            .iter()
+            .map(|p| {
+                let star = if p.is_static { "★" } else { "" };
+                format!("{star}{}", p.hole_type)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_match_is_a_case_insensitive_prefix_of_the_code() {
+        let facts = pair(in_system(C2), unknown());
+        assert_eq!(matches(&facts, 0, "n0"), ["★N062"]);
+        assert_eq!(matches(&facts, 0, "k1"), ["K162"]);
+        assert_eq!(matches(&facts, 0, " N06 "), ["★N062"]);
+        assert!(matches(&facts, 0, "X9").is_empty());
+    }
+
+    #[test]
+    fn fitting_types_come_first_then_the_others_in_code_order() {
+        // In a C5, E545 and E004 can't sit: both follow, by code, though
+        // static data lists E545 first.
+        let c5 = pair(in_system(C5), unknown());
+        assert_eq!(matches(&c5, 0, "e"), ["E004", "E545"]);
+        // In a C2, the static E545 fits: first, flagged.
+        let c2 = pair(in_system(C2), unknown());
+        assert_eq!(matches(&c2, 0, "e"), ["★E545", "E004"]);
+        // Fitting types keep their ranking, statics first.
+        assert_eq!(matches(&c5, 0, "h"), ["★H296"]);
+    }
+
+    #[test]
+    fn the_type_entered_on_the_end_is_ignored_but_the_other_end_counts() {
+        let n062 = hole("N062");
+        let entered = EndFacts {
+            hole_type: Some(&n062),
+            ..in_system(C2)
+        };
+        // As if nothing were entered here: the static E545 still fits.
+        assert_eq!(
+            matches(&pair(entered, unknown()), 0, "e"),
+            ["★E545", "E004"]
+        );
+        // A type entered on the far end still counts: this end is a K162.
+        let h296 = hole("H296");
+        let far = EndFacts {
+            hole_type: Some(&h296),
+            ..unknown()
+        };
+        let facts = pair(in_system(C2), far);
+        assert_eq!(matches(&facts, 0, "k"), ["K162"]);
+        assert_eq!(matches(&facts, 0, "e"), ["E004", "E545"]);
+    }
+
+    #[test]
+    fn every_known_type_is_reachable() {
+        let data = data().with_gaps();
+        let facts = pair(in_system(C2), unknown());
+        for t in data.hole_type_codes() {
+            let found = hole_type_matches(&facts, 0, t.as_str(), &data);
+            assert_eq!(found.iter().filter(|p| p.hole_type == t).count(), 1, "{t}");
+        }
+        assert!(hole_type_matches(&facts, 0, "  ", &data).is_empty());
     }
 
     #[test]

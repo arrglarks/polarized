@@ -83,8 +83,8 @@ use crate::error::{CommandError, ErrorKind};
 use crate::gate_services::AppGate;
 use crate::map_view;
 use crate::topic::{
-    self, CharacterEntry, CharacterId, MapEntry, MapSwitch, Notice, PolicyIds, PresenceEntry,
-    SwitchOutcome, SystemHit, TorState, UiMapId, UtcMillis,
+    self, CharacterEntry, CharacterId, HoleTypeEnd, MapEntry, MapSwitch, Notice, PolicyIds,
+    PossibleHoleType, PresenceEntry, SwitchOutcome, SystemHit, TorState, UiMapId, UtcMillis,
 };
 
 /// How often [`Shell::start_polling`] polls ESI. Each poll asks only what
@@ -568,6 +568,33 @@ impl<S: Sink> Shell<S> {
     ) -> Result<Vec<SystemHit>, CommandError> {
         let state = self.member(&map_id)?.state().await?;
         Ok(map_view::search_leads_to(&state, SystemId(system), &query))
+    }
+
+    /// The hole types the hole type field at `end` of map `map_id`
+    /// suggests for `prefix` (#311): the end's possible hole types first,
+    /// worked out as if no type were entered on it, statics flagged, then
+    /// every other known type whose code starts with `prefix`, in code
+    /// order. Nothing for a blank `prefix`, or an end no longer on the map.
+    pub async fn search_hole_types(
+        &self,
+        map_id: UiMapId,
+        end: HoleTypeEnd,
+        prefix: String,
+    ) -> Result<Vec<PossibleHoleType>, CommandError> {
+        let end = match end {
+            HoleTypeEnd::Connection {
+                connection,
+                system_id,
+            } => map_view::HoleTypeEnd::Connection {
+                id: args::connection_id(&connection)?,
+                system: args::known_system(system_id)?,
+            },
+            HoleTypeEnd::Unknown { system_id, sig_id } => {
+                map_view::HoleTypeEnd::Unknown(args::signature_key(system_id, &sig_id)?)
+            }
+        };
+        let state = self.member(&map_id)?.state().await?;
+        Ok(map_view::search_hole_types(&state, &end, &prefix))
     }
 
     /// Stops every map, saving each one. Commands fail with

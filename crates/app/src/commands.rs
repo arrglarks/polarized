@@ -333,6 +333,22 @@ pub async fn search_leads_to(
     shell.search_leads_to(map_id, system_id, query).await
 }
 
+/// The hole types the hole type field at `end` suggests for `prefix`
+/// (#311): case-insensitive prefix matches of the code, the end's possible
+/// hole types first (as if no type were entered on it, statics flagged),
+/// then every other known type in code order. Nothing for a blank
+/// `prefix`.
+#[tauri::command]
+#[specta::specta]
+pub async fn search_hole_types(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    end: topic::HoleTypeEnd,
+    prefix: String,
+) -> Result<Vec<topic::PossibleHoleType>, CommandError> {
+    shell.search_hole_types(map_id, end, prefix).await
+}
+
 /// Names `target` as the system that wormhole signature `sig_id` in
 /// `system_id` leads to ("Leads to"), in one edit: re-points a sig claimed
 /// later, then claims it onto the connection to `target` whose end is

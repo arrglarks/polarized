@@ -1297,6 +1297,18 @@ pub struct PossibleHoleType {
     pub is_static: bool,
 }
 
+/// The wormhole end whose hole type field asks for suggestions (#311).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind")]
+pub enum HoleTypeEnd {
+    /// The end in `system_id` of `connection` (its ID, as in
+    /// [`ConnectionLine::id`]): the Connection panel's Type field.
+    Connection { connection: String, system_id: u32 },
+    /// The end of unclaimed wormhole signature `sig_id` in `system_id`: its
+    /// unknown system's Hole type field.
+    Unknown { system_id: u32, sig_id: String },
+}
+
 /// What members reported of a wormhole that nobody has jumped through yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct SeenReports {

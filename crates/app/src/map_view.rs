@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, EndNarrowing, HoleType, HoleTypes, MapId,
-    MapState, Narrowing, PasteScope, Provenance, SigId, Signature, SignatureGroup, SignatureKey,
-    Space, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal, check_lead_to, claimants,
-    claimed_by, classify, conflict_cascade, entry_of, eve_scout_actor, is_claimed, is_conflicting,
-    is_listed, is_shown, merged_connection, merged_twin, missing_cascade, narrow_connection,
-    narrow_signature, open_connections, repoint_cascade, signature_cascade, signature_expires_at,
-    sparing_signatures, unknown_systems,
+    MapState, Narrowing, PairFacts, PasteScope, Provenance, SigId, Signature, SignatureGroup,
+    SignatureKey, Space, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal,
+    check_lead_to, claimants, claimed_by, classify, conflict_cascade, entry_of, eve_scout_actor,
+    hole_type_matches, is_claimed, is_conflicting, is_listed, is_shown, merged_connection,
+    merged_twin, missing_cascade, narrow_connection, narrow_signature, open_connections,
+    repoint_cascade, signature_cascade, signature_expires_at, sparing_signatures, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -865,6 +865,60 @@ pub(crate) fn search_leads_to(state: &MapState, system: SystemId, query: &str) -
         .collect();
     quick.extend(rest);
     quick
+}
+
+/// The hole types a hole type field suggests for `prefix` at `end` (#311),
+/// ranked as [`hole_type_matches`]: the end's possible hole types first,
+/// as if no type were entered on it, then every other known type in code
+/// order. Nothing if the end isn't on the map.
+pub(crate) fn search_hole_types(
+    state: &MapState,
+    end: &HoleTypeEnd,
+    prefix: &str,
+) -> Vec<PossibleHoleType> {
+    search_hole_types_at(state, end, prefix).unwrap_or_default()
+}
+
+fn search_hole_types_at(
+    state: &MapState,
+    end: &HoleTypeEnd,
+    prefix: &str,
+) -> Option<Vec<PossibleHoleType>> {
+    let sde = Sde::embedded();
+    let found = match end {
+        HoleTypeEnd::Connection { id, system } => {
+            let c = as_shown(state, state.connections.get(id)?);
+            let i = if *system == c.id.low() {
+                0
+            } else if *system == c.id.high() {
+                1
+            } else {
+                return None;
+            };
+            hole_type_matches(&PairFacts::of_connection(&c), i, prefix, sde)
+        }
+        HoleTypeEnd::Unknown(key) => {
+            let sig = state.signatures.get(key)?;
+            hole_type_matches(&PairFacts::of_signature(sig), 0, prefix, sde)
+        }
+    };
+    Some(
+        found
+            .into_iter()
+            .map(|p| PossibleHoleType {
+                code: p.hole_type.to_string(),
+                is_static: p.is_static,
+            })
+            .collect(),
+    )
+}
+
+/// A wormhole end on the map, as [`search_hole_types`] takes it.
+pub(crate) enum HoleTypeEnd {
+    /// The end in `system` of connection `id`.
+    Connection { id: ConnectionId, system: SystemId },
+    /// The end of the signature with this key.
+    Unknown(SignatureKey),
 }
 
 /// The connection `id` offered for "Leads to" from a signature in `system`.

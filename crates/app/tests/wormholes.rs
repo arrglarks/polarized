@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polarized_app::topic::{
-    ActiveMapView, ConnectionLine, ConnectionPick, EolStage, LeadsTo, MapView, MassState,
-    ScanGroup, SignatureGroup, SignatureLine, Size, UiMapId, UnknownSystem, UtcMillis,
+    ActiveMapView, ConnectionLine, ConnectionPick, EolStage, HoleTypeEnd, LeadsTo, MapView,
+    MassState, ScanGroup, SignatureGroup, SignatureLine, Size, UiMapId, UnknownSystem, UtcMillis,
     WormholeLine,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
@@ -2056,5 +2056,104 @@ async fn data_gaps_never_warn() {
     let l = line(&shell).await;
     assert!(!l.a_wormhole.no_type_fits && !l.b_wormhole.no_type_fits);
     assert!(!l.warning);
+    shell.shutdown().await;
+}
+
+// ----- Hole type suggestions (#311) -----
+
+/// The suggestions at `end` for `prefix`, `★` before a static.
+async fn suggestions(
+    shell: &Shell<Recorder>,
+    map: &UiMapId,
+    end: HoleTypeEnd,
+    prefix: &str,
+) -> Vec<String> {
+    shell
+        .search_hole_types(map.clone(), end, prefix.into())
+        .await
+        .unwrap()
+        .iter()
+        .map(|p| format!("{}{}", if p.is_static { "★" } else { "" }, p.code))
+        .collect()
+}
+
+fn unknown_end() -> HoleTypeEnd {
+    HoleTypeEnd::Unknown {
+        system_id: J123555,
+        sig_id: "ABC-123".into(),
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_systems_hole_type_field_suggests_codes_by_prefix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+
+    assert_eq!(
+        suggestions(&shell, &map, unknown_end(), "N0").await[0],
+        "★N062"
+    );
+    assert_eq!(
+        suggestions(&shell, &map, unknown_end(), "k1").await,
+        ["K162"]
+    );
+    assert!(
+        suggestions(&shell, &map, unknown_end(), "X999")
+            .await
+            .is_empty()
+    );
+    assert!(
+        suggestions(&shell, &map, unknown_end(), "")
+            .await
+            .is_empty()
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn fitting_types_come_first_even_once_a_type_is_entered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell
+        .set_signature_hole(map.clone(), J123555, "ABC-123".into(), Some("N062".into()))
+        .await
+        .unwrap();
+
+    // The C2's static E545 still fits, as if N062 weren't entered; every
+    // other E type follows in code order, unflagged, once each.
+    let e = suggestions(&shell, &map, unknown_end(), "e").await;
+    assert_eq!(e[0], "★E545");
+    let rest = &e[1..];
+    assert!(rest.iter().all(|c| c.starts_with('E')));
+    let mut sorted = rest.to_vec();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(rest, sorted, "the others in code order, no duplicates");
+    assert!(rest.len() > 1);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_connection_ends_suggestions_count_the_other_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = with_connection(tmp.path()).await;
+    let end = |system_id| HoleTypeEnd::Connection {
+        connection: conn.clone(),
+        system_id,
+    };
+    // H296 entered on the C2's end: the C1's end can only be a K162, first.
+    shell
+        .set_hole_type(map.clone(), conn.clone(), J123555, Some("H296".into()))
+        .await
+        .unwrap();
+    let k = suggestions(&shell, &map, end(J105443), "k").await;
+    assert_eq!(k[0].trim_start_matches('★'), "K162");
+    // The C2's own end ignores its H296: a K162 still fits there too.
+    let near = suggestions(&shell, &map, end(J123555), "k").await;
+    assert_eq!(near[0].trim_start_matches('★'), "K162");
+    assert_eq!(
+        suggestions(&shell, &map, end(J123555), "h29").await,
+        ["H296"]
+    );
     shell.shutdown().await;
 }
