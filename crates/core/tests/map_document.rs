@@ -1078,17 +1078,16 @@ fn a_signatures_facts_merge_field_by_field() {
 }
 
 #[test]
-fn a_signatures_scan_group_group_and_name_are_each_written_alone() {
+fn a_signatures_kind_and_name_are_each_written_alone() {
     let (mut a, mut b) = two_members();
     a.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Unknown, 2_000))
         .unwrap();
     sync(&mut a, &mut b);
     let abc = key(HOME, "ABC-123");
 
-    // Offline, A changes the group and B the scan group and the name: each
-    // write touches only its own field, so all three survive the merge.
-    a.set_signature_group(&abc, SignatureGroup::Relic).unwrap();
-    b.set_signature_scan_group(&abc, ScanGroup::CosmicAnomaly)
+    // Offline, A changes the kind and B the name: each write touches only
+    // its own fields, so both survive the merge.
+    a.set_signature_kind(&abc, ScanGroup::CosmicAnomaly, SignatureGroup::Combat)
         .unwrap();
     b.set_signature_name(&abc, Some("Forgotten Frontier"))
         .unwrap();
@@ -1096,7 +1095,7 @@ fn a_signatures_scan_group_group_and_name_are_each_written_alone() {
 
     let state = a.state().unwrap();
     let s = &state.signatures[&abc];
-    assert_eq!(s.group, SignatureGroup::Relic);
+    assert_eq!(s.group, SignatureGroup::Combat);
     assert_eq!(s.scan_group, ScanGroup::CosmicAnomaly);
     assert_eq!(s.name.as_deref(), Some("Forgotten Frontier"));
     assert_eq!(s.signal_strength, 100.0, "the rest is as it was");
@@ -1107,17 +1106,41 @@ fn a_signatures_scan_group_group_and_name_are_each_written_alone() {
 }
 
 #[test]
+fn a_signatures_kind_writes_only_the_fields_that_change() {
+    let (mut a, mut b) = two_members();
+    a.upsert_signature(&sig(HOME, "ABC-123", SignatureGroup::Unknown, 2_000))
+        .unwrap();
+    sync(&mut a, &mut b);
+    let abc = key(HOME, "ABC-123");
+
+    let before = a.heads();
+    a.set_signature_kind(&abc, ScanGroup::CosmicSignature, SignatureGroup::Unknown)
+        .unwrap();
+    assert_eq!(a.heads(), before, "the kind it already has writes nothing");
+
+    // Two kinds picked at once: B's leaves the scan group alone, so the two
+    // mix. Both members see the same mix (#350).
+    a.set_signature_kind(&abc, ScanGroup::CosmicAnomaly, SignatureGroup::Unknown)
+        .unwrap();
+    b.set_signature_kind(&abc, ScanGroup::CosmicSignature, SignatureGroup::Data)
+        .unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    let s = &state.signatures[&abc];
+    assert_eq!(s.scan_group, ScanGroup::CosmicAnomaly);
+    assert_eq!(s.group, SignatureGroup::Data);
+    assert_eq!(state, b.state().unwrap());
+}
+
+#[test]
 fn writing_one_field_of_a_signature_that_is_not_on_the_map_is_refused() {
     let (mut doc, _) = with_wormhole_sig();
     let missing = key(HOME, "XYZ-999");
     let before = doc.heads();
 
     assert_eq!(
-        doc.set_signature_scan_group(&missing, ScanGroup::CosmicAnomaly),
-        Err(EditError::UnknownSignature(missing))
-    );
-    assert_eq!(
-        doc.set_signature_group(&missing, SignatureGroup::Data),
+        doc.set_signature_kind(&missing, ScanGroup::CosmicAnomaly, SignatureGroup::Ore),
         Err(EditError::UnknownSignature(missing))
     );
     assert_eq!(

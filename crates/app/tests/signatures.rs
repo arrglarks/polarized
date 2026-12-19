@@ -366,7 +366,13 @@ async fn signatures_edited_by_hand_survive_a_restart() {
         .await
         .unwrap();
     shell
-        .set_signature_group(id.clone(), J123555, "ABC-123".into(), SignatureGroup::Gas)
+        .set_signature_kind(
+            id.clone(),
+            J123555,
+            "ABC-123".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Gas,
+        )
         .await
         .unwrap();
     shell
@@ -449,7 +455,7 @@ async fn adding_a_signature_the_system_already_has_is_refused() {
 }
 
 #[tokio::test]
-async fn a_signatures_scan_group_group_and_name_are_each_set_alone() {
+async fn a_signatures_kind_and_name_are_each_set_alone() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = with_map(tmp.path()).await;
     shell
@@ -469,22 +475,24 @@ async fn a_signatures_scan_group_group_and_name_are_each_set_alone() {
     };
 
     shell
-        .set_signature_group(id.clone(), J123555, "abc-123".into(), SignatureGroup::Relic)
+        .set_signature_kind(
+            id.clone(),
+            J123555,
+            "abc-123".into(),
+            ScanGroup::Anomaly,
+            SignatureGroup::Combat,
+        )
         .await
         .unwrap();
     assert_eq!(
         line(card(&shell, J123555).await),
         (
-            ScanGroup::Signature,
-            SignatureGroup::Relic,
+            ScanGroup::Anomaly,
+            SignatureGroup::Combat,
             Some("Ruined Site".into())
         )
     );
 
-    shell
-        .set_signature_scan_group(id.clone(), J123555, "ABC-123".into(), ScanGroup::Anomaly)
-        .await
-        .unwrap();
     shell
         .set_signature_name(
             id.clone(),
@@ -498,7 +506,7 @@ async fn a_signatures_scan_group_group_and_name_are_each_set_alone() {
         line(card(&shell, J123555).await),
         (
             ScanGroup::Anomaly,
-            SignatureGroup::Relic,
+            SignatureGroup::Combat,
             Some("Forgotten Frontier".into())
         )
     );
@@ -510,7 +518,13 @@ async fn a_signatures_scan_group_group_and_name_are_each_set_alone() {
     assert_eq!(line(card(&shell, J123555).await).2, None, "blank clears it");
 
     let err = shell
-        .set_signature_group(id.clone(), J123555, "XYZ-999".into(), SignatureGroup::Gas)
+        .set_signature_kind(
+            id.clone(),
+            J123555,
+            "XYZ-999".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Gas,
+        )
         .await
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::InvalidArgument);

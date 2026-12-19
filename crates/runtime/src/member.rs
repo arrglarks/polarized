@@ -876,23 +876,15 @@ impl Member {
         self.edit(move |doc| doc.report_mass(id, mass, at)).await
     }
 
-    /// Sets the scan group of signature `key` alone (spec #316 §3.4).
-    pub async fn set_signature_scan_group(
+    /// Sets the kind of signature `key`, its scan group and group together,
+    /// in one edit (#350).
+    pub async fn set_signature_kind(
         &self,
         key: SignatureKey,
         scan_group: ScanGroup,
-    ) -> Result<(), MemberError> {
-        self.edit(move |doc| doc.set_signature_scan_group(&key, scan_group))
-            .await
-    }
-
-    /// Sets the group of signature `key` alone (spec #316 §3.4).
-    pub async fn set_signature_group(
-        &self,
-        key: SignatureKey,
         group: SignatureGroup,
     ) -> Result<(), MemberError> {
-        self.edit(move |doc| doc.set_signature_group(&key, group))
+        self.edit(move |doc| doc.set_signature_kind(&key, scan_group, group))
             .await
     }
 

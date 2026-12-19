@@ -197,7 +197,8 @@ button:disabled {
   overflow: hidden;
 }
 
-.option[role="option"] {
+.option[role="option"],
+.option[role="menuitemradio"] {
   display: block;
   width: 100%;
   border: none;
@@ -211,11 +212,13 @@ button:disabled {
   border-top: 1px solid var(--border);
 }
 
-.option[role="option"][aria-selected="true"] {
+.option[role="option"][aria-selected="true"],
+.option[role="menuitemradio"][aria-checked="true"] {
   background: color-mix(in srgb, var(--accent) 18%, var(--surface));
 }
 
-.option[role="option"][aria-selected="true"]::before {
+.option[role="option"][aria-selected="true"]::before,
+.option[role="menuitemradio"][aria-checked="true"]::before {
   content: "✓ ";
 }
 

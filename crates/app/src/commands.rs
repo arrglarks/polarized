@@ -444,33 +444,20 @@ pub async fn add_signature(
         .await
 }
 
-/// Sets the scan group of an existing signature, and nothing else of it.
+/// Sets the kind of an existing signature, its scan group and group
+/// together, and nothing else of it.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_signature_scan_group(
+pub async fn set_signature_kind(
     shell: AppShell<'_>,
     map_id: UiMapId,
     system_id: u32,
     sig_id: String,
     scan_group: topic::ScanGroup,
-) -> Result<(), CommandError> {
-    shell
-        .set_signature_scan_group(map_id, system_id, sig_id, scan_group)
-        .await
-}
-
-/// Sets the group of an existing signature, and nothing else of it.
-#[tauri::command]
-#[specta::specta]
-pub async fn set_signature_group(
-    shell: AppShell<'_>,
-    map_id: UiMapId,
-    system_id: u32,
-    sig_id: String,
     group: topic::SignatureGroup,
 ) -> Result<(), CommandError> {
     shell
-        .set_signature_group(map_id, system_id, sig_id, group)
+        .set_signature_kind(map_id, system_id, sig_id, scan_group, group)
         .await
 }
 
