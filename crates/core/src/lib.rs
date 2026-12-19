@@ -57,8 +57,8 @@ pub use hole::{
 };
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use narrowing::{
-    EndFacts, EndNarrowing, Narrowing, PairFacts, Possible, Provenance, Resolved, narrow,
-    narrow_connection, narrow_signature,
+    EndFacts, EndNarrowing, Narrowing, PairFacts, Possible, Provenance, Resolved,
+    hole_type_matches, narrow, narrow_connection, narrow_signature,
 };
 pub use policy::{AccessPolicy, InvalidAccessPolicy};
 pub use scan::{

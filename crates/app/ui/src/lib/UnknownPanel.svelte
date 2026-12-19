@@ -13,10 +13,10 @@
     type UnknownSystem,
   } from "./bindings";
   import { clock } from "./clock.svelte";
-  import EditableField from "./EditableField.svelte";
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
   import FieldWarning from "./FieldWarning.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
+  import HoleTypeField from "./HoleTypeField.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
   import SeenInGame from "./SeenInGame.svelte";
   import ValueSelect from "./ValueSelect.svelte";
@@ -52,7 +52,7 @@
   } = $props();
 
   // The Hole type field, so a possible-type chip can replace its text.
-  let holeTypeField = $state<EditableField>();
+  let holeTypeField = $state<HoleTypeField>();
 
   const life = $derived(lifeState(unknown, clock.now));
   const status = $derived(connectionLabel(unknown, clock.now));
@@ -113,10 +113,11 @@
 
   <!-- An inferred type (#258) is the placeholder: typing overrides it. -->
   <div class="hole">
-    <EditableField
+    <HoleTypeField
       label="Hole type"
+      {mapId}
+      end={{ kind: "Unknown", system_id: unknown.system, sig_id: unknown.sig_id }}
       value={unknown.hole_type}
-      maxlength={8}
       placeholder={unknown.inferred_hole_type ?? ""}
       onCommit={setHoleType}
       bind:this={holeTypeField}

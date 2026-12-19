@@ -113,6 +113,14 @@ export const commands = {
 	 */
 	searchLeadsTo: (mapId: MapId, systemId: number, query: string, options?: InvokeOptions) => __TAURI_INVOKE<SystemHit[]>("search_leads_to", { mapId, systemId, query }, options),
 	/**
+	 *  The hole types the hole type field at `end` suggests for `prefix`
+	 *  (#311): case-insensitive prefix matches of the code, the end's possible
+	 *  hole types first (as if no type were entered on it, statics flagged),
+	 *  then every other known type in code order. Nothing for a blank
+	 *  `prefix`.
+	 */
+	searchHoleTypes: (mapId: MapId, end: HoleTypeEnd, prefix: string, options?: InvokeOptions) => __TAURI_INVOKE<PossibleHoleType[]>("search_hole_types", { mapId, end, prefix }, options),
+	/**
 	 *  Names `target` as the system that wormhole signature `sig_id` in
 	 *  `system_id` leads to ("Leads to"), in one edit: re-points a sig claimed
 	 *  later, then claims it onto the connection to `target` whose end is
@@ -780,6 +788,19 @@ export type HoleTypeDetails = {
 	/**  The biggest ships it lets through, from `max_jump_mass_kg`. */
 	size: Size,
 };
+
+/**  The wormhole end whose hole type field asks for suggestions (#311). */
+export type HoleTypeEnd = 
+/**
+ *  The end in `system_id` of `connection` (its ID, as in
+ *  [`ConnectionLine::id`]): the Connection panel's Type field.
+ */
+{ kind: "Connection"; connection: string; system_id: number } | 
+/**
+ *  The end of unclaimed wormhole signature `sig_id` in `system_id`: its
+ *  unknown system's Hole type field.
+ */
+{ kind: "Unknown"; system_id: number; sig_id: string };
 
 /**  Topic `installation`: installation-wide state. */
 export type Installation = {

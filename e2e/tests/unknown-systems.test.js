@@ -1,8 +1,9 @@
 // #102 and #103: a pasted wormhole signature gets an unknown system on its
 // far side, a dashed ghost card with a dashed line. Clicking it opens its
 // own panel without changing the selected system, a class (#171) or hole
-// type set there shows on the card, and removing the signature takes the
-// ghost with it, at once and with no toast.
+// type set there shows on the card, picked from its matches by keyboard
+// (#311), and removing the signature takes the ghost with it, at once and
+// with no toast.
 
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste, wormholeScan } from "../lib/scans.js";
@@ -99,9 +100,23 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await cls.selectByVisibleText("not known");
   await waitForText(browser, meta, /^type \?$/);
   assert.equal(await badge.getText(), "?");
-  await holeType.setValue("O128");
+  // Typing a prefix lists the matching types (#311), with none active
+  // until Down; Down then Enter takes the first, with the keyboard alone.
+  await holeType.setValue("o12");
+  const matches = await unknownPanel.$("ul[role=listbox][aria-label='Hole type']");
+  await matches.waitForDisplayed();
+  assert.equal(await holeType.getAttribute("aria-expanded"), "true");
+  assert.equal(await holeType.getAttribute("aria-activedescendant"), null, "no match is active yet");
+  // The answer to "o12", not to "o" or "o1" while typing.
+  await waitForText(browser, matches, /^O128/);
+  const first = await matches.$("li[role=option]");
+  await browser.keys("ArrowDown");
+  assert.equal(await first.getAttribute("aria-selected"), "true");
+  await app.shot("hole-type-matches");
   await browser.keys("Enter");
   await waitForText(browser, meta, /^O128 → C4$/);
+  assert.equal(await holeType.getValue(), "O128");
+  assert.equal(await matches.isExisting(), false, "the list closes");
 
   // An EOL report is cleared from the panel (#113, #336).
   await (await unknownPanel.$("button=EOL 4h")).click();

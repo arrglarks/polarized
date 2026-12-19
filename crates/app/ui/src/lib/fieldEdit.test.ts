@@ -230,4 +230,17 @@ describe("FieldEdit", () => {
     expect(commit.mock.calls).toEqual([["B27"], ["B274"]]);
     expect(field.draft).toBe("B274");
   });
+
+  test("a value chosen as focus leaves commits once, with the chosen value", async () => {
+    const commit = vi.fn(() => Promise.resolve());
+    const field = new FieldEdit("", commit);
+    field.draft = "N1";
+
+    // Tab on a match: the match is taken, then leaving commits too.
+    const chosen = field.replace("N110");
+    const left = field.commit();
+    await Promise.all([chosen, left]);
+
+    expect(commit).toHaveBeenCalledExactlyOnceWith("N110");
+  });
 });
