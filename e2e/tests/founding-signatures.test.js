@@ -9,11 +9,13 @@ import { FULL_SCAN, paste } from "../lib/scans.js";
 import {
   addHome,
   assert,
+  boxes,
   card,
   createMap,
   fitView,
   leadToFromRow,
   openLeadsTo,
+  overlap,
   signatureRow,
   waitForCard,
   waitForCardGone,
@@ -67,23 +69,17 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   await toast.waitForDisplayed();
   await waitForText(browser, toast, /Pointed ABC-123 at Amarr/);
   // It sits beside the panel, never over it.
-  const [toastBox, panelBox] = await browser.execute(() =>
-    [".toast", "aside[aria-label='System Jita']"].map((s) => {
-      const r = document.querySelector(s).getBoundingClientRect();
-      return { left: r.left, right: r.right };
-    }),
-  );
+  const [toastBox, panelBox] = await boxes(browser, ".toast", "aside[aria-label='System Jita']");
   assert.ok(toastBox.right <= panelBox.left, "the toast covers the panel");
   // A notice while the toast shows: neither covers the other, nor the panel.
   await paste(browser, FULL_SCAN);
   await waitForNotice(browser, "Scan pasted into Jita");
-  const [toastRect, noticeRect, panelRect] = await browser.execute(() =>
-    [".toast", ".notices li", "aside[aria-label='System Jita']"].map((s) => {
-      const r = document.querySelector(s).getBoundingClientRect();
-      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-    }),
+  const [toastRect, noticeRect, panelRect] = await boxes(
+    browser,
+    ".toast",
+    ".notices li",
+    "aside[aria-label='System Jita']",
   );
-  const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   assert.ok(!overlap(noticeRect, toastRect), "the notice and the toast overlap");
   assert.ok(!overlap(noticeRect, panelRect), "the notice covers the panel");
   assert.ok(!overlap(toastRect, panelRect), "the toast covers the panel");

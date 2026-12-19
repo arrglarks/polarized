@@ -126,6 +126,25 @@ export async function viewport(browser) {
   return { x: Number(x), y: Number(y), zoom: Number(zoom) };
 }
 
+/** The bounding box of the first element matching each selector, in order. */
+export function boxes(browser, ...selectors) {
+  return browser.execute(
+    (all) =>
+      all.map((s) => {
+        const el = document.querySelector(s);
+        if (!el) throw new Error(`nothing matches ${s}`);
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      }),
+    selectors,
+  );
+}
+
+/** Whether two boxes from `boxes` overlap. */
+export function overlap(a, b) {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
 /** A system's card on the map, by system ID. */
 export function card(browser, systemId) {
   return browser.$(`.svelte-flow__node[data-id="${systemId}"]`);

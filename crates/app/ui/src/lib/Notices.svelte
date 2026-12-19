@@ -1,7 +1,8 @@
 <script lang="ts">
   // Draws the window's notices (`noticeList.svelte.ts`) where it is placed: in
-  // the map area's bottom stack, above the undo toast, or at the bottom of
-  // the window when no map shows. Its container positions it.
+  // the map area's bottom stack, between the signature prompts and the undo
+  // toast, or at the bottom of the window when no map shows. Its container
+  // positions it.
   import { tick } from "svelte";
   import { canvas, FocusFallback } from "./focusFallback";
   import { notices } from "./noticeList.svelte";
@@ -58,11 +59,6 @@
     padding: 0;
     list-style: none;
     width: min(28rem, 100%);
-  }
-
-  /* Apart from the undo toast below it, if one shows. */
-  li:last-child {
-    margin-bottom: 0.5rem;
   }
 
   li {
