@@ -17,6 +17,7 @@
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
   import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
   import FieldWarning from "./FieldWarning.svelte";
+  import HoleTypeField from "./HoleTypeField.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import SeenInGame from "./SeenInGame.svelte";
@@ -60,7 +61,7 @@
 
   // Each end's Type field, so a possible-type chip can replace its text.
   // Read only on a pick, so it needn't be reactive.
-  const typeFields: EditableField[] = [];
+  const typeFields: HoleTypeField[] = [];
 
   const wormholes = $derived([line.a_wormhole, line.b_wormhole]);
   const life = $derived(lifeState(line, clock.now));
@@ -160,10 +161,11 @@
         {/if}
         <!-- An inferred type (#259) is the placeholder: typing overrides it. -->
         <div class="type">
-          <EditableField
+          <HoleTypeField
             label="Type"
+            {mapId}
+            end={{ kind: "Connection", connection: line.id, system_id: w.system }}
             value={w.hole_type}
-            maxlength={8}
             placeholder={w.inferred_hole_type ?? ""}
             onCommit={(code) => setHoleType(w, code)}
             bind:this={typeFields[i]}

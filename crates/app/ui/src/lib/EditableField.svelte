@@ -4,11 +4,17 @@
   leaving it commits; Esc in a changed field puts the pushed value back.
   `editing` tells the surface while an edit is open, and a closing surface
   calls `commit()` first. Logic lives in `fieldEdit.svelte.ts`.
+
+  With `suggest`, a single-line field is also a combobox (#311): it lists
+  the matches for what you type, and Down, Up, Enter, Tab, Esc and a click
+  work as `fieldMatches.svelte.ts` says. A match commits as a typed value
+  does.
 -->
-<script lang="ts">
-  import { untrack } from "svelte";
+<script lang="ts" generics="M extends { value: string }">
+  import { untrack, type Snippet } from "svelte";
   import { closingSurface } from "./closingSurface";
   import { FieldEdit } from "./fieldEdit.svelte";
+  import { FieldMatches } from "./fieldMatches.svelte";
 
   let {
     label,
@@ -21,6 +27,8 @@
     labelHidden = false,
     unavailable = null,
     editing = $bindable(false),
+    suggest,
+    option,
   }: {
     label: string;
     /** Keeps the label for assistive technology only, where the field's
@@ -42,11 +50,25 @@
      * reason in text under it (rule 32). */
     unavailable?: string | null;
     editing?: boolean;
+    /** Finds the matches to list for the typed text, best first; a
+     * single-line field with it is a combobox (#311). */
+    suggest?: (text: string) => Promise<M[]>;
+    /** Draws a match in the list; its value alone by default. */
+    option?: Snippet<[M]>;
   } = $props();
 
   // svelte-ignore state_referenced_locally
   const field = new FieldEdit(value ?? "", (v: string) => onCommit(v), { multiline });
+  // svelte-ignore state_referenced_locally
+  const matches =
+    suggest && !multiline
+      ? new FieldMatches<M>(
+          (text) => suggest(text),
+          (v) => field.replace(v),
+        )
+      : null;
   const id = $props.id();
+  let list = $state<HTMLElement>();
   let wrapper = $state<HTMLDivElement>();
   let input = $state<HTMLInputElement | HTMLTextAreaElement>();
 
@@ -84,11 +106,45 @@
   /** Puts `value` in place of what you typed and commits it once: a
    * possible-type chip clicked over typed text (rule 8). */
   export function replace(value: string): Promise<void> {
+    matches?.close();
     return field.replace(value);
+  }
+
+  // Keeps the active match in sight as Up and Down move it.
+  $effect(() => {
+    if (matches?.active != null) list?.children[matches.active]?.scrollIntoView({ block: "nearest" });
+  });
+
+  /** The matches take their keys first; the field handles the rest. */
+  function keydown(event: KeyboardEvent) {
+    if (matches && !event.isComposing) matches.keydown(event);
+    if (!event.defaultPrevented) field.keydown(event);
+  }
+
+  /** What makes a single-line field with matches a combobox (APG). */
+  const combobox = $derived(
+    matches
+      ? {
+          role: "combobox",
+          "aria-expanded": matches.expanded,
+          "aria-controls": `${id}-matches`,
+          "aria-autocomplete": "list" as const,
+          "aria-activedescendant":
+            matches.expanded && matches.active !== null ? `${id}-match-${matches.active}` : undefined,
+          autocomplete: "off" as const,
+          spellcheck: false,
+        }
+      : {},
+  );
+
+  /** A press outside closes the list; one on a match keeps focus here. */
+  function pointerdown(event: PointerEvent) {
+    if (matches && !wrapper?.contains(event.target as Node)) matches.close();
   }
 
   /** Leaving the field commits it, unless focus moves to its own Use theirs. */
   function focusout(event: FocusEvent) {
+    matches?.close();
     const next = event.relatedTarget as Node | null;
     if (next && wrapper?.contains(next)) return;
     // The window lost focus (another app, another window): the field keeps
@@ -103,6 +159,8 @@
   }
 </script>
 
+<svelte:window onpointerdown={pointerdown} />
+
 <div
   class="field"
   class:dirty={field.editing && field.failure === null}
@@ -110,31 +168,57 @@
   bind:this={wrapper}
   onfocusout={focusout}
 >
-  <label>
-    <span class="label" class:visually-hidden={labelHidden}>{label}</span>
-    {#if multiline}
-      <textarea
-        bind:this={input}
-        bind:value={field.draft}
-        aria-describedby={describedBy}
-        disabled={unavailable !== null}
-        rows="3"
-        {placeholder}
-        onkeydown={field.keydown}
-      ></textarea>
-    {:else}
-      <input
-        bind:this={input}
-        {type}
-        bind:value={field.draft}
-        aria-describedby={describedBy}
-        disabled={unavailable !== null}
-        {maxlength}
-        {placeholder}
-        onkeydown={field.keydown}
-      />
+  <!-- The list of matches sits outside the label, so it is no part of the
+       field's name. -->
+  <div class="anchor">
+    <label>
+      <span class="label" class:visually-hidden={labelHidden}>{label}</span>
+      {#if multiline}
+        <textarea
+          bind:this={input}
+          bind:value={field.draft}
+          aria-describedby={describedBy}
+          disabled={unavailable !== null}
+          rows="3"
+          {placeholder}
+          onkeydown={field.keydown}
+        ></textarea>
+      {:else}
+        <input
+          bind:this={input}
+          {type}
+          bind:value={field.draft}
+          {...combobox}
+          aria-describedby={describedBy}
+          disabled={unavailable !== null}
+          {maxlength}
+          {placeholder}
+          oninput={matches ? (e) => matches.type(e.currentTarget.value) : undefined}
+          onkeydown={keydown}
+        />
+      {/if}
+    </label>
+    {#if matches?.expanded}
+      <ul id="{id}-matches" class="options" role="listbox" aria-label={label} bind:this={list}>
+        {#each matches.found as m, i (m.value)}
+          <!-- The field keeps focus and takes the keys (APG combobox), so a
+               match needs only the pointer; pressing it doesn't blur the
+               field, so it commits once (rule 8). -->
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <li
+            id="{id}-match-{i}"
+            class="option"
+            role="option"
+            aria-selected={i === matches.active}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => matches.pick(m)}
+          >
+            {#if option}{@render option(m)}{:else}{m.value}{/if}
+          </li>
+        {/each}
+      </ul>
     {/if}
-  </label>
+  </div>
   {#if unavailable !== null}
     <p class="why" id="{id}-why">{unavailable}</p>
   {/if}
@@ -160,8 +244,31 @@
     gap: 0.2rem;
   }
 
+  .anchor {
+    position: relative;
+    display: grid;
+    gap: 0.2rem;
+  }
+
   label {
     display: contents;
+  }
+
+  /* The matches hang under the field, over what follows it. */
+  ul {
+    position: absolute;
+    top: 100%;
+    z-index: 10;
+    left: 0;
+    right: 0;
+    margin-top: 2px;
+    background: var(--surface);
+    max-height: 14rem;
+    overflow-y: auto;
+  }
+
+  li.option:hover {
+    background: var(--bg);
   }
 
   /* Variant B of the prototype (#299): a quiet field that reads as text. */

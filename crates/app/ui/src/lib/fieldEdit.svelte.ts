@@ -82,9 +82,11 @@ export class FieldEdit {
 
   /** Puts `value` in place of what you typed and commits it, once: a
    * possible-type chip clicked over typed text (rule 8). A commit already
-   * running finishes first. */
+   * running finishes first. Otherwise the value is in place at once, so
+   * leaving the field right after (Tab on a match, #311) joins this
+   * commit instead of writing the typed text. */
   async replace(value: string): Promise<void> {
-    await this.#running;
+    if (this.#running) await this.#running;
     this.draft = value;
     await this.commit();
   }
