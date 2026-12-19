@@ -1,9 +1,10 @@
 <script lang="ts">
-  // The header's Map menu (spec #316 §5): the map's name, edited in place,
-  // and the shared switch "Import EVE-Scout connections" with when it last
-  // changed. Any member renames the map or flips the switch for everyone;
-  // Rust retires and restores the imports. Switching it on applies at once;
-  // switching it off asks first (rule 10c), and has no undo.
+  // The top bar's Map menu (spec #316 §5, #265). First this map: its name,
+  // edited in place, the shared switch "Import EVE-Scout connections" with
+  // when it last changed, Copy invite and Leave map…. Any member renames the
+  // map or flips the switch for everyone; Rust retires and restores the
+  // imports. Switching it on applies at once; switching it off asks first
+  // (rule 10c), and has no undo. Then other maps: create or join one.
   import { commands, type EveScoutImport, type MapEntry } from "./bindings";
   import { switchAtOnce } from "./atOnce";
   import { clock, useClock } from "./clock.svelte";
@@ -12,19 +13,28 @@
   import { switchText } from "./eveScout";
   import FollowUpQuestion from "./FollowUpQuestion.svelte";
   import { renameWith } from "./mapName";
+  import MenuPanel from "./MenuPanel.svelte";
   import { onMount } from "svelte";
 
   let {
     map,
     eveScoutImport,
     onError,
+    onInfo,
+    onOpenDialog,
   }: {
     /** The active map's entry in the `maps` topic. */
     map: MapEntry;
     /** The active map's switch, `null` until its view has arrived. */
     eveScoutImport: EveScoutImport | null;
     onError: (e: unknown) => void;
+    onInfo: (message: string) => void;
+    /** Opens a dialog; focus goes back to `opener` after it. */
+    onOpenDialog: (kind: "create" | "join", opener: HTMLElement) => void;
   } = $props();
+
+  let toggleButton = $state<HTMLButtonElement>();
+  let copying = $state(false);
 
   const changed = $derived(eveScoutImport ? switchText(eveScoutImport, clock.now) : null);
   const pushedOn = () => eveScoutImport?.on ?? true;
@@ -41,65 +51,101 @@
     }
     await switchAtOnce(checkbox, pushedOn, () => commands.setEveScoutImport(map.map_id, true), onError);
   }
+
+  async function copyInvite() {
+    copying = true;
+    try {
+      await commands.copyInvite(map.map_id);
+      onInfo(
+        "Invite copied. Anyone who has it can join the map, so send it only to the people meant to.",
+      );
+    } catch (e) {
+      onError(e);
+    } finally {
+      copying = false;
+    }
+  }
+
+  /** Closes the menu, then opens the dialog: not over a name that couldn't
+   * be saved, which keeps the menu open. */
+  async function openDialog(kind: "create" | "join", close: () => boolean | Promise<boolean>) {
+    if (toggleButton && (await close())) onOpenDialog(kind, toggleButton);
+  }
 </script>
 
 <DisclosureMenu>
   {#snippet toggle(attrs)}
-    <button {...attrs} class="map-button">Map</button>
+    <button {...attrs} bind:this={toggleButton}>Map</button>
   {/snippet}
-  {#snippet children()}
+  {#snippet children(close)}
     {@const mapId = map.map_id}
-    <div class="map-panel" role="region" aria-label="Map {map.name}">
-      {#key mapId}
-        <EditableField
-          label="Map name"
-          value={map.name}
-          unavailable={map.arrived ? null : "It can be renamed once the map has arrived."}
-          onCommit={renameWith((name) => commands.renameMap(mapId, name))}
-        />
-      {/key}
-      <FollowUpQuestion
-        message="Switch off EVE-Scout for everyone?"
-        detail="Every imported connection leaves the map for all members."
-        verb="Switch off for everyone"
-        danger
-        onConfirm={() => commands.setEveScoutImport(mapId, false)}
-      >
-        {#snippet control(ask)}
-          <label class="switch">
-            <input
-              type="checkbox"
-              checked={pushedOn()}
-              disabled={eveScoutImport === null}
-              onchange={(e) => change(e.currentTarget, ask)}
-            />
-            Import EVE-Scout connections
-          </label>
-        {/snippet}
-      </FollowUpQuestion>
-      {#if changed}
-        <p class="changed">{changed}</p>
-      {/if}
-    </div>
+    <MenuPanel label="Map {map.name}" name="map-panel" width="20rem">
+      <section aria-label="This map">
+        {#key mapId}
+          <EditableField
+            label="Map name"
+            value={map.name}
+            unavailable={map.arrived ? null : "It can be renamed once the map has arrived."}
+            onCommit={renameWith((name) => commands.renameMap(mapId, name))}
+          />
+        {/key}
+        <FollowUpQuestion
+          message="Switch off EVE-Scout for everyone?"
+          detail="Every imported connection leaves the map for all members."
+          verb="Switch off for everyone"
+          danger
+          onConfirm={() => commands.setEveScoutImport(mapId, false)}
+        >
+          {#snippet control(ask)}
+            <label class="switch">
+              <input
+                type="checkbox"
+                checked={pushedOn()}
+                disabled={eveScoutImport === null}
+                onchange={(e) => change(e.currentTarget, ask)}
+              />
+              Import EVE-Scout connections
+            </label>
+          {/snippet}
+        </FollowUpQuestion>
+        {#if changed}
+          <p class="changed">{changed}</p>
+        {/if}
+        <div class="actions">
+          <button
+            onclick={copyInvite}
+            disabled={copying || !map.arrived}
+            title={map.arrived ? undefined : "You can invite others once the map has arrived"}
+          >
+            {copying ? "Copying…" : "Copy invite"}
+          </button>
+          <FollowUpQuestion
+            message="Leave {map.name}?"
+            detail="You'll need a new invite to rejoin."
+            verb="Leave map"
+            busyVerb="Leaving…"
+            danger
+            onConfirm={() => commands.leaveMap(mapId)}
+            onAnswered={close}
+            fallback={toggleButton}
+          >
+            {#snippet control(ask)}
+              <button class="danger" onclick={ask}>Leave map…</button>
+            {/snippet}
+          </FollowUpQuestion>
+        </div>
+      </section>
+      <section aria-label="Other maps">
+        <div class="actions">
+          <button onclick={() => openDialog("create", close)}>Create a map…</button>
+          <button onclick={() => openDialog("join", close)}>Join a map…</button>
+        </div>
+      </section>
+    </MenuPanel>
   {/snippet}
 </DisclosureMenu>
 
 <style>
-  .map-panel {
-    position: absolute;
-    left: 0;
-    top: calc(100% + 0.25rem);
-    z-index: 10;
-    display: grid;
-    gap: 0.5rem;
-    width: 20rem;
-    max-width: calc(100vw - 2rem);
-    padding: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
-  }
-
   .switch {
     display: flex;
     align-items: center;
@@ -110,5 +156,11 @@
     margin: -0.25rem 0 0 1.6rem;
     color: var(--muted);
     font-size: 0.85rem;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
 </style>

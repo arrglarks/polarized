@@ -1,6 +1,6 @@
 //! EVE-Scout's feed (spec #131 §1, §12.4–12.5): polled on one 5-minute
 //! tick for the whole installation, its freshness pushed in the
-//! `installation` topic for the header chip. Each good copy is imported
+//! `installation` topic for the Network menu. Each good copy is imported
 //! into every map (§2.3–§5.1, §11.2, #235), as imported connections.
 //!
 //! Imports whose entry has left the feed are retired (§7, #236), silently:

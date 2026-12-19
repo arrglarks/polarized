@@ -726,6 +726,64 @@
     grid-template-rows: minmax(0, 1fr);
     grid-template-columns: minmax(0, 1fr);
     min-height: 0;
+    container-type: inline-size;
+  }
+
+  /* Whatever the panel, it fits its width: that can be 240px with text at
+     200% (#265). Text wraps rather than widen it, and its sides take no
+     more room than at 100%. Positioned, so that what is visually hidden in
+     it scrolls with it. */
+  .panel > :global(aside) {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: min(1rem, 15px);
+    overflow-wrap: break-word;
+  }
+
+  .panel > :global(aside :is(input, select, textarea)) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Narrow for its text, as it never is at 100%: values go under their
+     names, fields under each other, a signature's name gets a line of its own, and a date, which
+     can't wrap, shrinks to fit. */
+  @container (max-width: 14rem) {
+    .panel > :global(aside dl) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .panel > :global(aside :is(.fields, .class-size)) {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .panel > :global(aside h2) {
+      min-width: 0;
+      font-size: 0.95rem;
+    }
+
+    .panel > :global(aside .staged) {
+      padding-inline: 0.15rem;
+    }
+
+    .panel > :global(aside :is(.kind, .kind-toggle.named)) {
+      gap: 0.2rem;
+      font-size: 0.8rem;
+      padding-inline: 0.2rem;
+    }
+
+    .panel > :global(aside .class-size > .class-tag) {
+      align-self: start;
+    }
+
+    .panel > :global(aside .row > .field > .anchor) {
+      flex-basis: 6rem;
+    }
+
+    .panel > :global(aside input[type="datetime-local"]) {
+      font-size: 5cqi;
+    }
   }
 
   /* Straddles the panel's left border: drag it, or focus it and use the
@@ -751,39 +809,52 @@
   .toolbar {
     grid-column: 1 / -1;
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
     padding: 0.5rem 1rem;
     border-bottom: 1px solid var(--border);
   }
 
   .tool {
-    width: 16rem;
+    flex: 1 1 8rem;
+    max-width: 16rem;
   }
 
   .elsewhere {
-    flex: 1;
+    flex: 1 1 8rem;
     min-width: 0;
     align-self: center;
   }
 
+  .elsewhere:empty {
+    display: none;
+  }
+
+  /* It scrolls only for the hint of an empty map: the flow fills it. */
   .canvas {
     position: relative;
     min-height: 0;
+    overflow: hidden auto;
   }
 
   .bottom-stack {
     position: absolute;
-    right: 1rem;
-    bottom: 1rem;
-    left: 1rem;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 20;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
+    /* Taller than the map area, it scrolls. */
+    max-height: 100%;
+    overflow: hidden auto;
+    padding: 1rem;
     pointer-events: none;
   }
 
   .bottom-stack > :global(*) {
+    flex-shrink: 0;
     pointer-events: auto;
   }
 
@@ -815,7 +886,10 @@
     color: var(--muted);
   }
 
+  /* Cards, lines and their labels already scale with zoom, so text size
+     doesn't: sizes in here are in px, or in em of this one. */
   .canvas :global(.svelte-flow) {
+    font-size: 15px;
     --xy-background-color: var(--bg);
     --xy-edge-stroke: var(--muted);
     --xy-edge-stroke-width: 2;

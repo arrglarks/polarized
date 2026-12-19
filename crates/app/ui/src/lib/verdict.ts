@@ -1,7 +1,7 @@
 /**
  * How a character's check against a gated map's access policy is shown,
  * the same everywhere: the Characters menu, a gated invite's preview and
- * the Peers menu. Rust decides the verdict (ADR 0008); this only words it.
+ * the Network menu. Rust decides the verdict (ADR 0008); this only words it.
  */
 import type { CheckVerdict } from "./bindings";
 

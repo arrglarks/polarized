@@ -17,7 +17,7 @@ import type {
   TorState,
 } from "./bindings";
 
-/** Tor's progress for the header, such as "Tor 40 %". */
+/** Tor's progress for the Network menu, such as "Connecting to Tor… 40 %". */
 export function torText(tor: TorState, now: number): string {
   switch (tor.kind) {
     case "Bootstrapping":
@@ -33,7 +33,7 @@ export function torText(tor: TorState, now: number): string {
   }
 }
 
-/** A longer word on Tor, for the header's tooltip. */
+/** What Tor's state means for syncing. */
 export function torHelp(tor: TorState): string {
   return tor.kind === "Ready"
     ? "Maps sync with their members over Tor."
@@ -159,7 +159,7 @@ export function syncedText(syncedAt: number | null, now: number): string {
 }
 
 /**
- * How a map stands with its peers, for the peers button: "2/3 peers" or "no
+ * How a map stands with its peers, for the Network button: "2/3 peers" or "no
  * peers yet".
  */
 export function peerCountText(map: MapEntry): string {

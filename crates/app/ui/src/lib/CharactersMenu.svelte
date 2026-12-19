@@ -31,6 +31,7 @@
   import { isCommandError } from "./errors";
   import { FocusFallback } from "./focusFallback";
   import FollowUpQuestion from "./FollowUpQuestion.svelte";
+  import MenuPanel from "./MenuPanel.svelte";
   import { subscribe } from "./topic";
   import { verdictTitle } from "./verdict";
 
@@ -234,11 +235,11 @@
       class:trouble
       title={trouble ? "A character needs attention" : "Characters"}
     >
-      Characters ({list.length}){#if trouble}<span class="badge" aria-label="needs attention">!</span>{/if}
+      Characters ({list.length}){#if trouble}<span class="badge" role="img" aria-label="needs attention">!</span>{/if}
     </button>
   {/snippet}
   {#snippet children()}
-    <div class="panel" role="region" aria-label="Characters">
+    <MenuPanel label="Characters" name="characters-panel">
       {#each gatedWithoutCharacter as mapId (mapId)}
         <p class="trouble">{gatedWithoutCharacterText(mapName(mapId))}</p>
       {/each}
@@ -358,25 +359,11 @@
       {#if loginLabels.hint}
         <p class="muted" role="status">{loginLabels.hint}</p>
       {/if}
-    </div>
+    </MenuPanel>
   {/snippet}
 </DisclosureMenu>
 
 <style>
-  .panel {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 0.25rem);
-    z-index: 10;
-    display: grid;
-    gap: 0.5rem;
-    width: min(26rem, calc(100vw - 2rem));
-    padding: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
-  }
-
   ul {
     display: grid;
     gap: 0.4rem;

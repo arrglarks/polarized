@@ -18,7 +18,7 @@
 //!   of hourly ([`RecheckTiming::Every`]).
 //!
 //! EVE-Scout's feed is never fetched from the live API: it points at a
-//! closed local port, so the header chip says it wasn't reached.
+//! closed local port, so the Network menu says it wasn't reached.
 //!
 //! The release build never has this module, so it only ever talks to CCP,
 //! and to peers only over Tor.

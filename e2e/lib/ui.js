@@ -23,9 +23,18 @@ export async function pressesLikeMacWebKit(browser) {
   });
 }
 
-/** Creates a map through the empty state's or the header's button. */
+/**
+ * Clicks "Create a map…" or "Join a map…": the empty state's, or else the
+ * one in the Map menu.
+ */
+export async function pressMapButton(browser, label) {
+  if (!(await (await browser.$("h1=No maps yet")).isExisting())) await openMapMenu(browser);
+  await (await browser.$(`button=${label}`)).click();
+}
+
+/** Creates a map through the empty state's or the Map menu's button. */
 export async function createMap(browser, name) {
-  await (await browser.$("button=Create a map…")).click();
+  await pressMapButton(browser, "Create a map…");
   await submitName(browser, name, "Create");
 }
 
@@ -34,10 +43,23 @@ export function mapMenuToggle(browser) {
   return browser.$("button=Map");
 }
 
-/** Opens the header's Map menu and returns its Map name field. */
-export async function openMapName(browser) {
+/** Opens the header's Map menu if it is closed, and returns its panel. */
+export async function openMapMenu(browser) {
   const toggle = await mapMenuToggle(browser);
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  const panel = await browser.$(".map-panel");
+  await panel.waitForDisplayed();
+  return panel;
+}
+
+export async function closeMapMenu(browser) {
+  const toggle = await mapMenuToggle(browser);
+  if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
+}
+
+/** Opens the header's Map menu and returns its Map name field. */
+export async function openMapName(browser) {
+  await openMapMenu(browser);
   const input = await browser.$(`.//label[span[normalize-space(.)="Map name"]]/input`);
   await input.waitForDisplayed();
   return input;
@@ -375,28 +397,34 @@ export async function openCharacters(browser) {
   return browser.$("[role=region][aria-label=Characters]");
 }
 
-/** The peers button ("Peers: …", after a 🔒 on a gated map). */
-function peersButton(browser) {
-  return browser.$("//button[contains(normalize-space(.), 'Peers:')]");
+/** The header's Network button, whose text is the status it shows. */
+export function networkButton(browser) {
+  return browser.$("//header//button[starts-with(normalize-space(.), 'Network:')]");
 }
 
-/** Opens the active map's peers menu if it is closed, and returns its panel. */
-export async function openPeers(browser) {
-  const button = await peersButton(browser);
+/** Opens the Network menu if it is closed, and returns its panel. */
+export async function openNetwork(browser) {
+  const button = await networkButton(browser);
   if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
-  const panel = await browser.$(".peers-panel");
+  const panel = await browser.$(".network-panel");
   await panel.waitForDisplayed();
   return panel;
 }
 
-export async function closePeers(browser) {
-  const button = await peersButton(browser);
+export async function closeNetwork(browser) {
+  const button = await networkButton(browser);
   if ((await button.getAttribute("aria-expanded")) === "true") await button.click();
 }
 
-/** Opens the join dialog from the empty state or the header. */
+/** Waits for Tor, as the Network button shows it: a peer count, or with
+ * no maps "Tor connected". */
+export async function waitForTor(browser) {
+  await waitForText(browser, await networkButton(browser), /peer|Tor connected/);
+}
+
+/** Opens the join dialog from the empty state or the Map menu. */
 export async function openJoin(browser) {
-  await (await browser.$("button=Join a map…")).click();
+  await pressMapButton(browser, "Join a map…");
   const dialog = await browser.$("dialog[open]");
   await dialog.waitForDisplayed();
   return dialog;

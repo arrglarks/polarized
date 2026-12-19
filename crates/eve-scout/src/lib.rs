@@ -10,7 +10,7 @@
 //! - [`Feed::latest`] is the newest **good copy**: its entries that passed
 //!   the checks below, and its generation time. Imports into maps (#235)
 //!   work from it.
-//! - [`Feed::freshness`] says how fresh the feed is, for the header chip.
+//! - [`Feed::freshness`] says how fresh the feed is, for the Network menu.
 //!   It is worked out on the installation and never stored in a map.
 //!
 //! # Sharing the load with other members (ADR 0015)

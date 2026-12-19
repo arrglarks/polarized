@@ -403,11 +403,13 @@
 <style>
   section {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.4rem;
   }
 
   header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
   }
@@ -443,6 +445,7 @@
 
   ul {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.2rem;
     margin: 0;
     padding: 0;

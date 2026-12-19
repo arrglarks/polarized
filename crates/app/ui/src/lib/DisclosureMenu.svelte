@@ -22,8 +22,9 @@
     toggle: Snippet<
       [{ onclick: () => void; "aria-expanded": boolean; "data-menu-toggle": true }]
     >;
-    /** The popover, shown while open; `close` closes the menu. */
-    children: Snippet<[close: () => void]>;
+    /** The popover, shown while open; `close` closes the menu, and says
+     * whether it did (see `Disclosure.close`). */
+    children: Snippet<[close: () => boolean | Promise<boolean>]>;
   } = $props();
 
   const menu = new Disclosure();

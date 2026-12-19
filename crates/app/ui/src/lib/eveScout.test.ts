@@ -11,17 +11,17 @@ import {
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
 
-describe("the EVE-Scout chip", () => {
+describe("EVE-Scout in the Network menu", () => {
   it("is checking before the first fetch since launch", () => {
     const state: EveScoutState = { kind: "Checking" };
-    expect(eveScoutText(state, NOW)).toBe("EVE-Scout · checking…");
+    expect(eveScoutText(state, NOW)).toBe("checking…");
   });
 
   it("shows how long ago the last good fetch was", () => {
     const state: EveScoutState = { kind: "Fresh", fetched_at: NOW - 3 * MIN };
-    expect(eveScoutText(state, NOW)).toBe("EVE-Scout · 3 min ago");
+    expect(eveScoutText(state, NOW)).toBe("checked 3 min ago");
     expect(eveScoutText({ kind: "Fresh", fetched_at: NOW - 10_000 }, NOW)).toBe(
-      "EVE-Scout · just now",
+      "checked just now",
     );
   });
 
@@ -30,7 +30,7 @@ describe("the EVE-Scout chip", () => {
       kind: "NotReached",
       failure: { kind: "TimedOut" },
     };
-    expect(eveScoutText(state, NOW)).toBe("EVE-Scout · not reached");
+    expect(eveScoutText(state, NOW)).toBe("not reached");
     expect(eveScoutHelp(state)).toBe(
       "EVE-Scout not reached: timed out. Other members may still be importing.",
     );
@@ -42,7 +42,7 @@ describe("the EVE-Scout chip", () => {
       fetched_at: NOW - 16 * MIN,
       failure: { kind: "Junk" },
     };
-    expect(eveScoutText(state, NOW)).toBe("EVE-Scout · 16 min ago");
+    expect(eveScoutText(state, NOW)).toBe("checked 16 min ago");
     expect(eveScoutHelp(state)).toBe(
       "EVE-Scout not reached: returned junk. Other members may still be importing.",
     );
@@ -69,6 +69,15 @@ describe("the EVE-Scout chip", () => {
   });
 });
 
+describe("EVE-Scout in the Network menu with no maps", () => {
+  it("doesn't say it is checking, as nothing is fetched without a map", () => {
+    expect(eveScoutText({ kind: "Checking" }, NOW, null)).toBe("not checked without a map");
+    expect(eveScoutText({ kind: "Fresh", fetched_at: NOW - 3 * MIN }, NOW, null)).toBe(
+      "checked 3 min ago",
+    );
+  });
+});
+
 describe("an import's Checked row", () => {
   it("is when this installation last fetched the feed", () => {
     expect(checkedText({ kind: "Fresh", fetched_at: NOW - 4 * MIN }, NOW)).toBe("4 min ago");
@@ -88,7 +97,7 @@ describe("an import's Checked row", () => {
   });
 });
 
-describe("the EVE-Scout chip on a map with the import off", () => {
+describe("EVE-Scout in the Network menu on a map with the import off", () => {
   const stale: EveScoutState = {
     kind: "Stale",
     fetched_at: NOW - 16 * MIN,
@@ -96,7 +105,7 @@ describe("the EVE-Scout chip on a map with the import off", () => {
   };
 
   it("reads off, with no age and never in danger", () => {
-    expect(eveScoutText(stale, NOW, false)).toBe("EVE-Scout · off");
+    expect(eveScoutText(stale, NOW, false)).toBe("off");
     expect(eveScoutDanger({ state: stale, danger: true }, false)).toBe(false);
     expect(eveScoutHelp(stale, false)).toBe(
       "The EVE-Scout import is off for this map. Turn it on in the Map menu.",

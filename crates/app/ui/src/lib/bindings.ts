@@ -616,8 +616,8 @@ export type EstimateTimes = {
 
 /**
  *  EVE-Scout's feed on this installation, in the [`Installation`] topic:
- *  how fresh it is, and whether the header chip shows that as a danger
- *  (spec #131 §12.4). On a map with the import off the chip reads "off"
+ *  how fresh it is, and whether the Network menu shows that as a danger
+ *  (spec #131 §12.4). On a map with the import off the menu reads "off"
  *  and is never a danger, whatever this says.
  */
 export type EveScoutFeed = {
@@ -813,8 +813,8 @@ export type Installation = {
 	 */
 	tor: TorState,
 	/**
-	 *  How fresh EVE-Scout's feed is on this installation, for the header
-	 *  chip. Local: never stored in a map.
+	 *  How fresh EVE-Scout's feed is on this installation, for the
+	 *  Network menu. Local: never stored in a map.
 	 */
 	eve_scout: EveScoutFeed,
 };
@@ -998,7 +998,7 @@ export type MapView = {
 	dead_ends: DeadEnds[],
 	/**
 	 *  The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
-	 *  menu's checkbox, and the header chip reads "off" while it is off.
+	 *  menu's checkbox, and the Network menu reads "off" while it is off.
 	 */
 	eve_scout_import: EveScoutImport,
 };
@@ -1200,7 +1200,7 @@ export type PeerRefusal =
  */
 { kind: "NoGateToken" };
 
-/**  How a gated map is gated, as its Peers menu shows it. */
+/**  How a gated map is gated, as its Network menu shows it. */
 export type PeersGate = {
 	/**  The access policy, corporations first. */
 	policy: PolicyName[],

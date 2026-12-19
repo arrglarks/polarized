@@ -104,7 +104,7 @@
     right: 0;
     margin-top: 2px;
     background: var(--surface);
-    max-height: 18rem;
+    max-height: min(18rem, 40vh);
     overflow-y: auto;
   }
 

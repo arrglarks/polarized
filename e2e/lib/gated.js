@@ -3,7 +3,7 @@
 // picker, logging characters in, and switching them on with their gate
 // login. Selectors follow what is on screen, as in `ui.js`.
 
-import { assert, closePeers, openCharacters, openPeers, waitForText } from "./ui.js";
+import { assert, closeMapMenu, openCharacters, openMapMenu, pressMapButton, waitForText } from "./ui.js";
 
 const JITA = 30000142;
 
@@ -39,7 +39,7 @@ export async function setUpEve(app) {
 
 /** Opens the create dialog and picks "Only characters in these…". */
 export async function openGatedCreate(browser, name) {
-  await (await browser.$("button=Create a map…")).click();
+  await pressMapButton(browser, "Create a map…");
   const dialog = await browser.$("dialog[open]");
   const input = await dialog.$("input");
   await input.waitForDisplayed();
@@ -203,10 +203,10 @@ export async function switchOnWithGateLogin(app, character, map) {
   return row;
 }
 
-/** Copies an invite to the active map from its peers menu, and returns it. */
+/** Copies an invite to the active map from its Map menu, and returns it. */
 export async function copyInvite(app) {
-  const peers = await openPeers(app.browser);
-  await (await peers.$("button=Copy invite")).click();
+  const menu = await openMapMenu(app.browser);
+  await (await menu.$("button=Copy invite")).click();
   let invite = "";
   await app.browser.waitUntil(
     async () => {
@@ -215,11 +215,11 @@ export async function copyInvite(app) {
     },
     { timeoutMsg: "the invite never reached the clipboard" },
   );
-  await closePeers(app.browser);
+  await closeMapMenu(app.browser);
   return invite;
 }
 
-/** A peer's item in the open peers panel: the only one, or the first. */
+/** A peer's item in the open Network menu: the only one, or the first. */
 export function peerItem(panel) {
   return panel.$(".peer-list > li");
 }
