@@ -20,6 +20,7 @@
   import PossibleTypes from "./PossibleTypes.svelte";
   import SeenInGame from "./SeenInGame.svelte";
   import ValueSelect from "./ValueSelect.svelte";
+  import { classColour } from "./classColour";
   import {
     NO_TYPE_FITS,
     connectionLabel,
@@ -141,6 +142,7 @@
     <ValueSelect
       label="Class"
       value={unknown.class}
+      colour={unknown.class === null ? undefined : classColour(unknown.class)}
       inferred={unknown.class_inferred}
       given={unknown.class_given}
       options={classes}

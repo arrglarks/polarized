@@ -21,6 +21,7 @@
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import SeenInGame from "./SeenInGame.svelte";
   import ValueSelect from "./ValueSelect.svelte";
+  import { classColour } from "./classColour";
   import {
     NO_TYPE_FITS,
     connectionLabel,
@@ -205,7 +206,11 @@
           {lifetimeText(w.details.lifetime_minutes)}
           · {massText(w.details.max_mass_kg)}
           · jump {massText(w.details.max_jump_mass_kg)} ({w.details.size})
-          {#if w.details.class}· to {w.details.class}{/if}
+          {#if w.details.class}
+            · to <span class="class-tag" style:--class-colour={classColour(w.details.class)}
+              >{w.details.class}</span
+            >
+          {/if}
         </p>
       {/if}
     </section>

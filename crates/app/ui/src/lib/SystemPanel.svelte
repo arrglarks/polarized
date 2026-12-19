@@ -7,6 +7,7 @@
   import { canvas, type FocusFallback } from "./focusFallback";
   import SignaturePanel from "./SignaturePanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
+  import { classColour } from "./classColour";
 
   let {
     mapId,
@@ -77,13 +78,16 @@
     <button class="icon" onclick={onClose} aria-label="Close">×</button>
   </header>
   <p class="facts">
-    {card.class ?? "Unknown class"}{card.region ? ` · ${card.region}` : ""}
+    {#if card.class}
+      <span class="class-tag" style:--class-colour={classColour(card.class)}>{card.class}</span>
+    {:else}Unknown class{/if}{card.region ? ` · ${card.region}` : ""}
     {#if card.effect}<br />{card.effect}{/if}
     {#if card.statics.length > 0}
       <br />Statics:
-      {card.statics
-        .map((s) => (s.class ? `${s.code} → ${s.class}` : s.code))
-        .join(", ")}
+      {#each card.statics as s, i (s.code)}{i > 0 ? ", " : " "}{s.code}{#if s.class}{" → "}<span
+            class="class-tag"
+            style:--class-colour={classColour(s.class)}>{s.class}</span
+          >{/if}{/each}
     {/if}
   </p>
 

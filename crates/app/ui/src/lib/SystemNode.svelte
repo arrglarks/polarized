@@ -7,10 +7,10 @@
   import { clock } from "./clock.svelte";
   import { agoText } from "./ago";
   import { staleText, shipText } from "./presence";
+  import { classColour } from "./classColour";
 
   let { data, selected }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
-  const kind = $derived(classKind(card.class));
   const characters = $derived(data.characters ?? []);
   const now = $derived(clock.now);
   const first = $derived(characters[0] ?? null);
@@ -24,20 +24,13 @@
       })
       .join("\n"),
   );
-
-  /** Colour group for a class badge. */
-  function classKind(cls: string | null): string {
-    if (cls === null) return "unknown";
-    if (cls === "HS") return "hs";
-    if (cls === "LS") return "ls";
-    if (cls === "NS" || cls === "Pochven") return "ns";
-    return "wh";
-  }
 </script>
 
 <Handle type="target" position={Position.Left} />
+<!-- The class's colour (#351) fills the badge and draws the home outline. -->
 <div
-  class="card {kind}"
+  class="card"
+  style:--class-colour={classColour(card.class)}
   class:home={card.home}
   class:pinned={card.pinned}
   class:selected
@@ -53,7 +46,11 @@
     </div>
     <div class="meta" class:short={first !== null}>
       {#each card.statics as s (s.code)}
-        <span class="static" title="Static {s.code}">{s.class ?? s.code}</span>
+        <span
+          class="static class-tag"
+          style:--class-colour={classColour(s.class)}
+          title="Static {s.code}">{s.class ?? s.code}</span
+        >
       {/each}
       {#if card.effect}<span class="effect">{card.effect}</span>{/if}
       {#if card.statics.length === 0 && !card.effect && card.region}
@@ -97,7 +94,6 @@
   }
 
   .card {
-    --c: #8b949e;
     display: flex;
     width: 168px;
     height: 64px;
@@ -109,22 +105,10 @@
     font-size: 12px;
   }
 
-  .card.hs {
-    --c: #3fb950;
-  }
-  .card.ls {
-    --c: #d29922;
-  }
-  .card.ns {
-    --c: #f85149;
-  }
-  .card.wh {
-    --c: #58a6ff;
-  }
-
   .card.home {
-    border-color: var(--c);
-    box-shadow: 0 0 0 1px var(--c);
+    --ring: color-mix(in srgb, var(--class-colour), #000 var(--class-ring-shade));
+    border-color: var(--ring);
+    box-shadow: 0 0 0 1px var(--ring);
   }
 
   .card.pinned {
@@ -141,8 +125,8 @@
     width: 34px;
     display: grid;
     place-items: center;
-    background: var(--c);
-    color: #0d1117;
+    background: var(--class-colour);
+    color: var(--class-text);
     font-weight: 800;
     font-size: 11px;
   }
@@ -176,6 +160,10 @@
     font-size: 11px;
     overflow: hidden;
     max-height: 30px;
+  }
+
+  .static {
+    line-height: 13px;
   }
 
   .effect {

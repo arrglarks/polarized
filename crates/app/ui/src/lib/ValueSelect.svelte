@@ -15,6 +15,7 @@
     options,
     onChange,
     onError,
+    colour,
   }: {
     label: string;
     value: T | null;
@@ -27,6 +28,9 @@
     onChange: (value: T | null) => Promise<unknown>;
     /** Shows a refused pick in the notices. */
     onError: (e: unknown) => void;
+    /** A colour for the value, such as its class's (#351), shown as a
+        stripe beside the text. */
+    colour?: string;
   } = $props();
 
   const pick = $derived(valueSelect(value, inferred));
@@ -44,6 +48,8 @@
     value={pick.value}
     disabled={given}
     class:inferred={pick.inferredDefault}
+    class:coloured={colour !== undefined}
+    style:--value-colour={colour}
     onchange={(e) => change(e.currentTarget)}
   >
     <option value="" class:inferred={pick.inferredDefault}>{pick.defaultLabel}</option>
@@ -66,6 +72,10 @@
     border-radius: 6px;
     background: var(--bg);
     font: inherit;
+  }
+
+  select.coloured {
+    border-left: 6px solid var(--value-colour);
   }
 
   select.inferred,
