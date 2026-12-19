@@ -585,12 +585,12 @@ impl<S: Sink> Shell<S> {
             HoleTypeEnd::Connection {
                 connection,
                 system_id,
-            } => map_view::HoleTypeEnd::Connection {
+            } => map_view::WormholeEnd::Connection {
                 id: args::connection_id(&connection)?,
                 system: args::known_system(system_id)?,
             },
             HoleTypeEnd::Unknown { system_id, sig_id } => {
-                map_view::HoleTypeEnd::Unknown(args::signature_key(system_id, &sig_id)?)
+                map_view::WormholeEnd::Unknown(args::signature_key(system_id, &sig_id)?)
             }
         };
         let state = self.member(&map_id)?.state().await?;

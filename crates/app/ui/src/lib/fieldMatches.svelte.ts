@@ -30,9 +30,19 @@ export class FieldMatches<M extends { value: string }> {
 
   #answers: SearchAnswers<M>;
   #take: (value: string) => Promise<unknown>;
+  /** The text in the field now, which can change without typing (Esc
+   * reverts it, a chip replaces it). */
+  #text: () => string;
+  /** The text the matches were asked for. */
+  #asked: string | null = null;
 
-  constructor(find: (text: string) => Promise<M[]>, take: (value: string) => Promise<unknown>) {
+  constructor(
+    find: (text: string) => Promise<M[]>,
+    take: (value: string) => Promise<unknown>,
+    text: () => string = () => this.#asked ?? "",
+  ) {
     this.#take = take;
+    this.#text = text;
     this.#answers = new SearchAnswers(find, (found) => {
       this.found = found;
       this.active = null;
@@ -47,6 +57,7 @@ export class FieldMatches<M extends { value: string }> {
   /** The text in the field changed to `text`: asks for its matches. */
   type(text: string): void {
     this.active = null;
+    this.#asked = text;
     if (text.trim() === "") {
       this.close();
       this.#answers.clear();
@@ -65,6 +76,7 @@ export class FieldMatches<M extends { value: string }> {
   /** Takes `match`: it replaces the text and commits once. */
   pick(match: M): Promise<unknown> {
     this.close();
+    this.#asked = null;
     this.#answers.clear();
     return this.#take(match.value);
   }
@@ -72,6 +84,11 @@ export class FieldMatches<M extends { value: string }> {
   /** Handles a key in the field, marking the keys it acts on as handled.
    * A key left unmarked is the field's to handle. */
   keydown(event: MatchKey): void {
+    // Matches for text no longer in the field are never brought back.
+    if (this.#text() !== this.#asked) {
+      this.close();
+      return;
+    }
     switch (event.key) {
       case "ArrowDown":
       case "ArrowUp": {
@@ -110,4 +127,19 @@ export class FieldMatches<M extends { value: string }> {
         return;
     }
   }
+}
+
+/**
+ * A field's keydown handler with `matches` taking their keys first: a key
+ * they mark handled goes no further, and the field handles the rest. So
+ * Esc closes the list, then reverts the field, then passes up (rule 16).
+ */
+export function withMatches<E extends MatchKey & { defaultPrevented: boolean; isComposing: boolean }>(
+  matches: { keydown(event: MatchKey): void } | null,
+  fieldKeydown: (event: E) => unknown,
+): (event: E) => void {
+  return (event) => {
+    if (matches && !event.isComposing) matches.keydown(event);
+    if (!event.defaultPrevented) fieldKeydown(event);
+  };
 }

@@ -253,16 +253,16 @@ pub fn narrow_connection(
 }
 
 /// The hole types whose code starts with `prefix` (ignoring case and
-/// surrounding spaces) for end `i` of `pair`, as a hole type field
+/// surrounding spaces) for end `end` of `pair`, as a hole type field
 /// suggests them (#311). First the end's possible hole types, in
 /// [`EndNarrowing::possible`] order with statics flagged, worked out as
-/// if no type were entered on end `i`: the other end and the rest of what
+/// if no type were entered on that end: the other end and the rest of what
 /// is known still count. Then every other hole type static data knows, in
 /// code order, none flagged. Each code comes once. Nothing for a blank
 /// `prefix`.
 pub fn hole_type_matches(
     pair: &PairFacts<'_>,
-    i: usize,
+    end: usize,
     prefix: &str,
     data: &(impl HoleTypes + HoleSpawns + SystemClasses),
 ) -> Vec<Possible> {
@@ -271,9 +271,9 @@ pub fn hole_type_matches(
         return Vec::new();
     }
     let mut facts = *pair;
-    facts.ends[i].hole_type = None;
+    facts.ends[end].hole_type = None;
     let mut ends = narrow(&facts, data).ends;
-    let mut matches = std::mem::take(&mut ends[i].possible);
+    let mut matches = std::mem::take(&mut ends[end].possible);
     matches.retain(|p| p.hole_type.as_str().starts_with(&prefix));
     let mut rest: Vec<HoleType> = data
         .hole_type_codes()

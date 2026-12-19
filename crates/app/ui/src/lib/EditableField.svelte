@@ -14,7 +14,7 @@
   import { untrack, type Snippet } from "svelte";
   import { closingSurface } from "./closingSurface";
   import { FieldEdit } from "./fieldEdit.svelte";
-  import { FieldMatches } from "./fieldMatches.svelte";
+  import { FieldMatches, withMatches } from "./fieldMatches.svelte";
 
   let {
     label,
@@ -65,6 +65,7 @@
       ? new FieldMatches<M>(
           (text) => suggest(text),
           (v) => field.replace(v),
+          () => field.draft,
         )
       : null;
   const id = $props.id();
@@ -116,10 +117,7 @@
   });
 
   /** The matches take their keys first; the field handles the rest. */
-  function keydown(event: KeyboardEvent) {
-    if (matches && !event.isComposing) matches.keydown(event);
-    if (!event.defaultPrevented) field.keydown(event);
-  }
+  const keydown = withMatches(matches, field.keydown);
 
   /** What makes a single-line field with matches a combobox (APG). */
   const combobox = $derived(
@@ -137,10 +135,15 @@
       : {},
   );
 
-  /** A press outside closes the list; one on a match keeps focus here. */
-  function pointerdown(event: PointerEvent) {
-    if (matches && !wrapper?.contains(event.target as Node)) matches.close();
-  }
+  // A press outside closes the list; one on a match keeps focus here.
+  $effect(() => {
+    if (!matches) return;
+    const pointerdown = (event: PointerEvent) => {
+      if (!wrapper?.contains(event.target as Node)) matches.close();
+    };
+    window.addEventListener("pointerdown", pointerdown);
+    return () => window.removeEventListener("pointerdown", pointerdown);
+  });
 
   /** Leaving the field commits it, unless focus moves to its own Use theirs. */
   function focusout(event: FocusEvent) {
@@ -158,8 +161,6 @@
     input?.focus();
   }
 </script>
-
-<svelte:window onpointerdown={pointerdown} />
 
 <div
   class="field"

@@ -1,5 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
-import { FieldMatches } from "./fieldMatches.svelte";
+import { FieldEdit } from "./fieldEdit.svelte";
+import { FieldMatches, withMatches } from "./fieldMatches.svelte";
+import { closesOnEsc } from "./sidePanel";
 
 type M = { value: string };
 
@@ -173,5 +175,76 @@ describe("FieldMatches", () => {
     matches.close();
     expect(matches.active).toBe(null);
     expect(matches.expanded).toBe(false);
+  });
+
+  test("arrows never bring back matches for text no longer in the field", async () => {
+    const search = controlledSearch();
+    let text = "n0";
+    const take = vi.fn(async (_value: string) => {});
+    const matches = new FieldMatches<M>(search.find, take, () => text);
+    matches.type("n0");
+    await search.answer("n0", ["N062"]);
+    press(matches, "Escape");
+    // Esc again reverts the field to its old value, with no typing.
+    text = "H296";
+    expect(press(matches, "ArrowDown").handled).toBe(false);
+    expect(matches.expanded).toBe(false);
+    expect(press(matches, "Enter").handled).toBe(false);
+    expect(take).not.toHaveBeenCalled();
+  });
+
+  test("Esc closes the list, then puts the old value back, then closes the panel", async () => {
+    const search = controlledSearch();
+    const write = vi.fn(async (_value: string) => {});
+    const field = new FieldEdit("N062", write);
+    const matches = new FieldMatches<M>(search.find, (v) => field.replace(v), () => field.draft);
+    const keydown = withMatches(matches, field.keydown);
+    const closePanel = vi.fn();
+    const panel = closesOnEsc(closePanel);
+    /** Esc in the field, bubbling to the panel. */
+    const esc = async () => {
+      const event = Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "Escape",
+        isComposing: false,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+      }) as unknown as KeyboardEvent;
+      keydown(event);
+      await Promise.resolve();
+      panel(event);
+    };
+    field.draft = "N1";
+    matches.type("N1");
+    await search.answer("N1", ["N110"]);
+
+    await esc();
+    expect(matches.expanded).toBe(false);
+    expect(field.draft).toBe("N1");
+    expect(closePanel).not.toHaveBeenCalled();
+
+    await esc();
+    expect(field.draft).toBe("N062");
+    expect(closePanel).not.toHaveBeenCalled();
+
+    await esc();
+    expect(closePanel).toHaveBeenCalledOnce();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  test("Down, Down, Tab, then leaving the field writes the second match once", async () => {
+    const search = controlledSearch();
+    const write = vi.fn(async (_value: string) => {});
+    const field = new FieldEdit("", write);
+    const matches = new FieldMatches<M>(search.find, (v) => field.replace(v), () => field.draft);
+    field.draft = "N";
+    matches.type("N");
+    await search.answer("N", ["N062", "N110"]);
+    press(matches, "ArrowDown");
+    press(matches, "ArrowDown");
+    press(matches, "Tab");
+    await field.commit();
+    expect(write).toHaveBeenCalledExactlyOnceWith("N110");
   });
 });

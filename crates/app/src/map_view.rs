@@ -873,48 +873,38 @@ pub(crate) fn search_leads_to(state: &MapState, system: SystemId, query: &str) -
 /// order. Nothing if the end isn't on the map.
 pub(crate) fn search_hole_types(
     state: &MapState,
-    end: &HoleTypeEnd,
+    end: &WormholeEnd,
     prefix: &str,
 ) -> Vec<PossibleHoleType> {
-    search_hole_types_at(state, end, prefix).unwrap_or_default()
-}
-
-fn search_hole_types_at(
-    state: &MapState,
-    end: &HoleTypeEnd,
-    prefix: &str,
-) -> Option<Vec<PossibleHoleType>> {
     let sde = Sde::embedded();
     let found = match end {
-        HoleTypeEnd::Connection { id, system } => {
-            let c = as_shown(state, state.connections.get(id)?);
-            let i = if *system == c.id.low() {
-                0
-            } else if *system == c.id.high() {
-                1
-            } else {
-                return None;
+        WormholeEnd::Connection { id, system } => {
+            let Some(c) = state.connections.get(id).map(|c| as_shown(state, c)) else {
+                return Vec::new();
             };
-            hole_type_matches(&PairFacts::of_connection(&c), i, prefix, sde)
+            // End 0 is the low wormhole, as `PairFacts::of_connection` has it.
+            let end = if *system == c.id.low() { 0 } else { 1 };
+            if c.wormhole_in(*system).is_none() {
+                return Vec::new();
+            }
+            hole_type_matches(&PairFacts::of_connection(&c), end, prefix, sde)
         }
-        HoleTypeEnd::Unknown(key) => {
-            let sig = state.signatures.get(key)?;
-            hole_type_matches(&PairFacts::of_signature(sig), 0, prefix, sde)
-        }
+        WormholeEnd::Unknown(key) => match state.signatures.get(key) {
+            Some(sig) => hole_type_matches(&PairFacts::of_signature(sig), 0, prefix, sde),
+            None => return Vec::new(),
+        },
     };
-    Some(
-        found
-            .into_iter()
-            .map(|p| PossibleHoleType {
-                code: p.hole_type.to_string(),
-                is_static: p.is_static,
-            })
-            .collect(),
-    )
+    found
+        .into_iter()
+        .map(|p| PossibleHoleType {
+            code: p.hole_type.to_string(),
+            is_static: p.is_static,
+        })
+        .collect()
 }
 
 /// A wormhole end on the map, as [`search_hole_types`] takes it.
-pub(crate) enum HoleTypeEnd {
+pub(crate) enum WormholeEnd {
     /// The end in `system` of connection `id`.
     Connection { id: ConnectionId, system: SystemId },
     /// The end of the signature with this key.
