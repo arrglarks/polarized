@@ -810,9 +810,11 @@
     pointer-events: auto;
   }
 
-  /* The same gap between whichever of them show. The notices' list stays
-     in the column while empty, so its live region is ready; it takes no
-     gap then. */
+  /* The same gap between whichever of them show. Two children are always
+     there: the notices' list, kept while empty so its live region is
+     ready, takes no gap then; the undo toast's live region is absolutely
+     positioned, so it takes none either. Both rules weigh the same, so the
+     :empty one must stay last. */
   .bottom-stack > :global(*:not(:first-child)) {
     margin-top: 0.5rem;
   }
@@ -820,6 +822,7 @@
   .bottom-stack > :global(:empty) {
     margin-top: 0;
   }
+
   /* "Fold Thera's N dead ends", one per hub unfolded on this screen. */
   .folds {
     position: absolute;

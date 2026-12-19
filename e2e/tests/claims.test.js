@@ -8,10 +8,12 @@ import { FULL_SCAN, paste, SMALLER_SCAN } from "../lib/scans.js";
 import {
   addHome,
   assert,
+  boxes,
   card,
   clickConnection,
   createMap,
   fitView,
+  overlap,
   panel,
   searchAndPick,
   signatureRow,
@@ -50,14 +52,14 @@ appTest("a signature is claimed from the prompt and the Sig picker", "claims", a
   const toast = await browser.$(".toast");
   await waitForText(browser, toast, /Deleted signature DEF-456/);
   await paste(browser, SMALLER_SCAN);
-  await waitForNotice(browser, "Scan pasted into Jita");
-  const [promptBox, noticeBox, toastBox, panelBox] = await browser.execute(() =>
-    ["section.prompt", ".notices li:last-child", ".toast", "aside[aria-label='System Jita']"].map((s) => {
-      const r = document.querySelector(s).getBoundingClientRect();
-      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-    }),
+  await waitForNotice(browser, "Scan pasted into Jita: nothing new");
+  const [promptBox, noticeBox, toastBox, panelBox] = await boxes(
+    browser,
+    "section.prompt",
+    ".notices li:last-child",
+    ".toast",
+    "aside[aria-label='System Jita']",
   );
-  const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   assert.ok(promptBox.bottom <= noticeBox.top, "the prompt isn't above the notice");
   assert.ok(noticeBox.bottom <= toastBox.top, "the notice isn't above the toast");
   for (const [name, box] of [["prompt", promptBox], ["notice", noticeBox], ["toast", toastBox]]) {
