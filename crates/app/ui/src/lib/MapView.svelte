@@ -427,8 +427,10 @@
     openConnection = null;
     openUnknown = null;
     shown = systemId;
+    // Read now: the command may be sent only after an earlier one's answer.
+    const mapId = view.map_id;
     try {
-      await selection.pick(systemId, () => commands.selectSystem(view.map_id, systemId));
+      await selection.pick(systemId, () => commands.selectSystem(mapId, systemId));
     } catch (e) {
       onError(e);
     }
