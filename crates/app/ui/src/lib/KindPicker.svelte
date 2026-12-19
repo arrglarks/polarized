@@ -1,9 +1,12 @@
 <!--
   Shows a signature's kind as an icon and, pressed, offers every kind by
   name (#350). It is one of the window's disclosure menus, but a real menu
-  that takes focus (ADR 0016, Exceptions): see `KindMenu.svelte`.
+  that takes focus (ADR 0016, Exceptions): see `KindMenu.svelte`. What is
+  put inside it, such as a row's sig ID, shows after the icon as part of the
+  same button (#364).
 -->
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import KindIcon from "./KindIcon.svelte";
   import KindMenu from "./KindMenu.svelte";
@@ -14,6 +17,8 @@
     kind,
     named = false,
     onPick,
+    // Renamed: the menu's own `children` snippet below would shadow it.
+    children: beside,
   }: {
     /** What it picks, such as "Kind of ABC-123". */
     label: string;
@@ -22,6 +27,9 @@
     named?: boolean;
     /** Another kind was picked; picking the one shown does nothing. */
     onPick: (kind: SignatureKind) => void;
+    /** Shown after the icon, inside the button. `label` must say it too:
+     * the button's accessible name replaces it. */
+    children?: Snippet;
   } = $props();
 
   let button = $state<HTMLButtonElement>();
@@ -46,6 +54,7 @@
     >
       <KindIcon kind={kind.name} />
       {#if named}{kind.name}{/if}
+      {@render beside?.()}
     </button>
   {/snippet}
   {#snippet children(close)}
@@ -55,6 +64,9 @@
 
 <style>
   .kind-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
     padding: 0.15rem;
     border-color: transparent;
     background: none;
@@ -65,8 +77,6 @@
   }
 
   .kind-toggle.named {
-    display: flex;
-    align-items: center;
     gap: 0.5rem;
     width: 100%;
     padding: 0.3rem 0.5rem;
