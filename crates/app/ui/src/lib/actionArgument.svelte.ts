@@ -6,7 +6,7 @@
 //
 // It reads only a few properties, so it can be tested with plain objects.
 
-import { errorMessage } from "./errors";
+import { CommandRun } from "./commandRun.svelte";
 import type { HandledKey } from "./keys";
 import { markHandled } from "./shortcuts";
 
@@ -27,8 +27,7 @@ export interface ActionArgumentOptions<T> {
 
 export class ActionArgument<T> {
   #chosen = $state.raw<{ value: T; options: readonly unknown[] } | null>(null);
-  #busy = $state(false);
-  #failure = $state<string | null>(null);
+  readonly #run = new CommandRun();
   readonly #action: (value: T) => Promise<unknown>;
   readonly #empty: T;
   readonly #options: () => readonly unknown[];
@@ -50,7 +49,7 @@ export class ActionArgument<T> {
   /** Chooses the argument (for these options); drops the last failure. */
   set value(value: T) {
     this.#chosen = { value, options: [...this.#options()] };
-    this.#failure = null;
+    this.#run.failure = null;
   }
 
   /** Whether nothing is chosen. */
@@ -60,12 +59,12 @@ export class ActionArgument<T> {
 
   /** Whether the action is running. */
   get busy(): boolean {
-    return this.#busy;
+    return this.#run.busy;
   }
 
   /** Why the action last failed, until the argument changes or it runs again. */
   get failure(): string | null {
-    return this.#failure;
+    return this.#run.failure;
   }
 
   clear(): void {
@@ -78,18 +77,11 @@ export class ActionArgument<T> {
    * it, with `failure` saying why.
    */
   async press(): Promise<void> {
-    if (this.#busy || this.empty) return;
-    const value = this.value;
-    this.#busy = true;
-    this.#failure = null;
-    try {
-      await this.#action(value);
+    if (this.empty) return;
+    await this.#run.run(async () => {
+      await this.#action(this.value);
       this.clear();
-    } catch (e) {
-      this.#failure = errorMessage(e);
-    } finally {
-      this.#busy = false;
-    }
+    });
   }
 
   /**

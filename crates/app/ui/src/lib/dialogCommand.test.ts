@@ -42,6 +42,13 @@ describe("DialogCommand", () => {
     expect(command.busy).toBe(false);
   });
 
+  test("the dialog closes while its command still counts as running", async () => {
+    const busyAtClose: boolean[] = [];
+    const command: DialogCommand = new DialogCommand(() => busyAtClose.push(command.busy));
+    await command.run(() => Promise.resolve());
+    expect(busyAtClose).toEqual([true]);
+  });
+
   test("a failed command keeps the dialog open with its error, and Esc and Cancel work again", async () => {
     const onClose = vi.fn();
     const command = new DialogCommand(onClose);

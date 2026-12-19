@@ -1,4 +1,4 @@
-import { errorMessage } from "./errors";
+import { CommandRun } from "./commandRun.svelte";
 
 /**
  * The command a dialog submits. A running command can't be cancelled from
@@ -7,28 +7,27 @@ import { errorMessage } from "./errors";
  * dialog closes; on failure it stays open and shows `failure`.
  */
 export class DialogCommand {
-  busy = $state(false);
-  failure = $state<string | null>(null);
-
+  #run = new CommandRun();
   #onClose: () => void;
 
   constructor(onClose: () => void) {
     this.#onClose = onClose;
   }
 
+  get busy(): boolean {
+    return this.#run.busy;
+  }
+
+  get failure(): string | null {
+    return this.#run.failure;
+  }
+
   /** Runs `command` unless one is already running. */
   async run(command: () => Promise<unknown>): Promise<void> {
-    if (this.busy) return;
-    this.busy = true;
-    this.failure = null;
-    try {
+    await this.#run.run(async () => {
       await command();
       this.#onClose();
-    } catch (e) {
-      this.failure = errorMessage(e);
-    } finally {
-      this.busy = false;
-    }
+    });
   }
 
   /** The dialog's `cancel` handler: Esc does nothing while a command runs. */

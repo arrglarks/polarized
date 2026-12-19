@@ -1,4 +1,4 @@
-import { errorMessage } from "./errors";
+import { CommandRun } from "./commandRun.svelte";
 import { isSubmitChord } from "./keys";
 import { markHandled } from "./shortcuts";
 
@@ -10,16 +10,13 @@ import { markHandled } from "./shortcuts";
 export class FieldEdit {
   /** What the field shows, and what you type into. */
   draft = $state("");
-  /** Why the last commit failed, until the next one or Esc. */
-  failure = $state<string | null>(null);
-  /** Whether a commit is running. */
-  busy = $state(false);
 
   /** The value your edit started from. */
   #base = $state("");
   /** The latest pushed value. */
   #pushed = $state("");
 
+  #run = new CommandRun();
   #write: (value: string) => Promise<unknown>;
   /** The commit running, if one is. */
   #running: Promise<boolean> | null = null;
@@ -35,6 +32,16 @@ export class FieldEdit {
     this.draft = value;
     this.#base = value;
     this.#pushed = value;
+  }
+
+  /** Why the last commit failed, until the next one or Esc. */
+  get failure(): string | null {
+    return this.#run.failure;
+  }
+
+  /** Whether a commit is running. */
+  get busy(): boolean {
+    return this.#run.busy;
   }
 
   /** Whether the field holds a change not yet committed, or is committing
@@ -105,19 +112,13 @@ export class FieldEdit {
     const value = this.draft;
     if (same(value, this.#base)) {
       this.#base = value;
-      this.failure = null;
+      this.#run.failure = null;
       return true;
     }
-    this.busy = true;
-    this.failure = null;
-    try {
+    await this.#run.run(async () => {
       await this.#write(value);
       this.#base = value;
-    } catch (e) {
-      this.failure = errorMessage(e);
-    } finally {
-      this.busy = false;
-    }
+    });
     return !this.editing;
   }
 
@@ -125,7 +126,7 @@ export class FieldEdit {
   #reset(): void {
     this.draft = this.#pushed;
     this.#base = this.#pushed;
-    this.failure = null;
+    this.#run.failure = null;
   }
 }
 
