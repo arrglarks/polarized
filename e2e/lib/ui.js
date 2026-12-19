@@ -287,15 +287,15 @@ export async function resetPanelWidth(browser) {
 }
 
 /**
- * Whether what shows on a signature's line (kind icon, sig ID, name, marks,
- * Leads to, remove) is on one line, in that order and inside the panel; and
- * the width of its name field (#363).
+ * Whether what shows on a signature's line (kind icon with sig ID, name,
+ * marks, Leads to, remove) is on one line, in that order and inside the
+ * panel; and the width of its name field (#363).
  */
 export async function signatureLine(browser, sig) {
   return browser.execute((li) => {
     const row = li.querySelector(".row");
     const parts = [
-      ...row.querySelectorAll("strong, .kind-toggle, input, .expired-mark, .warn-mark, .leads-to-toggle, .remove"),
+      ...row.querySelectorAll(".kind-toggle, input, .expired-mark, .warn-mark, .leads-to-toggle, .remove"),
     ].map((e) => e.getBoundingClientRect());
     const box = row.getBoundingClientRect();
     const middle = (r) => r.y + r.height / 2;
