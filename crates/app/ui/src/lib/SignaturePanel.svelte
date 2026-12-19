@@ -1,17 +1,14 @@
 <script lang="ts">
   // The selected system's signatures: the offer to remove the ones a scan
   // didn't contain, and adding, editing and removing them by hand. A row
-  // edits in place (spec #316 §16.2): its scan group and group apply at
-  // once and its name is an editable field.
+  // edits in place (spec #316 §16.2): its kind, the icon before its sig ID
+  // (#350), applies at once and its name is an editable field.
   import {
     commands,
     type MapId,
-    type ScanGroup,
-    type SignatureGroup,
     type SignatureLine,
     type SystemCard,
   } from "./bindings";
-  import { changeAtOnce } from "./atOnce";
   import { clock } from "./clock.svelte";
   import ConflictFix from "./ConflictFix.svelte";
   import DisclosureMenu from "./DisclosureMenu.svelte";
@@ -22,10 +19,12 @@
   import { offerText } from "./paste";
   import { closingSurface } from "./closingSurface";
   import { holdsDraft, keepDraft } from "./signatureSection";
+  import KindPicker from "./KindPicker.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import StagedFormBox from "./StagedFormBox.svelte";
   import { sigIdInput } from "./sigIdInput";
+  import { kindOf, UNKNOWN, type SignatureKind } from "./signatureKind";
   import { isExpired, rowKnown } from "./unknown";
   import { eolStageText } from "./wormhole";
 
@@ -68,25 +67,15 @@
 
   const when = (ms: number) => new Date(ms).toLocaleString();
 
-  const GROUPS: SignatureGroup[] = [
-    "Unknown",
-    "Wormhole",
-    "Data",
-    "Relic",
-    "Gas",
-    "Combat",
-    "Ore",
-  ];
+  /** The Add box's fields, as it opens. */
+  function blank(): { sigId: string; kind: SignatureKind; name: string } {
+    return { sigId: "", kind: UNKNOWN, name: "" };
+  }
 
   /** Whether the "Add signature" box is open (spec #316 §16.1). */
   let adding = $state(false);
   let addButton = $state<HTMLButtonElement>();
-  let added = $state({
-    sigId: "",
-    scanGroup: "Signature" as ScanGroup,
-    group: "Unknown" as SignatureGroup,
-    name: "",
-  });
+  let added = $state(blank());
   /** Says a new row was added, without moving focus to it. */
   let announced = $state("");
 
@@ -99,7 +88,7 @@
     // Opening the box commits a field being edited elsewhere in the panel
     // (rule 5). A failed one keeps its text and error, so nothing is lost.
     await commitPanel();
-    added = { sigId: "", scanGroup: "Signature", group: "Unknown", name: "" };
+    added = blank();
     announced = "";
     adding = true;
   }
@@ -109,8 +98,8 @@
   }
 
   async function add() {
-    const { sigId, scanGroup, group, name } = added;
-    await commands.addSignature(mapId, card.id, sigId, scanGroup, group, name);
+    const { sigId, kind, name } = added;
+    await commands.addSignature(mapId, card.id, sigId, kind.scanGroup, kind.group, name);
     announced = `Added signature ${sigId.trim().toUpperCase()}`;
   }
 
@@ -130,27 +119,10 @@
   const surface = closingSurface();
   $effect(() => surface?.onClosing(keepDraft(() => adding && holdsDraft(added), focusAdd)));
 
-  /** The latest pushed line of signature `sigId`. */
-  const line = (sigId: string) => card.signatures.find((s) => s.sig_id === sigId);
-
-  /** A row's scan group or group select: it writes that field alone, at
-   * once, and goes back to the pushed value when Rust refuses (rule 9). */
-  function setScanGroup(select: HTMLSelectElement, sigId: string) {
-    changeAtOnce(
-      select,
-      () => line(sigId)?.scan_group ?? "",
-      () => commands.setSignatureScanGroup(mapId, card.id, sigId, select.value as ScanGroup),
-      onError,
-    );
-  }
-
-  function setGroup(select: HTMLSelectElement, sigId: string) {
-    changeAtOnce(
-      select,
-      () => line(sigId)?.group ?? "",
-      () => commands.setSignatureGroup(mapId, card.id, sigId, select.value as SignatureGroup),
-      onError,
-    );
+  /** Writes a row's kind at once. The icon shows the pushed kind, so a
+   * refused pick leaves it as it was (rule 9). */
+  function setKind(sigId: string, { scanGroup, group }: SignatureKind) {
+    commands.setSignatureKind(mapId, card.id, sigId, scanGroup, group).catch(onError);
   }
 
   /** The section's heading: where focus goes once no row is left. */
@@ -266,19 +238,11 @@
           autocomplete="off"
         />
       </label>
-      <label>
-        Scan group
-        <select name="scan-group" bind:value={added.scanGroup}>
-          <option value="Signature">Signature</option>
-          <option value="Anomaly">Anomaly</option>
-        </select>
-      </label>
-      <label>
-        Group
-        <select name="group" bind:value={added.group}>
-          {#each GROUPS as g (g)}<option value={g}>{g}</option>{/each}
-        </select>
-      </label>
+      <!-- Not a label: it would pass a click in the open menu to the button. -->
+      <div class="field">
+        <span aria-hidden="true">Kind</span>
+        <KindPicker label="Kind" kind={added.kind} named onPick={(kind) => (added.kind = kind)} />
+      </div>
       <label>
         Name
         <input name="name" bind:value={added.name} placeholder="optional" autocomplete="off" />
@@ -302,24 +266,12 @@
         onfocusout={rowFocusOut}
       >
         <div class="row">
+          <KindPicker
+            label="Kind of {sig.sig_id}"
+            kind={kindOf(sig.scan_group, sig.group)}
+            onPick={(kind) => setKind(sig.sig_id, kind)}
+          />
           <strong>{sig.sig_id}</strong>
-          <select
-            class="quiet"
-            aria-label="Scan group of {sig.sig_id}"
-            value={sig.scan_group}
-            onchange={(e) => setScanGroup(e.currentTarget, sig.sig_id)}
-          >
-            <option value="Signature">Signature</option>
-            <option value="Anomaly">Anomaly</option>
-          </select>
-          <select
-            class="quiet"
-            aria-label="Group of {sig.sig_id}"
-            value={sig.group}
-            onchange={(e) => setGroup(e.currentTarget, sig.sig_id)}
-          >
-            {#each GROUPS as g (g)}<option value={g}>{g}</option>{/each}
-          </select>
           {#if isExpired(sig, clock.now)}
             <span class="expired-mark">expired</span>
           {/if}
@@ -470,8 +422,9 @@
   }
 
   /* An unclaimed wormhole signature whose hole can no longer exist: kept,
-     dimmed, its unknown system hidden (spec #100 §2). */
-  li.expired .row {
+     dimmed, its unknown system hidden (spec #100 §2). Its open kind menu
+     isn't dimmed. */
+  li.expired .row:not(:has(:global([role="menu"]))) {
     opacity: 0.55;
   }
 
@@ -501,9 +454,15 @@
     flex: 1;
   }
 
-  /* Leads to's menu lays its toggle and popover out in the row itself:
-     the popover after its toggle in Tab order, on a line of its own under
-     the row. */
+  .field {
+    display: grid;
+    gap: 0.15rem;
+    font-size: 0.85rem;
+  }
+
+  /* The kind picker and Leads to lay their toggle and popover out in the
+     row itself: the popover after its toggle in Tab order, on a line of its
+     own under the row. */
   .row > :global(.disclosure) {
     display: contents;
   }
@@ -513,26 +472,6 @@
     flex-basis: 100%;
     display: grid;
     gap: 0.3rem;
-  }
-
-  /* Variant B of the prototype (#299): quiet selects that read as text
-     until hovered or focused. */
-  select.quiet {
-    padding: 0.1rem 0.2rem;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-  }
-
-  select.quiet:hover {
-    border-color: var(--border);
-  }
-
-  select.quiet:focus {
-    border-color: var(--accent);
-    background: var(--bg);
   }
 
   .leads-to,

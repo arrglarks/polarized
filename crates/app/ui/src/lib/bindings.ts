@@ -156,10 +156,11 @@ export const commands = {
 	 *  An ID the system already has is refused with a message to show.
 	 */
 	addSignature: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, group: SignatureGroup, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_signature", { mapId, systemId, sigId, scanGroup, group, name }, options),
-	/**  Sets the scan group of an existing signature, and nothing else of it. */
-	setSignatureScanGroup: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_scan_group", { mapId, systemId, sigId, scanGroup }, options),
-	/**  Sets the group of an existing signature, and nothing else of it. */
-	setSignatureGroup: (mapId: MapId, systemId: number, sigId: string, group: SignatureGroup, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_group", { mapId, systemId, sigId, group }, options),
+	/**
+	 *  Sets the kind of an existing signature, its scan group and group
+	 *  together, and nothing else of it.
+	 */
+	setSignatureKind: (mapId: MapId, systemId: number, sigId: string, scanGroup: ScanGroup, group: SignatureGroup, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_kind", { mapId, systemId, sigId, scanGroup, group }, options),
 	/**
 	 *  Sets the name of an existing signature, and nothing else of it. Blank
 	 *  or `null` clears it.

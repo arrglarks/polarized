@@ -26,18 +26,26 @@ function listed(browser) {
   );
 }
 
-/** What signature `sig`'s row shows: its scan group, group and name. */
+/** What signature `sig`'s row shows: its kind, from its icon, and name. */
 function rowFields(browser, sig) {
   return browser.execute((sig) => {
     const row = [...document.querySelectorAll("section[aria-label=Signatures] li")].find(
       (li) => li.querySelector("strong")?.textContent.trim() === sig,
     );
     return [
-      row?.querySelector(`select[aria-label='Scan group of ${sig}']`)?.value,
-      row?.querySelector(`select[aria-label='Group of ${sig}']`)?.value,
+      row?.querySelector(".kind-toggle")?.title,
       row?.querySelector("input")?.value,
     ];
   }, sig);
+}
+
+/** Picks `name` in the kind picker in `scope`, a row or the Add box. */
+async function pickKind(scope, name) {
+  await (await scope.$(".kind-toggle")).click();
+  const option = await scope.$(`.//*[@role="menu"]//button[normalize-space(.)="${name}"]`);
+  await option.waitForDisplayed();
+  await option.click();
+  await (await scope.$("[role=menu]")).waitForExist({ reverse: true });
 }
 
 appTest("a pasted scan adds signatures and offers to remove missing ones", "signatures", async (app, browser) => {
@@ -53,7 +61,7 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
     timeoutMsg: "the signatures never showed",
   });
   assert.match(await signatures.getText(), /Signatures \(2\)/);
-  assert.deepEqual(await rowFields(browser, "ABC-123"), ["Signature", "Wormhole", "Unstable Wormhole"]);
+  assert.deepEqual(await rowFields(browser, "ABC-123"), ["Wormhole", "Unstable Wormhole"]);
   await app.shot("pasted");
 
   await paste(browser, SMALLER_SCAN);
@@ -150,8 +158,7 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   assert.match(await form.getText(), /^Add signature/);
   assert.equal(await focused(), "id", "opening the box focuses its first field");
   const sigId = await form.$("input[name=id]");
-  const scanGroup = await form.$("select[name=scan-group]");
-  const group = await form.$("select[name=group]");
+  const kind = await form.$(".kind-toggle");
   const name = await form.$("input[name=name]");
   // #312: the field shapes what you type into AAA-000.
   await sigId.setValue("a1b-c");
@@ -180,16 +187,23 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   assert.equal(undone, "ABC", "undo steps back one shaped edit");
   await sigId.setValue("abc1");
   assert.equal(await sigId.getValue(), "ABC-1");
-  await scanGroup.selectByVisibleText("Anomaly");
-  await group.selectByVisibleText("Combat");
+  assert.equal(await kind.getAttribute("aria-label"), "Kind: Unknown");
+  await pickKind(form, "Combat anomaly");
+  assert.equal((await kind.getText()).trim(), "Combat anomaly");
+  // Esc in the open picker closes it alone, and leaves the box (#350).
+  await kind.click();
+  await (await form.$("[role=menu]")).waitForDisplayed();
+  await app.shot("kind-menu");
+  await browser.keys("Escape");
+  await (await form.$("[role=menu]")).waitForExist({ reverse: true });
+  assert.ok(await form.isDisplayed(), "Esc in the kind picker closed the box");
   await name.setValue("Blood Hideaway");
   await browser.keys("Enter");
 
   const error = await form.$("[role=alert]");
   await waitForText(browser, error, /"ABC-1" is not a sig ID like ABC-123/);
   assert.equal(await sigId.getValue(), "ABC-1");
-  assert.equal(await scanGroup.getValue(), "Anomaly");
-  assert.equal(await group.getValue(), "Combat");
+  assert.equal(await kind.getAttribute("aria-label"), "Kind: Combat anomaly");
   assert.equal(await name.getValue(), "Blood Hideaway");
   assert.equal(await focused(), "id", "focus goes to the field with the error");
   assert.equal(await sigId.getAttribute("aria-describedby"), await error.getAttribute("id"));
@@ -203,7 +217,7 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
     timeoutMsg: "the corrected signature was never added",
   });
   await form.waitForExist({ reverse: true });
-  assert.deepEqual(await rowFields(browser, "ABC-123"), ["Anomaly", "Combat", "Blood Hideaway"]);
+  assert.deepEqual(await rowFields(browser, "ABC-123"), ["Combat anomaly", "Blood Hideaway"]);
   assert.equal(await focused(), "Add", "focus goes back to Add, not to the new row");
   assert.equal(
     await (await signatures.$("[role=status]")).getProperty("textContent"),
@@ -216,7 +230,7 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   const again = await signatures.$("form.staged");
   await again.waitForDisplayed();
   const againId = await again.$("input[name=id]");
-  await (await again.$("select[name=group]")).selectByVisibleText("Gas");
+  await pickKind(again, "Gas");
   await againId.setValue("abc-123");
   await browser.keys("Enter");
   await waitForText(
@@ -226,7 +240,7 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   );
   assert.equal(await againId.getValue(), "ABC-123");
   assert.deepEqual(await listed(browser), ["ABC-123"]);
-  assert.deepEqual(await rowFields(browser, "ABC-123"), ["Anomaly", "Combat", "Blood Hideaway"]);
+  assert.deepEqual(await rowFields(browser, "ABC-123"), ["Combat anomaly", "Blood Hideaway"]);
   await app.shot("duplicate");
 
   // Esc clears the typed field, then cancels from the empty one.
@@ -239,12 +253,12 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   assert.deepEqual(await listed(browser), ["ABC-123"]);
 });
 
-// #340 (spec #316 §16.2, §16.7, §16.1): a row's scan group and group apply
-// at once and its name is an editable field; Leads to is a disclosure, one
+// #340 (spec #316 §16.2, §16.7, §16.1): a row's kind, the icon before its
+// sig ID (#350), applies at once and its name is an editable field; Leads to is a disclosure, one
 // open at a time. The System panel commits a row's name before it closes or
 // swaps, opening the Add box commits it too, and a draft in the Add box is
 // never dropped.
-appTest("a signature row edits its name and group in place", "signature-row", async (app, browser) => {
+appTest("a signature row edits its name and kind in place", "signature-row", async (app, browser) => {
   const AMARR = 30002187;
   await createMap(browser, "Rows");
   await searchAndPick(browser, "Add a home", "Jita");
@@ -271,8 +285,7 @@ appTest("a signature row edits its name and group in place", "signature-row", as
     signatures = await browser.$(`${panelSelector} section[aria-label=Signatures]`);
     await signatures.waitForDisplayed();
   }
-  const group = (sig) => signatures.$(`select[aria-label='Group of ${sig}']`);
-  const scanGroup = (sig) => signatures.$(`select[aria-label='Scan group of ${sig}']`);
+  const kind = async (sig) => (await rowFields(browser, sig))[0];
   const name = (sig) => signatures.$(`.//label[span[normalize-space(.)="Name of ${sig}"]]/input`);
   const focused = () =>
     browser.execute(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
@@ -281,14 +294,48 @@ appTest("a signature row edits its name and group in place", "signature-row", as
   assert.equal(await signatures.$("button=Save").isExisting(), false, "a row still has Save");
   assert.equal(await (await name("ABC-123")).getValue(), "Unstable Wormhole");
 
-  // The group applies at once and writes only itself.
-  await (await group("DEF-456")).selectByVisibleText("Wormhole");
+  // The kind picker takes focus at the current kind; the arrows move focus
+  // and pick nothing, and Esc closes it without a change (#350).
+  const defKind = await (await signatureRow(browser, "DEF-456")).$(".kind-toggle");
+  assert.equal(await defKind.getAttribute("aria-label"), "Kind of DEF-456: Unknown");
+  const option = () => browser.execute(() => document.activeElement?.textContent.trim());
+  const optionIs = (name) =>
+    browser.waitUntil(async () => (await option()) === name, {
+      timeoutMsg: `focus never went to ${name}`,
+    });
+  await browser.execute((el) => el.focus(), defKind);
+  await browser.keys("Enter");
+  await optionIs("Unknown");
+  await browser.keys("ArrowUp");
+  await optionIs("Anomaly");
+  assert.equal(
+    await browser.execute(() => getComputedStyle(document.activeElement).outlineStyle),
+    "solid",
+    "the focused kind has no focus ring",
+  );
+  await app.shot("kind-menu");
+  await browser.keys("Escape");
+  await browser.waitUntil(async () => (await focused()) === "Kind of DEF-456: Unknown", {
+    timeoutMsg: "Esc didn't put focus back on the icon",
+  });
+  assert.equal(await defKind.getAttribute("aria-expanded"), "false");
+  assert.ok(await (await browser.$(panelSelector)).isDisplayed(), "Esc in the picker closed the panel");
+
+  // Enter picks: it applies at once, writes only the kind, and focus goes
+  // back to the icon.
+  await browser.keys("Enter");
+  await optionIs("Unknown");
+  await browser.keys("ArrowDown");
+  await optionIs("Wormhole");
+  await browser.keys("Enter");
+  await browser.waitUntil(async () => (await focused()) === "Kind of DEF-456: Wormhole", {
+    timeoutMsg: "the pick never showed on the focused icon",
+  });
   await (await (await signatureRow(browser, "DEF-456")).$("button=Leads to")).waitForExist({
     timeout: 10000,
   });
   await reopen();
-  assert.equal(await (await group("DEF-456")).getValue(), "Wormhole");
-  assert.equal(await (await scanGroup("DEF-456")).getValue(), "Signature");
+  assert.equal(await kind("DEF-456"), "Wormhole");
 
   // The name commits on Enter, and focus stays in it.
   await (await name("DEF-456")).setValue("Forgotten Frontier");
@@ -306,7 +353,7 @@ appTest("a signature row edits its name and group in place", "signature-row", as
   await reopen();
   assert.equal(await (await name("ABC-123")).getValue(), "Big hole");
   assert.equal(await (await name("DEF-456")).getValue(), "Forgotten Frontier");
-  assert.equal(await (await group("ABC-123")).getValue(), "Wormhole", "the name wrote only itself");
+  assert.equal(await kind("ABC-123"), "Wormhole", "the name wrote only itself");
 
   // So does swapping it for another system's.
   await (await name("ABC-123")).setValue("Bigger hole");

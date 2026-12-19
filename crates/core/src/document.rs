@@ -1456,28 +1456,24 @@ impl MapDocument {
         Ok(())
     }
 
-    /// Sets the scan group of signature `key`, and nothing else of it, so
-    /// a member's edit of another field merges beside it (spec #316 §3.4).
-    pub fn set_signature_scan_group(
+    /// Sets the kind of signature `key`, its scan group and group together,
+    /// and nothing else of it, so a member's edit of its name merges beside
+    /// it (spec #316 §3.4). Only a field that changes is written; the two
+    /// merge separately, so two members' picks at once can mix (#350).
+    pub fn set_signature_kind(
         &mut self,
         key: &SignatureKey,
         scan_group: ScanGroup,
-    ) -> Result<(), EditError> {
-        let signatures = self.require_signature(key)?;
-        let field = format!("{}/scan_group", signature_entity(key));
-        self.put_if_changed(&signatures, &field, scan_group_str(scan_group));
-        Ok(())
-    }
-
-    /// Sets the group of signature `key`, and nothing else of it.
-    pub fn set_signature_group(
-        &mut self,
-        key: &SignatureKey,
         group: SignatureGroup,
     ) -> Result<(), EditError> {
         let signatures = self.require_signature(key)?;
-        let field = format!("{}/group", signature_entity(key));
-        self.put_if_changed(&signatures, &field, group_str(group));
+        let entity = signature_entity(key);
+        self.put_if_changed(
+            &signatures,
+            &format!("{entity}/scan_group"),
+            scan_group_str(scan_group),
+        );
+        self.put_if_changed(&signatures, &format!("{entity}/group"), group_str(group));
         Ok(())
     }
 

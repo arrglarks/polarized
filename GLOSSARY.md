@@ -76,6 +76,10 @@ _Avoid_: Guessed type, auto type
 A scannable site in a system, identified there by its sig ID (e.g. `ABC-123`); it may turn out to be a wormhole, data, relic, gas, combat or ore site.
 _Avoid_: Sig ID when meaning the whole site, anomaly (that is a different scan group)
 
+**Signature kind**:
+What a signature is at a glance: its scan group and group taken together, e.g. wormhole, relic or combat anomaly.
+_Avoid_: Type (that is a wormhole's hole type), group when the scan group counts too
+
 **Claimed signature**:
 A wormhole signature that a connection's wormhole has been matched to, by a jump that resolves its unknown system, by naming where it leads, or by hand for a connection already on the map. A signature is claimed by at most one connection; when members' edits claim it for more, that is a conflicting claim. An unclaimed wormhole signature stands for an unknown system instead.
 _Avoid_: Root signature, linked signature

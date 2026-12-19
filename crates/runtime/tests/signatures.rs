@@ -211,7 +211,7 @@ async fn a_signature_edited_by_hand_keeps_its_signal_and_creation_time() {
         sig_id: sig("DEF-456"),
     };
     member
-        .set_signature_group(def_key, SignatureGroup::Gas)
+        .set_signature_kind(def_key, ScanGroup::CosmicSignature, SignatureGroup::Gas)
         .await
         .unwrap();
     member

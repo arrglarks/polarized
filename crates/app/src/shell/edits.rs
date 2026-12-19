@@ -299,35 +299,21 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Sets the scan group of signature `sig_id` in `system`, and nothing
-    /// else of it (spec #316 §3.4).
-    pub async fn set_signature_scan_group(
+    /// Sets the kind of signature `sig_id` in `system`, its scan group and
+    /// group together, and nothing else of it (#350).
+    pub async fn set_signature_kind(
         &self,
         map_id: UiMapId,
         system: u32,
         sig_id: String,
         scan_group: topic::ScanGroup,
-    ) -> Result<(), CommandError> {
-        let member = self.member(&map_id)?;
-        let key = args::signature_key(system, &sig_id)?;
-        member
-            .set_signature_scan_group(key, scan_group.into())
-            .await?;
-        Ok(())
-    }
-
-    /// Sets the group of signature `sig_id` in `system`, and nothing else
-    /// of it (spec #316 §3.4).
-    pub async fn set_signature_group(
-        &self,
-        map_id: UiMapId,
-        system: u32,
-        sig_id: String,
         group: topic::SignatureGroup,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
-        member.set_signature_group(key, group.into()).await?;
+        member
+            .set_signature_kind(key, scan_group.into(), group.into())
+            .await?;
         Ok(())
     }
 
