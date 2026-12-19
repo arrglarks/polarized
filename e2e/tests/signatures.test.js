@@ -160,8 +160,11 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   assert.equal(await sigId.getValue(), "ABC-", "a typed dash makes no second one");
   await browser.keys(["x", "1", "2", "3", "4"]);
   assert.equal(await sigId.getValue(), "ABC-123", "only three digits after the dash");
-  await browser.keys(["Backspace", "Backspace", "Backspace"]);
-  assert.equal(await sigId.getValue(), "ABC", "Backspace takes the dash with the last digit");
+  // One key a call: repeated keys in one call press only once.
+  for (const left of ["ABC-12", "ABC-1", "ABC"]) {
+    await browser.keys("Backspace");
+    assert.equal(await sigId.getValue(), left, "Backspace takes the dash with the last digit");
+  }
   // Incomplete: the field takes it, Rust doesn't.
   await browser.keys("1");
   assert.equal(await sigId.getValue(), "ABC-1");
