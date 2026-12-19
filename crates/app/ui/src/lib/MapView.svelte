@@ -48,7 +48,7 @@
   import { placePresence } from "./presence";
   import { shownSystem, type Committable } from "./sidePanel";
   import PresenceList from "./PresenceList.svelte";
-  import { provideRemovalHost } from "./removalHost";
+  import { provideRemovalHost } from "./removal";
   import UndoToast from "./UndoToast.svelte";
   import Notices from "./Notices.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
