@@ -12,6 +12,37 @@
   /* EVE-Scout blue, from its brand guide: imported connections (spec #131
      §12.1). The same in both themes. */
   --es: #347bb7;
+  /* Each class's colour (#351), the same in both themes: a badge or chip
+     fills with it under dark --class-text, which is AA on every one.
+     classColour() names them. C1 to C6 get warmer as the class rises; Thera,
+     shattered (C13), the Drifter classes (one violet for all five) and
+     Pochven sit outside that ramp. None is near high-, low- or null-sec.
+     C6, null-sec and Pochven are as dangerous as each other, so their
+     colours may sit close. classPalette.test.ts checks all of this. */
+  --class-text: #0d1117;
+  --class-unknown: #8b949e;
+  --class-hs: #3fb950;
+  --class-ls: #d29922;
+  --class-ns: #f85149;
+  --class-pochven: #e86fd0;
+  --class-thera: #8ae9f8;
+  --class-c1: #6cb6ff;
+  --class-c2: #3cc7c0;
+  --class-c3: #b5d96a;
+  --class-c4: #ecd77f;
+  --class-c5: #f5a878;
+  --class-c6: #ff6f91;
+  --class-c13: #c9d1d9;
+  --class-drifter: #b488f0;
+  --class-c14: var(--class-drifter);
+  --class-c15: var(--class-drifter);
+  --class-c16: var(--class-drifter);
+  --class-c17: var(--class-drifter);
+  --class-c18: var(--class-drifter);
+  /* On the light theme's white, a pale class colour needs an edge: a chip
+     gets a faint one, and a home outline is that much darker. */
+  --class-edge: rgb(0 0 0 / 0.18);
+  --class-ring-shade: 30%;
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
   font-size: 15px;
@@ -29,6 +60,8 @@
     --danger: #f2827a;
     --eol-4h: #f0a640;
     --eol-1h: #ff6a3d;
+    --class-edge: transparent;
+    --class-ring-shade: 0%;
   }
 }
 
@@ -48,6 +81,21 @@
 
 .life-expired {
   --life-colour: var(--danger);
+}
+
+/* A class as a chip in its colour (#351), like a system card's badge: a
+   component sets --class-colour from classColour(). The text stays, so the
+   colour is never the only cue. */
+.class-tag {
+  display: inline-block;
+  padding: 0 0.3em;
+  border-radius: 3px;
+  background: var(--class-colour, var(--class-unknown));
+  box-shadow: inset 0 0 0 1px var(--class-edge);
+  color: var(--class-text);
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 
 * {

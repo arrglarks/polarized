@@ -1,6 +1,7 @@
 <script lang="ts">
   import { commands, type SystemHit } from "./bindings";
   import { SearchBox } from "./searchBox.svelte";
+  import ClassTag from "./ClassTag.svelte";
 
   let {
     label,
@@ -74,7 +75,7 @@
           onmousedown={(e) => e.preventDefault()}
           onclick={() => box.pick(hit)}
         >
-          <b>{hit.class ?? "?"}</b>
+          <ClassTag cls={hit.class} />
           {hit.name}
           <span class="region">{hit.region ?? ""}</span>
         </li>
