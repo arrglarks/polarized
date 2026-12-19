@@ -21,7 +21,7 @@ These are interaction terms, not domain words, so they are defined here and not 
 ### When an edit applies
 
 1. **Edit in place is the default.** On a panel or menu, selects, chips and buttons apply when you use them. A single-line field commits when you press Enter or leave it, and Esc puts the old value back. Each commit writes only its own field. Panels and menus have no Save or Set buttons.
-2. **A modal dialog is only for an action that needs several inputs before anything can be written and isn't about the selected item.** Join and Create are dialogs. Rename is a field.
+2. **A modal dialog is only for an action that needs several inputs before anything can be written and isn't about the selected item.** Join and Create are dialogs. Rename is a field. This rule covers edit surfaces only: a dialog that only shows information, such as About, may be modal. ([License Polarized under MIT, and add an About dialog with the version and notices](https://github.com/arrglarks/polarized/issues/367))
 3. **A staged form is the only allowed mix** of a commit button and edit in place on one surface. It is used only to create something whose fields must be set together (Add signature). It sits in a box, applies nothing until its verb is pressed, has a Cancel, and refuses an ID the system already has. Once the item exists, its fields are edited in place.
 4. **An action argument doesn't count as mixing.** It is drawn as one unit with its button and is cleared when its options change.
 5. **Leaving a field commits it**, however it is left: Tab, a click elsewhere, closing the panel or menu, its row being removed, or another form opening. A failed commit leaves the field open with what you typed and the error. A draft is never dropped.

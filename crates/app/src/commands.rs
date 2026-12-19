@@ -6,6 +6,7 @@ use tauri::{AppHandle, State};
 use polarized_esi::{Browser, SystemBrowser};
 use url::Url;
 
+use crate::about::{self, About};
 use crate::error::{CommandError, ErrorKind};
 use crate::shell::Shell;
 use crate::topic::{
@@ -122,11 +123,38 @@ pub async fn set_eve_scout_import(
 #[tauri::command]
 #[specta::specta]
 pub fn open_eve_scout() -> Result<(), CommandError> {
-    let url = Url::parse(polarized_eve_scout::WEBSITE).expect("a valid built-in URL");
+    open_in_browser(polarized_eve_scout::WEBSITE, "EVE-Scout")
+}
+
+/// What the About dialog shows: the version, license and notices.
+#[tauri::command]
+#[specta::specta]
+pub fn get_about() -> About {
+    About::of_this_build()
+}
+
+/// Opens Polarized's repo in the system's default browser.
+#[tauri::command]
+#[specta::specta]
+pub fn open_repository() -> Result<(), CommandError> {
+    open_in_browser(about::REPOSITORY, "The repository")
+}
+
+/// Opens Polarized's issue tracker in the system's default browser.
+#[tauri::command]
+#[specta::specta]
+pub fn open_issue_tracker() -> Result<(), CommandError> {
+    open_in_browser(about::ISSUES, "The issue tracker")
+}
+
+/// Opens `url`, one of the app's own addresses, in the system's default
+/// browser. `name` is what it is, for the error.
+fn open_in_browser(url: &'static str, name: &str) -> Result<(), CommandError> {
+    let url = Url::parse(url).expect("a valid built-in URL");
     SystemBrowser.open(&url).map_err(|e| {
         CommandError::new(
             ErrorKind::Browser,
-            format!("EVE-Scout couldn't be opened in your browser: {e}"),
+            format!("{name} couldn't be opened in your browser: {e}"),
         )
     })
 }

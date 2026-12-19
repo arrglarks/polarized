@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
+mod about;
 mod affiliation;
 mod args;
 mod clipboard;
@@ -78,6 +79,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::rename_map,
             commands::set_eve_scout_import,
             commands::open_eve_scout,
+            commands::get_about,
+            commands::open_repository,
+            commands::open_issue_tracker,
             commands::get_characters,
             commands::login_character,
             commands::cancel_login,

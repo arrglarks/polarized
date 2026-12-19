@@ -9,6 +9,7 @@
     type MapId,
     type Maps,
   } from "./lib/bindings";
+  import AboutDialog from "./lib/AboutDialog.svelte";
   import CharactersMenu from "./lib/CharactersMenu.svelte";
   import CreateMapDialog from "./lib/CreateMapDialog.svelte";
   import { errorMessage } from "./lib/errors";
@@ -28,7 +29,7 @@
   let maps = $state.raw<Maps | null>(null);
   let mapView = $state.raw<ActiveMapView | null>(null);
   let characters = $state.raw<Characters | null>(null);
-  let dialog = $state<"create" | "join" | null>(null);
+  let dialog = $state<"create" | "join" | "about" | null>(null);
   /** The button that opened the dialog: focus goes back to it (rule 21). */
   let opener = $state.raw<HTMLElement | null>(null);
   let emptyState: HTMLElement | undefined = $state();
@@ -150,7 +151,7 @@
         onError={failed}
       />
       <CharactersMenu onError={failed} />
-      <div class="settings"><SettingsMenu /></div>
+      <div class="settings"><SettingsMenu onOpenAbout={(from) => openDialog("about", from)} /></div>
     </header>
     {#if maps.maps.length === 0}
       <main class="empty" tabindex="-1" bind:this={emptyState}>
@@ -198,6 +199,8 @@
   <JoinDialog {opener} onClose={() => (dialog = null)} />
 {:else if dialog === "create"}
   <CreateMapDialog {opener} onClose={() => (dialog = null)} />
+{:else if dialog === "about"}
+  <AboutDialog {opener} onClose={() => (dialog = null)} />
 {/if}
 
 <!-- With a map showing, its map area draws the notices between the
