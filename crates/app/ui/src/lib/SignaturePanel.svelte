@@ -1,8 +1,9 @@
 <script lang="ts">
-  // The selected system's signatures: the offer to remove the ones a scan
-  // didn't contain, and adding, editing and removing them by hand. A row
-  // edits in place (spec #316 §16.2): its kind, the icon before its sig ID
-  // (#350), applies at once and its name is an editable field.
+  // The selected system's signatures, sorted into sections by signature kind
+  // (#360): the offer to remove the ones a scan didn't contain, and adding,
+  // editing and removing them by hand. A row edits in place (spec #316
+  // §16.2): its kind, the icon before its sig ID (#350), applies at once and
+  // its name is an editable field.
   import {
     commands,
     type MapId,
@@ -14,10 +15,11 @@
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import EditableField from "./EditableField.svelte";
   import { farEndText } from "./farEnd";
-  import { FocusFallback, firstOf } from "./focusFallback";
+  import { FocusFallback, firstOf, focusIfLost } from "./focusFallback";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
   import { closingSurface } from "./closingSurface";
+  import { inSections } from "./kindSections";
   import { holdsDraft, keepDraft } from "./signatureSection";
   import KindPicker from "./KindPicker.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
@@ -125,7 +127,41 @@
     commands.setSignatureKind(mapId, card.id, sigId, scanGroup, group).catch(onError);
   }
 
-  /** The section's heading: where focus goes once no row is left. */
+  /** Every row in section order, the first of each section with its
+   * count, for the heading. One list, so a row that changes section moves
+   * there with what is typed or open in it, instead of being made anew. */
+  const listed = $derived(
+    inSections(card.signatures).flatMap(({ name, signatures }) =>
+      signatures.map((sig, i) => ({
+        sig,
+        section: name,
+        count: i === 0 ? signatures.length : null,
+      })),
+    ),
+  );
+
+  // Moving a row in the page drops focus from it: put it back, or on the
+  // row's kind if the new kind took the focused control away (rule 21).
+  let list: HTMLElement;
+  let held: { control: HTMLElement; row: HTMLElement; section?: string } | null = null;
+  $effect.pre(() => {
+    void listed;
+    const control = document.activeElement;
+    const row = list?.contains(control) ? control?.closest("li") : null;
+    held =
+      row && control instanceof HTMLElement
+        ? { control, row, section: row.dataset.section }
+        : null;
+  });
+  $effect(() => {
+    void listed;
+    if (held && held.row.dataset.section !== held.section) {
+      focusIfLost(held.control, held.row.querySelector<HTMLElement>(".kind-toggle"));
+    }
+    held = null;
+  });
+
+  /** The Signatures heading: where focus goes once no row is left. */
   let heading = $state<HTMLElement>();
 
   const fallback = new FocusFallback();
@@ -137,21 +173,26 @@
     fallback.settle();
   });
 
+  /** The × on the nearest row after `row` and before it, in any section. */
+  function neighbours(row: Element | undefined) {
+    const nearest = (way: "nextElementSibling" | "previousElementSibling") => {
+      for (let el = row?.[way]; el; el = el[way]) {
+        const x = el.querySelector<HTMLElement>("button.remove");
+        if (x) return x;
+      }
+      return null;
+    };
+    return { next: nearest("nextElementSibling"), previous: nearest("previousElementSibling") };
+  }
+
   /** Runs a delete that may take away `origin`, which may hold focus:
-   * focus then goes to the × on the `next` row, the `previous` one, or
-   * else the heading (rule 21). */
+   * focus then goes to `next`, `previous`, or else the heading (rule 21). */
   async function deleting(
     origin: HTMLElement,
-    rows: { next?: Element | null; previous?: Element | null },
+    places: { next?: HTMLElement | null; previous?: HTMLElement | null },
     edit: () => Promise<unknown>,
   ) {
-    const x = (row: Element | null | undefined) =>
-      row?.querySelector<HTMLElement>("button.remove") ?? null;
-    fallback.leaving(origin, {
-      next: x(rows.next),
-      previous: x(rows.previous),
-      container: heading,
-    });
+    fallback.leaving(origin, { ...places, container: heading });
     if (!(await run(edit))) fallback.cancel();
   }
 
@@ -169,8 +210,7 @@
   function removeOne(event: Event, sigId: string) {
     const row = (event.currentTarget as HTMLElement).closest("li");
     if (!row) return;
-    const rows = { next: row.nextElementSibling, previous: row.previousElementSibling };
-    deleting(row, rows, () => commands.removeSignature(mapId, card.id, sigId));
+    deleting(row, neighbours(row), () => commands.removeSignature(mapId, card.id, sigId));
   }
 
   /** Each row's element, by sig ID. */
@@ -179,11 +219,7 @@
   /** Where focus goes once a row's removal took the row: the × on the
    * next row, the previous one, or else the heading (rule 21). */
   function afterRow(sigId: string) {
-    const row = rows[sigId];
-    const x = (el: Element | null | undefined) =>
-      el?.querySelector<HTMLElement>("button.remove") ?? null;
-    const next = x(row?.nextElementSibling);
-    const previous = x(row?.previousElementSibling);
+    const { next, previous } = neighbours(rows[sigId]);
     return firstOf(
       () => next,
       () => previous,
@@ -254,10 +290,14 @@
     <p class="hint">Copy the probe scanner's results and press Ctrl+V.</p>
   {/if}
 
-  <ul>
-    {#each card.signatures as sig (sig.sig_id)}
+  <ul bind:this={list}>
+    {#each listed as { sig, section, count } (sig.sig_id)}
+      {#if count !== null}
+        <li class="section"><h4>{section} ({count})</h4></li>
+      {/if}
       <li
         bind:this={rows[sig.sig_id]}
+        data-section={section}
         class:missing={card.offered_for_removal.includes(sig.sig_id)}
         class:expired={isExpired(sig, clock.now)}
         onmouseenter={() => outline(sig)}
@@ -414,6 +454,16 @@
     padding: 0.25rem 0;
     border-bottom: 1px solid var(--border);
     font-size: 0.9rem;
+  }
+
+  li.section {
+    padding-top: 0.5rem;
+  }
+
+  h4 {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.85rem;
   }
 
   li.missing strong {

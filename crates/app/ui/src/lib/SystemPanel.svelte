@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { commands, type ConnectionLine, type MapId, type SystemCard } from "./bindings";
-  import ConnectionsSection from "./ConnectionsSection.svelte";
+  import { commands, type MapId, type SystemCard } from "./bindings";
   import EditableField from "./EditableField.svelte";
   import type { Outline } from "./flow";
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
@@ -12,9 +11,6 @@
   let {
     mapId,
     card,
-    connections,
-    nameOf,
-    onOpenConnection,
     onClose,
     onError,
     onOutline,
@@ -23,12 +19,6 @@
   }: {
     mapId: MapId;
     card: SystemCard;
-    /** Every connection on the map, folded away or not: the Connections
-     * section lists those at this system. */
-    connections: ConnectionLine[];
-    nameOf: (systemId: number) => string;
-    /** Opens a connection's panel from its row (rule 34). */
-    onOpenConnection: (connectionId: string) => void;
     onClose: () => void;
     onError: (e: unknown) => void;
     onOutline: (outline: Outline | null) => void;
@@ -73,7 +63,7 @@
 <aside aria-label="System {card.name}" onkeydown={keydown} bind:this={panel}>
   <header>
     <!-- Focus lands here from code, when a Connection panel over it closes
-         and its connection has no row here. -->
+         or its "In X" leads here (rule 34). -->
     <h2 tabindex="-1">{card.name}</h2>
     <button class="icon" onclick={onClose} aria-label="Close">×</button>
   </header>
@@ -115,14 +105,6 @@
       {card.pinned ? "Unpin" : "Pin"}
     </button>
   </div>
-
-  <ConnectionsSection
-    system={card.id}
-    {connections}
-    {nameOf}
-    onOpen={onOpenConnection}
-    {onOutline}
-  />
 
   <SignaturePanel
     {mapId}

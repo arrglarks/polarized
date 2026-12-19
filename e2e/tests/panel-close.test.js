@@ -10,7 +10,6 @@ import {
   assert,
   card,
   clickConnection,
-  connectionId,
   createMap,
   fitView,
   ghost,
@@ -107,7 +106,7 @@ appTest("panels commit a field being edited and close with × or Esc", "panel-cl
   );
 
   // Closing a Connection panel brings back its system's panel, selection
-  // kept, with focus on the connection's row there (#328).
+  // kept, with focus on its heading (#360).
   await jita.click();
   await jitaPanel.waitForDisplayed();
   await searchAndPick(browser, "Connect to a system", "Amarr", jitaPanel);
@@ -123,12 +122,30 @@ appTest("panels commit a field being edited and close with × or Esc", "panel-cl
     browser,
     () =>
       browser.execute(
-        (id) =>
-          document.activeElement?.matches(`aside[aria-label='System Jita'] [data-connection="${id}"]`) === true,
-        connectionId(JITA, AMARR),
+        () => document.activeElement?.matches("aside[aria-label='System Jita'] h2") === true,
       ),
-    "focus didn't go to the connection's row in Jita's panel",
+    "focus didn't go to the heading of Jita's panel",
   );
+
+  // "In Amarr" in it selects Amarr, focus on its panel's heading (#360).
+  await clickConnection(browser, JITA, AMARR);
+  await connectionPanel.waitForDisplayed();
+  await browser.execute(() =>
+    [...document.querySelectorAll("aside[aria-label^='Connection '] h3 button")]
+      .find((b) => b.textContent.trim() === "In Amarr")
+      .focus(),
+  );
+  await browser.keys("Enter");
+  await waitForFocus(
+    browser,
+    () =>
+      browser.execute(
+        () => document.activeElement?.matches("aside[aria-label='System Amarr'] h2") === true,
+      ),
+    "focus didn't go to the heading of Amarr's panel",
+  );
+  await jita.click();
+  await jitaPanel.waitForDisplayed();
 
   // Closing an Unknown panel puts focus on its ghost card.
   await paste(browser, FULL_SCAN);

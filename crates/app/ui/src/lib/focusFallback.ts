@@ -154,6 +154,11 @@ export class FocusFallback {
   }
 }
 
+/** Focuses the first of `places` still on the page, if focus is nowhere. */
+export function focusIfLost(...places: Place[]) {
+  if (lost(document)) firstOf(...places.map((p) => () => p)).focus();
+}
+
 function lost(page: FocusPage): boolean {
   return page.activeElement === null || page.activeElement === page.body;
 }
