@@ -601,8 +601,11 @@
     onkeydowncapture={cardKeydown}
   >
     <!-- At the bottom of the map area, beside the panel and never over
-         it: the notices, then the undo toast under them (spec #316 §1.8). -->
+         it, one column with none over another: the signature prompts, the
+         notices, then the undo toast nearest the corner (spec #316 §1.8,
+         §14.4). -->
     <div class="bottom-stack">
+      <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
       <Notices />
       <UndoToast mapId={view.map_id} {onError} />
     </div>
@@ -618,7 +621,6 @@
         {/each}
       </div>
     {/if}
-    <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
     {#if view.systems.length === 0}
       <p class="hint">
         Add a home to start the map, then select a system to connect it to
@@ -806,6 +808,17 @@
 
   .bottom-stack > :global(*) {
     pointer-events: auto;
+  }
+
+  /* The same gap between whichever of them show. The notices' list stays
+     in the column while empty, so its live region is ready; it takes no
+     gap then. */
+  .bottom-stack > :global(*:not(:first-child)) {
+    margin-top: 0.5rem;
+  }
+
+  .bottom-stack > :global(:empty) {
+    margin-top: 0;
   }
   /* "Fold Thera's N dead ends", one per hub unfolded on this screen. */
   .folds {

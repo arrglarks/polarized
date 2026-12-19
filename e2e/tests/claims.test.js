@@ -4,7 +4,7 @@
 // ghost back, and claims it again.
 
 import { appTest } from "../lib/harness.js";
-import { FULL_SCAN, paste } from "../lib/scans.js";
+import { FULL_SCAN, paste, SMALLER_SCAN } from "../lib/scans.js";
 import {
   addHome,
   assert,
@@ -14,9 +14,11 @@ import {
   fitView,
   panel,
   searchAndPick,
+  signatureRow,
   waitForCard,
   waitForGhosts,
   waitForNotice,
+  waitForText,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -40,6 +42,30 @@ appTest("a signature is claimed from the prompt and the Sig picker", "claims", a
   await fitView(browser);
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   await app.shot("prompt");
+
+  // The prompt, a notice and the undo toast share the corner: one column,
+  // prompt on top and the toast nearest the corner, none over another or
+  // over the panel (#349, spec #316 §14.4).
+  await (await (await signatureRow(browser, "DEF-456")).$("button[aria-label='Remove DEF-456']")).click();
+  const toast = await browser.$(".toast");
+  await waitForText(browser, toast, /Deleted signature DEF-456/);
+  await paste(browser, SMALLER_SCAN);
+  await waitForNotice(browser, "Scan pasted into Jita");
+  const [promptBox, noticeBox, toastBox, panelBox] = await browser.execute(() =>
+    ["section.prompt", ".notices li:last-child", ".toast", "aside[aria-label='System Jita']"].map((s) => {
+      const r = document.querySelector(s).getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    }),
+  );
+  const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  assert.ok(promptBox.bottom <= noticeBox.top, "the prompt isn't above the notice");
+  assert.ok(noticeBox.bottom <= toastBox.top, "the notice isn't above the toast");
+  for (const [name, box] of [["prompt", promptBox], ["notice", noticeBox], ["toast", toastBox]]) {
+    assert.ok(!overlap(box, panelBox), `the ${name} covers the panel`);
+  }
+  await app.shot("corner-stack");
+  await (await toast.$("button[aria-label='Dismiss']")).click();
+  await toast.waitForExist({ reverse: true });
 
   // Claimed from the keyboard: the candidate is a list option labelled
   // with the ID alone. With no other prompt left, focus lands on the canvas
