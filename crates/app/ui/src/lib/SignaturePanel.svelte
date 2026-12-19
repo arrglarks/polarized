@@ -312,6 +312,16 @@
             onPick={(kind) => setKind(sig.sig_id, kind)}
           />
           <strong>{sig.sig_id}</strong>
+          <EditableField
+            label="Name of {sig.sig_id}"
+            labelHidden
+            placeholder="Name"
+            value={sig.name}
+            onCommit={(v) => commands.setSignatureName(mapId, card.id, sig.sig_id, v)}
+            bind:editing={
+              () => namesEditing[sig.sig_id] ?? false, (v) => (namesEditing[sig.sig_id] = v)
+            }
+          />
           {#if isExpired(sig, clock.now)}
             <span class="expired-mark">expired</span>
           {/if}
@@ -322,7 +332,6 @@
               >⚠</span
             >
           {/if}
-          <span class="spacer"></span>
           {#if sig.can_lead_to}
             <!-- One of the window's disclosure menus (rule 18, spec #316
                  §16.7): opening it closes any other, another row's Leads to
@@ -362,16 +371,6 @@
             {/snippet}
           </RemovalQuestion>
         </div>
-        <EditableField
-          label="Name of {sig.sig_id}"
-          labelHidden
-          placeholder="Name"
-          value={sig.name}
-          onCommit={(v) => commands.setSignatureName(mapId, card.id, sig.sig_id, v)}
-          bind:editing={
-            () => namesEditing[sig.sig_id] ?? false, (v) => (namesEditing[sig.sig_id] = v)
-          }
-        />
         {#if sig.eol_reported !== null}
           <!-- Offered here too, as an unknown system its report expired
                can't be opened on the map (#113). -->
@@ -473,13 +472,14 @@
 
   /* An unclaimed wormhole signature whose hole can no longer exist: kept,
      dimmed, its unknown system hidden (spec #100 §2). Its open kind menu
-     isn't dimmed. */
-  li.expired .row:not(:has(:global([role="menu"]))) {
+     isn't dimmed, nor is its name while you edit it or it has a message. */
+  li.expired .row:not(:has(:global([role="menu"], .field :focus, .field p))) {
     opacity: 0.55;
   }
 
   .expired-mark {
     color: var(--muted);
+    font-size: 0.8rem;
     font-style: italic;
   }
 
@@ -492,7 +492,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.4rem 0.25rem;
   }
 
   strong {
@@ -500,8 +500,26 @@
     white-space: nowrap;
   }
 
-  .spacer {
-    flex: 1;
+  /* The name lays itself out in the row: its input takes the line's free
+     space, and gives way first. Its messages go under the line at full
+     width, and stay next to the input in Tab order. */
+  .row > :global(.field) {
+    display: contents;
+  }
+
+  .row > :global(.field > .anchor) {
+    flex: 1 1 1.5rem;
+    min-width: 0;
+  }
+
+  .row > :global(.field > .anchor input) {
+    padding-inline: 0.25rem;
+    text-overflow: ellipsis;
+  }
+
+  .row > :global(.field > p) {
+    order: 1;
+    flex-basis: 100%;
   }
 
   .field {
@@ -542,6 +560,7 @@
   }
 
   .row .leads-to-toggle {
+    padding: 0 0.15rem;
     color: var(--accent);
     font-size: 0.85rem;
     white-space: nowrap;

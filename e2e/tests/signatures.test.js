@@ -8,7 +8,9 @@ import {
   createMap,
   hasClass,
   mapMenuToggle,
+  resetPanelWidth,
   searchAndPick,
+  signatureLine,
   signatureRow,
   waitForCard,
   waitForNotice,
@@ -418,6 +420,48 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   assert.equal(await (await name("DEF-456")).getValue(), "Forgotten Frontier");
   assert.ok(await (await browser.$(panelSelector)).isDisplayed(), "Esc in a changed name closed the panel");
   await app.shot("edited");
+
+  // The name is on the sig ID's line, and a long one stays there (#363).
+  await resetPanelWidth(browser);
+  const longName = "A very long name that can't fit beside the sig ID in the panel";
+  await (await name("ABC-123")).setValue(longName);
+  await browser.keys("Enter");
+  for (const sig of ["ABC-123", "DEF-456"]) {
+    const line = await signatureLine(browser, sig);
+    assert.ok(line.oneLine, `${sig}'s row isn't one line`);
+    assert.ok(line.nameWidth >= 60, `${sig}'s name is only ${line.nameWidth}px wide`);
+  }
+  // Tab goes as it reads: icon, name, Leads to.
+  const abcKind = await (await signatureRow(browser, "ABC-123")).$(".kind-toggle");
+  await browser.execute((el) => el.focus(), abcKind);
+  await browser.keys("Tab");
+  assert.ok(await (await name("ABC-123")).isFocused(), "Tab from the icon didn't go to the name");
+  await browser.keys("Tab");
+  assert.equal(
+    await browser.execute(() => document.activeElement?.textContent.trim()),
+    "Leads to",
+    "Tab from the name didn't go to Leads to",
+  );
+
+  // A peer's change shows under the line, at its full width.
+  await (await name("ABC-123")).setValue("Mine");
+  await browser.execute(async (system) => {
+    const { invoke } = window.__TAURI_INTERNALS__;
+    const { active_map: mapId } = await invoke("get_installation");
+    await invoke("set_signature_name", { mapId, systemId: system, sigId: "ABC-123", name: "Theirs" });
+  }, JITA);
+  const note = await (await signatureRow(browser, "ABC-123")).$("p*=A peer changed this to");
+  await note.waitForDisplayed({ timeoutMsg: "no peer note" });
+  assert.ok((await signatureLine(browser, "ABC-123")).oneLine, "the note broke up the line");
+  const [noteBox, rowBox] = await browser.execute(
+    (p) => [p, p.closest(".row")].map((e) => e.getBoundingClientRect().width),
+    note,
+  );
+  assert.ok(noteBox >= rowBox - 1, "the note doesn't have the line's full width");
+  await app.shot("peer-note");
+  await (await note.$("button=Use theirs")).click();
+  assert.equal(await (await name("ABC-123")).getValue(), "Theirs");
+  await note.waitForExist({ reverse: true });
 
   // Closing the panel commits a name being edited.
   await (await name("ABC-123")).setValue("Big hole");
