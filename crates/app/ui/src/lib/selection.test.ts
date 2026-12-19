@@ -101,4 +101,35 @@ describe("Selection", () => {
     await expect(amarr.refuse("no")).rejects.toBe("no");
     expect(selection.current).toBe(DODIXIE);
   });
+
+  // #373: Rust runs commands at the same time, and one can overtake another.
+  test("quick picks reach Rust in order, also after a refused one", async () => {
+    const { selection } = setUp(JITA);
+    let held: number | null = JITA;
+    let picks = 0;
+    /** Rust selecting `system` once `checked`, as it does after checking
+     * that the system is on the map. */
+    const rust = (system: number | null, checked: Promise<void>) => async () => {
+      await checked;
+      held = system;
+      return ++picks;
+    };
+    let check!: () => void;
+    const slow = new Promise<void>((resolve) => (check = resolve));
+    const atOnce = Promise.resolve();
+
+    const amarr = selection.pick(AMARR, rust(AMARR, slow));
+    const refused = selection.pick(DODIXIE, rust(DODIXIE, slow.then(() => Promise.reject("no"))));
+    const closed = selection.pick(null, rust(null, atOnce));
+    expect(selection.current).toBe(null);
+    // Time for the last one to overtake the others.
+    await new Promise((resolve) => setTimeout(resolve));
+    check();
+
+    await amarr;
+    await expect(refused).rejects.toBe("no");
+    await closed;
+    expect(held).toBe(null);
+    expect(selection.current).toBe(null);
+  });
 });
