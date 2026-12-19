@@ -6,29 +6,36 @@
 // as Cancel. While its verb runs, Esc and Cancel do nothing; a failed verb
 // keeps it open with why.
 
-import { errorMessage } from "./errors";
+import { CommandRunner } from "./commandRunner.svelte";
 import { questions, type OnlyOne } from "./onlyOne";
 import { markHandled } from "./shortcuts";
 import { isUnhandledEsc, type HandledKey } from "./keys";
 
 export class FollowUp {
   asking = $state(false);
-  busy = $state(false);
-  failure = $state<string | null>(null);
   /** Called whenever it closes unanswered, however that happens. */
   onCancel: (() => void) | null = null;
 
+  readonly #runner = new CommandRunner();
   readonly #others: OnlyOne;
 
   constructor(others: OnlyOne = questions) {
     this.#others = others;
   }
 
+  get busy(): boolean {
+    return this.#runner.busy;
+  }
+
+  get failure(): string | null {
+    return this.#runner.failure;
+  }
+
   /** The control's click: opens the question in its place. */
   ask = (): void => {
     if (this.asking) return;
     this.#others.opening(this.#closeUnanswered, () => {
-      this.failure = null;
+      this.#runner.failure = null;
       this.asking = true;
     });
   };
@@ -40,17 +47,11 @@ export class FollowUp {
 
   /** Runs the verb; the question closes once it succeeds. */
   answer = async (verb: () => Promise<unknown>): Promise<void> => {
-    if (!this.asking || this.busy) return;
-    this.busy = true;
-    this.failure = null;
-    try {
+    if (!this.asking) return;
+    await this.#runner.run(async () => {
       await verb();
       this.#close();
-    } catch (e) {
-      this.failure = errorMessage(e);
-    } finally {
-      this.busy = false;
-    }
+    });
   };
 
   /** A keydown inside the question: Esc cancels it, and no outer layer sees it. */

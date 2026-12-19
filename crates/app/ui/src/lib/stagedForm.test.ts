@@ -115,6 +115,21 @@ describe("StagedForm", () => {
     expect(done).toHaveBeenCalledOnce();
   });
 
+  test("the form ends once its verb no longer runs, and a failure to end isn't a refusal", async () => {
+    const busyAtDone: boolean[] = [];
+    const staged: StagedForm = new StagedForm(() => Promise.resolve(), {
+      done: () => {
+        busyAtDone.push(staged.busy);
+        throw new Error("can't close");
+      },
+      cancel: vi.fn(),
+    });
+
+    await expect(staged.submit()).rejects.toThrow("can't close");
+    expect(busyAtDone).toEqual([false]);
+    expect(staged.failure).toBeNull();
+  });
+
   test("the verb pressed while it runs does nothing more", async () => {
     let finish = () => {};
     const apply = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
