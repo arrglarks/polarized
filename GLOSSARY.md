@@ -150,6 +150,10 @@ _Avoid_: Linked maps, link
 One copy of the app on one machine, with its own data. It can belong to any number of maps and hold any number of characters.
 _Avoid_: Client, node, profile, account
 
+**Setting**:
+A preference that belongs to one installation, such as its text size. No other member sees it, and changing it never changes a map. An option every member of a map shares, such as importing EVE-Scout's connections, is part of that map and not a setting.
+_Avoid_: Map setting, option (when meaning a setting), preference
+
 **Member**:
 One installation's place in one map: it holds that map's secret, has its own onion address in that map, and has the characters switched on for that map. An installation in three maps is three members, which other members can't tell are the same installation.
 _Avoid_: User, player, pilot
