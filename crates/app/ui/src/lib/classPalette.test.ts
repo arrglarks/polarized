@@ -40,7 +40,7 @@ const BADGE_TEXT = "--class-text";
 
 /** `cls`'s colour in `theme`, as `#rrggbb`. */
 function colourOf(theme: Record<string, string>, cls: string | null): string {
-  const name = classColour(cls).match(/^var\((--[\w-]+)\)$/)![1];
+  const name = classColour(cls).match(/^var\((--[\w-]+)/)![1];
   return hexIn(theme, name);
 }
 
@@ -62,7 +62,7 @@ describe.each(["light", "dark"] as const)("the %s theme", (name) => {
 
 describe.each(["light", "dark"] as const)("the %s theme's class colours", (name) => {
   const theme = themes()[name];
-  const colour = (cls: string) => colourOf(theme, cls);
+  const colour = (cls: string | null) => colourOf(theme, cls);
   const jSpace = CLASSES.filter((c) => !KNOWN_SPACE.includes(c));
 
   test("keep class text AA-readable on every badge", () => {
@@ -82,17 +82,27 @@ describe.each(["light", "dark"] as const)("the %s theme's class colours", (name)
     }
   });
 
-  test("tell every J-space class and Pochven from each other", () => {
-    for (const [i, a] of jSpace.entries()) {
-      for (const b of jSpace.slice(i + 1)) {
+  test("tell every J-space class, Pochven and no class from each other", () => {
+    const told = [...jSpace, null];
+    for (const [i, a] of told.entries()) {
+      for (const b of told.slice(i + 1)) {
         // Neighbouring Drifter classes are shades of one violet: nearer,
         // but still plain side by side.
-        const both = DRIFTER.includes(a) && DRIFTER.includes(b);
+        const both = DRIFTER.includes(a ?? "") && DRIFTER.includes(b ?? "");
         const d = deltaE2000(colour(a), colour(b));
-        expect(d, `${a} against ${b}: ΔE ${d.toFixed(1)}`).toBeGreaterThanOrEqual(
+        expect(d, `${a ?? "no class"} against ${b ?? "no class"}: ΔE ${d.toFixed(1)}`).toBeGreaterThanOrEqual(
           both ? MIN_APART_DRIFTER : MIN_APART,
         );
       }
+    }
+  });
+
+  test("lighten the Drifter shades from C14 to C18", () => {
+    for (const [i, cls] of DRIFTER.slice(1).entries()) {
+      const below = DRIFTER[i];
+      expect(luminance(colour(cls)), `${cls} is no lighter than ${below}`).toBeGreaterThan(
+        luminance(colour(below)),
+      );
     }
   });
 

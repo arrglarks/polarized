@@ -8,6 +8,7 @@
   import { agoText } from "./ago";
   import { staleText, shipText } from "./presence";
   import { classColour } from "./classColour";
+  import ClassTag from "./ClassTag.svelte";
 
   let { data, selected }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
@@ -46,11 +47,7 @@
     </div>
     <div class="meta" class:short={first !== null}>
       {#each card.statics as s (s.code)}
-        <span
-          class="static class-tag"
-          style:--class-colour={classColour(s.class)}
-          title="Static {s.code}">{s.class ?? s.code}</span
-        >
+        <ClassTag cls={s.class} text={s.class ?? s.code} title="Static {s.code}" />
       {/each}
       {#if card.effect}<span class="effect">{card.effect}</span>{/if}
       {#if card.statics.length === 0 && !card.effect && card.region}
@@ -162,7 +159,7 @@
     max-height: 30px;
   }
 
-  .static {
+  .meta :global(.class-tag) {
     line-height: 13px;
   }
 

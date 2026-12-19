@@ -20,7 +20,7 @@
   import PossibleTypes from "./PossibleTypes.svelte";
   import SeenInGame from "./SeenInGame.svelte";
   import ValueSelect from "./ValueSelect.svelte";
-  import { classColour } from "./classColour";
+  import ClassTag from "./ClassTag.svelte";
   import {
     NO_TYPE_FITS,
     connectionLabel,
@@ -142,13 +142,13 @@
     <ValueSelect
       label="Class"
       value={unknown.class}
-      colour={unknown.class === null ? undefined : classColour(unknown.class)}
       inferred={unknown.class_inferred}
       given={unknown.class_given}
       options={classes}
       onChange={setClass}
       {onError}
     />
+    {#if unknown.class}<ClassTag cls={unknown.class} />{/if}
     <ValueSelect
       label="Size"
       value={unknown.size}
@@ -256,7 +256,13 @@
 
   .class-size {
     display: flex;
+    align-items: end;
     gap: 0.6rem;
+  }
+
+  /* The class's chip sits by its select, level with the value. */
+  .class-size > :global(.class-tag) {
+    margin-bottom: 0.45rem;
   }
 
   dl {
