@@ -66,7 +66,11 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
 
-## Static data and licences
+## License
+
+Polarized's own code is under the [MIT License](LICENSE). The license covers that code only: CCP's data and images stay under CCP's [Developer License Agreement](https://developers.eveonline.com/license-agreement), which allows non-commercial use only. The other third-party data and images Polarized includes are under their own terms, in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+
+## Static data
 
 `sde` bundles static game data generated from CCP's Static Data Export and Wanderer's wormhole statics and spawn classes (MIT). Their notices are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Polarized is non-commercial and must stay free, as CCP's Developer License Agreement requires.
 

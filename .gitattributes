@@ -2,3 +2,6 @@
 crates/sde/data/static.tsv -text
 # Generated bindings are compared byte for byte in CI; keep them LF on every OS.
 crates/app/ui/src/lib/bindings.ts text eol=lf
+# Compiled into the app and shown in its About dialog; keep them LF on every OS.
+LICENSE text eol=lf
+THIRD_PARTY_NOTICES text eol=lf

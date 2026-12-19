@@ -44,6 +44,12 @@ export const commands = {
 	 *  app's webview, which ignores `target="_blank"` links (#283).
 	 */
 	openEveScout: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_eve_scout", undefined, options),
+	/**  What the About dialog shows: the version, license and notices. */
+	getAbout: (options?: InvokeOptions) => __TAURI_INVOKE<About>("get_about", undefined, options),
+	/**  Opens Polarized's repo in the system's default browser. */
+	openRepository: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_repository", undefined, options),
+	/**  Opens Polarized's issue tracker in the system's default browser. */
+	openIssueTracker: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_issue_tracker", undefined, options),
 	/**  The `characters` topic's current value. */
 	getCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<Characters>("get_characters", undefined, options),
 	/**
@@ -320,6 +326,22 @@ export const events = {
 export const POLICY_MAX = 16 as const;
 
 /* Types */
+/**  What the About dialog shows. */
+export type About = {
+	/**  The version, with the short commit if the build knows it. */
+	version: string,
+	/**  Polarized's own license: the repo's `LICENSE`. */
+	license: string,
+	/**  CCP's copyright and trademark notice, as one line. */
+	ccp_notice: string,
+	/**  The repo's `THIRD_PARTY_NOTICES`. */
+	third_party_notices: string,
+	/**  The repo's address, for the link to show. Rust opens its own copy. */
+	repository: string,
+	/**  The issue tracker's address, likewise. */
+	issues: string,
+};
+
 /**  Topic `active_map_peers`: every peer of the active map, by address. */
 export type ActiveMapPeers = {
 	/**  The active map, or `null` when there are no maps. */

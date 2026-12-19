@@ -1,6 +1,7 @@
 {
   "name": "polarized-e2e",
   "private": true,
+  "license": "MIT",
   "description": "End-to-end tests that drive the real Polarized app through tauri-driver and WebKitWebDriver. Linux only; on a Mac, run them in a container with scripts/e2e-linux.sh.",
   "type": "module",
   "scripts": {

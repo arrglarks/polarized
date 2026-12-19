@@ -47,8 +47,8 @@ use polarized_core::{
     TargetClass,
 };
 
-/// The licence notices for the bundled data (CCP and Wanderer), to show in
-/// the app's About screen.
+/// The notices for the bundled data and icons, which the app's About dialog
+/// shows.
 pub const NOTICES: &str = include_str!("../../../THIRD_PARTY_NOTICES");
 
 const EMBEDDED: &str = include_str!("../data/static.tsv");

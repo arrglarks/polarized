@@ -243,7 +243,14 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
     await closeCharacters(browser);
     await openSettings(browser);
     await look("settings");
-    await (await gear(browser)).click();
+    await (await browser.$("button=About Polarized…")).click();
+    const about = await browser.$("dialog[open]");
+    await (await about.$("details")).waitForDisplayed();
+    await look("about");
+    for (const summary of await about.$$("summary")) await summary.click();
+    await look("about-unfolded");
+    await browser.keys("Escape");
+    await about.waitForExist({ reverse: true });
     for (const [label, step] of [["Create a map…", "create"], ["Join a map…", "join"]]) {
       await pressMapButton(browser, label);
       await (await browser.$("dialog[open]")).waitForDisplayed();

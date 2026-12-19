@@ -1,9 +1,10 @@
 <script lang="ts">
-  // The dialog shell (spec #316 §1.9): a modal with a heading, its fields,
-  // an error line, then Cancel and the verb. Only Join and Create are
-  // dialogs (ADR 0016 rule 2). The verb runs `submit`; the dialog closes on
-  // success and keeps what was typed, with the error, on failure.
+  // A dialog that does something (spec #316 §1.9): a modal with a heading,
+  // its fields, an error line, then Cancel and the verb. Only Join and
+  // Create are (ADR 0016 rule 2). The verb runs `submit`; the dialog closes
+  // on success and keeps what was typed, with the error, on failure.
   import type { Snippet } from "svelte";
+  import DialogFrame from "./DialogFrame.svelte";
   import { DialogShell } from "./dialogShell.svelte";
   import type { Focusable } from "./focusFallback";
 
@@ -34,7 +35,6 @@
   } = $props();
 
   const id = $props.id();
-  const titleId = `${id}-title`;
   const errorId = `${id}-error`;
 
   const shell = new DialogShell({
@@ -42,11 +42,6 @@
       return opener;
     },
     onClose: () => onClose(),
-  });
-  let dialog: HTMLDialogElement;
-
-  $effect(() => {
-    shell.open(dialog);
   });
 
   function onsubmit(event: SubmitEvent) {
@@ -56,15 +51,8 @@
   }
 </script>
 
-<dialog
-  bind:this={dialog}
-  class="nokey"
-  oncancel={shell.cancel}
-  onkeydown={shell.keydown}
-  aria-labelledby={titleId}
->
+<DialogFrame {title} {shell}>
   <form {onsubmit}>
-    <h2 id={titleId}>{title}</h2>
     {@render children({ failed: shell.failure !== null, errorId })}
     {#if shell.failure}
       <p class="error" role="alert" id={errorId}>{shell.failure}</p>
@@ -76,38 +64,12 @@
       </button>
     </div>
   </form>
-</dialog>
+</DialogFrame>
 
 <style>
-  dialog {
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--surface);
-    color: var(--text);
-    padding: 1.25rem;
-    width: min(30rem, calc(100vw - 2rem));
-  }
-
-  dialog::backdrop {
-    background: rgb(0 0 0 / 0.4);
-  }
-
-  h2 {
-    margin: 0 0 1rem;
-    font-size: 1.15rem;
-  }
-
   .error {
     margin: 0.4rem 0 0;
     font-size: 0.85rem;
     color: var(--danger);
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 1.25rem;
   }
 </style>

@@ -1,7 +1,8 @@
 <script lang="ts">
   // The top bar's Settings panel (#265): preferences of this installation
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
-  // share is in the Map menu. Text size applies and is kept at once.
+  // share is in the Map menu. Text size applies and is kept at once. The
+  // About dialog opens from here too (#367).
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import MenuPanel from "./MenuPanel.svelte";
   import {
@@ -14,6 +15,14 @@
     stepTextSize,
   } from "./textSize";
 
+  let {
+    onOpenAbout,
+  }: {
+    /** Opens the About dialog; focus goes back to `opener` after it. */
+    onOpenAbout: (opener: HTMLElement) => void;
+  } = $props();
+
+  let gear = $state<HTMLButtonElement>();
   let size = $state(loadTextSize());
   let larger = $state<HTMLButtonElement>();
 
@@ -36,11 +45,16 @@
     larger?.focus();
     setSize(DEFAULT_TEXT_SIZE);
   }
+
+  /** Closes the panel, then opens the dialog. */
+  async function openAbout(close: () => boolean | Promise<boolean>) {
+    if (gear && (await close())) onOpenAbout(gear);
+  }
 </script>
 
 <DisclosureMenu>
   {#snippet toggle(attrs)}
-    <button {...attrs} class="gear" aria-label="Open settings" title="Settings">
+    <button {...attrs} bind:this={gear} class="gear" aria-label="Open settings" title="Settings">
       <!-- Lucide's "settings" (see THIRD_PARTY_NOTICES). -->
       <svg
         viewBox="0 0 24 24"
@@ -58,7 +72,7 @@
       </svg>
     </button>
   {/snippet}
-  {#snippet children()}
+  {#snippet children(close)}
     <MenuPanel label="Settings" name="settings-panel" width="18rem">
       <h2>Settings</h2>
       <div class="setting" role="group" aria-label="Text size">
@@ -83,6 +97,7 @@
           <button class="reset" onclick={reset}>Reset to {DEFAULT_TEXT_SIZE}%</button>
         {/if}
       </div>
+      <button class="about" onclick={() => openAbout(close)}>About Polarized…</button>
     </MenuPanel>
   {/snippet}
 </DisclosureMenu>
@@ -125,5 +140,9 @@
 
   .reset {
     margin-left: auto;
+  }
+
+  .about {
+    justify-self: start;
   }
 </style>
