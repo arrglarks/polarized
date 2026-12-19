@@ -37,7 +37,7 @@
     type UnknownNode,
     unknownNodeId,
   } from "./flow";
-  import { folded, foldingHub, unfoldedHubs } from "./folding";
+  import { folded, unfoldedHubs } from "./folding";
   import { centreTarget } from "./follow";
   import GroupCard from "./GroupCard.svelte";
   import GroupPathLine from "./GroupPath.svelte";
@@ -231,43 +231,25 @@
   });
 
   /** Opens a connection's panel once a field being edited in the open one
-   * has committed, unfolding the group it is folded into. Whether it did.
-   * Focus stays where it is (rule 34). */
-  async function openConnectionPanel(id: string): Promise<boolean> {
-    if (!(await panelSettled())) return false;
-    const line = view.connections.find((c) => c.id === id);
-    const hub = line ? foldingHub(fold.groups, line) : null;
-    if (hub !== null) unfold(hub);
+   * has committed. Focus stays where it is (rule 34). */
+  async function openConnectionPanel(id: string) {
+    if (!(await panelSettled())) return;
     openUnknown = null;
     openConnection = id;
-    return true;
   }
 
-  /** A Connections section row: opens its panel, focus on its heading. */
-  async function openConnectionRow(id: string) {
-    if (!(await openConnectionPanel(id))) return;
-    focusOnceShown(() =>
-      panelBox?.querySelector<HTMLElement>(`aside[aria-label^="Connection "] h2`),
-    );
+  /** The open System panel's heading, else the canvas: where focus goes
+   * when a Connection panel gives way to it (rule 34). */
+  function panelHeading(): HTMLElement | null {
+    return panelBox?.querySelector<HTMLElement>("aside h2") ?? canvas();
   }
 
-  /** The open System panel's row for connection `id`, else its heading,
-   * else the canvas: where focus goes when that connection's panel goes
+  /** "In X" in a Connection panel: selects X, focus on its panel's heading
    * (rule 34). */
-  function connectionRow(id: string): HTMLElement | null {
-    return (
-      panelBox?.querySelector<HTMLElement>(`[data-connection="${CSS.escape(id)}"]`) ??
-      panelBox?.querySelector<HTMLElement>("aside h2") ??
-      canvas()
-    );
-  }
-
-  /** "In X" in a Connection panel: selects X, focus on the connection's
-   * row in X's panel, so a chain can be walked (rule 34). */
-  async function followConnection(systemId: number, id: string) {
+  async function followConnection(systemId: number) {
     const moveFocus = panelHoldsFocus();
     if (!(await select(systemId)) || !moveFocus) return;
-    focusOnceShown(() => connectionRow(id));
+    focusOnceShown(panelHeading);
   }
   // A connection's label opens it too, wherever on its line it sits.
   setOpenConnection(openConnectionPanel);
@@ -480,15 +462,13 @@
   }
 
   /** The Connection panel's × or Esc: its system's panel comes back, with
-   * the selection kept, and focus goes to the connection's row there, or
-   * else to the canvas (rule 34). */
+   * the selection kept, and focus goes to its heading, or else to the
+   * canvas (rule 34). */
   async function closeConnectionPanel() {
-    const id = openConnection;
     const moveFocus = panelHoldsFocus();
     if (!(await panelSettled())) return;
     openConnection = null;
-    if (!moveFocus || id === null) return;
-    focusOnceShown(() => connectionRow(id));
+    if (moveFocus) focusOnceShown(panelHeading);
   }
 
   /** The Unknown panel's × or Esc: focus goes to its ghost card. */
@@ -689,7 +669,7 @@
         sizes={view.sizes}
         {eveScout}
         {nameOf}
-        onSelectSystem={(id) => followConnection(id, connectionLine.id)}
+        onSelectSystem={followConnection}
         onClose={closeConnectionPanel}
         {onError}
         bind:this={panel}
@@ -714,9 +694,6 @@
       <SystemPanel
         mapId={view.map_id}
         card={selectedCard}
-        connections={view.connections}
-        {nameOf}
-        onOpenConnection={openConnectionRow}
         onClose={closeSystemPanel}
         {onError}
         onOutline={(o) => (outline = o)}

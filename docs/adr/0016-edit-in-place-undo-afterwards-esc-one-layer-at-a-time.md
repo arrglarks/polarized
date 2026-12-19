@@ -14,7 +14,6 @@ These are interaction terms, not domain words, so they are defined here and not 
 - **Follow-up question:** a question attached to the control that started an action, asked before the action goes ahead. An **inline confirmation** is one kind of follow-up question: it asks whether to go ahead with a destructive action.
 - **Undo toast:** the toast that offers to undo your latest undoable action. *Undo* means only this.
 - **Focus fallback:** where focus goes when the focused element disappears (rule 21).
-- **Connections section:** the System panel's list of the connections at the selected system.
 - **Primary, plain, danger, link:** the four button styles (rule 24). **Chip** and **list option:** the two styles for a choice (rule 31).
 
 ## Rules
@@ -74,8 +73,8 @@ These are interaction terms, not domain words, so they are defined here and not 
 
 ### Reaching a connection
 
-33. **Connection lines stay out of Tab order.** A keyboard user reaches a connection through the **Connections section** of the System panel, which lists every connection at the selected system. Hovering or focusing a row outlines the line, as signature rows do.
-34. **Opening a Connection panel from a row moves focus to its heading**, and closing it returns focus to that row. Following "In X" lands focus on the same connection's row in X's panel, so a chain can be walked system → connection → system. Opening one with the pointer doesn't move focus.
+33. **Connection lines stay out of Tab order, and a connection is opened with the mouse only**, by clicking its line or label on the map. It has no keyboard route: an accepted limitation. The System panel's list of connections that gave one was removed. ([Sort the System panel's signatures into sections and remove the Connections section](https://github.com/arrglarks/polarized/issues/360))
+34. **Opening a Connection panel doesn't move focus.** Closing it, or following "In X" in it, moves focus to the heading of the System panel that takes its place, or to the canvas when there is none.
 
 ## Exceptions
 

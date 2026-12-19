@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ConnectionLine, DeadEnds, MapView, SystemCard } from "./bindings";
-import { countsText, folded, foldingHub, Unfolded } from "./folding";
+import { countsText, folded, Unfolded } from "./folding";
 
 const HOME = 31000709;
 const A = 31000007;
@@ -134,22 +134,6 @@ describe("folded", () => {
   test("a map without dead ends is left as it is", () => {
     const plain = { ...view, dead_ends: [] };
     expect(folded(plain, new Set()).view).toBe(plain);
-  });
-});
-
-describe("foldingHub", () => {
-  test("a connection to a folded dead end is folded into its hub's group", () => {
-    const f = folded(view, new Set());
-
-    expect(foldingHub(f.groups, link(THERA, D))).toBe(THERA);
-    expect(foldingHub(f.groups, link(TURNUR, LS2))).toBe(TURNUR);
-  });
-
-  test("a connection shown on the map, or to an unfolded group, is folded into none", () => {
-    const f = folded(view, new Set([THERA]));
-
-    expect(foldingHub(f.groups, link(A, THERA))).toBeNull();
-    expect(foldingHub(f.groups, link(THERA, D))).toBeNull();
   });
 });
 

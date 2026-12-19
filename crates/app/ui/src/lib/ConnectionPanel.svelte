@@ -54,7 +54,7 @@
     nameOf: (systemId: number) => string;
     /** Selects a system, showing its panel, once a field being edited has
      * committed: "In X", and the fix on a conflicted sig's row there.
-     * Focus goes to this connection's row in it (rule 34). */
+     * Focus goes to that panel's heading (rule 34). */
     onSelectSystem: (systemId: number) => void;
     onClose: () => void;
     onError: (e: unknown) => void;
@@ -114,7 +114,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside aria-label="Connection {nameOf(line.a)} to {nameOf(line.b)}" onkeydown={keydown}>
   <header>
-    <!-- Focus lands here when the panel is opened from its row (rule 34). -->
+    <!-- Focus lands here from code, when what held it in the panel goes. -->
     <h2 tabindex="-1">{nameOf(line.a)} ↔ {nameOf(line.b)}</h2>
     <button class="icon" onclick={onClose} aria-label="Close">×</button>
   </header>
@@ -131,8 +131,8 @@
     <!-- Each end edits in place (rule 1): the sig applies at once, the
          type commits on its own. -->
     <section class="end">
-      <!-- Following it walks the chain on: X's panel, with focus on this
-           connection's row there (rule 34). -->
+      <!-- Following it walks the chain on: X's panel, with focus on its
+           heading (rule 34). -->
       <h3>
         <button type="button" class="link" onclick={() => onSelectSystem(w.system)}>
           In {nameOf(w.system)}

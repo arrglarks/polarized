@@ -1,5 +1,6 @@
 <script lang="ts">
-  // The selected system's signatures: the offer to remove the ones a scan
+  // The selected system's signatures, in a section per sort of kind (#360):
+  // the offer to remove the ones a scan
   // didn't contain, and adding, editing and removing them by hand. A row
   // edits in place (spec #316 §16.2): its kind, the icon before its sig ID
   // (#350), applies at once and its name is an editable field.
@@ -18,6 +19,7 @@
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
   import { closingSurface } from "./closingSurface";
+  import { inSections } from "./kindSections";
   import { holdsDraft, keepDraft } from "./signatureSection";
   import KindPicker from "./KindPicker.svelte";
   import LeadsToSearch from "./LeadsToSearch.svelte";
@@ -125,6 +127,32 @@
     commands.setSignatureKind(mapId, card.id, sigId, scanGroup, group).catch(onError);
   }
 
+  /** Every row in section order, the first of each section with its
+   * heading. One list, so a row that changes section moves there with what
+   * is typed or open in it, instead of being made anew. */
+  const listed = $derived(
+    inSections(card.signatures).flatMap(({ name, signatures }) =>
+      signatures.map((sig, i) => ({
+        sig,
+        section: i === 0 ? { name, count: signatures.length } : null,
+      })),
+    ),
+  );
+
+  // Moving a row in the page drops focus from it: put it back (rule 21).
+  let list: HTMLElement;
+  let held: HTMLElement | null = null;
+  $effect.pre(() => {
+    void listed;
+    const active = document.activeElement;
+    held = active instanceof HTMLElement && list?.contains(active) ? active : null;
+  });
+  $effect(() => {
+    void listed;
+    if (held?.isConnected && document.activeElement === document.body) held.focus();
+    held = null;
+  });
+
   /** The section's heading: where focus goes once no row is left. */
   let heading = $state<HTMLElement>();
 
@@ -137,21 +165,26 @@
     fallback.settle();
   });
 
+  /** The × on the nearest row after or before `row`, in any section. */
+  function nearestX(
+    row: Element | null | undefined,
+    way: "nextElementSibling" | "previousElementSibling",
+  ): HTMLElement | null {
+    for (let el = row?.[way]; el; el = el[way]) {
+      const x = el.querySelector<HTMLElement>("button.remove");
+      if (x) return x;
+    }
+    return null;
+  }
+
   /** Runs a delete that may take away `origin`, which may hold focus:
-   * focus then goes to the × on the `next` row, the `previous` one, or
-   * else the heading (rule 21). */
+   * focus then goes to `next`, `previous`, or else the heading (rule 21). */
   async function deleting(
     origin: HTMLElement,
-    rows: { next?: Element | null; previous?: Element | null },
+    places: { next?: HTMLElement | null; previous?: HTMLElement | null },
     edit: () => Promise<unknown>,
   ) {
-    const x = (row: Element | null | undefined) =>
-      row?.querySelector<HTMLElement>("button.remove") ?? null;
-    fallback.leaving(origin, {
-      next: x(rows.next),
-      previous: x(rows.previous),
-      container: heading,
-    });
+    fallback.leaving(origin, { ...places, container: heading });
     if (!(await run(edit))) fallback.cancel();
   }
 
@@ -169,8 +202,11 @@
   function removeOne(event: Event, sigId: string) {
     const row = (event.currentTarget as HTMLElement).closest("li");
     if (!row) return;
-    const rows = { next: row.nextElementSibling, previous: row.previousElementSibling };
-    deleting(row, rows, () => commands.removeSignature(mapId, card.id, sigId));
+    const places = {
+      next: nearestX(row, "nextElementSibling"),
+      previous: nearestX(row, "previousElementSibling"),
+    };
+    deleting(row, places, () => commands.removeSignature(mapId, card.id, sigId));
   }
 
   /** Each row's element, by sig ID. */
@@ -180,10 +216,8 @@
    * next row, the previous one, or else the heading (rule 21). */
   function afterRow(sigId: string) {
     const row = rows[sigId];
-    const x = (el: Element | null | undefined) =>
-      el?.querySelector<HTMLElement>("button.remove") ?? null;
-    const next = x(row?.nextElementSibling);
-    const previous = x(row?.previousElementSibling);
+    const next = nearestX(row, "nextElementSibling");
+    const previous = nearestX(row, "previousElementSibling");
     return firstOf(
       () => next,
       () => previous,
@@ -254,8 +288,11 @@
     <p class="hint">Copy the probe scanner's results and press Ctrl+V.</p>
   {/if}
 
-  <ul>
-    {#each card.signatures as sig (sig.sig_id)}
+  <ul bind:this={list}>
+    {#each listed as { sig, section } (sig.sig_id)}
+      {#if section}
+        <li class="section"><h4>{section.name} ({section.count})</h4></li>
+      {/if}
       <li
         bind:this={rows[sig.sig_id]}
         class:missing={card.offered_for_removal.includes(sig.sig_id)}
@@ -414,6 +451,16 @@
     padding: 0.25rem 0;
     border-bottom: 1px solid var(--border);
     font-size: 0.9rem;
+  }
+
+  li.section {
+    padding-top: 0.5rem;
+  }
+
+  h4 {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.85rem;
   }
 
   li.missing strong {
