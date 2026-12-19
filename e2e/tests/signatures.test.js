@@ -168,12 +168,16 @@ appTest("adding a signature, and a duplicate ID is refused", "signature-add", as
   // Incomplete: the field takes it, Rust doesn't.
   await browser.keys("1");
   assert.equal(await sigId.getValue(), "ABC-1");
-  // Ctrl+Z stays the field's own undo (ADR 0016 rule 23): the shaping
-  // goes on its undo stack. WebKit may merge typing steps, so only check
-  // it steps back to an earlier shape.
-  await browser.keys(["Control", "z"]);
-  const undone = await sigId.getValue();
-  assert.ok(undone !== "ABC-1" && "ABC-1".startsWith(undone), `Ctrl+Z gave ${undone}`);
+  // Ctrl+Z stays the field's own undo (ADR 0016 rule 23): each shaped edit
+  // goes on the field's undo stack. WebDriver's key presses don't reach
+  // WebKitGTK's undo binding (Ctrl+Z does nothing in a plain field either),
+  // so run the field's undo command as the key would.
+  const undone = await browser.execute(() => {
+    document.querySelector("input[name=id]").focus();
+    document.execCommand("undo");
+    return document.querySelector("input[name=id]").value;
+  });
+  assert.equal(undone, "ABC", "undo steps back one shaped edit");
   await sigId.setValue("abc1");
   assert.equal(await sigId.getValue(), "ABC-1");
   await scanGroup.selectByVisibleText("Anomaly");
