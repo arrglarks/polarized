@@ -179,6 +179,30 @@ appTest("a paste moves a row to its section and keeps what is typed in it", "sig
     { timeoutMsg: "focus didn't move with the row" },
   );
   await app.shot("moved");
+
+  // Another edit, as a peer's, takes "Leads to" away while it has focus:
+  // focus goes to the moved row's kind.
+  const leadsTo = await (await signatureRow(browser, "ABC-123")).$("button=Leads to");
+  await browser.execute((el) => el.focus(), leadsTo);
+  await browser.execute(async (systemId) => {
+    const { invoke } = window.__TAURI_INTERNALS__;
+    const { active_map: mapId } = await invoke("get_installation");
+    await invoke("set_signature_kind", {
+      mapId,
+      systemId,
+      sigId: "ABC-123",
+      scanGroup: "Signature",
+      group: "Relic",
+    });
+  }, JITA);
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        () => document.activeElement?.getAttribute("aria-label") === "Kind of ABC-123: Relic",
+      ),
+    { timeoutMsg: "focus didn't go to the moved row's kind" },
+  );
+  await sectionsAre(["Other Signatures (2)", "ABC-123", "DEF-456", "Anomalies (1)", "GHI-789"]);
 });
 
 // #339 (spec #316 §1.5, §16.1): Add opens a staged form box that applies

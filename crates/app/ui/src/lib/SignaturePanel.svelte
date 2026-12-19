@@ -1,9 +1,9 @@
 <script lang="ts">
-  // The selected system's signatures, in a section per sort of kind (#360):
-  // the offer to remove the ones a scan
-  // didn't contain, and adding, editing and removing them by hand. A row
-  // edits in place (spec #316 §16.2): its kind, the icon before its sig ID
-  // (#350), applies at once and its name is an editable field.
+  // The selected system's signatures, sorted into sections by signature kind
+  // (#360): the offer to remove the ones a scan didn't contain, and adding,
+  // editing and removing them by hand. A row edits in place (spec #316
+  // §16.2): its kind, the icon before its sig ID (#350), applies at once and
+  // its name is an editable field.
   import {
     commands,
     type MapId,
@@ -15,7 +15,7 @@
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import EditableField from "./EditableField.svelte";
   import { farEndText } from "./farEnd";
-  import { FocusFallback, firstOf } from "./focusFallback";
+  import { FocusFallback, firstOf, focusIfLost } from "./focusFallback";
   import type { Outline } from "./flow";
   import { offerText } from "./paste";
   import { closingSurface } from "./closingSurface";
@@ -128,32 +128,40 @@
   }
 
   /** Every row in section order, the first of each section with its
-   * heading. One list, so a row that changes section moves there with what
-   * is typed or open in it, instead of being made anew. */
+   * count, for the heading. One list, so a row that changes section moves
+   * there with what is typed or open in it, instead of being made anew. */
   const listed = $derived(
     inSections(card.signatures).flatMap(({ name, signatures }) =>
       signatures.map((sig, i) => ({
         sig,
-        section: i === 0 ? { name, count: signatures.length } : null,
+        section: name,
+        count: i === 0 ? signatures.length : null,
       })),
     ),
   );
 
-  // Moving a row in the page drops focus from it: put it back (rule 21).
+  // Moving a row in the page drops focus from it: put it back, or on the
+  // row's kind if the new kind took the focused control away (rule 21).
   let list: HTMLElement;
-  let held: HTMLElement | null = null;
+  let held: { control: HTMLElement; row: HTMLElement; section?: string } | null = null;
   $effect.pre(() => {
     void listed;
-    const active = document.activeElement;
-    held = active instanceof HTMLElement && list?.contains(active) ? active : null;
+    const control = document.activeElement;
+    const row = list?.contains(control) ? control?.closest("li") : null;
+    held =
+      row && control instanceof HTMLElement
+        ? { control, row, section: row.dataset.section }
+        : null;
   });
   $effect(() => {
     void listed;
-    if (held?.isConnected && document.activeElement === document.body) held.focus();
+    if (held && held.row.dataset.section !== held.section) {
+      focusIfLost(held.control, held.row.querySelector<HTMLElement>(".kind-toggle"));
+    }
     held = null;
   });
 
-  /** The section's heading: where focus goes once no row is left. */
+  /** The Signatures heading: where focus goes once no row is left. */
   let heading = $state<HTMLElement>();
 
   const fallback = new FocusFallback();
@@ -165,16 +173,16 @@
     fallback.settle();
   });
 
-  /** The × on the nearest row after or before `row`, in any section. */
-  function nearestX(
-    row: Element | null | undefined,
-    way: "nextElementSibling" | "previousElementSibling",
-  ): HTMLElement | null {
-    for (let el = row?.[way]; el; el = el[way]) {
-      const x = el.querySelector<HTMLElement>("button.remove");
-      if (x) return x;
-    }
-    return null;
+  /** The × on the nearest row after `row` and before it, in any section. */
+  function neighbours(row: Element | undefined) {
+    const nearest = (way: "nextElementSibling" | "previousElementSibling") => {
+      for (let el = row?.[way]; el; el = el[way]) {
+        const x = el.querySelector<HTMLElement>("button.remove");
+        if (x) return x;
+      }
+      return null;
+    };
+    return { next: nearest("nextElementSibling"), previous: nearest("previousElementSibling") };
   }
 
   /** Runs a delete that may take away `origin`, which may hold focus:
@@ -202,11 +210,7 @@
   function removeOne(event: Event, sigId: string) {
     const row = (event.currentTarget as HTMLElement).closest("li");
     if (!row) return;
-    const places = {
-      next: nearestX(row, "nextElementSibling"),
-      previous: nearestX(row, "previousElementSibling"),
-    };
-    deleting(row, places, () => commands.removeSignature(mapId, card.id, sigId));
+    deleting(row, neighbours(row), () => commands.removeSignature(mapId, card.id, sigId));
   }
 
   /** Each row's element, by sig ID. */
@@ -215,9 +219,7 @@
   /** Where focus goes once a row's removal took the row: the × on the
    * next row, the previous one, or else the heading (rule 21). */
   function afterRow(sigId: string) {
-    const row = rows[sigId];
-    const next = nearestX(row, "nextElementSibling");
-    const previous = nearestX(row, "previousElementSibling");
+    const { next, previous } = neighbours(rows[sigId]);
     return firstOf(
       () => next,
       () => previous,
@@ -289,12 +291,13 @@
   {/if}
 
   <ul bind:this={list}>
-    {#each listed as { sig, section } (sig.sig_id)}
-      {#if section}
-        <li class="section"><h4>{section.name} ({section.count})</h4></li>
+    {#each listed as { sig, section, count } (sig.sig_id)}
+      {#if count !== null}
+        <li class="section"><h4>{section} ({count})</h4></li>
       {/if}
       <li
         bind:this={rows[sig.sig_id]}
+        data-section={section}
         class:missing={card.offered_for_removal.includes(sig.sig_id)}
         class:expired={isExpired(sig, clock.now)}
         onmouseenter={() => outline(sig)}
