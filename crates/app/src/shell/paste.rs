@@ -8,11 +8,14 @@ impl<S: Sink> Shell<S> {
     /// system must be on the map. One system per map is selected at a time.
     /// The choice lasts until a character switched on for the map jumps;
     /// the selection then follows that character again.
+    ///
+    /// Returns the [`picks`](topic::MapView::picks) of the first view that
+    /// includes this selection.
     pub async fn select_system(
         &self,
         map_id: UiMapId,
         system: Option<u32>,
-    ) -> Result<(), CommandError> {
+    ) -> Result<u32, CommandError> {
         let member = self.member(&map_id)?;
         let system = system.map(args::known_system).transpose()?;
         if let Some(system) = system
@@ -24,10 +27,11 @@ impl<S: Sink> Shell<S> {
         let mut model = self.model();
         let selection = system.map_or(Selection::Cleared, Selection::Picked);
         model.selected.insert(id, selection);
+        model.picks += 1;
         if model.active == Some(id) {
             self.shared.view_changed.notify_one();
         }
-        Ok(())
+        Ok(model.picks)
     }
 
     /// Handles a paste of `text` while `system` is selected in map

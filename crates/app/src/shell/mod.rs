@@ -207,6 +207,9 @@ struct Model {
     /// [`Shared::followed`]). A UI idea, not part of the map, so it
     /// isn't saved.
     selected: BTreeMap<MapId, Selection>,
+    /// How many selections have been made by hand, in any map. See
+    /// [`topic::MapView::picks`].
+    picks: u32,
     /// What each of our characters was last seen doing, from ESI.
     heard: BTreeMap<u64, Heard>,
     /// When each character last jumped, as a count of jumps seen: higher is
@@ -725,6 +728,7 @@ impl<S: Sink> Shared<S> {
         let selected = self.selected(&model, &member);
         let followed = self.followed_character(&model, &member);
         let mut view = map_view::build(id, &state, selected, followed, &offers);
+        view.picks = model.picks;
         if let Some(pending) = model.removals.get(&id) {
             match pending.preview(&state) {
                 Ok(preview) => view.removal = Some(preview),

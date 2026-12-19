@@ -403,13 +403,14 @@ pub async fn resolve_conflict(
 }
 
 /// Selects `system_id` in the map, or clears the selection with `null`.
+/// Returns the `picks` of the first view that includes it.
 #[tauri::command]
 #[specta::specta]
 pub async fn select_system(
     shell: AppShell<'_>,
     map_id: UiMapId,
     system_id: Option<u32>,
-) -> Result<(), CommandError> {
+) -> Result<u32, CommandError> {
     shell.select_system(map_id, system_id).await
 }
 

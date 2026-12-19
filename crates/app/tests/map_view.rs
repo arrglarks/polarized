@@ -296,7 +296,7 @@ async fn every_edit_naming_a_system_static_data_doesnt_know_is_refused_alike() {
         ("connect", shell.connect(id.clone(), JITA, bad).await),
         (
             "select_system",
-            shell.select_system(id.clone(), Some(bad)).await,
+            shell.select_system(id.clone(), Some(bad)).await.map(|_| ()),
         ),
         (
             "add_signature",

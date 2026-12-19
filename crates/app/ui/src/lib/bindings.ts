@@ -144,8 +144,11 @@ export const commands = {
 	 *  otherwise un-claims the losers at once.
 	 */
 	resolveConflict: (mapId: MapId, systemId: number, sigId: string, keep: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("resolve_conflict", { mapId, systemId, sigId, keep }, options),
-	/**  Selects `system_id` in the map, or clears the selection with `null`. */
-	selectSystem: (mapId: MapId, systemId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("select_system", { mapId, systemId }, options),
+	/**
+	 *  Selects `system_id` in the map, or clears the selection with `null`.
+	 *  Returns the `picks` of the first view that includes it.
+	 */
+	selectSystem: (mapId: MapId, systemId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("select_system", { mapId, systemId }, options),
 	/**
 	 *  Handles text pasted with Ctrl+V while `system_id` (or nothing) is
 	 *  selected. Only probe-scanner pastes do anything; the outcome is a notice.
@@ -958,6 +961,12 @@ export type MapView = {
 	 *  [`MapView::systems`], or `null`.
 	 */
 	selected: number | null,
+	/**
+	 *  How many selections made by hand this view includes, over all maps.
+	 *  `select_system` returns the count its selection brings it to, so the
+	 *  UI can tell that a view with fewer is older than the selection.
+	 */
+	picks: number,
 	/**
 	 *  The followed character: of our online characters switched on for
 	 *  the map, the one that jumped most recently, which the selected

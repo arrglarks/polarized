@@ -17,6 +17,7 @@ import {
   waitForCard,
   waitForGhosts,
   waitForNotice,
+  waitForPanel,
   waitForText,
 } from "../lib/ui.js";
 
@@ -163,4 +164,59 @@ appTest("panels commit a field being edited and close with × or Esc", "panel-cl
     async () => (await focusedCard(browser))?.startsWith("unknown:") === true,
     "focus didn't go to the ghost card",
   );
+});
+
+/** The view of the active map, as Rust holds it now. */
+function currentView(browser) {
+  return browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_active_map_view"));
+}
+
+/** Pushes `view` as Rust does, and returns the labels of the panels open
+ * in the 500 ms after it, null for none. */
+function panelsAfterPush(browser, view) {
+  return browser.execute(async (view) => {
+    const open = () => document.querySelector("aside")?.getAttribute("aria-label") ?? null;
+    const seen = new Set([open()]);
+    const observer = new MutationObserver(() => seen.add(open()));
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+    await window.__TAURI_INTERNALS__.invoke("plugin:event|emit", {
+      event: "active-map-view",
+      payload: view,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    observer.disconnect();
+    return [...seen];
+  }, view);
+}
+
+// #371: a view read before a selection can be pushed after it. The test
+// pushes such a view itself, as Rust does so only now and then.
+appTest("a push with an older selection doesn't bring a panel back", "older-push", async (app, browser) => {
+  await createMap(browser, "Older push");
+  await addHome(browser, "Jita", JITA);
+  await searchAndPick(browser, "Pin a system", "Amarr");
+  const jita = await waitForCard(browser, JITA);
+  const amarr = await waitForCard(browser, AMARR);
+  await jita.click();
+  await waitForPanel(browser, "System Jita");
+  await browser.waitUntil(async () => (await currentView(browser)).map.selected === JITA, {
+    timeoutMsg: "Rust never selected Jita",
+  });
+  const older = await currentView(browser);
+
+  await amarr.click();
+  await waitForPanel(browser, "System Amarr");
+  assert.deepEqual(await panelsAfterPush(browser, older), ["System Amarr"]);
+  // A paste goes to the system whose panel shows.
+  await paste(browser, FULL_SCAN);
+  await waitForNotice(browser, "Scan pasted into Amarr");
+
+  await (await browser.$("aside button[aria-label=Close]")).click();
+  await waitForPanel(browser, null);
+  assert.deepEqual(await panelsAfterPush(browser, older), [null]);
+
+  // A selection made by Rust has no pick of its own, and still shows.
+  const { map } = await currentView(browser);
+  const followed = await panelsAfterPush(browser, { map: { ...map, selected: JITA } });
+  assert.equal(followed.at(-1), "System Jita");
 });

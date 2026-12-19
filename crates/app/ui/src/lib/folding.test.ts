@@ -90,6 +90,7 @@ const view: MapView = {
     { system: A, sig_id: "DEF-456" } as MapView["unknowns"][number],
   ],
   selected: null,
+  picks: 0,
   followed: null,
   removal: null,
   prompts: [],

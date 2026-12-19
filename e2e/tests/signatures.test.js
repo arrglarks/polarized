@@ -14,7 +14,7 @@ import {
   signatureRow,
   waitForCard,
   waitForNotice,
-  waitForSettledPanel,
+  waitForPanel,
   waitForText,
 } from "../lib/ui.js";
 
@@ -427,10 +427,10 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
     const panel = await browser.$(panelSelector);
     if (await panel.isExisting()) {
       await (await panel.$("button[aria-label=Close]")).click();
-      await waitForSettledPanel(browser, null);
+      await waitForPanel(browser, null);
     }
     await jita.click();
-    await waitForSettledPanel(browser, "System Jita");
+    await waitForPanel(browser, "System Jita");
     signatures = await browser.$(`${panelSelector} section[aria-label=Signatures]`);
     await signatures.waitForDisplayed();
   }
@@ -551,7 +551,7 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   // So does swapping it for another system's.
   await (await name("ABC-123")).setValue("Bigger hole");
   await amarr.click();
-  await waitForSettledPanel(browser, "System Amarr");
+  await waitForPanel(browser, "System Amarr");
   await reopen();
   // The commit may reach the panel a moment after it opens.
   await browser.waitUntil(async () => (await (await name("ABC-123")).getValue()) === "Bigger hole", {

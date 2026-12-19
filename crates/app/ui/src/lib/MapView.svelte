@@ -46,6 +46,7 @@
   import { stillOpen } from "./openPanel";
   import { markHandled, shortcutFires } from "./shortcuts";
   import { placePresence } from "./presence";
+  import { Selection } from "./selection.svelte";
   import { shownSystem, type Committable } from "./sidePanel";
   import PresenceList from "./PresenceList.svelte";
   import { provideRemovalHost } from "./removal";
@@ -197,13 +198,8 @@
     focusOnceShown(() => cardElement(String(was)) ?? canvas());
   });
 
-  // The selected system lives in Rust: the paste target, which follows your
-  // character's jumps; a click shows here before the push.
-  // svelte-ignore state_referenced_locally
-  let selected = $state<number | null>(view.selected);
-  $effect(() => {
-    selected = view.selected;
-  });
+  const selection = new Selection(() => view);
+  const selected = $derived(selection.current);
   let nodes = $state.raw<MapNode[]>([]);
   let edges = $state.raw<MapEdge[]>([]);
 
@@ -430,10 +426,9 @@
     if (!(await panelSettled())) return false;
     openConnection = null;
     openUnknown = null;
-    selected = systemId;
     shown = systemId;
     try {
-      await commands.selectSystem(view.map_id, systemId);
+      await selection.pick(systemId, () => commands.selectSystem(view.map_id, systemId));
     } catch (e) {
       onError(e);
     }
