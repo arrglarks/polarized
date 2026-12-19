@@ -9,6 +9,8 @@
   import { staleText, shipText } from "./presence";
   import { classColour } from "./classColour";
   import ClassTag from "./ClassTag.svelte";
+  import EveScoutBadge from "./EveScoutBadge.svelte";
+  import { SHOW_EVE_SCOUT_LOGO } from "./eveScout";
 
   let { data, selected }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
@@ -69,7 +71,11 @@
 </div>
 {#if card.hub}
   <!-- An EVE-Scout hub: badged, never dimmed (spec #131 §12.1). -->
-  <img class="hub-dog" src={dog} alt="EVE-Scout" title="Connections here come from EVE-Scout" />
+  {#if SHOW_EVE_SCOUT_LOGO}
+    <img class="hub-dog" src={dog} alt="EVE-Scout" title="Connections here come from EVE-Scout" />
+  {:else}
+    <div class="hub-text"><EveScoutBadge title="Connections here come from EVE-Scout" /></div>
+  {/if}
 {/if}
 <Handle type="source" position={Position.Right} />
 
@@ -198,6 +204,16 @@
        draws a filtered image at low quality and pixelates it (#267). */
     border-radius: 50%;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
+  }
+
+  /* Mostly above the card, so it doesn't cover the system's name. */
+  .hub-text {
+    position: absolute;
+    bottom: calc(100% - 4px);
+    right: -8px;
+    font-size: 10px;
+    line-height: 1;
     pointer-events: none;
   }
 

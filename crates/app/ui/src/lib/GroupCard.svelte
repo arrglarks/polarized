@@ -6,6 +6,8 @@
   // A 64px copy (#267): WebKitGTK pixelates the 192px original when it shrinks it,
   // and 64px stays sharp enough when the map is zoomed in.
   import dog from "../assets/eve-scout-dog-64.png";
+  import EveScoutBadge from "./EveScoutBadge.svelte";
+  import { SHOW_EVE_SCOUT_LOGO } from "./eveScout";
   import { countsText } from "./folding";
   import type { GroupNode } from "./flow";
 
@@ -15,7 +17,13 @@
 
 <Handle type="target" position={Position.Left} />
 <div class="card" title="Dead ends EVE-Scout lists off this hub. Click to unfold them here.">
-  <div class="badge"><img src={dog} alt="EVE-Scout" /></div>
+  <div class="badge">
+    {#if SHOW_EVE_SCOUT_LOGO}
+      <img src={dog} alt="EVE-Scout" />
+    {:else}
+      <div class="sideways"><EveScoutBadge /></div>
+    {/if}
+  </div>
   <div class="body">
     <div class="name">{group.systems.length} more from EVE-Scout</div>
     <div class="meta">{countsText(group)}</div>
@@ -54,6 +62,13 @@
   .badge img {
     width: 26px;
     height: 26px;
+  }
+
+  /* Reads bottom to top: the strip is too narrow for the text across. */
+  .sideways {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    font-size: 10px;
   }
 
   .body {

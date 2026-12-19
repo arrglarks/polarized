@@ -22,12 +22,14 @@
   } from "./bindings";
   import { clock, useClock } from "./clock.svelte";
   import DisclosureMenu from "./DisclosureMenu.svelte";
+  import EveScoutBadge from "./EveScoutBadge.svelte";
   import {
     EVE_SCOUT_WEBSITE,
     eveScoutDanger,
     eveScoutHelp,
     eveScoutText,
     openEveScout,
+    SHOW_EVE_SCOUT_LOGO,
   } from "./eveScout";
   import { kindLabel, policyNameText } from "./gated";
   import MenuPanel from "./MenuPanel.svelte";
@@ -157,8 +159,12 @@
       {/if}
       <section class="eve-scout" data-kind={importOn ? feed.state.kind : "Off"} aria-label="EVE-Scout">
         <h2>
-          <img src={dog16} srcset="{dog16} 1x, {dog32} 2x, {dog48} 3x" alt="" />
-          EVE-Scout
+          {#if SHOW_EVE_SCOUT_LOGO}
+            <img src={dog16} srcset="{dog16} 1x, {dog32} 2x, {dog48} 3x" alt="" />
+            EVE-Scout
+          {:else}
+            <EveScoutBadge />
+          {/if}
         </h2>
         <p class:trouble={eveScoutDanger(feed, importOn)}>
           {eveScoutText(feed.state, clock.now, map && importOn)}
