@@ -125,8 +125,9 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Leaves the map `map_id`: stops it, takes its onion service down and
-    /// deletes it from this installation. Nothing is announced to the other
-    /// members. Another map, if any, becomes the active map. The UI asks the
+    /// deletes it from this installation. Its characters go from the roster
+    /// of the members connected right now; nothing else is announced to the
+    /// others. Another map, if any, becomes the active map. The UI asks the
     /// user first.
     pub async fn leave_map(&self, map_id: UiMapId) -> Result<(), CommandError> {
         let id = self.known_map(&map_id)?;
@@ -146,6 +147,8 @@ impl<S: Sink> Shell<S> {
             model.waiting.remove(&id);
             model.selected.remove(&id);
             model.offers.retain(|(map, _), _| *map != id);
+            model.maps.remove(&id);
+            model.last_seen.retain(|(map, _), _| *map != id);
             if model.active == Some(id) {
                 let first = model.first_map();
                 model.set_active(first);

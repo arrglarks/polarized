@@ -774,8 +774,9 @@ impl From<polarized_esi::CharacterStatus> for CharacterStatus {
 
 /// Topic `presence`: who is where in the active map. Our own characters
 /// switched on for it, from ESI polling, and the characters its peers share
-/// with us, from the member's presence stream. Pushed only when it changes,
-/// at most once a second. Nothing here is ever written to the map.
+/// with us, from the member's presence stream; and everyone on the map's
+/// roster (ADR 0017) who isn't online. Pushed only when it changes, at most
+/// once a second. Where characters are is never written to the map.
 ///
 /// The UI never works out staleness itself: each entry's `stale` says it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
@@ -784,6 +785,24 @@ pub struct Presence {
     pub map_id: Option<UiMapId>,
     /// Ordered by name, ignoring case.
     pub characters: Vec<PresenceEntry>,
+    /// Who isn't online in `characters`: the rest of the map's roster, and
+    /// the offline ones in `characters`, which may not be on it (such as a
+    /// peer's that runs an older version). Each once, ordered by name,
+    /// ignoring case.
+    pub offline: Vec<OfflineCharacter>,
+}
+
+/// A character of the active map that isn't online.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct OfflineCharacter {
+    pub character_id: CharacterId,
+    pub name: String,
+    /// When it was first switched on in the map, `null` if it isn't on the
+    /// roster.
+    pub joined_at: Option<UtcMillis>,
+    /// When this machine last saw it online in the map, `null` if it hasn't
+    /// since the app started. Kept in memory only.
+    pub last_seen_at: Option<UtcMillis>,
 }
 
 /// One character in the [`Presence`] topic.

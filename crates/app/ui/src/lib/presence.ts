@@ -5,30 +5,50 @@
  * peer's entry shows its age from `last_heard_at`.
  */
 import { agoText } from "./ago";
-import type { PresenceEntry } from "./bindings";
+import type { OfflineCharacter, Presence, PresenceEntry } from "./bindings";
+
+/** An offline character, with its entry in the topic's `characters` if it
+ * has one: that says whether it is stale. */
+export type OfflineLine = OfflineCharacter & { reported: PresenceEntry | null };
 
 /**
  * Online characters in a system the map shows go on that system's card, in
- * topic order. Everyone else (offline, system unknown, or a system the map
- * doesn't show) goes in the character list.
+ * topic order. `online` and `offline` are everyone in the map, on a card or
+ * not: what the toolbar counts. A stale character is where it last said.
  */
 export function placePresence(
-  entries: PresenceEntry[],
+  presence: Presence | null,
   shownSystems: Iterable<number>,
-): { onCards: Map<number, PresenceEntry[]>; list: PresenceEntry[] } {
+): { onCards: Map<number, PresenceEntry[]>; online: PresenceEntry[]; offline: OfflineLine[] } {
   const shown = new Set(shownSystems);
   const onCards = new Map<number, PresenceEntry[]>();
-  const list: PresenceEntry[] = [];
-  for (const e of entries) {
-    if (e.online && e.system_id !== null && shown.has(e.system_id)) {
+  const characters = presence?.characters ?? [];
+  const online = characters.filter((e) => e.online);
+  for (const e of online) {
+    if (e.system_id !== null && shown.has(e.system_id)) {
       const here = onCards.get(e.system_id) ?? [];
       here.push(e);
       onCards.set(e.system_id, here);
-    } else {
-      list.push(e);
     }
   }
-  return { onCards, list };
+  const reported = new Map(characters.map((e) => [e.character_id, e]));
+  const offline = (presence?.offline ?? []).map((c) => ({
+    ...c,
+    reported: reported.get(c.character_id) ?? null,
+  }));
+  return { onCards, online, offline };
+}
+
+/** When an offline character joined the map, and when this machine last saw
+ * it online, as far as either is known. */
+export function offlineText(character: OfflineCharacter, now: number): string {
+  const { joined_at, last_seen_at } = character;
+  return [
+    joined_at === null ? null : `joined ${new Date(joined_at).toLocaleDateString()}`,
+    last_seen_at === null ? null : `last seen ${agoText(last_seen_at, now)}`,
+  ]
+    .filter((s) => s !== null)
+    .join(", ");
 }
 
 /** Why a stale entry is shown greyed out, such as "last heard 3 min ago". */

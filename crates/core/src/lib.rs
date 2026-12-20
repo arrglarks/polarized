@@ -11,6 +11,7 @@
 //! - [`MapMeta`] (map ID and shared name) and [`Homes`], one per map.
 //! - [`System`]s keyed by [`SystemId`], [`Connection`]s keyed by
 //!   [`ConnectionId`], and [`Signature`]s keyed by [`SignatureKey`].
+//! - [`RosterEntry`]s, the characters switched on in the map (ADR 0017).
 //! - [`DocumentId`] (map ID plus [`Epoch`]) identifies a map document and is
 //!   held outside it.
 //!
@@ -61,6 +62,7 @@ pub use narrowing::{
     hole_type_matches, narrow, narrow_connection, narrow_signature,
 };
 pub use policy::{AccessPolicy, InvalidAccessPolicy};
+pub use roster::RosterEntry;
 pub use scan::{
     ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,
 };
@@ -86,6 +88,7 @@ pub mod hole;
 pub mod map;
 pub mod narrowing;
 pub mod policy;
+pub mod roster;
 pub mod scan;
 pub mod signature;
 pub mod system;

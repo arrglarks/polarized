@@ -9,7 +9,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use polarized_app::topic::{CharacterId, CharacterStatus, PresenceEntry, UiMapId};
+use polarized_app::topic::{
+    ActiveMapView, CharacterId, CharacterStatus, OfflineCharacter, PresenceEntry, UiMapId,
+};
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -31,6 +33,14 @@ impl Sink for Recorder {
             .lock()
             .unwrap()
             .push((E::NAME, Box::new(event.clone())));
+    }
+}
+
+impl Recorder {
+    /// How many times `E` was pushed.
+    fn count<E: UiEvent>(&self) -> usize {
+        let pushes = self.0.lock().unwrap();
+        pushes.iter().filter(|(name, _)| *name == E::NAME).count()
     }
 }
 
@@ -173,6 +183,25 @@ impl Pair {
             assert_eq!(presence.map_id.as_ref(), Some(&self.map));
             presence
                 .characters
+                .into_iter()
+                .find(|c| c.character_id == CharacterId(id))
+                .filter(|c| check(c))
+        })
+        .await
+    }
+
+    /// `id` among the offline characters of B's `presence` topic, once
+    /// `check` holds for it.
+    async fn offline_in_b(
+        &self,
+        id: u64,
+        what: &str,
+        check: impl Fn(&OfflineCharacter) -> bool,
+    ) -> OfflineCharacter {
+        eventually(what, || async {
+            self.b
+                .get_presence()
+                .offline
                 .into_iter()
                 .find(|c| c.character_id == CharacterId(id))
                 .filter(|c| check(c))
@@ -344,6 +373,133 @@ async fn a_character_with_an_esi_error_is_still_shared_where_it_was_last_seen() 
     let seen = pair.in_b(ARR, "A's character still in B", |_| true).await;
     assert_eq!(seen.system_id, Some(J123555));
     assert_eq!(seen.ship_name.as_deref(), Some("Scout"));
+    pair.a.shutdown().await;
+    pair.b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_character_is_offline_while_it_is_on_the_roster_and_not_online() {
+    let pair = Pair::new().await;
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.in_b(ARR, "A's character in B", |c| c.online).await;
+    assert_eq!(pair.b.get_presence().offline, [], "online, so not offline");
+
+    // Logged off in the game: A still shares it, as offline.
+    pair.sso.update_character(ARR, |p| p.online = false);
+    // ESI's online state is asked for less often than the location.
+    *pair.clock.lock().unwrap() += Duration::from_secs(120);
+    pair.poll_a().await;
+    let off = pair
+        .offline_in_b(ARR, "A's character offline in B", |c| c.joined_at.is_some())
+        .await;
+    assert_eq!(off.name, "Arr Glarks");
+    assert!(off.last_seen_at.is_some(), "B saw it online");
+    assert_eq!(pair.b.get_presence().offline.len(), 1, "listed once");
+
+    // Switched off, it isn't shared any more, but it has been in the map.
+    pair.a
+        .set_character_switch(CharacterId(ARR), pair.map.clone(), false)
+        .await
+        .unwrap();
+    pair.gone_from_b(ARR, "the switched-off character to leave B's presence")
+        .await;
+    assert_eq!(pair.b.get_presence().offline, [off]);
+    pair.a.shutdown().await;
+    pair.b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_peers_character_stays_offline_after_the_peer_has_gone_and_after_a_restart() {
+    let pair = Pair::new().await;
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.in_b(ARR, "A's character in B", |_| true).await;
+    // A character that joins after it, and is listed by the roster alone:
+    // once B has it, B has the first one's entry too.
+    pair.log_in(BEE, "Aardvark", J105443).await;
+    pair.a
+        .set_character_switch(CharacterId(BEE), pair.map.clone(), false)
+        .await
+        .unwrap();
+    let bee = pair
+        .offline_in_b(BEE, "A's second character on the roster", |c| {
+            c.joined_at.is_some()
+        })
+        .await;
+
+    pair.a.shutdown().await;
+    let gone = pair
+        .offline_in_b(ARR, "A's character offline in B", |_| true)
+        .await;
+    assert!(gone.joined_at.is_some());
+    assert!(gone.last_seen_at.is_some());
+    pair.b.shutdown().await;
+
+    // Only the roster outlives a restart: when B last saw it is forgotten.
+    let network = MemoryNetwork::new();
+    let b = open(&pair._dir.path().join("b"), &network, offline_login()).await;
+    let presence = b.get_presence();
+    assert_eq!(presence.characters, []);
+    assert_eq!(
+        presence.offline,
+        [bee, gone].map(|c| OfflineCharacter {
+            last_seen_at: None,
+            ..c
+        })
+    );
+    b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_member_that_leaves_takes_its_characters_off_the_offline_list() {
+    let pair = Pair::new().await;
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.in_b(ARR, "A's character in B", |_| true).await;
+    pair.a
+        .set_character_switch(CharacterId(ARR), pair.map.clone(), false)
+        .await
+        .unwrap();
+    pair.offline_in_b(ARR, "A's character offline in B", |_| true)
+        .await;
+
+    pair.a.leave_map(pair.map.clone()).await.unwrap();
+    eventually("A's character to go from B", || async {
+        pair.b.get_presence().offline.is_empty().then_some(())
+    })
+    .await;
+    pair.a.shutdown().await;
+    pair.b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_change_to_the_roster_alone_doesnt_push_the_map_view() {
+    let pair = Pair::new().await;
+    eventually("the map to arrive in B", || async {
+        let view = pair.b.get_active_map_view().await.unwrap().map?;
+        (view.systems.len() == 2).then_some(())
+    })
+    .await;
+    // Pushes are combined for 100 ms: let the last ones out.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let views = || pair.b.sink().count::<ActiveMapView>();
+    let before = views();
+
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.a
+        .set_character_switch(CharacterId(ARR), pair.map.clone(), false)
+        .await
+        .unwrap();
+    pair.offline_in_b(ARR, "A's character on B's roster", |c| {
+        c.joined_at.is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(views(), before, "the UI lays the map out on every push");
+
+    pair.a.pin_system(pair.map.clone(), 30000142).await.unwrap();
+    eventually("a change to the map itself to be pushed", || async {
+        (views() > before).then_some(())
+    })
+    .await;
     pair.a.shutdown().await;
     pair.b.shutdown().await;
 }

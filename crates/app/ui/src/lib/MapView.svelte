@@ -48,7 +48,7 @@
   import { placePresence } from "./presence";
   import { Selection } from "./selection.svelte";
   import { shownSystem, type Committable } from "./sidePanel";
-  import PresenceList from "./PresenceList.svelte";
+  import PresenceCounts from "./PresenceCounts.svelte";
   import { provideRemovalHost } from "./removal";
   import UndoToast from "./UndoToast.svelte";
   import Notices from "./Notices.svelte";
@@ -209,9 +209,10 @@
   onMount(() =>
     subscribe(events.presence, commands.getPresence, (v) => (presence = v), onError),
   );
+  const shownPresence = $derived(presence?.map_id === view.map_id ? presence : null);
   const placed = $derived(
     placePresence(
-      presence?.map_id === view.map_id ? presence.characters : [],
+      shownPresence,
       fold.view.systems.map((s) => s.id),
     ),
   );
@@ -408,7 +409,7 @@
       return view.removal;
     },
     get characters() {
-      return presence?.map_id === view.map_id ? presence.characters : [];
+      return shownPresence?.characters ?? [];
     },
     nameOf,
     onError: (e) => onError(e),
@@ -561,9 +562,7 @@
         onPick={(hit) => pin(hit.id)}
       />
     </div>
-    <div class="elsewhere">
-      <PresenceList entries={placed.list} />
-    </div>
+    <PresenceCounts online={placed.online} offline={placed.offline} />
   </div>
 
   <!-- Focus lands here from code only, when nowhere nearer is left (rule 21).
@@ -818,16 +817,6 @@
   .tool {
     flex: 1 1 8rem;
     max-width: 16rem;
-  }
-
-  .elsewhere {
-    flex: 1 1 8rem;
-    min-width: 0;
-    align-self: center;
-  }
-
-  .elsewhere:empty {
-    display: none;
   }
 
   /* It scrolls only for the hint of an empty map: the flow fills it. */

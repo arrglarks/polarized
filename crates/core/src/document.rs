@@ -16,6 +16,9 @@
 //! eve_scout_fetched_at         Int   the newest time a member fetched a
 //!                                    good copy of EVE-Scout's feed and
 //!                                    imported it into the map (ADR 0015)
+//! roster/<member>/<character>/name       Str  the roster (ADR 0017): keys
+//! roster/<member>/<character>/joined_at  Int  of the root itself, written
+//!                                    once each by the member they name
 //! homes        List<Int>  replaced whole by set_homes
 //! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool,
 //!                         "/removed_at" Int, "/restored" Counter
@@ -36,6 +39,10 @@
 //!                         Str (a hand-set size, #256), "/eol" "/mass" Bytes
 //!                         (an encoded report)
 //! ```
+//!
+//! The roster came after the first maps were created, so it has no object of
+//! its own: in a map without one, several members would create it at once,
+//! and all but one side's entries would vanish.
 //!
 //! Every field merges on its own, last writer wins. So a collapse and a
 //! concurrent EOL report both survive, and two members adding the same
@@ -85,6 +92,7 @@ use crate::hole::{
     hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
 };
 use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
+use crate::roster::RosterEntry;
 use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
@@ -99,6 +107,8 @@ const HOMES: &str = "homes";
 const SYSTEMS: &str = "systems";
 const CONNECTIONS: &str = "connections";
 const SIGNATURES: &str = "signatures";
+/// What every roster key of the root starts with.
+const ROSTER_PREFIX: &str = "roster/";
 /// The field marking a system or connection removed (ADR 0011).
 const REMOVED_AT: &str = "removed_at";
 
@@ -122,6 +132,9 @@ pub struct MapState {
     /// imported it into the map, by that member's clock (ADR 0015). Other
     /// members skip their own fetch while it is recent.
     pub eve_scout_fetched_at: Option<Timestamp>,
+    /// Every character switched on in the map (ADR 0017), by member, then
+    /// character ID.
+    pub roster: Vec<RosterEntry>,
 }
 
 /// The Automerge op that wrote a `removed_at` mark (see
@@ -622,6 +635,31 @@ impl MapDocument {
             self.doc
                 .insert(&list, i, i64::from(home.0))
                 .expect("appending to a new list can't fail");
+        }
+        Ok(())
+    }
+
+    /// Puts a character on the roster (ADR 0017). One its member already has
+    /// there is left as it is, and nothing is written. A member adds only
+    /// its own characters.
+    pub fn add_to_roster(&mut self, entry: &RosterEntry) -> Result<(), EditError> {
+        self.require_initialised()?;
+        let key = |field| roster_key(&entry.member, entry.character_id, field);
+        self.put_once(&ROOT, &key("name"), entry.name.as_str());
+        self.put_once(&ROOT, &key("joined_at"), entry.joined_at.0);
+        Ok(())
+    }
+
+    /// Takes every character of `member` off the roster. A member does this
+    /// for its own as it leaves the map (ADR 0017).
+    pub fn remove_from_roster(&mut self, member: &str) -> Result<(), EditError> {
+        self.require_initialised()?;
+        for entry in self.reader().roster() {
+            if entry.member == member {
+                for field in ["name", "joined_at"] {
+                    self.put_opt(&ROOT, &roster_key(member, entry.character_id, field), None);
+                }
+            }
         }
         Ok(())
     }
@@ -2743,13 +2781,22 @@ impl Reader<'_> {
     /// Groups the `<entity>/<field>` keys of the collection `key` by entity.
     fn entities(&self, key: &str) -> Option<BTreeMap<String, Fields>> {
         let obj = self.root_map(key)?;
+        Some(self.entities_in(&obj, ""))
+    }
+
+    /// Groups the `<prefix><entity>/<field>` keys of `obj` by entity.
+    fn entities_in(&self, obj: &ObjId, prefix: &str) -> BTreeMap<String, Fields> {
         let range = match self.heads {
-            None => self.doc.map_range(&obj, ..),
-            Some(heads) => self.doc.map_range_at(&obj, .., heads),
+            None => self.doc.map_range(obj, prefix.to_owned()..),
+            Some(heads) => self.doc.map_range_at(obj, prefix.to_owned().., heads),
         };
         let mut out: BTreeMap<String, Fields> = BTreeMap::new();
         for item in range {
-            let Some((entity, field)) = item.key.rsplit_once('/') else {
+            let Some(key) = item.key.strip_prefix(prefix) else {
+                // Keys come in order, so the rest don't have it either.
+                break;
+            };
+            let Some((entity, field)) = key.rsplit_once('/') else {
                 continue;
             };
             let automerge::ValueRef::Scalar(value) = item.value else {
@@ -2758,7 +2805,7 @@ impl Reader<'_> {
             // An EOL report is read with its rule (`scalar`), the rest as
             // the range gives them.
             let value = if is_eol_key(&item.key) {
-                let Some(value) = self.scalar(&obj, &item.key) else {
+                let Some(value) = self.scalar(obj, &item.key) else {
                     continue;
                 };
                 value
@@ -2769,7 +2816,17 @@ impl Reader<'_> {
                 .or_default()
                 .insert(field.to_owned(), value);
         }
-        Some(out)
+        out
+    }
+
+    fn roster(&self) -> Vec<RosterEntry> {
+        let mut roster: Vec<_> = self
+            .entities_in(&ROOT, ROSTER_PREFIX)
+            .iter()
+            .filter_map(|(entity, fields)| read_roster_entry(entity, fields))
+            .collect();
+        roster.sort_by(|a, b| (&a.member, a.character_id).cmp(&(&b.member, b.character_id)));
+        roster
     }
 
     fn homes(&self) -> Option<Homes> {
@@ -2833,6 +2890,7 @@ impl Reader<'_> {
                 .scalar(&ROOT, EVE_SCOUT_FETCHED_AT)
                 .and_then(|v| v.as_i64())
                 .map(Timestamp),
+            roster: self.roster(),
         })
     }
 }
@@ -2843,6 +2901,20 @@ fn int(fields: &Fields, key: &str) -> Option<i64> {
 
 fn text<'f>(fields: &'f Fields, key: &str) -> Option<&'f str> {
     fields.get(key)?.as_str()
+}
+
+fn roster_key(member: &str, character_id: u64, field: &str) -> String {
+    format!("{ROSTER_PREFIX}{member}/{character_id}/{field}")
+}
+
+fn read_roster_entry(entity: &str, fields: &Fields) -> Option<RosterEntry> {
+    let (member, character_id) = entity.rsplit_once('/')?;
+    Some(RosterEntry {
+        character_id: character_id.parse().ok()?,
+        name: text(fields, "name")?.to_owned(),
+        member: member.to_owned(),
+        joined_at: Timestamp(int(fields, "joined_at")?),
+    })
 }
 
 fn read_system(entity: &str, fields: &Fields) -> Option<System> {

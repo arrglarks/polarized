@@ -413,6 +413,29 @@ export async function openCharacters(browser) {
   return browser.$("[role=region][aria-label=Characters]");
 }
 
+/** The map toolbar's count of `kind` ("online" or "offline") characters. */
+export function presenceCount(browser, kind) {
+  return browser.$(`.toolbar button.${kind}-count`);
+}
+
+/** Waits until `count` characters are `kind`, as the toolbar counts them. */
+export async function waitForPresenceCount(browser, kind, count, timeout = 20000) {
+  const button = await presenceCount(browser, kind);
+  await browser.waitUntil(async () => (await button.getText()) === `${count} ${kind}`, {
+    timeout,
+    timeoutMsg: `the toolbar never counted ${count} ${kind}`,
+  });
+}
+
+/** Opens the list under a count if it is closed, and returns it. */
+export async function openPresence(browser, kind) {
+  const button = await presenceCount(browser, kind);
+  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
+  const panel = await browser.$(`.${kind}-panel`);
+  await panel.waitForDisplayed();
+  return panel;
+}
+
 /** The header's Network button, whose text is the status it shows. */
 export function networkButton(browser) {
   return browser.$("//header//button[starts-with(normalize-space(.), 'Network:')]");

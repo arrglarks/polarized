@@ -47,3 +47,9 @@ Our own characters go stale through `stale`, but the snapshot peers get has no s
 Replacing the whole value makes an old push harmless only while the UI shows nothing but pushes. The selected system is the exception: a click shows at once, before Rust has heard of it. A view read before the click can still be pushed after it, even after `select_system` has answered, and it brought the previous system's panel back for a moment.
 
 So `active_map_view` carries `picks`, how many selections made by hand it includes, and `select_system` returns the count that includes its own. The UI keeps showing what was picked while the view has a lower count. Once a view has that count, its `selected` is shown whatever it is, so a jump right after the click still moves the selection. This isn't a version number for the topic: pushes still replace each other whole, and nothing else reads the count.
+
+## Amendment: `presence` also says who is offline (#392)
+
+The map view's toolbar no longer lists the characters that aren't on a card. It counts everyone online and everyone offline, and each count opens a list. So `presence` also carries `offline`: every character on the map's roster ([ADR 0017](0017-the-roster-is-part-of-the-map.md)) who isn't online in `characters`, plus the offline ones in `characters`, each with when it joined and when this machine last saw it online. Rust merges them, and keeps the last-seen times in memory only.
+
+A change to the roster alone pushes `presence` and not `active_map_view`, because the UI lays the whole map out again on every push of the view.
