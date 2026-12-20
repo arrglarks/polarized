@@ -28,6 +28,12 @@ describe("undoText", () => {
     );
   });
 
+  test("a switched founding signature names the old one and the new", () => {
+    expect(undoText({ kind: "Switched", from: "ABC-123", to: "XYZ-987" })).toBe(
+      "Switched ABC-123 to XYZ-987",
+    );
+  });
+
   test("a founding signature set back to unknown names it", () => {
     expect(undoText({ kind: "SetUnknown", sig_id: "ABC-123" })).toBe(
       "Set ABC-123 back to unknown",

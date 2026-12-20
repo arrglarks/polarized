@@ -524,14 +524,15 @@ pub struct Removed {
     /// When it was written.
     pub at: Timestamp,
     /// The entries of the hole a re-point moved its founding signature off
-    /// (spec #100 §8), empty for any other removal. Undo writes back or
+    /// (spec #100 §8), or a switch of founding signature replaced (#397),
+    /// empty for any other removal. Undo writes back or
     /// clears the claims below, and takes off what it added, only if it
     /// clears one of their marks: if another op holds them too (the same
     /// re-point made concurrently), the old hole stays removed and so does
     /// everything the re-point wrote (ADR 0011).
     pub old_hole: Vec<ConnectionId>,
     /// Claims it cleared (choosing "Unknown" for a founding signature, spec
-    /// #100 §8.2): each connection with the signature its end gave up.
+    /// #100 §8.2, or switching it, #397): each connection with the signature its end gave up.
     /// Undo writes each back where the end is still empty.
     pub cleared_claims: Vec<(ConnectionId, SignatureKey)>,
     /// Claims it wrote onto a connection already on the map (re-pointing a
@@ -542,9 +543,9 @@ pub struct Removed {
     /// (ADR 0012). Undo puts each back where the connection still holds
     /// the report its claim carried.
     pub replaced_eol: Vec<ReplacedEol>,
-    /// Connections it added or brought back from removed (re-pointing a
-    /// founding signature to a new hole, §8.1). Undo marks each removed
-    /// again (ADR 0011).
+    /// Connections it added, brought back from removed or started afresh
+    /// (re-pointing a founding signature to a new hole, §8.1, or switching
+    /// it, #397). Undo takes each back to what it was (ADR 0011).
     pub added: Vec<AddedConnection>,
     /// Systems it put on the map (the target of a re-point onto a new hole,
     /// §8.3) that were absent or removed before. Undo marks each removed
@@ -581,7 +582,7 @@ pub struct AddedConnection {
     /// What it was before the edit. Undo marks one that was removed with
     /// the time it had, as claims lapse against it.
     pub was: AddedFrom,
-    /// For one that was removed, the fields the edit cleared or overwrote,
+    /// For one that was removed or shown, the fields the edit cleared or overwrote,
     /// as they were: undo writes back each that still holds what the edit
     /// left there.
     pub fields: Option<ConnectionFields>,
@@ -598,15 +599,20 @@ pub enum AddedFrom {
     /// On the map, removed at this time (ADR 0011). Undo marks it with the
     /// same time, as claims lapse against it.
     Removed(Timestamp),
+    /// On the map and shown: the edit only started it afresh (switching a
+    /// founding signature to none, #397). Undo writes no mark.
+    Shown,
 }
 
 impl AddedFrom {
     /// The time undo marks it removed with: the mark it had, or, for one
-    /// that wasn't on the map, `undone`'s time.
-    pub fn mark(self, undone: Timestamp) -> Timestamp {
+    /// that wasn't on the map, `undone`'s time. `None` for one that was
+    /// shown, which stays.
+    pub fn mark(self, undone: Timestamp) -> Option<Timestamp> {
         match self {
-            AddedFrom::Absent => undone,
-            AddedFrom::Removed(at) => at,
+            AddedFrom::Absent => Some(undone),
+            AddedFrom::Removed(at) => Some(at),
+            AddedFrom::Shown => None,
         }
     }
 }

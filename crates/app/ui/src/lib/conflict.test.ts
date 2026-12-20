@@ -33,7 +33,6 @@ function end(conflict: boolean): WormholeLine {
     sig_id: "ABC-123",
     hole_type: null,
     details: null,
-    founding: false,
     claimable: [],
     inferred_hole_type: null,
     possible_hole_types: null,

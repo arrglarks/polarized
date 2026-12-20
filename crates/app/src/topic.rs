@@ -465,6 +465,10 @@ pub enum UndoAction {
     /// A founding signature's "Leads to", confirmed: signature `sig_id` now
     /// leads to the system named `to`: "Pointed ABC-123 at J123456".
     Pointed { sig_id: String, to: String },
+    /// A connection's founding signature switched from `from` to `to`
+    /// (#397): "Switched ABC-123 to XYZ-987". Switching it to none reads as
+    /// [`SetUnknown`](Self::SetUnknown).
+    Switched { from: String, to: String },
     /// A founding signature's "Unknown", confirmed: "Set ABC-123 back to
     /// unknown".
     SetUnknown { sig_id: String },
@@ -1537,9 +1541,6 @@ pub struct WormholeLine {
     /// type is known, entered or inferred (#259), leading to the other end's
     /// system.
     pub details: Option<HoleTypeDetails>,
-    /// Whether this end holds the signature the connection was founded on
-    /// (ADR 0010): its sig is read-only here, re-pointed with "Leads to".
-    pub founding: bool,
     /// The sig IDs a claim can pick for this end, in order: the system's
     /// unclaimed Wormhole-group signatures, expired ones included. Never a
     /// sig any connection claims, removed ones included.

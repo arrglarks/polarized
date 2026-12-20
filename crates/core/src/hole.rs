@@ -55,6 +55,15 @@ pub(crate) fn hidden_twins(state: &MapState, id: ConnectionId) -> Vec<Connection
         .collect()
 }
 
+/// The entry of the connection `id` is shown as that was founded on a
+/// signature in `system` (ADR 0010), if either was.
+pub fn founded_in(state: &MapState, id: ConnectionId, system: SystemId) -> Option<ConnectionId> {
+    with_merged_twin(state, id).into_iter().find(|h| {
+        h.founding_signature()
+            .is_some_and(|f| f.system_id == system)
+    })
+}
+
 /// Every entry of the connections `ids` are shown as: each of them, with
 /// its [`merged_twin`] if it has one.
 pub fn with_merged_twins(

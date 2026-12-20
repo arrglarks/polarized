@@ -779,10 +779,6 @@ fn wormhole_line(
         overridden_class: end.overridden_class.map(TargetClass::short_name),
         overridden_size: size.overridden,
         details,
-        founding: c
-            .id
-            .founding_signature()
-            .is_some_and(|f| f.system_id == system),
         claimable: unknown_systems(state)
             .filter(|sig| sig.system_id == system)
             .map(|sig| sig.sig_id.to_string())
@@ -1868,20 +1864,6 @@ mod tests {
         assert_eq!(line.a, A.0);
         assert_eq!(line.a_wormhole.claimable, ["ABC-123"]);
         assert!(line.b_wormhole.claimable.is_empty());
-        assert!(!line.a_wormhole.founding && !line.b_wormhole.founding);
-    }
-
-    #[test]
-    fn the_founding_side_of_a_hole_is_marked() {
-        let mut doc = chain();
-        let (_, founded) = named_twin(&mut doc);
-
-        let v = view(&doc, None);
-        let line = lines_between(&v, C, HOME)[0];
-        assert_eq!(line.id, founded.to_string());
-        // C (30000142) is the low end, and holds the founding ABC-123.
-        assert!(line.a_wormhole.founding);
-        assert!(!line.b_wormhole.founding);
     }
 
     fn card_of(view: &MapView, id: SystemId) -> &SystemCard {

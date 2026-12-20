@@ -1147,6 +1147,21 @@ impl Member {
             .await
     }
 
+    /// Switches the founding signature of connection `id`'s end in `system`
+    /// to `to`, or to none (#397), in one commit: see
+    /// [`MapDocument::switch_founding`]. Returns the connection that took
+    /// its place, and what was written, for undo.
+    pub async fn switch_founding(
+        &self,
+        id: ConnectionId,
+        system: SystemId,
+        to: Option<SigId>,
+        at: Timestamp,
+    ) -> Result<(ConnectionId, Option<Removed>), MemberError> {
+        self.edit(move |doc| doc.switch_founding(id, system, to, at))
+            .await
+    }
+
     /// Fixes conflicting claim `key` (spec #100 §9.5), keeping the claim of
     /// `keep`, or none of them, in one commit (see
     /// [`MapDocument::resolve_conflict`]). Returns what was written, for
