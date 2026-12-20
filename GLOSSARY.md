@@ -85,7 +85,7 @@ A wormhole signature that a connection's wormhole has been matched to, by a jump
 _Avoid_: Root signature, linked signature
 
 **Founding signature**:
-The claimed signature a connection was created from, which is part of that connection's identity. It can't be un-claimed, only pointed at a different system. A connection mapped from a jump has none.
+The claimed signature a connection was created from, which is part of that connection's identity. It can be pointed at a different system (a **re-point**), or switched for another signature or for none, which puts another connection in this one's place. A connection mapped from a jump that claimed no signature has none.
 _Avoid_: Root signature, origin signature
 
 **Re-point**:

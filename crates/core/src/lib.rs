@@ -53,8 +53,8 @@ pub use eve_scout::{
     plan_switch_off, source_of,
 };
 pub use hole::{
-    is_listed, listed_as, merged_connection, merged_twin, open_connections, same_connection,
-    with_merged_twin, with_merged_twins,
+    founded_in, is_listed, listed_as, merged_connection, merged_twin, open_connections,
+    same_connection, with_merged_twin, with_merged_twins,
 };
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use narrowing::{

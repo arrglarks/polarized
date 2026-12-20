@@ -48,7 +48,6 @@ function link(a: number, b: number, collapsed: boolean): ConnectionLine {
     sig_id: null,
     hole_type: null,
     details: null,
-    founding: false,
     claimable: [],
     inferred_hole_type: null,
     possible_hole_types: null,

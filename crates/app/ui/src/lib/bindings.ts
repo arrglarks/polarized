@@ -203,8 +203,11 @@ export const commands = {
 	 *  Claims wormhole signature `sig_id` in `system_id` for `connection` (its
 	 *  ID, as in `ConnectionLine::id`), carrying over what was seen on it.
 	 *  `null` or blank un-claims the sig claimed at that end.
+	 *  On a founding signature's side it switches that signature: another
+	 *  connection takes `connection`'s place, whose ID is returned. `null` when
+	 *  `connection` keeps its ID.
 	 */
-	claimSignature: (mapId: MapId, connection: string, systemId: number, sigId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("claim_signature", { mapId, connection, systemId, sigId }, options),
+	claimSignature: (mapId: MapId, connection: string, systemId: number, sigId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("claim_signature", { mapId, connection, systemId, sigId }, options),
 	/**
 	 *  Dismisses the signature prompt about `connection`'s end in `system_id`,
 	 *  claiming nothing.
@@ -1716,6 +1719,12 @@ export type UndoAction =
  */
 { kind: "Pointed"; sig_id: string; to: string } | 
 /**
+ *  A connection's founding signature switched from `from` to `to`
+ *  (#397): "Switched ABC-123 to XYZ-987". Switching it to none reads as
+ *  [`SetUnknown`](Self::SetUnknown).
+ */
+{ kind: "Switched"; from: string; to: string } | 
+/**
  *  A founding signature's "Unknown", confirmed: "Set ABC-123 back to
  *  unknown".
  */
@@ -1935,11 +1944,6 @@ export type WormholeLine = {
 	 *  system.
 	 */
 	details: HoleTypeDetails | null,
-	/**
-	 *  Whether this end holds the signature the connection was founded on
-	 *  (ADR 0010): its sig is read-only here, re-pointed with "Leads to".
-	 */
-	founding: boolean,
 	/**
 	 *  The sig IDs a claim can pick for this end, in order: the system's
 	 *  unclaimed Wormhole-group signatures, expired ones included. Never a

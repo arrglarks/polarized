@@ -235,18 +235,29 @@ impl<S: Sink> Shell<S> {
     /// ID, as in `ConnectionLine::id`), already on the map, carrying over
     /// what was seen on it (spec #100 §6). `None` or blank un-claims the sig
     /// claimed later at that end, as a plain edit. Either writes to both
-    /// entries of a hole the view merges. Refused on the founding
-    /// signature's side, and for a sig another connection claims.
+    /// entries of a hole the view merges. Refused for a sig another
+    /// connection claims.
+    ///
+    /// On the founding signature's side it switches that signature instead
+    /// (#397): another connection between the same two systems takes
+    /// `connection`'s place, with an undo, and its ID, as the view lists
+    /// it, is returned. `None` when `connection` keeps its ID.
     pub async fn claim_signature(
         &self,
         map_id: UiMapId,
         connection: String,
         system: u32,
         sig_id: Option<String>,
-    ) -> Result<(), CommandError> {
+    ) -> Result<Option<String>, CommandError> {
         let member = self.member(&map_id)?;
         let id = args::connection_id(&connection)?;
-        match args::blank_to_none(sig_id) {
+        let sig_id = args::blank_to_none(sig_id);
+        let state = member.state().await?;
+        if let Some(founded) = polarized_runtime::founded_in(&state, id, SystemId(system)) {
+            let to = sig_id.map(|s| SigId::parse(&s)).transpose()?;
+            return self.switch_founding(&member, founded, to).await;
+        }
+        match sig_id {
             Some(sig_id) => {
                 let key = args::signature_key(system, &sig_id)?;
                 member.claim_signature(id, key).await?;
@@ -257,7 +268,43 @@ impl<S: Sink> Shell<S> {
                     .await?;
             }
         }
-        Ok(())
+        Ok(None)
+    }
+
+    /// Switches the founding signature of `founded` to `to`, or to none,
+    /// and keeps it for undo. Returns the ID the connection that took its
+    /// place is listed under, or `None` if `to` is the signature it has.
+    async fn switch_founding(
+        &self,
+        member: &Member,
+        founded: ConnectionId,
+        to: Option<SigId>,
+    ) -> Result<Option<String>, CommandError> {
+        let Some(from) = founded.founding_signature() else {
+            return Ok(None);
+        };
+        let (new, written) = member
+            .switch_founding(founded, from.system_id, to, now())
+            .await?;
+        let Some(removed) = written else {
+            return Ok(None);
+        };
+        let from = from.sig_id.to_string();
+        let action = match to {
+            Some(to) => UndoAction::Switched {
+                from,
+                to: to.to_string(),
+            },
+            None => UndoAction::SetUnknown { sig_id: from },
+        };
+        self.model().keep_for_undo(
+            self.sink(),
+            member.map_id(),
+            action,
+            undo::Undoable::Removal(removed),
+        );
+        let listed = polarized_runtime::listed_as(&member.state().await?, new);
+        Ok(Some(listed.to_string()))
     }
 
     /// Records that `connection` was seen at end-of-life `stage` just now.

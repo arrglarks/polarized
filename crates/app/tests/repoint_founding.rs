@@ -239,3 +239,67 @@ async fn choosing_unknown_previews_then_brings_the_unknown_system_back() {
     assert!(shown(&v).contains(&B));
     shell.shutdown().await;
 }
+
+#[tokio::test]
+async fn switching_the_founding_signature_in_the_connection_panel_is_at_once_and_undone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+    shell
+        .add_signature(
+            id.clone(),
+            A,
+            "XYZ-789".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    let pick = |connection: String, sig: Option<&str>| {
+        shell.claim_signature(id.clone(), connection, A, sig.map(Into::into))
+    };
+    let ids = |v: &MapView| {
+        v.connections
+            .iter()
+            .map(|c| c.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = shown(&view(&shell).await);
+
+    let switched = pick(founded(B), Some("XYZ-789")).await.unwrap().unwrap();
+
+    assert_eq!(switched, founded(B).replace("ABC-123", "XYZ-789"));
+    let v = view(&shell).await;
+    assert!(v.removal.is_none(), "no question");
+    assert_eq!(shown(&v), before, "nothing beyond it goes");
+    assert!(ids(&v).contains(&switched) && !ids(&v).contains(&founded(B)));
+    assert_eq!(v.unknowns.len(), 1);
+    assert_eq!(v.unknowns[0].sig_id, "ABC-123");
+    assert_eq!(
+        last_action(&shell),
+        UndoAction::Switched {
+            from: "ABC-123".into(),
+            to: "XYZ-789".into()
+        }
+    );
+
+    shell.undo(id.clone(), last_token(&shell)).await.unwrap();
+    assert!(ids(&view(&shell).await).contains(&founded(B)));
+
+    // "none": the pair's bare connection, which the right one then claims.
+    let bare = pick(founded(B), None).await.unwrap().unwrap();
+    assert_eq!(bare, format!("{}:{}", A.min(B), A.max(B)));
+    assert_eq!(view(&shell).await.unknowns.len(), 2);
+    assert_eq!(
+        last_action(&shell),
+        UndoAction::SetUnknown {
+            sig_id: "ABC-123".into()
+        }
+    );
+    let kept = pick(bare.clone(), Some("XYZ-789")).await.unwrap();
+    assert_eq!(kept, None, "a plain claim keeps the ID");
+    let v = view(&shell).await;
+    assert!(ids(&v).contains(&bare));
+    assert_eq!(v.unknowns.len(), 1);
+    shell.shutdown().await;
+}

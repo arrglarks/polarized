@@ -41,6 +41,7 @@
     sizes,
     eveScout,
     nameOf,
+    onClaim,
     onSelectSystem,
     onClose,
     onError,
@@ -52,6 +53,10 @@
     /** How fresh EVE-Scout's feed is here: an import's Checked row. */
     eveScout: EveScoutState;
     nameOf: (systemId: number) => string;
+    /** Claims a signature for this connection's end in a system, or with
+     * `null` un-claims it. Switching the founding signature replaces the
+     * connection (#397), so `line` then becomes another one. */
+    onClaim: (systemId: number, sigId: string | null) => Promise<unknown>;
     /** Selects a system, showing its panel, once a field being edited has
      * committed: "In X", and the fix on a conflicted sig's row there.
      * Focus goes to that panel's heading (rule 34). */
@@ -92,7 +97,7 @@
     changeAtOnce(
       select,
       () => wormholes[i].sig_id ?? "",
-      () => commands.claimSignature(mapId, line.id, wormholes[i].system, sig || null),
+      () => onClaim(wormholes[i].system, sig || null),
       onError,
     );
   }
@@ -139,27 +144,18 @@
         </button>
       </h3>
       <div class="fields">
-        {#if w.founding}
-          <label>
-            Sig
-            <output title="Founded on this signature: change it with “Leads to” on its row">
-              {w.sig_id}
-            </output>
-          </label>
-        {:else}
-          <label>
-            Sig
-            <select value={w.sig_id ?? ""} onchange={(e) => claim(e.currentTarget, i)}>
-              <option value="">none</option>
-              {#if w.sig_id}
-                <option value={w.sig_id}>{w.sig_id}</option>
-              {/if}
-              {#each w.claimable as sig (sig)}
-                <option value={sig}>{sig}</option>
-              {/each}
-            </select>
-          </label>
-        {/if}
+        <label>
+          Sig
+          <select value={w.sig_id ?? ""} onchange={(e) => claim(e.currentTarget, i)}>
+            <option value="">none</option>
+            {#if w.sig_id}
+              <option value={w.sig_id}>{w.sig_id}</option>
+            {/if}
+            {#each w.claimable as sig (sig)}
+              <option value={sig}>{sig}</option>
+            {/each}
+          </select>
+        </label>
         <!-- An inferred type (#259) is the placeholder: typing overrides it. -->
         <div class="type">
           <HoleTypeField
@@ -191,9 +187,6 @@
           clear={w.overridden_class}
           onClear={() => run(() => commands.setSignatureClass(mapId, w.system, sigId, null))}
         />
-      {/if}
-      {#if w.founding}
-        <p class="hint">Founding signature: change it with “Leads to” on its row.</p>
       {/if}
       {#if w.conflict}
         <p class="conflict" role="alert">
@@ -381,11 +374,6 @@
     width: 6.5rem;
   }
 
-  output {
-    padding: 0.3rem 0;
-    font-family: monospace;
-  }
-
   select {
     padding: 0.3rem 0.5rem;
     border: 1px solid var(--border);
@@ -423,12 +411,6 @@
   .end > :global(.chips),
   .end > :global(.warn) {
     margin-top: 0.3rem;
-  }
-
-  .hint {
-    margin: 0.25rem 0 0;
-    color: var(--muted);
-    font-size: 0.8rem;
   }
 
   .reports {

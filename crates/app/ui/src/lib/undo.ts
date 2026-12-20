@@ -21,6 +21,8 @@ export function undoText(action: UndoAction): string {
       return `Removed ${plural(action.connections, "connection")}`;
     case "Pointed":
       return `Pointed ${action.sig_id} at ${action.to}`;
+    case "Switched":
+      return `Switched ${action.from} to ${action.to}`;
     case "SetUnknown":
       return `Set ${action.sig_id} back to unknown`;
     case "Kept":

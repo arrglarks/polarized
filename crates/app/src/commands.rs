@@ -571,6 +571,9 @@ pub async fn set_connection_size(
 /// Claims wormhole signature `sig_id` in `system_id` for `connection` (its
 /// ID, as in `ConnectionLine::id`), carrying over what was seen on it.
 /// `null` or blank un-claims the sig claimed at that end.
+/// On a founding signature's side it switches that signature: another
+/// connection takes `connection`'s place, whose ID is returned. `null` when
+/// `connection` keeps its ID.
 #[tauri::command]
 #[specta::specta]
 pub async fn claim_signature(
@@ -579,7 +582,7 @@ pub async fn claim_signature(
     connection: String,
     system_id: u32,
     sig_id: Option<String>,
-) -> Result<(), CommandError> {
+) -> Result<Option<String>, CommandError> {
     shell
         .claim_signature(map_id, connection, system_id, sig_id)
         .await

@@ -2,15 +2,17 @@
 // previews the removal of its connection and what goes with it; Remove
 // writes it and the new connection, and Undo restores the old one. Setting
 // it to "Unknown" removes the connection and brings the ghost back, and
-// Ctrl+Z undoes that from the keyboard (#323).
+// Ctrl+Z undoes that from the keyboard (#323). The Connection panel's Sig
+// picker switches the founding signature itself (#397).
 
 import { appTest } from "../lib/harness.js";
-import { FULL_SCAN, paste } from "../lib/scans.js";
+import { FULL_SCAN, paste, wormholeScan } from "../lib/scans.js";
 import {
   addHome,
   assert,
   boxes,
   card,
+  clickConnection,
   createMap,
   fitView,
   leadToFromRow,
@@ -111,4 +113,52 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   await waitForConnection(browser, JITA, J214534, { via: VIA });
   await waitForCard(browser, J214534);
   await waitForText(browser, row, /→ J214534/);
+});
+
+appTest("a founding signature is switched in the Connection panel", "founding-switch", async (app, browser) => {
+  await createMap(browser, "Switch");
+  await addHome(browser, "Jita", JITA);
+  await (await card(browser, JITA)).click();
+  await (await browser.$("aside[aria-label='System Jita']")).waitForDisplayed();
+  await paste(browser, wormholeScan("ABC-123", "XYZ-789"));
+  await waitForNotice(browser, "Scan pasted into Jita: 2 added");
+  await leadToFromRow(browser, "ABC-123", "J214534");
+  await waitForConnection(browser, JITA, J214534, { via: VIA });
+  await waitForGhosts(browser, [`${JITA}/XYZ-789`]);
+
+  await fitView(browser);
+  await clickConnection(browser, JITA, J214534, VIA);
+  const connectionPanel = await browser.$("aside[aria-label='Connection Jita to J214534']");
+  await connectionPanel.waitForDisplayed();
+  const sig = await connectionPanel.$("//section[h3[normalize-space(.)='In Jita']]//select");
+  assert.equal(await sig.getValue(), "ABC-123");
+  await browser.execute((el) => el.focus(), sig);
+
+  // Picking the right one takes effect at once, with no question. The
+  // panel follows to the new connection and keeps its focus.
+  const right = { system: JITA, sig: "XYZ-789" };
+  await sig.selectByVisibleText("XYZ-789");
+  await waitForConnection(browser, JITA, J214534, { via: right });
+  await waitForConnection(browser, JITA, J214534, { via: VIA, gone: true });
+  await waitForGhosts(browser, [`${JITA}/ABC-123`]);
+  await waitForText(browser, await browser.$(".toast"), /Switched ABC-123 to XYZ-789/);
+  assert.ok(await connectionPanel.isDisplayed(), "the panel closed");
+  assert.equal(await sig.getValue(), "XYZ-789");
+  assert.ok(
+    await browser.execute((el) => document.activeElement === el, sig),
+    "the picker lost focus",
+  );
+  await app.shot("switched");
+
+  // "none" un-claims it, and the panel follows again.
+  await sig.selectByVisibleText("none");
+  await waitForConnection(browser, JITA, J214534);
+  await waitForGhosts(browser, [`${JITA}/ABC-123`, `${JITA}/XYZ-789`]);
+  await waitForText(browser, await browser.$(".toast"), /Set XYZ-789 back to unknown/);
+  assert.ok(await connectionPanel.isDisplayed(), "the panel closed");
+  await app.shot("switched-to-none");
+
+  await (await browser.$(".toast").$("button=Undo")).click();
+  await waitForConnection(browser, JITA, J214534, { via: right });
+  await waitForGhosts(browser, [`${JITA}/ABC-123`]);
 });

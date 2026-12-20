@@ -13,6 +13,7 @@
   import {
     commands,
     events,
+    type ConnectionLine,
     type EveScoutState,
     type MapView,
     type Presence,
@@ -43,7 +44,7 @@
   import GroupPathLine from "./GroupPath.svelte";
   import { unknownKey } from "./layout";
   import { setOpenConnection } from "./openConnection";
-  import { stillOpen } from "./openPanel";
+  import { openAfterSwitch, stillOpen, type Replacement } from "./openPanel";
   import { markHandled, shortcutFires } from "./shortcuts";
   import { placePresence } from "./presence";
   import { Selection } from "./selection.svelte";
@@ -144,9 +145,17 @@
   // The connection whose panel is open. Local: only systems are selected
   // in Rust, since only they take pastes.
   let openConnection = $state<string | null>(null);
+  // Set while its founding signature is switched, which replaces the
+  // connection (#397): its panel shows `line` until the new one is here.
+  let replacement = $state.raw<(Replacement & { line: ConnectionLine }) | null>(null);
   const connectionLine = $derived(
-    view.connections.find((c) => c.id === openConnection) ?? null,
+    view.connections.find((c) => c.id === openConnection) ??
+      (replacement?.from === openConnection ? replacement?.line : null) ??
+      null,
   );
+  // Counts the panels opened. A panel that follows its connection to the
+  // one replacing it stays the same panel, so it keeps its focus.
+  let connectionPanels = $state(0);
 
   // The unknown system whose panel is open, by `unknownKey`. Local too: it
   // doesn't change the selected system, so pastes still go to its parent.
@@ -172,9 +181,10 @@
   // closed until it's opened again (#297). Writes only to clear, so each
   // effect settles after one more run.
   $effect(() => {
-    const kept = stillOpen(
+    const kept = openAfterSwitch(
       openConnection,
       view.connections.map((c) => c.id),
+      replacement,
     );
     if (kept !== openConnection) openConnection = kept;
   });
@@ -232,7 +242,24 @@
   async function openConnectionPanel(id: string) {
     if (!(await panelSettled())) return;
     openUnknown = null;
+    if (id !== openConnection) connectionPanels++;
     openConnection = id;
+  }
+
+  /** Claims `sigId` for the open connection's end in `systemId`. On its
+   * founding side that replaces the connection, and its panel follows. */
+  async function claimOnOpen(systemId: number, sigId: string | null) {
+    const line = connectionLine;
+    if (line === null) return;
+    const asked = { from: line.id, to: null, line };
+    replacement = asked;
+    let to: string | null = null;
+    try {
+      to = await commands.claimSignature(view.map_id, line.id, systemId, sigId);
+    } finally {
+      // A later pick has its own.
+      if (replacement === asked) replacement = to === null ? null : { ...asked, to };
+    }
   }
 
   /** The open System panel's heading, else the canvas: where focus goes
@@ -658,13 +685,14 @@
     ondblclick={() => setWidth(DEFAULT_WIDTH, true)}
   ></div>
   {#if connectionLine}
-    {#key connectionLine.id}
+    {#key connectionPanels}
       <ConnectionPanel
         mapId={view.map_id}
         line={connectionLine}
         sizes={view.sizes}
         {eveScout}
         {nameOf}
+        onClaim={claimOnOpen}
         onSelectSystem={followConnection}
         onClose={closeConnectionPanel}
         {onError}

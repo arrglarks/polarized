@@ -89,7 +89,8 @@ use crate::eve_scout::{
     signatures_left_by_retirement, source_of,
 };
 use crate::hole::{
-    hidden_twins, open_connections, same_connection, with_merged_twin, with_merged_twins,
+    founded_in, hidden_twins, open_connections, same_connection, with_merged_twin,
+    with_merged_twins,
 };
 use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
 use crate::roster::RosterEntry;
@@ -237,8 +238,15 @@ pub enum EditError {
     },
     /// The connection's end in the system holds the signature the
     /// connection was founded on (ADR 0010): its sig can't be changed
-    /// there, only re-pointed with "Leads to".
+    /// there, only re-pointed with "Leads to" or switched
+    /// ([`MapDocument::switch_founding`]).
     FoundingSide {
+        connection: ConnectionId,
+        system: SystemId,
+    },
+    /// Switching the founding signature of an end that doesn't hold one
+    /// (#397): its sig is claimed and un-claimed instead.
+    NotFounding {
         connection: ConnectionId,
         system: SystemId,
     },
@@ -333,6 +341,10 @@ impl fmt::Display for EditError {
                 f,
                 "connection {connection} was founded on its signature in system {system}: \
                  use \"Leads to\" on that signature"
+            ),
+            Self::NotFounding { connection, system } => write!(
+                f,
+                "connection {connection} wasn't founded on a signature in system {system}"
             ),
             Self::AlreadyClaimed { signature, by } => write!(
                 f,
@@ -782,14 +794,21 @@ impl MapDocument {
             .scalar(&connections, &removed_at_key(id))
             .is_some()
         {
-            self.put_if_changed(&connections, &key("first_seen"), first_seen.0);
-            for field in std::iter::once(REMOVED_AT).chain(CLEARED_ON_READD) {
-                self.put_opt(&connections, &key(field), None);
-            }
+            self.put_opt(&connections, &removed_at_key(id), None);
+            self.start_afresh(&connections, id, first_seen);
         } else {
             self.put_once(&connections, &key("first_seen"), first_seen.0);
         }
         Ok(id)
+    }
+
+    /// Makes connection `id` a new hole, first seen at `first_seen`: every
+    /// other field but its mark is cleared.
+    fn start_afresh(&mut self, connections: &ObjId, id: ConnectionId, first_seen: Timestamp) {
+        self.put_if_changed(connections, &format!("{id}/first_seen"), first_seen.0);
+        for field in CLEARED_ON_READD {
+            self.put_opt(connections, &format!("{id}/{field}"), None);
+        }
     }
 
     /// Test fixture: writes the sig and hole type on `system`'s side of a
@@ -1184,6 +1203,165 @@ impl MapDocument {
         Ok(Ok(removed))
     }
 
+    /// Switches the founding signature of connection `id`'s end in `system`
+    /// to `to`, another signature there, or with `None` to none (#397), in
+    /// this one edit. The signature is part of the ID (ADR 0010), so the
+    /// connection is replaced: the old one (and its merged twin) is marked
+    /// removed and gives up its claims, so the old signature's unknown
+    /// system comes back, and a new one takes its place between the same
+    /// two systems. Nothing beyond it is touched.
+    ///
+    /// - With `to`, the new one is founded on it, and everything on it is
+    ///   what was seen on that signature
+    ///   ([`MapDocument::name_unknown_system`]).
+    /// - With `None`, it is the pair's bare connection, first seen `at`. A
+    ///   bare one shown as one with the old is started afresh; one shown
+    ///   apart is another hole, and stays as it is.
+    ///
+    /// Either way the far end's signature moves to the new connection with
+    /// the hole type seen on it, and nothing else of the old one does.
+    ///
+    /// Returns the connection that took its place and what was written, for
+    /// [`MapDocument::undo_removal`]: `None` if `to` is the signature it
+    /// has, as nothing is written then. Refused if that end holds no
+    /// founding signature ([`EditError::NotFounding`]), and for a `to` any
+    /// connection claims, removed ones included
+    /// ([`EditError::AlreadyClaimed`]).
+    pub fn switch_founding(
+        &mut self,
+        id: ConnectionId,
+        system: SystemId,
+        to: Option<SigId>,
+        at: Timestamp,
+    ) -> Result<(ConnectionId, Option<Removed>), EditError> {
+        self.require_connection(id)?;
+        side_of(id, system)?;
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        if !is_shown(&state, &state.connections[&id]) {
+            return Err(EditError::UnknownConnection(id));
+        }
+        let Some(founded) = founded_in(&state, id, system) else {
+            return Err(EditError::NotFounding {
+                connection: id,
+                system,
+            });
+        };
+        let old_key = founded
+            .founding_signature()
+            .expect("founded_in finds a signature-keyed entry");
+        let to = to.map(|sig_id| SignatureKey {
+            system_id: system,
+            sig_id,
+        });
+        if to.as_ref() == Some(old_key) {
+            return Ok((founded, None));
+        }
+        let far = if founded.low() == system {
+            founded.high()
+        } else {
+            founded.low()
+        };
+        let bare = ConnectionId::new(system, far).map_err(EditError::SelfConnection)?;
+        let new = match &to {
+            Some(key) => {
+                self.require_signature(key)?;
+                let new = ConnectionId::founded(system, far, *key)
+                    .expect("two different systems, and the signature is in one of them");
+                let on_map = |c: &&Connection| c.id == new && c.removed_at.is_none();
+                if let Some(c) = state
+                    .connections
+                    .values()
+                    .find(|c| holds_claim(&state, c, key) || on_map(c))
+                {
+                    return Err(EditError::AlreadyClaimed {
+                        signature: *key,
+                        by: c.id,
+                    });
+                }
+                new
+            }
+            None => bare,
+        };
+        let holes = with_merged_twin(&state, founded);
+        let far_sig = holes.iter().find_map(|h| {
+            let sig_id = state.connections[h].wormhole_in(far)?.sig_id?;
+            Some(SignatureKey {
+                system_id: far,
+                sig_id,
+            })
+        });
+
+        // The old hole goes, with its claims. A bare twin that is to be
+        // the new connection stays on the map.
+        let gone: BTreeSet<ConnectionId> = holes.iter().copied().filter(|h| *h != new).collect();
+        let removal = Removal {
+            connections: gone.clone(),
+            ..Removal::default()
+        };
+        let mut removed = self.remove_dismissing(&gone, &removal, at)?;
+        removed.old_hole = gone.iter().copied().collect();
+        let connections = self.collection(CONNECTIONS)?;
+        for &h in &gone {
+            for end in [h.low(), h.high()] {
+                let held = state.connections[&h]
+                    .wormhole_in(end)
+                    .and_then(|w| w.sig_id);
+                if let Some(sig_id) = held {
+                    let side = side_of(h, end)?;
+                    self.put_opt(&connections, &format!("{h}/{side}_sig"), None);
+                    let key = SignatureKey {
+                        system_id: end,
+                        sig_id,
+                    };
+                    removed.cleared_claims.push((h, key));
+                }
+            }
+        }
+
+        let (was, fields) = match state.connections.get(&new) {
+            None => (AddedFrom::Absent, None),
+            Some(c) => {
+                let was = match c.removed_at {
+                    Some(mark) => AddedFrom::Removed(mark),
+                    None if holes.contains(&new) => AddedFrom::Shown,
+                    // The pair's bare connection is another hole.
+                    None => return Ok((new, Some(removed))),
+                };
+                (was, Some(self.connection_fields(new)?))
+            }
+        };
+        match &to {
+            Some(key) => {
+                self.name_unknown_system(key, far, at)?;
+            }
+            None if was == AddedFrom::Shown => self.start_afresh(&connections, new, at),
+            None => {
+                self.add_connection_by_id(new, at)?;
+            }
+        }
+        if let Some(key) = far_sig {
+            let side = side_of(new, far)?;
+            let hole = state
+                .signatures
+                .get(&key)
+                .and_then(|s| s.hole_type.as_ref())
+                .map(HoleType::as_str);
+            self.put_opt(
+                &connections,
+                &format!("{new}/{side}_sig"),
+                Some(key.sig_id.as_str()),
+            );
+            self.put_opt(&connections, &format!("{new}/{side}_hole"), hole);
+        }
+        removed.added.push(AddedConnection {
+            connection: new,
+            was,
+            fields,
+            after: self.heads(),
+        });
+        Ok((new, Some(removed)))
+    }
+
     /// Fixes conflicting claim `key` (spec #100 §9.5), in this one edit,
     /// keeping the claim of `keep` (either entry of a hole the view
     /// merges), or with `None` none of them ("Neither (unknown)"). Every
@@ -1429,8 +1607,9 @@ impl MapDocument {
         for added in &removed.added {
             let id = added.connection;
             if present.connections.contains_key(&id) {
-                let mark = added.was.mark(removed.at);
-                self.put(&connections, &removed_at_key(id), mark.0);
+                if let Some(mark) = added.was.mark(removed.at) {
+                    self.put(&connections, &removed_at_key(id), mark.0);
+                }
                 match &added.fields {
                     None => {
                         for side in ["low", "high"] {
@@ -1465,8 +1644,7 @@ impl MapDocument {
                 && then.is_ok_and(|then| {
                     !used_since(&then, before, present, added.system, &added_connections)
                 });
-            if unused {
-                let mark = added.was.mark(removed.at);
+            if unused && let Some(mark) = added.was.mark(removed.at) {
                 self.put(&systems, &removed_at_key(added.system), mark.0);
                 self.create_restore_counter(&systems, added.system);
             }
@@ -2326,17 +2504,13 @@ impl MapDocument {
         self.require_connection(id)?;
         side_of(id, system)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
-        let holes = with_merged_twin(&state, id);
-        if holes.iter().any(|h| {
-            h.founding_signature()
-                .is_some_and(|f| f.system_id == system)
-        }) {
+        if founded_in(&state, id, system).is_some() {
             return Err(EditError::FoundingSide {
                 connection: id,
                 system,
             });
         }
-        Ok(holes)
+        Ok(with_merged_twin(&state, id))
     }
 
     /// Notes on `removed` that a claim it wrote replaced connection `id`'s
@@ -2573,7 +2747,8 @@ impl MapDocument {
     /// it beside the old hole: the founding signature, unless an earlier
     /// undo had made it give that up. A claim on the far end written since
     /// is cleared, and the old one goes back only where no other
-    /// connection, shown or removed, holds it now.
+    /// connection, shown or removed, holds it now; its merged twin isn't
+    /// another.
     fn put_back(
         &mut self,
         id: ConnectionId,
@@ -2602,7 +2777,7 @@ impl MapDocument {
             state
                 .connections
                 .values()
-                .any(|c| c.id != id && holds_claim(&state, c, &key))
+                .any(|c| !same_connection(&state, &c.id, &id) && holds_claim(&state, c, &key))
         };
         let mut writes = Vec::new();
         for field in overwritten_on_readd() {
