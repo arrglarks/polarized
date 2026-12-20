@@ -27,7 +27,7 @@
       </button>
     {/snippet}
     {#snippet children()}
-      <MenuPanel label="Online characters" name="online-panel" width="22rem">
+      <MenuPanel label="Online characters" name="online-panel" width="22rem" takesFocus>
         {#if online.length === 0}
           <p>Nobody is online.</p>
         {:else}
@@ -52,7 +52,7 @@
       </button>
     {/snippet}
     {#snippet children()}
-      <MenuPanel label="Offline characters" name="offline-panel" width="22rem">
+      <MenuPanel label="Offline characters" name="offline-panel" width="22rem" takesFocus>
         {#if offline.length === 0}
           <p>Nobody is offline.</p>
         {:else}

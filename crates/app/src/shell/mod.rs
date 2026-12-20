@@ -772,7 +772,7 @@ impl<S: Sink> Shared<S> {
         let id = member.map_id();
         let mut model = self.model();
         let name = state.meta.name.to_string();
-        let only_roster = self.map_read(&mut model, id, state);
+        let only_roster = self.keep_map(&mut model, id, state);
         let arrived = model.waiting.remove(&id);
         if arrived || model.names.get(&id) != Some(&name) {
             model.names.insert(id, name);
@@ -790,8 +790,9 @@ impl<S: Sink> Shared<S> {
     }
 
     /// Map `id` was read as `state`: keeps it, and wakes the `presence`
-    /// pusher if its roster is new. Says whether that is all that is.
-    fn map_read(&self, model: &mut Model, id: MapId, state: MapState) -> bool {
+    /// pusher if its roster is new. Returns whether the roster
+    /// is all that changed.
+    fn keep_map(&self, model: &mut Model, id: MapId, state: MapState) -> bool {
         let Some(was) = model.maps.get_mut(&id) else {
             model.maps.insert(id, state);
             self.presence_changed.notify_one();
@@ -827,10 +828,10 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
     let mut status = member.status();
     let mut presence = member.presence();
     tokio::spawn(async move {
-        // The map adds its own characters to the roster as soon as it runs,
+        // The member adds its own characters to the roster as soon as it runs,
         // perhaps before its status was watched.
         if let Ok(state) = member.state().await {
-            shared.map_read(&mut shared.model(), member.map_id(), state);
+            shared.keep_map(&mut shared.model(), member.map_id(), state);
         }
         let mut presence_open = true;
         loop {

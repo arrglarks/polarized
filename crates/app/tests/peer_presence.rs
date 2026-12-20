@@ -15,7 +15,7 @@ use polarized_app::topic::{
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
-use polarized_runtime::MemoryNetwork;
+use polarized_runtime::{Installation, MapName, MemoryNetwork};
 use tokio::sync::watch;
 
 const ARR: u64 = 2112625428;
@@ -450,7 +450,7 @@ async fn a_peers_character_stays_offline_after_the_peer_has_gone_and_after_a_res
 }
 
 #[tokio::test]
-async fn a_member_that_leaves_takes_its_characters_off_the_offline_list() {
+async fn a_member_that_leaves_takes_its_characters_off_the_roster() {
     let pair = Pair::new().await;
     pair.log_in(ARR, "Arr Glarks", J123555).await;
     pair.in_b(ARR, "A's character in B", |_| true).await;
@@ -502,4 +502,31 @@ async fn a_change_to_the_roster_alone_doesnt_push_the_map_view() {
     .await;
     pair.a.shutdown().await;
     pair.b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_character_logged_in_already_switched_on_joins_the_roster_at_once() {
+    // A logged-out character keeps its switches, perhaps from before the
+    // map had a roster.
+    let dir = tempfile::tempdir().unwrap();
+    let network = MemoryNetwork::new();
+    let installation = Installation::open(dir.path(), network.transport())
+        .await
+        .unwrap();
+    let name = MapName::new("Chain".into()).unwrap();
+    installation.create_map_for(name, &[ARR]).await.unwrap();
+    installation.shutdown().await.unwrap();
+
+    let sso = FakeSso::start().await;
+    let shell = open(dir.path(), &network, sso_login(&sso)).await;
+    sso.set_character(ARR, FakeCharacter::in_space(J123555));
+    sso.will_log_in(ARR, "Arr Glarks");
+    shell.login_character().await.unwrap();
+    // Not polled yet, so nothing says it is online.
+    eventually("the character to be on the roster", || async {
+        let offline = shell.get_presence().offline;
+        (offline.len() == 1 && offline[0].joined_at.is_some()).then_some(())
+    })
+    .await;
+    shell.shutdown().await;
 }

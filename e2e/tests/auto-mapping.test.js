@@ -51,7 +51,9 @@ appTest("a character's jumps are mapped and the selection follows", "auto-mappin
   await waitForText(browser, list, /Jump Pilot\s+Jita/);
   await app.shot("in-jita");
 
-  // Esc closes the list and gives focus back to its count.
+  // Esc closes the list and gives focus back to its count, also after a
+  // click in the list.
+  await (await list.$(".name")).click();
   await browser.keys("Escape");
   await list.waitForExist({ reverse: true });
   const count = await presenceCount(browser, "online");

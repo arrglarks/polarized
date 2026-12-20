@@ -109,6 +109,10 @@ const CONNECTIONS: &str = "connections";
 const SIGNATURES: &str = "signatures";
 /// What every roster key of the root starts with.
 const ROSTER_PREFIX: &str = "roster/";
+/// Every field of a roster entry: all go when it is taken off.
+const ROSTER_FIELDS: [&str; 2] = [ROSTER_NAME, ROSTER_JOINED_AT];
+const ROSTER_NAME: &str = "name";
+const ROSTER_JOINED_AT: &str = "joined_at";
 /// The field marking a system or connection removed (ADR 0011).
 const REMOVED_AT: &str = "removed_at";
 
@@ -645,8 +649,8 @@ impl MapDocument {
     pub fn add_to_roster(&mut self, entry: &RosterEntry) -> Result<(), EditError> {
         self.require_initialised()?;
         let key = |field| roster_key(&entry.member, entry.character_id, field);
-        self.put_once(&ROOT, &key("name"), entry.name.as_str());
-        self.put_once(&ROOT, &key("joined_at"), entry.joined_at.0);
+        self.put_once(&ROOT, &key(ROSTER_NAME), entry.name.as_str());
+        self.put_once(&ROOT, &key(ROSTER_JOINED_AT), entry.joined_at.0);
         Ok(())
     }
 
@@ -656,7 +660,7 @@ impl MapDocument {
         self.require_initialised()?;
         for entry in self.reader().roster() {
             if entry.member == member {
-                for field in ["name", "joined_at"] {
+                for field in ROSTER_FIELDS {
                     self.put_opt(&ROOT, &roster_key(member, entry.character_id, field), None);
                 }
             }
@@ -2911,9 +2915,9 @@ fn read_roster_entry(entity: &str, fields: &Fields) -> Option<RosterEntry> {
     let (member, character_id) = entity.rsplit_once('/')?;
     Some(RosterEntry {
         character_id: character_id.parse().ok()?,
-        name: text(fields, "name")?.to_owned(),
+        name: text(fields, ROSTER_NAME)?.to_owned(),
         member: member.to_owned(),
-        joined_at: Timestamp(int(fields, "joined_at")?),
+        joined_at: Timestamp(int(fields, ROSTER_JOINED_AT)?),
     })
 }
 
