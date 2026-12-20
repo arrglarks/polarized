@@ -1,0 +1,11 @@
+# The roster is part of the map; presence stays out of it
+
+Every member should see who a map's data is shared with, including characters whose member is offline or hasn't been heard from in days ([#392](https://github.com/arrglarks/polarized/issues/392)). Presence can't show that: it is in memory only, and a peer's characters are dropped 10 minutes after its last snapshot. So the map's document gets a **roster**: one entry per character switched on in the map, holding the character's ID and name, the member it belongs to (that member's onion address for this map), and when it joined. We considered keeping the roster on each member's own machine, filled from the presence it has seen. That keeps presence-like data out of the map, but a member who joins later never learns who was there before, which defeats the purpose.
+
+## Consequences
+
+- **Facts are recorded once, as ADR 0002 requires.** An entry is written when the character is first switched on in the map, and never updated after that. Online state, "last seen", system and ship stay in presence. Anything shown about a character's recent activity comes from this machine's memory, never from the document.
+- **A member writes only its own entries.** Another member's characters are never added from its presence. Edits aren't signed (ADR 0004), so a dishonest member can write entries that aren't true. We accept that, as we do for every other edit.
+- **Entries leave only with their member.** Switching a character off or logging it out keeps its entry, because the member still receives the map. A member removes its own entries before it leaves. A revocation leaves the revoked member's entries out of the new map, and a re-base carries the roster over. A member that disappears without leaving stays on the roster.
+- **Onion addresses are per map (ADR 0003)**, so the member recorded on an entry doesn't link one installation's memberships across maps.
+- **Existing maps have no roster.** It fills up as each member's upgraded app adds its characters. Older apps sync the new data without reading it. The entries must not hang off a single root object that each member creates lazily, because objects created independently conflict and the losing edits vanish (ADR 0002).
