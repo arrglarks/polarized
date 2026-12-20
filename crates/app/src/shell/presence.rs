@@ -99,6 +99,16 @@ impl<S: Sink> Shared<S> {
                     moved = true;
                 }
             }
+            for c in list.iter().filter(|c| c.status == CharacterStatus::Ok) {
+                if !model.heard.get(&c.id).is_some_and(|h| h.presence.online) {
+                    continue;
+                }
+                for member in self.installation.members() {
+                    if member.is_switched_on(c.id) {
+                        model.saw(member.map_id(), c.id, timestamp(at));
+                    }
+                }
+            }
             if polled.changed {
                 self.push_characters(&model);
             }
@@ -138,14 +148,30 @@ impl<S: Sink> Shared<S> {
         self.presence_changed.notify_one();
     }
 
+    /// The peers' characters in `member`'s map may have changed: notes which
+    /// are online, and wakes the `presence` pusher.
+    pub(super) fn peer_presence_changed(&self, member: &Member) {
+        {
+            let mut model = self.model();
+            for peer in member.presence().borrow().iter() {
+                if peer.character.online {
+                    let id = peer.character.character_id;
+                    model.saw(member.map_id(), id, peer.last_heard_at);
+                }
+            }
+        }
+        self.presence_changed.notify_one();
+    }
+
     /// The `presence` topic for `model`'s active map: our characters that
     /// are switched on for it and have been polled, and the characters its
-    /// peers share, by name.
+    /// peers share, by name; and who isn't online.
     pub(super) fn presence_topic(&self, model: &Model) -> topic::Presence {
         let Some(member) = model.active.and_then(|id| self.installation.member(id)) else {
             return topic::Presence {
                 map_id: None,
                 characters: Vec::new(),
+                offline: Vec::new(),
             };
         };
         let mut characters: Vec<PresenceEntry> = self
@@ -204,6 +230,7 @@ impl<S: Sink> Shared<S> {
         characters.sort_by_cached_key(|e| (e.name.to_lowercase(), e.character_id.0));
         topic::Presence {
             map_id: Some(member.map_id().into()),
+            offline: model.offline(member.map_id(), &characters),
             characters,
         }
     }
@@ -257,6 +284,48 @@ impl<S: Sink> Shared<S> {
             Some(Selection::Cleared) => None,
             None => self.followed(model, member).map(|(_, system)| system),
         }
+    }
+}
+
+impl Model {
+    /// Character `id` was online in map `map` at `at`.
+    fn saw(&mut self, map: MapId, id: u64, at: Timestamp) {
+        let last = self.last_seen.entry((map, id)).or_insert(at);
+        *last = at.max(*last);
+    }
+
+    /// Who isn't online in map `map`, whose presence is `characters`, by
+    /// name: its roster, and the characters reported offline.
+    fn offline(&self, map: MapId, characters: &[PresenceEntry]) -> Vec<OfflineCharacter> {
+        let online: BTreeSet<u64> = characters
+            .iter()
+            .filter(|c| c.online)
+            .map(|c| c.character_id.0)
+            .collect();
+        let roster = self.maps.get(&map).into_iter().flat_map(|m| &m.roster);
+        // Presence first: its names are current, the roster's are from when
+        // the character joined.
+        let reported = characters
+            .iter()
+            .map(|c| (c.character_id.0, &c.name, None))
+            .chain(roster.map(|e| (e.character_id, &e.name, Some(UtcMillis(e.joined_at.0)))));
+        let mut offline: BTreeMap<u64, OfflineCharacter> = BTreeMap::new();
+        for (id, name, joined_at) in reported.filter(|(id, ..)| !online.contains(id)) {
+            let entry = offline.entry(id).or_insert_with(|| OfflineCharacter {
+                character_id: CharacterId(id),
+                name: name.clone(),
+                joined_at,
+                last_seen_at: self.last_seen.get(&(map, id)).map(|at| UtcMillis(at.0)),
+            });
+            // Two members' character: it joined with the first.
+            entry.joined_at = match (entry.joined_at, joined_at) {
+                (Some(a), Some(b)) => Some(UtcMillis(a.0.min(b.0))),
+                (a, b) => a.or(b),
+            };
+        }
+        let mut offline: Vec<_> = offline.into_values().collect();
+        offline.sort_by_cached_key(|c| (c.name.to_lowercase(), c.character_id.0));
+        offline
     }
 }
 

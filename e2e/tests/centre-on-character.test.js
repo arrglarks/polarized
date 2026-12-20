@@ -14,6 +14,7 @@ import {
   switchTo,
   viewport,
   waitForCard,
+  waitForPresenceCount,
   waitForSwitcher,
   waitForText,
 } from "../lib/ui.js";
@@ -38,8 +39,7 @@ appTest("the centre button pans to the followed character", "centre-on-character
 
   // In Jita, which isn't shown: nothing to centre on.
   const button = await browser.$(".svelte-flow__controls .centre-on-character");
-  await (await browser.$("ul[aria-label='Characters not on the map']"))
-    .waitForDisplayed({ timeout: 20000, timeoutMsg: "no presence from ESI" });
+  await waitForPresenceCount(browser, "online", 1);
   assert.equal(await button.getAttribute("aria-disabled"), "true");
   assert.equal(await button.getAttribute("title"), "No character to follow on this map");
   const before = await viewport(browser);

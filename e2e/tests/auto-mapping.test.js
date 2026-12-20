@@ -10,7 +10,10 @@ import {
   createMap,
   fitView,
   openCharacters,
+  openPresence,
+  presenceCount,
   waitForCard,
+  waitForPresenceCount,
   waitForText,
 } from "../lib/ui.js";
 
@@ -41,11 +44,28 @@ appTest("a character's jumps are mapped and the selection follows", "auto-mappin
   await waitForText(browser, panel, /Jump Pilot\s+Logged in/);
   await (await browser.$("//button[starts-with(normalize-space(.), 'Characters')]")).click();
 
-  // Jita isn't on the map, so the character is listed above it.
-  const elsewhere = await browser.$("ul[aria-label='Characters not on the map']");
-  await elsewhere.waitForDisplayed({ timeout: 20000, timeoutMsg: "no presence from ESI" });
-  await waitForText(browser, elsewhere, /Jump Pilot\s+Jita/);
+  // Jita isn't on the map, so the character shows only in the online list.
+  await waitForPresenceCount(browser, "online", 1);
+  await waitForPresenceCount(browser, "offline", 0);
+  let list = await openPresence(browser, "online");
+  await waitForText(browser, list, /Jump Pilot\s+Jita/);
   await app.shot("in-jita");
+
+  // Esc closes the list and gives focus back to its count, also after a
+  // click in the list.
+  await (await list.$(".name")).click();
+  await browser.keys("Escape");
+  await list.waitForExist({ reverse: true });
+  const count = await presenceCount(browser, "online");
+  assert.equal(await count.isFocused(), true, "Esc returns focus to the count");
+
+  // Opening the other list closes it too, as does a click outside.
+  await openPresence(browser, "online");
+  list = await openPresence(browser, "offline");
+  await waitForText(browser, list, /Nobody is offline/);
+  assert.equal(await (await browser.$(".online-panel")).isExisting(), false);
+  await (await browser.$("header")).click();
+  await list.waitForExist({ reverse: true });
 
   // A jump into J-space maps the hole.
   await app.eve.putCharacter(PILOT, J214534);
@@ -55,7 +75,8 @@ appTest("a character's jumps are mapped and the selection follows", "auto-mappin
   });
   await waitForCard(browser, JITA);
   await waitForPilotOn(browser, J214534, "J214534", NAME);
-  assert.equal(await elsewhere.isExisting(), false, "the character is on the map now");
+  // On a card now, it still counts as online.
+  await waitForPresenceCount(browser, "online", 1);
   await fitView(browser);
   await app.shot("jumped-into-j214534");
 

@@ -377,7 +377,9 @@ impl<S: Sink> Shell<S> {
             .or_else(|| maps.iter().position(|m| m.policy().is_none()));
         for (i, member) in maps.iter().enumerate() {
             let on = Some(i) == keep;
-            if member.is_switched_on(character) != on {
+            // Written even if it is already on: that puts it on the roster
+            // (ADR 0017), now that it has a name.
+            if on || member.is_switched_on(character) {
                 // Through the one switch path, so a gated map's live peers
                 // hear of it (`GateForget`).
                 self.shared.set_switch(member, character, on).await?;

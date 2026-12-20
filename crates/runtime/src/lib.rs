@@ -72,8 +72,17 @@
 //!   [`Status::Synced`]; [`Member::peers`] has the current picture. A peer
 //!   on another epoch is only reported as refused.
 //! - [`Installation::leave`] stops the map, takes its onion service down,
-//!   asks the transport to forget it and deletes `maps/<map_id>/`. Nothing is
-//!   announced to the other members, apart from an empty presence snapshot.
+//!   asks the transport to forget it and deletes `maps/<map_id>/`. The
+//!   connected members hear of it only through the roster, which it takes
+//!   its characters off first, and an empty presence snapshot.
+//!
+//! # Roster
+//!
+//! The map lists every character switched on in it ([`RosterEntry`], ADR
+//! 0017). Each member adds its own, named as in [`Installation::characters`],
+//! the first time [`Member::set_switch`] switches them on, and on start any
+//! that are missing. That needs its onion address, so it waits for the map's
+//! service, and a map opened [`Offline`] gets no entries.
 //!
 //! # Gated maps
 //!
@@ -145,6 +154,7 @@ mod member;
 mod network;
 mod offline;
 mod presence;
+mod roster;
 mod unix_millis;
 
 #[cfg(feature = "fixtures")]
@@ -168,15 +178,16 @@ pub use polarized_core::{
     InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, Listings, MapId,
     MapName, MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade, Narrowing,
     PairFacts, PasteScope, Possible, Provenance, Removal, Removed, Repoint, Report, ReportWritten,
-    Resolved, Retire, Retirement, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size,
-    Skip, SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, Wormhole,
-    cascade_removal, cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by,
-    classify, conflict_cascade, conflict_losers, connection_size, end_candidates, entry_of,
-    estimate, eve_scout_actor, founded_on, hole_type_class, hole_type_matches, import_on,
-    is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, looks_like_scanner_paste,
-    merged_connection, merged_twin, missing_cascade, narrow, narrow_connection, narrow_signature,
-    open_connections, pair_info, repoint_cascade, signature_cascade, signature_estimate,
-    signature_expires_at, sparing_signatures, unknown_systems,
+    Resolved, Retire, Retirement, RosterEntry, ScanGroup, SigId, Signature, SignatureGroup,
+    SignatureKey, Size, Skip, SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp,
+    Unpinned, Wormhole, cascade_removal, cascade_removal_from, check_lead_to, claim_suggestions,
+    claimants, claimed_by, classify, conflict_cascade, conflict_losers, connection_size,
+    end_candidates, entry_of, estimate, eve_scout_actor, founded_on, hole_type_class,
+    hole_type_matches, import_on, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates,
+    looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
+    narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade,
+    signature_cascade, signature_estimate, signature_expires_at, sparing_signatures,
+    unknown_systems,
 };
 pub use polarized_net::{
     BoxFuture, BoxedStream, CharacterPresence, GateReason, Invite, InviteError, Listener, Location,
@@ -190,6 +201,10 @@ pub use presence::{
 
 /// How long [`Installation::shutdown`] waits for every map to stop.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long [`Installation::leave`] waits for the connected peers to get the
+/// roster without this member's characters: a few round trips over Tor.
+pub const LEAVE_ROSTER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One copy of the app on one machine, with its own data directory, running
 /// every map it belongs to.
@@ -220,12 +235,14 @@ struct State {
     members: BTreeMap<MapId, Running>,
 }
 
-/// A running map: its actor and its network task.
+/// A running map: its actor, its network task and its roster task.
 #[derive(Debug)]
 struct Running {
     member: Member,
     task: JoinHandle<Result<(), StoreError>>,
     network: JoinHandle<()>,
+    /// Adds this member's characters to the roster; stops with the network.
+    roster: JoinHandle<()>,
     /// Tells the network side to stop.
     closing: tokio::sync::watch::Sender<bool>,
     nickname: String,
@@ -297,16 +314,17 @@ impl Installation {
         .await
         .expect("opening the data directory panicked")?;
 
+        let dir = Arc::new(dir);
         let members = maps
             .into_iter()
             .map(|(doc, files)| {
-                let running = start(doc, files, &transport, &gate);
+                let running = start(doc, files, &dir, &transport, &gate);
                 (running.member.map_id(), running)
             })
             .collect();
         Ok(Self {
             state: Mutex::new(State {
-                data_dir: Some(Arc::new(dir)),
+                data_dir: Some(dir),
                 record_at_shutdown: InstallationRecord::default(),
                 members,
             }),
@@ -449,10 +467,11 @@ impl Installation {
             gate_drops: Default::default(),
         };
         let snapshot = doc.save();
-        let files = tokio::task::spawn_blocking(move || dir.create_map(&record, &snapshot))
+        let data_dir = dir.clone();
+        let files = tokio::task::spawn_blocking(move || data_dir.create_map(&record, &snapshot))
             .await
             .expect("creating a map panicked")?;
-        self.register(doc, files)
+        self.register(doc, files, dir)
             .await
             .ok_or(CreateMapError::ShutDown)
     }
@@ -506,17 +525,26 @@ impl Installation {
             gate_drops: Default::default(),
         };
         let doc = member::not_yet_arrived(&record);
-        let files = tokio::task::spawn_blocking(move || dir.join_map(&record))
+        let data_dir = dir.clone();
+        let files = tokio::task::spawn_blocking(move || data_dir.join_map(&record))
             .await
             .expect("joining a map panicked")?;
-        self.register(doc, files).await.ok_or(JoinError::ShutDown)
+        self.register(doc, files, dir)
+            .await
+            .ok_or(JoinError::ShutDown)
     }
 
     /// Starts a new map's member and network and adds it to the running
     /// maps. `None` if the installation shut down meanwhile; the map is on
     /// disk and starts with the next open.
-    async fn register(&self, doc: MapDocument, files: MapFiles) -> Option<Member> {
-        let running = start(doc, files, &self.transport, &self.gate);
+    async fn register(
+        &self,
+        doc: MapDocument,
+        files: MapFiles,
+        dir: Arc<DataDir>,
+    ) -> Option<Member> {
+        let running = start(doc, files, &dir, &self.transport, &self.gate);
+        drop(dir);
         let member = running.member.clone();
         let shut_down = {
             let mut state = self.lock();
@@ -539,8 +567,13 @@ impl Installation {
     /// Leaves the map `map_id`: stops its member (later calls on it fail with
     /// [`MemberError::Stopped`]), takes its onion service down, asks the
     /// transport to forget it, and deletes `maps/<map_id>/` with everything
-    /// in it. Nothing is announced to the other members; they find this
-    /// member unreachable.
+    /// in it.
+    ///
+    /// First it takes this member's characters off the roster (ADR 0017),
+    /// waiting at most [`LEAVE_ROSTER_TIMEOUT`] for the connected peers to
+    /// get that. Nothing else is announced to the other members; they find
+    /// this member unreachable. With no peer connected, its characters stay
+    /// on their roster.
     pub async fn leave(&self, map_id: MapId) -> Result<(), LeaveError> {
         let mut running = {
             let mut state = self.lock();
@@ -552,6 +585,11 @@ impl Installation {
                 .remove(&map_id)
                 .ok_or(LeaveError::UnknownMap)?
         };
+        // Stopped first, so it can't add the characters again.
+        running.roster.abort();
+        let _ = (&mut running.roster).await;
+        let deadline = tokio::time::Instant::now() + LEAVE_ROSTER_TIMEOUT;
+        running.member.leave_roster(deadline).await;
         running.stop_network(goodbye_deadline()).await;
         let files = running.member.leave().await;
         let _ = (&mut running.task).await;
@@ -618,10 +656,11 @@ impl Installation {
     }
 }
 
-/// Starts a map's actor and its network task.
+/// Starts a map's actor, its network task and its roster task.
 fn start(
     doc: MapDocument,
     files: MapFiles,
+    dir: &Arc<DataDir>,
     transport: &Arc<dyn Transport>,
     gate: &Arc<dyn GateServices>,
 ) -> Running {
@@ -636,6 +675,8 @@ fn start(
         gate::MapGate::new(gate.clone(), policy, map_dir, member.affiliation_cache())
     });
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
+    let roster = roster::keep_roster(member.clone(), Arc::downgrade(dir), closing_rx.clone());
+    let roster = tokio::spawn(roster);
     let network = network::Network {
         map_id,
         nickname: nickname.clone(),
@@ -650,6 +691,7 @@ fn start(
         member,
         task,
         network,
+        roster,
         closing,
         nickname,
     }

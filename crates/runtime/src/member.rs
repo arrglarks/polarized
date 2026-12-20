@@ -10,10 +10,10 @@ use polarized_core::{
     AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
     EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, Homes, ImportPlan, LastHome, LedTo,
     Listings, MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope,
-    PeerSyncState, Removal, Removed, Repoint, ReportWritten, Retirement, ScanGroup, SigId,
-    Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses, SystemId,
-    TargetClass, Timestamp, Unpinned, cascade_removal, merge, missing_cascade, parse_scan,
-    should_map_jump, signature_cascade,
+    PeerSyncState, Removal, Removed, Repoint, ReportWritten, Retirement, RosterEntry, ScanGroup,
+    SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses,
+    SystemId, TargetClass, Timestamp, Unpinned, cascade_removal, merge, missing_cascade,
+    parse_scan, should_map_jump, signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES, MapSecret,
@@ -631,6 +631,60 @@ impl Member {
         at: Timestamp,
     ) -> Result<Vec<Retirement>, MemberError> {
         self.edit(move |doc| doc.set_eve_scout_import(on, at)).await
+    }
+
+    /// Puts this member's characters on the roster, in one edit: see
+    /// [`MapDocument::add_to_roster`].
+    pub(crate) async fn add_to_roster(&self, entries: Vec<RosterEntry>) -> Result<(), MemberError> {
+        self.edit(move |doc| entries.iter().try_for_each(|e| doc.add_to_roster(e)))
+            .await
+    }
+
+    /// This member is leaving: takes its characters off the roster (ADR
+    /// 0017), and waits until every connected peer has that, or until
+    /// `deadline`. Best effort: with no peer connected, nobody hears of it.
+    pub(crate) async fn leave_roster(&self, deadline: tokio::time::Instant) {
+        // Without an address it has written nothing this run, and has no
+        // peer to tell.
+        let Some(me) = self.net.own_addr.borrow().clone() else {
+            return;
+        };
+        let mut status = self.status();
+        let removed = self
+            .edit(move |doc| {
+                let before = doc.heads();
+                doc.remove_from_roster(me.as_str())?;
+                let after = doc.heads();
+                Ok((after != before).then_some(after))
+            })
+            .await;
+        let Ok(Some(removed)) = removed else {
+            return;
+        };
+        let mut waiting: BTreeSet<OnionAddr> = self
+            .peers()
+            .into_iter()
+            .filter(|(_, p)| p.state == PeerState::Connected)
+            .map(|(addr, _)| addr)
+            .collect();
+        let told = async {
+            // A `Synced` from before the removal says nothing about it.
+            let mut written = false;
+            while !waiting.is_empty() {
+                match status.recv().await {
+                    Ok(Status::Changed { heads }) => written |= heads == removed,
+                    Ok(Status::Synced { peer, .. }) if written => {
+                        waiting.remove(&peer);
+                    }
+                    Ok(Status::Peer { peer, state }) if state != PeerState::Connected => {
+                        waiting.remove(&peer);
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        };
+        let _ = tokio::time::timeout_at(deadline, told).await;
     }
 
     /// Renames the map for every member.
@@ -1334,6 +1388,11 @@ impl Member {
     /// map until its first peer accepts it.
     pub fn epoch(&self) -> Option<Epoch> {
         *self.net.epoch.borrow()
+    }
+
+    /// This member's onion address, once its service is up.
+    pub(crate) fn own_addr(&self) -> watch::Receiver<Option<OnionAddr>> {
+        self.net.own_addr.subscribe()
     }
 
     pub(crate) fn own_presence(&self) -> watch::Receiver<Vec<CharacterPresence>> {

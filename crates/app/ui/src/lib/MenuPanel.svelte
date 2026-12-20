@@ -11,6 +11,7 @@
     label,
     name,
     width = "26rem",
+    takesFocus = false,
     children,
   }: {
     /** The region's accessible name. */
@@ -18,14 +19,20 @@
     /** Which menu it is, as a class: "map-panel". */
     name: string;
     width?: string;
+    /** A click on its text focuses the panel, so Esc still closes the menu.
+     * For a panel with nothing in it to focus. */
+    takesFocus?: boolean;
     children: Snippet;
   } = $props();
 </script>
 
+<!-- Only ever -1: focused by a click or from code, never by Tab. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
   class="menu-panel {name}"
   role="region"
   aria-label={label}
+  tabindex={takesFocus ? -1 : undefined}
   style:width
   style:top="calc(100% + {GAP}px)"
   style:max-width="calc(100vw - {2 * MARGIN}px)"

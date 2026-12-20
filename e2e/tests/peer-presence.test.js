@@ -1,7 +1,8 @@
 // #55: peers' characters on the map. Two apps on the local test network
 // (never Tor) share a map; A's character, polled from A's fake EVE, shows on
 // the system cards in B, moves, goes when switched off, goes stale when A's
-// connection drops, and goes at once when A quits.
+// connection drops, and goes at once when A quits. Off the cards, it stays
+// in B's offline count (#392): it is on the map's roster.
 
 import { sharedTest } from "../lib/harness.js";
 import {
@@ -14,7 +15,9 @@ import {
   openCharacters,
   openJoin,
   openMapMenu,
+  openPresence,
   waitForNotice,
+  waitForPresenceCount,
   waitForSwitcher,
   waitForSyncedCard,
   waitForText,
@@ -89,19 +92,22 @@ async function waitForPilotOn(browser, systemId, timeout = 30000) {
   return line;
 }
 
-/** Waits until the pilot is nowhere in B: on no card and not in the list. */
+/** Waits until the pilot is on no card in B, and offline in its toolbar:
+ * on the map's roster, but not online. */
 async function waitForPilotGone(browser, timeout, what) {
   await browser.waitUntil(
     async () =>
       browser.execute(
         (name) =>
-          ![...document.querySelectorAll(".characters .character, .presence-list .name")].some(
+          ![...document.querySelectorAll(".characters .character")].some(
             (el) => el.textContent.trim() === name,
           ),
         NAME,
       ),
     { timeout, timeoutMsg: what },
   );
+  await waitForPresenceCount(browser, "online", 0, timeout);
+  await waitForPresenceCount(browser, "offline", 1, timeout);
 }
 
 sharedTest("a peer's character shows on the map, moves, goes stale and goes", "peer-presence", async (a, b) => {
@@ -113,6 +119,8 @@ sharedTest("a peer's character shows on the map, moves, goes stale and goes", "p
   await logIn(a);
   let line = await waitForPilotOn(bb, J214534);
   assert.equal(await line.getAttribute("class").then((c) => c.includes("stale")), false);
+  await waitForPresenceCount(bb, "online", 1);
+  await waitForPresenceCount(bb, "offline", 0);
   await b.shot("peer-on-card");
 
   // It jumps on; A maps the hole, which syncs to B, and the character moves.
@@ -140,7 +148,14 @@ sharedTest("a peer's character shows on the map, moves, goes stale and goes", "p
   });
   const age = await bb.execute((el) => el.querySelector(".age")?.textContent.trim(), line);
   assert.match(age ?? "", /^(just now|\d+ min ago)$/);
+  // Stale, it still counts as online, greyed out in the list too.
+  await waitForPresenceCount(bb, "online", 1);
+  const online = await openPresence(bb, "online");
+  await waitForText(bb, online, new RegExp(`${NAME}\\s+J120335.*last heard`, "s"));
+  assert.equal(await (await online.$("li.stale")).isExisting(), true, "greyed out");
   await b.shot("peer-stale");
+  await bb.keys("Escape");
+  await online.waitForExist({ reverse: true });
 
   // A comes back and logs the character in again (its login was in memory):
   // fresh again in B.
@@ -159,5 +174,9 @@ sharedTest("a peer's character shows on the map, moves, goes stale and goes", "p
   await a.quit();
   await waitForPilotGone(bb, 5000, "A quit but its character stayed in B");
   assert.ok(Date.now() - quitting < 15000);
+
+  // Who it was, when it joined and when B last saw it stay in the list.
+  const offline = await openPresence(bb, "offline");
+  await waitForText(bb, offline, new RegExp(`${NAME}\\s+joined .+, last seen`));
   await b.shot("peer-quit");
 });

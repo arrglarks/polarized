@@ -83,8 +83,9 @@ use crate::error::{CommandError, ErrorKind};
 use crate::gate_services::AppGate;
 use crate::map_view;
 use crate::topic::{
-    self, CharacterEntry, CharacterId, HoleTypeEnd, MapEntry, MapSwitch, Notice, PolicyIds,
-    PossibleHoleType, PresenceEntry, SwitchOutcome, SystemHit, TorState, UiMapId, UtcMillis,
+    self, CharacterEntry, CharacterId, HoleTypeEnd, MapEntry, MapSwitch, Notice, OfflineCharacter,
+    PolicyIds, PossibleHoleType, PresenceEntry, SwitchOutcome, SystemHit, TorState, UiMapId,
+    UtcMillis,
 };
 
 /// How often [`Shell::start_polling`] polls ESI. Each poll asks only what
@@ -216,6 +217,12 @@ struct Model {
     /// more recent.
     last_jump: BTreeMap<u64, u64>,
     jumps_seen: u64,
+    /// Each map as last read, for its roster (ADR 0017) and to tell what a
+    /// change to it changed.
+    maps: BTreeMap<MapId, MapState>,
+    /// When each character was last seen online in each map, ours or a
+    /// peer's. In memory only: it never goes in the map (ADR 0017).
+    last_seen: BTreeMap<(MapId, u64), Timestamp>,
     /// The `presence` topic as last pushed.
     pushed_presence: Option<topic::Presence>,
     /// Signatures a paste didn't contain, offered for removal, by map and
@@ -347,6 +354,7 @@ impl<S: Sink> Shell<S> {
                     model
                         .names
                         .insert(member.map_id(), state.meta.name.to_string());
+                    model.maps.insert(member.map_id(), state);
                 }
                 // A joined map that hasn't arrived. Its invite's name isn't
                 // kept, so it is shown under its ID until it arrives.
@@ -764,6 +772,7 @@ impl<S: Sink> Shared<S> {
         let id = member.map_id();
         let mut model = self.model();
         let name = state.meta.name.to_string();
+        let only_roster = self.keep_map(&mut model, id, state);
         let arrived = model.waiting.remove(&id);
         if arrived || model.names.get(&id) != Some(&name) {
             model.names.insert(id, name);
@@ -773,9 +782,30 @@ impl<S: Sink> Shared<S> {
                 self.push_characters(&model);
             }
         }
-        if model.active == Some(id) {
+        // The view doesn't show the roster, and the UI lays the map out on
+        // every push of it.
+        if model.active == Some(id) && (arrived || !only_roster) {
             self.view_changed.notify_one();
         }
+    }
+
+    /// Map `id` was read as `state`: keeps it, and wakes the `presence`
+    /// pusher if its roster is new. Returns whether the roster
+    /// is all that changed.
+    fn keep_map(&self, model: &mut Model, id: MapId, state: MapState) -> bool {
+        let Some(was) = model.maps.get_mut(&id) else {
+            model.maps.insert(id, state);
+            self.presence_changed.notify_one();
+            return false;
+        };
+        let roster_was = std::mem::replace(&mut was.roster, state.roster.clone());
+        let new_roster = roster_was != state.roster;
+        let only_roster = new_roster && *was == state;
+        *was = state;
+        if new_roster {
+            self.presence_changed.notify_one();
+        }
+        only_roster
     }
 }
 
@@ -798,6 +828,11 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
     let mut status = member.status();
     let mut presence = member.presence();
     tokio::spawn(async move {
+        // The member adds its own characters to the roster as soon as it runs,
+        // perhaps before its status was watched.
+        if let Ok(state) = member.state().await {
+            shared.keep_map(&mut shared.model(), member.map_id(), state);
+        }
         let mut presence_open = true;
         loop {
             let received = tokio::select! {
@@ -805,7 +840,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                 changed = presence.changed(), if presence_open => {
                     match changed {
                         // The pusher compares with what it last pushed.
-                        Ok(()) => shared.presence_changed.notify_one(),
+                        Ok(()) => shared.peer_presence_changed(&member),
                         Err(_) => presence_open = false,
                     }
                     continue;

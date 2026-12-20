@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { PresenceEntry } from "./bindings";
-import { placePresence, shipText, staleText } from "./presence";
+import type { OfflineCharacter, Presence, PresenceEntry } from "./bindings";
+import { offlineText, placePresence, shipText, staleText } from "./presence";
 
 const now = 1_800_000_000_000;
 
@@ -20,33 +20,72 @@ function entry(over: Partial<PresenceEntry>): PresenceEntry {
   };
 }
 
+function offline(over: Partial<OfflineCharacter>): OfflineCharacter {
+  return { character_id: 9, name: "Off Line", joined_at: now, last_seen_at: null, ...over };
+}
+
+function topic(characters: PresenceEntry[], offline: OfflineCharacter[] = []): Presence {
+  return { map_id: "00", characters, offline };
+}
+
 describe("placePresence", () => {
   test("puts an online character in a shown system on that system's card", () => {
     const arr = entry({});
-    const placed = placePresence([arr], [31000709, 31000007]);
+    const placed = placePresence(topic([arr]), [31000709, 31000007]);
     expect(placed.onCards.get(31000709)).toEqual([arr]);
-    expect(placed.list).toEqual([]);
   });
 
-  test("lists a character in a system the map doesn't show", () => {
-    const arr = entry({ system_id: 30000142 });
-    const placed = placePresence([arr], [31000709]);
-    expect(placed.onCards.size).toBe(0);
-    expect(placed.list).toEqual([arr]);
+  test("lists every online character, on a card or not", () => {
+    const onCard = entry({ character_id: 1 });
+    const elsewhere = entry({ character_id: 2, system_id: 30000142 });
+    const nowhere = entry({ character_id: 3, system_id: null, system_name: null });
+    const placed = placePresence(topic([onCard, elsewhere, nowhere]), [31000709]);
+    expect([...placed.onCards.keys()]).toEqual([31000709]);
+    expect(placed.online).toEqual([onCard, elsewhere, nowhere]);
   });
 
-  test("lists offline characters and characters whose system isn't known", () => {
-    const offline = entry({ character_id: 1, online: false });
-    const nowhere = entry({ character_id: 2, system_id: null, system_name: null });
-    const placed = placePresence([offline, nowhere], [31000709]);
-    expect(placed.onCards.size).toBe(0);
-    expect(placed.list).toEqual([offline, nowhere]);
+  test("a stale character counts under what it last reported", () => {
+    const on = entry({ character_id: 1, stale: true });
+    const off = entry({ character_id: 2, stale: true, online: false });
+    const placed = placePresence(topic([on, off], [offline({ character_id: 2 })]), [31000709]);
+    expect(placed.online).toEqual([on]);
+    expect(placed.offline.map((c) => [c.character_id, c.reported])).toEqual([[2, off]]);
+  });
+
+  test("lists an offline character nobody reports", () => {
+    const gone = offline({});
+    const placed = placePresence(topic([], [gone]), [31000709]);
+    expect(placed.online).toEqual([]);
+    expect(placed.offline).toEqual([{ ...gone, reported: null }]);
   });
 
   test("keeps several characters on one card in topic order", () => {
     const a = entry({ character_id: 1, name: "A" });
     const b = entry({ character_id: 2, name: "B" });
-    expect(placePresence([a, b], [31000709]).onCards.get(31000709)).toEqual([a, b]);
+    expect(placePresence(topic([a, b]), [31000709]).onCards.get(31000709)).toEqual([a, b]);
+  });
+
+  test("shows nobody before the topic has arrived", () => {
+    const placed = placePresence(null, [31000709]);
+    expect([placed.onCards.size, placed.online, placed.offline]).toEqual([0, [], []]);
+  });
+});
+
+describe("offlineText", () => {
+  const joined = new Date(now).toLocaleDateString();
+
+  test("says when the character joined, and when it was last seen if it was", () => {
+    expect(offlineText(offline({}), now)).toBe(`joined ${joined}`);
+    expect(offlineText(offline({ last_seen_at: now - 180_000 }), now)).toBe(
+      `joined ${joined}, last seen 3 min ago`,
+    );
+  });
+
+  test("leaves out the date of a character that isn't on the roster", () => {
+    expect(offlineText(offline({ joined_at: null }), now)).toBe("");
+    expect(offlineText(offline({ joined_at: null, last_seen_at: now }), now)).toBe(
+      "last seen just now",
+    );
   });
 });
 
