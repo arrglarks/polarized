@@ -210,6 +210,10 @@ _Avoid_: Login, authentication (when meaning this exchange specifically)
 Which character is where, in which ship, and whether online. It is short-lived and never part of the map. Presence from a member that hasn't been heard from recently is stale: still shown, marked with its age, until it is dropped.
 _Avoid_: Location (when meaning the shared, live state)
 
+**Roster**:
+Every character that has been switched on in a map, with the member it belongs to and when it joined. It is part of the map, so every member sees who the map is shared with, and a member's characters leave it only when that member leaves the map or is revoked.
+_Avoid_: Member list, character list, offline list
+
 **Layout**:
 Where each system sits in the map view. It is worked out automatically from the map, comes out the same for every member, and is never part of the map.
 _Avoid_: Positions (when meaning something members set or share)
