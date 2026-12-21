@@ -50,3 +50,7 @@ In a gated map, a peer becomes a known peer only once it **passes the gate**, so
 
 - ADR 0006 is amended: invite v2 and `proto_version` 2 mean a gated map, and revocation takes a later version.
 - Revocation (moving members to a new map with the document carried over) is its own effort. Gating relies only on the rule that changing the policy means moving to a new map.
+
+## Amendment: the ACL narrows the access policy (ADR 0018)
+
+A gated map can also have an **ACL** of the characters it admits. When it has one, a gate character must be on the ACL as well as in the access policy. The ACL can be changed without moving to a new map, because the owner and managers sign it with keys this ADR rejected for the policy itself. The access policy stays fixed and part of the map's identity. A character taken off the ACL is refused with `NotAdmitted`, at once and with no ESI lookup, and it is forgotten right away, without the hourly redial and the 7 days. See ADR 0018 ([#393](https://github.com/arrglarks/polarized/issues/393)).
