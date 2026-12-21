@@ -445,7 +445,8 @@ impl Member {
     /// Hands ownership over to `to`, which must be a current manager, as
     /// the owner: signs the next link of the ownership chain. It carries
     /// this member's own managers list, signed first from the managers in
-    /// force if it has none of its own.
+    /// force if it has none of its own, and the ACL in force, which stays in
+    /// force after the handover until a newer one supersedes it.
     pub async fn hand_over(&self, to: SigningPublicKey) -> Result<(), SignError> {
         self.sign(|roles, key| {
             let me = key.public();
