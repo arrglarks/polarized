@@ -2098,6 +2098,43 @@ async fn taking_characters_off_the_acl_mid_session_drops_them_then_the_peer_whic
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_peer_off_the_acl_that_hangs_up_before_its_gate_drop_is_sent_is_still_forgotten() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let addr_b = address(&map_b).await;
+    // Reconnected by A, so that A's transport controls the connection.
+    b.transport.set_blocked(true);
+    b.transport.cut();
+    wait_for_peer(&map_a, &addr_b, Kind::Unreachable).await;
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+    let mut status_a = map_a.status();
+
+    // A drops B, but B hangs up before A's `GateDrop` is out, as it does
+    // when another member's copy of the ACL reached it first.
+    a.transport.stall_writes();
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    common::next_matching(&mut status_a, "B to be dropped", |s| {
+        matches!(s, Status::PeerDropped { .. })
+    })
+    .await;
+    a.transport.cut();
+
+    common::eventually("A to forget B", || async {
+        !map_a.known_peers().contains(&addr_b)
+    })
+    .await;
+    let dials = a.transport.dials();
+    tokio::time::sleep(REDIAL_INTERVAL * 5).await;
+    assert_eq!(a.transport.dials(), dials, "A never dialed B again");
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_member_dropped_for_its_last_character_leaving_the_acl_gets_that_acl_first() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();

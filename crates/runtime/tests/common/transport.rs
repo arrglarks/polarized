@@ -36,6 +36,8 @@ struct Ctl {
     sent: Arc<AtomicU64>,
     /// Dials tried, including those that failed.
     dials: AtomicU64,
+    /// Writes on connections it dialed never finish.
+    stalled: Arc<AtomicBool>,
 }
 
 impl TestTransport {
@@ -57,6 +59,12 @@ impl TestTransport {
     /// While blocked, every dial fails as if the peer were unreachable.
     pub fn set_blocked(&self, blocked: bool) {
         self.ctl.blocked.store(blocked, Ordering::SeqCst);
+    }
+
+    /// From now on, writes on connections this installation dialed never
+    /// finish, as if the peer had stopped reading. Reads still work.
+    pub fn stall_writes(&self) {
+        self.ctl.stalled.store(true, Ordering::SeqCst);
     }
 
     /// Makes the next dial wait at `barrier` before connecting.
@@ -107,6 +115,7 @@ impl Transport for TestTransport {
             Ok(Box::new(Counted {
                 inner: ours,
                 sent: self.ctl.sent.clone(),
+                stalled: self.ctl.stalled.clone(),
             }) as BoxedStream)
         })
     }
@@ -116,10 +125,11 @@ impl Transport for TestTransport {
     }
 }
 
-/// A stream that counts the bytes written to it.
+/// A stream that counts the bytes written to it, and can stall writes.
 struct Counted {
     inner: DuplexStream,
     sent: Arc<AtomicU64>,
+    stalled: Arc<AtomicBool>,
 }
 
 impl AsyncRead for Counted {
@@ -138,6 +148,10 @@ impl AsyncWrite for Counted {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        if self.stalled.load(Ordering::SeqCst) {
+            // Never woken: a stall doesn't end.
+            return Poll::Pending;
+        }
         let written = Pin::new(&mut self.inner).poll_write(cx, buf);
         if let Poll::Ready(Ok(n)) = written {
             self.sent.fetch_add(n as u64, Ordering::SeqCst);
