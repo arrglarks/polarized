@@ -54,3 +54,5 @@ In a gated map, a peer becomes a known peer only once it **passes the gate**, so
 ## Amendment: the ACL narrows the access policy (ADR 0018)
 
 A gated map can also have an **ACL** of the characters it admits. When it has one, a gate character must be on the ACL as well as in the access policy. The ACL can be changed without moving to a new map, because the owner and managers sign it with keys this ADR rejected for the policy itself. The access policy stays fixed and part of the map's identity. A character taken off the ACL is refused with `NotAdmitted`, at once and with no ESI lookup, and it is forgotten right away, without the hourly redial and the 7 days. See ADR 0018 ([#393](https://github.com/arrglarks/polarized/issues/393)).
+
+A member of a map with an owner key that has no character switched on is an exception to "neither dials nor accepts": it still dials its known peers now and then, only to fetch the latest signed snapshots, so it learns when the ACL lets one of its characters back in. It shows no gate token and doesn't sync. See ADR 0018 ([#410](https://github.com/arrglarks/polarized/issues/410)).

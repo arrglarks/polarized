@@ -39,6 +39,13 @@ use crate::{PeerState, RefusalReason, now};
 /// how long a failed listen waits before it is tried again.
 pub const REDIAL_INTERVAL: Duration = Duration::from_secs(60);
 
+/// How often a member of a map with an owner key that has no character
+/// switched on for it dials its known peers, only to fetch their signed
+/// snapshots (ADR 0018): so it learns of an ACL that lets one of its
+/// characters back in. With [`RecheckTiming::Every`](crate::RecheckTiming),
+/// that interval instead.
+pub const ROLES_FETCH_INTERVAL: Duration = Duration::from_secs(15 * 60);
+
 /// How long stopping a map (quit, leave) waits for its sessions to send
 /// peers an empty presence snapshot before closing them anyway.
 pub(crate) const GOODBYE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -81,6 +88,8 @@ enum Event {
         /// Why it ended, if a `GateDrop` ended it, sent or received.
         refusal: Option<RefusalReason>,
     },
+    /// A dial only to fetch signed snapshots ended, either way.
+    Fetched,
     /// A re-check of a gated map's characters ended: `own` were this
     /// member's switched-on characters among them. `None` if it failed.
     Rechecked {
@@ -186,6 +195,10 @@ impl Network {
         // disconnected from it (ADR 0014) until one is switched on: from the
         // start, or once it switches off its last one.
         let mut disconnected = self.gate.is_some() && self.member.switched_on().is_empty();
+        // While disconnected, a map with an owner key still fetches its
+        // known peers' snapshots now and then (ADR 0018): first at once.
+        let fetches = acl.is_some();
+        let mut next_fetch = (fetches && disconnected).then_some(start);
         loop {
             let next_dial = peers.values().filter_map(|p| p.next_dial).min();
             tokio::select! {
@@ -208,8 +221,14 @@ impl Network {
                     self.recheck(&peers, &mut tasks);
                 }
                 Ok(()) = switches.changed(), if self.gate.is_some() => {
+                    let was = disconnected;
                     disconnected = self.member.switched_on().is_empty();
                     let now = Instant::now();
+                    next_fetch = match (fetches && disconnected, was) {
+                        (false, _) => None,
+                        (true, true) => next_fetch,
+                        (true, false) => Some(now + self.fetch_interval()),
+                    };
                     for peer in peers.values_mut() {
                         if disconnected {
                             if let Some(close) = peer.gate.as_mut().and_then(|g| g.close.take()) {
@@ -252,6 +271,20 @@ impl Network {
                         Err(_) => relisten_at = Some(Instant::now() + REDIAL_INTERVAL),
                     }
                 }
+                () = sleep_until(next_fetch) => {
+                    next_fetch = Some(Instant::now() + self.fetch_interval());
+                    for (addr, peer) in &peers {
+                        if peer.known && peer.live.is_none() && !peer.dialing {
+                            tasks.spawn(fetch(
+                                self.transport.clone(),
+                                self.map_id,
+                                membership.clone(),
+                                addr.clone(),
+                                self.peer_gate(),
+                            ));
+                        }
+                    }
+                }
                 () = sleep_until(next_dial) => {
                     let now = Instant::now();
                     for (addr, peer) in &mut peers {
@@ -291,6 +324,7 @@ impl Network {
                                 return;
                             }
                         }
+                        Event::Fetched => {}
                         Event::Rechecked { own, result } => {
                             let next_in = match result {
                                 Some(rechecked) => {
@@ -542,6 +576,14 @@ impl Network {
             .await
     }
 
+    /// How often a disconnected member fetches snapshots.
+    fn fetch_interval(&self) -> Duration {
+        match self.gate.as_ref().map(MapGate::timing) {
+            Some(crate::RecheckTiming::Every(interval)) => interval,
+            _ => ROLES_FETCH_INTERVAL,
+        }
+    }
+
     /// When a dropped peer may be dialed again, if it is one.
     fn retry_instant(&self, addr: &OnionAddr) -> Option<Instant> {
         let now = self.gate.as_ref()?.services.now();
@@ -617,6 +659,9 @@ impl Network {
                     .await;
                 return false;
             }
+            // A peer with no character switched on fetched our snapshots
+            // (ADR 0018): no refusal, and nothing to remember it by.
+            Err(HandshakeError::Fetched { .. }) => return false,
             Err(e) => {
                 // An incoming connection that failed says nothing about any
                 // peer: its claimed address isn't proven.
@@ -794,6 +839,21 @@ async fn dial(
         result,
         gate,
     }
+}
+
+/// Dials `peer` only to swap signed snapshots (ADR 0018); `gate` keeps
+/// what the peer shows. Either way, nothing else comes of it.
+async fn fetch(
+    transport: Arc<dyn Transport>,
+    map_id: MapId,
+    membership: Membership,
+    peer: OnionAddr,
+    gate: Option<Box<PeerGate>>,
+) -> Event {
+    if let (Some(mut gate), Ok(stream)) = (gate, transport.dial(map_id, &peer).await) {
+        let _ = polarized_net::fetch_roles(stream, &membership, &peer, gate.as_mut()).await;
+    }
+    Event::Fetched
 }
 
 /// Moves sync messages between one peer's stream and the map's actor until
@@ -1071,11 +1131,12 @@ async fn session(
                     write_msg(&mut writer, &PeerMsg::Roles { entries }).await
                 }
                 Next::Close(Close::Drop(reason)) => {
-                    // The ACL that drops the peer may not have gone yet:
-                    // closing comes first in the select. It goes before
-                    // the drop, so the peer learns why and switches its
-                    // characters off without dialing again.
-                    if let Some(held) = roles.as_mut() {
+                    // Snapshots not sent yet go first: a new ACL that drops
+                    // the peer must reach it, or it never learns why, nor
+                    // stops dialing with characters off it (ADR 0018).
+                    if let Some(held) = roles.as_mut()
+                        && (roles_due || held.has_changed().unwrap_or(false))
+                    {
                         let entries = held.borrow_and_update().to_entries();
                         let _ = write_msg(&mut writer, &PeerMsg::Roles { entries }).await;
                     }

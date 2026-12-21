@@ -11,7 +11,7 @@ use polarized_net::{
     Accepted, BoxFuture, BoxedStream, FAILURES_BEFORE_BACKOFF, FrameError, FrameReader, GateReason,
     GateStep, Gatekeeper, HANDSHAKE_TIMEOUT, HandshakeError, MAX_GATE_CHARACTERS,
     MAX_GATE_TOKEN_BYTES, MAX_HANDSHAKE_FRAME, MAX_PENDING_HANDSHAKES, MapSecret, Membership,
-    MemoryNetwork, PeerMsg, Refusal, Transport, dial, dial_gated,
+    MemoryNetwork, PeerMsg, Refusal, Transport, dial, dial_gated, fetch_roles,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
@@ -1037,4 +1037,48 @@ async fn a_full_acl_from_the_owner_and_every_manager_fits_the_handshake() {
     assert!(accepted.is_ok(), "{accepted:?}");
     let (taken, _) = &l_gate.taken[0];
     assert_eq!(taken.roles(), held.roles());
+}
+
+// --- Fetching snapshots with no character switched on (ADR 0018, #410) ---
+
+#[tokio::test]
+async fn a_member_fetching_snapshots_swaps_them_then_closes_before_any_gate_token() {
+    let network = MemoryNetwork::new();
+    let (d_key, l_key) = (
+        MemberKey::from_bytes([41; 32]),
+        MemberKey::from_bytes([42; 32]),
+    );
+    let d = acl_member(&network, "dialer", owner().public(), &d_key).await;
+    let mut l = acl_member(&network, "listener", owner().public(), &l_key).await;
+    let mut d_gate = FakeGate::passing(&[1]);
+    d_gate.snapshots = Some(holding_acl(1, &[100]));
+    let mut l_gate = FakeGate::passing(&[2]);
+    l_gate.snapshots = Some(holding_acl(2, &[100, 200]));
+
+    for _ in 0..=FAILURES_BEFORE_BACKOFF {
+        let to = l.membership.onion_addr().clone();
+        let stream = d.network.transport().dial(MAP, &to).await.unwrap();
+        let incoming = l.listener.accept().await.unwrap();
+        let (fetched, accepted) = tokio::join!(
+            fetch_roles(stream, &d.membership, &to, &mut d_gate),
+            l.gatekeeper
+                .accept_gated(incoming, Some(epoch(1, 5)), &mut l_gate),
+        );
+        assert!(fetched.is_ok(), "{fetched:?}");
+        // Not a failure the listener backs off from, nor a refusal.
+        assert!(
+            matches!(&accepted, Err(HandshakeError::Fetched { peer }) if peer == d.membership.onion_addr()),
+            "{accepted:?}"
+        );
+    }
+
+    let (from_listener, _) = &d_gate.taken[0];
+    let (from_dialer, _) = &l_gate.taken[0];
+    assert_eq!(from_listener.roles().acl().unwrap().version(), 2);
+    assert_eq!(from_dialer.roles().acl().unwrap().version(), 1);
+    let d_addr = d.membership.onion_addr().public_key();
+    assert_eq!(from_dialer.address_of(d_key.public()), Some(d_addr));
+    // Neither side was asked for, or shown, a gate token.
+    assert!(!d_gate.asked_for_tokens && !l_gate.asked_for_tokens);
+    assert!(d_gate.checked().is_empty() && l_gate.checked().is_empty());
 }

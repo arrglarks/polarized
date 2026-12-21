@@ -19,8 +19,8 @@ use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
     CharacterAffiliation, CharacterPresence, CreateMapError, GateReason, GateServices,
     GateTokenCheck, LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError,
-    MemoryNetwork, OwnToken, PeerState, REDIAL_INTERVAL, RecheckTiming, RefusalReason, SignError,
-    Status, TokenRejected, Verdict, VerifiedToken,
+    MemoryNetwork, OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming,
+    RefusalReason, SignError, Status, TokenRejected, Verdict, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -1795,14 +1795,12 @@ async fn the_owner_hands_ownership_over_to_a_manager() {
     b.installation.shutdown().await.unwrap();
 }
 
-#[tokio::test]
-async fn a_gated_map_from_before_owner_keys_keeps_syncing_without_one() {
+/// A opens a gated map written before ACLs: a policy and no owner key,
+/// with ARR switched on.
+async fn old_gated_map(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member) {
     use polarized_core::{ActorId, MapDocument, MapId};
     use polarized_store::{DataDir, MapRecord, MapSecret};
 
-    let network = MemoryNetwork::new();
-    let dirs = Dirs::new();
-    // A's map.json as written before ACLs: a policy and no owner key.
     let map_id = MapId([42; 16]);
     {
         let dir = DataDir::open(dirs.path("a")).unwrap();
@@ -1823,8 +1821,16 @@ async fn a_gated_map_from_before_owner_keys_keeps_syncing_without_one() {
         };
         dir.create_map(&record, &doc.save()).unwrap();
     }
-    let a = Node::open(&network, &dirs, "a").await;
+    let a = Node::open(network, dirs, "a").await;
     let map_a = a.installation.member(map_id).unwrap();
+    (a, map_a)
+}
+
+#[tokio::test]
+async fn a_gated_map_from_before_owner_keys_keeps_syncing_without_one() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = old_gated_map(&network, &dirs).await;
     assert_eq!(map_a.owner_key(), None);
     let invite = map_a.invite().await.unwrap();
     assert_eq!(invite.owner_key(), None, "a v2 invite");
@@ -2289,4 +2295,92 @@ async fn an_edit_that_wins_the_tie_break_or_is_built_on_is_not_applied_again() {
     assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR])));
     assert_eq!(acl_version(&map_a), Some(3));
     a.installation.shutdown().await.unwrap();
+}
+
+// --- A member with no character switched on still fetches snapshots (ADR 0018, #410) ---
+
+/// A and B share a map whose ACL lists BEE, B with BEE switched on; then
+/// A takes BEE off and B switches it off, as its app does. A has forgotten
+/// B.
+async fn taken_off_the_acl(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member, Node, Member) {
+    let (a, map_a, b) = gated_map(network, dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let addr_b = address(&map_b).await;
+    let mut status_b = map_b.status();
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    common::next_matching(&mut status_b, "BEE to be reported", |s| {
+        matches!(s, Status::CharacterNotAdmitted { .. })
+    })
+    .await;
+    map_b.set_switch(BEE, false).await.unwrap();
+    eventually("A to forget B", || async {
+        !map_a.known_peers().contains(&addr_b)
+    })
+    .await;
+    assert!(!map_b.admits(BEE));
+    (a, map_a, b, map_b)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_member_taken_off_the_acl_learns_it_was_let_back_in_within_one_fetch_and_switches_on() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = taken_off_the_acl(&network, &dirs).await;
+    let addr_a = address(&map_a).await;
+
+    // A manager lets BEE back in; nothing reaches B until it fetches.
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    tokio::time::sleep(ROLES_FETCH_INTERVAL + REDIAL_INTERVAL).await;
+    assert!(map_b.admits(BEE), "B fetched the new ACL");
+
+    map_b.set_switch(BEE, true).await.unwrap();
+    wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
+    converge(&[&map_a, &map_b]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn fetching_snapshots_syncs_nothing_and_leaves_no_trace_on_the_peer() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = taken_off_the_acl(&network, &dirs).await;
+    let addr_b = address(&map_b).await;
+    tokio::time::sleep(ROLES_FETCH_INTERVAL + REDIAL_INTERVAL).await;
+    let before = map_json(&dirs, "a");
+    let (dials_a, dials_b) = (a.transport.dials(), b.transport.dials());
+    add_system(&map_a, 31000002).await;
+
+    tokio::time::sleep(ROLES_FETCH_INTERVAL * 3).await;
+    // B dialed A only on the slow schedule, to fetch.
+    let fetches = b.transport.dials() - dials_b;
+    assert!((2..=4).contains(&fetches), "{fetches} fetches");
+    assert_eq!(a.transport.dials(), dials_a, "A never dialed B");
+    assert_eq!(systems(&map_b).await, [31000001], "nothing synced");
+    // A never took B back as a known or dropped peer, and wrote nothing.
+    assert!(!map_a.known_peers().contains(&addr_b));
+    assert!(map_a.dropped_peers().is_empty());
+    assert!(!map_a.peers().contains_key(&addr_b), "{:?}", map_a.peers());
+    assert_eq!(map_json(&dirs, "a"), before);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn in_a_map_without_an_owner_key_a_member_with_no_character_switched_on_never_dials() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = old_gated_map(&network, &dirs).await;
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+
+    map_b.set_switch(BEE, false).await.unwrap();
+    let dials = b.transport.dials();
+    tokio::time::sleep(ROLES_FETCH_INTERVAL * 3).await;
+    assert_eq!(b.transport.dials(), dials);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
 }

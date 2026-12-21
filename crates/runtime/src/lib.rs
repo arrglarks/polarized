@@ -130,7 +130,11 @@
 //! peer left with none is disconnected. A member with no gate character
 //! switched on (from the start, or once it switches off its last one) is
 //! disconnected from the map's peers: it neither dials nor accepts them
-//! until one is switched on again, and keeps its copy. A member none of
+//! until one is switched on again, and keeps its copy. In a map with an
+//! owner key it still dials its known peers every
+//! [`ROLES_FETCH_INTERVAL`], and at start, only to fetch their signed
+//! snapshots (ADR 0018), so it learns of an ACL that lets one of its
+//! characters back in. A member none of
 //! whose characters can get a gate token right now shows a peer none: it
 //! ends the handshake on its own side ([`RefusalReason::NoGateToken`]) and
 //! dials again as usual. A peer's
@@ -189,7 +193,7 @@ pub use gate::{
     VerifiedToken,
 };
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
-pub use network::REDIAL_INTERVAL;
+pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
 pub use polarized_core::{
     AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,

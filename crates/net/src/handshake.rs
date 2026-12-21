@@ -6,6 +6,7 @@
 //! D→L  Proof { proof_D }
 //! L→D  Roles { own, entries }                   (v3 only)
 //! D→L  Roles { own, entries }                   (v3 only)
+//!      | Fetch { own, entries }                  (v3 only; ends here)
 //! L→D  Gate { tokens }                          (gated maps only)
 //! D→L  Gate { tokens } | Refuse(Gate(reason))   (gated maps only)
 //! D→L  Doc { epoch: Option<Epoch> }
@@ -33,6 +34,12 @@
 //! it connected with (`Roles`, the listener first), and hands the peer's to
 //! its [`GateStep`] to keep: so the gate step checks against the merged
 //! ACL. `Roles` frames are capped at [`MAX_ROLES_FRAME`] bytes.
+//!
+//! A member with no character switched on dials only to fetch snapshots
+//! ([`fetch_roles`]): it answers the listener's `Roles` with `Fetch`, which
+//! carries the same, and both sides end there, before any gate token. The
+//! listener reports [`HandshakeError::Fetched`]: not a refusal, and not a
+//! failure it backs off from.
 //!
 //! The listener proves first, and the epoch is only
 //! exchanged after both proofs. Frames use the same `u32` length prefix as
@@ -153,6 +160,12 @@ enum DialerMsg {
     /// Only ever `Gate(reason)`.
     Refuse(RefuseReason),
     Roles {
+        own: Vec<u8>,
+        entries: Vec<Vec<u8>>,
+    },
+    /// `Roles` from a dialer that only fetches snapshots: the handshake
+    /// ends after it.
+    Fetch {
         own: Vec<u8>,
         entries: Vec<Vec<u8>>,
     },
@@ -512,6 +525,10 @@ pub enum HandshakeError {
     Unsupported { min: u32, max: u32 },
     /// Both proved membership, but won't sync.
     Refused { peer: OnionAddr, refusal: Refusal },
+    /// The dialer only fetched the signed snapshots (ADR 0018): it has no
+    /// character switched on. Both sides took each other's; nothing else
+    /// happened.
+    Fetched { peer: OnionAddr },
 }
 
 impl fmt::Display for HandshakeError {
@@ -540,6 +557,7 @@ impl fmt::Display for HandshakeError {
                 }
                 Refusal::NoGateToken => f.write_str("we had no gate token to show"),
             },
+            HandshakeError::Fetched { .. } => f.write_str("the peer only fetched snapshots"),
         }
     }
 }
@@ -710,18 +728,50 @@ pub async fn dial_gated<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    tokio::time::timeout(HANDSHAKE_TIMEOUT, dial_inner(stream, me, peer, epoch, gate))
-        .await
-        .unwrap_or(Err(HandshakeError::TimedOut))
+    let dialing = dial_inner(stream, me, peer, Some(epoch), gate);
+    match tokio::time::timeout(HANDSHAKE_TIMEOUT, dialing).await {
+        Ok(Ok(Some(accepted))) => Ok(accepted),
+        Ok(Ok(None)) => Err(unexpected()),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err(HandshakeError::TimedOut),
+    }
 }
 
+/// Dials `peer` only to swap signed snapshots (ADR 0018), within
+/// [`HANDSHAKE_TIMEOUT`]: for a member of a map with an owner key that has
+/// no character switched on, so shows no gate token and doesn't sync, but
+/// must still learn of a new ACL. `gate` shows this member's snapshots and
+/// takes the peer's. Fails at once for a membership without an owner key.
+pub async fn fetch_roles<S>(
+    stream: S,
+    me: &Membership,
+    peer: &OnionAddr,
+    gate: &mut dyn GateStep,
+) -> Result<(), HandshakeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if me.acl.is_none() {
+        return Err(unexpected());
+    }
+    let fetching = dial_inner(stream, me, peer, None, gate);
+    match tokio::time::timeout(HANDSHAKE_TIMEOUT, fetching).await {
+        Ok(Ok(None)) => Ok(()),
+        Ok(Ok(Some(_))) => Err(unexpected()),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err(HandshakeError::TimedOut),
+    }
+}
+
+/// The dialer's side. `epoch` is `None` to only fetch snapshots, which
+/// ends with `None` after them.
 async fn dial_inner<S>(
     mut stream: S,
     me: &Membership,
     peer: &OnionAddr,
-    epoch: Option<Epoch>,
+    epoch: Option<Option<Epoch>>,
     gate: &mut dyn GateStep,
-) -> Result<Accepted<S>, HandshakeError>
+) -> Result<Option<Accepted<S>>, HandshakeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -758,14 +808,16 @@ where
         };
         let theirs = me.their_roles(peer, &own, &entries)?;
         let (own, entries) = me.roles(gate.snapshots().await);
-        send_capped(
-            &mut stream,
-            &DialerMsg::Roles { own, entries },
-            MAX_ROLES_FRAME,
-        )
-        .await?;
+        let msg = match epoch {
+            Some(_) => DialerMsg::Roles { own, entries },
+            None => DialerMsg::Fetch { own, entries },
+        };
+        send_capped(&mut stream, &msg, MAX_ROLES_FRAME).await?;
         gate.take_snapshots(theirs).await;
     }
+    let Some(epoch) = epoch else {
+        return Ok(None);
+    };
     let mut passing = Vec::new();
     if me.is_gated() {
         // The listener only sends this once it has checked our proof.
@@ -793,12 +845,12 @@ where
             if epoch.is_some_and(|ours| ours != agreed) {
                 return Err(unexpected());
             }
-            return Ok(Accepted {
+            return Ok(Some(Accepted {
                 stream,
                 peer: peer.clone(),
                 epoch: agreed,
                 passing,
-            });
+            }));
         }
         ListenerMsg::Refuse(RefuseReason::Gate(reason)) if me.is_gated() => {
             Refusal::GateRefusedUs(reason)
@@ -858,7 +910,7 @@ impl Admission {
     fn finish(self, outcome: &Result<impl Sized, HandshakeError>) {
         let mut state = lock(&self.0);
         match outcome {
-            Ok(_) | Err(HandshakeError::Refused { .. }) => {
+            Ok(_) | Err(HandshakeError::Refused { .. } | HandshakeError::Fetched { .. }) => {
                 state.failures = 0;
                 state.closed_until = None;
             }
@@ -1011,11 +1063,16 @@ where
             MAX_ROLES_FRAME,
         )
         .await?;
-        let DialerMsg::Roles { own, entries } = read_roles_msg(&mut stream).await? else {
-            return Err(unexpected());
+        let (own, entries, fetch) = match read_roles_msg(&mut stream).await? {
+            DialerMsg::Roles { own, entries } => (own, entries, false),
+            DialerMsg::Fetch { own, entries } => (own, entries, true),
+            _ => return Err(unexpected()),
         };
         let theirs = me.their_roles(&peer, &own, &entries)?;
         gate.take_snapshots(theirs).await;
+        if fetch {
+            return Err(HandshakeError::Fetched { peer });
+        }
     }
     let mut passing = Vec::new();
     if me.is_gated() {
