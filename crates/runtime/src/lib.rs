@@ -111,7 +111,7 @@
 //! handshake key. Each member keeps the signed snapshots of the owner,
 //! managers and ACL in `map.json`, shows them to every peer in the
 //! handshake, and sends each change to every connected peer (see
-//! [`Member::insert_snapshots`], [`Member::sign_acl`], [`Member::roles`]).
+//! [`Member::insert_snapshots`], [`Member::edit_acl`], [`Member::roles`]).
 //! While the ACL in force is on, the gate also needs a character to be on
 //! it ([`Member::admits`]): one that isn't is refused as
 //! `GateReason::NotAdmitted` without an ESI lookup, and can't be switched

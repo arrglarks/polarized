@@ -115,7 +115,7 @@ fn a_managers_list_reads_back_from_its_canonical_bytes() {
 fn a_handover_carries_the_managers_list_it_hands_over_under() {
     let (owner, next) = (key(1), key(2));
     let list = ManagersList::sign(&owner, 3, vec![next.public()]).unwrap();
-    let link = Handover::sign(&owner, 1, next.public(), list.clone()).unwrap();
+    let link = Handover::sign(&owner, 1, next.public(), list.clone(), None).unwrap();
     assert_eq!(link.signer(), owner.public());
     assert_eq!(link.version(), 1);
     assert_eq!(link.to(), next.public());
@@ -128,16 +128,41 @@ fn a_handover_carries_the_managers_list_it_hands_over_under() {
 }
 
 #[test]
+fn a_handover_carries_the_acl_in_force_and_any_change_to_it_is_refused() {
+    let (owner, next, manager) = (key(1), key(2), key(3));
+    let list = ManagersList::sign(&owner, 3, vec![next.public()]).unwrap();
+    let acl = Acl::sign(&manager, 7, true, vec![100, 200]).unwrap();
+    let link = Handover::sign(&owner, 1, next.public(), list.clone(), Some(acl.clone())).unwrap();
+    assert_eq!(link.acl(), Some(&acl));
+    let bytes = link.to_bytes();
+    assert_eq!(Handover::from_bytes(&bytes), Ok(link));
+
+    // Right after the managers list: the flag, then the ACL.
+    let flag = 32 + 8 + 32 + list.to_bytes().len();
+    assert_eq!(bytes[flag], 1);
+    assert_eq!(&bytes[flag + 1..bytes.len() - 64], acl.to_bytes());
+    for at in [flag, flag + 1 + 50, bytes.len() - 70] {
+        let mut tampered = bytes.clone();
+        tampered[at] ^= 1;
+        assert!(Handover::from_bytes(&tampered).is_err(), "byte {at}");
+    }
+
+    let none = Handover::sign(&owner, 1, next.public(), list, None).unwrap();
+    assert_eq!(none.to_bytes()[flag], 0);
+    assert_eq!(none.to_bytes().len(), flag + 1 + 64);
+}
+
+#[test]
 fn a_handover_is_only_to_a_manager_on_the_signers_own_list() {
     let (owner, next) = (key(1), key(2));
     let without = ManagersList::sign(&owner, 3, vec![key(3).public()]).unwrap();
     assert_eq!(
-        Handover::sign(&owner, 1, next.public(), without),
+        Handover::sign(&owner, 1, next.public(), without, None),
         Err(InvalidSnapshot::NotAManager)
     );
     let someone_elses = ManagersList::sign(&key(4), 3, vec![next.public()]).unwrap();
     assert_eq!(
-        Handover::sign(&owner, 1, next.public(), someone_elses),
+        Handover::sign(&owner, 1, next.public(), someone_elses, None),
         Err(InvalidSnapshot::NotAManager)
     );
 }

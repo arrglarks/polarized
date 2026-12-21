@@ -22,7 +22,7 @@
 //! member keeps and passes on: its [`MapRoles`] and the bindings, bounded,
 //! each entry as a [`Snapshot`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ed25519_dalek::{Signature, Signer, SigningKey as Ed25519Key, VerifyingKey};
@@ -82,6 +82,17 @@ impl SigningPublicKey {
 
     pub fn to_bytes(self) -> [u8; 32] {
         self.0
+    }
+
+    /// The key as 64 lowercase hex digits: how the UI names it.
+    pub fn to_hex(self) -> String {
+        crate::hex::to_hex(&self.0)
+    }
+
+    /// Reads a key [`to_hex`](Self::to_hex) wrote, in either case. `None`
+    /// unless `text` is 64 hex digits.
+    pub fn from_hex(text: &str) -> Option<Self> {
+        Some(Self(crate::hex::from_hex(text)?.try_into().ok()?))
     }
 
     /// Whether `signature` is this key's, over `tag` and `body`.
@@ -286,6 +297,16 @@ impl Acl {
     /// signature.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, InvalidSnapshot> {
         let mut r = Reader(bytes);
+        let acl = Self::read(&mut r)?;
+        if !r.0.is_empty() {
+            return Err(InvalidSnapshot::TrailingBytes);
+        }
+        Ok(acl)
+    }
+
+    /// Reads one ACL from the front of `r`, checking its signature.
+    fn read(r: &mut Reader<'_>) -> Result<Self, InvalidSnapshot> {
+        let start = r.0;
         let signer = r.key()?;
         let version = r.u64()?;
         let enabled = match r.u8()? {
@@ -299,8 +320,11 @@ impl Acl {
         }
         let character_ids = (0..count).map(|_| r.u64()).collect::<Result<Vec<_>, _>>()?;
         strictly_ascending(&character_ids)?;
-        let body = r.read_since(bytes);
-        let signature = read_signature(&mut r, signer, Self::TAG, body)?;
+        let body = r.read_since(start);
+        let signature = r.take::<64>()?;
+        if !signer.verify(Self::TAG, body, &signature) {
+            return Err(InvalidSnapshot::BadSignature);
+        }
         Ok(Self {
             signer,
             version,
@@ -445,17 +469,23 @@ impl ManagersList {
 /// The chain starts at the founding owner's public key, and link `n`
 /// (counting from 1) follows link `n - 1`. A link carries the managers list
 /// its signer had in force when it was signed, and K must be on it: that is
-/// the list in force at the link it follows.
+/// the list in force at the link it follows. It also carries the ACL its
+/// signer had in force, if any, whoever signed that ACL: the signer
+/// endorses it, so it stays in force after the handover until a newer one
+/// supersedes it, though its own signer may no longer be owner or manager.
 ///
 /// Its canonical byte form ([`to_bytes`](Self::to_bytes)) is the signer's
 /// public key, `version: u64` BE, K, the managers list in its canonical
-/// byte form, then the 64-byte signature.
+/// byte form, `has_acl: u8` (0 or 1), the ACL in its canonical byte form if
+/// `has_acl` is 1, then the 64-byte signature.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Handover {
     signer: SigningPublicKey,
     version: u64,
     to: SigningPublicKey,
     managers: ManagersList,
+    /// Boxed: most snapshots kept are bindings, far smaller.
+    acl: Option<Box<Acl>>,
     signature: [u8; 64],
 }
 
@@ -463,19 +493,21 @@ impl Handover {
     const TAG: &[u8] = b"polarized handover v1\0";
 
     /// Signs link number `version` of the chain, handing ownership from
-    /// `key` to `to`. Refuses unless `managers` is `key`'s own list and
-    /// holds `to`.
+    /// `key` to `to`, carrying `acl`, the ACL in force. Refuses unless
+    /// `managers` is `key`'s own list and holds `to`.
     pub fn sign(
         key: &SigningKey,
         version: u64,
         to: SigningPublicKey,
         managers: ManagersList,
+        acl: Option<Acl>,
     ) -> Result<Self, InvalidSnapshot> {
         let mut link = Self {
             signer: key.public(),
             version,
             to,
             managers,
+            acl: acl.map(Box::new),
             signature: [0; 64],
         };
         link.check()?;
@@ -510,12 +542,24 @@ impl Handover {
         &self.managers
     }
 
+    /// The ACL in force when the link was signed, if there was one.
+    pub fn acl(&self) -> Option<&Acl> {
+        self.acl.as_deref()
+    }
+
     fn body(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&self.signer.0);
         out.extend_from_slice(&self.version.to_be_bytes());
         out.extend_from_slice(&self.to.0);
         out.extend_from_slice(&self.managers.to_bytes());
+        match &self.acl {
+            None => out.push(0),
+            Some(acl) => {
+                out.push(1);
+                out.extend_from_slice(&acl.to_bytes());
+            }
+        }
         out
     }
 
@@ -527,13 +571,18 @@ impl Handover {
     }
 
     /// Reads exactly one link in its canonical byte form and checks its
-    /// signature, and that of the managers list it carries.
+    /// signature, and those of the managers list and ACL it carries.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, InvalidSnapshot> {
         let mut r = Reader(bytes);
         let signer = r.key()?;
         let version = r.u64()?;
         let to = r.key()?;
         let managers = ManagersList::read(&mut r)?;
+        let acl = match r.u8()? {
+            0 => None,
+            1 => Some(Box::new(Acl::read(&mut r)?)),
+            _ => return Err(InvalidSnapshot::NotCanonical),
+        };
         let body = r.read_since(bytes);
         let signature = read_signature(&mut r, signer, Self::TAG, body)?;
         let link = Self {
@@ -541,6 +590,7 @@ impl Handover {
             version,
             to,
             managers,
+            acl,
             signature,
         };
         link.check()?;
@@ -554,8 +604,9 @@ pub enum Ownership {
     /// This key, at the end of the chain.
     Owned(SigningPublicKey),
     /// Two different links follow the one handing ownership to this key, so
-    /// owner actions are frozen: nobody can change the managers, and this
-    /// key's signatures count only as far as it is a manager.
+    /// owner actions are frozen: nobody can change the managers or hand
+    /// ownership over. This key can still sign ACLs, as the managers can, so
+    /// the ACL stays editable and the one in force doesn't vanish.
     Forked(SigningPublicKey),
 }
 
@@ -595,6 +646,10 @@ fn later(version: u64, bytes: Vec<u8>, than_version: u64, than_bytes: Vec<u8>) -
 }
 
 impl MapRoles {
+    /// The most links of the ownership chain that count. Ownership can't be
+    /// handed over a 65th time; a group that needs to moves to a new map.
+    pub const MAX_HANDOVERS: usize = 64;
+
     /// The roles of a map founded by `founding_owner`, with no snapshots.
     pub fn new(founding_owner: SigningPublicKey) -> Self {
         Self {
@@ -677,37 +732,38 @@ impl MapRoles {
     }
 
     /// Follows the chain from the founding owner: link `n` counts if its
-    /// signer owns the map after link `n - 1`. Returns the ownership, and
-    /// the managers list in force by the chain alone: the one the last link
-    /// carried, or while forked, the lowest-version one the forking links
-    /// carried.
-    fn chain(&self) -> (Ownership, Option<&ManagersList>) {
+    /// signer owns the map after link `n - 1`, up to
+    /// [`MAX_HANDOVERS`](Self::MAX_HANDOVERS) links. Stops at a fork: two
+    /// links from the same owner to different keys.
+    fn chain(&self) -> Chain<'_> {
         let mut owner = self.founding_owner;
-        let mut carried = None;
-        for version in 1.. {
+        let mut links: Vec<&Handover> = Vec::new();
+        for version in 1..=Self::MAX_HANDOVERS as u64 {
             let mut next = self
                 .handovers
                 .values()
                 .filter(|link| link.version == version && link.signer == owner);
             let Some(first) = next.next() else {
-                return (Ownership::Owned(owner), carried);
+                break;
             };
-            let forks: Vec<&Handover> = next.filter(|link| link.to != first.to).collect();
-            if !forks.is_empty() {
-                let before = std::iter::once(first)
-                    .chain(forks)
-                    .map(|link| &link.managers)
-                    .min_by_key(|list| (list.version, list.to_bytes()));
-                return (Ownership::Forked(owner), before);
+            links.push(first);
+            if let Some(fork) = next.find(|link| link.to != first.to) {
+                links.push(fork);
+                return Chain {
+                    ownership: Ownership::Forked(owner),
+                    links,
+                };
             }
             owner = first.to;
-            carried = Some(&first.managers);
         }
-        unreachable!("a chain can't hold u64::MAX links")
+        Chain {
+            ownership: Ownership::Owned(owner),
+            links,
+        }
     }
 
     pub fn ownership(&self) -> Ownership {
-        self.chain().0
+        self.chain().ownership
     }
 
     /// The current owner, or `None` while the chain is forked.
@@ -718,35 +774,98 @@ impl MapRoles {
         }
     }
 
+    /// Whether `key` is the current owner: it may change the managers and
+    /// hand ownership over. Nobody is while the chain is forked.
+    pub fn is_owner(&self, key: SigningPublicKey) -> bool {
+        self.owner() == Some(key)
+    }
+
+    /// Whether ACLs `key` signs count: it is the current owner, the key the
+    /// chain forked at, or a current manager.
+    pub fn may_sign_acl(&self, key: SigningPublicKey) -> bool {
+        self.may_sign_acl_in(&self.chain(), key)
+    }
+
+    fn may_sign_acl_in(&self, chain: &Chain<'_>, key: SigningPublicKey) -> bool {
+        let (Ownership::Owned(last) | Ownership::Forked(last)) = chain.ownership;
+        key == last || self.managers_in(chain).is_some_and(|m| m.contains(key))
+    }
+
     /// The managers list in force: the current owner's latest, or if it has
     /// signed none, the one the last handover carried. While the chain is
-    /// forked, the latest from before the fork.
-    fn managers_list(&self) -> Option<&ManagersList> {
-        match self.chain() {
-            (Ownership::Owned(owner), carried) => self.managers.get(&owner).or(carried),
-            (Ownership::Forked(_), before) => before,
+    /// forked, the lowest-version one the forking links carried: owner
+    /// actions are frozen, so no list counts that the fork-point key signed
+    /// later, and of the two it signed when forking, the earlier is the
+    /// safe choice, since the later may be one a stolen key signed to put
+    /// itself or an accomplice on the list.
+    fn managers_in<'a>(&'a self, chain: &Chain<'a>) -> Option<&'a ManagersList> {
+        let mut carried = chain.links.iter().map(|link| &link.managers);
+        match chain.ownership {
+            Ownership::Owned(owner) => self.managers.get(&owner).or(carried.next_back()),
+            Ownership::Forked(_) => {
+                let forking = carried.rev().take(2);
+                forking.min_by_key(|list| (list.version, list.to_bytes()))
+            }
         }
     }
 
     /// The current managers, ascending.
     pub fn managers(&self) -> &[SigningPublicKey] {
-        self.managers_list().map_or(&[], ManagersList::managers)
+        self.managers_in(&self.chain())
+            .map_or(&[], ManagersList::managers)
     }
 
-    /// The ACL in force: the highest-version one whose signer is the
-    /// current owner or a current manager, ties broken by the greater
-    /// canonical bytes. `None` if there is none, and the map admits
-    /// everyone in its access policy.
+    /// The ACL in force: the highest-version one, ties broken by the
+    /// greater canonical bytes, among those signed by a key that
+    /// [may sign](Self::may_sign_acl) one, and the one the latest link
+    /// carried (either forking link's, while forked). `None` if there is
+    /// none, and the map admits everyone in its access policy.
+    ///
+    /// A carried ACL counts while its signer may sign one, or was an owner
+    /// on the chain: the old owner's ACL stays in force after a handover,
+    /// but a manager's that the new owner removed is void, as everything
+    /// else that manager signed.
     pub fn acl(&self) -> Option<&Acl> {
-        let owner = self.owner();
-        let managers = self.managers_list();
-        self.acls
-            .values()
-            .filter(|acl| {
-                Some(acl.signer) == owner || managers.is_some_and(|m| m.contains(acl.signer))
-            })
-            .max_by_key(|acl| (acl.version, acl.to_bytes()))
+        let chain = self.chain();
+        let last = match chain.ownership {
+            Ownership::Owned(_) => 1,
+            Ownership::Forked(_) => 2,
+        };
+        let may_sign = |key| self.may_sign_acl_in(&chain, key);
+        let was_owner = |key| chain.links.iter().any(|link| link.signer == key);
+        let signed = self.acls.values().filter(|acl| may_sign(acl.signer));
+        let carried = (chain.links.iter().rev().take(last))
+            .filter_map(|link| link.acl())
+            .filter(|acl| may_sign(acl.signer) || was_owner(acl.signer));
+        (signed.chain(carried)).max_by_key(|acl| (acl.version, acl.to_bytes()))
     }
+
+    /// Drops every snapshot that doesn't count: links off the chain, every
+    /// managers list but the current owner's (none while forked), and ACLs
+    /// whose signer [may not sign](Self::may_sign_acl) one.
+    fn prune(&mut self) {
+        let chain = self.chain();
+        let links: BTreeSet<Vec<u8>> = chain.links.iter().map(|l| l.to_bytes()).collect();
+        let ownership = chain.ownership;
+        let void: Vec<SigningPublicKey> = (self.acls.keys().copied())
+            .filter(|signer| !self.may_sign_acl_in(&chain, *signer))
+            .collect();
+        self.handovers.retain(|bytes, _| links.contains(bytes));
+        match ownership {
+            Ownership::Owned(owner) => self.managers.retain(|signer, _| *signer == owner),
+            Ownership::Forked(_) => self.managers.clear(),
+        }
+        for signer in void {
+            self.acls.remove(&signer);
+        }
+    }
+}
+
+/// The links of the ownership chain that count, in order, and the
+/// ownership they give. While forked, the last two are the forking links.
+struct Chain<'a> {
+    ownership: Ownership,
+    links: Vec<&'a Handover>,
 }
 
 /// A member's signing key for a gated map bound to its onion address there,
@@ -852,7 +971,7 @@ const KIND_BINDING: u8 = 3;
 /// The longest canonical form of each kind.
 const MAX_ACL_BYTES: usize = 32 + 8 + 1 + 2 + 8 * Acl::MAX_CHARACTERS + 64;
 const MAX_MANAGERS_BYTES: usize = 32 + 8 + 1 + 32 * ManagersList::MAX_MANAGERS + 64;
-const MAX_HANDOVER_BYTES: usize = 32 + 8 + 32 + MAX_MANAGERS_BYTES + 64;
+const MAX_HANDOVER_BYTES: usize = 32 + 8 + 32 + MAX_MANAGERS_BYTES + 1 + MAX_ACL_BYTES + 64;
 
 const fn max(a: usize, b: usize) -> usize {
     if a > b { a } else { b }
@@ -897,13 +1016,15 @@ impl Snapshot {
 ///
 /// - the links of the ownership chain, up to
 ///   [`MAX_HANDOVERS`](Self::MAX_HANDOVERS) of them, and where it forks,
-///   two of the forking links;
+///   two of the forking links, each with the ACL it carries;
 /// - the current owner's latest managers list;
-/// - the latest ACL of the current owner and of each current manager (a
+/// - the latest ACL of each key that
+///   [may sign](MapRoles::may_sign_acl) one: the current owner (or the key
+///   the chain forked at) and each current manager (a
 ///   manager's is kept, though an older one than another's, so that it is
 ///   in force again if the other is removed);
 /// - one binding per key, at most [`MAX_BINDINGS`](Self::MAX_BINDINGS),
-///   the owner's and managers' first, then by key.
+///   those keys first, then by key.
 ///
 /// So a snapshot signed by a stranger, or by a manager since removed, is
 /// dropped, and a removed manager who is made one again signs anew. What it
@@ -931,9 +1052,8 @@ impl fmt::Display for DifferentMap {
 impl std::error::Error for DifferentMap {}
 
 impl RoleSnapshots {
-    /// The most links of the ownership chain kept. Ownership can't be
-    /// handed over a 65th time; a group that needs to moves to a new map.
-    pub const MAX_HANDOVERS: usize = 64;
+    /// The most links of the ownership chain kept.
+    pub const MAX_HANDOVERS: usize = MapRoles::MAX_HANDOVERS;
     /// The most bindings kept.
     pub const MAX_BINDINGS: usize = 1000;
     /// The most entries [`to_entries`](Self::to_entries) gives: the chain
@@ -1081,39 +1201,13 @@ impl RoleSnapshots {
 
     /// Drops what doesn't count (see the type's docs).
     fn prune(&mut self) {
-        let roles = &mut self.roles;
-        let mut chain = std::collections::BTreeSet::new();
-        let mut owner = roles.founding_owner;
-        for version in 1..=Self::MAX_HANDOVERS as u64 {
-            let mut links = roles
-                .handovers
-                .iter()
-                .filter(|(_, link)| link.version == version && link.signer == owner);
-            let Some((bytes, first)) = links.next() else {
-                break;
-            };
-            chain.insert(bytes.clone());
-            if let Some((fork, _)) = links.find(|(_, link)| link.to != first.to) {
-                chain.insert(fork.clone());
-                break;
-            }
-            owner = first.to;
-        }
-        roles.handovers.retain(|bytes, _| chain.contains(bytes));
-
-        match roles.ownership() {
-            Ownership::Owned(owner) => roles.managers.retain(|signer, _| *signer == owner),
-            Ownership::Forked(_) => roles.managers.clear(),
-        }
-        let owner = roles.owner();
-        let managers = roles.managers().to_vec();
-        let counts = |key: &SigningPublicKey| Some(*key) == owner || managers.contains(key);
-        roles.acls.retain(|signer, _| counts(signer));
-
+        self.roles.prune();
+        let roles = &self.roles;
+        let counts = |key: &SigningPublicKey| roles.may_sign_acl(*key);
         if self.bindings.len() > Self::MAX_BINDINGS {
             let mut keys: Vec<SigningPublicKey> = self.bindings.keys().copied().collect();
             // Role holders first (`false` sorts first), then by key.
-            keys.sort_by_key(|key| (!counts(key), *key));
+            keys.sort_by_cached_key(|key| (!counts(key), *key));
             for key in &keys[Self::MAX_BINDINGS..] {
                 self.bindings.remove(key);
             }

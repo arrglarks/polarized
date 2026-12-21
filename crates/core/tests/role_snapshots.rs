@@ -177,7 +177,7 @@ fn the_chain_is_kept_up_to_its_cap_and_no_further() {
     for version in 1..=cap + 1 {
         let (from, to) = if version % 2 == 1 { (&a, &b) } else { (&b, &a) };
         let list = managers(from, version, &[to]);
-        let link = Handover::sign(from, version, to.public(), list).unwrap();
+        let link = Handover::sign(from, version, to.public(), list, None).unwrap();
         assert_eq!(held.insert(Snapshot::Handover(link)), version <= cap);
     }
     assert_eq!(
@@ -244,4 +244,32 @@ fn a_full_set_fits_the_documented_size() {
             .iter()
             .all(|e| e.len() <= RoleSnapshots::MAX_ENTRY_BYTES)
     );
+}
+
+#[test]
+fn the_acl_in_force_survives_a_handover_on_every_peer_that_gets_it() {
+    let (founder, heir) = (key(1), key(2));
+    let mut old_owner = snapshots(&founder);
+    let list = managers(&founder, 1, &[&heir]);
+    let by_founder = acl(&founder, 1, &[100]);
+    old_owner.insert(Snapshot::Managers(list.clone()));
+    old_owner.insert(Snapshot::Acl(by_founder.clone()));
+    let carried = old_owner.roles().acl().cloned();
+    let link = Handover::sign(&founder, 1, heir.public(), list, carried).unwrap();
+    assert!(old_owner.insert(Snapshot::Handover(link)));
+    assert_eq!(old_owner.roles().acl(), Some(&by_founder));
+
+    // A peer that held the old ACL, and one that held nothing.
+    let mut held = snapshots(&founder);
+    held.insert(Snapshot::Acl(by_founder.clone()));
+    let entries = old_owner.to_entries();
+    let sent =
+        RoleSnapshots::from_entries(MAP, founder.public(), entries.iter().map(Vec::as_slice));
+    held.merge(&sent).unwrap();
+    let fresh =
+        RoleSnapshots::from_entries(MAP, founder.public(), entries.iter().map(Vec::as_slice));
+    for peer in [&old_owner, &held, &fresh] {
+        assert_eq!(peer.roles().owner(), Some(heir.public()));
+        assert_eq!(peer.roles().acl(), Some(&by_founder));
+    }
 }

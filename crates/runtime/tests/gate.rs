@@ -1795,6 +1795,43 @@ async fn the_owner_hands_ownership_over_to_a_manager() {
     b.installation.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn the_acl_in_force_survives_a_handover_on_every_peer() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = join(&c, &map_a, &[CEE]).await;
+    converge(&[&map_a, &map_b, &map_c]).await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let heir = map_b.own_signing_key().unwrap();
+    map_a.sign_managers(vec![heir]).await.unwrap();
+
+    map_a.hand_over(heir).await.unwrap();
+
+    // The old owner is no longer owner or manager, yet the ACL it signed
+    // stays in force everywhere instead of falling back to none.
+    eventually("every peer to see B own the map with A's ACL", || async {
+        [&map_a, &map_b, &map_c].iter().all(|m| {
+            let roles = m.roles().unwrap();
+            roles.owner() == Some(heir)
+                && roles
+                    .acl()
+                    .is_some_and(|acl| acl.enabled() && acl.version() == 1)
+        })
+    })
+    .await;
+    for node in [&a, &b, &c] {
+        node.installation.shutdown().await.unwrap();
+    }
+    // And after a restart, read back from each map record.
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = c.installation.member(map_a.map_id()).unwrap();
+    assert_eq!(acl_version(&map_c), Some(1));
+    c.installation.shutdown().await.unwrap();
+}
+
 /// A opens a gated map written before ACLs: a policy and no owner key,
 /// with ARR switched on.
 async fn old_gated_map(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member) {
@@ -1921,6 +1958,12 @@ async fn a_forked_chain_freezes_owner_actions_and_leaves_the_acl_editable() {
     map_b.sign_acl(true, vec![ARR, BEE]).await.unwrap();
     eventually("A to take the manager's ACL", || async {
         acl_version(&map_a) == Some(1)
+    })
+    .await;
+    // The key the chain forked at can still edit the ACL too.
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    eventually("B to take the forked owner's ACL", || async {
+        acl_version(&map_b) == Some(2)
     })
     .await;
     a.installation.shutdown().await.unwrap();

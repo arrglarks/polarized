@@ -126,7 +126,7 @@ fn a_valid_handover_makes_the_manager_owner() {
     let list = managers(&founder, 1, &[&heir, &other]);
     roles.insert_managers(list.clone());
     roles.insert_acl(acl(&other, 1, &[100]));
-    roles.insert_handover(Handover::sign(&founder, 1, heir.public(), list).unwrap());
+    roles.insert_handover(Handover::sign(&founder, 1, heir.public(), list, None).unwrap());
 
     assert_eq!(roles.owner(), Some(heir.public()));
     // The list handed over stays in force until the new owner signs one.
@@ -150,11 +150,11 @@ fn a_chain_follows_each_link_to_its_latest() {
     let (a, b, c) = (key(1), key(2), key(3));
     let mut roles = MapRoles::new(a.public());
     let by_b = managers(&b, 1, &[&a, &c]);
-    roles.insert_handover(Handover::sign(&b, 2, c.public(), by_b).unwrap());
+    roles.insert_handover(Handover::sign(&b, 2, c.public(), by_b, None).unwrap());
     // Link 2 counts only once link 1 hands ownership to its signer.
     assert_eq!(roles.owner(), Some(a.public()));
     let by_a = managers(&a, 1, &[&b]);
-    roles.insert_handover(Handover::sign(&a, 1, b.public(), by_a).unwrap());
+    roles.insert_handover(Handover::sign(&a, 1, b.public(), by_a, None).unwrap());
     assert_eq!(roles.owner(), Some(c.public()));
 }
 
@@ -163,7 +163,7 @@ fn a_handover_signed_by_anyone_but_the_owner_before_it_is_ignored() {
     let (owner, manager) = (key(1), key(2));
     let mut roles = MapRoles::new(owner.public());
     let own_list = managers(&manager, 1, &[&manager]);
-    roles.insert_handover(Handover::sign(&manager, 1, manager.public(), own_list).unwrap());
+    roles.insert_handover(Handover::sign(&manager, 1, manager.public(), own_list, None).unwrap());
     assert_eq!(roles.owner(), Some(owner.public()));
 }
 
@@ -173,9 +173,9 @@ fn a_forked_handover_freezes_owner_actions() {
     let mut roles = MapRoles::new(founder.public());
     let before = managers(&founder, 1, &[&a, &b, &c]);
     roles.insert_managers(before.clone());
-    roles.insert_handover(Handover::sign(&founder, 1, a.public(), before.clone()).unwrap());
+    roles.insert_handover(Handover::sign(&founder, 1, a.public(), before.clone(), None).unwrap());
     let later = managers(&founder, 2, &[&b]);
-    roles.insert_handover(Handover::sign(&founder, 1, b.public(), later.clone()).unwrap());
+    roles.insert_handover(Handover::sign(&founder, 1, b.public(), later.clone(), None).unwrap());
 
     assert_eq!(roles.ownership(), Ownership::Forked(founder.public()));
     assert_eq!(roles.owner(), None);
@@ -186,15 +186,19 @@ fn a_forked_handover_freezes_owner_actions() {
     roles.insert_managers(managers(&a, 1, &[]));
     assert_eq!(roles.managers(), before.managers());
 
-    // Managers can still edit the ACL; the forked owner key can't.
+    // Managers and the key the chain forked at can still edit the ACL;
+    // nobody else can.
     let by_c = acl(&c, 2, &[100]);
     roles.insert_acl(by_c.clone());
-    roles.insert_acl(acl(&founder, 9, &[666]));
+    roles.insert_acl(acl(&key(9), 9, &[666]));
     assert_eq!(roles.acl(), Some(&by_c));
+    let by_founder = acl(&founder, 3, &[100, 200]);
+    roles.insert_acl(by_founder.clone());
+    assert_eq!(roles.acl(), Some(&by_founder));
 
     // The chain doesn't go on past the fork.
     let by_a = managers(&a, 1, &[&c]);
-    roles.insert_handover(Handover::sign(&a, 2, c.public(), by_a).unwrap());
+    roles.insert_handover(Handover::sign(&a, 2, c.public(), by_a, None).unwrap());
     assert_eq!(roles.ownership(), Ownership::Forked(founder.public()));
 }
 
@@ -216,7 +220,7 @@ fn snapshots() -> (SigningKey, Vec<MapRoles>) {
         r.insert_managers(managers(&founder, 2, &[&a, &b, &c]));
     });
     one(&|r| {
-        r.insert_handover(Handover::sign(&founder, 1, a.public(), first.clone()).unwrap());
+        r.insert_handover(Handover::sign(&founder, 1, a.public(), first.clone(), None).unwrap());
     });
     one(&|r| {
         r.insert_managers(managers(&a, 1, &[&c]));
@@ -288,4 +292,77 @@ fn merging_never_goes_backwards() {
 fn merging_a_different_maps_roles_is_refused() {
     let mut roles = MapRoles::new(key(1).public());
     assert!(roles.merge(&MapRoles::new(key(2).public())).is_err());
+}
+
+#[test]
+fn the_acl_in_force_survives_the_owner_handing_ownership_over() {
+    let (founder, heir) = (key(1), key(2));
+    let mut roles = MapRoles::new(founder.public());
+    let list = managers(&founder, 1, &[&heir]);
+    roles.insert_managers(list.clone());
+    let by_founder = acl(&founder, 1, &[100]);
+    roles.insert_acl(by_founder.clone());
+    let link = Handover::sign(&founder, 1, heir.public(), list, roles.acl().cloned()).unwrap();
+    roles.insert_handover(link);
+
+    // The founder is no longer owner or manager, but the ACL it had in
+    // force when it handed over stays in force.
+    assert_eq!(roles.owner(), Some(heir.public()));
+    assert_eq!(roles.acl(), Some(&by_founder));
+
+    // A peer that gets the snapshots in any order resolves the same.
+    let mut other = MapRoles::new(founder.public());
+    other.insert_handover(roles.handovers().next().unwrap().clone());
+    assert_eq!(other.acl(), Some(&by_founder));
+
+    // Until a newer ACL from the new owner supersedes it.
+    let by_heir = acl(&heir, 2, &[100, 200]);
+    roles.insert_acl(by_heir.clone());
+    assert_eq!(roles.acl(), Some(&by_heir));
+}
+
+#[test]
+fn a_managers_acl_a_link_carried_is_void_once_the_new_owner_removes_them() {
+    let (a, b, c, removed) = (key(1), key(2), key(3), key(4));
+    let mut roles = MapRoles::new(a.public());
+    let first = managers(&a, 1, &[&b, &removed]);
+    let by_removed = acl(&removed, 5, &[666]);
+    let link = Handover::sign(&a, 1, b.public(), first, Some(by_removed)).unwrap();
+    roles.insert_handover(link);
+    // B removes the manager, signs its own ACL, then hands over to C.
+    let by_b = acl(&b, 2, &[100]);
+    roles.insert_acl(by_b.clone());
+    let second = managers(&b, 1, &[&c]);
+    roles.insert_managers(second.clone());
+    assert_eq!(roles.acl(), Some(&by_b));
+    let link = Handover::sign(&b, 2, c.public(), second, Some(by_b.clone())).unwrap();
+    roles.insert_handover(link);
+    assert_eq!(
+        roles.acl(),
+        Some(&by_b),
+        "the removed manager's ACL stays void"
+    );
+}
+
+#[test]
+fn the_acl_in_force_survives_a_fork_and_the_fork_point_key_can_still_edit_it() {
+    let (founder, a, b) = (key(1), key(2), key(3));
+    let mut roles = MapRoles::new(founder.public());
+    let list = managers(&founder, 1, &[&a, &b]);
+    roles.insert_managers(list.clone());
+    let by_founder = acl(&founder, 1, &[100]);
+    roles.insert_acl(by_founder.clone());
+    let carried = roles.acl().cloned();
+    roles.insert_handover(
+        Handover::sign(&founder, 1, a.public(), list.clone(), carried.clone()).unwrap(),
+    );
+    roles.insert_handover(Handover::sign(&founder, 1, b.public(), list, carried).unwrap());
+
+    assert_eq!(roles.ownership(), Ownership::Forked(founder.public()));
+    assert_eq!(roles.acl(), Some(&by_founder));
+    assert!(roles.may_sign_acl(founder.public()));
+    assert!(!roles.is_owner(founder.public()));
+    let again = acl(&founder, 2, &[100, 200]);
+    roles.insert_acl(again.clone());
+    assert_eq!(roles.acl(), Some(&again));
 }

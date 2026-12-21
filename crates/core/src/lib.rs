@@ -89,6 +89,7 @@ pub mod cascade;
 pub mod connection;
 pub mod document;
 pub mod eve_scout;
+pub mod hex;
 pub mod hole;
 pub mod map;
 pub mod narrowing;
