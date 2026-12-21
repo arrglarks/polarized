@@ -1843,6 +1843,84 @@ async fn a_gated_map_from_before_owner_keys_keeps_syncing_without_one() {
     b.installation.shutdown().await.unwrap();
 }
 
+// --- Managers and ownership (#406) ---
+
+#[tokio::test]
+async fn a_removed_managers_acl_stops_counting_on_every_peer() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = join(&c, &map_a, &[CEE]).await;
+    converge(&[&map_a, &map_b, &map_c]).await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let manager = map_b.own_signing_key().unwrap();
+    map_a.sign_managers(vec![manager]).await.unwrap();
+    eventually("B to become a manager", || async {
+        map_b.roles().unwrap().managers() == [manager]
+    })
+    .await;
+    // Still admitting everyone, so nobody is dropped (#404).
+    map_b.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    eventually("every peer to take B's ACL", || async {
+        [&map_a, &map_b, &map_c]
+            .iter()
+            .all(|m| acl_version(m) == Some(2))
+    })
+    .await;
+
+    map_a.sign_managers(vec![]).await.unwrap();
+
+    eventually("every peer to go back to the owner's ACL", || async {
+        [&map_a, &map_b, &map_c]
+            .iter()
+            .all(|m| acl_version(m) == Some(1))
+    })
+    .await;
+    assert!(matches!(
+        map_b.sign_acl(true, vec![BEE]).await,
+        Err(SignError::NotPermitted)
+    ));
+    for node in [a, b, c] {
+        node.installation.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_forked_chain_freezes_owner_actions_and_leaves_the_acl_editable() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let manager = map_b.own_signing_key().unwrap();
+    map_a.sign_managers(vec![manager]).await.unwrap();
+
+    map_a.fork_ownership(manager).await.unwrap();
+
+    eventually("B to see the fork", || async {
+        matches!(
+            map_b.roles().unwrap().ownership(),
+            polarized_core::Ownership::Forked(_)
+        )
+    })
+    .await;
+    for member in [&map_a, &map_b] {
+        assert!(matches!(
+            member.sign_managers(vec![]).await,
+            Err(SignError::NotPermitted)
+        ));
+    }
+    map_b.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    eventually("A to take the manager's ACL", || async {
+        acl_version(&map_a) == Some(1)
+    })
+    .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
 // --- The gate checks the ACL (ADR 0018, #404) ---
 
 #[tokio::test]

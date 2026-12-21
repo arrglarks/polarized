@@ -4,7 +4,7 @@ import { aclCountText, aclStateText, addWarning, characterText, holderText, mana
 
 const ACL: PeersAcl = {
   owner: { characters: ["Arr Glarks"], you: true },
-  managers: [],
+  managers: null,
   on: false,
   characters: [],
   max: 1000,
@@ -33,7 +33,7 @@ describe("holderText", () => {
 
 describe("managersText", () => {
   it("says there are none", () => {
-    expect(managersText(ACL)).toBe("none");
+    expect(managersText([])).toBe("none");
   });
 
   it("lists each manager", () => {
@@ -41,7 +41,7 @@ describe("managersText", () => {
       { characters: ["Bee Joiner"], you: false },
       { characters: ["Cee"], you: true },
     ];
-    expect(managersText({ ...ACL, managers })).toBe("Bee Joiner; Cee (you)");
+    expect(managersText(managers)).toBe("Bee Joiner; Cee (you)");
   });
 });
 

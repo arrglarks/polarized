@@ -321,9 +321,35 @@ export const commands = {
 	joinMap: (invite: string, options?: InvokeOptions) => __TAURI_INVOKE<MapId>("join_map", { invite }, options),
 	/**
 	 *  Leaves `map_id` and deletes it here; another map becomes active. The UI
-	 *  asks the user first.
+	 *  asks the user first. The owner of a gated map is asked again (see
+	 *  [`topic::LeaveOutcome`]).
 	 */
-	leaveMap: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("leave_map", { mapId }, options),
+	leaveMap: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<LeaveOutcome>("leave_map", { mapId }, options),
+	/**
+	 *  Leaves `map_id` though this member owns it, once the user has said yes
+	 *  to [`topic::LeaveOutcome::NeedsOwnerConfirmation`].
+	 */
+	leaveMapAnyway: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<LeaveOutcome>("leave_map_anyway", { mapId }, options),
+	/**
+	 *  Makes the member with signing key `key` (from the `active_map_peers`
+	 *  topic's `ownership`) a manager of the gated map `map_id`, as its owner.
+	 */
+	addManager: (mapId: MapId, key: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_manager", { mapId, key }, options),
+	/**
+	 *  Takes the manager with signing key `key` off the gated map `map_id`'s
+	 *  managers, as its owner.
+	 */
+	removeManager: (mapId: MapId, key: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_manager", { mapId, key }, options),
+	/**
+	 *  Hands ownership of the gated map `map_id` over to the manager with
+	 *  signing key `key`. The UI asks the user first.
+	 */
+	handOverOwnership: (mapId: MapId, key: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("hand_over_ownership", { mapId, key }, options),
+	/**
+	 *  Doesn't make the previous owner of the gated map `map_id` a manager,
+	 *  as its new owner.
+	 */
+	declinePreviousOwner: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("decline_previous_owner", { mapId }, options),
 };
 
 /** Events */
@@ -385,6 +411,12 @@ export type ActiveMapPeers = {
 	peers: PeerEntry[],
 	/**  How the active map is gated, or `null` for an ungated map. */
 	gate: PeersGate | null,
+	/**
+	 *  What this member can do about the active map's managers and
+	 *  ownership, or `null` for a map without an owner key (ungated, or
+	 *  gated from before ACLs).
+	 */
+	ownership: OwnershipControls | null,
 };
 
 /**
@@ -931,6 +963,17 @@ export type LeadsTo =
  */
 { kind: "Choose"; connections: OpenConnection[] };
 
+/**  What [`leave_map`](crate::Shell::leave_map) did. */
+export type LeaveOutcome = 
+/**  The map is left and deleted here. */
+{ kind: "Left" } | 
+/**
+ *  Nothing changed: this member owns the gated map `map` (by name) and
+ *  hasn't handed ownership over, so once it leaves nobody can change
+ *  the managers. Ask, and on yes call `leave_map_anyway`.
+ */
+{ kind: "NeedsOwnerConfirmation"; map: string };
+
 /**  How far a character's login has got, in the [`Characters`] topic. */
 export type LoginPhase = 
 /**  EVE SSO is open in the browser, and it hasn't come back yet. */
@@ -1197,6 +1240,42 @@ export type OpenConnection = {
 	far_sig_id: string | null,
 };
 
+/**
+ *  The owner's controls for a gated map's managers and ownership, as the
+ *  Network menu shows them (ADR 0018). Everything here is decided in Rust:
+ *  the UI shows each part that is there.
+ */
+export type OwnershipControls = {
+	/**
+	 *  Whether this member owns the map: it picks the managers, can hand
+	 *  ownership over, and is asked before leaving. Never while `frozen`.
+	 */
+	is_owner: boolean,
+	/**
+	 *  The ownership chain forked: owner actions are frozen until the
+	 *  group moves to a new map. The ACL stays editable.
+	 */
+	frozen: boolean,
+	/**
+	 *  For the owner, the current managers: each can be removed, or be
+	 *  handed ownership. Empty for anyone else.
+	 */
+	managers: RoleMember[],
+	/**
+	 *  For the owner, the members it can make managers: every member with a
+	 *  signing key bound to its address, but itself and the managers.
+	 *  Empty for anyone else.
+	 */
+	candidates: RoleMember[],
+	/**
+	 *  For a new owner, the member that handed ownership over to it, until
+	 *  the new owner signs a managers list of its own: making it a manager
+	 *  ([`add_manager`](crate::Shell::add_manager)) or not
+	 *  ([`decline_previous_owner`](crate::Shell::decline_previous_owner)).
+	 */
+	previous_owner: RoleMember | null,
+};
+
 /**  The missing signatures a paste's Remove removes (#84 §6). */
 export type PastePreview = {
 	/**
@@ -1308,7 +1387,12 @@ export type PeersAcl = {
 	 *  chain: nobody owns the map.
 	 */
 	owner: RoleHolder | null,
-	managers: RoleHolder[],
+	/**
+	 *  The managers, or `null` for the owner: its
+	 *  [`OwnershipControls::managers`] list them, with their controls, so
+	 *  it doesn't see them twice.
+	 */
+	managers: RoleHolder[] | null,
 	/**
 	 *  Whether the ACL is on. While it is off, the map admits everyone in
 	 *  its access policy.
@@ -1578,6 +1662,28 @@ export type RoleHolder = {
 	characters: string[],
 	/**  Whether it is this member. */
 	you: boolean,
+};
+
+/**
+ *  A member of a gated map named by its signing key, as its characters on
+ *  the roster show it.
+ */
+export type RoleMember = {
+	/**
+	 *  The member's public signing key, as 64 hex digits: what the
+	 *  ownership commands take.
+	 */
+	key: string,
+	/**
+	 *  The names of its characters on the roster, ordered by name
+	 *  (ignoring case). Empty if it has none there yet.
+	 */
+	characters: string[],
+	/**
+	 *  The start of its onion address, for showing when it has no
+	 *  characters on the roster; `null` if its address isn't known.
+	 */
+	short_address: string | null,
 };
 
 /**  The probe scanner's top-level category. */

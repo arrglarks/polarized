@@ -230,6 +230,62 @@ pub struct ActiveMapPeers {
     pub peers: Vec<PeerEntry>,
     /// How the active map is gated, or `null` for an ungated map.
     pub gate: Option<PeersGate>,
+    /// What this member can do about the active map's managers and
+    /// ownership, or `null` for a map without an owner key (ungated, or
+    /// gated from before ACLs).
+    pub ownership: Option<OwnershipControls>,
+}
+
+/// The owner's controls for a gated map's managers and ownership, as the
+/// Network menu shows them (ADR 0018). Everything here is decided in Rust:
+/// the UI shows each part that is there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct OwnershipControls {
+    /// Whether this member owns the map: it picks the managers, can hand
+    /// ownership over, and is asked before leaving. Never while `frozen`.
+    pub is_owner: bool,
+    /// The ownership chain forked: owner actions are frozen until the
+    /// group moves to a new map. The ACL stays editable.
+    pub frozen: bool,
+    /// For the owner, the current managers: each can be removed, or be
+    /// handed ownership. Empty for anyone else.
+    pub managers: Vec<RoleMember>,
+    /// For the owner, the members it can make managers: every member with a
+    /// signing key bound to its address, but itself and the managers.
+    /// Empty for anyone else.
+    pub candidates: Vec<RoleMember>,
+    /// For a new owner, the member that handed ownership over to it, until
+    /// the new owner signs a managers list of its own: making it a manager
+    /// ([`add_manager`](crate::Shell::add_manager)) or not
+    /// ([`decline_previous_owner`](crate::Shell::decline_previous_owner)).
+    pub previous_owner: Option<RoleMember>,
+}
+
+/// A member of a gated map named by its signing key, as its characters on
+/// the roster show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RoleMember {
+    /// The member's public signing key, as 64 hex digits: what the
+    /// ownership commands take.
+    pub key: String,
+    /// The names of its characters on the roster, ordered by name
+    /// (ignoring case). Empty if it has none there yet.
+    pub characters: Vec<String>,
+    /// The start of its onion address, for showing when it has no
+    /// characters on the roster; `null` if its address isn't known.
+    pub short_address: Option<String>,
+}
+
+/// What [`leave_map`](crate::Shell::leave_map) did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum LeaveOutcome {
+    /// The map is left and deleted here.
+    Left,
+    /// Nothing changed: this member owns the gated map `map` (by name) and
+    /// hasn't handed ownership over, so once it leaves nobody can change
+    /// the managers. Ask, and on yes call `leave_map_anyway`.
+    NeedsOwnerConfirmation { map: String },
 }
 
 /// How a gated map is gated, as its Network menu shows it.
@@ -252,7 +308,10 @@ pub struct PeersAcl {
     /// `null` when two handovers from the same owner forked the ownership
     /// chain: nobody owns the map.
     pub owner: Option<RoleHolder>,
-    pub managers: Vec<RoleHolder>,
+    /// The managers, or `null` for the owner: its
+    /// [`OwnershipControls::managers`] list them, with their controls, so
+    /// it doesn't see them twice.
+    pub managers: Option<Vec<RoleHolder>>,
     /// Whether the ACL is on. While it is off, the map admits everyone in
     /// its access policy.
     pub on: bool,

@@ -196,22 +196,21 @@ pub use polarized_core::{
     EndFacts, EndNarrowing, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph,
     HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch, InvalidConnectionId,
     InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, Listings, MapId,
-    MapName, MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade, Narrowing,
-    PairFacts, PasteScope, Possible, Provenance, Removal, Removed, Repoint, Report, ReportWritten,
-    Resolved, Retire, Retirement, RosterEntry, ScanGroup, SigId, Signature, SignatureGroup,
-    SignatureKey, Size, Skip, SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp,
-    Unpinned, Wormhole, cascade_removal, cascade_removal_from, check_lead_to, claim_suggestions,
-    claimants, claimed_by, classify, conflict_cascade, conflict_losers, connection_size,
-    end_candidates, entry_of, estimate, eve_scout_actor, founded_in, founded_on, hole_type_class,
-    hole_type_matches, import_on, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates,
-    listed_as, looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
+    MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, Marked, MassState, MemberPublicKey,
+    MissingCascade, Narrowing, Ownership, PairFacts, PasteScope, Possible, Provenance, Removal,
+    Removed, Repoint, Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots,
+    RosterEntry, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size, Skip,
+    SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, Wormhole,
+    cascade_removal, cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by,
+    classify, conflict_cascade, conflict_losers, connection_size, end_candidates, entry_of,
+    estimate, eve_scout_actor, founded_in, founded_on, hole_type_class, hole_type_matches,
+    import_on, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, listed_as,
+    looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
     narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade,
     signature_cascade, signature_estimate, signature_expires_at, sparing_signatures,
     unknown_systems,
 };
-pub use polarized_core::{
-    Acl, InvalidSnapshot, MapRoles, MemberPublicKey, Ownership, RoleSnapshots,
-};
+pub use polarized_core::{Acl, InvalidSnapshot};
 pub use polarized_net::{
     BoxFuture, BoxedStream, CharacterPresence, GateReason, Invite, InviteError, Listener, Location,
     MAX_GATE_CHARACTERS, MemoryNetwork, MemoryTransport, OnionAddr, Transport,

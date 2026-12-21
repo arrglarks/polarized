@@ -154,7 +154,9 @@ impl<S: Sink> Shared<S> {
             .collect();
         Some(PeersAcl {
             owner: roles.owner().map(holder),
-            managers: roles.managers().iter().copied().map(holder).collect(),
+            // The owner's controls list them (`OwnershipControls`).
+            managers: (!super::ownership::is_owner(member))
+                .then(|| roles.managers().iter().copied().map(holder).collect()),
             on: acl.is_some_and(polarized_runtime::Acl::enabled),
             characters,
             max: u32::try_from(polarized_runtime::Acl::MAX_CHARACTERS).unwrap_or(u32::MAX),
