@@ -221,6 +221,8 @@ export function switchNote(outcome: SwitchOutcome): SwitchNote | null {
         kind: "failure",
         text: `Can't check ${outcome.character}: the EVE servers are unreachable. Try again later.`,
       };
+    case "NotOnAcl":
+      return { kind: "failure", text: "Not on this map's ACL; ask a manager to add it." };
     default:
       return null;
   }

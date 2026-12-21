@@ -34,6 +34,10 @@ export function noticeText(notice: Notice): string {
       return `${notice.character} left the allowed corps, so it's switched off in ${notice.map}. Members no longer see its jumps or where it is.`;
     case "LastCharacterGone":
       return `${notice.character} left the allowed corps. With no character in them, you're disconnected from ${notice.map}: you keep your copy, but get no new updates.`;
+    case "RemovedFromAcl":
+      return notice.last
+        ? `Removed from this map's ACL: ${notice.character} is switched off. With no character left, you're disconnected from ${notice.map}: you keep your copy, but get no new updates.`
+        : `Removed from this map's ACL: ${notice.character} is switched off in ${notice.map}. Members no longer see its jumps or where it is.`;
     case "EsiUnreachableInGrace":
       return `EVE servers unreachable: members of ${notice.map} checked in the last 24 h keep syncing; new ones wait.`;
   }
@@ -48,6 +52,8 @@ function droppedWhy(gate: GateRefusal): string {
       return "its characters couldn't be checked with the EVE servers for over 24 h";
     case "BadToken":
       return "none of its gate logins verifies any more";
+    case "NotAdmitted":
+      return "none of its characters is on the map's ACL any more";
   }
 }
 

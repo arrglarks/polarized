@@ -133,7 +133,9 @@ impl From<MemberError> for CommandError {
         match e {
             MemberError::Stopped => Self::new(ErrorKind::ShutDown, e),
             MemberError::Store(e) => e.into(),
-            MemberError::TooManyCharacters { .. } => Self::new(ErrorKind::InvalidArgument, e),
+            MemberError::TooManyCharacters { .. } | MemberError::NotOnAcl => {
+                Self::new(ErrorKind::InvalidArgument, e)
+            }
             // The command named a system, connection or signature the edit
             // can't use.
             MemberError::Edit(

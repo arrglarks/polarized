@@ -200,6 +200,12 @@ describe("gated switches", () => {
       kind: "failure",
       text: "Can't check Scout: the EVE servers are unreachable. Try again later.",
     });
+    expect(
+      switchNote({ kind: "NotOnAcl", character: "Bee", map: "Night Ops" }),
+    ).toEqual({
+      kind: "failure",
+      text: "Not on this map's ACL; ask a manager to add it.",
+    });
   });
 
   test("says where the gate login is waiting", () => {

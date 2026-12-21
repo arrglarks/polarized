@@ -1842,3 +1842,173 @@ async fn a_gated_map_from_before_owner_keys_keeps_syncing_without_one() {
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }
+
+// --- The gate checks the ACL (ADR 0018, #404) ---
+
+#[tokio::test]
+async fn with_the_acl_on_a_listed_character_passes_and_an_unlisted_one_is_refused_as_not_admitted()
+{
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+
+    // CEE is in the allowed corporation, but not on the ACL.
+    let map_b = join(&b, &map_a, &[CEE]).await;
+    let (addr_a, addr_b) = (address(&map_a).await, only_peer(&map_a).await);
+    let not_admitted = GateReason::NotAdmitted;
+    wait_for_refusal(
+        &map_b,
+        &addr_a,
+        RefusalReason::OurCharactersRefused(not_admitted),
+    )
+    .await;
+    wait_for_refusal(
+        &map_a,
+        &addr_b,
+        RefusalReason::TheirCharactersRefused(not_admitted),
+    )
+    .await;
+    assert!(!map_a.known_peers().contains(&addr_b));
+    assert_eq!(
+        verdicts_of(&map_a, &addr_b),
+        [(CEE, Verdict::NotAdmitted)],
+        "shown as not admitted"
+    );
+
+    // BEE, on the ACL and in the allowed alliance, passes.
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = join(&c, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_c]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+    c.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_listed_character_outside_the_policy_is_still_refused_as_not_allowed() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, OUTSIDER]).await.unwrap();
+    let map_b = join(&b, &map_a, &[OUTSIDER]).await;
+    let addr_b = only_peer(&map_a).await;
+    let not_allowed = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
+    wait_for_refusal(&map_a, &addr_b, not_allowed).await;
+    drop(map_b);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn taking_characters_off_the_acl_mid_session_drops_them_then_the_peer_which_is_forgotten() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE, CEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let (addr_a, addr_b) = (address(&map_a).await, address(&map_b).await);
+    map_b.set_presence(vec![online(BEE), online(CEE)]);
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+    let mut status_a = map_a.status();
+    let mut status_b = map_b.status();
+    // No ESI is needed to drop a character off the ACL.
+    a.esi.set_esi_down(true);
+
+    // CEE goes: A stops showing it at once; BEE keeps the session.
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    wait_until_shown(&map_a, &[BEE]).await;
+    assert!(common::peer_is(&map_a, &addr_b, Kind::Connected));
+    common::eventually("A to show CEE as not admitted", || async {
+        verdicts_of(&map_a, &addr_b).contains(&(CEE, Verdict::NotAdmitted))
+    })
+    .await;
+    // B is told its own CEE is off the ACL, so its app switches it off.
+    let reported = common::next_matching(&mut status_b, "CEE to be reported", |s| {
+        matches!(s, Status::CharacterNotAdmitted { .. })
+    })
+    .await;
+    assert_eq!(reported, Status::CharacterNotAdmitted { character_id: CEE });
+
+    // BEE goes too: A drops B with `GateDrop(NotAdmitted)`.
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    let not_admitted = GateReason::NotAdmitted;
+    let dropped = common::next_matching(&mut status_a, "B to be dropped", |s| {
+        matches!(s, Status::PeerDropped { .. })
+    })
+    .await;
+    assert_eq!(
+        dropped,
+        Status::PeerDropped {
+            peer: addr_b.clone(),
+            reason: not_admitted
+        }
+    );
+    wait_for_refusal(
+        &map_b,
+        &addr_a,
+        RefusalReason::OurCharactersRefused(not_admitted),
+    )
+    .await;
+    assert_eq!(shown(&map_a), Vec::<u64>::new());
+    assert_eq!(a.esi.failed_lookups(), 0, "ESI was never asked");
+
+    // Forgotten at once, and never dialed again.
+    common::eventually("A to forget B", || async {
+        !map_a.known_peers().contains(&addr_b)
+    })
+    .await;
+    assert!(map_a.dropped_peers().is_empty());
+    let dials = a.transport.dials();
+    tokio::time::sleep(REDIAL_INTERVAL * 5).await;
+    assert_eq!(a.transport.dials(), dials, "A never dialed B again");
+    add_system(&map_b, 31000003).await;
+    tokio::time::sleep(REDIAL_INTERVAL * 2).await;
+    assert_eq!(systems(&map_a).await, [31000001]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn turning_the_acl_off_admits_the_whole_policy_again() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    let map_b = join(&b, &map_a, &[CEE]).await;
+    let addr_a = address(&map_a).await;
+    let not_admitted = RefusalReason::OurCharactersRefused(GateReason::NotAdmitted);
+    wait_for_refusal(&map_b, &addr_a, not_admitted).await;
+
+    // The ACL is off: CEE passes on the policy alone when B dials again.
+    map_a.sign_acl(false, vec![ARR]).await.unwrap();
+    wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
+    converge(&[&map_a, &map_b]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn switching_on_a_character_not_on_the_acl_is_refused() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    assert!(map_a.admits(BEE));
+    assert!(!map_a.admits(CEE));
+    assert!(matches!(
+        map_a.set_switch(CEE, true).await,
+        Err(MemberError::NotOnAcl)
+    ));
+    assert!(!map_a.is_switched_on(CEE));
+    map_a.set_switch(BEE, true).await.unwrap();
+    // Switching off is never refused.
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    map_a.set_switch(BEE, false).await.unwrap();
+
+    // With the ACL off, any character can be switched on again.
+    map_a.sign_acl(false, vec![ARR]).await.unwrap();
+    map_a.set_switch(CEE, true).await.unwrap();
+    a.installation.shutdown().await.unwrap();
+}

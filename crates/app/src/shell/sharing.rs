@@ -351,6 +351,7 @@ fn gate_character(names: &mut EsiNames, id: u64, checked: Checked) -> GateCharac
             checked_at: a.checked_at.into(),
         },
         (Verdict::NotAllowed, _) => GateStanding::NotAllowed,
+        (Verdict::NotAdmitted, _) => GateStanding::NotAdmitted,
         (Verdict::Passes | Verdict::Unverifiable, _) => GateStanding::Unverifiable,
     };
     GateCharacterLine {

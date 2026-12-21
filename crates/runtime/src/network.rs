@@ -181,6 +181,7 @@ impl Network {
             .map(|gate| start + gate.timing().fresh_for());
         let mut in_grace = false;
         let mut switches = self.member.switches_changed();
+        let mut roles = self.member.roles_changed().filter(|_| self.gate.is_some());
         // A gated map's member with no character switched on for it is
         // disconnected from it (ADR 0014) until one is switched on: from the
         // start, or once it switches off its last one.
@@ -219,6 +220,9 @@ impl Network {
                             peer.next_dial = Some(now);
                         }
                     }
+                }
+                Ok(()) = changed(&mut roles) => {
+                    self.acl_changed(&mut peers, &mut book);
                 }
                 incoming = listener.accept(), if listening => match incoming {
                     // With no character switched on for a gated map, this
@@ -417,6 +421,66 @@ impl Network {
         *in_grace = !grace.is_empty();
     }
 
+    /// Acts on a change of the signed snapshots at once, with no ESI
+    /// (ADR 0018): drops each live peer's characters the ACL in force no
+    /// longer admits, and closes the session with `GateDrop(NotAdmitted)`
+    /// when none are left; reports this member's own switched-on
+    /// characters it doesn't admit.
+    fn acl_changed(&self, peers: &mut BTreeMap<OnionAddr, Peer>, book: &mut PresenceBook) {
+        let Some(gate) = &self.gate else {
+            return;
+        };
+        let reason = GateReason::NotAdmitted;
+        let mut presence_changed = false;
+        for (addr, peer) in peers.iter_mut() {
+            let Some(live) = &mut peer.gate else {
+                continue;
+            };
+            let (removed, none_left) = {
+                let mut passing = lock(&live.passing);
+                let removed: Vec<u64> = passing
+                    .iter()
+                    .copied()
+                    .filter(|&id| !gate.admits(id))
+                    .collect();
+                passing.retain(|id| !removed.contains(id));
+                (removed, passing.is_empty())
+            };
+            if removed.is_empty() {
+                continue;
+            }
+            let checks: BTreeMap<u64, _> = removed
+                .iter()
+                .map(|&id| (id, crate::gate::not_admitted()))
+                .collect();
+            if none_left {
+                peer.dropped_check = Some(LastCheck::of(&checks));
+                if let Some(close) = live.close.take() {
+                    let _ = close.send(Close::Drop(reason));
+                }
+                let state = PeerState::Refused(RefusalReason::TheirCharactersRefused(reason));
+                self.member.set_peer_state(addr, state);
+                self.member.report(Status::PeerDropped {
+                    peer: addr.clone(),
+                    reason,
+                });
+            }
+            self.member
+                .update_gate_characters(addr, |characters| characters.extend(checks));
+            let passing = lock(&live.passing);
+            presence_changed |= book.keep_only(addr, |id| passing.contains(&id));
+        }
+        if presence_changed {
+            self.member.publish_presence(book.view());
+        }
+        for id in self.member.switched_on() {
+            if !gate.admits(id) {
+                self.member
+                    .report(Status::CharacterNotAdmitted { character_id: id });
+            }
+        }
+    }
+
     /// A peer failed a handshake, or its session ended: records how it
     /// stands, and when it is dialed again if it is known. `dialed` is
     /// whether this member dialed it; `check` the peer's characters this
@@ -444,6 +508,9 @@ impl Network {
                         fresh_until: check.fresh_until,
                     }
                 }
+                PeerState::Refused(RefusalReason::TheirCharactersRefused(
+                    GateReason::NotAdmitted,
+                )) => Contact::NotAdmitted,
                 PeerState::Refused(RefusalReason::OurCharactersRefused(GateReason::NotAllowed)) => {
                     Contact::DroppedUs
                 }
@@ -668,6 +735,14 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Waits until the map is stopping. Never returns if the map can no longer
 /// be stopped that way.
+/// Waits for `watch` to change; never, without one.
+async fn changed<T>(watch: &mut Option<watch::Receiver<T>>) -> Result<(), watch::error::RecvError> {
+    match watch {
+        Some(watch) => watch.changed().await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn until_closing(closing: &mut watch::Receiver<bool>) {
     if closing.wait_for(|c| *c).await.is_err() {
         std::future::pending::<()>().await;

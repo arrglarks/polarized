@@ -60,6 +60,9 @@ pub enum Status {
     /// character isn't in the access policy any more (ADR 0014). The
     /// app switches it off.
     CharacterNotAllowed { character_id: u64 },
+    /// In a gated map, a new ACL took this member's own switched-on
+    /// character off (ADR 0018). The app switches it off.
+    CharacterNotAdmitted { character_id: u64 },
     /// In a gated map, ESI couldn't be reached for a re-check, and
     /// `characters` (this member's or its peers') keep passing on a check
     /// under [`AFFILIATION_GRACE`](crate::AFFILIATION_GRACE) old (ADR 0014).
@@ -154,6 +157,9 @@ impl fmt::Display for RefusalReason {
                 GateReason::Unverifiable => {
                     f.write_str("it couldn't check your characters with EVE's servers")
                 }
+                GateReason::NotAdmitted => {
+                    f.write_str("none of your characters switched on for this map is on its ACL")
+                }
             },
             Self::TheirCharactersRefused(reason) => match reason {
                 GateReason::NotAllowed => {
@@ -163,6 +169,7 @@ impl fmt::Display for RefusalReason {
                 GateReason::Unverifiable => {
                     f.write_str("its characters couldn't be checked with EVE's servers")
                 }
+                GateReason::NotAdmitted => f.write_str("none of its characters is on the map's ACL"),
             },
             Self::NoGateToken => f.write_str(
                 "none of your characters switched on for this map could get a gate token from EVE's login server",
@@ -543,8 +550,15 @@ impl Member {
     /// off is forgotten. Switching off the last one disconnects this member
     /// from its peers until one is switched on again; it keeps its
     /// copy. At most [`MAX_GATE_CHARACTERS`] can be on at once: switching
-    /// on one more fails with [`MemberError::TooManyCharacters`].
+    /// on one more fails with [`MemberError::TooManyCharacters`]. One the
+    /// map's ACL doesn't [admit](Self::admits) can't be switched on either
+    /// ([`MemberError::NotOnAcl`], ADR 0018).
     pub async fn set_switch(&self, character_id: u64, on: bool) -> Result<(), MemberError> {
+        // One already on stays on (such as at login, putting it on the
+        // roster); a new ACL reports it instead (`CharacterNotAdmitted`).
+        if on && !self.is_switched_on(character_id) && !self.admits(character_id) {
+            return Err(MemberError::NotOnAcl);
+        }
         let switches = self.switches.clone();
         let gated = self.net.policy.is_some();
         self.with_files(move |files| {
