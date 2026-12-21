@@ -3,7 +3,18 @@
 // picker, logging characters in, and switching them on with their gate
 // login. Selectors follow what is on screen, as in `ui.js`.
 
-import { assert, closeMapMenu, openCharacters, openMapMenu, pressMapButton, waitForText } from "./ui.js";
+import {
+  addHome,
+  assert,
+  closeMapMenu,
+  openCharacters,
+  openJoin,
+  openMapMenu,
+  pressMapButton,
+  waitForSwitcher,
+  waitForText,
+  waitForTor,
+} from "./ui.js";
 
 const JITA = 30000142;
 
@@ -230,4 +241,31 @@ export async function gateCharacters(item) {
   const texts = [];
   for (const line of lines) texts.push((await line.getText()).replace(/\s+/g, " ").trim());
   return texts;
+}
+
+/**
+ * A creates gated map `map` for Hole Dwellers with Jita on it, logs ARR in
+ * and switches it on with its gate login, and returns an invite.
+ */
+export async function gatedMapWithArr(a, map) {
+  const browser = a.browser;
+  await createGatedMap(browser, map, [DWELLERS.name]);
+  await waitForSwitcher(browser, [map], map);
+  await addHome(browser, "Jita", JITA);
+  await logIn(a, ARR);
+  await switchOnWithGateLogin(a, ARR, map);
+  await closeCharacters(browser);
+  await waitForTor(browser);
+  return copyInvite(a);
+}
+
+/** B pastes `invite` to `map` into the join dialog and joins; the map waits to arrive. */
+export async function joinWith(b, invite, map) {
+  const browser = b.browser;
+  await waitForTor(browser);
+  const dialog = await openJoin(browser);
+  await (await dialog.$("textarea")).setValue(invite);
+  await (await dialog.$("button=Join")).click();
+  await dialog.waitForExist({ reverse: true });
+  await (await browser.$(`h1=Waiting for “${map}” to arrive`)).waitForDisplayed();
 }

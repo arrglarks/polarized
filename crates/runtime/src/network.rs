@@ -1071,6 +1071,14 @@ async fn session(
                     write_msg(&mut writer, &PeerMsg::Roles { entries }).await
                 }
                 Next::Close(Close::Drop(reason)) => {
+                    // The ACL that drops the peer may not have gone yet:
+                    // closing comes first in the select. It goes before
+                    // the drop, so the peer learns why and switches its
+                    // characters off without dialing again.
+                    if let Some(held) = roles.as_mut() {
+                        let entries = held.borrow_and_update().to_entries();
+                        let _ = write_msg(&mut writer, &PeerMsg::Roles { entries }).await;
+                    }
                     let _ = write_msg(&mut writer, &PeerMsg::GateDrop(reason)).await;
                     let _ = writer.shutdown().await;
                     return Some(RefusalReason::TheirCharactersRefused(reason));

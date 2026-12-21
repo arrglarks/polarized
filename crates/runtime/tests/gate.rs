@@ -2049,6 +2049,32 @@ async fn taking_characters_off_the_acl_mid_session_drops_them_then_the_peer_whic
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_member_dropped_for_its_last_character_leaving_the_acl_gets_that_acl_first() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let addr_a = address(&map_a).await;
+    let mut status_b = map_b.status();
+
+    // The ACL that drops B reaches it before the `GateDrop`, so it knows
+    // why without waiting to dial A again (found by #407's e2e).
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    let not_admitted = RefusalReason::OurCharactersRefused(GateReason::NotAdmitted);
+    wait_for_refusal(&map_b, &addr_a, not_admitted).await;
+    assert!(!map_b.admits(BEE), "B holds the ACL that dropped it");
+    let reported = common::next_matching(&mut status_b, "BEE to be reported", |s| {
+        matches!(s, Status::CharacterNotAdmitted { .. })
+    })
+    .await;
+    assert_eq!(reported, Status::CharacterNotAdmitted { character_id: BEE });
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn turning_the_acl_off_admits_the_whole_policy_again() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
