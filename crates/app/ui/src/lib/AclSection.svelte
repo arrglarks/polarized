@@ -66,7 +66,10 @@
     <b>Owner:</b>
     {acl.owner ? holderText(acl.owner) : "nobody: ownership was handed to two members at once"}
   </p>
-  <p class="managers" aria-label="Managers"><b>Managers:</b> {managersText(acl)}</p>
+  <!-- The owner gets its managers in its own controls (OwnershipControls). -->
+  {#if acl.managers}
+    <p class="managers" aria-label="Managers"><b>Managers:</b> {managersText(acl.managers)}</p>
+  {/if}
   <p class="acl-state" data-on={acl.on}><b>ACL:</b> {aclStateText(acl)}</p>
   {#if acl.characters.length > 0}
     <ul class="acl-characters" aria-label="Characters on the ACL">

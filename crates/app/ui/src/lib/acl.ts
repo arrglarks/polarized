@@ -16,8 +16,8 @@ export function holderText(holder: RoleHolder): string {
 }
 
 /** Every manager, or "none". */
-export function managersText(acl: PeersAcl): string {
-  return acl.managers.length === 0 ? "none" : acl.managers.map(holderText).join("; ");
+export function managersText(managers: RoleHolder[]): string {
+  return managers.length === 0 ? "none" : managers.map(holderText).join("; ");
 }
 
 /** Whether the ACL is on, and what that means for who gets in. */

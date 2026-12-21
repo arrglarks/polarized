@@ -16,6 +16,7 @@ mod edits;
 mod eve_scout;
 mod gate;
 mod names;
+mod ownership;
 mod paste;
 mod presence;
 mod prompts;
@@ -777,7 +778,8 @@ impl<S: Sink> Shared<S> {
         let new_roster = roster_was.as_ref() != Some(&state.roster);
         let only_roster = self.keep_map(&mut model, id, state);
         // The Network menu names the owner and managers by their
-        // characters on the roster (ADR 0018).
+        // characters on the roster (ADR 0018), and the owner's controls
+        // name members the same way.
         if new_roster && model.active == Some(id) && member.owner_key().is_some() {
             self.sink.emit(&self.peers_topic(&model));
         }

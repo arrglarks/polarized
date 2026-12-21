@@ -463,6 +463,33 @@ impl Member {
         .await
     }
 
+    /// Test fixture: forks the ownership chain, as the owner, the way a
+    /// dishonest or restored-from-backup owner could: hands ownership over
+    /// at one version both to `to` and to a stranger's key, making both
+    /// managers first. An honest app never signs this, so it is built only
+    /// with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub async fn fork_ownership(&self, to: MemberPublicKey) -> Result<(), SignError> {
+        self.sign(|roles, key| {
+            if roles.owner() != Some(key.public()) {
+                return Err(SignError::NotPermitted);
+            }
+            let stranger = MemberKey::generate().public();
+            let mut managers = roles.managers().to_vec();
+            managers.extend([to, stranger]);
+            managers.sort();
+            managers.dedup();
+            let list = ManagersList::sign(key, next_managers_version(roles), managers)?;
+            let version = next(roles.handovers().map(Handover::version));
+            Ok(vec![
+                Snapshot::Managers(list.clone()),
+                Snapshot::Handover(Handover::sign(key, version, to, list.clone())?),
+                Snapshot::Handover(Handover::sign(key, version, stranger, list)?),
+            ])
+        })
+        .await
+    }
+
     /// Signs with `make`, given what is held, and keeps the result.
     async fn sign(
         &self,

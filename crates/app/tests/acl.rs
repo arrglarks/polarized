@@ -242,7 +242,8 @@ async fn the_owner_sees_itself_named_by_its_characters_and_an_acl_that_is_off() 
                 characters: vec!["Arr Glarks".into()],
                 you: true,
             }),
-            managers: vec![],
+            // The owner's controls list them instead.
+            managers: None,
             on: false,
             characters: vec![],
             max: 1000,
