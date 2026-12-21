@@ -4,11 +4,11 @@ Polarized is a desktop wormhole mapper for EVE Online. Every member keeps a full
 
 ## Installation
 
-Polarized runs on Linux, macOS and Windows. Releases have prebuilt downloads for x86_64 Linux only; on other platforms, [build it from source](#build-from-source).
+Polarized runs on Linux, macOS and Windows. The [Releases page](https://github.com/arrglarks/polarized/releases) has prebuilt downloads for x86_64 Linux, Apple Silicon Macs and x86_64 Windows; on anything else, including Intel Macs, [build it from source](#build-from-source).
 
 ### Linux (x86_64): download the AppImage
 
-Download `Polarized_<version>_amd64.AppImage` from the latest release on the [Releases page](https://github.com/arrglarks/polarized/releases), then make it executable and run it:
+Download `Polarized_<version>_amd64.AppImage` from the latest release, then make it executable and run it:
 
 ```sh
 chmod +x Polarized_*_amd64.AppImage
@@ -16,6 +16,22 @@ chmod +x Polarized_*_amd64.AppImage
 ```
 
 The AppImage needs nothing installed apart from a running Secret Service provider for logins (see [Running](#running)). If it won't start because FUSE is missing, install `libfuse2` (on Ubuntu 24.04 and newer, `libfuse2t64`), or run it with `--appimage-extract-and-run`. The release also has a `.deb` for Debian and Ubuntu and an `.rpm` for Fedora and openSUSE, which you can install with your package manager instead.
+
+### macOS (Apple Silicon): download the .dmg
+
+Download `Polarized_<version>_aarch64.dmg` from the latest release, open it and drag Polarized to Applications.
+
+The app isn't notarized by Apple, so macOS blocks the first launch. To allow it, try to open Polarized once, then go to System Settings > Privacy & Security and click **Open Anyway**. Or remove the download's quarantine flag in a terminal:
+
+```sh
+xattr -d com.apple.quarantine /Applications/Polarized.app
+```
+
+After an update, macOS may ask again whether Polarized can use the keychain, where it keeps your logins: the app's signature is different in each build.
+
+### Windows (x86_64): download the installer
+
+Download `Polarized_<version>_x64-setup.exe` from the latest release and run it. The installer isn't signed, so SmartScreen may warn about it; choose **More info** > **Run anyway**.
 
 ### Build from source
 
