@@ -3,7 +3,9 @@ use std::fs;
 use std::path::Path;
 
 use polarized_core::{AccessPolicy, ActorId, Epoch, MapId};
-use polarized_store::{DataDir, MAX_CHANGE_FILES, MapFiles, MapRecord, MapSecret};
+use polarized_store::{
+    AclRecord, DataDir, MAX_CHANGE_FILES, MapFiles, MapRecord, MapSecret, MemberSecret,
+};
 
 fn record(n: u8) -> MapRecord {
     MapRecord {
@@ -20,6 +22,7 @@ fn record(n: u8) -> MapRecord {
         known_peers: Vec::new(),
         policy: None,
         gate_drops: Default::default(),
+        acl: None,
     }
 }
 
@@ -264,6 +267,41 @@ fn a_gated_maps_policy_is_kept_next_to_the_secret() {
 }
 
 #[test]
+fn a_gated_maps_owner_key_own_signing_key_and_snapshots_are_kept_as_hex() {
+    let tmp = tempfile::tempdir().unwrap();
+    let acl = AclRecord {
+        founding_owner: [0xab; 32],
+        member_key: MemberSecret([0xcd; 32]),
+        snapshots: vec![vec![2, 0xff], vec![3]],
+    };
+    let gated = MapRecord {
+        policy: Some(AccessPolicy::new(vec![98_000_001], vec![]).unwrap()),
+        acl: Some(acl.clone()),
+        ..record(1)
+    };
+    assert!(
+        !format!("{gated:?}").contains("205"),
+        "Debug leaves the signing key out"
+    );
+    let path = {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        dir.join_map(&gated).unwrap().dir().join("map.json")
+    };
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        json["acl"],
+        serde_json::json!({
+            "founding_owner": "ab".repeat(32),
+            "member_key": "cd".repeat(32),
+            "snapshots": ["02ff", "03"],
+        })
+    );
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    assert_eq!(map.record().acl, Some(acl));
+}
+
+#[test]
 fn an_ungated_map_json_has_no_policy_and_older_ones_load_as_ungated() {
     let tmp = tempfile::tempdir().unwrap();
     let path = {
@@ -275,7 +313,9 @@ fn an_ungated_map_json_has_no_policy_and_older_ones_load_as_ungated() {
     };
     let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert!(json.get("policy").is_none(), "{json}");
+    assert!(json.get("acl").is_none(), "{json}");
 
     let (_dir, map) = reopen_only_map(tmp.path());
     assert_eq!(map.record().policy, None);
+    assert_eq!(map.record().acl, None);
 }

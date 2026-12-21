@@ -101,7 +101,19 @@
 //! the cache. A peer none of whose characters pass is refused
 //! ([`RefusalReason::OurCharactersRefused`] on its side,
 //! [`RefusalReason::TheirCharactersRefused`] on ours) and never becomes a
-//! known peer. Before `Accept`, only the affiliation cache is written.
+//! known peer. Before `Accept`, only the affiliation cache and, in a map
+//! with an owner key, the peer's signed snapshots are written: those come
+//! before the gate step, and each is checked against the owner key the map
+//! was created or joined with.
+//!
+//! A gated map created from now on has an owner key (ADR 0018): its
+//! creator's signing key, carried in v3 invites and bound into the
+//! handshake key. Each member keeps the signed snapshots of the owner,
+//! managers and ACL in `map.json`, shows them to every peer in the
+//! handshake, and sends each change to every connected peer (see
+//! [`Member::insert_snapshots`], [`Member::sign_acl`], [`Member::roles`]).
+//! Nothing refuses characters on them yet. A gated map from before has no
+//! owner key and keeps speaking v2.
 //!
 //! During the session (ADR 0014), each side renews its tokens before
 //! they expire, and a character switched on or off with
@@ -143,7 +155,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, ReadError};
+use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, MemberKey, ReadError};
 use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecret};
 use tokio::task::JoinHandle;
 
@@ -154,6 +166,7 @@ mod member;
 mod network;
 mod offline;
 mod presence;
+mod roles;
 mod roster;
 mod unix_millis;
 
@@ -198,6 +211,7 @@ pub use presence::{
     MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
     PRESENCE_STALE_AFTER, PeerCharacter,
 };
+pub use roles::SignError;
 
 /// How long [`Installation::shutdown`] waits for every map to stop.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -452,6 +466,11 @@ impl Installation {
         let map_id = MapId(random());
         let actor_id = ActorId(random::<16>().to_vec());
         let mut doc = MapDocument::create(map_id, name, actor_id.clone());
+        // A gated map's creator is its founding owner (ADR 0018).
+        let acl = policy.as_ref().map(|_| {
+            let key = MemberKey::generate();
+            roles::AclShared::record(key.public(), &key)
+        });
         let record = MapRecord {
             map_id,
             epoch: Some(doc.id().epoch),
@@ -465,6 +484,7 @@ impl Installation {
             known_peers: Vec::new(),
             policy,
             gate_drops: Default::default(),
+            acl,
         };
         let snapshot = doc.save();
         let data_dir = dir.clone();
@@ -523,6 +543,10 @@ impl Installation {
                 .collect(),
             policy: invite.policy().cloned(),
             gate_drops: Default::default(),
+            // The joiner's own signing key for the map (ADR 0018).
+            acl: invite
+                .owner_key()
+                .map(|owner| roles::AclShared::record(owner, &MemberKey::generate())),
         };
         let doc = member::not_yet_arrived(&record);
         let data_dir = dir.clone();

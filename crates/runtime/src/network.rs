@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use polarized_core::MapId;
+use polarized_core::{MapId, RoleSnapshots};
 use polarized_net::{
     Accepted, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper, HandshakeError,
     MAX_GATE_CHARACTERS, MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal,
@@ -142,8 +142,11 @@ impl Network {
         };
         let me = listener.onion_addr().clone();
         let policy = self.gate.as_ref().map(|g| &g.policy);
-        let membership = Membership::for_map(self.map_id, &self.secret, policy, me.clone());
+        let acl = self.member.acl_identity();
+        let acl = acl.as_ref().map(|(owner, key)| (*owner, key));
+        let membership = Membership::for_map(self.map_id, &self.secret, policy, acl, me.clone());
         let gatekeeper = Arc::new(Gatekeeper::new(membership.clone()));
+        self.member.bind_own_addr(&me).await;
         self.member.set_own_addr(me.clone());
 
         let mut peers: BTreeMap<OnionAddr, Peer> = BTreeMap::new();
@@ -513,7 +516,9 @@ impl Network {
     /// characters switched on right now.
     fn peer_gate(&self) -> Option<Box<PeerGate>> {
         let gate = self.gate.as_ref()?;
-        Some(Box::new(gate.peer(self.member.switched_on())))
+        Some(Box::new(
+            gate.peer(self.member.switched_on(), self.member.clone()),
+        ))
     }
 
     /// Deals with a finished handshake. Returns `true` if the actor has
@@ -736,6 +741,11 @@ async fn dial(
 /// - this member's tokens are renewed before they expire, and its
 ///   characters switched on and off are sent as they change.
 ///
+/// In a map with an owner key (ADR 0018), it sends the member's signed
+/// snapshots once at the start and again whenever they change, and hands
+/// the peer's to the member to keep. A peer sending snapshots in any other
+/// map is closed on.
+///
 /// `close` closes the session: with `GateDrop` (ADR 0014), or with a
 /// goodbye when this member has disconnected. A `GateDrop` from the peer
 /// closes it too.
@@ -752,6 +762,9 @@ async fn session(
     mut close: oneshot::Receiver<Close>,
 ) -> Event {
     let gated = gate.is_some();
+    // In a map with an owner key, the signed snapshots (ADR 0018).
+    let mut roles = member.roles_changed();
+    let owner = member.owner_key();
     let (mut theirs, mut ours) = gate.map(|g| g.into_session()).unzip();
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = FrameReader::new(reader);
@@ -855,6 +868,16 @@ async fn session(
                     }
                     Change::None
                 }
+                Ok(PeerMsg::Roles { entries }) if owner.is_some() => {
+                    let owner = owner.expect("matched");
+                    let entries = entries.iter().map(Vec::as_slice);
+                    let theirs = RoleSnapshots::from_entries(member.map_id(), owner, entries);
+                    if member.insert_snapshots(&theirs).await.is_err() {
+                        // The actor stopped.
+                        return None;
+                    }
+                    Change::None
+                }
                 Ok(PeerMsg::GateForget { character_id }) if gated => {
                     let theirs = theirs.as_mut().expect("gated");
                     member.update_gate_characters(&peer, |characters| {
@@ -862,10 +885,13 @@ async fn session(
                     });
                     theirs.forget(character_id)
                 }
-                // Includes an oversized presence frame, and a gate frame in
-                // an ungated map.
+                // Includes an oversized presence frame, a gate frame in an
+                // ungated map, and snapshots in a map without an owner key.
                 Ok(
-                    PeerMsg::GateDrop(_) | PeerMsg::GateToken { .. } | PeerMsg::GateForget { .. },
+                    PeerMsg::GateDrop(_)
+                    | PeerMsg::GateToken { .. }
+                    | PeerMsg::GateForget { .. }
+                    | PeerMsg::Roles { .. },
                 )
                 | Err(_) => return None,
             };
@@ -886,6 +912,7 @@ async fn session(
             Sync(Vec<u8>),
             Presence,
             Gate(Outgoing),
+            Roles,
             Goodbye,
             Close(Close),
             Done,
@@ -898,6 +925,9 @@ async fn session(
         if send_snapshot(&mut writer, seq, first).await.is_err() {
             return None;
         }
+        // The snapshots go once more after the handshake, in case they
+        // changed in between, then on every change.
+        let mut roles_due = roles.is_some();
         let mut sent_at = Instant::now();
         let mut changed = false;
         let mut close_open = gated;
@@ -931,6 +961,14 @@ async fn session(
                     switched = true;
                     continue;
                 }
+                () = std::future::ready(()), if roles_due => {
+                    roles_due = false;
+                    Next::Roles
+                }
+                Ok(()) = changed_roles(&mut roles), if roles.is_some() => {
+                    roles_due = true;
+                    continue;
+                }
                 () = sleep_until(renewal) => {
                     let ours = ours.as_mut().expect("only gated sessions renew");
                     Next::Gate(ours.renew().await)
@@ -952,6 +990,11 @@ async fn session(
                     send_snapshot(&mut writer, seq, characters).await
                 }
                 Next::Gate(outgoing) => send_gate(&mut writer, outgoing).await,
+                Next::Roles => {
+                    let held = roles.as_mut().expect("only maps with an owner key");
+                    let entries = held.borrow_and_update().to_entries();
+                    write_msg(&mut writer, &PeerMsg::Roles { entries }).await
+                }
                 Next::Close(Close::Drop(reason)) => {
                     let _ = write_msg(&mut writer, &PeerMsg::GateDrop(reason)).await;
                     let _ = writer.shutdown().await;
@@ -980,6 +1023,16 @@ async fn session(
         let _ = writer.shutdown().await;
     }
     Event::SessionEnded { peer, id, refusal }
+}
+
+/// Waits for the snapshots to change; never returns without them.
+async fn changed_roles(
+    roles: &mut Option<watch::Receiver<RoleSnapshots>>,
+) -> Result<(), watch::error::RecvError> {
+    match roles {
+        Some(roles) => roles.changed().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Sends this member's gate characters' forgets and tokens.

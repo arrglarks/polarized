@@ -206,6 +206,14 @@ _Avoid_: Admin, creator (when meaning the current owner), leader
 A member of a gated map whom the owner allows to change its ACL. Being a manager grants nothing else: managers edit the map like any other member.
 _Avoid_: Admin, moderator, officer
 
+**Signing key**:
+A member's own keypair for one gated map, made when it creates or joins the map and never used for another. The owner and the managers are known by their signing keys; the founding owner's public key, the **owner key**, is part of the map's identity.
+_Avoid_: Identity key, character key
+
+**Binding**:
+A member's claim, signed with its signing key, that the key is at its onion address in a map, so the app can show a role through that member's characters on the roster.
+_Avoid_: Key mapping
+
 **Gate character**:
 A character switched on for a gated map. It must be in the map's access policy, and on its ACL if the map has one; it is shown to every member and proven to each of them.
 _Avoid_: Main, proof character

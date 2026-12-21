@@ -26,6 +26,7 @@ use crate::affiliation::{self, AffiliationLookup, Checked, SharedCache};
 use crate::dropped::DroppedPeer;
 use crate::gate::RecheckTiming;
 use crate::presence::{PeerCharacter, tidy};
+use crate::roles::AclShared;
 use crate::{MemberError, now};
 
 /// How many commands may wait for a member's actor before senders wait.
@@ -73,6 +74,10 @@ pub enum Status {
     /// them changed, or when a dropped `peer` is dialed again moved: read
     /// [`Member::peer_gate_characters`] and [`Member::dropped_peers`].
     PeerGateCharacters { peer: OnionAddr },
+    /// In a gated map with an owner key, the signed snapshots this member
+    /// keeps changed (ADR 0018), signed here or received from a peer: read
+    /// [`Member::roles`] and [`Member::role_snapshots`].
+    RolesChanged,
 }
 
 /// How a member stands with one peer of its map.
@@ -208,6 +213,9 @@ struct NetShared {
     /// In a gated map, each peer's gate characters with this member's last
     /// check of each. Written by the network task and the sessions.
     gate_characters: Mutex<BTreeMap<OnionAddr, BTreeMap<u64, Checked>>>,
+    /// In a gated map with an owner key, this member's signing key and the
+    /// signed snapshots it keeps (ADR 0018).
+    acl: Option<AclShared>,
 }
 
 /// The outcome of handing the actor a connection that passed the handshake.
@@ -459,8 +467,12 @@ impl Member {
         );
         let invite = Invite::new(self.map_id, self.net.secret.clone(), name, addresses)
             .expect("at most MAX_INVITE_ADDRESSES addresses");
-        Ok(match &self.net.policy {
+        let invite = match &self.net.policy {
             Some(policy) => invite.with_policy(policy.clone()),
+            None => invite,
+        };
+        Ok(match self.owner_key() {
+            Some(owner) => invite.with_owner_key(owner),
             None => invite,
         })
     }
@@ -558,6 +570,12 @@ impl Member {
         .await??;
         self.net.switched.send_replace(());
         Ok(())
+    }
+
+    /// In a gated map with an owner key, this member's signing key and
+    /// snapshots.
+    pub(crate) fn acl_shared(&self) -> Option<&AclShared> {
+        self.net.acl.as_ref()
     }
 
     /// Changes each time a switch is written.
@@ -1365,7 +1383,7 @@ impl Member {
         rx.await.map_err(|_| MemberError::Stopped)
     }
 
-    async fn with_files<T: Send + 'static>(
+    pub(crate) async fn with_files<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut MapFiles) -> T + Send + 'static,
     ) -> Result<T, MemberError> {
@@ -1673,6 +1691,7 @@ pub(crate) fn spawn(
         switched: watch::Sender::new(()),
         gate_drops: Mutex::new(record.gate_drops.clone()),
         gate_characters: Mutex::default(),
+        acl: AclShared::of(record),
     });
     let member = Member {
         map_id: record.map_id,

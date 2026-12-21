@@ -19,8 +19,8 @@ use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AffiliationLookup, BoxFuture, CharacterAffiliation,
     CharacterPresence, CreateMapError, GateReason, GateServices, GateTokenCheck, LookedUp,
     LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OwnToken,
-    PeerState, REDIAL_INTERVAL, RecheckTiming, RefusalReason, Status, TokenRejected, Verdict,
-    VerifiedToken,
+    PeerState, REDIAL_INTERVAL, RecheckTiming, RefusalReason, SignError, Status, TokenRejected,
+    Verdict, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -472,14 +472,13 @@ async fn refusing_an_outsider_again_and_again_writes_nothing_to_the_map_record()
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
-    // Once A is up, before anyone dials it.
-    let _ = map_a.invite().await.unwrap();
-    let before = map_json(&dirs, "a");
-
     let map_b = join(&b, &map_a, &[OUTSIDER]).await;
     let addr_b = only_peer(&map_a).await;
     let refusal = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
     wait_for_refusal(&map_a, &addr_b, refusal).await;
+    // The first handshake may keep B's signed snapshots (ADR 0018: they
+    // come before the gate tokens); later ones bring nothing new.
+    let before = map_json(&dirs, "a");
     let dials = b.transport.dials();
     // B dials a peer that refused it as not allowed about hourly.
     tokio::time::sleep(Duration::from_secs(2 * 60 * 60 + 60)).await;
@@ -1597,6 +1596,249 @@ async fn characters_switched_on_and_off_mid_session_come_and_go_from_the_peers_c
         verdicts_of(&map_a, &addr_b) == [(BEE, passes), (OUTSIDER, not_allowed)]
     })
     .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+// --- Owner key and signed snapshots (ADR 0018, #403) ---
+
+/// The version of the ACL in force in `member`'s map, if any.
+fn acl_version(member: &Member) -> Option<u64> {
+    Some(member.roles()?.acl()?.version())
+}
+
+#[tokio::test]
+async fn a_gated_map_gets_its_creators_key_as_owner_and_a_joiner_its_own_key() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let owner = map_a
+        .own_signing_key()
+        .expect("a gated map has a signing key");
+    assert_eq!(map_a.owner_key(), Some(owner));
+    assert_eq!(map_a.roles().unwrap().owner(), Some(owner));
+    let invite = map_a.invite().await.unwrap();
+    assert_eq!(invite.owner_key(), Some(owner));
+
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    assert_eq!(map_b.owner_key(), Some(owner));
+    let joiner = map_b.own_signing_key().unwrap();
+    assert_ne!(joiner, owner);
+    converge(&[&map_a, &map_b]).await;
+    // Each learns which address the other's key is at.
+    let (addr_a, addr_b) = (address(&map_a).await, address(&map_b).await);
+    eventually("the members' bindings to arrive", || async {
+        let (held_a, held_b) = (
+            map_a.role_snapshots().unwrap(),
+            map_b.role_snapshots().unwrap(),
+        );
+        held_a.address_of(joiner) == Some(addr_b.public_key())
+            && held_b.address_of(owner) == Some(addr_a.public_key())
+    })
+    .await;
+    // The secret key is in the local record only, never in the map.
+    assert!(map_json(&dirs, "b").contains("\"member_key\""));
+
+    let ungated = a.installation.create_map(name("Open")).await.unwrap();
+    assert_eq!(ungated.owner_key(), None);
+    assert_eq!(ungated.own_signing_key(), None);
+    assert!(ungated.roles().is_none());
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn two_members_converge_on_the_newest_acl_in_the_handshake() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    // Signed before B ever connects: B gets it in its first handshake.
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    eventually("B to get the owner's ACL", || async {
+        acl_version(&map_b) == Some(1)
+    })
+    .await;
+
+    // A makes B a manager, then goes offline; B signs a newer ACL alone.
+    let manager = map_b.own_signing_key().unwrap();
+    map_a.sign_managers(vec![manager]).await.unwrap();
+    eventually("B to become a manager", || async {
+        map_b.roles().unwrap().managers() == [manager]
+    })
+    .await;
+    let map_id = map_a.map_id();
+    let esi_a = a.esi.clone();
+    a.installation.shutdown().await.unwrap();
+    map_b.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    assert_eq!(acl_version(&map_b), Some(2));
+
+    // Back online, A takes B's ACL: it kept the managers list on disk, so
+    // B's signature counts.
+    let a = Node::open_with(&network, &dirs, "a", esi_a).await;
+    let map_a = a.installation.member(map_id).unwrap();
+    assert_eq!(map_a.roles().unwrap().managers(), [manager]);
+    eventually("A to get B's newer ACL", || async {
+        acl_version(&map_a) == Some(2)
+    })
+    .await;
+    assert_eq!(
+        map_a.roles().unwrap().acl().unwrap().character_ids(),
+        [ARR, BEE, CEE]
+    );
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_snapshot_signed_during_a_session_reaches_a_third_peer_through_a_second() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+
+    // C's invite lists only B, so C never talks to A.
+    let c = Node::open(&network, &dirs, "c").await;
+    let from_b = map_b.invite().await.unwrap();
+    let addr_b = address(&map_b).await;
+    let invite = polarized_runtime::Invite::new(
+        from_b.map_id(),
+        from_b.secret().clone(),
+        from_b.name().clone(),
+        vec![addr_b.clone()],
+    )
+    .unwrap()
+    .with_policy(from_b.policy().unwrap().clone())
+    .with_owner_key(from_b.owner_key().unwrap());
+    let map_c = c
+        .installation
+        .join_switched_on(invite, &[CEE])
+        .await
+        .unwrap();
+    wait_for_peer(&map_c, &addr_b, Kind::Connected).await;
+    assert_eq!(acl_version(&map_c), None);
+
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    eventually("C to get A's ACL through B", || async {
+        acl_version(&map_c) == Some(1)
+    })
+    .await;
+    let addr_c = address(&map_c).await;
+    assert!(!map_a.peers().contains_key(&addr_c), "A never met C");
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+    c.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_older_snapshot_never_replaces_a_newer_one() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    let old = map_a.role_snapshots().unwrap();
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    let before = map_json(&dirs, "a");
+
+    assert!(!map_a.insert_snapshots(&old).await.unwrap());
+    assert_eq!(acl_version(&map_a), Some(2));
+    assert_eq!(map_json(&dirs, "a"), before);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn only_the_owner_or_a_manager_can_sign() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    assert!(matches!(
+        map_b.sign_acl(true, vec![BEE]).await,
+        Err(SignError::NotPermitted)
+    ));
+    assert!(matches!(
+        map_b.sign_managers(vec![]).await,
+        Err(SignError::NotPermitted)
+    ));
+    assert_eq!(acl_version(&map_b), None);
+
+    let ungated = a.installation.create_map(name("Open")).await.unwrap();
+    assert!(matches!(
+        ungated.sign_acl(true, vec![ARR]).await,
+        Err(SignError::NoOwnerKey)
+    ));
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_owner_hands_ownership_over_to_a_manager() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let to = map_b.own_signing_key().unwrap();
+    assert!(
+        matches!(map_a.hand_over(to).await, Err(SignError::Invalid(_))),
+        "only to a manager"
+    );
+    map_a.sign_managers(vec![to]).await.unwrap();
+    map_a.hand_over(to).await.unwrap();
+    eventually("B to own the map", || async {
+        map_b.roles().unwrap().owner() == Some(to)
+    })
+    .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_gated_map_from_before_owner_keys_keeps_syncing_without_one() {
+    use polarized_core::{ActorId, MapDocument, MapId};
+    use polarized_store::{DataDir, MapRecord, MapSecret};
+
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    // A's map.json as written before ACLs: a policy and no owner key.
+    let map_id = MapId([42; 16]);
+    {
+        let dir = DataDir::open(dirs.path("a")).unwrap();
+        let actor = ActorId(vec![1; 16]);
+        let mut doc = MapDocument::create(map_id, name("Old"), actor.clone());
+        let record = MapRecord {
+            map_id,
+            epoch: Some(doc.id().epoch),
+            onion_nickname: "pz-old-gated".to_owned(),
+            actor_id: actor,
+            secret: MapSecret([5; 32]),
+            switches: [(ARR, true)].into(),
+            switch_default: false,
+            known_peers: Vec::new(),
+            policy: Some(policy()),
+            gate_drops: Default::default(),
+            acl: None,
+        };
+        dir.create_map(&record, &doc.save()).unwrap();
+    }
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a.installation.member(map_id).unwrap();
+    assert_eq!(map_a.owner_key(), None);
+    let invite = map_a.invite().await.unwrap();
+    assert_eq!(invite.owner_key(), None, "a v2 invite");
+    assert!(matches!(
+        map_a.sign_acl(true, vec![ARR]).await,
+        Err(SignError::NoOwnerKey)
+    ));
+
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    add_system(&map_a, 31000001).await;
+    converge(&[&map_a, &map_b]).await;
+    assert_eq!(map_b.owner_key(), None);
+    assert!(!map_json(&dirs, "b").contains("\"acl\""));
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }

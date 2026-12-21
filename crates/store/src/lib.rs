@@ -9,7 +9,10 @@
 //!   tor/                     Arti state (M2, not written here yet)
 //!   maps/<map_id>/
 //!     map.json               map ID, current epoch, onion nickname, actor ID,
-//!                            map secret, switches, known peers (0600 on Unix)
+//!                            map secret, switches, known peers; for a gated
+//!                            map its policy, dropped peers, and its owner
+//!                            key, this member's signing key and the signed
+//!                            snapshots (ACL, ADR 0018) (0600 on Unix)
 //!     affiliations.json      the affiliation cache: each character's corp,
 //!                            alliance and when ESI last said so
 //!     epochs/<seq>-<id>/
@@ -53,7 +56,10 @@ mod fsutil;
 mod map;
 
 pub use affiliations::{AffiliationRecord, read_affiliations, write_affiliations};
-pub use map::{DroppedPeerRecord, GateDrops, MapFiles, MapRecord, MapSecret, StoredDocument};
+pub use map::{
+    AclRecord, DroppedPeerRecord, GateDrops, MapFiles, MapRecord, MapSecret, MemberSecret,
+    StoredDocument,
+};
 
 use fsutil::Access;
 

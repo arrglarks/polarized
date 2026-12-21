@@ -1,4 +1,4 @@
-use polarized_core::{AccessPolicy, InvalidAccessPolicy, MapId, MapName};
+use polarized_core::{AccessPolicy, InvalidAccessPolicy, MapId, MapName, MemberPublicKey};
 use polarized_net::{Invite, InviteError, MapSecret, OnionAddr};
 
 fn addr(n: u8) -> OnionAddr {
@@ -97,7 +97,7 @@ fn matches_the_documented_layout() {
 
 #[test]
 fn rejects_an_unknown_version() {
-    for version in [0, 3, 255] {
+    for version in [0, 4, 255] {
         assert_eq!(
             encode_raw(&payload(version, b"Wolves chain", 1)).parse::<Invite>(),
             Err(InviteError::UnknownVersion(version))
@@ -272,4 +272,55 @@ fn a_v2_reader_rejects_a_non_canonical_policy() {
             "{bytes:?}"
         );
     }
+}
+
+fn owner() -> MemberPublicKey {
+    MemberPublicKey::from_bytes([5; 32])
+}
+
+/// A v3 payload: the v2 fields with the founding owner key after the
+/// policy.
+fn payload_v3(owner: &[u8; 32], addresses: u8) -> Vec<u8> {
+    let mut p = payload_v2(&policy().to_bytes(), addresses);
+    p[0] = 3;
+    let at = 1 + 16 + 32 + 1 + b"Wolves chain".len() + policy().to_bytes().len();
+    p.splice(at..at, owner.iter().copied());
+    p
+}
+
+#[test]
+fn a_gated_invite_with_an_owner_key_is_v3_with_the_key_after_the_policy() {
+    let gated = invite(2).with_policy(policy()).with_owner_key(owner());
+    assert_eq!(gated.owner_key(), Some(owner()));
+    let text = gated.to_string();
+    assert_eq!(text, encode_raw(&payload_v3(&[5; 32], 2)));
+    let read: Invite = text.parse().unwrap();
+    assert_eq!(read, gated);
+    assert_eq!(read.policy(), Some(&policy()));
+    assert_eq!(read.owner_key(), Some(owner()));
+}
+
+#[test]
+fn a_v2_invite_still_reads_and_writes_without_an_owner_key() {
+    let text = encode_raw(&payload_v2(&policy().to_bytes(), 1));
+    let read: Invite = text.parse().unwrap();
+    assert_eq!(read.owner_key(), None);
+    assert_eq!(read.to_string(), text);
+}
+
+#[test]
+fn an_owner_key_without_a_policy_is_left_out() {
+    let text = invite(1).with_owner_key(owner()).to_string();
+    assert_eq!(text, encode_raw(&payload(1, b"Wolves chain", 1)));
+    assert_eq!(text.parse::<Invite>().unwrap().owner_key(), None);
+}
+
+#[test]
+fn a_v3_invite_cut_inside_the_owner_key_is_truncated() {
+    let mut p = payload_v3(&[5; 32], 0);
+    p.truncate(p.len() - 1 - 16);
+    assert_eq!(
+        encode_raw(&p).parse::<Invite>(),
+        Err(InviteError::Truncated)
+    );
 }

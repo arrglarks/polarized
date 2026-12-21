@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use polarized_core::AccessPolicy;
+use polarized_core::{AccessPolicy, RoleSnapshots};
 use polarized_net::{BoxFuture, GateReason, GateStep, MAX_GATE_TOKEN_BYTES};
 use polarized_store::StoreError;
 use tokio::time::Instant;
@@ -182,10 +182,12 @@ impl MapGate {
     }
 
     /// The gate step for one handshake, showing `characters` (this
-    /// member's switched-on characters).
-    pub fn peer(&self, characters: Vec<u64>) -> PeerGate {
+    /// member's switched-on characters). In a map with an owner key, it
+    /// shows `member`'s snapshots and keeps the peer's (ADR 0018).
+    pub fn peer(&self, characters: Vec<u64>, member: crate::Member) -> PeerGate {
         PeerGate {
             map: self.clone(),
+            member,
             checker: self.services.token_checker(),
             own: characters,
             own_expiry: BTreeMap::new(),
@@ -370,6 +372,8 @@ pub(crate) type Passing = Arc<std::sync::Mutex<BTreeSet<u64>>>;
 /// task re-checks the passing characters (#194).
 pub(crate) struct PeerGate {
     map: MapGate,
+    /// Whose signed snapshots it shows, and keeps the peer's.
+    member: crate::Member,
     checker: Box<dyn GateTokenCheck>,
     /// This member's characters shown to the peer.
     own: Vec<u64>,
@@ -864,6 +868,19 @@ impl GateStep for PeerGate {
             tokio::time::timeout(GATE_CHECK_TIMEOUT, self.check_tokens(tokens))
                 .await
                 .unwrap_or(Err(GateReason::Unverifiable))
+        })
+    }
+
+    fn snapshots(&mut self) -> BoxFuture<'_, Option<RoleSnapshots>> {
+        Box::pin(async move { self.member.role_snapshots() })
+    }
+
+    /// Before `Accept`, so before the peer is let in; safe, since each
+    /// snapshot is checked against the owner key the map was joined with.
+    fn take_snapshots(&mut self, theirs: RoleSnapshots) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            // A failed save is put right by the next change.
+            let _ = self.member.insert_snapshots(&theirs).await;
         })
     }
 }

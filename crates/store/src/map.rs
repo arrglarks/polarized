@@ -64,6 +64,85 @@ pub struct MapRecord {
     /// the 7-day forget clock survive restarts.
     #[serde(default, skip_serializing_if = "GateDrops::is_empty")]
     pub gate_drops: GateDrops,
+    /// A gated map's owner key, this member's signing key and the signed
+    /// snapshots it holds (ADR 0018). `None` for an ungated map and for a
+    /// gated map created before ACLs existed, which has no owner key.
+    /// Never written to the shared document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acl: Option<AclRecord>,
+}
+
+/// What a member keeps for a gated map with an owner key (ADR 0018). The
+/// keys and each snapshot are written as lowercase hex.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AclRecord {
+    /// The founding owner's public signing key: part of the map's identity,
+    /// from its invite.
+    #[serde(with = "hex_array")]
+    pub founding_owner: [u8; 32],
+    /// This member's own signing key for the map.
+    pub member_key: MemberSecret,
+    /// The signed snapshots this member keeps, each in the byte form
+    /// `polarized_core::Snapshot::to_bytes` gives. Stored as they come;
+    /// the runtime reads and checks them.
+    #[serde(default, with = "hex_list", skip_serializing_if = "Vec::is_empty")]
+    pub snapshots: Vec<Vec<u8>>,
+}
+
+/// A member's secret signing key for a map. Its `Debug` output never shows
+/// the bytes.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MemberSecret(#[serde(with = "hex_array")] pub [u8; 32]);
+
+impl fmt::Debug for MemberSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("MemberSecret(..)")
+    }
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex<E: serde::de::Error>(s: &str) -> Result<Vec<u8>, E> {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
+        return Err(E::custom("not hex"));
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| E::custom("not hex")))
+        .collect()
+}
+
+mod hex_array {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8; 32], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&super::to_hex(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error> {
+        let bytes = super::from_hex(&String::deserialize(d)?)?;
+        bytes
+            .try_into()
+            .map_err(|_| serde::de::Error::custom("expected 32 bytes"))
+    }
+}
+
+mod hex_list {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(list: &[Vec<u8>], s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(list.iter().map(|b| super::to_hex(b)))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<u8>>, D::Error> {
+        Vec::<String>::deserialize(d)?
+            .iter()
+            .map(|s| super::from_hex(s))
+            .collect()
+    }
 }
 
 /// A gated map's known peers that are dropped or refused `NotAllowed`, by

@@ -3,7 +3,10 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use polarized_core::{AccessPolicy, Epoch, MapId};
+use polarized_core::{
+    AccessPolicy, Acl, Epoch, ManagersList, MapId, MemberKey, MemberPublicKey, RoleSnapshots,
+    Snapshot,
+};
 use polarized_net::{
     Accepted, BoxFuture, BoxedStream, FAILURES_BEFORE_BACKOFF, FrameError, FrameReader, GateReason,
     GateStep, Gatekeeper, HANDSHAKE_TIMEOUT, HandshakeError, MAX_GATE_CHARACTERS,
@@ -570,6 +573,11 @@ struct FakeGate {
     verdict: Result<Vec<u64>, GateReason>,
     checked: Arc<Mutex<Vec<Vec<String>>>>,
     asked_for_tokens: bool,
+    /// The snapshots it shows in a map with an owner key.
+    snapshots: Option<RoleSnapshots>,
+    /// The peer's snapshots it took, and whether it had checked a token by
+    /// then.
+    taken: Vec<(RoleSnapshots, bool)>,
 }
 
 impl FakeGate {
@@ -593,6 +601,8 @@ impl FakeGate {
             verdict,
             checked: Arc::default(),
             asked_for_tokens: false,
+            snapshots: None,
+            taken: Vec::new(),
         }
     }
 
@@ -610,6 +620,16 @@ impl GateStep for FakeGate {
     fn check(&mut self, tokens: Vec<String>) -> BoxFuture<'_, Result<Vec<u64>, GateReason>> {
         self.checked.lock().unwrap().push(tokens);
         Box::pin(async move { self.verdict.clone() })
+    }
+
+    fn snapshots(&mut self) -> BoxFuture<'_, Option<RoleSnapshots>> {
+        Box::pin(async move { self.snapshots.clone() })
+    }
+
+    fn take_snapshots(&mut self, theirs: RoleSnapshots) -> BoxFuture<'_, ()> {
+        let checked = !self.checked.lock().unwrap().is_empty();
+        self.taken.push((theirs, checked));
+        Box::pin(async {})
     }
 }
 
@@ -860,4 +880,161 @@ async fn a_member_with_more_characters_than_allowed_fails_the_handshake_rather_t
         "{dialed:?} {accepted:?}"
     );
     assert!(d_gate.checked().is_empty(), "no tokens were shown");
+}
+
+// --- Gated maps with an owner key (ADR 0018) ---
+
+fn owner() -> MemberKey {
+    MemberKey::from_bytes([40; 32])
+}
+
+/// A member of `MAP` gated on `policy(98_000_001)`, founded by
+/// `founding_owner`, with its own signing key `key`.
+async fn acl_member(
+    network: &MemoryNetwork,
+    nickname: &str,
+    founding_owner: MemberPublicKey,
+    key: &MemberKey,
+) -> Member {
+    let listener = network.transport().listen(MAP, nickname).await.unwrap();
+    let membership = Membership::with_acl(
+        MAP,
+        &SECRET,
+        &policy(98_000_001),
+        founding_owner,
+        key,
+        listener.onion_addr().clone(),
+    );
+    Member {
+        network: network.clone(),
+        gatekeeper: Arc::new(Gatekeeper::new(membership.clone())),
+        membership,
+        listener,
+    }
+}
+
+/// Snapshots holding an ACL of `characters`, signed by the owner.
+fn holding_acl(version: u64, characters: &[u64]) -> RoleSnapshots {
+    let mut held = RoleSnapshots::new(MAP, owner().public());
+    let acl = Acl::sign(&owner(), version, true, characters.to_vec()).unwrap();
+    assert!(held.insert(Snapshot::Acl(acl)));
+    held
+}
+
+#[tokio::test]
+async fn members_with_the_same_owner_key_show_each_other_their_snapshots_before_the_gate() {
+    let network = MemoryNetwork::new();
+    let (d_key, l_key) = (
+        MemberKey::from_bytes([41; 32]),
+        MemberKey::from_bytes([42; 32]),
+    );
+    let d = acl_member(&network, "dialer", owner().public(), &d_key).await;
+    let mut l = acl_member(&network, "listener", owner().public(), &l_key).await;
+    assert_eq!(d.membership.proto_version(), 3);
+    assert_eq!(d.membership.owner_key(), Some(owner().public()));
+
+    let mut d_gate = FakeGate::passing(&[1]);
+    d_gate.snapshots = Some(holding_acl(2, &[100, 200]));
+    let mut l_gate = FakeGate::passing(&[2]);
+    l_gate.snapshots = Some(holding_acl(1, &[100]));
+    let e = epoch(1, 5);
+    let (dialed, accepted) =
+        gated_handshake(&d, &mut d_gate, Some(e), &mut l, &mut l_gate, Some(e)).await;
+    assert!(dialed.is_ok(), "{dialed:?}");
+    assert!(accepted.is_ok(), "{accepted:?}");
+
+    let [(from_listener, d_had_checked)] = &d_gate.taken[..] else {
+        panic!("the dialer took {:?}", d_gate.taken);
+    };
+    let [(from_dialer, l_had_checked)] = &l_gate.taken[..] else {
+        panic!("the listener took {:?}", l_gate.taken);
+    };
+    assert!(
+        !d_had_checked && !l_had_checked,
+        "taken before the gate step"
+    );
+    assert_eq!(from_listener.roles().acl().unwrap().version(), 1);
+    assert_eq!(from_dialer.roles().acl().unwrap().version(), 2);
+    // Each presents a binding of its key to the address it connected with.
+    let l_addr = l.membership.onion_addr().public_key();
+    let d_addr = d.membership.onion_addr().public_key();
+    assert_eq!(from_listener.address_of(l_key.public()), Some(l_addr));
+    assert_eq!(from_dialer.address_of(d_key.public()), Some(d_addr));
+}
+
+#[tokio::test]
+async fn a_different_owner_key_fails_the_secret_proof_and_is_closed_without_a_reason() {
+    let network = MemoryNetwork::new();
+    let spy = MemberKey::from_bytes([66; 32]);
+    let d = acl_member(&network, "dialer", spy.public(), &spy).await;
+    let mut l = acl_member(&network, "listener", owner().public(), &owner()).await;
+    let e = epoch(1, 5);
+    let (mut d_gate, mut l_gate) = (FakeGate::passing(&[1]), FakeGate::passing(&[2]));
+    let (dialed, accepted) =
+        gated_handshake(&d, &mut d_gate, Some(e), &mut l, &mut l_gate, Some(e)).await;
+    assert!(
+        matches!(dialed, Err(HandshakeError::BadProof)),
+        "{dialed:?}"
+    );
+    assert!(
+        matches!(accepted, Err(HandshakeError::Frame(FrameError::Closed))),
+        "{accepted:?}"
+    );
+    assert!(d_gate.taken.is_empty() && l_gate.taken.is_empty());
+}
+
+#[tokio::test]
+async fn a_gated_listener_without_an_owner_key_answers_a_dialer_with_one_with_unsupported() {
+    let network = MemoryNetwork::new();
+    let d = acl_member(&network, "dialer", owner().public(), &owner()).await;
+    let mut l = gated_member(&network, "listener", &policy(98_000_001)).await;
+    let (dialed, accepted) = handshake(&d, None, &mut l, Some(epoch(1, 5))).await;
+    assert!(
+        matches!(dialed, Err(HandshakeError::Unsupported { min: 2, max: 2 })),
+        "{dialed:?}"
+    );
+    assert!(
+        matches!(accepted, Err(HandshakeError::UnsupportedVersion(3))),
+        "{accepted:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_full_acl_from_the_owner_and_every_manager_fits_the_handshake() {
+    let network = MemoryNetwork::new();
+    let managers: Vec<MemberKey> = (0..ManagersList::MAX_MANAGERS as u32)
+        .map(|n| {
+            let mut secret = [0x77; 32];
+            secret[..4].copy_from_slice(&n.to_be_bytes());
+            MemberKey::from_bytes(secret)
+        })
+        .collect();
+    let mut held = RoleSnapshots::new(MAP, owner().public());
+    let list = ManagersList::sign(
+        &owner(),
+        1,
+        managers.iter().map(MemberKey::public).collect(),
+    );
+    held.insert(Snapshot::Managers(list.unwrap()));
+    let full: Vec<u64> = (0..Acl::MAX_CHARACTERS as u64)
+        .map(|c| 1 << 40 | c)
+        .collect();
+    for signer in managers.iter().chain([&owner()]) {
+        let acl = Acl::sign(signer, 7, true, full.clone()).unwrap();
+        held.insert(Snapshot::Acl(acl));
+    }
+    assert_eq!(held.roles().acls().count(), ManagersList::MAX_MANAGERS + 1);
+
+    let d = acl_member(&network, "dialer", owner().public(), &managers[0]).await;
+    let mut l = acl_member(&network, "listener", owner().public(), &owner()).await;
+    let mut d_gate = FakeGate::passing(&[1]);
+    d_gate.snapshots = Some(held.clone());
+    let mut l_gate = FakeGate::passing(&[2]);
+    let e = epoch(1, 5);
+    let (dialed, accepted) =
+        gated_handshake(&d, &mut d_gate, Some(e), &mut l, &mut l_gate, Some(e)).await;
+    assert!(dialed.is_ok(), "{dialed:?}");
+    assert!(accepted.is_ok(), "{accepted:?}");
+    let (taken, _) = &l_gate.taken[0];
+    assert_eq!(taken.roles(), held.roles());
 }
