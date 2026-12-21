@@ -1386,13 +1386,13 @@ export type PeersAcl = {
 	 *  `null` when two handovers from the same owner forked the ownership
 	 *  chain: nobody owns the map.
 	 */
-	owner: RoleHolder | null,
+	owner: RoleMember | null,
 	/**
 	 *  The managers, or `null` for the owner: its
 	 *  [`OwnershipControls::managers`] list them, with their controls, so
 	 *  it doesn't see them twice.
 	 */
-	managers: RoleHolder[] | null,
+	managers: RoleMember[] | null,
 	/**
 	 *  Whether the ACL is on. While it is off, the map admits everyone in
 	 *  its access policy.
@@ -1405,6 +1405,8 @@ export type PeersAcl = {
 	characters: AclCharacter[],
 	/**  The most characters it can hold. */
 	max: number,
+	/**  Whether it holds `max` characters, so none can be added. */
+	full: boolean,
 	/**
 	 *  Whether this member is the owner or a manager, so it can edit the
 	 *  ACL with `edit_acl`.
@@ -1650,23 +1652,10 @@ export type Reported = {
 };
 
 /**
- *  The owner or a manager, named by that member's characters on the
- *  map's roster. Roles belong to a member's signing key, which the member
- *  binds to its address in the map (ADR 0018).
- */
-export type RoleHolder = {
-	/**
-	 *  By name. Empty while this member knows none: the holder hasn't
-	 *  been heard from, or has no character on the roster yet.
-	 */
-	characters: string[],
-	/**  Whether it is this member. */
-	you: boolean,
-};
-
-/**
  *  A member of a gated map named by its signing key, as its characters on
- *  the roster show it.
+ *  the roster show it: the owner, a manager, or a member the owner can make
+ *  one. Roles belong to a member's signing key, which the member binds to
+ *  its address in the map (ADR 0018).
  */
 export type RoleMember = {
 	/**
@@ -1676,7 +1665,8 @@ export type RoleMember = {
 	key: string,
 	/**
 	 *  The names of its characters on the roster, ordered by name
-	 *  (ignoring case). Empty if it has none there yet.
+	 *  (ignoring case). Empty while this member knows none: it hasn't been
+	 *  heard from, or has no character on the roster yet.
 	 */
 	characters: string[],
 	/**
@@ -1684,6 +1674,8 @@ export type RoleMember = {
 	 *  characters on the roster; `null` if its address isn't known.
 	 */
 	short_address: string | null,
+	/**  Whether it is this member. */
+	you: boolean,
 };
 
 /**  The probe scanner's top-level category. */
@@ -1832,10 +1824,10 @@ export type SwitchOutcome =
 { kind: "NotAllowed"; character: string; map: string } | 
 /**
  *  Nothing changed: the gated map `map`'s ACL is on and doesn't list
- *  `character` (ADR 0018), so it can't be switched on: "Not on this
- *  map's ACL; ask a manager to add it."
+ *  `character` (ADR 0018), so it can't be switched on. `reason` says so
+ *  as a sentence to show as is.
  */
-{ kind: "NotOnAcl"; character: string; map: string } | 
+{ kind: "NotOnAcl"; character: string; map: string; reason: string } | 
 /**
  *  Nothing changed: `character` couldn't be checked against the gated
  *  map `map`'s policy, because ESI can't be reached and no recent check

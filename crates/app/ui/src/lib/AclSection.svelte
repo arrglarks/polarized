@@ -9,9 +9,10 @@
   // warning when it isn't in the access policy.
   import { ActionArgument } from "./actionArgument.svelte";
   import ActionWithArgument from "./ActionWithArgument.svelte";
-  import { aclCountText, aclStateText, addWarning, characterText, holderText, managersText } from "./acl";
+  import { aclCountText, aclStateText, addWarning, characterText, managersText } from "./acl";
   import { commands, type CharacterCheck, type MapId, type PeersAcl, type UiAclEdit } from "./bindings";
   import { checkText } from "./gated";
+  import { roleMemberText } from "./ownership";
 
   let {
     mapId,
@@ -29,7 +30,6 @@
   let refusal = $state<string | null>(null);
   let busy = $state(false);
 
-  const full = $derived(acl.characters.length >= acl.max);
   const warning = $derived(candidate && addWarning(candidate));
 
   const lookup = new ActionArgument<string>({
@@ -64,7 +64,7 @@
 <section class="acl" aria-label="ACL">
   <p class="owner" aria-label="Owner">
     <b>Owner:</b>
-    {acl.owner ? holderText(acl.owner) : "nobody: ownership was handed to two members at once"}
+    {acl.owner ? roleMemberText(acl.owner) : "nobody: ownership was handed to two members at once"}
   </p>
   <!-- The owner gets its managers in its own controls (OwnershipControls). -->
   {#if acl.managers}
@@ -101,7 +101,7 @@
         verb="Look up"
         busyVerb="Looking up…"
         arg={lookup}
-        disabled={full}
+        disabled={acl.full}
       >
         {#snippet control({ failed, errorId })}
           <input
@@ -111,7 +111,7 @@
             aria-label="Exact character name"
             aria-invalid={failed}
             aria-describedby={failed ? errorId : undefined}
-            disabled={full}
+            disabled={acl.full}
           />
         {/snippet}
       </ActionWithArgument>
@@ -123,7 +123,7 @@
             <p class="warning" role="note">{warning}</p>
           {/if}
           <div class="buttons">
-            <button type="button" class="primary" disabled={busy || full} onclick={confirmAdd}>Add</button>
+            <button type="button" class="primary" disabled={busy || acl.full} onclick={confirmAdd}>Add</button>
             <button type="button" disabled={busy} onclick={() => (candidate = null)}>Cancel</button>
           </div>
         </div>

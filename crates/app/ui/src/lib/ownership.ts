@@ -3,10 +3,17 @@
 // it.
 import type { LeaveOutcome, RoleMember } from "./bindings";
 
-/** A member, by its characters on the roster, or else its address. */
+/**
+ * The owner, a manager or a member who could be one: by its characters on
+ * the roster, or else its address, with "(you)" for this member.
+ */
 export function roleMemberText(member: RoleMember): string {
-  if (member.characters.length > 0) return member.characters.join(", ");
-  return member.short_address ?? "A member not on the roster yet";
+  if (member.characters.length === 0 && member.you) return "you";
+  const name =
+    member.characters.length > 0
+      ? member.characters.join(", ")
+      : (member.short_address ?? "a member not on the roster yet");
+  return member.you ? `${name} (you)` : name;
 }
 
 /** Said while the ownership chain is forked. */

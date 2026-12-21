@@ -3,21 +3,13 @@
  * (ADR 0018). Rust decides who holds which role, what the ACL holds and
  * whether an edit is allowed (ADR 0008); this only words it.
  */
-import type { AclCharacter, CharacterCheck, PeersAcl, RoleHolder } from "./bindings";
+import type { AclCharacter, CharacterCheck, PeersAcl, RoleMember } from "./bindings";
+import { roleMemberText } from "./ownership";
 import { verdictText } from "./verdict";
 
-/** The owner or a manager, by that member's characters on the roster. */
-export function holderText(holder: RoleHolder): string {
-  if (holder.characters.length === 0) {
-    return holder.you ? "you" : "a member with no character on the roster yet";
-  }
-  const names = holder.characters.join(", ");
-  return holder.you ? `${names} (you)` : names;
-}
-
 /** Every manager, or "none". */
-export function managersText(managers: RoleHolder[]): string {
-  return managers.length === 0 ? "none" : managers.map(holderText).join("; ");
+export function managersText(managers: RoleMember[]): string {
+  return managers.length === 0 ? "none" : managers.map(roleMemberText).join("; ");
 }
 
 /** Whether the ACL is on, and what that means for who gets in. */

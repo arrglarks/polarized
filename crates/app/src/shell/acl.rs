@@ -7,18 +7,16 @@
 //! wins the tie-break. The app only turns the outcome into words.
 
 use polarized_esi::{EntityKind, PublicEsiError};
-use polarized_runtime::{
-    AccessPolicy, AclEdit, InvalidSnapshot, Member, OnionAddr, RoleSnapshots, RosterEntry,
-    SignError, SigningPublicKey,
-};
+use polarized_runtime::{AclEdit, InvalidSnapshot, Member, SignError};
 
 use super::gate::{look_up, names, unreachable};
 use super::names::EsiNames;
+use super::ownership::{is_owner, role_member, roster_of};
 use super::{Model, Shared, Shell, Sink};
 use crate::error::{CommandError, ErrorKind};
 use crate::topic::{
     AclCharacter, AclEditOutcome, CharacterCheck, CharacterId, CheckVerdict, EntityName, PeersAcl,
-    RoleHolder, UiAclEdit, UiMapId,
+    UiAclEdit, UiMapId,
 };
 
 impl<S: Sink> Shell<S> {
@@ -69,7 +67,7 @@ impl<S: Sink> Shell<S> {
             name: named.get(&id).cloned(),
         };
         let verdict = match (member.policy(), &affiliation) {
-            (Some(policy), Some(a)) if !passes(policy, a.corporation_id, a.alliance_id) => {
+            (Some(policy), Some(a)) if !policy.passes(a.corporation_id, a.alliance_id) => {
                 CheckVerdict::NotAllowed
             }
             (_, Some(_)) => CheckVerdict::Passes,
@@ -130,14 +128,8 @@ impl<S: Sink> Shared<S> {
         let snapshots = member.role_snapshots()?;
         let roles = snapshots.roles();
         let me = member.own_signing_key();
-        let roster = model
-            .maps
-            .get(&member.map_id())
-            .map_or(&[][..], |m| m.roster.as_slice());
-        let holder = |key: SigningPublicKey| RoleHolder {
-            characters: named_by(&snapshots, roster, key),
-            you: me == Some(key),
-        };
+        let roster = roster_of(model, member);
+        let holder = |key| role_member(&snapshots, roster, me, key);
         let acl = roles.acl();
         let characters = acl
             .map(|a| a.character_ids())
@@ -151,44 +143,24 @@ impl<S: Sink> Shared<S> {
                     .map(|e| e.name.clone())
                     .or_else(|| names.get(id)),
             })
-            .collect();
+            .collect::<Vec<_>>();
+        let max = polarized_runtime::Acl::MAX_CHARACTERS;
         Some(PeersAcl {
             owner: roles.owner().map(holder),
             // The owner's controls list them (`OwnershipControls`).
-            managers: (!super::ownership::is_owner(member))
+            managers: (!is_owner(member))
                 .then(|| roles.managers().iter().copied().map(holder).collect()),
             on: acl.is_some_and(polarized_runtime::Acl::enabled),
+            full: characters.len() >= max,
             characters,
-            max: u32::try_from(polarized_runtime::Acl::MAX_CHARACTERS).unwrap_or(u32::MAX),
-            can_edit: me.is_some_and(|k| roles.owner() == Some(k) || roles.managers().contains(&k)),
+            max: u32::try_from(max).unwrap_or(u32::MAX),
+            can_edit: me.is_some_and(|k| roles.may_sign_acl(k)),
         })
     }
 }
 
-/// The names of the characters on `roster` of the member whose signing key
-/// is `key`, through the address it bound the key to.
-fn named_by(
-    snapshots: &RoleSnapshots,
-    roster: &[RosterEntry],
-    key: SigningPublicKey,
-) -> Vec<String> {
-    let Some(onion) = snapshots.address_of(key) else {
-        return Vec::new();
-    };
-    let address = OnionAddr::from_public_key(onion);
-    roster
-        .iter()
-        .filter(|e| e.member == address.as_str())
-        .map(|e| e.name.clone())
-        .collect()
-}
-
-fn passes(policy: &AccessPolicy, corporation: u32, alliance: Option<u32>) -> bool {
-    policy.passes(corporation, alliance)
-}
-
 /// `text` with a capital letter and a full stop, to show as is.
-fn sentence(text: &str) -> String {
+pub(super) fn sentence(text: &str) -> String {
     let mut chars = text.chars();
     let Some(first) = chars.next() else {
         return String::new();

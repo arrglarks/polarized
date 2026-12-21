@@ -262,18 +262,23 @@ pub struct OwnershipControls {
 }
 
 /// A member of a gated map named by its signing key, as its characters on
-/// the roster show it.
+/// the roster show it: the owner, a manager, or a member the owner can make
+/// one. Roles belong to a member's signing key, which the member binds to
+/// its address in the map (ADR 0018).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct RoleMember {
     /// The member's public signing key, as 64 hex digits: what the
     /// ownership commands take.
     pub key: String,
     /// The names of its characters on the roster, ordered by name
-    /// (ignoring case). Empty if it has none there yet.
+    /// (ignoring case). Empty while this member knows none: it hasn't been
+    /// heard from, or has no character on the roster yet.
     pub characters: Vec<String>,
     /// The start of its onion address, for showing when it has no
     /// characters on the roster; `null` if its address isn't known.
     pub short_address: Option<String>,
+    /// Whether it is this member.
+    pub you: bool,
 }
 
 /// What [`leave_map`](crate::Shell::leave_map) did.
@@ -307,11 +312,11 @@ pub struct PeersGate {
 pub struct PeersAcl {
     /// `null` when two handovers from the same owner forked the ownership
     /// chain: nobody owns the map.
-    pub owner: Option<RoleHolder>,
+    pub owner: Option<RoleMember>,
     /// The managers, or `null` for the owner: its
     /// [`OwnershipControls::managers`] list them, with their controls, so
     /// it doesn't see them twice.
-    pub managers: Option<Vec<RoleHolder>>,
+    pub managers: Option<Vec<RoleMember>>,
     /// Whether the ACL is on. While it is off, the map admits everyone in
     /// its access policy.
     pub on: bool,
@@ -320,21 +325,11 @@ pub struct PeersAcl {
     pub characters: Vec<AclCharacter>,
     /// The most characters it can hold.
     pub max: u32,
+    /// Whether it holds `max` characters, so none can be added.
+    pub full: bool,
     /// Whether this member is the owner or a manager, so it can edit the
     /// ACL with `edit_acl`.
     pub can_edit: bool,
-}
-
-/// The owner or a manager, named by that member's characters on the
-/// map's roster. Roles belong to a member's signing key, which the member
-/// binds to its address in the map (ADR 0018).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-pub struct RoleHolder {
-    /// By name. Empty while this member knows none: the holder hasn't
-    /// been heard from, or has no character on the roster yet.
-    pub characters: Vec<String>,
-    /// Whether it is this member.
-    pub you: bool,
 }
 
 /// A character on a gated map's ACL.
@@ -787,9 +782,13 @@ pub enum SwitchOutcome {
     /// gated map `map` (by name) allows, so it can't be switched on.
     NotAllowed { character: String, map: String },
     /// Nothing changed: the gated map `map`'s ACL is on and doesn't list
-    /// `character` (ADR 0018), so it can't be switched on: "Not on this
-    /// map's ACL; ask a manager to add it."
-    NotOnAcl { character: String, map: String },
+    /// `character` (ADR 0018), so it can't be switched on. `reason` says so
+    /// as a sentence to show as is.
+    NotOnAcl {
+        character: String,
+        map: String,
+        reason: String,
+    },
     /// Nothing changed: `character` couldn't be checked against the gated
     /// map `map`'s policy, because ESI can't be reached and no recent check
     /// applies. Trying again later may work.

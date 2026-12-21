@@ -334,7 +334,10 @@ impl<S: Sink> Shared<S> {
             map_id: Some(member.map_id().into()),
             peers,
             gate,
-            ownership: super::ownership::controls(&member, model.maps.get(&member.map_id())),
+            ownership: super::ownership::controls(
+                &member,
+                super::ownership::roster_of(model, &member),
+            ),
         }
     }
 

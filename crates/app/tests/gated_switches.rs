@@ -365,6 +365,7 @@ async fn a_character_not_on_the_map_s_acl_can_t_be_switched_on() {
         SwitchOutcome::NotOnAcl {
             character: "Bee".into(),
             map: "Night Ops".into(),
+            reason: "Not on this map's ACL; ask a manager to add it.".into(),
         }
     );
     assert!(!switch(&shell, BEE, &map).on);

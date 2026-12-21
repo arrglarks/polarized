@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use polarized_app::topic::{
     AclCharacter, AclEditOutcome, ActiveMapPeers, CharacterCheck, CharacterId, CheckVerdict,
-    EntityName, PeersAcl, RoleHolder, SwitchOutcome, UiAclEdit, UiMapId,
+    EntityName, PeersAcl, RoleMember, SwitchOutcome, UiAclEdit, UiMapId,
 };
 use polarized_app::{
     Clipboard, ErrorKind, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent,
@@ -235,24 +235,69 @@ async fn the_owner_sees_itself_named_by_its_characters_and_an_acl_that_is_off() 
     let setup = Setup::new().await;
     let a_node = node();
     let (a, _map) = owned_map(&setup, &a_node).await;
+    let acl = acl_of(&a).unwrap();
+    let owner = acl.owner.clone().unwrap();
+    assert_eq!(owner.key.len(), 64);
+    assert!(owner.short_address.is_some());
     assert_eq!(
-        acl_of(&a),
-        Some(PeersAcl {
-            owner: Some(RoleHolder {
+        acl,
+        PeersAcl {
+            owner: Some(RoleMember {
                 characters: vec!["Arr Glarks".into()],
                 you: true,
+                ..owner
             }),
             // The owner's controls list them instead.
             managers: None,
             on: false,
             characters: vec![],
             max: 1000,
+            full: false,
             can_edit: true,
-        })
+        }
     );
     // An ungated map has no ACL to show.
     a.create_map("Open".into()).await.unwrap();
     assert_eq!(a.get_active_map_peers().gate, None);
+}
+
+#[tokio::test]
+async fn a_full_acl_says_so_and_refuses_one_more() {
+    let setup = Setup::new().await;
+    let a_node = node();
+    let (a, map) = owned_map(&setup, &a_node).await;
+    let mut ids: Vec<u64> = (1..1000).collect();
+    ids.push(ARR);
+    a.sign_acl_fixture(&map, true, ids).await;
+    a.edit_acl(
+        map.clone(),
+        UiAclEdit::Remove {
+            character_id: CharacterId(1),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!acl_of(&a).unwrap().full, "999 of 1,000");
+    edit(
+        &a,
+        &map,
+        UiAclEdit::Add {
+            character_id: CharacterId(1),
+        },
+    )
+    .await;
+    assert!(acl_of(&a).unwrap().full);
+    assert!(matches!(
+        edit(
+            &a,
+            &map,
+            UiAclEdit::Add {
+                character_id: CharacterId(5000)
+            }
+        )
+        .await,
+        AclEditOutcome::Refused { .. }
+    ));
 }
 
 #[tokio::test]

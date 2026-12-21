@@ -82,6 +82,7 @@ impl<S: Sink> Shell<S> {
                     return Ok(SwitchOutcome::NotOnAcl {
                         character: name,
                         map,
+                        reason: super::acl::sentence(&MemberError::NotOnAcl.to_string()),
                     });
                 }
                 let verdicts = self.check_gate_characters(&member, &[id]).await;

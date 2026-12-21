@@ -101,18 +101,10 @@ impl fmt::Debug for SigningSecret {
     }
 }
 
-fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+use polarized_core::hex::to_hex;
 
 fn from_hex<E: serde::de::Error>(s: &str) -> Result<Vec<u8>, E> {
-    if !s.len().is_multiple_of(2) || !s.is_ascii() {
-        return Err(E::custom("not hex"));
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| E::custom("not hex")))
-        .collect()
+    polarized_core::hex::from_hex(s).ok_or_else(|| E::custom("not hex"))
 }
 
 mod hex_array {

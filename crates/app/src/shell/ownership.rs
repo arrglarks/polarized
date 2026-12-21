@@ -8,7 +8,7 @@
 //! in the `active_map_peers` topic's [`OwnershipControls`].
 
 use polarized_runtime::{
-    MapRoles, MapState, Member, OnionAddr, Ownership, RoleSnapshots, SignError, SigningPublicKey,
+    MapRoles, Member, OnionAddr, Ownership, RoleSnapshots, RosterEntry, SignError, SigningPublicKey,
 };
 
 use super::*;
@@ -22,7 +22,7 @@ impl<S: Sink> Shell<S> {
         let member = self.member(&map_id)?;
         let key = parse_key(&key)?;
         let roles = owned_roles(&member)?;
-        if roles.owner() == Some(key) {
+        if roles.is_owner(key) {
             return Err(CommandError::new(
                 ErrorKind::InvalidArgument,
                 "the owner can't be one of its own managers",
@@ -97,7 +97,7 @@ impl<S: Sink> Shell<S> {
         roles: &MapRoles,
         mut managers: Vec<SigningPublicKey>,
     ) -> Result<(), CommandError> {
-        managers.retain(|m| Some(*m) != roles.owner());
+        managers.retain(|m| !roles.is_owner(*m));
         managers.sort();
         managers.dedup();
         member.sign_managers(managers).await.map_err(sign_error)?;
@@ -109,9 +109,10 @@ impl<S: Sink> Shell<S> {
 /// Whether this member owns `member`'s map now: it has an owner key, the
 /// chain isn't forked, and this member is at its end.
 pub(super) fn is_owner(member: &Member) -> bool {
-    member
-        .roles()
-        .is_some_and(|roles| roles.owner().is_some() && roles.owner() == member.own_signing_key())
+    let (Some(roles), Some(me)) = (member.roles(), member.own_signing_key()) else {
+        return false;
+    };
+    roles.is_owner(me)
 }
 
 /// `member`'s roles, if this member owns the map; otherwise why not.
@@ -130,13 +131,13 @@ fn owned_roles(member: &Member) -> Result<MapRoles, CommandError> {
 }
 
 /// The `active_map_peers` topic's controls for `member`'s map, named by
-/// the roster in `state` (if it has been read).
-pub(super) fn controls(member: &Member, state: Option<&MapState>) -> Option<OwnershipControls> {
+/// `roster` (empty if it hasn't been read).
+pub(super) fn controls(member: &Member, roster: &[RosterEntry]) -> Option<OwnershipControls> {
     let snapshots = member.role_snapshots()?;
     let me = member.own_signing_key()?;
     let roles = snapshots.roles();
     let frozen = matches!(roles.ownership(), Ownership::Forked(_));
-    let is_owner = roles.owner() == Some(me);
+    let is_owner = roles.is_owner(me);
     let mut controls = OwnershipControls {
         is_owner,
         frozen,
@@ -147,7 +148,7 @@ pub(super) fn controls(member: &Member, state: Option<&MapState>) -> Option<Owne
     if !is_owner {
         return Some(controls);
     }
-    let named = |key| role_member(&snapshots, state, key);
+    let named = |key| role_member(&snapshots, roster, Some(me), key);
     let managers = roles.managers();
     controls.managers = managers.iter().map(|k| named(*k)).collect();
     let mut candidates: Vec<_> = snapshots
@@ -178,51 +179,46 @@ fn previous_owner(roles: &MapRoles, me: SigningPublicKey) -> Option<SigningPubli
     (!signed_since).then(|| link.signer())
 }
 
-/// The member with signing key `key`, named by its roster characters.
-fn role_member(
+/// `member`'s map's roster as the model holds it: empty until it is read.
+pub(super) fn roster_of<'a>(model: &'a Model, member: &Member) -> &'a [RosterEntry] {
+    (model.maps.get(&member.map_id())).map_or(&[], |m| m.roster.as_slice())
+}
+
+/// The member with signing key `key`, named by its characters on `roster`
+/// through the address it bound the key to. `me` is this member's own key.
+pub(super) fn role_member(
     snapshots: &RoleSnapshots,
-    state: Option<&MapState>,
+    roster: &[RosterEntry],
+    me: Option<SigningPublicKey>,
     key: SigningPublicKey,
 ) -> RoleMember {
     let address = snapshots.address_of(key).map(OnionAddr::from_public_key);
-    let mut characters: Vec<String> = match (&address, state) {
-        (Some(address), Some(state)) => state
-            .roster
+    let mut characters: Vec<String> = match &address {
+        Some(address) => roster
             .iter()
             .filter(|e| e.member == address.as_str())
             .map(|e| e.name.clone())
             .collect(),
-        _ => Vec::new(),
+        None => Vec::new(),
     };
     characters.sort_by_key(|n| (n.to_lowercase(), n.clone()));
     characters.dedup();
     RoleMember {
-        key: to_hex(&key.to_bytes()),
+        key: key.to_hex(),
         characters,
         short_address: address.map(|a| sharing::short(a.as_str())),
+        you: me == Some(key),
     }
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A signing key as the topic gives it: 64 hex digits.
 fn parse_key(text: &str) -> Result<SigningPublicKey, CommandError> {
-    let invalid = || {
+    SigningPublicKey::from_hex(text).ok_or_else(|| {
         CommandError::new(
             ErrorKind::InvalidArgument,
             format!("{text:?} isn't a member's signing key"),
         )
-    };
-    if text.len() != 64 || !text.is_ascii() {
-        return Err(invalid());
-    }
-    let mut bytes = [0; 32];
-    for (i, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| invalid())?;
-    }
-    Ok(SigningPublicKey::from_bytes(bytes))
+    })
 }
 
 fn sign_error(e: SignError) -> CommandError {

@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
-import type { CharacterCheck, PeersAcl } from "./bindings";
-import { aclCountText, aclStateText, addWarning, characterText, holderText, managersText } from "./acl";
+import type { CharacterCheck, PeersAcl, RoleMember } from "./bindings";
+import { aclCountText, aclStateText, addWarning, characterText, managersText } from "./acl";
+
+function holder(characters: string[], you = false): RoleMember {
+  return { key: "ab".repeat(32), characters, short_address: null, you };
+}
 
 const ACL: PeersAcl = {
-  owner: { characters: ["Arr Glarks"], you: true },
+  owner: holder(["Arr Glarks"], true),
   managers: null,
   on: false,
   characters: [],
   max: 1000,
+  full: false,
   can_edit: true,
 };
 
@@ -19,28 +24,13 @@ const BEE: CharacterCheck = {
   alliance: null,
 };
 
-describe("holderText", () => {
-  it("names a member by its characters, and says when it is you", () => {
-    expect(holderText({ characters: ["Arr Glarks", "Arr Alt"], you: false })).toBe("Arr Glarks, Arr Alt");
-    expect(holderText({ characters: ["Arr Glarks"], you: true })).toBe("Arr Glarks (you)");
-  });
-
-  it("says so when none of its characters is known", () => {
-    expect(holderText({ characters: [], you: false })).toBe("a member with no character on the roster yet");
-    expect(holderText({ characters: [], you: true })).toBe("you");
-  });
-});
-
 describe("managersText", () => {
   it("says there are none", () => {
     expect(managersText([])).toBe("none");
   });
 
   it("lists each manager", () => {
-    const managers = [
-      { characters: ["Bee Joiner"], you: false },
-      { characters: ["Cee"], you: true },
-    ];
+    const managers = [holder(["Bee Joiner"]), holder(["Cee"], true)];
     expect(managersText(managers)).toBe("Bee Joiner; Cee (you)");
   });
 });
