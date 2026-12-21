@@ -1,8 +1,9 @@
 // #407: a gated map's ACL of characters (ADR 0018), edited in the Network
 // menu. A listed in-corp character syncs; an unlisted one is refused and
-// its member told why; a listed one outside the allowed corps is refused;
-// one a manager removes mid-session is dropped by its peer and switched
-// off on its own side; an ACL a removed manager signs is ignored; and with
+// its member told why (a joiner fetches the ACL first, #410); a listed
+// one outside the allowed corps is refused; one a manager removes
+// mid-session is dropped by its peer and switched off on its own side,
+// with a notice; an ACL a removed manager signs is ignored; and with
 // the ACL off a gated map syncs as it does without one.
 //
 // A is the map's owner, with ARR; B joins with BEE. Every ACL here keeps
@@ -159,28 +160,17 @@ sharedTest(
     const invite = await gatedMapWithArr(a, MAP);
     await aclOnWith(a, [ARR]);
 
-    // B has no ACL before its first handshake, so BEE switches on; the
-    // handshake brings the ACL and A's refusal, and B switches BEE off,
-    // maybe before the switch is seen on.
+    // B joins and, with no character switched on yet, fetches the ACL
+    // from A (#410).
     await joinWith(b, invite, MAP);
-    await logIn(b, BEE);
-    const characters = await openCharacters(bb);
-    const gateLogin = await rowQuestion(await characterRow(characters, BEE.name), "Log in for gating");
-    await clickSwitch(bb, characters, BEE, MAP, gateLogin);
-    await gateLogin.waitForDisplayed({ timeoutMsg: "switching BEE on never asked for a gate login" });
-    await b.eve.willLogIn(BEE.id, BEE.name);
-    await (await gateLogin.$("button=Log in for gating")).click();
-    await gateLogin.waitForExist({ reverse: true });
-    await closeCharacters(bb);
-    await waitForNotice(
-      bb,
-      `Removed from this map's ACL: ${BEE.name} is switched off. With no character left, you're disconnected from ${MAP}`,
-      30000,
-    );
-    const panel = await waitForSwitchedOff(bb, BEE);
-    await b.shot("switched-off");
+    const theirs = await openAcl(bb);
+    await waitForAclOn(bb, theirs, true);
+    await waitForAclNames(bb, theirs, [ARR]);
+    await closeNetwork(bb);
 
-    // Switching it on again is refused, saying why.
+    // Switching BEE on is refused, saying why.
+    await logIn(b, BEE);
+    const panel = await openCharacters(bb);
     const row = await characterRow(panel, BEE.name);
     const failure = await row.$("[role=alert]");
     await clickSwitch(bb, panel, BEE, MAP, failure);
