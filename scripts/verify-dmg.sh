@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Fails unless the app inside a .dmg is built for Apple Silicon only and its
-# code signature is valid, resources included. macOS only.
+# Fails unless the app inside a .dmg is built for Apple Silicon only, links to
+# no libraries but the system's, and has a valid code signature, resources
+# included. macOS only.
 #
 #   scripts/verify-dmg.sh target/release/bundle/dmg/Polarized_*.dmg
 #
@@ -20,6 +21,17 @@ app="$mount/Polarized.app"
 archs=$(lipo -archs "$app/Contents/MacOS/polarized")
 if [ "$archs" != arm64 ]; then
   echo "verify-dmg: the app is built for $archs, expected arm64" >&2
+  exit 1
+fi
+
+# A library from anywhere else, such as Homebrew, is missing on other Macs, and
+# the hardened runtime refuses to load it even where it exists. The first line
+# of otool's output is the binary's own path.
+libs=$(otool -L "$app/Contents/MacOS/polarized" | tail -n +2 | awk '{ print $1 }')
+foreign=$(grep -Ev '^(/usr/lib|/System/Library)/' <<<"$libs" || true)
+if [ -n "$foreign" ]; then
+  echo "verify-dmg: the app links to libraries that aren't part of macOS:" >&2
+  echo "$foreign" >&2
   exit 1
 fi
 

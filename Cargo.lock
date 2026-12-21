@@ -4809,6 +4809,7 @@ version = "0.9.0"
 dependencies = [
  "arti-client",
  "futures",
+ "liblzma-sys",
  "polarized-core",
  "polarized-net",
  "rustls",
