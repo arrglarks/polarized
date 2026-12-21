@@ -126,9 +126,9 @@ struct Peer {
     next_dial: Option<Instant>,
     /// In a gated map, the live session's gate side.
     gate: Option<LiveGate>,
-    /// In a gated map, the peer's characters when a re-check dropped it,
-    /// until its session has ended.
-    dropped_check: Option<LastCheck>,
+    /// In a gated map, why a re-check or a new ACL dropped the peer, and
+    /// its characters then, until its session has ended.
+    dropped: Option<(GateReason, LastCheck)>,
 }
 
 impl Network {
@@ -351,11 +351,16 @@ impl Network {
                                 entry.gate = None;
                                 book.disconnected(&peer);
                                 self.member.publish_presence(book.view());
+                                // A peer already dropped stays dropped, also
+                                // if it hung up before its `GateDrop` went out.
+                                let (dropped, check) = entry.dropped.take().unzip();
+                                let refusal = dropped
+                                    .map(RefusalReason::TheirCharactersRefused)
+                                    .or(refusal);
                                 let state = match refusal {
                                     Some(reason) => PeerState::Refused(reason),
                                     None => PeerState::Unreachable { since: now() },
                                 };
-                                let check = entry.dropped_check.take();
                                 self.failed(&mut peers, &peer, state, false, check.as_ref()).await;
                             }
                         }
@@ -414,7 +419,7 @@ impl Network {
                 (outcome, before)
             };
             if let Err(reason) = outcome {
-                peer.dropped_check = Some(LastCheck::of(&before));
+                peer.dropped = Some((reason, LastCheck::of(&before)));
                 if let Some(close) = live.close.take() {
                     let _ = close.send(Close::Drop(reason));
                 }
@@ -488,7 +493,7 @@ impl Network {
                 .map(|&id| (id, crate::gate::not_admitted()))
                 .collect();
             if none_left {
-                peer.dropped_check = Some(LastCheck::of(&checks));
+                peer.dropped = Some((reason, LastCheck::of(&checks)));
                 if let Some(close) = live.close.take() {
                     let _ = close.send(Close::Drop(reason));
                 }
