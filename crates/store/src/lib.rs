@@ -57,7 +57,7 @@ mod map;
 
 pub use affiliations::{AffiliationRecord, read_affiliations, write_affiliations};
 pub use map::{
-    AclRecord, DroppedPeerRecord, GateDrops, MapFiles, MapRecord, MapSecret, MemberSecret,
+    DroppedPeerRecord, GateDrops, MapFiles, MapRecord, MapSecret, RolesRecord, SigningSecret,
     StoredDocument,
 };
 

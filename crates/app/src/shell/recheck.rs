@@ -9,7 +9,7 @@ use super::*;
 
 impl<S: Sink> Shell<S> {
     /// Test fixture: signs an ACL for gated map `map_id` with this
-    /// member's key, as the map's owner or a manager. Built only with the
+    /// member's signing key, as the map's owner or a manager. Built only with the
     /// `fixtures` feature.
     #[cfg(feature = "fixtures")]
     pub async fn sign_acl_fixture(&self, map_id: &UiMapId, enabled: bool, characters: Vec<u64>) {

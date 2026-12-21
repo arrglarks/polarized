@@ -1637,7 +1637,7 @@ async fn a_gated_map_gets_its_creators_key_as_owner_and_a_joiner_its_own_key() {
     })
     .await;
     // The secret key is in the local record only, never in the map.
-    assert!(map_json(&dirs, "b").contains("\"member_key\""));
+    assert!(map_json(&dirs, "b").contains("\"signing_key\""));
 
     let ungated = a.installation.create_map(name("Open")).await.unwrap();
     assert_eq!(ungated.owner_key(), None);
@@ -1817,7 +1817,7 @@ async fn old_gated_map(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member) {
             known_peers: Vec::new(),
             policy: Some(policy()),
             gate_drops: Default::default(),
-            acl: None,
+            roles: None,
         };
         dir.create_map(&record, &doc.save()).unwrap();
     }
@@ -2227,9 +2227,9 @@ async fn only_the_owner_or_a_manager_can_edit_the_acl() {
 
 /// A manager key held outside any installation, made a manager by `owner`,
 /// whose ACLs win a tie at the same version against `owner`'s if `wins`.
-async fn outside_manager(owner: &Member, wins: bool) -> polarized_core::MemberKey {
+async fn outside_manager(owner: &Member, wins: bool) -> polarized_core::SigningKey {
     let owner_key = owner.own_signing_key().unwrap().to_bytes();
-    let key = std::iter::repeat_with(polarized_core::MemberKey::generate)
+    let key = std::iter::repeat_with(polarized_core::SigningKey::generate)
         .find(|k| (k.public().to_bytes() > owner_key) == wins)
         .unwrap();
     owner.sign_managers(vec![key.public()]).await.unwrap();
@@ -2237,9 +2237,9 @@ async fn outside_manager(owner: &Member, wins: bool) -> polarized_core::MemberKe
 }
 
 /// What `member` holds, with an ACL signed by `key` added.
-fn with_acl(
+fn with_roles(
     member: &Member,
-    key: &polarized_core::MemberKey,
+    key: &polarized_core::SigningKey,
     version: u64,
     enabled: bool,
     ids: Vec<u64>,
@@ -2261,7 +2261,7 @@ async fn an_edit_that_loses_the_tie_break_is_applied_again_on_top_of_the_winner(
     map_a.edit_acl(AclEdit::Add(BEE)).await.unwrap();
 
     // The other manager added CEE to version 1 while A added BEE.
-    let theirs = with_acl(&map_a, &manager, 2, false, vec![ARR, CEE]);
+    let theirs = with_roles(&map_a, &manager, 2, false, vec![ARR, CEE]);
     assert!(map_a.insert_snapshots(&theirs).await.unwrap());
 
     assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR, BEE, CEE])));
@@ -2284,13 +2284,13 @@ async fn an_edit_that_wins_the_tie_break_or_is_built_on_is_not_applied_again() {
     map_a.edit_acl(AclEdit::Add(BEE)).await.unwrap();
 
     // A's version 2 wins: nothing is signed again.
-    let theirs = with_acl(&map_a, &loser, 2, false, vec![ARR, CEE]);
+    let theirs = with_roles(&map_a, &loser, 2, false, vec![ARR, CEE]);
     map_a.insert_snapshots(&theirs).await.unwrap();
     assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR, BEE])));
     assert_eq!(acl_version(&map_a), Some(2));
 
     // A later version that takes BEE off again is a deliberate edit.
-    let later = with_acl(&map_a, &loser, 3, false, vec![ARR]);
+    let later = with_roles(&map_a, &loser, 3, false, vec![ARR]);
     map_a.insert_snapshots(&later).await.unwrap();
     assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR])));
     assert_eq!(acl_version(&map_a), Some(3));

@@ -63,7 +63,7 @@ use std::time::Duration;
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
 use polarized_core::{
-    AccessPolicy, Epoch, MapId, MemberBinding, MemberKey, MemberPublicKey, RoleSnapshots,
+    AccessPolicy, Epoch, MapId, MemberBinding, RoleSnapshots, SigningKey, SigningPublicKey,
 };
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -265,7 +265,7 @@ pub struct Membership {
     onion_addr: OnionAddr,
     /// In a map with an owner key, that key and this member's binding of
     /// its own signing key to `onion_addr`.
-    acl: Option<(MemberPublicKey, MemberBinding)>,
+    roles: Option<(SigningPublicKey, MemberBinding)>,
 }
 
 impl fmt::Debug for Membership {
@@ -286,7 +286,7 @@ impl Membership {
             key: derive_key(map_id, secret, &[HKDF_INFO]),
             proto_version: PROTO_VERSION,
             onion_addr,
-            acl: None,
+            roles: None,
         }
     }
 
@@ -303,20 +303,20 @@ impl Membership {
             key: derive_key(map_id, secret, &[GATED_HKDF_INFO, &policy.to_bytes()]),
             proto_version: GATED_PROTO_VERSION,
             onion_addr,
-            acl: None,
+            roles: None,
         }
     }
 
     /// A member of a gated map with `policy` founded by `founding_owner`
     /// (ADR 0018): [`ACL_PROTO_VERSION`] and a key that binds the policy and
-    /// the owner key. `member_key` is this member's own signing key for the
+    /// the owner key. `signing_key` is this member's own signing key for the
     /// map; only its binding to `onion_addr` is kept.
-    pub fn with_acl(
+    pub fn with_roles(
         map_id: MapId,
         secret: &MapSecret,
         policy: &AccessPolicy,
-        founding_owner: MemberPublicKey,
-        member_key: &MemberKey,
+        founding_owner: SigningPublicKey,
+        signing_key: &SigningKey,
         onion_addr: OnionAddr,
     ) -> Self {
         let info = [
@@ -324,29 +324,29 @@ impl Membership {
             &policy.to_bytes(),
             &founding_owner.to_bytes(),
         ];
-        let binding = MemberBinding::sign(member_key, map_id, onion_addr.public_key());
+        let binding = MemberBinding::sign(signing_key, map_id, onion_addr.public_key());
         Membership {
             map_id,
             key: derive_key(map_id, secret, &info),
             proto_version: ACL_PROTO_VERSION,
             onion_addr,
-            acl: Some((founding_owner, binding)),
+            roles: Some((founding_owner, binding)),
         }
     }
 
-    /// [`Membership::with_acl`] if `policy` and `acl` (the founding owner
+    /// [`Membership::with_roles`] if `policy` and `keys` (the founding owner
     /// and this member's signing key) are `Some`, [`Membership::gated`] if
     /// only `policy` is, else [`Membership::new`].
     pub fn for_map(
         map_id: MapId,
         secret: &MapSecret,
         policy: Option<&AccessPolicy>,
-        acl: Option<(MemberPublicKey, &MemberKey)>,
+        keys: Option<(SigningPublicKey, &SigningKey)>,
         onion_addr: OnionAddr,
     ) -> Self {
-        match (policy, acl) {
+        match (policy, keys) {
             (Some(policy), Some((owner, key))) => {
-                Self::with_acl(map_id, secret, policy, owner, key, onion_addr)
+                Self::with_roles(map_id, secret, policy, owner, key, onion_addr)
             }
             (Some(policy), None) => Self::gated(map_id, secret, policy, onion_addr),
             (None, _) => Self::new(map_id, secret, onion_addr),
@@ -361,8 +361,8 @@ impl Membership {
     }
 
     /// The founding owner's key, in a gated map with one.
-    pub fn owner_key(&self) -> Option<MemberPublicKey> {
-        self.acl.as_ref().map(|(owner, _)| *owner)
+    pub fn owner_key(&self) -> Option<SigningPublicKey> {
+        self.roles.as_ref().map(|(owner, _)| *owner)
     }
 
     fn is_gated(&self) -> bool {
@@ -389,7 +389,7 @@ impl Membership {
     /// shows.
     fn roles(&self, shown: Option<RoleSnapshots>) -> (Vec<u8>, Vec<Vec<u8>>) {
         let own = self
-            .acl
+            .roles
             .as_ref()
             .map(|(_, b)| b.to_bytes())
             .unwrap_or_default();
@@ -404,7 +404,7 @@ impl Membership {
         own: &[u8],
         entries: &[Vec<u8>],
     ) -> Result<RoleSnapshots, HandshakeError> {
-        let (owner, _) = self.acl.as_ref().ok_or_else(unexpected)?;
+        let (owner, _) = self.roles.as_ref().ok_or_else(unexpected)?;
         let binding = MemberBinding::from_bytes(own).map_err(|_| unexpected())?;
         if binding.map_id() != self.map_id || binding.onion_key() != peer.public_key() {
             return Err(unexpected());
@@ -751,7 +751,7 @@ pub async fn fetch_roles<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    if me.acl.is_none() {
+    if me.roles.is_none() {
         return Err(unexpected());
     }
     let fetching = dial_inner(stream, me, peer, None, gate);
@@ -801,7 +801,7 @@ where
     let proof = me.prove(me.dialer_label(), &transcript(me, &hello, &nonce_l));
     send(&mut stream, &DialerMsg::Proof { proof }).await?;
 
-    if me.acl.is_some() {
+    if me.roles.is_some() {
         // The listener only sends this once it has checked our proof.
         let ListenerMsg::Roles { own, entries } = read_roles_msg(&mut stream).await? else {
             return Err(unexpected());
@@ -1055,7 +1055,7 @@ where
     }
     let peer = hello.dialer_onion;
 
-    if me.acl.is_some() {
+    if me.roles.is_some() {
         let (own, entries) = me.roles(gate.snapshots().await);
         send_capped(
             &mut stream,
@@ -1196,9 +1196,9 @@ mod tests {
     fn an_acl_key_is_hkdf_with_the_policy_and_owner_key_after_the_v3_info() {
         let policy = AccessPolicy::new(vec![98_000_001], vec![99_000_001]).unwrap();
         let addr = OnionAddr::from_public_key([1; 32]);
-        let owner = MemberPublicKey::from_bytes([4; 32]);
-        let key = MemberKey::from_bytes([5; 32]);
-        let acl = Membership::with_acl(MAP, &MapSecret([2; 32]), &policy, owner, &key, addr);
+        let owner = SigningPublicKey::from_bytes([4; 32]);
+        let key = SigningKey::from_bytes([5; 32]);
+        let acl = Membership::with_roles(MAP, &MapSecret([2; 32]), &policy, owner, &key, addr);
         let mut info = b"polarized/handshake/v3/acl".to_vec();
         info.extend_from_slice(&[1, 0x05, 0xd7, 0x5c, 0x81, 1, 0x05, 0xe6, 0x9e, 0xc1]);
         info.extend_from_slice(&[4; 32]);
@@ -1215,8 +1215,8 @@ mod tests {
     #[test]
     fn a_peers_own_binding_must_be_for_this_map_and_the_address_it_connected_with() {
         let policy = AccessPolicy::new(vec![98_000_001], vec![]).unwrap();
-        let owner = MemberKey::from_bytes([4; 32]);
-        let me = Membership::with_acl(
+        let owner = SigningKey::from_bytes([4; 32]);
+        let me = Membership::with_roles(
             MAP,
             &MapSecret([2; 32]),
             &policy,
@@ -1225,7 +1225,7 @@ mod tests {
             OnionAddr::from_public_key([1; 32]),
         );
         let peer = OnionAddr::from_public_key([9; 32]);
-        let theirs = MemberKey::from_bytes([6; 32]);
+        let theirs = SigningKey::from_bytes([6; 32]);
         let good = MemberBinding::sign(&theirs, MAP, [9; 32]).to_bytes();
         let roles = me.their_roles(&peer, &good, &[]).unwrap();
         assert_eq!(roles.address_of(theirs.public()), Some([9; 32]));

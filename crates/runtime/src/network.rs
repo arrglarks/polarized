@@ -151,9 +151,9 @@ impl Network {
         };
         let me = listener.onion_addr().clone();
         let policy = self.gate.as_ref().map(|g| &g.policy);
-        let acl = self.member.acl_identity();
-        let acl = acl.as_ref().map(|(owner, key)| (*owner, key));
-        let membership = Membership::for_map(self.map_id, &self.secret, policy, acl, me.clone());
+        let keys = self.member.owner_and_signing_key();
+        let keys = keys.as_ref().map(|(owner, key)| (*owner, key));
+        let membership = Membership::for_map(self.map_id, &self.secret, policy, keys, me.clone());
         let gatekeeper = Arc::new(Gatekeeper::new(membership.clone()));
         self.member.bind_own_addr(&me).await;
         self.member.set_own_addr(me.clone());
@@ -197,7 +197,7 @@ impl Network {
         let mut disconnected = self.gate.is_some() && self.member.switched_on().is_empty();
         // While disconnected, a map with an owner key still fetches its
         // known peers' snapshots now and then (ADR 0018): first at once.
-        let fetches = acl.is_some();
+        let fetches = keys.is_some();
         let mut next_fetch = (fetches && disconnected).then_some(start);
         loop {
             let next_dial = peers.values().filter_map(|p| p.next_dial).min();

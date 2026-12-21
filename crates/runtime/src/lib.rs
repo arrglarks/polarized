@@ -166,7 +166,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, MemberKey, ReadError};
+use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, ReadError, SigningKey};
 use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecret};
 use tokio::task::JoinHandle;
 
@@ -200,15 +200,15 @@ pub use polarized_core::{
     EndFacts, EndNarrowing, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph,
     HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch, InvalidConnectionId,
     InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, Listings, MapId,
-    MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, Marked, MassState, MemberPublicKey,
-    MissingCascade, Narrowing, Ownership, PairFacts, PasteScope, Possible, Provenance, Removal,
-    Removed, Repoint, Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots,
-    RosterEntry, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size, Skip,
-    SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, Wormhole,
-    cascade_removal, cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by,
-    classify, conflict_cascade, conflict_losers, connection_size, end_candidates, entry_of,
-    estimate, eve_scout_actor, founded_in, founded_on, hole_type_class, hole_type_matches,
-    import_on, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, listed_as,
+    MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade,
+    Narrowing, Ownership, PairFacts, PasteScope, Possible, Provenance, Removal, Removed, Repoint,
+    Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry, ScanGroup,
+    SigId, Signature, SignatureGroup, SignatureKey, SigningPublicKey, Size, Skip, SkippedLine,
+    Space, SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, Wormhole, cascade_removal,
+    cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by, classify,
+    conflict_cascade, conflict_losers, connection_size, end_candidates, entry_of, estimate,
+    eve_scout_actor, founded_in, founded_on, hole_type_class, hole_type_matches, import_on,
+    is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, listed_as,
     looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
     narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade,
     signature_cascade, signature_estimate, signature_expires_at, sparing_signatures,
@@ -480,9 +480,9 @@ impl Installation {
         let actor_id = ActorId(random::<16>().to_vec());
         let mut doc = MapDocument::create(map_id, name, actor_id.clone());
         // A gated map's creator is its founding owner (ADR 0018).
-        let acl = policy.as_ref().map(|_| {
-            let key = MemberKey::generate();
-            roles::AclShared::record(key.public(), &key)
+        let roles = policy.as_ref().map(|_| {
+            let key = SigningKey::generate();
+            roles::RolesShared::record(key.public(), &key)
         });
         let record = MapRecord {
             map_id,
@@ -497,7 +497,7 @@ impl Installation {
             known_peers: Vec::new(),
             policy,
             gate_drops: Default::default(),
-            acl,
+            roles,
         };
         let snapshot = doc.save();
         let data_dir = dir.clone();
@@ -557,9 +557,9 @@ impl Installation {
             policy: invite.policy().cloned(),
             gate_drops: Default::default(),
             // The joiner's own signing key for the map (ADR 0018).
-            acl: invite
+            roles: invite
                 .owner_key()
-                .map(|owner| roles::AclShared::record(owner, &MemberKey::generate())),
+                .map(|owner| roles::RolesShared::record(owner, &SigningKey::generate())),
         };
         let doc = member::not_yet_arrived(&record);
         let data_dir = dir.clone();

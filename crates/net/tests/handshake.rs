@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use polarized_core::{
-    AccessPolicy, Acl, Epoch, ManagersList, MapId, MemberKey, MemberPublicKey, RoleSnapshots,
+    AccessPolicy, Acl, Epoch, ManagersList, MapId, RoleSnapshots, SigningKey, SigningPublicKey,
     Snapshot,
 };
 use polarized_net::{
@@ -884,8 +884,8 @@ async fn a_member_with_more_characters_than_allowed_fails_the_handshake_rather_t
 
 // --- Gated maps with an owner key (ADR 0018) ---
 
-fn owner() -> MemberKey {
-    MemberKey::from_bytes([40; 32])
+fn owner() -> SigningKey {
+    SigningKey::from_bytes([40; 32])
 }
 
 /// A member of `MAP` gated on `policy(98_000_001)`, founded by
@@ -893,11 +893,11 @@ fn owner() -> MemberKey {
 async fn acl_member(
     network: &MemoryNetwork,
     nickname: &str,
-    founding_owner: MemberPublicKey,
-    key: &MemberKey,
+    founding_owner: SigningPublicKey,
+    key: &SigningKey,
 ) -> Member {
     let listener = network.transport().listen(MAP, nickname).await.unwrap();
-    let membership = Membership::with_acl(
+    let membership = Membership::with_roles(
         MAP,
         &SECRET,
         &policy(98_000_001),
@@ -925,8 +925,8 @@ fn holding_acl(version: u64, characters: &[u64]) -> RoleSnapshots {
 async fn members_with_the_same_owner_key_show_each_other_their_snapshots_before_the_gate() {
     let network = MemoryNetwork::new();
     let (d_key, l_key) = (
-        MemberKey::from_bytes([41; 32]),
-        MemberKey::from_bytes([42; 32]),
+        SigningKey::from_bytes([41; 32]),
+        SigningKey::from_bytes([42; 32]),
     );
     let d = acl_member(&network, "dialer", owner().public(), &d_key).await;
     let mut l = acl_member(&network, "listener", owner().public(), &l_key).await;
@@ -965,7 +965,7 @@ async fn members_with_the_same_owner_key_show_each_other_their_snapshots_before_
 #[tokio::test]
 async fn a_different_owner_key_fails_the_secret_proof_and_is_closed_without_a_reason() {
     let network = MemoryNetwork::new();
-    let spy = MemberKey::from_bytes([66; 32]);
+    let spy = SigningKey::from_bytes([66; 32]);
     let d = acl_member(&network, "dialer", spy.public(), &spy).await;
     let mut l = acl_member(&network, "listener", owner().public(), &owner()).await;
     let e = epoch(1, 5);
@@ -1002,18 +1002,18 @@ async fn a_gated_listener_without_an_owner_key_answers_a_dialer_with_one_with_un
 #[tokio::test]
 async fn a_full_acl_from_the_owner_and_every_manager_fits_the_handshake() {
     let network = MemoryNetwork::new();
-    let managers: Vec<MemberKey> = (0..ManagersList::MAX_MANAGERS as u32)
+    let managers: Vec<SigningKey> = (0..ManagersList::MAX_MANAGERS as u32)
         .map(|n| {
             let mut secret = [0x77; 32];
             secret[..4].copy_from_slice(&n.to_be_bytes());
-            MemberKey::from_bytes(secret)
+            SigningKey::from_bytes(secret)
         })
         .collect();
     let mut held = RoleSnapshots::new(MAP, owner().public());
     let list = ManagersList::sign(
         &owner(),
         1,
-        managers.iter().map(MemberKey::public).collect(),
+        managers.iter().map(SigningKey::public).collect(),
     );
     held.insert(Snapshot::Managers(list.unwrap()));
     let full: Vec<u64> = (0..Acl::MAX_CHARACTERS as u64)
@@ -1045,8 +1045,8 @@ async fn a_full_acl_from_the_owner_and_every_manager_fits_the_handshake() {
 async fn a_member_fetching_snapshots_swaps_them_then_closes_before_any_gate_token() {
     let network = MemoryNetwork::new();
     let (d_key, l_key) = (
-        MemberKey::from_bytes([41; 32]),
-        MemberKey::from_bytes([42; 32]),
+        SigningKey::from_bytes([41; 32]),
+        SigningKey::from_bytes([42; 32]),
     );
     let d = acl_member(&network, "dialer", owner().public(), &d_key).await;
     let mut l = acl_member(&network, "listener", owner().public(), &l_key).await;

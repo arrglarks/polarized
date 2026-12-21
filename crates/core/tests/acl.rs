@@ -1,10 +1,10 @@
 //! A gated map's ACL, owner and managers (ADR 0018): signed snapshots and
 //! how a member resolves them.
 
-use polarized_core::{Acl, Handover, InvalidSnapshot, ManagersList, MemberKey};
+use polarized_core::{Acl, Handover, InvalidSnapshot, ManagersList, SigningKey};
 
-fn key(n: u8) -> MemberKey {
-    MemberKey::from_bytes([n; 32])
+fn key(n: u8) -> SigningKey {
+    SigningKey::from_bytes([n; 32])
 }
 
 #[test]

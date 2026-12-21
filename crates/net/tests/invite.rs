@@ -1,4 +1,4 @@
-use polarized_core::{AccessPolicy, InvalidAccessPolicy, MapId, MapName, MemberPublicKey};
+use polarized_core::{AccessPolicy, InvalidAccessPolicy, MapId, MapName, SigningPublicKey};
 use polarized_net::{Invite, InviteError, MapSecret, OnionAddr};
 
 fn addr(n: u8) -> OnionAddr {
@@ -274,8 +274,8 @@ fn a_v2_reader_rejects_a_non_canonical_policy() {
     }
 }
 
-fn owner() -> MemberPublicKey {
-    MemberPublicKey::from_bytes([5; 32])
+fn owner() -> SigningPublicKey {
+    SigningPublicKey::from_bytes([5; 32])
 }
 
 /// A v3 payload: the v2 fields with the founding owner key after the

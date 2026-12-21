@@ -1,6 +1,6 @@
 //! A gated map's ACL, owner and managers (ADR 0018), as signed snapshots.
 //!
-//! Each member has a [`MemberKey`] for each gated map. Three kinds of signed
+//! Each member has a [`SigningKey`] for each gated map. Three kinds of signed
 //! snapshot carry the roles and the ACL, each with its whole list and a
 //! version number:
 //!
@@ -25,7 +25,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey as Ed25519Key, VerifyingKey};
 
 use crate::map::MapId;
 
@@ -35,9 +35,9 @@ use crate::map::MapId;
 /// It is secret. Its [`public`](Self::public) half is what the owner, the
 /// managers and the ACL's signers are known by.
 #[derive(Clone)]
-pub struct MemberKey(SigningKey);
+pub struct SigningKey(Ed25519Key);
 
-impl MemberKey {
+impl SigningKey {
     /// A new key from the OS random number source.
     pub fn generate() -> Self {
         let mut secret = [0u8; 32];
@@ -48,7 +48,7 @@ impl MemberKey {
     /// The key from its 32 secret bytes, as [`to_bytes`](Self::to_bytes)
     /// gave them.
     pub fn from_bytes(secret: [u8; 32]) -> Self {
-        Self(SigningKey::from_bytes(&secret))
+        Self(Ed25519Key::from_bytes(&secret))
     }
 
     /// The 32 secret bytes, for the member's local map record.
@@ -56,8 +56,8 @@ impl MemberKey {
         self.0.to_bytes()
     }
 
-    pub fn public(&self) -> MemberPublicKey {
-        MemberPublicKey(self.0.verifying_key().to_bytes())
+    pub fn public(&self) -> SigningPublicKey {
+        SigningPublicKey(self.0.verifying_key().to_bytes())
     }
 
     fn sign(&self, tag: &[u8], body: &[u8]) -> [u8; 64] {
@@ -65,17 +65,17 @@ impl MemberKey {
     }
 }
 
-impl fmt::Debug for MemberKey {
+impl fmt::Debug for SigningKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("MemberKey").field(&self.public()).finish()
+        f.debug_tuple("SigningKey").field(&self.public()).finish()
     }
 }
 
-/// The public half of a [`MemberKey`]: 32 bytes.
+/// The public half of a [`SigningKey`]: 32 bytes.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MemberPublicKey([u8; 32]);
+pub struct SigningPublicKey([u8; 32]);
 
-impl MemberPublicKey {
+impl SigningPublicKey {
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
@@ -93,9 +93,9 @@ impl MemberPublicKey {
     }
 }
 
-impl fmt::Debug for MemberPublicKey {
+impl fmt::Debug for SigningPublicKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "MemberPublicKey(")?;
+        write!(f, "SigningPublicKey(")?;
         for b in &self.0[..4] {
             write!(f, "{b:02x}")?;
         }
@@ -171,8 +171,8 @@ impl<'a> Reader<'a> {
         Ok(u64::from_be_bytes(self.take()?))
     }
 
-    fn key(&mut self) -> Result<MemberPublicKey, InvalidSnapshot> {
-        Ok(MemberPublicKey(self.take()?))
+    fn key(&mut self) -> Result<SigningPublicKey, InvalidSnapshot> {
+        Ok(SigningPublicKey(self.take()?))
     }
 
     /// The bytes read so far, measured from `start`.
@@ -206,7 +206,7 @@ fn strictly_ascending<T: Ord>(items: &[T]) -> Result<(), InvalidSnapshot> {
 /// each character ID as `u64` BE ascending, then the 64-byte signature.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Acl {
-    signer: MemberPublicKey,
+    signer: SigningPublicKey,
     version: u64,
     enabled: bool,
     character_ids: Vec<u64>,
@@ -222,7 +222,7 @@ impl Acl {
     /// Signs an ACL with `key`. Sorts the characters and drops duplicates,
     /// then refuses more than [`MAX_CHARACTERS`](Self::MAX_CHARACTERS).
     pub fn sign(
-        key: &MemberKey,
+        key: &SigningKey,
         version: u64,
         enabled: bool,
         character_ids: Vec<u64>,
@@ -239,7 +239,7 @@ impl Acl {
         Ok(acl)
     }
 
-    pub fn signer(&self) -> MemberPublicKey {
+    pub fn signer(&self) -> SigningPublicKey {
         self.signer
     }
 
@@ -315,7 +315,7 @@ impl Acl {
 /// and checks it is `signer`'s over `tag` and `body`.
 fn read_signature(
     r: &mut Reader<'_>,
-    signer: MemberPublicKey,
+    signer: SigningPublicKey,
     tag: &[u8],
     body: &[u8],
 ) -> Result<[u8; 64], InvalidSnapshot> {
@@ -336,9 +336,9 @@ fn read_signature(
 /// ascending order, then the 64-byte signature.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ManagersList {
-    signer: MemberPublicKey,
+    signer: SigningPublicKey,
     version: u64,
-    managers: Vec<MemberPublicKey>,
+    managers: Vec<SigningPublicKey>,
     signature: [u8; 64],
 }
 
@@ -352,9 +352,9 @@ impl ManagersList {
     /// duplicates, then refuses more than
     /// [`MAX_MANAGERS`](Self::MAX_MANAGERS).
     pub fn sign(
-        key: &MemberKey,
+        key: &SigningKey,
         version: u64,
-        managers: Vec<MemberPublicKey>,
+        managers: Vec<SigningPublicKey>,
     ) -> Result<Self, InvalidSnapshot> {
         let managers = canonical(managers, Self::MAX_MANAGERS)?;
         let mut list = Self {
@@ -367,7 +367,7 @@ impl ManagersList {
         Ok(list)
     }
 
-    pub fn signer(&self) -> MemberPublicKey {
+    pub fn signer(&self) -> SigningPublicKey {
         self.signer
     }
 
@@ -376,11 +376,11 @@ impl ManagersList {
     }
 
     /// Ascending.
-    pub fn managers(&self) -> &[MemberPublicKey] {
+    pub fn managers(&self) -> &[SigningPublicKey] {
         &self.managers
     }
 
-    pub fn contains(&self, key: MemberPublicKey) -> bool {
+    pub fn contains(&self, key: SigningPublicKey) -> bool {
         self.managers.binary_search(&key).is_ok()
     }
 
@@ -452,9 +452,9 @@ impl ManagersList {
 /// byte form, then the 64-byte signature.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Handover {
-    signer: MemberPublicKey,
+    signer: SigningPublicKey,
     version: u64,
-    to: MemberPublicKey,
+    to: SigningPublicKey,
     managers: ManagersList,
     signature: [u8; 64],
 }
@@ -466,9 +466,9 @@ impl Handover {
     /// `key` to `to`. Refuses unless `managers` is `key`'s own list and
     /// holds `to`.
     pub fn sign(
-        key: &MemberKey,
+        key: &SigningKey,
         version: u64,
-        to: MemberPublicKey,
+        to: SigningPublicKey,
         managers: ManagersList,
     ) -> Result<Self, InvalidSnapshot> {
         let mut link = Self {
@@ -491,7 +491,7 @@ impl Handover {
     }
 
     /// The owner handing ownership over.
-    pub fn signer(&self) -> MemberPublicKey {
+    pub fn signer(&self) -> SigningPublicKey {
         self.signer
     }
 
@@ -501,7 +501,7 @@ impl Handover {
     }
 
     /// The key ownership passes to.
-    pub fn to(&self) -> MemberPublicKey {
+    pub fn to(&self) -> SigningPublicKey {
         self.to
     }
 
@@ -552,11 +552,11 @@ impl Handover {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ownership {
     /// This key, at the end of the chain.
-    Owned(MemberPublicKey),
+    Owned(SigningPublicKey),
     /// Two different links follow the one handing ownership to this key, so
     /// owner actions are frozen: nobody can change the managers, and this
     /// key's signatures count only as far as it is a manager.
-    Forked(MemberPublicKey),
+    Forked(SigningPublicKey),
 }
 
 /// Merging roles founded by a different owner key, so of another map.
@@ -581,11 +581,11 @@ impl std::error::Error for DifferentFoundingOwner {}
 /// snapshot changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapRoles {
-    founding_owner: MemberPublicKey,
+    founding_owner: SigningPublicKey,
     /// Keyed by canonical bytes.
     handovers: BTreeMap<Vec<u8>, Handover>,
-    managers: BTreeMap<MemberPublicKey, ManagersList>,
-    acls: BTreeMap<MemberPublicKey, Acl>,
+    managers: BTreeMap<SigningPublicKey, ManagersList>,
+    acls: BTreeMap<SigningPublicKey, Acl>,
 }
 
 /// Which of two snapshots of one kind wins: the higher version, then the
@@ -596,7 +596,7 @@ fn later(version: u64, bytes: Vec<u8>, than_version: u64, than_bytes: Vec<u8>) -
 
 impl MapRoles {
     /// The roles of a map founded by `founding_owner`, with no snapshots.
-    pub fn new(founding_owner: MemberPublicKey) -> Self {
+    pub fn new(founding_owner: SigningPublicKey) -> Self {
         Self {
             founding_owner,
             handovers: BTreeMap::new(),
@@ -605,7 +605,7 @@ impl MapRoles {
         }
     }
 
-    pub fn founding_owner(&self) -> MemberPublicKey {
+    pub fn founding_owner(&self) -> SigningPublicKey {
         self.founding_owner
     }
 
@@ -711,7 +711,7 @@ impl MapRoles {
     }
 
     /// The current owner, or `None` while the chain is forked.
-    pub fn owner(&self) -> Option<MemberPublicKey> {
+    pub fn owner(&self) -> Option<SigningPublicKey> {
         match self.ownership() {
             Ownership::Owned(owner) => Some(owner),
             Ownership::Forked(_) => None,
@@ -729,7 +729,7 @@ impl MapRoles {
     }
 
     /// The current managers, ascending.
-    pub fn managers(&self) -> &[MemberPublicKey] {
+    pub fn managers(&self) -> &[SigningPublicKey] {
         self.managers_list().map_or(&[], ManagersList::managers)
     }
 
@@ -765,7 +765,7 @@ impl MapRoles {
 /// signature.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MemberBinding {
-    signer: MemberPublicKey,
+    signer: SigningPublicKey,
     map_id: MapId,
     onion_key: [u8; 32],
     signature: [u8; 64],
@@ -777,7 +777,7 @@ impl MemberBinding {
 
     const TAG: &[u8] = b"polarized binding v1\0";
 
-    pub fn sign(key: &MemberKey, map_id: MapId, onion_key: [u8; 32]) -> Self {
+    pub fn sign(key: &SigningKey, map_id: MapId, onion_key: [u8; 32]) -> Self {
         let mut binding = Self {
             signer: key.public(),
             map_id,
@@ -788,7 +788,7 @@ impl MemberBinding {
         binding
     }
 
-    pub fn signer(&self) -> MemberPublicKey {
+    pub fn signer(&self) -> SigningPublicKey {
         self.signer
     }
 
@@ -914,7 +914,7 @@ impl Snapshot {
 pub struct RoleSnapshots {
     map_id: MapId,
     roles: MapRoles,
-    bindings: BTreeMap<MemberPublicKey, MemberBinding>,
+    bindings: BTreeMap<SigningPublicKey, MemberBinding>,
 }
 
 /// The two did not come from the same map: another map ID or another
@@ -956,7 +956,7 @@ impl RoleSnapshots {
         + Self::MAX_BINDINGS * (1 + MemberBinding::BYTES);
 
     /// Nothing yet for map `map_id`, founded by `founding_owner`.
-    pub fn new(map_id: MapId, founding_owner: MemberPublicKey) -> Self {
+    pub fn new(map_id: MapId, founding_owner: SigningPublicKey) -> Self {
         Self {
             map_id,
             roles: MapRoles::new(founding_owner),
@@ -969,7 +969,7 @@ impl RoleSnapshots {
     /// skipped.
     pub fn from_entries<'a>(
         map_id: MapId,
-        founding_owner: MemberPublicKey,
+        founding_owner: SigningPublicKey,
         entries: impl IntoIterator<Item = &'a [u8]>,
     ) -> Self {
         let mut out = Self::new(map_id, founding_owner);
@@ -997,13 +997,13 @@ impl RoleSnapshots {
     }
 
     /// The onion service key `member` claims, if its binding is kept.
-    pub fn address_of(&self, member: MemberPublicKey) -> Option<[u8; 32]> {
+    pub fn address_of(&self, member: SigningPublicKey) -> Option<[u8; 32]> {
         self.bindings.get(&member).map(MemberBinding::onion_key)
     }
 
     /// The keys whose bindings claim the onion service `onion_key`, by key.
     /// Usually one; more if a member claimed another's address.
-    pub fn members_at(&self, onion_key: [u8; 32]) -> Vec<MemberPublicKey> {
+    pub fn members_at(&self, onion_key: [u8; 32]) -> Vec<SigningPublicKey> {
         self.bindings
             .values()
             .filter(|b| b.onion_key == onion_key)
@@ -1107,11 +1107,11 @@ impl RoleSnapshots {
         }
         let owner = roles.owner();
         let managers = roles.managers().to_vec();
-        let counts = |key: &MemberPublicKey| Some(*key) == owner || managers.contains(key);
+        let counts = |key: &SigningPublicKey| Some(*key) == owner || managers.contains(key);
         roles.acls.retain(|signer, _| counts(signer));
 
         if self.bindings.len() > Self::MAX_BINDINGS {
-            let mut keys: Vec<MemberPublicKey> = self.bindings.keys().copied().collect();
+            let mut keys: Vec<SigningPublicKey> = self.bindings.keys().copied().collect();
             // Role holders first (`false` sorts first), then by key.
             keys.sort_by_key(|key| (!counts(key), *key));
             for key in &keys[Self::MAX_BINDINGS..] {

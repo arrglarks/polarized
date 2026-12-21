@@ -24,11 +24,11 @@ use std::fmt;
 use std::sync::Mutex;
 
 use polarized_core::{
-    Acl, Handover, InvalidSnapshot, ManagersList, MapRoles, MemberBinding, MemberKey,
-    MemberPublicKey, RoleSnapshots, Snapshot,
+    Acl, Handover, InvalidSnapshot, ManagersList, MapRoles, MemberBinding, RoleSnapshots,
+    SigningKey, SigningPublicKey, Snapshot,
 };
 use polarized_net::OnionAddr;
-use polarized_store::{AclRecord, MapRecord};
+use polarized_store::{MapRecord, RolesRecord};
 use tokio::sync::watch;
 
 use crate::MemberError;
@@ -36,8 +36,8 @@ use crate::member::{Member, Status};
 
 /// What a member shares with its sessions about a map with an owner key.
 #[derive(Debug)]
-pub(crate) struct AclShared {
-    key: MemberKey,
+pub(crate) struct RolesShared {
+    key: SigningKey,
     snapshots: watch::Sender<RoleSnapshots>,
     /// This member's latest ACL edits, until they are built on.
     pending: Mutex<Option<PendingEdits>>,
@@ -116,15 +116,15 @@ fn same(acl: Option<&Acl>, enabled: bool, ids: &BTreeSet<u64>) -> bool {
     acl.is_some() && was_on == enabled && was == *ids
 }
 
-impl AclShared {
+impl RolesShared {
     /// Read from `record`, for a gated map with an owner key. Stored
     /// snapshots that don't read are dropped.
     pub fn of(record: &MapRecord) -> Option<Self> {
-        let acl = record.acl.as_ref()?;
-        let founding = MemberPublicKey::from_bytes(acl.founding_owner);
-        let entries = acl.snapshots.iter().map(Vec::as_slice);
+        let roles = record.roles.as_ref()?;
+        let founding = SigningPublicKey::from_bytes(roles.founding_owner);
+        let entries = roles.snapshots.iter().map(Vec::as_slice);
         Some(Self {
-            key: MemberKey::from_bytes(acl.member_key.0),
+            key: SigningKey::from_bytes(roles.signing_key.0),
             snapshots: watch::Sender::new(RoleSnapshots::from_entries(
                 record.map_id,
                 founding,
@@ -135,10 +135,10 @@ impl AclShared {
     }
 
     /// A new map's record part, with `key` as this member's signing key.
-    pub fn record(founding_owner: MemberPublicKey, key: &MemberKey) -> AclRecord {
-        AclRecord {
+    pub fn record(founding_owner: SigningPublicKey, key: &SigningKey) -> RolesRecord {
+        RolesRecord {
             founding_owner: founding_owner.to_bytes(),
-            member_key: polarized_store::MemberSecret(key.to_bytes()),
+            signing_key: polarized_store::SigningSecret(key.to_bytes()),
             snapshots: Vec::new(),
         }
     }
@@ -211,27 +211,27 @@ fn next_managers_version(roles: &MapRoles) -> u64 {
 impl Member {
     /// The founding owner's public key, in a gated map with one
     /// (ADR 0018).
-    pub fn owner_key(&self) -> Option<MemberPublicKey> {
-        let acl = self.acl_shared()?;
+    pub fn owner_key(&self) -> Option<SigningPublicKey> {
+        let acl = self.roles_shared()?;
         Some(acl.snapshots.borrow().roles().founding_owner())
     }
 
     /// This member's own public signing key for the map, in a gated map
     /// with an owner key.
-    pub fn own_signing_key(&self) -> Option<MemberPublicKey> {
-        Some(self.acl_shared()?.key.public())
+    pub fn own_signing_key(&self) -> Option<SigningPublicKey> {
+        Some(self.roles_shared()?.key.public())
     }
 
     /// The signed snapshots this member keeps, with the members' bindings
     /// of keys to addresses ([`RoleSnapshots::address_of`],
     /// [`RoleSnapshots::members_at`]). `None` without an owner key.
     pub fn role_snapshots(&self) -> Option<RoleSnapshots> {
-        Some(self.acl_shared()?.snapshots.borrow().clone())
+        Some(self.roles_shared()?.snapshots.borrow().clone())
     }
 
     /// The owner, managers and ACL in force. `None` without an owner key.
     pub fn roles(&self) -> Option<MapRoles> {
-        Some(self.acl_shared()?.snapshots.borrow().roles().clone())
+        Some(self.roles_shared()?.snapshots.borrow().roles().clone())
     }
 
     /// Whether the map's ACL admits `character_id`: it has none, the ACL
@@ -239,14 +239,14 @@ impl Member {
     /// admits every character. The access policy is checked apart from
     /// this.
     pub fn admits(&self, character_id: u64) -> bool {
-        self.acl_shared()
+        self.roles_shared()
             .is_none_or(|acl| admits(&acl.snapshots.borrow(), character_id))
     }
 
     /// Changes whenever the snapshots this member keeps change. `None`
     /// without an owner key.
     pub fn roles_changed(&self) -> Option<watch::Receiver<RoleSnapshots>> {
-        Some(self.acl_shared()?.snapshots.subscribe())
+        Some(self.roles_shared()?.snapshots.subscribe())
     }
 
     /// Keeps the latest valid of each snapshot in `theirs` (see
@@ -255,7 +255,7 @@ impl Member {
     /// [`Status::RolesChanged`]. Returns whether it changed. Snapshots of
     /// another map, or a map without an owner key, change nothing.
     pub async fn insert_snapshots(&self, theirs: &RoleSnapshots) -> Result<bool, MemberError> {
-        let Some(acl) = self.acl_shared() else {
+        let Some(acl) = self.roles_shared() else {
             return Ok(false);
         };
         let mut changed = false;
@@ -283,7 +283,7 @@ impl Member {
     /// The edit is remembered: if another manager's ACL at the same version
     /// wins the tie-break, it is made again on top of the winner.
     pub async fn edit_acl(&self, edit: AclEdit) -> Result<(), SignError> {
-        let acl = self.acl_shared().ok_or(SignError::NoOwnerKey)?;
+        let acl = self.roles_shared().ok_or(SignError::NoOwnerKey)?;
         let own = self
             .own_roster_characters()
             .await
@@ -325,7 +325,7 @@ impl Member {
     /// are dropped instead when this member may no longer sign, or when
     /// they would now lock it out.
     async fn reapply_lost_edits(&self) -> Result<(), MemberError> {
-        let Some(acl) = self.acl_shared() else {
+        let Some(acl) = self.roles_shared() else {
             return Ok(());
         };
         let me = acl.key.public();
@@ -422,7 +422,7 @@ impl Member {
 
     /// Signs the list of managers, as the owner, one version above every
     /// list held.
-    pub async fn sign_managers(&self, managers: Vec<MemberPublicKey>) -> Result<(), SignError> {
+    pub async fn sign_managers(&self, managers: Vec<SigningPublicKey>) -> Result<(), SignError> {
         self.sign(|roles, key| {
             if roles.owner() != Some(key.public()) {
                 return Err(SignError::NotPermitted);
@@ -439,7 +439,7 @@ impl Member {
     /// the owner: signs the next link of the ownership chain. It carries
     /// this member's own managers list, signed first from the managers in
     /// force if it has none of its own.
-    pub async fn hand_over(&self, to: MemberPublicKey) -> Result<(), SignError> {
+    pub async fn hand_over(&self, to: SigningPublicKey) -> Result<(), SignError> {
         self.sign(|roles, key| {
             let me = key.public();
             if roles.owner() != Some(me) {
@@ -469,12 +469,12 @@ impl Member {
     /// managers first. An honest app never signs this, so it is built only
     /// with the `fixtures` feature.
     #[cfg(feature = "fixtures")]
-    pub async fn fork_ownership(&self, to: MemberPublicKey) -> Result<(), SignError> {
+    pub async fn fork_ownership(&self, to: SigningPublicKey) -> Result<(), SignError> {
         self.sign(|roles, key| {
             if roles.owner() != Some(key.public()) {
                 return Err(SignError::NotPermitted);
             }
-            let stranger = MemberKey::generate().public();
+            let stranger = SigningKey::generate().public();
             let mut managers = roles.managers().to_vec();
             managers.extend([to, stranger]);
             managers.sort();
@@ -493,9 +493,9 @@ impl Member {
     /// Signs with `make`, given what is held, and keeps the result.
     async fn sign(
         &self,
-        make: impl FnOnce(&MapRoles, &MemberKey) -> Result<Vec<Snapshot>, SignError>,
+        make: impl FnOnce(&MapRoles, &SigningKey) -> Result<Vec<Snapshot>, SignError>,
     ) -> Result<(), SignError> {
-        let acl = self.acl_shared().ok_or(SignError::NoOwnerKey)?;
+        let acl = self.roles_shared().ok_or(SignError::NoOwnerKey)?;
         let mut outcome = Ok(());
         let changed = acl.snapshots.send_if_modified(|held| {
             let signed = match make(held.roles(), &acl.key) {
@@ -520,8 +520,8 @@ impl Member {
 
     /// The founding owner's key and this member's signing key, for the
     /// handshake.
-    pub(crate) fn acl_identity(&self) -> Option<(MemberPublicKey, MemberKey)> {
-        let acl = self.acl_shared()?;
+    pub(crate) fn owner_and_signing_key(&self) -> Option<(SigningPublicKey, SigningKey)> {
+        let acl = self.roles_shared()?;
         let owner = acl.snapshots.borrow().roles().founding_owner();
         Some((owner, acl.key.clone()))
     }
@@ -529,7 +529,7 @@ impl Member {
     /// Binds this member's signing key to `addr`, its own address for the
     /// map, once its service is up.
     pub(crate) async fn bind_own_addr(&self, addr: &OnionAddr) {
-        let Some(acl) = self.acl_shared() else {
+        let Some(acl) = self.roles_shared() else {
             return;
         };
         let binding = MemberBinding::sign(&acl.key, self.map_id(), addr.public_key());
@@ -549,14 +549,14 @@ impl Member {
         self.report(Status::RolesChanged);
         let member = self.clone();
         self.with_files(move |files| {
-            let Some(acl) = member.acl_shared() else {
+            let Some(roles) = member.roles_shared() else {
                 return Ok(());
             };
-            let entries = acl.snapshots.borrow().to_entries();
+            let entries = roles.snapshots.borrow().to_entries();
             files
                 .update_record(|r| {
-                    if let Some(acl) = &mut r.acl {
-                        acl.snapshots = entries;
+                    if let Some(roles) = &mut r.roles {
+                        roles.snapshots = entries;
                     }
                 })
                 .map_err(MemberError::Store)

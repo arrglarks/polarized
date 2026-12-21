@@ -3,21 +3,21 @@
 //! binding of its signing key to its onion address.
 
 use polarized_core::{
-    Acl, Handover, InvalidSnapshot, ManagersList, MapId, MemberBinding, MemberKey, RoleSnapshots,
+    Acl, Handover, InvalidSnapshot, ManagersList, MapId, MemberBinding, RoleSnapshots, SigningKey,
     Snapshot,
 };
 
 const MAP: MapId = MapId([7; 16]);
 
-fn key(n: u8) -> MemberKey {
-    MemberKey::from_bytes([n; 32])
+fn key(n: u8) -> SigningKey {
+    SigningKey::from_bytes([n; 32])
 }
 
-fn acl(signer: &MemberKey, version: u64, characters: &[u64]) -> Acl {
+fn acl(signer: &SigningKey, version: u64, characters: &[u64]) -> Acl {
     Acl::sign(signer, version, true, characters.to_vec()).unwrap()
 }
 
-fn managers(owner: &MemberKey, version: u64, managers: &[&MemberKey]) -> ManagersList {
+fn managers(owner: &SigningKey, version: u64, managers: &[&SigningKey]) -> ManagersList {
     ManagersList::sign(
         owner,
         version,
@@ -26,7 +26,7 @@ fn managers(owner: &MemberKey, version: u64, managers: &[&MemberKey]) -> Manager
     .unwrap()
 }
 
-fn snapshots(owner: &MemberKey) -> RoleSnapshots {
+fn snapshots(owner: &SigningKey) -> RoleSnapshots {
     RoleSnapshots::new(MAP, owner.public())
 }
 
@@ -196,7 +196,7 @@ fn bindings_are_capped_keeping_the_role_holders() {
     for n in 0..RoleSnapshots::MAX_BINDINGS as u32 {
         let mut secret = [0xee; 32];
         secret[..4].copy_from_slice(&n.to_be_bytes());
-        let member = MemberKey::from_bytes(secret);
+        let member = SigningKey::from_bytes(secret);
         held.insert(Snapshot::Binding(MemberBinding::sign(
             &member, MAP, [3; 32],
         )));
@@ -214,11 +214,11 @@ fn bindings_are_capped_keeping_the_role_holders() {
 fn a_full_set_fits_the_documented_size() {
     // Every manager and the owner with a full ACL, and every binding.
     let owner = key(1);
-    let all: Vec<MemberKey> = (0..ManagersList::MAX_MANAGERS as u32)
+    let all: Vec<SigningKey> = (0..ManagersList::MAX_MANAGERS as u32)
         .map(|n| {
             let mut secret = [0xaa; 32];
             secret[..4].copy_from_slice(&n.to_be_bytes());
-            MemberKey::from_bytes(secret)
+            SigningKey::from_bytes(secret)
         })
         .collect();
     let mut held = snapshots(&owner);

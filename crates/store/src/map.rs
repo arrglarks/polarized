@@ -69,19 +69,19 @@ pub struct MapRecord {
     /// gated map created before ACLs existed, which has no owner key.
     /// Never written to the shared document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub acl: Option<AclRecord>,
+    pub roles: Option<RolesRecord>,
 }
 
 /// What a member keeps for a gated map with an owner key (ADR 0018). The
 /// keys and each snapshot are written as lowercase hex.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AclRecord {
+pub struct RolesRecord {
     /// The founding owner's public signing key: part of the map's identity,
     /// from its invite.
     #[serde(with = "hex_array")]
     pub founding_owner: [u8; 32],
     /// This member's own signing key for the map.
-    pub member_key: MemberSecret,
+    pub signing_key: SigningSecret,
     /// The signed snapshots this member keeps, each in the byte form
     /// `polarized_core::Snapshot::to_bytes` gives. Stored as they come;
     /// the runtime reads and checks them.
@@ -93,11 +93,11 @@ pub struct AclRecord {
 /// the bytes.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct MemberSecret(#[serde(with = "hex_array")] pub [u8; 32]);
+pub struct SigningSecret(#[serde(with = "hex_array")] pub [u8; 32]);
 
-impl fmt::Debug for MemberSecret {
+impl fmt::Debug for SigningSecret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("MemberSecret(..)")
+        f.write_str("SigningSecret(..)")
     }
 }
 

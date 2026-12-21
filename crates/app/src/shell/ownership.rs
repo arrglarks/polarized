@@ -8,7 +8,7 @@
 //! in the `active_map_peers` topic's [`OwnershipControls`].
 
 use polarized_runtime::{
-    MapRoles, MapState, Member, MemberPublicKey, OnionAddr, Ownership, RoleSnapshots, SignError,
+    MapRoles, MapState, Member, OnionAddr, Ownership, RoleSnapshots, SignError, SigningPublicKey,
 };
 
 use super::*;
@@ -95,7 +95,7 @@ impl<S: Sink> Shell<S> {
         &self,
         member: &Member,
         roles: &MapRoles,
-        mut managers: Vec<MemberPublicKey>,
+        mut managers: Vec<SigningPublicKey>,
     ) -> Result<(), CommandError> {
         managers.retain(|m| Some(*m) != roles.owner());
         managers.sort();
@@ -166,7 +166,7 @@ pub(super) fn controls(member: &Member, state: Option<&MapState>) -> Option<Owne
 
 /// The member that handed ownership over to `me`, while `me` hasn't
 /// signed a managers list of its own since.
-fn previous_owner(roles: &MapRoles, me: MemberPublicKey) -> Option<MemberPublicKey> {
+fn previous_owner(roles: &MapRoles, me: SigningPublicKey) -> Option<SigningPublicKey> {
     let link = roles
         .handovers()
         .filter(|h| h.to() == me)
@@ -182,7 +182,7 @@ fn previous_owner(roles: &MapRoles, me: MemberPublicKey) -> Option<MemberPublicK
 fn role_member(
     snapshots: &RoleSnapshots,
     state: Option<&MapState>,
-    key: MemberPublicKey,
+    key: SigningPublicKey,
 ) -> RoleMember {
     let address = snapshots.address_of(key).map(OnionAddr::from_public_key);
     let mut characters: Vec<String> = match (&address, state) {
@@ -208,11 +208,11 @@ fn to_hex(bytes: &[u8]) -> String {
 }
 
 /// A signing key as the topic gives it: 64 hex digits.
-fn parse_key(text: &str) -> Result<MemberPublicKey, CommandError> {
+fn parse_key(text: &str) -> Result<SigningPublicKey, CommandError> {
     let invalid = || {
         CommandError::new(
             ErrorKind::InvalidArgument,
-            format!("{text:?} isn't a member's key"),
+            format!("{text:?} isn't a member's signing key"),
         )
     };
     if text.len() != 64 || !text.is_ascii() {
@@ -222,7 +222,7 @@ fn parse_key(text: &str) -> Result<MemberPublicKey, CommandError> {
     for (i, byte) in bytes.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| invalid())?;
     }
-    Ok(MemberPublicKey::from_bytes(bytes))
+    Ok(SigningPublicKey::from_bytes(bytes))
 }
 
 fn sign_error(e: SignError) -> CommandError {

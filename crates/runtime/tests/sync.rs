@@ -355,7 +355,7 @@ async fn a_peer_on_another_epoch_is_reported_as_refused_and_nothing_is_exchanged
             known_peers: vec![addr_a.as_str().to_owned()],
             policy: None,
             gate_drops: Default::default(),
-            acl: None,
+            roles: None,
         };
         dir.create_map(&record, &doc.save()).unwrap();
     }
@@ -527,7 +527,7 @@ async fn an_invite_with_an_edited_owner_key_is_refused_as_not_a_member() {
         .unwrap();
     let real = map_a.invite().await.unwrap();
     let addr_a = real.addresses()[0].clone();
-    let spy = polarized_core::MemberKey::generate().public();
+    let spy = polarized_core::SigningKey::generate().public();
     let edited = Invite::new(
         real.map_id(),
         real.secret().clone(),

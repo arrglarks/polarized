@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use data_encoding::{BASE32_NOPAD, DecodeKind};
-use polarized_core::{AccessPolicy, InvalidAccessPolicy, MapId, MapName, MemberPublicKey};
+use polarized_core::{AccessPolicy, InvalidAccessPolicy, MapId, MapName, SigningPublicKey};
 use sha2::{Digest, Sha256};
 
 use crate::{MapSecret, OnionAddr};
@@ -51,7 +51,7 @@ pub struct Invite {
     /// `Some` for a gated map, written as v2.
     policy: Option<AccessPolicy>,
     /// With a policy, the founding owner's key: written as v3.
-    owner: Option<MemberPublicKey>,
+    owner: Option<SigningPublicKey>,
 }
 
 /// Why an invite couldn't be made or read.
@@ -142,13 +142,13 @@ impl Invite {
     /// The same invite for a gated map whose founding owner has `key`
     /// (ADR 0018): with a policy, it is written as v3. Left out of an
     /// ungated map's invite.
-    pub fn with_owner_key(mut self, key: MemberPublicKey) -> Self {
+    pub fn with_owner_key(mut self, key: SigningPublicKey) -> Self {
         self.owner = Some(key);
         self
     }
 
     /// The founding owner's key, if the map is gated and has one.
-    pub fn owner_key(&self) -> Option<MemberPublicKey> {
+    pub fn owner_key(&self) -> Option<SigningPublicKey> {
         self.policy.as_ref().and(self.owner)
     }
 
@@ -274,7 +274,7 @@ impl FromStr for Invite {
             None
         };
         let owner = if version == ACL_VERSION {
-            Some(MemberPublicKey::from_bytes(r.array()?))
+            Some(SigningPublicKey::from_bytes(r.array()?))
         } else {
             None
         };

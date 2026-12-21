@@ -26,7 +26,7 @@ use crate::affiliation::{self, AffiliationLookup, Checked, SharedCache};
 use crate::dropped::DroppedPeer;
 use crate::gate::RecheckTiming;
 use crate::presence::{PeerCharacter, tidy};
-use crate::roles::AclShared;
+use crate::roles::RolesShared;
 use crate::{MemberError, now};
 
 /// How many commands may wait for a member's actor before senders wait.
@@ -222,7 +222,7 @@ struct NetShared {
     gate_characters: Mutex<BTreeMap<OnionAddr, BTreeMap<u64, Checked>>>,
     /// In a gated map with an owner key, this member's signing key and the
     /// signed snapshots it keeps (ADR 0018).
-    acl: Option<AclShared>,
+    roles: Option<RolesShared>,
 }
 
 /// The outcome of handing the actor a connection that passed the handshake.
@@ -588,8 +588,8 @@ impl Member {
 
     /// In a gated map with an owner key, this member's signing key and
     /// snapshots.
-    pub(crate) fn acl_shared(&self) -> Option<&AclShared> {
-        self.net.acl.as_ref()
+    pub(crate) fn roles_shared(&self) -> Option<&RolesShared> {
+        self.net.roles.as_ref()
     }
 
     /// Changes each time a switch is written.
@@ -1705,7 +1705,7 @@ pub(crate) fn spawn(
         switched: watch::Sender::new(()),
         gate_drops: Mutex::new(record.gate_drops.clone()),
         gate_characters: Mutex::default(),
-        acl: AclShared::of(record),
+        roles: RolesShared::of(record),
     });
     let member = Member {
         map_id: record.map_id,

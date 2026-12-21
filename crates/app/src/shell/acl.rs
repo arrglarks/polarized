@@ -8,8 +8,8 @@
 
 use polarized_esi::{EntityKind, PublicEsiError};
 use polarized_runtime::{
-    AccessPolicy, AclEdit, InvalidSnapshot, Member, MemberPublicKey, OnionAddr, RoleSnapshots,
-    RosterEntry, SignError,
+    AccessPolicy, AclEdit, InvalidSnapshot, Member, OnionAddr, RoleSnapshots, RosterEntry,
+    SignError, SigningPublicKey,
 };
 
 use super::gate::{look_up, names, unreachable};
@@ -134,7 +134,7 @@ impl<S: Sink> Shared<S> {
             .maps
             .get(&member.map_id())
             .map_or(&[][..], |m| m.roster.as_slice());
-        let holder = |key: MemberPublicKey| RoleHolder {
+        let holder = |key: SigningPublicKey| RoleHolder {
             characters: named_by(&snapshots, roster, key),
             you: me == Some(key),
         };
@@ -170,7 +170,7 @@ impl<S: Sink> Shared<S> {
 fn named_by(
     snapshots: &RoleSnapshots,
     roster: &[RosterEntry],
-    key: MemberPublicKey,
+    key: SigningPublicKey,
 ) -> Vec<String> {
     let Some(onion) = snapshots.address_of(key) else {
         return Vec::new();

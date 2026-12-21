@@ -1,17 +1,17 @@
 //! How a member resolves a gated map's owner, managers and ACL from the
 //! signed snapshots it holds, and merges a peer's (ADR 0018).
 
-use polarized_core::{Acl, Handover, ManagersList, MapRoles, MemberKey, Ownership};
+use polarized_core::{Acl, Handover, ManagersList, MapRoles, Ownership, SigningKey};
 
-fn key(n: u8) -> MemberKey {
-    MemberKey::from_bytes([n; 32])
+fn key(n: u8) -> SigningKey {
+    SigningKey::from_bytes([n; 32])
 }
 
-fn acl(signer: &MemberKey, version: u64, characters: &[u64]) -> Acl {
+fn acl(signer: &SigningKey, version: u64, characters: &[u64]) -> Acl {
     Acl::sign(signer, version, true, characters.to_vec()).unwrap()
 }
 
-fn managers(owner: &MemberKey, version: u64, managers: &[&MemberKey]) -> ManagersList {
+fn managers(owner: &SigningKey, version: u64, managers: &[&SigningKey]) -> ManagersList {
     ManagersList::sign(
         owner,
         version,
@@ -200,7 +200,7 @@ fn a_forked_handover_freezes_owner_actions() {
 
 /// Every snapshot of a busy map: a handover, managers coming and going, and
 /// ACLs from the owners and managers and a stranger.
-fn snapshots() -> (MemberKey, Vec<MapRoles>) {
+fn snapshots() -> (SigningKey, Vec<MapRoles>) {
     let (founder, a, b, c) = (key(1), key(2), key(3), key(4));
     let first = managers(&founder, 1, &[&a, &b]);
     let mut each = Vec::new();
