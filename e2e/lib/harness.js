@@ -419,14 +419,23 @@ export function appTest(title, name, body, options = {}) {
  * screenshot of each. `options` are `Harness.start`'s, for both apps.
  */
 export function sharedTest(title, name, body, options = {}) {
+  appsTest(["a", "b"], title, name, body, options);
+}
+
+/** [`sharedTest`] with three apps, A, B and C. */
+export function sharedTest3(title, name, body, options = {}) {
+  appsTest(["a", "b", "c"], title, name, body, options);
+}
+
+/** A test with one fresh app per letter in `apps`, on one test network. */
+function appsTest(apps, title, name, body, options) {
   test(title, async () => {
     const network = mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
     const started = [];
     try {
-      started.push(await Harness.start(`${name}-a`, network, options));
-      started.push(await Harness.start(`${name}-b`, network, options));
+      for (const app of apps) started.push(await Harness.start(`${name}-${app}`, network, options));
       for (const harness of started) await harness.open();
-      await body(started[0], started[1]);
+      await body(...started);
     } catch (e) {
       for (const harness of started) await harness.shot("failed").catch(() => {});
       throw e;

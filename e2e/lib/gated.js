@@ -30,6 +30,8 @@ export const HOLES_ALLIANCE = { id: 99000002, name: "Holes" };
 export const ARR = { id: 2112000001, name: "Arr Glarks", corp: DWELLERS };
 /** B's character, in the allowed corp. */
 export const BEE = { id: 2112000002, name: "Bee Keeper", corp: DWELLERS };
+/** C's character, in the allowed corp. */
+export const CEE = { id: 2112000004, name: "Cee Farer", corp: DWELLERS };
 /** A character outside the allowed corp. */
 export const SCOUT = { id: 2112000003, name: "Scout Outside", corp: OUTSIDERS };
 
@@ -42,7 +44,7 @@ export async function setUpEve(app) {
     await app.eve.setName(corp.id, "corporation", corp.name);
   }
   await app.eve.setName(HOLES_ALLIANCE.id, "alliance", HOLES_ALLIANCE.name);
-  for (const character of [ARR, BEE, SCOUT]) {
+  for (const character of [ARR, BEE, CEE, SCOUT]) {
     await app.eve.setName(character.id, "character", character.name);
     await app.eve.setAffiliation(character.id, character.corp.id);
   }

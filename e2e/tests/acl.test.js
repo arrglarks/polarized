@@ -2,22 +2,27 @@
 // menu. A listed in-corp character syncs; an unlisted one is refused and
 // its member told why (a joiner fetches the ACL first, #410); a listed
 // one outside the allowed corps is refused; one a manager removes
-// mid-session is dropped by its peer and switched off on its own side,
-// with a notice; an ACL a removed manager signs is ignored; and with
-// the ACL off a gated map syncs as it does without one.
+// mid-session is dropped by both its peers and switched off on its own
+// side, with a notice; one removed while its member was away is refused
+// in the handshake when it comes back, and its member told why; an ACL a
+// removed manager signs is ignored; and with the ACL off a gated map
+// syncs as it does without one.
 //
-// A is the map's owner, with ARR; B joins with BEE. Every ACL here keeps
-// ARR on it: the owner can't sign one that locks it out.
+// A is the map's owner, with ARR; B joins with BEE, and C, where there is
+// one, with CEE. Every ACL here keeps ARR on it: the owner can't sign one
+// that locks it out.
 
-import { sharedTest } from "../lib/harness.js";
+import { sharedTest, sharedTest3 } from "../lib/harness.js";
 import {
   ARR,
   BEE,
+  CEE,
   OUTSIDERS,
   SCOUT,
   characterRow,
   clickSwitch,
   closeCharacters,
+  copyInvite,
   gatedMapWithArr,
   joinWith,
   logIn,
@@ -116,12 +121,45 @@ async function aclOnWith(a, characters) {
   await closeNetwork(a.browser);
 }
 
-/** B joins, logs BEE in and switches it on with its gate login. */
+/** `app` joins, logs `character` in and switches it on with its gate login. */
+async function joinWithCharacter(app, invite, character) {
+  await joinWith(app, invite, MAP);
+  await logIn(app, character);
+  await switchOnWithGateLogin(app, character, MAP);
+  await closeCharacters(app.browser);
+}
+
+/** B joins with BEE. */
 async function joinWithBee(b, invite) {
-  await joinWith(b, invite, MAP);
-  await logIn(b, BEE);
-  await switchOnWithGateLogin(b, BEE, MAP);
-  await closeCharacters(b.browser);
+  await joinWithCharacter(b, invite, BEE);
+}
+
+/** Waits until `browser`'s Network menu shows `count` peers, all connected. */
+async function waitForConnectedPeers(browser, count) {
+  await openNetwork(browser);
+  let last = [];
+  await browser.waitUntil(
+    async () => {
+      last = [];
+      for (const item of await browser.$$(".network-panel .peer-list > li .state")) {
+        last.push(await item.getText());
+      }
+      return last.length === count && last.every((state) => /^connected/.test(state));
+    },
+    { timeout: 60000, timeoutMsg: `never ${count} connected peers; last: ${last}` },
+  );
+}
+
+/** Switches `character`, `app`'s last one on, off, answering the question. */
+async function switchOffLast(app, character) {
+  const panel = await openCharacters(app.browser);
+  const row = await characterRow(panel, character.name);
+  await (await mapSwitch(row, MAP)).click();
+  const question = await rowQuestion(row, "Switch off");
+  await question.waitForDisplayed({ timeoutMsg: "switching the last character off didn't ask" });
+  await (await question.$("button=Switch off")).click();
+  await waitForSwitchedOff(app.browser, character);
+  await closeCharacters(app.browser);
 }
 
 /** Waits until `character`'s switch for MAP in B's Characters menu is off. */
@@ -232,31 +270,38 @@ sharedTest(
   { recheckAfter: 5 },
 );
 
-sharedTest(
-  "a character a manager takes off the ACL mid-session is dropped by its peer and switched off on its own side",
+sharedTest3(
+  "a character a manager takes off the ACL mid-session is dropped by both its peers and switched off on its own side",
   "acl-removed",
-  async (a, b) => {
-    const [ba, bb] = [a.browser, b.browser];
+  async (a, b, c) => {
+    const [ba, bb, bc] = [a.browser, b.browser, c.browser];
     await setUpEve(a);
-    const invite = await gatedMapWithArr(a, MAP);
-    await aclOnWith(a, [ARR, BEE]);
-    await joinWithBee(b, invite);
+    await gatedMapWithArr(a, MAP);
+    await aclOnWith(a, [ARR, BEE, CEE]);
+    await joinWithBee(b, await copyInvite(a));
     await waitForSyncedCard(bb, JITA);
-    const peers = await openNetwork(ba);
-    await waitForText(ba, await (await peerItem(peers)).$(".state"), /^connected/, 30000);
+    await waitForConnectedPeers(ba, 1);
+    // A's invite now lists B too, so C connects to both.
+    await joinWithCharacter(c, await copyInvite(a), CEE);
+    await waitForSyncedCard(bc, JITA);
+    await waitForConnectedPeers(bc, 2);
+    await waitForConnectedPeers(ba, 2);
 
     // A takes BEE off.
     const section = await openAcl(ba);
     await (await section.$(`button[aria-label="Remove ${BEE.name}"]`)).click();
-    await waitForAclNames(ba, section, [ARR]);
+    await waitForAclNames(ba, section, [ARR, CEE]);
 
-    // A drops B at once, and forgets it.
-    await waitForNotice(ba, `from ${MAP}: none of its characters is on the map's ACL any more.`, 30000);
-    await ba.waitUntil(async () => (await ba.$$(".network-panel .peer-list > li")).length === 0, {
-      timeout: 30000,
-      timeoutMsg: "A never forgot B",
-    });
-    await a.shot("forgotten");
+    // A and C each drop B at once, and forget it: C on the ACL A sent it.
+    const dropped = `from ${MAP}: none of its characters is on the map's ACL any more.`;
+    for (const [app, browser] of [
+      [a, ba],
+      [c, bc],
+    ]) {
+      await waitForNotice(browser, dropped, 30000);
+      await waitForConnectedPeers(browser, 1);
+      await app.shot("forgotten");
+    }
 
     // B is told, and BEE is switched off.
     await waitForNotice(
@@ -266,6 +311,43 @@ sharedTest(
     );
     await waitForSwitchedOff(bb, BEE);
     await b.shot("removed");
+  },
+);
+
+sharedTest(
+  "a character taken off the ACL while its member was away is refused when it comes back, and its member is told why",
+  "acl-refused-on-return",
+  async (a, b) => {
+    const [ba, bb] = [a.browser, b.browser];
+    await setUpEve(a);
+    const invite = await gatedMapWithArr(a, MAP);
+    await aclOnWith(a, [ARR, BEE]);
+    await joinWithBee(b, invite);
+    await waitForSyncedCard(bb, JITA);
+    await waitForConnectedPeers(ba, 1);
+
+    // B goes away: with BEE off it is disconnected, and hears nothing.
+    await switchOffLast(b, BEE);
+    await waitForText(ba, await (await peerItem(await openNetwork(ba))).$(".state"), /^(?!connected$)/, 30000);
+
+    // A takes BEE off while B is away.
+    const section = await openAcl(ba);
+    await (await section.$(`button[aria-label="Remove ${BEE.name}"]`)).click();
+    await waitForAclNames(ba, section, [ARR]);
+    await closeNetwork(ba);
+
+    // B still holds the ACL that lists BEE, so switching it on works, and
+    // B dials A. A shows its new ACL in the handshake and refuses BEE as
+    // not on it; B is told why and BEE is switched off again.
+    const toggle = await mapSwitch(await characterRow(await openCharacters(bb), BEE.name), MAP);
+    await toggle.click();
+    await closeCharacters(bb);
+    await waitForNotice(bb, `Removed from this map's ACL: ${BEE.name} is switched off`, 30000);
+    await waitForSwitchedOff(bb, BEE);
+    await closeCharacters(bb);
+    const theirs = await openAcl(bb);
+    await waitForAclNames(bb, theirs, [ARR]);
+    await b.shot("refused");
   },
 );
 
@@ -298,14 +380,7 @@ sharedTest(
     await closeNetwork(bb);
 
     // B switches BEE off, so it's disconnected and hears nothing.
-    const panel = await openCharacters(bb);
-    const bee = await characterRow(panel, BEE.name);
-    await (await mapSwitch(bee, MAP)).click();
-    const question = await rowQuestion(bee, "Switch off");
-    await question.waitForDisplayed({ timeoutMsg: "switching the last character off didn't ask" });
-    await (await question.$("button=Switch off")).click();
-    await waitForSwitchedOff(bb, BEE);
-    await closeCharacters(bb);
+    await switchOffLast(b, BEE);
     await waitForText(ba, await (await peerItem(await openNetwork(ba))).$(".state"), /^(?!connected$)/, 30000);
 
     // A removes B as manager; B, not knowing, turns the ACL off.
