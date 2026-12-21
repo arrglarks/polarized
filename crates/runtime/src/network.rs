@@ -778,8 +778,6 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Waits until the map is stopping. Never returns if the map can no longer
-/// be stopped that way.
 /// Waits for `watch` to change; never, without one.
 async fn changed<T>(watch: &mut Option<watch::Receiver<T>>) -> Result<(), watch::error::RecvError> {
     match watch {
@@ -788,6 +786,8 @@ async fn changed<T>(watch: &mut Option<watch::Receiver<T>>) -> Result<(), watch:
     }
 }
 
+/// Waits until the map is stopping. Never returns if the map can no longer
+/// be stopped that way.
 async fn until_closing(closing: &mut watch::Receiver<bool>) {
     if closing.wait_for(|c| *c).await.is_err() {
         std::future::pending::<()>().await;
@@ -1064,13 +1064,13 @@ async fn session(
         // changed in between, then on every change.
         let mut roles_due = roles.is_some();
         let mut sent_at = Instant::now();
-        let mut changed = false;
+        let mut own_changed = false;
         let mut close_open = gated;
         // Characters switched on or off since the handshake are sent first.
         let mut switched = gated;
         loop {
             let due = sent_at
-                + if changed {
+                + if own_changed {
                     PRESENCE_INTERVAL
                 } else {
                     PRESENCE_HEARTBEAT
@@ -1100,7 +1100,7 @@ async fn session(
                     roles_due = false;
                     Next::Roles
                 }
-                Ok(()) = changed_roles(&mut roles), if roles.is_some() => {
+                Ok(()) = changed(&mut roles), if roles.is_some() => {
                     roles_due = true;
                     continue;
                 }
@@ -1108,8 +1108,8 @@ async fn session(
                     let ours = ours.as_mut().expect("only gated sessions renew");
                     Next::Gate(ours.renew().await)
                 }
-                Ok(()) = own.changed(), if !changed => {
-                    changed = true;
+                Ok(()) = own.changed(), if !own_changed => {
+                    own_changed = true;
                     continue;
                 }
                 () = tokio::time::sleep_until(due) => Next::Presence,
@@ -1119,7 +1119,7 @@ async fn session(
                 Next::Sync(bytes) => write_msg(&mut writer, &PeerMsg::Sync(bytes)).await,
                 Next::Presence => {
                     seq += 1;
-                    changed = false;
+                    own_changed = false;
                     sent_at = Instant::now();
                     let characters = own.borrow_and_update().clone();
                     send_snapshot(&mut writer, seq, characters).await
@@ -1127,8 +1127,7 @@ async fn session(
                 Next::Gate(outgoing) => send_gate(&mut writer, outgoing).await,
                 Next::Roles => {
                     let held = roles.as_mut().expect("only maps with an owner key");
-                    let entries = held.borrow_and_update().to_entries();
-                    write_msg(&mut writer, &PeerMsg::Roles { entries }).await
+                    send_roles(&mut writer, held).await
                 }
                 Next::Close(Close::Drop(reason)) => {
                     // Snapshots not sent yet go first: a new ACL that drops
@@ -1137,8 +1136,7 @@ async fn session(
                     if let Some(held) = roles.as_mut()
                         && (roles_due || held.has_changed().unwrap_or(false))
                     {
-                        let entries = held.borrow_and_update().to_entries();
-                        let _ = write_msg(&mut writer, &PeerMsg::Roles { entries }).await;
+                        let _ = send_roles(&mut writer, held).await;
                     }
                     let _ = write_msg(&mut writer, &PeerMsg::GateDrop(reason)).await;
                     let _ = writer.shutdown().await;
@@ -1169,14 +1167,16 @@ async fn session(
     Event::SessionEnded { peer, id, refusal }
 }
 
-/// Waits for the snapshots to change; never returns without them.
-async fn changed_roles(
-    roles: &mut Option<watch::Receiver<RoleSnapshots>>,
-) -> Result<(), watch::error::RecvError> {
-    match roles {
-        Some(roles) => roles.changed().await,
-        None => std::future::pending().await,
-    }
+/// Sends every snapshot `held` has now, and marks them seen.
+async fn send_roles<W>(
+    writer: &mut W,
+    held: &mut watch::Receiver<RoleSnapshots>,
+) -> Result<(), FrameError>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let entries = held.borrow_and_update().to_entries();
+    write_msg(writer, &PeerMsg::Roles { entries }).await
 }
 
 /// Sends this member's gate characters' forgets and tokens.

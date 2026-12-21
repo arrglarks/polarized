@@ -4,9 +4,9 @@
 //! D→L  Hello { proto_version, map_id, nonce_D, dialer_onion, dialed_onion }
 //! L→D  Challenge { nonce_L, proof_L }          (or Unsupported { min, max })
 //! D→L  Proof { proof_D }
-//! L→D  Roles { own, entries }                   (v3 only)
-//! D→L  Roles { own, entries }                   (v3 only)
-//!      | Fetch { own, entries }                  (v3 only; ends here)
+//! L→D  Roles(ShownRoles { own, entries })       (v3 only)
+//! D→L  Roles(ShownRoles { own, entries })       (v3 only)
+//!      | Fetch(ShownRoles { own, entries })      (v3 only; ends here)
 //! L→D  Gate { tokens }                          (gated maps only)
 //! D→L  Gate { tokens } | Refuse(Gate(reason))   (gated maps only)
 //! D→L  Doc { epoch: Option<Epoch> }
@@ -143,7 +143,17 @@ enum ListenerMsg {
     Accept { epoch: Epoch },
     Refuse(RefuseReason),
     Gate { tokens: Vec<String> },
-    Roles { own: Vec<u8>, entries: Vec<Vec<u8>> },
+    Roles(ShownRoles),
+}
+
+/// What each side shows of the roles in the handshake (ADR 0018): its own
+/// binding of its signing key to its address, and every snapshot it keeps.
+#[derive(Debug, Serialize, Deserialize)]
+struct ShownRoles {
+    /// A [`MemberBinding`] in its canonical byte form.
+    own: Vec<u8>,
+    /// Each as `polarized_core::Snapshot::to_bytes` gives it.
+    entries: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -159,16 +169,10 @@ enum DialerMsg {
     },
     /// Only ever `Gate(reason)`.
     Refuse(RefuseReason),
-    Roles {
-        own: Vec<u8>,
-        entries: Vec<Vec<u8>>,
-    },
+    Roles(ShownRoles),
     /// `Roles` from a dialer that only fetches snapshots: the handshake
     /// ends after it.
-    Fetch {
-        own: Vec<u8>,
-        entries: Vec<Vec<u8>>,
-    },
+    Fetch(ShownRoles),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -387,13 +391,14 @@ impl Membership {
 
     /// The `Roles` message this member sends, given what its gate step
     /// shows.
-    fn roles(&self, shown: Option<RoleSnapshots>) -> (Vec<u8>, Vec<Vec<u8>>) {
+    fn roles(&self, shown: Option<RoleSnapshots>) -> ShownRoles {
         let own = self
             .roles
             .as_ref()
             .map(|(_, b)| b.to_bytes())
             .unwrap_or_default();
-        (own, shown.map(|s| s.to_entries()).unwrap_or_default())
+        let entries = shown.map(|s| s.to_entries()).unwrap_or_default();
+        ShownRoles { own, entries }
     }
 
     /// Reads a peer's `Roles`: its entries, plus its own binding, which must
@@ -401,16 +406,15 @@ impl Membership {
     fn their_roles(
         &self,
         peer: &OnionAddr,
-        own: &[u8],
-        entries: &[Vec<u8>],
+        shown: &ShownRoles,
     ) -> Result<RoleSnapshots, HandshakeError> {
         let (owner, _) = self.roles.as_ref().ok_or_else(unexpected)?;
-        let binding = MemberBinding::from_bytes(own).map_err(|_| unexpected())?;
+        let binding = MemberBinding::from_bytes(&shown.own).map_err(|_| unexpected())?;
         if binding.map_id() != self.map_id || binding.onion_key() != peer.public_key() {
             return Err(unexpected());
         }
         let own = polarized_core::Snapshot::Binding(binding).to_bytes();
-        let entries = entries.iter().map(Vec::as_slice).chain([own.as_slice()]);
+        let entries = (shown.entries.iter().map(Vec::as_slice)).chain([own.as_slice()]);
         Ok(RoleSnapshots::from_entries(self.map_id, *owner, entries))
     }
 
@@ -728,7 +732,7 @@ pub async fn dial_gated<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let dialing = dial_inner(stream, me, peer, Some(epoch), gate);
+    let dialing = dial_inner(stream, me, peer, Dialing::Sync(epoch), gate);
     match tokio::time::timeout(HANDSHAKE_TIMEOUT, dialing).await {
         Ok(Ok(Some(accepted))) => Ok(accepted),
         Ok(Ok(None)) => Err(unexpected()),
@@ -754,7 +758,7 @@ where
     if me.roles.is_none() {
         return Err(unexpected());
     }
-    let fetching = dial_inner(stream, me, peer, None, gate);
+    let fetching = dial_inner(stream, me, peer, Dialing::Fetch, gate);
     match tokio::time::timeout(HANDSHAKE_TIMEOUT, fetching).await {
         Ok(Ok(None)) => Ok(()),
         Ok(Ok(Some(_))) => Err(unexpected()),
@@ -763,13 +767,22 @@ where
     }
 }
 
-/// The dialer's side. `epoch` is `None` to only fetch snapshots, which
-/// ends with `None` after them.
+/// What the dialer dials for.
+#[derive(Debug, Clone, Copy)]
+enum Dialing {
+    /// To sync the document it has at `epoch`, `None` for a joiner with an
+    /// empty one.
+    Sync(Option<Epoch>),
+    /// Only to swap signed snapshots: ends with `None` after them.
+    Fetch,
+}
+
+/// The dialer's side.
 async fn dial_inner<S>(
     mut stream: S,
     me: &Membership,
     peer: &OnionAddr,
-    epoch: Option<Option<Epoch>>,
+    dialing: Dialing,
     gate: &mut dyn GateStep,
 ) -> Result<Option<Accepted<S>>, HandshakeError>
 where
@@ -803,19 +816,19 @@ where
 
     if me.roles.is_some() {
         // The listener only sends this once it has checked our proof.
-        let ListenerMsg::Roles { own, entries } = read_roles_msg(&mut stream).await? else {
+        let ListenerMsg::Roles(shown) = read_roles_msg(&mut stream).await? else {
             return Err(unexpected());
         };
-        let theirs = me.their_roles(peer, &own, &entries)?;
-        let (own, entries) = me.roles(gate.snapshots().await);
-        let msg = match epoch {
-            Some(_) => DialerMsg::Roles { own, entries },
-            None => DialerMsg::Fetch { own, entries },
+        let theirs = me.their_roles(peer, &shown)?;
+        let ours = me.roles(gate.snapshots().await);
+        let msg = match dialing {
+            Dialing::Sync(_) => DialerMsg::Roles(ours),
+            Dialing::Fetch => DialerMsg::Fetch(ours),
         };
         send_capped(&mut stream, &msg, MAX_ROLES_FRAME).await?;
         gate.take_snapshots(theirs).await;
     }
-    let Some(epoch) = epoch else {
+    let Dialing::Sync(epoch) = dialing else {
         return Ok(None);
     };
     let mut passing = Vec::new();
@@ -1056,19 +1069,14 @@ where
     let peer = hello.dialer_onion;
 
     if me.roles.is_some() {
-        let (own, entries) = me.roles(gate.snapshots().await);
-        send_capped(
-            &mut stream,
-            &ListenerMsg::Roles { own, entries },
-            MAX_ROLES_FRAME,
-        )
-        .await?;
-        let (own, entries, fetch) = match read_roles_msg(&mut stream).await? {
-            DialerMsg::Roles { own, entries } => (own, entries, false),
-            DialerMsg::Fetch { own, entries } => (own, entries, true),
+        let ours = ListenerMsg::Roles(me.roles(gate.snapshots().await));
+        send_capped(&mut stream, &ours, MAX_ROLES_FRAME).await?;
+        let (shown, fetch) = match read_roles_msg(&mut stream).await? {
+            DialerMsg::Roles(shown) => (shown, false),
+            DialerMsg::Fetch(shown) => (shown, true),
             _ => return Err(unexpected()),
         };
-        let theirs = me.their_roles(&peer, &own, &entries)?;
+        let theirs = me.their_roles(&peer, &shown)?;
         gate.take_snapshots(theirs).await;
         if fetch {
             return Err(HandshakeError::Fetched { peer });
@@ -1227,13 +1235,17 @@ mod tests {
         let peer = OnionAddr::from_public_key([9; 32]);
         let theirs = SigningKey::from_bytes([6; 32]);
         let good = MemberBinding::sign(&theirs, MAP, [9; 32]).to_bytes();
-        let roles = me.their_roles(&peer, &good, &[]).unwrap();
+        let shown = |own| ShownRoles {
+            own,
+            entries: Vec::new(),
+        };
+        let roles = me.their_roles(&peer, &shown(good)).unwrap();
         assert_eq!(roles.address_of(theirs.public()), Some([9; 32]));
 
         let elsewhere = MemberBinding::sign(&theirs, MAP, [8; 32]).to_bytes();
         let other_map = MemberBinding::sign(&theirs, MapId([3; 16]), [9; 32]).to_bytes();
         for bad in [elsewhere, other_map, Vec::new()] {
-            assert!(me.their_roles(&peer, &bad, &[]).is_err());
+            assert!(me.their_roles(&peer, &shown(bad)).is_err());
         }
     }
 
