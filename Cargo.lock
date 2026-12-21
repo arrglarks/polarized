@@ -4712,7 +4712,7 @@ dependencies = [
 
 [[package]]
 name = "polarized-app"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "arboard",
  "polarized-app",
@@ -4736,7 +4736,7 @@ dependencies = [
 
 [[package]]
 name = "polarized-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "automerge",
  "ed25519-dalek",
@@ -4748,7 +4748,7 @@ dependencies = [
 
 [[package]]
 name = "polarized-esi"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "apple-native-keyring-store",
  "base64 0.22.1",
@@ -4772,7 +4772,7 @@ dependencies = [
 
 [[package]]
 name = "polarized-eve-scout"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "httpdate",
  "humantime",
@@ -4789,7 +4789,7 @@ dependencies = [
 
 [[package]]
 name = "polarized-net"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "data-encoding",
  "getrandom 0.4.4",
@@ -4805,7 +4805,7 @@ dependencies = [
 
 [[package]]
 name = "polarized-net-arti"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "arti-client",
  "futures",
@@ -4823,7 +4823,7 @@ dependencies = [
 
 [[package]]
 name = "polarized-runtime"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "getrandom 0.4.4",
  "polarized-core",
@@ -4837,14 +4837,14 @@ dependencies = [
 
 [[package]]
 name = "polarized-sde"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "polarized-core",
 ]
 
 [[package]]
 name = "polarized-sde-import"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "polarized-core",
  "polarized-sde",
@@ -4854,7 +4854,7 @@ dependencies = [
 
 [[package]]
 name = "polarized-store"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "polarized-core",
  "serde",
