@@ -4,7 +4,9 @@
   // when it last changed, Copy invite and Leave map…. Any member renames the
   // map or flips the switch for everyone; Rust retires and restores the
   // imports. Switching it on applies at once; switching it off asks first
-  // (rule 10c), and has no undo. Then other maps: create or join one.
+  // (rule 10c), and has no undo. The owner of a gated map is asked again
+  // before leaving, when Rust says so (#406). Then other maps: create or
+  // join one.
   import { commands, type EveScoutImport, type MapEntry } from "./bindings";
   import { switchAtOnce } from "./atOnce";
   import { clock, useClock } from "./clock.svelte";
@@ -14,7 +16,8 @@
   import FollowUpQuestion from "./FollowUpQuestion.svelte";
   import { renameWith } from "./mapName";
   import MenuPanel from "./MenuPanel.svelte";
-  import { onMount } from "svelte";
+  import { leaveAnywayQuestion } from "./ownership";
+  import { onMount, tick } from "svelte";
 
   let {
     map,
@@ -36,6 +39,9 @@
   const id = $props.id();
   let toggleButton = $state<HTMLButtonElement>();
   let copying = $state(false);
+  /** What Rust asked after Leave map, while it is asked. */
+  let leaveAnyway = $state.raw<{ message: string; detail: string } | null>(null);
+  let leaveAnywayAsker = $state<{ open(): void } | null>(null);
 
   const changed = $derived(eveScoutImport ? switchText(eveScoutImport, clock.now) : null);
   const pushedOn = () => eveScoutImport?.on ?? true;
@@ -67,6 +73,21 @@
     } finally {
       copying = false;
     }
+  }
+
+  /** Leave map's verb: Rust may ask the owner to confirm once more. */
+  async function leave(mapId: string) {
+    leaveAnyway = leaveAnywayQuestion(await commands.leaveMap(mapId));
+  }
+
+  /** After Leave map's question: ask again, or close the menu. */
+  async function afterLeave(close: () => unknown) {
+    if (!leaveAnyway) {
+      close();
+      return;
+    }
+    await tick();
+    leaveAnywayAsker?.open();
   }
 
   /** Closes the menu, then opens the dialog: not over a name that couldn't
@@ -130,13 +151,27 @@
             verb="Leave map"
             busyVerb="Leaving…"
             danger
-            onConfirm={() => commands.leaveMap(mapId)}
-            onAnswered={close}
+            onConfirm={() => leave(mapId)}
+            onAnswered={() => afterLeave(close)}
             fallback={toggleButton}
           >
             {#snippet control(ask)}
               <button class="danger" onclick={ask}>Leave map…</button>
             {/snippet}
+          </FollowUpQuestion>
+          <!-- Opened only when Rust asks, in Leave map's place. -->
+          <FollowUpQuestion
+            bind:this={leaveAnywayAsker}
+            message={leaveAnyway?.message ?? ""}
+            detail={leaveAnyway?.detail}
+            verb="Leave anyway"
+            busyVerb="Leaving…"
+            danger
+            onConfirm={() => commands.leaveMapAnyway(mapId)}
+            onAnswered={close}
+            fallback={toggleButton}
+          >
+            {#snippet control()}{/snippet}
           </FollowUpQuestion>
         </div>
         {#if !map.arrived}

@@ -15,6 +15,7 @@ mod edits;
 mod eve_scout;
 mod gate;
 mod names;
+mod ownership;
 mod paste;
 mod presence;
 mod prompts;
@@ -772,7 +773,13 @@ impl<S: Sink> Shared<S> {
         let id = member.map_id();
         let mut model = self.model();
         let name = state.meta.name.to_string();
+        let roster_was = model.maps.get(&id).map(|m| m.roster.clone());
+        let new_roster = roster_was.as_ref() != Some(&state.roster);
         let only_roster = self.keep_map(&mut model, id, state);
+        // A gated map's owner names members by their roster characters.
+        if new_roster && model.active == Some(id) && member.owner_key().is_some() {
+            self.sink.emit(&self.peers_topic(&model));
+        }
         let arrived = model.waiting.remove(&id);
         if arrived || model.names.get(&id) != Some(&name) {
             model.names.insert(id, name);

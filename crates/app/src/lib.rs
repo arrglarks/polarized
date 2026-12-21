@@ -138,6 +138,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::preview_invite,
             commands::join_map,
             commands::leave_map,
+            commands::leave_map_anyway,
+            commands::add_manager,
+            commands::remove_manager,
+            commands::hand_over_ownership,
+            commands::decline_previous_owner,
         ])
         .events(tauri_specta::collect_events![
             topic::Installation,
