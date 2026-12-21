@@ -202,6 +202,9 @@ pub use polarized_core::{
     signature_cascade, signature_estimate, signature_expires_at, sparing_signatures,
     unknown_systems,
 };
+pub use polarized_core::{
+    Acl, InvalidSnapshot, MapRoles, MemberPublicKey, Ownership, RoleSnapshots,
+};
 pub use polarized_net::{
     BoxFuture, BoxedStream, CharacterPresence, GateReason, Invite, InviteError, Listener, Location,
     MAX_GATE_CHARACTERS, MemoryNetwork, MemoryTransport, OnionAddr, Transport,
@@ -211,7 +214,7 @@ pub use presence::{
     MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
     PRESENCE_STALE_AFTER, PeerCharacter,
 };
-pub use roles::SignError;
+pub use roles::{AclEdit, SignError};
 
 /// How long [`Installation::shutdown`] waits for every map to stop.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);

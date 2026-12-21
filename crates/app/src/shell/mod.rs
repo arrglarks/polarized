@@ -10,6 +10,7 @@
 //! (`presence`), EVE-Scout's feed (`eve_scout`), signature prompts (`prompts`), and sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`).
 
+mod acl;
 mod characters;
 mod edits;
 mod eve_scout;
@@ -772,7 +773,14 @@ impl<S: Sink> Shared<S> {
         let id = member.map_id();
         let mut model = self.model();
         let name = state.meta.name.to_string();
+        let roster_was = model.maps.get(&id).map(|m| m.roster.clone());
+        let new_roster = roster_was.as_ref() != Some(&state.roster);
         let only_roster = self.keep_map(&mut model, id, state);
+        // The Network menu names the owner and managers by their
+        // characters on the roster (ADR 0018).
+        if new_roster && model.active == Some(id) && member.owner_key().is_some() {
+            self.sink.emit(&self.peers_topic(&model));
+        }
         let arrived = model.waiting.remove(&id);
         if arrived || model.names.get(&id) != Some(&name) {
             model.names.insert(id, name);

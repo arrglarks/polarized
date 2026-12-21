@@ -50,10 +50,12 @@ impl<S: Sink> Shell<S> {
             Err(PublicEsiError::Refused) => Vec::new(),
             Err(PublicEsiError::Unreachable { .. }) => return Err(unreachable()),
         };
+        // A character of that name is no policy entry.
+        let found: Vec<_> = found.into_iter().filter_map(PolicyEntity::of).collect();
         if found.is_empty() {
             return Err(unknown());
         }
-        Ok(found.into_iter().filter_map(PolicyEntity::of).collect())
+        Ok(found)
     }
 
     /// The corporations and alliances this installation's characters are in,
@@ -195,7 +197,10 @@ pub(super) fn parse_invite(text: &str) -> Result<Invite, CommandError> {
 }
 
 /// Looks `characters` up on ESI now.
-async fn look_up(poller: &Poller, characters: &[u64]) -> Result<LookedUp, LookupUnreachable> {
+pub(super) async fn look_up(
+    poller: &Poller,
+    characters: &[u64],
+) -> Result<LookedUp, LookupUnreachable> {
     if characters.is_empty() {
         return Ok(LookedUp::default());
     }
@@ -245,7 +250,7 @@ pub(super) fn access_policy(ids: PolicyIds) -> Result<AccessPolicy, CommandError
     })
 }
 
-fn unreachable() -> CommandError {
+pub(super) fn unreachable() -> CommandError {
     CommandError::new(
         ErrorKind::EsiUnreachable,
         "Can't reach the EVE servers to look that up. Try again in a moment.",

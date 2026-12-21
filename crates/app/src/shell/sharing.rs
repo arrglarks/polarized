@@ -298,7 +298,12 @@ impl<S: Sink> Shared<S> {
                 .filter(|c| member.is_switched_on(c.id))
                 .map(|c| c.name)
                 .collect();
-            PeersGate { policy, shown_as }
+            let acl = self.acl_view(&member, model, &mut names);
+            PeersGate {
+                policy,
+                shown_as,
+                acl,
+            }
         });
         if names.waiting() {
             self.names_wanted.notify_one();

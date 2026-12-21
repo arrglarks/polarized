@@ -11,10 +11,17 @@
 //! Merging an older or equal snapshot changes nothing, so a snapshot passed
 //! back to its sender stops there.
 //!
+//! The app edits the ACL one change at a time with [`Member::edit_acl`].
+//! When another manager's ACL at the same version wins the tie-break, this
+//! member signs its own changes again on top of the winner, so neither
+//! edit is lost (ADR 0018).
+//!
 //! This member also binds its signing key to its onion address for the map
 //! once its service is up, so others can name its key by its characters.
 
+use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::Mutex;
 
 use polarized_core::{
     Acl, Handover, InvalidSnapshot, ManagersList, MapRoles, MemberBinding, MemberKey,
@@ -32,6 +39,81 @@ use crate::member::{Member, Status};
 pub(crate) struct AclShared {
     key: MemberKey,
     snapshots: watch::Sender<RoleSnapshots>,
+    /// This member's latest ACL edits, until they are built on.
+    pending: Mutex<Option<PendingEdits>>,
+}
+
+/// The edits behind the latest ACL this member signed, kept so they can be
+/// signed again if another manager's ACL at the same version wins the
+/// tie-break. Cleared once an ACL at a higher version is in force: whoever
+/// signed that built on what they saw, so this member's edits weren't
+/// lost, or were undone on purpose. Kept in memory only: an edit that
+/// loses after a restart stays lost.
+#[derive(Debug)]
+struct PendingEdits {
+    /// The version this member's latest ACL was signed at.
+    version: u64,
+    /// In the order made, each on top of the one before.
+    edits: Vec<AclEdit>,
+}
+
+/// One change to a gated map's ACL, made on top of the ACL in force
+/// ([`Member::edit_acl`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AclEdit {
+    /// Turns the ACL on or off.
+    SetEnabled(bool),
+    /// Adds a character.
+    Add(u64),
+    /// Removes a character.
+    Remove(u64),
+}
+
+/// `acl` (no ACL being an empty one that is off) with `edits` made to it:
+/// whether it is on, and its characters, ascending.
+fn edited(acl: Option<&Acl>, edits: &[AclEdit]) -> (bool, BTreeSet<u64>) {
+    let mut enabled = acl.is_some_and(Acl::enabled);
+    let mut ids: BTreeSet<u64> = acl
+        .map(|a| a.character_ids().iter().copied().collect())
+        .unwrap_or_default();
+    for edit in edits {
+        match *edit {
+            AclEdit::SetEnabled(on) => enabled = on,
+            AclEdit::Add(id) => {
+                ids.insert(id);
+            }
+            AclEdit::Remove(id) => {
+                ids.remove(&id);
+            }
+        }
+    }
+    (enabled, ids)
+}
+
+/// Whether an ACL that is `enabled` with `ids` admits one of `own`, or
+/// doesn't keep anyone out.
+fn admits_one_of(enabled: bool, ids: &BTreeSet<u64>, own: &BTreeSet<u64>) -> bool {
+    !enabled || !ids.is_disjoint(own)
+}
+
+/// Whether going from `before` to an ACL `enabled` with `ids` locks out the
+/// member whose characters are `own`. An ACL in force that already admits
+/// none of them doesn't lock them out any further, so edits on top of it
+/// are allowed.
+fn locks_out(
+    before: Option<&Acl>,
+    enabled: bool,
+    ids: &BTreeSet<u64>,
+    own: &BTreeSet<u64>,
+) -> bool {
+    let (was_on, was) = edited(before, &[]);
+    admits_one_of(was_on, &was, own) && !admits_one_of(enabled, ids, own)
+}
+
+/// Whether `acl` is the one `enabled` with `ids`.
+fn same(acl: Option<&Acl>, enabled: bool, ids: &BTreeSet<u64>) -> bool {
+    let (was_on, was) = edited(acl, &[]);
+    acl.is_some() && was_on == enabled && was == *ids
 }
 
 impl AclShared {
@@ -48,6 +130,7 @@ impl AclShared {
                 founding,
                 entries,
             )),
+            pending: Mutex::new(None),
         })
     }
 
@@ -72,6 +155,9 @@ pub enum SignError {
     /// It isn't valid, such as an ACL of over 1,000 characters or a
     /// handover to a key that isn't a manager.
     Invalid(InvalidSnapshot),
+    /// The ACL would be on with none of this member's characters on it,
+    /// so its signer would lock itself out (ADR 0018).
+    LocksYouOut,
     /// It was signed and is in force, but couldn't be saved.
     Member(MemberError),
 }
@@ -82,6 +168,9 @@ impl fmt::Display for SignError {
             Self::NoOwnerKey => f.write_str("this map has no owner, so it can't have an ACL"),
             Self::NotPermitted => f.write_str("only the map's owner or a manager can do that"),
             Self::Invalid(e) => e.fmt(f),
+            Self::LocksYouOut => f.write_str(
+                "that would leave none of your characters on this map's ACL, locking you out",
+            ),
             Self::Member(e) => e.fmt(f),
         }
     }
@@ -158,8 +247,137 @@ impl Member {
         });
         if changed {
             self.saved_snapshots().await?;
+            self.reapply_lost_edits().await?;
         }
         Ok(changed)
+    }
+
+    /// Makes one change to the ACL in force (none being an empty one that
+    /// is off) and signs the result, as [`sign_acl`](Self::sign_acl) does.
+    /// An edit that changes nothing signs nothing.
+    ///
+    /// Refused with [`SignError::LocksYouOut`] when the ACL would then be
+    /// on with none of this member's characters on it. Those are this
+    /// installation's characters on the map's roster: the ones its peers
+    /// know it by, whether switched on now or not. While this member's
+    /// address isn't known yet, it has none.
+    ///
+    /// The edit is remembered: if another manager's ACL at the same version
+    /// wins the tie-break, it is made again on top of the winner.
+    pub async fn edit_acl(&self, edit: AclEdit) -> Result<(), SignError> {
+        let acl = self.acl_shared().ok_or(SignError::NoOwnerKey)?;
+        let own = self
+            .own_roster_characters()
+            .await
+            .map_err(SignError::Member)?;
+        self.sign(|roles, key| {
+            let me = key.public();
+            if roles.owner() != Some(me) && !roles.managers().contains(&me) {
+                return Err(SignError::NotPermitted);
+            }
+            let in_force = roles.acl();
+            let (enabled, ids) = edited(in_force, &[edit]);
+            if same(in_force, enabled, &ids) {
+                return Ok(Vec::new());
+            }
+            if locks_out(in_force, enabled, &ids, &own) {
+                return Err(SignError::LocksYouOut);
+            }
+            let version = next(roles.acls().map(Acl::version));
+            let signed = Acl::sign(key, version, enabled, ids.into_iter().collect())?;
+            let mut pending = acl.pending.lock().expect("pending edits lock");
+            let mut edits = match pending.take() {
+                // Built on this member's own latest: its edits still count.
+                Some(p)
+                    if in_force.is_some_and(|a| a.signer() == me && a.version() == p.version) =>
+                {
+                    p.edits
+                }
+                _ => Vec::new(),
+            };
+            edits.push(edit);
+            *pending = Some(PendingEdits { version, edits });
+            Ok(vec![Snapshot::Acl(signed)])
+        })
+        .await
+    }
+
+    /// If another manager's ACL at the version of this member's latest
+    /// edits won the tie-break, makes those edits again on top of it. They
+    /// are dropped instead when this member may no longer sign, or when
+    /// they would now lock it out.
+    async fn reapply_lost_edits(&self) -> Result<(), MemberError> {
+        let Some(acl) = self.acl_shared() else {
+            return Ok(());
+        };
+        let me = acl.key.public();
+        let lost = |roles: &MapRoles, pending: &mut Option<PendingEdits>| {
+            let (Some(p), Some(in_force)) = (pending.as_ref(), roles.acl()) else {
+                return false;
+            };
+            if in_force.version() > p.version {
+                *pending = None;
+                return false;
+            }
+            in_force.version() == p.version && in_force.signer() != me
+        };
+        {
+            let held = acl.snapshots.borrow();
+            let mut pending = acl.pending.lock().expect("pending edits lock");
+            if !lost(held.roles(), &mut pending) {
+                return Ok(());
+            }
+        }
+        let own = self.own_roster_characters().await?;
+        let signed = self
+            .sign(|roles, key| {
+                let mut pending = acl.pending.lock().expect("pending edits lock");
+                if !lost(roles, &mut pending) {
+                    return Ok(Vec::new());
+                }
+                let Some(p) = pending.take() else {
+                    return Ok(Vec::new());
+                };
+                if roles.owner() != Some(me) && !roles.managers().contains(&me) {
+                    return Ok(Vec::new());
+                }
+                let in_force = roles.acl();
+                let (enabled, ids) = edited(in_force, &p.edits);
+                if same(in_force, enabled, &ids) || locks_out(in_force, enabled, &ids, &own) {
+                    return Ok(Vec::new());
+                }
+                let version = next(roles.acls().map(Acl::version));
+                let Ok(signed) = Acl::sign(key, version, enabled, ids.into_iter().collect()) else {
+                    return Ok(Vec::new());
+                };
+                *pending = Some(PendingEdits {
+                    version,
+                    edits: p.edits,
+                });
+                Ok(vec![Snapshot::Acl(signed)])
+            })
+            .await;
+        match signed {
+            Ok(()) => Ok(()),
+            Err(SignError::Member(e)) => Err(e),
+            // Not reached: the closure refuses nothing.
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// This installation's characters on the map's roster: those listed
+    /// under this member's own address. None while it isn't known.
+    async fn own_roster_characters(&self) -> Result<BTreeSet<u64>, MemberError> {
+        let Some(addr) = self.own_addr().borrow().clone() else {
+            return Ok(BTreeSet::new());
+        };
+        let state = self.state().await?;
+        Ok(state
+            .roster
+            .into_iter()
+            .filter(|e| e.member == addr.as_str())
+            .map(|e| e.character_id)
+            .collect())
     }
 
     /// Signs an ACL: whether it is on, and the characters it admits, one
@@ -167,8 +385,9 @@ impl Member {
     /// kept, saved and sent to every connected peer as
     /// [`insert_snapshots`](Self::insert_snapshots) does.
     ///
-    /// It doesn't check that a signer keeps a character of its own on it;
-    /// that is the app's to refuse.
+    /// It doesn't check that a signer keeps a character of its own on it,
+    /// and isn't made again if it loses a tie-break: the app edits through
+    /// [`edit_acl`](Self::edit_acl), which does both.
     pub async fn sign_acl(&self, enabled: bool, characters: Vec<u64>) -> Result<(), SignError> {
         self.sign(|roles, key| {
             let me = key.public();
@@ -233,7 +452,7 @@ impl Member {
     ) -> Result<(), SignError> {
         let acl = self.acl_shared().ok_or(SignError::NoOwnerKey)?;
         let mut outcome = Ok(());
-        acl.snapshots.send_if_modified(|held| {
+        let changed = acl.snapshots.send_if_modified(|held| {
             let signed = match make(held.roles(), &acl.key) {
                 Ok(signed) => signed,
                 Err(e) => {
@@ -248,6 +467,9 @@ impl Member {
             changed
         });
         outcome?;
+        if !changed {
+            return Ok(());
+        }
         self.saved_snapshots().await.map_err(SignError::Member)
     }
 

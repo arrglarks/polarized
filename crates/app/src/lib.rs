@@ -76,6 +76,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::create_gated_map,
             commands::resolve_policy_name,
             commands::policy_suggestions,
+            commands::resolve_acl_character,
+            commands::edit_acl,
             commands::rename_map,
             commands::set_eve_scout_import,
             commands::open_eve_scout,

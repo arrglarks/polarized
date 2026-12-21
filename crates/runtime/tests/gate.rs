@@ -16,11 +16,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{Dirs, Kind, add_system, address, converge, eventually, name, systems, wait_for_peer};
 use polarized_runtime::{
-    AFFILIATION_FRESH_FOR, AccessPolicy, AffiliationLookup, BoxFuture, CharacterAffiliation,
-    CharacterPresence, CreateMapError, GateReason, GateServices, GateTokenCheck, LookedUp,
-    LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OwnToken,
-    PeerState, REDIAL_INTERVAL, RecheckTiming, RefusalReason, SignError, Status, TokenRejected,
-    Verdict, VerifiedToken,
+    AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
+    CharacterAffiliation, CharacterPresence, CreateMapError, GateReason, GateServices,
+    GateTokenCheck, LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError,
+    MemoryNetwork, OwnToken, PeerState, REDIAL_INTERVAL, RecheckTiming, RefusalReason, SignError,
+    Status, TokenRejected, Verdict, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -1841,4 +1841,178 @@ async fn a_gated_map_from_before_owner_keys_keeps_syncing_without_one() {
     assert!(!map_json(&dirs, "b").contains("\"acl\""));
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
+}
+
+// --- Editing the ACL (ADR 0018, #405) ---
+
+/// The ACL in force in `member`'s map: whether it is on, and its characters.
+fn acl_in_force(member: &Member) -> Option<(bool, Vec<u64>)> {
+    let roles = member.roles()?;
+    let acl = roles.acl()?;
+    Some((acl.enabled(), acl.character_ids().to_vec()))
+}
+
+/// Logs ARR in on A and waits for it on A's map's roster under A's address:
+/// the characters A can't lock itself out of.
+async fn arr_on_the_roster(a: &Node, map_a: &Member) {
+    let arr = polarized_runtime::Character {
+        id: ARR,
+        name: "Arr".to_owned(),
+    };
+    a.installation
+        .update_characters(move |list| list.push(arr))
+        .await
+        .unwrap();
+    // The roster is written when a switch changes.
+    map_a.set_switch(ARR, false).await.unwrap();
+    map_a.set_switch(ARR, true).await.unwrap();
+    let me = address(map_a).await;
+    eventually("ARR to be on A's roster", || async {
+        let roster = map_a.state().await.unwrap().roster;
+        roster
+            .iter()
+            .any(|e| e.character_id == ARR && e.member == me.as_str())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_owner_edits_the_acl_one_change_at_a_time_on_top_of_the_one_in_force() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    arr_on_the_roster(&a, &map_a).await;
+
+    map_a.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR])));
+    map_a.edit_acl(AclEdit::SetEnabled(true)).await.unwrap();
+    map_a.edit_acl(AclEdit::Add(BEE)).await.unwrap();
+    map_a.edit_acl(AclEdit::Add(CEE)).await.unwrap();
+    map_a.edit_acl(AclEdit::Remove(BEE)).await.unwrap();
+    assert_eq!(acl_in_force(&map_a), Some((true, vec![ARR, CEE])));
+    assert_eq!(acl_version(&map_a), Some(5));
+
+    // An edit that changes nothing signs nothing.
+    map_a.edit_acl(AclEdit::Add(CEE)).await.unwrap();
+    assert_eq!(acl_version(&map_a), Some(5));
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_edit_that_would_leave_none_of_the_signers_characters_on_the_acl_is_refused() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    arr_on_the_roster(&a, &map_a).await;
+
+    // ARR is A's only character on the roster.
+    assert!(matches!(
+        map_a.edit_acl(AclEdit::SetEnabled(true)).await,
+        Err(SignError::LocksYouOut)
+    ));
+    map_a.edit_acl(AclEdit::Add(BEE)).await.unwrap();
+    assert!(matches!(
+        map_a.edit_acl(AclEdit::SetEnabled(true)).await,
+        Err(SignError::LocksYouOut)
+    ));
+    map_a.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    map_a.edit_acl(AclEdit::SetEnabled(true)).await.unwrap();
+    assert!(matches!(
+        map_a.edit_acl(AclEdit::Remove(ARR)).await,
+        Err(SignError::LocksYouOut)
+    ));
+    assert_eq!(acl_in_force(&map_a), Some((true, vec![ARR, BEE])));
+
+    // While it is off, taking them off locks nobody out.
+    map_a.edit_acl(AclEdit::SetEnabled(false)).await.unwrap();
+    map_a.edit_acl(AclEdit::Remove(ARR)).await.unwrap();
+    assert_eq!(acl_in_force(&map_a), Some((false, vec![BEE])));
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn only_the_owner_or_a_manager_can_edit_the_acl() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    assert!(matches!(
+        map_b.edit_acl(AclEdit::Add(BEE)).await,
+        Err(SignError::NotPermitted)
+    ));
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+/// A manager key held outside any installation, made a manager by `owner`,
+/// whose ACLs win a tie at the same version against `owner`'s if `wins`.
+async fn outside_manager(owner: &Member, wins: bool) -> polarized_core::MemberKey {
+    let owner_key = owner.own_signing_key().unwrap().to_bytes();
+    let key = std::iter::repeat_with(polarized_core::MemberKey::generate)
+        .find(|k| (k.public().to_bytes() > owner_key) == wins)
+        .unwrap();
+    owner.sign_managers(vec![key.public()]).await.unwrap();
+    key
+}
+
+/// What `member` holds, with an ACL signed by `key` added.
+fn with_acl(
+    member: &Member,
+    key: &polarized_core::MemberKey,
+    version: u64,
+    enabled: bool,
+    ids: Vec<u64>,
+) -> polarized_core::RoleSnapshots {
+    let mut snapshots = member.role_snapshots().unwrap();
+    let acl = polarized_core::Acl::sign(key, version, enabled, ids).unwrap();
+    snapshots.insert(polarized_core::Snapshot::Acl(acl));
+    snapshots
+}
+
+#[tokio::test]
+async fn an_edit_that_loses_the_tie_break_is_applied_again_on_top_of_the_winner() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    arr_on_the_roster(&a, &map_a).await;
+    let manager = outside_manager(&map_a, true).await;
+    map_a.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    map_a.edit_acl(AclEdit::Add(BEE)).await.unwrap();
+
+    // The other manager added CEE to version 1 while A added BEE.
+    let theirs = with_acl(&map_a, &manager, 2, false, vec![ARR, CEE]);
+    assert!(map_a.insert_snapshots(&theirs).await.unwrap());
+
+    assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR, BEE, CEE])));
+    assert_eq!(acl_version(&map_a), Some(3));
+    assert_eq!(
+        map_a.roles().unwrap().acl().unwrap().signer(),
+        map_a.own_signing_key().unwrap()
+    );
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_edit_that_wins_the_tie_break_or_is_built_on_is_not_applied_again() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    arr_on_the_roster(&a, &map_a).await;
+    let loser = outside_manager(&map_a, false).await;
+    map_a.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    map_a.edit_acl(AclEdit::Add(BEE)).await.unwrap();
+
+    // A's version 2 wins: nothing is signed again.
+    let theirs = with_acl(&map_a, &loser, 2, false, vec![ARR, CEE]);
+    map_a.insert_snapshots(&theirs).await.unwrap();
+    assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR, BEE])));
+    assert_eq!(acl_version(&map_a), Some(2));
+
+    // A later version that takes BEE off again is a deliberate edit.
+    let later = with_acl(&map_a, &loser, 3, false, vec![ARR]);
+    map_a.insert_snapshots(&later).await.unwrap();
+    assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR])));
+    assert_eq!(acl_version(&map_a), Some(3));
+    a.installation.shutdown().await.unwrap();
 }

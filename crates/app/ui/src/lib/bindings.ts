@@ -32,6 +32,18 @@ export const commands = {
 	 *  NPC corporations left out.
 	 */
 	policySuggestions: (options?: InvokeOptions) => __TAURI_INVOKE<PolicyEntity[]>("policy_suggestions", undefined, options),
+	/**
+	 *  The character EVE calls `name` exactly, with its corporation and
+	 *  whether it is in gated map `map_id`'s access policy: what adding it to
+	 *  the ACL asks to confirm. Fails with `InvalidArgument` if no character
+	 *  has that name, `EsiUnreachable` if ESI can't be asked.
+	 */
+	resolveAclCharacter: (mapId: MapId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<CharacterCheck>("resolve_acl_character", { mapId, name }, options),
+	/**
+	 *  Makes one change to gated map `map_id`'s ACL, as its owner or a
+	 *  manager, and sends the newly signed ACL to every peer (ADR 0018).
+	 */
+	editAcl: (mapId: MapId, edit: UiAclEdit, options?: InvokeOptions) => __TAURI_INVOKE<AclEditOutcome>("edit_acl", { mapId, edit }, options),
 	/**  Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes). */
 	renameMap: (mapId: MapId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_map", { mapId, name }, options),
 	/**
@@ -344,6 +356,27 @@ export type About = {
 	/**  The issue tracker's address, likewise. */
 	issues: string,
 };
+
+/**  A character on a gated map's ACL. */
+export type AclCharacter = {
+	character_id: CharacterId,
+	/**  `null` until it is known. */
+	name: string | null,
+};
+
+/**  What `edit_acl` did. */
+export type AclEditOutcome = 
+/**
+ *  A new ACL was signed and sent to every peer, or the edit changed
+ *  nothing.
+ */
+{ kind: "Signed" } | 
+/**
+ *  Nothing changed, for `reason`, which can be shown as is: such as
+ *  an ACL that would lock this member out, a full ACL, or a member
+ *  that isn't the owner or a manager.
+ */
+{ kind: "Refused"; reason: string };
 
 /**  Topic `active_map_peers`: every peer of the active map, by address. */
 export type ActiveMapPeers = {
@@ -1250,6 +1283,36 @@ export type PeerRefusal =
  */
 { kind: "NoGateToken" };
 
+/**
+ *  A gated map's owner, managers and ACL, as the Network menu shows them
+ *  to every member (ADR 0018).
+ */
+export type PeersAcl = {
+	/**
+	 *  `null` when two handovers from the same owner forked the ownership
+	 *  chain: nobody owns the map.
+	 */
+	owner: RoleHolder | null,
+	managers: RoleHolder[],
+	/**
+	 *  Whether the ACL is on. While it is off, the map admits everyone in
+	 *  its access policy.
+	 */
+	on: boolean,
+	/**
+	 *  The characters on it, in character ID order, whether it is on or
+	 *  not.
+	 */
+	characters: AclCharacter[],
+	/**  The most characters it can hold. */
+	max: number,
+	/**
+	 *  Whether this member is the owner or a manager, so it can edit the
+	 *  ACL with `edit_acl`.
+	 */
+	can_edit: boolean,
+};
+
 /**  How a gated map is gated, as its Network menu shows it. */
 export type PeersGate = {
 	/**  The access policy, corporations first. */
@@ -1259,6 +1322,11 @@ export type PeersGate = {
 	 *  what every member is shown of this one. Empty while none is.
 	 */
 	shown_as: string[],
+	/**
+	 *  The map's owner, managers and ACL (ADR 0018), or `null` for a map
+	 *  with no owner key, made before ACLs: it shows none of this.
+	 */
+	acl: PeersAcl | null,
 };
 
 /**  A corporation or alliance with its name, as EVE reports it. */
@@ -1482,6 +1550,21 @@ export type Reported = {
 	collapsed: UtcMillis | null,
 };
 
+/**
+ *  The owner or a manager, named by that member's characters on the
+ *  map's roster. Roles belong to a member's signing key, which the member
+ *  binds to its address in the map (ADR 0018).
+ */
+export type RoleHolder = {
+	/**
+	 *  By name. Empty while this member knows none: the holder hasn't
+	 *  been heard from, or has no character on the roster yet.
+	 */
+	characters: string[],
+	/**  Whether it is this member. */
+	you: boolean,
+};
+
 /**  The probe scanner's top-level category. */
 export type ScanGroup = "Signature" | "Anomaly";
 
@@ -1702,6 +1785,16 @@ export type TorState =
 { kind: "Ready" } | 
 /**  The last attempt failed; the next one starts at `retrying_at`. */
 { kind: "Failed"; retrying_at: UtcMillis };
+
+/**
+ *  One change to a gated map's ACL, for `edit_acl`. Each is made on top of
+ *  the ACL in force.
+ */
+export type UiAclEdit = 
+/**  Turns the ACL on or off. */
+{ kind: "SetOn"; on: boolean } | 
+/**  Adds a character, looked up first with `resolve_acl_character`. */
+{ kind: "Add"; character_id: CharacterId } | { kind: "Remove"; character_id: CharacterId };
 
 /**
  *  What an undoable action did, as its undo toast words it: past tense,

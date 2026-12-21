@@ -352,17 +352,18 @@ async fn the_network_menu_shows_the_policy_who_you_are_shown_as_and_each_peers_g
     })
     .await;
     let peers = a.get_active_map_peers();
+    let PeersGate {
+        policy, shown_as, ..
+    } = peers.gate.clone().expect("the map is gated");
     assert_eq!(
-        peers.gate,
-        Some(PeersGate {
-            policy: vec![PolicyName {
-                id: CORP,
-                kind: PolicyKind::Corporation,
-                name: Some("Night Owls".into()),
-            }],
-            shown_as: vec!["Arr Glarks".into()],
-        })
+        policy,
+        [PolicyName {
+            id: CORP,
+            kind: PolicyKind::Corporation,
+            name: Some("Night Owls".into()),
+        }]
     );
+    assert_eq!(shown_as, ["Arr Glarks"]);
     let peer = &peers.peers[0];
     assert_eq!(peer.state, PeerLine::Connected);
     let [bee] = peer.characters.as_slice() else {

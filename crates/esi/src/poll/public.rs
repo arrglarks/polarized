@@ -151,8 +151,8 @@ impl Poller {
             .collect())
     }
 
-    /// The corporations and alliances named exactly `name` (as ESI matches
-    /// names), corporations first. Empty if there are none.
+    /// The corporations, alliances and characters named exactly `name` (as
+    /// ESI matches names), in that order. Empty if there are none.
     pub async fn resolve_name(&self, name: &str) -> Result<Vec<Entity>, PublicEsiError> {
         #[derive(Deserialize)]
         struct IdName {
@@ -165,6 +165,8 @@ impl Poller {
             corporations: Vec<IdName>,
             #[serde(default)]
             alliances: Vec<IdName>,
+            #[serde(default)]
+            characters: Vec<IdName>,
         }
         let now = SystemTime::now();
         let Answer::Ok(response, _) = self.post_public("universe/ids", &[name], now).await? else {
@@ -183,6 +185,7 @@ impl Poller {
             .into_iter()
             .map(tag(EntityKind::Corporation))
             .chain(ids.alliances.into_iter().map(tag(EntityKind::Alliance)))
+            .chain(ids.characters.into_iter().map(tag(EntityKind::Character)))
             .collect())
     }
 

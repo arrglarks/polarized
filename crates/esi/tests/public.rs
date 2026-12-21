@@ -200,7 +200,7 @@ async fn characters_are_named_too() {
 }
 
 #[tokio::test]
-async fn an_exact_name_resolves_to_a_corporation_or_alliance() {
+async fn an_exact_name_resolves_to_a_corporation_alliance_or_character() {
     let (sso, poller) = setup().await;
     sso.set_name(CORP.into(), FakeCategory::Corporation, "Hole Dwellers");
     sso.set_name(ALLIANCE.into(), FakeCategory::Alliance, "Deep Space");
@@ -227,7 +227,14 @@ async fn an_exact_name_resolves_to_a_corporation_or_alliance() {
             name: "Deep Space".into(),
         }]
     );
-    assert!(character.is_empty(), "only corporations and alliances");
+    assert_eq!(
+        character,
+        vec![Entity {
+            id: u32::try_from(ARR).unwrap(),
+            kind: EntityKind::Character,
+            name: "Arr Glarks".into(),
+        }]
+    );
     assert!(unknown.is_empty());
     assert_eq!(sso.public_requests()[0].path, "/universe/ids");
 }

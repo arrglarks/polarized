@@ -95,6 +95,32 @@ pub async fn preview_invite(
     shell.preview_invite(invite).await
 }
 
+/// The character EVE calls `name` exactly, with its corporation and
+/// whether it is in gated map `map_id`'s access policy: what adding it to
+/// the ACL asks to confirm. Fails with `InvalidArgument` if no character
+/// has that name, `EsiUnreachable` if ESI can't be asked.
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_acl_character(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    name: String,
+) -> Result<topic::CharacterCheck, CommandError> {
+    shell.resolve_acl_character(map_id, name).await
+}
+
+/// Makes one change to gated map `map_id`'s ACL, as its owner or a
+/// manager, and sends the newly signed ACL to every peer (ADR 0018).
+#[tauri::command]
+#[specta::specta]
+pub async fn edit_acl(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    edit: topic::UiAclEdit,
+) -> Result<topic::AclEditOutcome, CommandError> {
+    shell.edit_acl(map_id, edit).await
+}
+
 /// Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes).
 #[tauri::command]
 #[specta::specta]

@@ -240,6 +240,81 @@ pub struct PeersGate {
     /// The names of this installation's characters switched on for the map:
     /// what every member is shown of this one. Empty while none is.
     pub shown_as: Vec<String>,
+    /// The map's owner, managers and ACL (ADR 0018), or `null` for a map
+    /// with no owner key, made before ACLs: it shows none of this.
+    pub acl: Option<PeersAcl>,
+}
+
+/// A gated map's owner, managers and ACL, as the Network menu shows them
+/// to every member (ADR 0018).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PeersAcl {
+    /// `null` when two handovers from the same owner forked the ownership
+    /// chain: nobody owns the map.
+    pub owner: Option<RoleHolder>,
+    pub managers: Vec<RoleHolder>,
+    /// Whether the ACL is on. While it is off, the map admits everyone in
+    /// its access policy.
+    pub on: bool,
+    /// The characters on it, in character ID order, whether it is on or
+    /// not.
+    pub characters: Vec<AclCharacter>,
+    /// The most characters it can hold.
+    pub max: u32,
+    /// Whether this member is the owner or a manager, so it can edit the
+    /// ACL with `edit_acl`.
+    pub can_edit: bool,
+}
+
+/// The owner or a manager, named by that member's characters on the
+/// map's roster. Roles belong to a member's signing key, which the member
+/// binds to its address in the map (ADR 0018).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RoleHolder {
+    /// By name. Empty while this member knows none: the holder hasn't
+    /// been heard from, or has no character on the roster yet.
+    pub characters: Vec<String>,
+    /// Whether it is this member.
+    pub you: bool,
+}
+
+/// A character on a gated map's ACL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AclCharacter {
+    pub character_id: CharacterId,
+    /// `null` until it is known.
+    pub name: Option<String>,
+}
+
+/// One change to a gated map's ACL, for `edit_acl`. Each is made on top of
+/// the ACL in force.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind")]
+pub enum UiAclEdit {
+    /// Turns the ACL on or off.
+    SetOn {
+        on: bool,
+    },
+    /// Adds a character, looked up first with `resolve_acl_character`.
+    Add {
+        character_id: CharacterId,
+    },
+    Remove {
+        character_id: CharacterId,
+    },
+}
+
+/// What `edit_acl` did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum AclEditOutcome {
+    /// A new ACL was signed and sent to every peer, or the edit changed
+    /// nothing.
+    Signed,
+    /// Nothing changed, for `reason`, which can be shown as is: such as
+    /// an ACL that would lock this member out, a full ACL, or a member
+    /// that isn't the owner or a manager.
+    Refused { reason: String },
 }
 
 /// One peer in the [`ActiveMapPeers`] topic.
