@@ -31,6 +31,10 @@
 #[cfg(all(feature = "fixtures", not(debug_assertions)))]
 compile_error!("the `fixtures` feature is for tests of debug builds only");
 
+pub use acl::{
+    Acl, DifferentFoundingOwner, Handover, InvalidSnapshot, ManagersList, MapRoles, MemberKey,
+    MemberPublicKey, Ownership,
+};
 pub use actor::ActorId;
 pub use cascade::{
     AddedConnection, AddedFrom, AddedSystem, Cascade, CascadeError, Mark, Marked, MissingCascade,
@@ -79,6 +83,7 @@ pub use wormhole::{
     hole_type_class, pair_info, should_map_jump, signature_estimate, signature_expires_at,
 };
 
+pub mod acl;
 pub mod actor;
 pub mod cascade;
 pub mod connection;
