@@ -21,6 +21,10 @@ arti-client = { version = "=0.49.0", default-features = false, features = [
     "onion-service-service",
 ] }
 futures = "0.3"
+# Not used directly: `static` compiles in the liblzma that Arti's compression
+# uses. Without it, the build links to a system copy if pkg-config finds one,
+# such as Homebrew's, which the released macOS app can't load.
+liblzma-sys = { version = "0.4", default-features = false, features = ["static"] }
 polarized-core = { path = "../core" }
 polarized-net = { path = "../net" }
 # ring, not aws-lc-rs: aws-lc-rs wants CMake (and NASM on some Windows

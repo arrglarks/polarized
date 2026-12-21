@@ -11,6 +11,8 @@ use std::path::Path;
 const ALLOWED_DEPENDENCIES: &[&str] = &[
     "arti-client",
     "futures",
+    // Only to compile liblzma in, which Arti already uses.
+    "liblzma-sys",
     "polarized-core",
     "polarized-net",
     "rustls",
