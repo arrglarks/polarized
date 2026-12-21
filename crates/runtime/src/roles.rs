@@ -184,6 +184,15 @@ impl From<InvalidSnapshot> for SignError {
     }
 }
 
+/// Whether the ACL in force in `held` admits `character_id`: it is off,
+/// there is none, or it lists the character (ADR 0018). The access policy
+/// is checked apart from this.
+pub(crate) fn admits(held: &RoleSnapshots, character_id: u64) -> bool {
+    held.roles()
+        .acl()
+        .is_none_or(|acl| !acl.enabled() || acl.lists(character_id))
+}
+
 /// One more than the highest version among `versions`.
 fn next(versions: impl Iterator<Item = u64>) -> u64 {
     versions.max().unwrap_or(0).saturating_add(1)
@@ -223,6 +232,15 @@ impl Member {
     /// The owner, managers and ACL in force. `None` without an owner key.
     pub fn roles(&self) -> Option<MapRoles> {
         Some(self.acl_shared()?.snapshots.borrow().roles().clone())
+    }
+
+    /// Whether the map's ACL admits `character_id`: it has none, the ACL
+    /// is off, or the ACL lists it (ADR 0018). A map without an owner key
+    /// admits every character. The access policy is checked apart from
+    /// this.
+    pub fn admits(&self, character_id: u64) -> bool {
+        self.acl_shared()
+            .is_none_or(|acl| admits(&acl.snapshots.borrow(), character_id))
     }
 
     /// Changes whenever the snapshots this member keeps change. `None`

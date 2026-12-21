@@ -112,8 +112,15 @@
 //! managers and ACL in `map.json`, shows them to every peer in the
 //! handshake, and sends each change to every connected peer (see
 //! [`Member::insert_snapshots`], [`Member::sign_acl`], [`Member::roles`]).
-//! Nothing refuses characters on them yet. A gated map from before has no
-//! owner key and keeps speaking v2.
+//! While the ACL in force is on, the gate also needs a character to be on
+//! it ([`Member::admits`]): one that isn't is refused as
+//! `GateReason::NotAdmitted` without an ESI lookup, and can't be switched
+//! on ([`MemberError::NotOnAcl`]). A new ACL drops the live peers'
+//! characters it leaves out at once, a peer left with none is dropped and
+//! forgotten (not redialed), and this member's own characters it leaves
+//! out are reported ([`Status::CharacterNotAdmitted`]) for the app to
+//! switch off. A gated map from before has no owner key and keeps
+//! speaking v2.
 //!
 //! During the session (ADR 0014), each side renews its tokens before
 //! they expire, and a character switched on or off with
@@ -699,7 +706,13 @@ fn start(
     let map_dir = files.dir().to_owned();
     let (member, task) = member::spawn(doc, files, gate.recheck_timing());
     let gate = policy.map(|policy| {
-        gate::MapGate::new(gate.clone(), policy, map_dir, member.affiliation_cache())
+        gate::MapGate::new(
+            gate.clone(),
+            policy,
+            map_dir,
+            member.affiliation_cache(),
+            member.roles_changed(),
+        )
     });
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
     let roster = roster::keep_roster(member.clone(), Arc::downgrade(dir), closing_rx.clone());
@@ -920,6 +933,9 @@ pub enum MemberError {
     TooManyCharacters {
         max: usize,
     },
+    /// The gated map's ACL is on and doesn't list the character, so it
+    /// can't be switched on (ADR 0018). Nothing was written.
+    NotOnAcl,
 }
 
 fn too_many_characters(f: &mut fmt::Formatter<'_>, max: usize) -> fmt::Result {
@@ -937,6 +953,7 @@ impl fmt::Display for MemberError {
             Self::Read(e) => e.fmt(f),
             Self::Store(e) => write!(f, "the change couldn't be saved: {e}"),
             Self::TooManyCharacters { max } => too_many_characters(f, *max),
+            Self::NotOnAcl => f.write_str("not on this map's ACL; ask a manager to add it"),
         }
     }
 }
@@ -947,7 +964,7 @@ impl std::error::Error for MemberError {
             Self::Edit(e) => Some(e),
             Self::Read(e) => Some(e),
             Self::Store(e) => Some(e),
-            Self::Stopped | Self::TooManyCharacters { .. } => None,
+            Self::Stopped | Self::TooManyCharacters { .. } | Self::NotOnAcl => None,
         }
     }
 }

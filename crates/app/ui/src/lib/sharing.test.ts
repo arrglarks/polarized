@@ -73,7 +73,7 @@ describe("refusalText", () => {
   });
 
   it("says why a gated map's peer refused this member's characters", () => {
-    const ours = (gate: "NotAllowed" | "BadToken" | "Unverifiable") =>
+    const ours = (gate: "NotAllowed" | "BadToken" | "Unverifiable" | "NotAdmitted") =>
       mapRefusalText({ kind: "OurCharactersRefused", gate });
     expect(ours("NotAllowed")).toBe(
       "A peer refused: none of your characters switched on for this map is in an allowed corporation or alliance.",
@@ -83,6 +83,9 @@ describe("refusalText", () => {
     );
     expect(ours("Unverifiable")).toBe(
       "A peer refused: it couldn't check your characters with EVE's servers; trying again.",
+    );
+    expect(ours("NotAdmitted")).toBe(
+      "A peer refused: none of your characters switched on for this map is on its ACL.",
     );
   });
 
@@ -95,6 +98,9 @@ describe("refusalText", () => {
     );
     expect(refusalText({ kind: "TheirCharactersRefused", gate: "Unverifiable" })).toBe(
       "its characters couldn't be checked with EVE's servers",
+    );
+    expect(refusalText({ kind: "TheirCharactersRefused", gate: "NotAdmitted" })).toBe(
+      "none of its characters is on the map's ACL",
     );
   });
 
@@ -163,6 +169,7 @@ describe("a gated map's peers", () => {
       ),
     ).toBe("ESI unreachable, passing on the check from 3 h ago, 21 h left");
     expect(gateStandingText({ kind: "NotAllowed" }, NOW)).toBe("not allowed");
+    expect(gateStandingText({ kind: "NotAdmitted" }, NOW)).toBe("not on the ACL");
     expect(gateStandingText({ kind: "Unverifiable" }, NOW)).toBe(
       "can't be checked: ESI unreachable",
     );
