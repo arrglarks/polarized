@@ -1,4 +1,4 @@
-//! Framing of peer messages after `Accept` (`proto_version` 1 and 2).
+//! Framing of peer messages after `Accept` (`proto_version` 1 to 3).
 //!
 //! Each frame is a big-endian `u32` body length, then the body: a postcard
 //! encoded [`PeerMsg`]. Every incoming frame is untrusted (security invariant
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::GateReason;
+use crate::handshake::MAX_ROLES_FRAME;
 
 /// The largest Automerge sync message (Automerge may send the whole document
 /// in one message).
@@ -39,6 +40,7 @@ const TAG_PRESENCE: u8 = 1;
 const TAG_GATE_DROP: u8 = 2;
 const TAG_GATE_TOKEN: u8 = 3;
 const TAG_GATE_FORGET: u8 = 4;
+const TAG_ROLES: u8 = 5;
 
 /// A message between two members after the handshake.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,6 +59,11 @@ pub enum PeerMsg {
     GateToken { token: String },
     /// Gated maps only: the sender switched `character_id` off.
     GateForget { character_id: u64 },
+    /// Gated maps with an owner key only (ADR 0018): every signed
+    /// snapshot the sender keeps, each as `polarized_core::Snapshot`'s
+    /// bytes, sent when they change. At most
+    /// [`MAX_ROLES_FRAME`](crate::MAX_ROLES_FRAME) encoded.
+    Roles { entries: Vec<Vec<u8>> },
 }
 
 /// All the characters a member has switched on for the map (Decide:
@@ -138,6 +145,7 @@ fn max_for(tag: u8) -> Option<usize> {
         TAG_GATE_DROP => Some(MAX_GATE_DROP_FRAME),
         TAG_GATE_TOKEN => Some(MAX_GATE_TOKEN_FRAME),
         TAG_GATE_FORGET => Some(MAX_GATE_FORGET_FRAME),
+        TAG_ROLES => Some(MAX_ROLES_FRAME),
         _ => None,
     }
 }

@@ -26,6 +26,7 @@ use crate::affiliation::{self, AffiliationLookup, Checked, SharedCache};
 use crate::dropped::DroppedPeer;
 use crate::gate::RecheckTiming;
 use crate::presence::{PeerCharacter, tidy};
+use crate::roles::RolesShared;
 use crate::{MemberError, now};
 
 /// How many commands may wait for a member's actor before senders wait.
@@ -59,6 +60,9 @@ pub enum Status {
     /// character isn't in the access policy any more (ADR 0014). The
     /// app switches it off.
     CharacterNotAllowed { character_id: u64 },
+    /// In a gated map, a new ACL took this member's own switched-on
+    /// character off (ADR 0018). The app switches it off.
+    CharacterNotAdmitted { character_id: u64 },
     /// In a gated map, ESI couldn't be reached for a re-check, and
     /// `characters` (this member's or its peers') keep passing on a check
     /// under [`AFFILIATION_GRACE`](crate::AFFILIATION_GRACE) old (ADR 0014).
@@ -73,6 +77,10 @@ pub enum Status {
     /// them changed, or when a dropped `peer` is dialed again moved: read
     /// [`Member::peer_gate_characters`] and [`Member::dropped_peers`].
     PeerGateCharacters { peer: OnionAddr },
+    /// In a gated map with an owner key, the signed snapshots this member
+    /// keeps changed (ADR 0018), signed here or received from a peer: read
+    /// [`Member::roles`] and [`Member::role_snapshots`].
+    RolesChanged,
 }
 
 /// How a member stands with one peer of its map.
@@ -149,6 +157,9 @@ impl fmt::Display for RefusalReason {
                 GateReason::Unverifiable => {
                     f.write_str("it couldn't check your characters with EVE's servers")
                 }
+                GateReason::NotAdmitted => {
+                    f.write_str("none of your characters switched on for this map is on its ACL")
+                }
             },
             Self::TheirCharactersRefused(reason) => match reason {
                 GateReason::NotAllowed => {
@@ -158,6 +169,7 @@ impl fmt::Display for RefusalReason {
                 GateReason::Unverifiable => {
                     f.write_str("its characters couldn't be checked with EVE's servers")
                 }
+                GateReason::NotAdmitted => f.write_str("none of its characters is on the map's ACL"),
             },
             Self::NoGateToken => f.write_str(
                 "none of your characters switched on for this map could get a gate token from EVE's login server",
@@ -208,6 +220,9 @@ struct NetShared {
     /// In a gated map, each peer's gate characters with this member's last
     /// check of each. Written by the network task and the sessions.
     gate_characters: Mutex<BTreeMap<OnionAddr, BTreeMap<u64, Checked>>>,
+    /// In a gated map with an owner key, this member's signing key and the
+    /// signed snapshots it keeps (ADR 0018).
+    roles: Option<RolesShared>,
 }
 
 /// The outcome of handing the actor a connection that passed the handshake.
@@ -459,8 +474,12 @@ impl Member {
         );
         let invite = Invite::new(self.map_id, self.net.secret.clone(), name, addresses)
             .expect("at most MAX_INVITE_ADDRESSES addresses");
-        Ok(match &self.net.policy {
+        let invite = match &self.net.policy {
             Some(policy) => invite.with_policy(policy.clone()),
+            None => invite,
+        };
+        Ok(match self.owner_key() {
+            Some(owner) => invite.with_owner_key(owner),
             None => invite,
         })
     }
@@ -531,8 +550,15 @@ impl Member {
     /// off is forgotten. Switching off the last one disconnects this member
     /// from its peers until one is switched on again; it keeps its
     /// copy. At most [`MAX_GATE_CHARACTERS`] can be on at once: switching
-    /// on one more fails with [`MemberError::TooManyCharacters`].
+    /// on one more fails with [`MemberError::TooManyCharacters`]. One the
+    /// map's ACL doesn't [admit](Self::admits) can't be switched on either
+    /// ([`MemberError::NotOnAcl`], ADR 0018).
     pub async fn set_switch(&self, character_id: u64, on: bool) -> Result<(), MemberError> {
+        // One already on stays on (such as at login, putting it on the
+        // roster); a new ACL reports it instead (`CharacterNotAdmitted`).
+        if on && !self.is_switched_on(character_id) && !self.admits(character_id) {
+            return Err(MemberError::NotOnAcl);
+        }
         let switches = self.switches.clone();
         let gated = self.net.policy.is_some();
         self.with_files(move |files| {
@@ -558,6 +584,12 @@ impl Member {
         .await??;
         self.net.switched.send_replace(());
         Ok(())
+    }
+
+    /// In a gated map with an owner key, this member's signing key and
+    /// snapshots.
+    pub(crate) fn roles_shared(&self) -> Option<&RolesShared> {
+        self.net.roles.as_ref()
     }
 
     /// Changes each time a switch is written.
@@ -1365,7 +1397,7 @@ impl Member {
         rx.await.map_err(|_| MemberError::Stopped)
     }
 
-    async fn with_files<T: Send + 'static>(
+    pub(crate) async fn with_files<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut MapFiles) -> T + Send + 'static,
     ) -> Result<T, MemberError> {
@@ -1673,6 +1705,7 @@ pub(crate) fn spawn(
         switched: watch::Sender::new(()),
         gate_drops: Mutex::new(record.gate_drops.clone()),
         gate_characters: Mutex::default(),
+        roles: RolesShared::of(record),
     });
     let member = Member {
         map_id: record.map_id,

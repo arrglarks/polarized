@@ -187,15 +187,35 @@ The text a member sends privately to let someone join a map. It contains the map
 _Avoid_: Link, code, token
 
 **Gated map**:
-A map whose members must each show characters in an allowed corporation or alliance, as well as hold its secret. Whether a map is gated, and what it allows, is fixed when the map is created.
+A map whose members must each show characters in an allowed corporation or alliance, as well as hold its secret. Whether a map is gated, and which corporations and alliances it allows, is fixed when the map is created.
 _Avoid_: Private map, restricted map, corp map
 
 **Access policy**:
 The corporations and alliances a gated map allows. It is part of the map's identity, so changing it means moving to a new map.
-_Avoid_: Allow-list (when meaning the policy as a whole), ACL, whitelist
+_Avoid_: Allow-list (when meaning the policy as a whole), ACL (when meaning the corps and alliances), whitelist
+
+**ACL**:
+The characters a gated map admits, within its access policy. It is optional and can be changed without moving to a new map: being on it never lets in a character outside the access policy, and a character taken off it is cut off at once.
+_Avoid_: Character list, allow-list, whitelist, roster
+
+**Owner**:
+The one member of a gated map who chooses its managers. It starts as the member who created the map and can be handed to a manager.
+_Avoid_: Admin, creator (when meaning the current owner), leader
+
+**Manager**:
+A member of a gated map whom the owner allows to change its ACL. Being a manager grants nothing else: managers edit the map like any other member.
+_Avoid_: Admin, moderator, officer
+
+**Signing key**:
+A member's own keypair for one gated map, made when it creates or joins the map and never used for another. The owner and the managers are known by their signing keys; the founding owner's public key, the **owner key**, is part of the map's identity.
+_Avoid_: Identity key, character key
+
+**Binding**:
+A member's claim, signed with its signing key, that the key is at its onion address in a map, so the app can show a role through that member's characters on the roster.
+_Avoid_: Key mapping
 
 **Gate character**:
-A character switched on for a gated map. It must be in the map's access policy, and it is shown to every member and proven to each of them.
+A character switched on for a gated map. It must be in the map's access policy, and on its ACL if the map has one; it is shown to every member and proven to each of them.
 _Avoid_: Main, proof character
 
 **Gate login**:

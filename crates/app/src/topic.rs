@@ -230,6 +230,67 @@ pub struct ActiveMapPeers {
     pub peers: Vec<PeerEntry>,
     /// How the active map is gated, or `null` for an ungated map.
     pub gate: Option<PeersGate>,
+    /// What this member can do about the active map's managers and
+    /// ownership, or `null` for a map without an owner key (ungated, or
+    /// gated from before ACLs).
+    pub ownership: Option<OwnershipControls>,
+}
+
+/// The owner's controls for a gated map's managers and ownership, as the
+/// Network menu shows them (ADR 0018). Everything here is decided in Rust:
+/// the UI shows each part that is there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct OwnershipControls {
+    /// Whether this member owns the map: it picks the managers, can hand
+    /// ownership over, and is asked before leaving. Never while `frozen`.
+    pub is_owner: bool,
+    /// The ownership chain forked: owner actions are frozen until the
+    /// group moves to a new map. The ACL stays editable.
+    pub frozen: bool,
+    /// For the owner, the current managers: each can be removed, or be
+    /// handed ownership. Empty for anyone else.
+    pub managers: Vec<RoleMember>,
+    /// For the owner, the members it can make managers: every member with a
+    /// signing key bound to its address, but itself and the managers.
+    /// Empty for anyone else.
+    pub candidates: Vec<RoleMember>,
+    /// For a new owner, the member that handed ownership over to it, until
+    /// the new owner signs a managers list of its own: making it a manager
+    /// ([`add_manager`](crate::Shell::add_manager)) or not
+    /// ([`decline_previous_owner`](crate::Shell::decline_previous_owner)).
+    pub previous_owner: Option<RoleMember>,
+}
+
+/// A member of a gated map named by its signing key, as its characters on
+/// the roster show it: the owner, a manager, or a member the owner can make
+/// one. Roles belong to a member's signing key, which the member binds to
+/// its address in the map (ADR 0018).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RoleMember {
+    /// The member's public signing key, as 64 hex digits: what the
+    /// ownership commands take.
+    pub key: String,
+    /// The names of its characters on the roster, ordered by name
+    /// (ignoring case). Empty while this member knows none: it hasn't been
+    /// heard from, or has no character on the roster yet.
+    pub characters: Vec<String>,
+    /// The start of its onion address, for showing when it has no
+    /// characters on the roster; `null` if its address isn't known.
+    pub short_address: Option<String>,
+    /// Whether it is this member.
+    pub you: bool,
+}
+
+/// What [`leave_map`](crate::Shell::leave_map) did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum LeaveOutcome {
+    /// The map is left and deleted here.
+    Left,
+    /// Nothing changed: this member owns the gated map `map` (by name) and
+    /// hasn't handed ownership over, so once it leaves nobody can change
+    /// the managers. Ask, and on yes call `leave_map_anyway`.
+    NeedsOwnerConfirmation { map: String },
 }
 
 /// How a gated map is gated, as its Network menu shows it.
@@ -240,6 +301,74 @@ pub struct PeersGate {
     /// The names of this installation's characters switched on for the map:
     /// what every member is shown of this one. Empty while none is.
     pub shown_as: Vec<String>,
+    /// The map's owner, managers and ACL (ADR 0018), or `null` for a map
+    /// with no owner key, made before ACLs: it shows none of this.
+    pub acl: Option<PeersAcl>,
+}
+
+/// A gated map's owner, managers and ACL, as the Network menu shows them
+/// to every member (ADR 0018).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PeersAcl {
+    /// `null` when two handovers from the same owner forked the ownership
+    /// chain: nobody owns the map.
+    pub owner: Option<RoleMember>,
+    /// The managers, or `null` for the owner: its
+    /// [`OwnershipControls::managers`] list them, with their controls, so
+    /// it doesn't see them twice.
+    pub managers: Option<Vec<RoleMember>>,
+    /// Whether the ACL is on. While it is off, the map admits everyone in
+    /// its access policy.
+    pub on: bool,
+    /// The characters on it, in character ID order, whether it is on or
+    /// not.
+    pub characters: Vec<AclCharacter>,
+    /// The most characters it can hold.
+    pub max: u32,
+    /// Whether it holds `max` characters, so none can be added.
+    pub full: bool,
+    /// Whether this member is the owner or a manager, so it can edit the
+    /// ACL with `edit_acl`.
+    pub can_edit: bool,
+}
+
+/// A character on a gated map's ACL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct AclCharacter {
+    pub character_id: CharacterId,
+    /// `null` until it is known.
+    pub name: Option<String>,
+}
+
+/// One change to a gated map's ACL, for `edit_acl`. Each is made on top of
+/// the ACL in force.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind")]
+pub enum UiAclEdit {
+    /// Turns the ACL on or off.
+    SetOn {
+        on: bool,
+    },
+    /// Adds a character, looked up first with `resolve_acl_character`.
+    Add {
+        character_id: CharacterId,
+    },
+    Remove {
+        character_id: CharacterId,
+    },
+}
+
+/// What `edit_acl` did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum AclEditOutcome {
+    /// A new ACL was signed and sent to every peer, or the edit changed
+    /// nothing.
+    Signed,
+    /// Nothing changed, for `reason`, which can be shown as is: such as
+    /// an ACL that would lock this member out, a full ACL, or a member
+    /// that isn't the owner or a manager.
+    Refused { reason: String },
 }
 
 /// One peer in the [`ActiveMapPeers`] topic.
@@ -290,12 +419,18 @@ pub enum GateStanding {
     /// It couldn't be checked: ESI can't be reached, and no recent check
     /// applies. Left out of the session.
     Unverifiable,
+    /// The map's ACL is on and doesn't list it (ADR 0018): left out of the
+    /// session.
+    NotAdmitted,
 }
 
 impl GateStanding {
     /// Whether a character standing so is left out of the session.
     pub fn left_out(&self) -> bool {
-        matches!(self, Self::NotAllowed | Self::Unverifiable)
+        matches!(
+            self,
+            Self::NotAllowed | Self::Unverifiable | Self::NotAdmitted
+        )
     }
 }
 
@@ -356,6 +491,8 @@ pub enum GateRefusal {
     /// The characters couldn't be checked: EVE's servers couldn't be
     /// reached, and no recent check applied.
     Unverifiable,
+    /// No character is on the map's ACL (ADR 0018).
+    NotAdmitted,
 }
 
 impl From<polarized_runtime::GateReason> for GateRefusal {
@@ -365,6 +502,7 @@ impl From<polarized_runtime::GateReason> for GateRefusal {
             GateReason::NotAllowed => Self::NotAllowed,
             GateReason::BadToken => Self::BadToken,
             GateReason::Unverifiable => Self::Unverifiable,
+            GateReason::NotAdmitted => Self::NotAdmitted,
         }
     }
 }
@@ -452,6 +590,17 @@ pub enum Notice {
     /// EVE's servers couldn't be reached to re-check gated map `map`'s
     /// characters. Those checked in the last 24 h keep passing.
     EsiUnreachableInGrace { map_id: UiMapId, map: String },
+    /// A new ACL for gated map `map` left out this installation's
+    /// `character`, so it was switched off for it (ADR 0018): "Removed from
+    /// this map's ACL". `last` if it was the last character switched on
+    /// there: this installation is disconnected from it, and keeps its
+    /// copy.
+    RemovedFromAcl {
+        map_id: UiMapId,
+        map: String,
+        character: String,
+        last: bool,
+    },
 }
 
 /// What an undoable action did, as its undo toast words it: past tense,
@@ -596,6 +745,9 @@ impl From<polarized_runtime::Verdict> for CheckVerdict {
             polarized_runtime::Verdict::Passes => Self::Passes,
             polarized_runtime::Verdict::NotAllowed => Self::NotAllowed,
             polarized_runtime::Verdict::Unverifiable => Self::Unverifiable,
+            // Only the gate gives this, never a check against the policy,
+            // which is all a `CheckVerdict` is about.
+            polarized_runtime::Verdict::NotAdmitted => Self::NotAllowed,
         }
     }
 }
@@ -629,6 +781,14 @@ pub enum SwitchOutcome {
     /// Nothing changed: `character` isn't in a corporation or alliance the
     /// gated map `map` (by name) allows, so it can't be switched on.
     NotAllowed { character: String, map: String },
+    /// Nothing changed: the gated map `map`'s ACL is on and doesn't list
+    /// `character` (ADR 0018), so it can't be switched on. `reason` says so
+    /// as a sentence to show as is.
+    NotOnAcl {
+        character: String,
+        map: String,
+        reason: String,
+    },
     /// Nothing changed: `character` couldn't be checked against the gated
     /// map `map`'s policy, because ESI can't be reached and no recent check
     /// applies. Trying again later may work.

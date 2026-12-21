@@ -4,7 +4,10 @@
   // button shows the one that matters most (`networkStatus`), with a badge
   // while the feed the map imports isn't reached. A gated map's peers also
   // show its access policy, who this member is shown as, and each peer's
-  // gate characters as this member last checked them (ADR 0014).
+  // gate characters as this member last checked them (ADR 0014), and, for a
+  // map with an owner key, its owner, managers and ACL, which the owner and
+  // managers edit here (ADR 0018, `AclSection`), and the owner's controls
+  // for its managers and ownership (`OwnershipControls`, #406).
   import { onMount } from "svelte";
   // Pre-shrunk copies of the logo: WebKitGTK shrinks the full-size PNG with
   // a cheap filter and pixelates it (#267), while WKWebView doesn't.
@@ -31,9 +34,11 @@
     openEveScout,
     SHOW_EVE_SCOUT_LOGO,
   } from "./eveScout";
+  import AclSection from "./AclSection.svelte";
   import { kindLabel, policyNameText } from "./gated";
   import MenuPanel from "./MenuPanel.svelte";
   import { networkStatus } from "./network";
+  import OwnershipControls from "./OwnershipControls.svelte";
   import {
     affiliationText,
     gateStandingText,
@@ -67,6 +72,7 @@
   const current = $derived(map && peers?.map_id === map.map_id ? peers : null);
   const list = $derived(current?.peers ?? []);
   const gate = $derived(current?.gate ?? null);
+  const ownership = $derived(current?.ownership ?? null);
   const status = $derived(networkStatus(tor, map));
   // Only a map known to import the feed is worth a badge for it.
   const badge = $derived(eveScoutDanger(feed, eveScoutImport?.on ?? false));
@@ -115,6 +121,14 @@
               </ul>
               <p class="muted shown-as">{shownAsText(gate.shown_as)}</p>
             </section>
+            {#if gate.acl}
+              {#key map.map_id}
+                <AclSection mapId={map.map_id} acl={gate.acl} {onError} />
+              {/key}
+            {/if}
+          {/if}
+          {#if ownership}
+            <OwnershipControls mapId={map.map_id} controls={ownership} {onError} />
           {/if}
           {#if map.refusal}
             <p class="trouble">{mapRefusalText(map.refusal)}</p>

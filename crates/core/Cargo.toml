@@ -16,6 +16,7 @@ fixtures = []
 
 [dependencies]
 automerge = "0.12"
+ed25519-dalek = "3.0"
 getrandom = "0.4.4"
 serde = { version = "1.0.229", features = ["derive"] }
 

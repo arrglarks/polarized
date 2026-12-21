@@ -4739,6 +4739,7 @@ name = "polarized-core"
 version = "0.8.0"
 dependencies = [
  "automerge",
+ "ed25519-dalek",
  "getrandom 0.4.4",
  "polarized-core",
  "serde",

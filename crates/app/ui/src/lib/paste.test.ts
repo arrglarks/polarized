@@ -78,6 +78,16 @@ test("a gated map's re-check says who was dropped or switched off", () => {
   ).toBe(
     "Arr left the allowed corps. With no character in them, you're disconnected from Night Ops: you keep your copy, but get no new updates.",
   );
+  expect(
+    noticeText({ kind: "RemovedFromAcl", ...map, character: "Bee", last: false }),
+  ).toBe(
+    "Removed from this map's ACL: Bee is switched off in Night Ops. Members no longer see its jumps or where it is.",
+  );
+  expect(
+    noticeText({ kind: "RemovedFromAcl", ...map, character: "Arr", last: true }),
+  ).toBe(
+    "Removed from this map's ACL: Arr is switched off. With no character left, you're disconnected from Night Ops: you keep your copy, but get no new updates.",
+  );
   expect(noticeText({ kind: "EsiUnreachableInGrace", ...map })).toBe(
     "EVE servers unreachable: members of Night Ops checked in the last 24 h keep syncing; new ones wait.",
   );

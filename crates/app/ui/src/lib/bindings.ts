@@ -32,6 +32,18 @@ export const commands = {
 	 *  NPC corporations left out.
 	 */
 	policySuggestions: (options?: InvokeOptions) => __TAURI_INVOKE<PolicyEntity[]>("policy_suggestions", undefined, options),
+	/**
+	 *  The character EVE calls `name` exactly, with its corporation and
+	 *  whether it is in gated map `map_id`'s access policy: what adding it to
+	 *  the ACL asks to confirm. Fails with `InvalidArgument` if no character
+	 *  has that name, `EsiUnreachable` if ESI can't be asked.
+	 */
+	resolveAclCharacter: (mapId: MapId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<CharacterCheck>("resolve_acl_character", { mapId, name }, options),
+	/**
+	 *  Makes one change to gated map `map_id`'s ACL, as its owner or a
+	 *  manager, and sends the newly signed ACL to every peer (ADR 0018).
+	 */
+	editAcl: (mapId: MapId, edit: UiAclEdit, options?: InvokeOptions) => __TAURI_INVOKE<AclEditOutcome>("edit_acl", { mapId, edit }, options),
 	/**  Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes). */
 	renameMap: (mapId: MapId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_map", { mapId, name }, options),
 	/**
@@ -309,9 +321,35 @@ export const commands = {
 	joinMap: (invite: string, options?: InvokeOptions) => __TAURI_INVOKE<MapId>("join_map", { invite }, options),
 	/**
 	 *  Leaves `map_id` and deletes it here; another map becomes active. The UI
-	 *  asks the user first.
+	 *  asks the user first. The owner of a gated map is asked again (see
+	 *  [`topic::LeaveOutcome`]).
 	 */
-	leaveMap: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("leave_map", { mapId }, options),
+	leaveMap: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<LeaveOutcome>("leave_map", { mapId }, options),
+	/**
+	 *  Leaves `map_id` though this member owns it, once the user has said yes
+	 *  to [`topic::LeaveOutcome::NeedsOwnerConfirmation`].
+	 */
+	leaveMapAnyway: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<LeaveOutcome>("leave_map_anyway", { mapId }, options),
+	/**
+	 *  Makes the member with signing key `key` (from the `active_map_peers`
+	 *  topic's `ownership`) a manager of the gated map `map_id`, as its owner.
+	 */
+	addManager: (mapId: MapId, key: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_manager", { mapId, key }, options),
+	/**
+	 *  Takes the manager with signing key `key` off the gated map `map_id`'s
+	 *  managers, as its owner.
+	 */
+	removeManager: (mapId: MapId, key: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_manager", { mapId, key }, options),
+	/**
+	 *  Hands ownership of the gated map `map_id` over to the manager with
+	 *  signing key `key`. The UI asks the user first.
+	 */
+	handOverOwnership: (mapId: MapId, key: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("hand_over_ownership", { mapId, key }, options),
+	/**
+	 *  Doesn't make the previous owner of the gated map `map_id` a manager,
+	 *  as its new owner.
+	 */
+	declinePreviousOwner: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("decline_previous_owner", { mapId }, options),
 };
 
 /** Events */
@@ -345,6 +383,27 @@ export type About = {
 	issues: string,
 };
 
+/**  A character on a gated map's ACL. */
+export type AclCharacter = {
+	character_id: CharacterId,
+	/**  `null` until it is known. */
+	name: string | null,
+};
+
+/**  What `edit_acl` did. */
+export type AclEditOutcome = 
+/**
+ *  A new ACL was signed and sent to every peer, or the edit changed
+ *  nothing.
+ */
+{ kind: "Signed" } | 
+/**
+ *  Nothing changed, for `reason`, which can be shown as is: such as
+ *  an ACL that would lock this member out, a full ACL, or a member
+ *  that isn't the owner or a manager.
+ */
+{ kind: "Refused"; reason: string };
+
 /**  Topic `active_map_peers`: every peer of the active map, by address. */
 export type ActiveMapPeers = {
 	/**  The active map, or `null` when there are no maps. */
@@ -352,6 +411,12 @@ export type ActiveMapPeers = {
 	peers: PeerEntry[],
 	/**  How the active map is gated, or `null` for an ungated map. */
 	gate: PeersGate | null,
+	/**
+	 *  What this member can do about the active map's managers and
+	 *  ownership, or `null` for a map without an owner key (ungated, or
+	 *  gated from before ACLs).
+	 */
+	ownership: OwnershipControls | null,
 };
 
 /**
@@ -782,7 +847,9 @@ export type GateRefusal =
  *  The characters couldn't be checked: EVE's servers couldn't be
  *  reached, and no recent check applied.
  */
-"Unverifiable";
+"Unverifiable" | 
+/**  No character is on the map's ACL (ADR 0018). */
+"NotAdmitted";
 
 /**
  *  Where a peer's gate character stands at the gate, as this member last
@@ -802,7 +869,12 @@ export type GateStanding =
  *  It couldn't be checked: ESI can't be reached, and no recent check
  *  applies. Left out of the session.
  */
-{ kind: "Unverifiable" };
+{ kind: "Unverifiable" } | 
+/**
+ *  The map's ACL is on and doesn't list it (ADR 0018): left out of the
+ *  session.
+ */
+{ kind: "NotAdmitted" };
 
 /**  A hole type's static data. */
 export type HoleTypeDetails = {
@@ -890,6 +962,17 @@ export type LeadsTo =
  *  open. Ask again with one of them, or a new connection.
  */
 { kind: "Choose"; connections: OpenConnection[] };
+
+/**  What [`leave_map`](crate::Shell::leave_map) did. */
+export type LeaveOutcome = 
+/**  The map is left and deleted here. */
+{ kind: "Left" } | 
+/**
+ *  Nothing changed: this member owns the gated map `map` (by name) and
+ *  hasn't handed ownership over, so once it leaves nobody can change
+ *  the managers. Ask, and on yes call `leave_map_anyway`.
+ */
+{ kind: "NeedsOwnerConfirmation"; map: string };
 
 /**  How far a character's login has got, in the [`Characters`] topic. */
 export type LoginPhase = 
@@ -1117,7 +1200,15 @@ peer: string; gate: GateRefusal } |
  *  EVE's servers couldn't be reached to re-check gated map `map`'s
  *  characters. Those checked in the last 24 h keep passing.
  */
-{ kind: "EsiUnreachableInGrace"; map_id: MapId; map: string };
+{ kind: "EsiUnreachableInGrace"; map_id: MapId; map: string } | 
+/**
+ *  A new ACL for gated map `map` left out this installation's
+ *  `character`, so it was switched off for it (ADR 0018): "Removed from
+ *  this map's ACL". `last` if it was the last character switched on
+ *  there: this installation is disconnected from it, and keeps its
+ *  copy.
+ */
+{ kind: "RemovedFromAcl"; map_id: MapId; map: string; character: string; last: boolean };
 
 /**  A character of the active map that isn't online. */
 export type OfflineCharacter = {
@@ -1147,6 +1238,42 @@ export type OpenConnection = {
 	hole_type: string | null,
 	/**  The sig ID claimed on its far end, if any. */
 	far_sig_id: string | null,
+};
+
+/**
+ *  The owner's controls for a gated map's managers and ownership, as the
+ *  Network menu shows them (ADR 0018). Everything here is decided in Rust:
+ *  the UI shows each part that is there.
+ */
+export type OwnershipControls = {
+	/**
+	 *  Whether this member owns the map: it picks the managers, can hand
+	 *  ownership over, and is asked before leaving. Never while `frozen`.
+	 */
+	is_owner: boolean,
+	/**
+	 *  The ownership chain forked: owner actions are frozen until the
+	 *  group moves to a new map. The ACL stays editable.
+	 */
+	frozen: boolean,
+	/**
+	 *  For the owner, the current managers: each can be removed, or be
+	 *  handed ownership. Empty for anyone else.
+	 */
+	managers: RoleMember[],
+	/**
+	 *  For the owner, the members it can make managers: every member with a
+	 *  signing key bound to its address, but itself and the managers.
+	 *  Empty for anyone else.
+	 */
+	candidates: RoleMember[],
+	/**
+	 *  For a new owner, the member that handed ownership over to it, until
+	 *  the new owner signs a managers list of its own: making it a manager
+	 *  ([`add_manager`](crate::Shell::add_manager)) or not
+	 *  ([`decline_previous_owner`](crate::Shell::decline_previous_owner)).
+	 */
+	previous_owner: RoleMember | null,
 };
 
 /**  The missing signatures a paste's Remove removes (#84 §6). */
@@ -1250,6 +1377,43 @@ export type PeerRefusal =
  */
 { kind: "NoGateToken" };
 
+/**
+ *  A gated map's owner, managers and ACL, as the Network menu shows them
+ *  to every member (ADR 0018).
+ */
+export type PeersAcl = {
+	/**
+	 *  `null` when two handovers from the same owner forked the ownership
+	 *  chain: nobody owns the map.
+	 */
+	owner: RoleMember | null,
+	/**
+	 *  The managers, or `null` for the owner: its
+	 *  [`OwnershipControls::managers`] list them, with their controls, so
+	 *  it doesn't see them twice.
+	 */
+	managers: RoleMember[] | null,
+	/**
+	 *  Whether the ACL is on. While it is off, the map admits everyone in
+	 *  its access policy.
+	 */
+	on: boolean,
+	/**
+	 *  The characters on it, in character ID order, whether it is on or
+	 *  not.
+	 */
+	characters: AclCharacter[],
+	/**  The most characters it can hold. */
+	max: number,
+	/**  Whether it holds `max` characters, so none can be added. */
+	full: boolean,
+	/**
+	 *  Whether this member is the owner or a manager, so it can edit the
+	 *  ACL with `edit_acl`.
+	 */
+	can_edit: boolean,
+};
+
 /**  How a gated map is gated, as its Network menu shows it. */
 export type PeersGate = {
 	/**  The access policy, corporations first. */
@@ -1259,6 +1423,11 @@ export type PeersGate = {
 	 *  what every member is shown of this one. Empty while none is.
 	 */
 	shown_as: string[],
+	/**
+	 *  The map's owner, managers and ACL (ADR 0018), or `null` for a map
+	 *  with no owner key, made before ACLs: it shows none of this.
+	 */
+	acl: PeersAcl | null,
 };
 
 /**  A corporation or alliance with its name, as EVE reports it. */
@@ -1482,6 +1651,33 @@ export type Reported = {
 	collapsed: UtcMillis | null,
 };
 
+/**
+ *  A member of a gated map named by its signing key, as its characters on
+ *  the roster show it: the owner, a manager, or a member the owner can make
+ *  one. Roles belong to a member's signing key, which the member binds to
+ *  its address in the map (ADR 0018).
+ */
+export type RoleMember = {
+	/**
+	 *  The member's public signing key, as 64 hex digits: what the
+	 *  ownership commands take.
+	 */
+	key: string,
+	/**
+	 *  The names of its characters on the roster, ordered by name
+	 *  (ignoring case). Empty while this member knows none: it hasn't been
+	 *  heard from, or has no character on the roster yet.
+	 */
+	characters: string[],
+	/**
+	 *  The start of its onion address, for showing when it has no
+	 *  characters on the roster; `null` if its address isn't known.
+	 */
+	short_address: string | null,
+	/**  Whether it is this member. */
+	you: boolean,
+};
+
 /**  The probe scanner's top-level category. */
 export type ScanGroup = "Signature" | "Anomaly";
 
@@ -1627,6 +1823,12 @@ export type SwitchOutcome =
  */
 { kind: "NotAllowed"; character: string; map: string } | 
 /**
+ *  Nothing changed: the gated map `map`'s ACL is on and doesn't list
+ *  `character` (ADR 0018), so it can't be switched on. `reason` says so
+ *  as a sentence to show as is.
+ */
+{ kind: "NotOnAcl"; character: string; map: string; reason: string } | 
+/**
  *  Nothing changed: `character` couldn't be checked against the gated
  *  map `map`'s policy, because ESI can't be reached and no recent check
  *  applies. Trying again later may work.
@@ -1702,6 +1904,16 @@ export type TorState =
 { kind: "Ready" } | 
 /**  The last attempt failed; the next one starts at `retrying_at`. */
 { kind: "Failed"; retrying_at: UtcMillis };
+
+/**
+ *  One change to a gated map's ACL, for `edit_acl`. Each is made on top of
+ *  the ACL in force.
+ */
+export type UiAclEdit = 
+/**  Turns the ACL on or off. */
+{ kind: "SetOn"; on: boolean } | 
+/**  Adds a character, looked up first with `resolve_acl_character`. */
+{ kind: "Add"; character_id: CharacterId } | { kind: "Remove"; character_id: CharacterId };
 
 /**
  *  What an undoable action did, as its undo toast words it: past tense,

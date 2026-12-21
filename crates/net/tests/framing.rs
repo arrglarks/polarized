@@ -3,7 +3,7 @@ use std::time::Duration;
 use polarized_core::SystemId;
 use polarized_net::{
     CharacterPresence, FrameError, FrameReader, GateReason, Location, MAX_GATE_TOKEN_BYTES,
-    MAX_PRESENCE_FRAME, MAX_SYNC_BYTES, PeerMsg, PresenceSnapshot, write_msg,
+    MAX_PRESENCE_FRAME, MAX_ROLES_FRAME, MAX_SYNC_BYTES, PeerMsg, PresenceSnapshot, write_msg,
 };
 use tokio::io::{AsyncWriteExt, duplex};
 
@@ -60,6 +60,9 @@ async fn messages_round_trip() {
         },
         PeerMsg::GateForget {
             character_id: 2_112_000_001,
+        },
+        PeerMsg::Roles {
+            entries: vec![vec![2, 1, 2], vec![3]],
         },
     ];
     let sent = msgs.clone();
@@ -170,7 +173,7 @@ async fn gate_tokens_of_a_few_kib_go_through_and_bigger_ones_are_refused() {
 
 #[tokio::test]
 async fn an_unknown_message_type_is_refused() {
-    for tag in [5u8, 9, 0x7f, 0x80] {
+    for tag in [6u8, 9, 0x7f, 0x80] {
         assert!(
             matches!(
                 read_raw(frame(&[tag, 0, 0])).await,
@@ -247,4 +250,33 @@ async fn reading_is_cancel_safe() {
     );
     tx.write_all(&bytes[50..]).await.unwrap();
     assert_eq!(r.read().await.unwrap(), PeerMsg::Sync(vec![5; 100]));
+}
+
+#[tokio::test]
+async fn roles_of_up_to_their_cap_go_through_and_bigger_ones_are_refused() {
+    let (mut a, b) = duplex(1 << 16);
+    // 1.1 MB of entries, a little under the cap.
+    let entries = vec![vec![2; 8000]; 140];
+    let roles = PeerMsg::Roles { entries };
+    let sent = roles.clone();
+    let writer = tokio::spawn(async move {
+        write_msg(&mut a, &sent).await.unwrap();
+        let too_big = PeerMsg::Roles {
+            entries: vec![vec![2; MAX_ROLES_FRAME]],
+        };
+        write_msg(&mut a, &too_big).await
+    });
+    let mut r = FrameReader::new(b);
+    assert_eq!(r.read().await.unwrap(), roles);
+    assert!(matches!(
+        writer.await.unwrap(),
+        Err(FrameError::TooLarge { .. })
+    ));
+
+    let mut bytes = ((MAX_ROLES_FRAME + 1) as u32).to_be_bytes().to_vec();
+    bytes.push(5); // Roles tag, then nothing more
+    assert!(matches!(
+        read_raw(bytes).await,
+        Err(FrameError::TooLarge { .. })
+    ));
 }

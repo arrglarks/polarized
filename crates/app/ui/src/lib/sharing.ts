@@ -74,6 +74,8 @@ export function gateStandingText(gate: GateStanding, now: number): string {
     }
     case "NotAllowed":
       return "not allowed";
+    case "NotAdmitted":
+      return "not on the ACL";
     case "Unverifiable":
       return "can't be checked: ESI unreachable";
   }
@@ -115,6 +117,8 @@ export function refusalText(refusal: PeerRefusal): string {
           return "it couldn't verify your characters' gate logins";
         case "Unverifiable":
           return "it couldn't check your characters with EVE's servers; trying again";
+        case "NotAdmitted":
+          return "none of your characters switched on for this map is on its ACL";
       }
     case "TheirCharactersRefused":
       switch (refusal.gate) {
@@ -124,6 +128,8 @@ export function refusalText(refusal: PeerRefusal): string {
           return "its characters' gate logins didn't verify";
         case "Unverifiable":
           return "its characters couldn't be checked with EVE's servers";
+        case "NotAdmitted":
+          return "none of its characters is on the map's ACL";
       }
     case "NoGateToken":
       return "none of your characters switched on for this map could get a gate token from EVE's login server; trying again";

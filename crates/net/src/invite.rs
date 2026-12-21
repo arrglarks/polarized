@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use data_encoding::{BASE32_NOPAD, DecodeKind};
-use polarized_core::{AccessPolicy, InvalidAccessPolicy, MapId, MapName};
+use polarized_core::{AccessPolicy, InvalidAccessPolicy, MapId, MapName, SigningPublicKey};
 use sha2::{Digest, Sha256};
 
 use crate::{MapSecret, OnionAddr};
@@ -14,6 +14,9 @@ const PREFIX: &str = "polarized:";
 const VERSION: u8 = 1;
 /// Gated maps' invites: v1 plus the access policy (ADR 0006 amendment).
 const GATED_VERSION: u8 = 2;
+/// Gated maps' invites with an owner key: v2 plus the founding owner's
+/// public key (ADR 0018, amending ADR 0006).
+const ACL_VERSION: u8 = 3;
 const CHECKSUM_LEN: usize = 4;
 /// The most onion addresses an invite carries.
 pub const MAX_INVITE_ADDRESSES: usize = 8;
@@ -25,11 +28,12 @@ const MAX_NAME_LEN: usize = MapName::MAX_BYTES;
 ///
 /// | bytes | field |
 /// |---|---|
-/// | 1 | version (1, or 2 for a gated map) |
+/// | 1 | version (1; 2 for a gated map; 3 for one with an owner key) |
 /// | 16 | map ID |
 /// | 32 | map secret |
 /// | 1 + n | name length, then the name (1..=64 UTF-8 bytes) |
-/// | 2 + 4·m | v2 only: the [`AccessPolicy`] in its canonical byte form |
+/// | 2 + 4·m | v2 and v3: the [`AccessPolicy`] in its canonical byte form |
+/// | 32 | v3 only: the founding owner's public signing key (ADR 0018) |
 /// | 1 + 32·k | address count (0..=8), then each onion address's public key |
 /// | 4 | first 4 bytes of SHA-256 over everything before |
 ///
@@ -46,6 +50,8 @@ pub struct Invite {
     addresses: Vec<OnionAddr>,
     /// `Some` for a gated map, written as v2.
     policy: Option<AccessPolicy>,
+    /// With a policy, the founding owner's key: written as v3.
+    owner: Option<SigningPublicKey>,
 }
 
 /// Why an invite couldn't be made or read.
@@ -123,6 +129,7 @@ impl Invite {
             name,
             addresses,
             policy: None,
+            owner: None,
         })
     }
 
@@ -130,6 +137,19 @@ impl Invite {
     pub fn with_policy(mut self, policy: AccessPolicy) -> Self {
         self.policy = Some(policy);
         self
+    }
+
+    /// The same invite for a gated map whose founding owner has `key`
+    /// (ADR 0018): with a policy, it is written as v3. Left out of an
+    /// ungated map's invite.
+    pub fn with_owner_key(mut self, key: SigningPublicKey) -> Self {
+        self.owner = Some(key);
+        self
+    }
+
+    /// The founding owner's key, if the map is gated and has one.
+    pub fn owner_key(&self) -> Option<SigningPublicKey> {
+        self.policy.as_ref().and(self.owner)
     }
 
     /// The map's access policy, if it is gated.
@@ -157,10 +177,10 @@ impl Invite {
     fn payload(&self) -> Vec<u8> {
         let name = self.name.as_str().as_bytes();
         let mut p = Vec::with_capacity(52 + name.len() + 32 * self.addresses.len() + CHECKSUM_LEN);
-        p.push(if self.policy.is_some() {
-            GATED_VERSION
-        } else {
-            VERSION
+        p.push(match (&self.policy, self.owner_key()) {
+            (Some(_), Some(_)) => ACL_VERSION,
+            (Some(_), None) => GATED_VERSION,
+            (None, _) => VERSION,
         });
         p.extend_from_slice(&self.map_id.0);
         p.extend_from_slice(&self.secret.0);
@@ -168,6 +188,9 @@ impl Invite {
         p.extend_from_slice(name);
         if let Some(policy) = &self.policy {
             p.extend_from_slice(&policy.to_bytes());
+        }
+        if let Some(owner) = self.owner_key() {
+            p.extend_from_slice(&owner.to_bytes());
         }
         p.push(self.addresses.len() as u8);
         for a in &self.addresses {
@@ -199,6 +222,7 @@ impl fmt::Debug for Invite {
             .field("name", &self.name)
             .field("addresses", &self.addresses)
             .field("policy", &self.policy)
+            .field("owner", &self.owner_key())
             .finish()
     }
 }
@@ -223,7 +247,7 @@ impl FromStr for Invite {
             return Err(InviteError::Truncated);
         }
         let version = bytes[0];
-        if version != VERSION && version != GATED_VERSION {
+        if ![VERSION, GATED_VERSION, ACL_VERSION].contains(&version) {
             return Err(InviteError::UnknownVersion(version));
         }
         let (payload, sum) = bytes.split_at(bytes.len() - CHECKSUM_LEN);
@@ -239,13 +263,18 @@ impl FromStr for Invite {
         }
         let name = std::str::from_utf8(r.take(name_len)?).map_err(|_| InviteError::InvalidName)?;
         let name = MapName::new(name.to_owned()).map_err(|_| InviteError::InvalidName)?;
-        let policy = if version == GATED_VERSION {
+        let policy = if version != VERSION {
             let (policy, rest) = AccessPolicy::read_prefix(r.0).map_err(|e| match e {
                 InvalidAccessPolicy::Truncated => InviteError::Truncated,
                 e => InviteError::BadPolicy(e),
             })?;
             r.0 = rest;
             Some(policy)
+        } else {
+            None
+        };
+        let owner = if version == ACL_VERSION {
+            Some(SigningPublicKey::from_bytes(r.array()?))
         } else {
             None
         };
@@ -259,11 +288,10 @@ impl FromStr for Invite {
         if !r.0.is_empty() {
             return Err(InviteError::TrailingBytes);
         }
-        let invite = Invite::new(map_id, secret, name, addresses)?;
-        Ok(match policy {
-            Some(policy) => invite.with_policy(policy),
-            None => invite,
-        })
+        let mut invite = Invite::new(map_id, secret, name, addresses)?;
+        invite.policy = policy;
+        invite.owner = owner;
+        Ok(invite)
     }
 }
 

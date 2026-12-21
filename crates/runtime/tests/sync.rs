@@ -355,6 +355,7 @@ async fn a_peer_on_another_epoch_is_reported_as_refused_and_nothing_is_exchanged
             known_peers: vec![addr_a.as_str().to_owned()],
             policy: None,
             gate_drops: Default::default(),
+            roles: None,
         };
         dir.create_map(&record, &doc.save()).unwrap();
     }
@@ -493,7 +494,8 @@ async fn an_invite_with_an_edited_policy_is_refused_as_not_a_member() {
         real.addresses().to_vec(),
     )
     .unwrap()
-    .with_policy(policy(98_000_002));
+    .with_policy(policy(98_000_002))
+    .with_owner_key(real.owner_key().unwrap());
 
     let b = Node::open(&network, &dirs, "b").await;
     // Each with a character switched on, or neither would sync (ADR 0014).
@@ -508,6 +510,46 @@ async fn an_invite_with_an_edited_policy_is_refused_as_not_a_member() {
         PeerState::Refused(RefusalReason::NotAMember)
     );
     assert_eq!(map_b.epoch(), None);
+    assert!(map_a.known_peers().is_empty());
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_invite_with_an_edited_owner_key_is_refused_as_not_a_member() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a
+        .installation
+        .create_gated_map_for(name("Chain"), policy(98_000_001), &[90_000_001])
+        .await
+        .unwrap();
+    let real = map_a.invite().await.unwrap();
+    let addr_a = real.addresses()[0].clone();
+    let spy = polarized_core::SigningKey::generate().public();
+    let edited = Invite::new(
+        real.map_id(),
+        real.secret().clone(),
+        real.name().clone(),
+        real.addresses().to_vec(),
+    )
+    .unwrap()
+    .with_policy(real.policy().unwrap().clone())
+    .with_owner_key(spy);
+
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = b
+        .installation
+        .join_switched_on(edited, &[90_000_001])
+        .await
+        .unwrap();
+    wait_for_peer(&map_b, &addr_a, Kind::Refused).await;
+    assert_eq!(
+        map_b.peers()[&addr_a].state,
+        PeerState::Refused(RefusalReason::NotAMember)
+    );
+    assert_eq!(map_b.roles().unwrap().owner(), Some(spy));
     assert!(map_a.known_peers().is_empty());
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();

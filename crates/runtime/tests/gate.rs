@@ -16,11 +16,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{Dirs, Kind, add_system, address, converge, eventually, name, systems, wait_for_peer};
 use polarized_runtime::{
-    AFFILIATION_FRESH_FOR, AccessPolicy, AffiliationLookup, BoxFuture, CharacterAffiliation,
-    CharacterPresence, CreateMapError, GateReason, GateServices, GateTokenCheck, LookedUp,
-    LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OwnToken,
-    PeerState, REDIAL_INTERVAL, RecheckTiming, RefusalReason, Status, TokenRejected, Verdict,
-    VerifiedToken,
+    AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
+    CharacterAffiliation, CharacterPresence, CreateMapError, GateReason, GateServices,
+    GateTokenCheck, LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError,
+    MemoryNetwork, OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming,
+    RefusalReason, SignError, Status, TokenRejected, Verdict, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -472,14 +472,13 @@ async fn refusing_an_outsider_again_and_again_writes_nothing_to_the_map_record()
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
-    // Once A is up, before anyone dials it.
-    let _ = map_a.invite().await.unwrap();
-    let before = map_json(&dirs, "a");
-
     let map_b = join(&b, &map_a, &[OUTSIDER]).await;
     let addr_b = only_peer(&map_a).await;
     let refusal = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
     wait_for_refusal(&map_a, &addr_b, refusal).await;
+    // The first handshake may keep B's signed snapshots (ADR 0018: they
+    // come before the gate tokens); later ones bring nothing new.
+    let before = map_json(&dirs, "a");
     let dials = b.transport.dials();
     // B dials a peer that refused it as not allowed about hourly.
     tokio::time::sleep(Duration::from_secs(2 * 60 * 60 + 60)).await;
@@ -1597,6 +1596,834 @@ async fn characters_switched_on_and_off_mid_session_come_and_go_from_the_peers_c
         verdicts_of(&map_a, &addr_b) == [(BEE, passes), (OUTSIDER, not_allowed)]
     })
     .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+// --- Owner key and signed snapshots (ADR 0018, #403) ---
+
+/// The version of the ACL in force in `member`'s map, if any.
+fn acl_version(member: &Member) -> Option<u64> {
+    Some(member.roles()?.acl()?.version())
+}
+
+#[tokio::test]
+async fn a_gated_map_gets_its_creators_key_as_owner_and_a_joiner_its_own_key() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let owner = map_a
+        .own_signing_key()
+        .expect("a gated map has a signing key");
+    assert_eq!(map_a.owner_key(), Some(owner));
+    assert_eq!(map_a.roles().unwrap().owner(), Some(owner));
+    let invite = map_a.invite().await.unwrap();
+    assert_eq!(invite.owner_key(), Some(owner));
+
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    assert_eq!(map_b.owner_key(), Some(owner));
+    let joiner = map_b.own_signing_key().unwrap();
+    assert_ne!(joiner, owner);
+    converge(&[&map_a, &map_b]).await;
+    // Each learns which address the other's key is at.
+    let (addr_a, addr_b) = (address(&map_a).await, address(&map_b).await);
+    eventually("the members' bindings to arrive", || async {
+        let (held_a, held_b) = (
+            map_a.role_snapshots().unwrap(),
+            map_b.role_snapshots().unwrap(),
+        );
+        held_a.address_of(joiner) == Some(addr_b.public_key())
+            && held_b.address_of(owner) == Some(addr_a.public_key())
+    })
+    .await;
+    // The secret key is in the local record only, never in the map.
+    assert!(map_json(&dirs, "b").contains("\"signing_key\""));
+
+    let ungated = a.installation.create_map(name("Open")).await.unwrap();
+    assert_eq!(ungated.owner_key(), None);
+    assert_eq!(ungated.own_signing_key(), None);
+    assert!(ungated.roles().is_none());
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn two_members_converge_on_the_newest_acl_in_the_handshake() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    // Signed before B ever connects: B gets it in its first handshake.
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    eventually("B to get the owner's ACL", || async {
+        acl_version(&map_b) == Some(1)
+    })
+    .await;
+
+    // A makes B a manager, then goes offline; B signs a newer ACL alone.
+    let manager = map_b.own_signing_key().unwrap();
+    map_a.sign_managers(vec![manager]).await.unwrap();
+    eventually("B to become a manager", || async {
+        map_b.roles().unwrap().managers() == [manager]
+    })
+    .await;
+    let map_id = map_a.map_id();
+    let esi_a = a.esi.clone();
+    a.installation.shutdown().await.unwrap();
+    map_b.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    assert_eq!(acl_version(&map_b), Some(2));
+
+    // Back online, A takes B's ACL: it kept the managers list on disk, so
+    // B's signature counts.
+    let a = Node::open_with(&network, &dirs, "a", esi_a).await;
+    let map_a = a.installation.member(map_id).unwrap();
+    assert_eq!(map_a.roles().unwrap().managers(), [manager]);
+    eventually("A to get B's newer ACL", || async {
+        acl_version(&map_a) == Some(2)
+    })
+    .await;
+    assert_eq!(
+        map_a.roles().unwrap().acl().unwrap().character_ids(),
+        [ARR, BEE, CEE]
+    );
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_snapshot_signed_during_a_session_reaches_a_third_peer_through_a_second() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+
+    // C's invite lists only B, so C never talks to A.
+    let c = Node::open(&network, &dirs, "c").await;
+    let from_b = map_b.invite().await.unwrap();
+    let addr_b = address(&map_b).await;
+    let invite = polarized_runtime::Invite::new(
+        from_b.map_id(),
+        from_b.secret().clone(),
+        from_b.name().clone(),
+        vec![addr_b.clone()],
+    )
+    .unwrap()
+    .with_policy(from_b.policy().unwrap().clone())
+    .with_owner_key(from_b.owner_key().unwrap());
+    let map_c = c
+        .installation
+        .join_switched_on(invite, &[CEE])
+        .await
+        .unwrap();
+    wait_for_peer(&map_c, &addr_b, Kind::Connected).await;
+    assert_eq!(acl_version(&map_c), None);
+
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    eventually("C to get A's ACL through B", || async {
+        acl_version(&map_c) == Some(1)
+    })
+    .await;
+    let addr_c = address(&map_c).await;
+    assert!(!map_a.peers().contains_key(&addr_c), "A never met C");
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+    c.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_older_snapshot_never_replaces_a_newer_one() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    let old = map_a.role_snapshots().unwrap();
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    let before = map_json(&dirs, "a");
+
+    assert!(!map_a.insert_snapshots(&old).await.unwrap());
+    assert_eq!(acl_version(&map_a), Some(2));
+    assert_eq!(map_json(&dirs, "a"), before);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn only_the_owner_or_a_manager_can_sign() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    assert!(matches!(
+        map_b.sign_acl(true, vec![BEE]).await,
+        Err(SignError::NotPermitted)
+    ));
+    assert!(matches!(
+        map_b.sign_managers(vec![]).await,
+        Err(SignError::NotPermitted)
+    ));
+    assert_eq!(acl_version(&map_b), None);
+
+    let ungated = a.installation.create_map(name("Open")).await.unwrap();
+    assert!(matches!(
+        ungated.sign_acl(true, vec![ARR]).await,
+        Err(SignError::NoOwnerKey)
+    ));
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_owner_hands_ownership_over_to_a_manager() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let to = map_b.own_signing_key().unwrap();
+    assert!(
+        matches!(map_a.hand_over(to).await, Err(SignError::Invalid(_))),
+        "only to a manager"
+    );
+    map_a.sign_managers(vec![to]).await.unwrap();
+    map_a.hand_over(to).await.unwrap();
+    eventually("B to own the map", || async {
+        map_b.roles().unwrap().owner() == Some(to)
+    })
+    .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_acl_in_force_survives_a_handover_on_every_peer() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = join(&c, &map_a, &[CEE]).await;
+    converge(&[&map_a, &map_b, &map_c]).await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let heir = map_b.own_signing_key().unwrap();
+    map_a.sign_managers(vec![heir]).await.unwrap();
+
+    map_a.hand_over(heir).await.unwrap();
+
+    // The old owner is no longer owner or manager, yet the ACL it signed
+    // stays in force everywhere instead of falling back to none.
+    eventually("every peer to see B own the map with A's ACL", || async {
+        [&map_a, &map_b, &map_c].iter().all(|m| {
+            let roles = m.roles().unwrap();
+            roles.owner() == Some(heir)
+                && roles
+                    .acl()
+                    .is_some_and(|acl| acl.enabled() && acl.version() == 1)
+        })
+    })
+    .await;
+    for node in [&a, &b, &c] {
+        node.installation.shutdown().await.unwrap();
+    }
+    // And after a restart, read back from each map record.
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = c.installation.member(map_a.map_id()).unwrap();
+    assert_eq!(acl_version(&map_c), Some(1));
+    c.installation.shutdown().await.unwrap();
+}
+
+/// A opens a gated map written before ACLs: a policy and no owner key,
+/// with ARR switched on.
+async fn old_gated_map(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member) {
+    use polarized_core::{ActorId, MapDocument, MapId};
+    use polarized_store::{DataDir, MapRecord, MapSecret};
+
+    let map_id = MapId([42; 16]);
+    {
+        let dir = DataDir::open(dirs.path("a")).unwrap();
+        let actor = ActorId(vec![1; 16]);
+        let mut doc = MapDocument::create(map_id, name("Old"), actor.clone());
+        let record = MapRecord {
+            map_id,
+            epoch: Some(doc.id().epoch),
+            onion_nickname: "pz-old-gated".to_owned(),
+            actor_id: actor,
+            secret: MapSecret([5; 32]),
+            switches: [(ARR, true)].into(),
+            switch_default: false,
+            known_peers: Vec::new(),
+            policy: Some(policy()),
+            gate_drops: Default::default(),
+            roles: None,
+        };
+        dir.create_map(&record, &doc.save()).unwrap();
+    }
+    let a = Node::open(network, dirs, "a").await;
+    let map_a = a.installation.member(map_id).unwrap();
+    (a, map_a)
+}
+
+#[tokio::test]
+async fn a_gated_map_from_before_owner_keys_keeps_syncing_without_one() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = old_gated_map(&network, &dirs).await;
+    assert_eq!(map_a.owner_key(), None);
+    let invite = map_a.invite().await.unwrap();
+    assert_eq!(invite.owner_key(), None, "a v2 invite");
+    assert!(matches!(
+        map_a.sign_acl(true, vec![ARR]).await,
+        Err(SignError::NoOwnerKey)
+    ));
+
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    add_system(&map_a, 31000001).await;
+    converge(&[&map_a, &map_b]).await;
+    assert_eq!(map_b.owner_key(), None);
+    assert!(!map_json(&dirs, "b").contains("\"acl\""));
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+// --- Managers and ownership (#406) ---
+
+#[tokio::test]
+async fn a_removed_managers_acl_stops_counting_on_every_peer() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = join(&c, &map_a, &[CEE]).await;
+    converge(&[&map_a, &map_b, &map_c]).await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let manager = map_b.own_signing_key().unwrap();
+    map_a.sign_managers(vec![manager]).await.unwrap();
+    eventually("B to become a manager", || async {
+        map_b.roles().unwrap().managers() == [manager]
+    })
+    .await;
+    // Still admitting everyone, so nobody is dropped (#404).
+    map_b.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    eventually("every peer to take B's ACL", || async {
+        [&map_a, &map_b, &map_c]
+            .iter()
+            .all(|m| acl_version(m) == Some(2))
+    })
+    .await;
+
+    map_a.sign_managers(vec![]).await.unwrap();
+
+    eventually("every peer to go back to the owner's ACL", || async {
+        [&map_a, &map_b, &map_c]
+            .iter()
+            .all(|m| acl_version(m) == Some(1))
+    })
+    .await;
+    assert!(matches!(
+        map_b.sign_acl(true, vec![BEE]).await,
+        Err(SignError::NotPermitted)
+    ));
+    for node in [a, b, c] {
+        node.installation.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_forked_chain_freezes_owner_actions_and_leaves_the_acl_editable() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let manager = map_b.own_signing_key().unwrap();
+    map_a.sign_managers(vec![manager]).await.unwrap();
+
+    map_a.fork_ownership(manager).await.unwrap();
+
+    eventually("B to see the fork", || async {
+        matches!(
+            map_b.roles().unwrap().ownership(),
+            polarized_core::Ownership::Forked(_)
+        )
+    })
+    .await;
+    for member in [&map_a, &map_b] {
+        assert!(matches!(
+            member.sign_managers(vec![]).await,
+            Err(SignError::NotPermitted)
+        ));
+    }
+    map_b.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    eventually("A to take the manager's ACL", || async {
+        acl_version(&map_a) == Some(1)
+    })
+    .await;
+    // The key the chain forked at can still edit the ACL too.
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    eventually("B to take the forked owner's ACL", || async {
+        acl_version(&map_b) == Some(2)
+    })
+    .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+// --- The gate checks the ACL (ADR 0018, #404) ---
+
+#[tokio::test]
+async fn with_the_acl_on_a_listed_character_passes_and_an_unlisted_one_is_refused_as_not_admitted()
+{
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+
+    // CEE is in the allowed corporation, but not on the ACL.
+    let map_b = join(&b, &map_a, &[CEE]).await;
+    let (addr_a, addr_b) = (address(&map_a).await, only_peer(&map_a).await);
+    let not_admitted = GateReason::NotAdmitted;
+    wait_for_refusal(
+        &map_b,
+        &addr_a,
+        RefusalReason::OurCharactersRefused(not_admitted),
+    )
+    .await;
+    wait_for_refusal(
+        &map_a,
+        &addr_b,
+        RefusalReason::TheirCharactersRefused(not_admitted),
+    )
+    .await;
+    assert!(!map_a.known_peers().contains(&addr_b));
+    assert_eq!(
+        verdicts_of(&map_a, &addr_b),
+        [(CEE, Verdict::NotAdmitted)],
+        "shown as not admitted"
+    );
+
+    // BEE, on the ACL and in the allowed alliance, passes.
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = join(&c, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_c]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+    c.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_listed_character_outside_the_policy_is_still_refused_as_not_allowed() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, OUTSIDER]).await.unwrap();
+    let map_b = join(&b, &map_a, &[OUTSIDER]).await;
+    let addr_b = only_peer(&map_a).await;
+    let not_allowed = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
+    wait_for_refusal(&map_a, &addr_b, not_allowed).await;
+    drop(map_b);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn taking_characters_off_the_acl_mid_session_drops_them_then_the_peer_which_is_forgotten() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE, CEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let (addr_a, addr_b) = (address(&map_a).await, address(&map_b).await);
+    map_b.set_presence(vec![online(BEE), online(CEE)]);
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+    let mut status_a = map_a.status();
+    let mut status_b = map_b.status();
+    // No ESI is needed to drop a character off the ACL.
+    a.esi.set_esi_down(true);
+
+    // CEE goes: A stops showing it at once; BEE keeps the session.
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    wait_until_shown(&map_a, &[BEE]).await;
+    assert!(common::peer_is(&map_a, &addr_b, Kind::Connected));
+    common::eventually("A to show CEE as not admitted", || async {
+        verdicts_of(&map_a, &addr_b).contains(&(CEE, Verdict::NotAdmitted))
+    })
+    .await;
+    // B is told its own CEE is off the ACL, so its app switches it off.
+    let reported = common::next_matching(&mut status_b, "CEE to be reported", |s| {
+        matches!(s, Status::CharacterNotAdmitted { .. })
+    })
+    .await;
+    assert_eq!(reported, Status::CharacterNotAdmitted { character_id: CEE });
+
+    // BEE goes too: A drops B with `GateDrop(NotAdmitted)`.
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    let not_admitted = GateReason::NotAdmitted;
+    let dropped = common::next_matching(&mut status_a, "B to be dropped", |s| {
+        matches!(s, Status::PeerDropped { .. })
+    })
+    .await;
+    assert_eq!(
+        dropped,
+        Status::PeerDropped {
+            peer: addr_b.clone(),
+            reason: not_admitted
+        }
+    );
+    wait_for_refusal(
+        &map_b,
+        &addr_a,
+        RefusalReason::OurCharactersRefused(not_admitted),
+    )
+    .await;
+    assert_eq!(shown(&map_a), Vec::<u64>::new());
+    assert_eq!(a.esi.failed_lookups(), 0, "ESI was never asked");
+
+    // Forgotten at once, and never dialed again.
+    common::eventually("A to forget B", || async {
+        !map_a.known_peers().contains(&addr_b)
+    })
+    .await;
+    assert!(map_a.dropped_peers().is_empty());
+    let dials = a.transport.dials();
+    tokio::time::sleep(REDIAL_INTERVAL * 5).await;
+    assert_eq!(a.transport.dials(), dials, "A never dialed B again");
+    add_system(&map_b, 31000003).await;
+    tokio::time::sleep(REDIAL_INTERVAL * 2).await;
+    assert_eq!(systems(&map_a).await, [31000001]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_member_dropped_for_its_last_character_leaving_the_acl_gets_that_acl_first() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let addr_a = address(&map_a).await;
+    let mut status_b = map_b.status();
+
+    // The ACL that drops B reaches it before the `GateDrop`, so it knows
+    // why without waiting to dial A again (found by #407's e2e).
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    let not_admitted = RefusalReason::OurCharactersRefused(GateReason::NotAdmitted);
+    wait_for_refusal(&map_b, &addr_a, not_admitted).await;
+    assert!(!map_b.admits(BEE), "B holds the ACL that dropped it");
+    let reported = common::next_matching(&mut status_b, "BEE to be reported", |s| {
+        matches!(s, Status::CharacterNotAdmitted { .. })
+    })
+    .await;
+    assert_eq!(reported, Status::CharacterNotAdmitted { character_id: BEE });
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn turning_the_acl_off_admits_the_whole_policy_again() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    let map_b = join(&b, &map_a, &[CEE]).await;
+    let addr_a = address(&map_a).await;
+    let not_admitted = RefusalReason::OurCharactersRefused(GateReason::NotAdmitted);
+    wait_for_refusal(&map_b, &addr_a, not_admitted).await;
+
+    // The ACL is off: CEE passes on the policy alone when B dials again.
+    map_a.sign_acl(false, vec![ARR]).await.unwrap();
+    wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
+    converge(&[&map_a, &map_b]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn switching_on_a_character_not_on_the_acl_is_refused() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    assert!(map_a.admits(BEE));
+    assert!(!map_a.admits(CEE));
+    assert!(matches!(
+        map_a.set_switch(CEE, true).await,
+        Err(MemberError::NotOnAcl)
+    ));
+    assert!(!map_a.is_switched_on(CEE));
+    map_a.set_switch(BEE, true).await.unwrap();
+    // Switching off is never refused.
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    map_a.set_switch(BEE, false).await.unwrap();
+
+    // With the ACL off, any character can be switched on again.
+    map_a.sign_acl(false, vec![ARR]).await.unwrap();
+    map_a.set_switch(CEE, true).await.unwrap();
+    a.installation.shutdown().await.unwrap();
+}
+
+// --- Editing the ACL (ADR 0018, #405) ---
+
+/// The ACL in force in `member`'s map: whether it is on, and its characters.
+fn acl_in_force(member: &Member) -> Option<(bool, Vec<u64>)> {
+    let roles = member.roles()?;
+    let acl = roles.acl()?;
+    Some((acl.enabled(), acl.character_ids().to_vec()))
+}
+
+/// Logs ARR in on A and waits for it on A's map's roster under A's address:
+/// the characters A can't lock itself out of.
+async fn arr_on_the_roster(a: &Node, map_a: &Member) {
+    let arr = polarized_runtime::Character {
+        id: ARR,
+        name: "Arr".to_owned(),
+    };
+    a.installation
+        .update_characters(move |list| list.push(arr))
+        .await
+        .unwrap();
+    // The roster is written when a switch changes.
+    map_a.set_switch(ARR, false).await.unwrap();
+    map_a.set_switch(ARR, true).await.unwrap();
+    let me = address(map_a).await;
+    eventually("ARR to be on A's roster", || async {
+        let roster = map_a.state().await.unwrap().roster;
+        roster
+            .iter()
+            .any(|e| e.character_id == ARR && e.member == me.as_str())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_owner_edits_the_acl_one_change_at_a_time_on_top_of_the_one_in_force() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    arr_on_the_roster(&a, &map_a).await;
+
+    map_a.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR])));
+    map_a.edit_acl(AclEdit::SetEnabled(true)).await.unwrap();
+    map_a.edit_acl(AclEdit::Add(BEE)).await.unwrap();
+    map_a.edit_acl(AclEdit::Add(CEE)).await.unwrap();
+    map_a.edit_acl(AclEdit::Remove(BEE)).await.unwrap();
+    assert_eq!(acl_in_force(&map_a), Some((true, vec![ARR, CEE])));
+    assert_eq!(acl_version(&map_a), Some(5));
+
+    // An edit that changes nothing signs nothing.
+    map_a.edit_acl(AclEdit::Add(CEE)).await.unwrap();
+    assert_eq!(acl_version(&map_a), Some(5));
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_edit_that_would_leave_none_of_the_signers_characters_on_the_acl_is_refused() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    arr_on_the_roster(&a, &map_a).await;
+
+    // ARR is A's only character on the roster.
+    assert!(matches!(
+        map_a.edit_acl(AclEdit::SetEnabled(true)).await,
+        Err(SignError::LocksYouOut)
+    ));
+    map_a.edit_acl(AclEdit::Add(BEE)).await.unwrap();
+    assert!(matches!(
+        map_a.edit_acl(AclEdit::SetEnabled(true)).await,
+        Err(SignError::LocksYouOut)
+    ));
+    map_a.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    map_a.edit_acl(AclEdit::SetEnabled(true)).await.unwrap();
+    assert!(matches!(
+        map_a.edit_acl(AclEdit::Remove(ARR)).await,
+        Err(SignError::LocksYouOut)
+    ));
+    assert_eq!(acl_in_force(&map_a), Some((true, vec![ARR, BEE])));
+
+    // While it is off, taking them off locks nobody out.
+    map_a.edit_acl(AclEdit::SetEnabled(false)).await.unwrap();
+    map_a.edit_acl(AclEdit::Remove(ARR)).await.unwrap();
+    assert_eq!(acl_in_force(&map_a), Some((false, vec![BEE])));
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn only_the_owner_or_a_manager_can_edit_the_acl() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    assert!(matches!(
+        map_b.edit_acl(AclEdit::Add(BEE)).await,
+        Err(SignError::NotPermitted)
+    ));
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+/// A manager key held outside any installation, made a manager by `owner`,
+/// whose ACLs win a tie at the same version against `owner`'s if `wins`.
+async fn outside_manager(owner: &Member, wins: bool) -> polarized_core::SigningKey {
+    let owner_key = owner.own_signing_key().unwrap().to_bytes();
+    let key = std::iter::repeat_with(polarized_core::SigningKey::generate)
+        .find(|k| (k.public().to_bytes() > owner_key) == wins)
+        .unwrap();
+    owner.sign_managers(vec![key.public()]).await.unwrap();
+    key
+}
+
+/// What `member` holds, with an ACL signed by `key` added.
+fn with_roles(
+    member: &Member,
+    key: &polarized_core::SigningKey,
+    version: u64,
+    enabled: bool,
+    ids: Vec<u64>,
+) -> polarized_core::RoleSnapshots {
+    let mut snapshots = member.role_snapshots().unwrap();
+    let acl = polarized_core::Acl::sign(key, version, enabled, ids).unwrap();
+    snapshots.insert(polarized_core::Snapshot::Acl(acl));
+    snapshots
+}
+
+#[tokio::test]
+async fn an_edit_that_loses_the_tie_break_is_applied_again_on_top_of_the_winner() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    arr_on_the_roster(&a, &map_a).await;
+    let manager = outside_manager(&map_a, true).await;
+    map_a.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    map_a.edit_acl(AclEdit::Add(BEE)).await.unwrap();
+
+    // The other manager added CEE to version 1 while A added BEE.
+    let theirs = with_roles(&map_a, &manager, 2, false, vec![ARR, CEE]);
+    assert!(map_a.insert_snapshots(&theirs).await.unwrap());
+
+    assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR, BEE, CEE])));
+    assert_eq!(acl_version(&map_a), Some(3));
+    assert_eq!(
+        map_a.roles().unwrap().acl().unwrap().signer(),
+        map_a.own_signing_key().unwrap()
+    );
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_edit_that_wins_the_tie_break_or_is_built_on_is_not_applied_again() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    arr_on_the_roster(&a, &map_a).await;
+    let loser = outside_manager(&map_a, false).await;
+    map_a.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    map_a.edit_acl(AclEdit::Add(BEE)).await.unwrap();
+
+    // A's version 2 wins: nothing is signed again.
+    let theirs = with_roles(&map_a, &loser, 2, false, vec![ARR, CEE]);
+    map_a.insert_snapshots(&theirs).await.unwrap();
+    assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR, BEE])));
+    assert_eq!(acl_version(&map_a), Some(2));
+
+    // A later version that takes BEE off again is a deliberate edit.
+    let later = with_roles(&map_a, &loser, 3, false, vec![ARR]);
+    map_a.insert_snapshots(&later).await.unwrap();
+    assert_eq!(acl_in_force(&map_a), Some((false, vec![ARR])));
+    assert_eq!(acl_version(&map_a), Some(3));
+    a.installation.shutdown().await.unwrap();
+}
+
+// --- A member with no character switched on still fetches snapshots (ADR 0018, #410) ---
+
+/// A and B share a map whose ACL lists BEE, B with BEE switched on; then
+/// A takes BEE off and B switches it off, as its app does. A has forgotten
+/// B.
+async fn taken_off_the_acl(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member, Node, Member) {
+    let (a, map_a, b) = gated_map(network, dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let addr_b = address(&map_b).await;
+    let mut status_b = map_b.status();
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    common::next_matching(&mut status_b, "BEE to be reported", |s| {
+        matches!(s, Status::CharacterNotAdmitted { .. })
+    })
+    .await;
+    map_b.set_switch(BEE, false).await.unwrap();
+    eventually("A to forget B", || async {
+        !map_a.known_peers().contains(&addr_b)
+    })
+    .await;
+    assert!(!map_b.admits(BEE));
+    (a, map_a, b, map_b)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_member_taken_off_the_acl_learns_it_was_let_back_in_within_one_fetch_and_switches_on() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = taken_off_the_acl(&network, &dirs).await;
+    let addr_a = address(&map_a).await;
+
+    // A manager lets BEE back in; nothing reaches B until it fetches.
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    tokio::time::sleep(ROLES_FETCH_INTERVAL + REDIAL_INTERVAL).await;
+    assert!(map_b.admits(BEE), "B fetched the new ACL");
+
+    map_b.set_switch(BEE, true).await.unwrap();
+    wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
+    converge(&[&map_a, &map_b]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn fetching_snapshots_syncs_nothing_and_leaves_no_trace_on_the_peer() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = taken_off_the_acl(&network, &dirs).await;
+    let addr_b = address(&map_b).await;
+    tokio::time::sleep(ROLES_FETCH_INTERVAL + REDIAL_INTERVAL).await;
+    let before = map_json(&dirs, "a");
+    let (dials_a, dials_b) = (a.transport.dials(), b.transport.dials());
+    add_system(&map_a, 31000002).await;
+
+    tokio::time::sleep(ROLES_FETCH_INTERVAL * 3).await;
+    // B dialed A only on the slow schedule, to fetch.
+    let fetches = b.transport.dials() - dials_b;
+    assert!((2..=4).contains(&fetches), "{fetches} fetches");
+    assert_eq!(a.transport.dials(), dials_a, "A never dialed B");
+    assert_eq!(systems(&map_b).await, [31000001], "nothing synced");
+    // A never took B back as a known or dropped peer, and wrote nothing.
+    assert!(!map_a.known_peers().contains(&addr_b));
+    assert!(map_a.dropped_peers().is_empty());
+    assert!(!map_a.peers().contains_key(&addr_b), "{:?}", map_a.peers());
+    assert_eq!(map_json(&dirs, "a"), before);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn in_a_map_without_an_owner_key_a_member_with_no_character_switched_on_never_dials() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = old_gated_map(&network, &dirs).await;
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+
+    map_b.set_switch(BEE, false).await.unwrap();
+    let dials = b.transport.dials();
+    tokio::time::sleep(ROLES_FETCH_INTERVAL * 3).await;
+    assert_eq!(b.transport.dials(), dials);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }

@@ -10,11 +10,13 @@
 //! (`presence`), EVE-Scout's feed (`eve_scout`), signature prompts (`prompts`), and sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`).
 
+mod acl;
 mod characters;
 mod edits;
 mod eve_scout;
 mod gate;
 mod names;
+mod ownership;
 mod paste;
 mod presence;
 mod prompts;
@@ -772,7 +774,15 @@ impl<S: Sink> Shared<S> {
         let id = member.map_id();
         let mut model = self.model();
         let name = state.meta.name.to_string();
+        let roster_was = model.maps.get(&id).map(|m| m.roster.clone());
+        let new_roster = roster_was.as_ref() != Some(&state.roster);
         let only_roster = self.keep_map(&mut model, id, state);
+        // The Network menu names the owner and managers by their
+        // characters on the roster (ADR 0018), and the owner's controls
+        // name members the same way.
+        if new_roster && model.active == Some(id) && member.owner_key().is_some() {
+            self.sink.emit(&self.peers_topic(&model));
+        }
         let arrived = model.waiting.remove(&id);
         if arrived || model.names.get(&id) != Some(&name) {
             model.names.insert(id, name);
@@ -851,6 +861,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                 Ok(
                     status @ (Status::PeerDropped { .. }
                     | Status::CharacterNotAllowed { .. }
+                    | Status::CharacterNotAdmitted { .. }
                     | Status::EsiUnreachableInGrace { .. }),
                 ) => {
                     shared.gate_status(&member, &status).await;

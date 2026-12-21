@@ -76,6 +76,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::create_gated_map,
             commands::resolve_policy_name,
             commands::policy_suggestions,
+            commands::resolve_acl_character,
+            commands::edit_acl,
             commands::rename_map,
             commands::set_eve_scout_import,
             commands::open_eve_scout,
@@ -138,6 +140,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::preview_invite,
             commands::join_map,
             commands::leave_map,
+            commands::leave_map_anyway,
+            commands::add_manager,
+            commands::remove_manager,
+            commands::hand_over_ownership,
+            commands::decline_previous_owner,
         ])
         .events(tauri_specta::collect_events![
             topic::Installation,

@@ -95,6 +95,32 @@ pub async fn preview_invite(
     shell.preview_invite(invite).await
 }
 
+/// The character EVE calls `name` exactly, with its corporation and
+/// whether it is in gated map `map_id`'s access policy: what adding it to
+/// the ACL asks to confirm. Fails with `InvalidArgument` if no character
+/// has that name, `EsiUnreachable` if ESI can't be asked.
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_acl_character(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    name: String,
+) -> Result<topic::CharacterCheck, CommandError> {
+    shell.resolve_acl_character(map_id, name).await
+}
+
+/// Makes one change to gated map `map_id`'s ACL, as its owner or a
+/// manager, and sends the newly signed ACL to every peer (ADR 0018).
+#[tauri::command]
+#[specta::specta]
+pub async fn edit_acl(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    edit: topic::UiAclEdit,
+) -> Result<topic::AclEditOutcome, CommandError> {
+    shell.edit_acl(map_id, edit).await
+}
+
 /// Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes).
 #[tauri::command]
 #[specta::specta]
@@ -855,9 +881,71 @@ pub async fn join_map(shell: AppShell<'_>, invite: String) -> Result<UiMapId, Co
 }
 
 /// Leaves `map_id` and deletes it here; another map becomes active. The UI
-/// asks the user first.
+/// asks the user first. The owner of a gated map is asked again (see
+/// [`topic::LeaveOutcome`]).
 #[tauri::command]
 #[specta::specta]
-pub async fn leave_map(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
+pub async fn leave_map(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+) -> Result<topic::LeaveOutcome, CommandError> {
     shell.leave_map(map_id).await
+}
+
+/// Leaves `map_id` though this member owns it, once the user has said yes
+/// to [`topic::LeaveOutcome::NeedsOwnerConfirmation`].
+#[tauri::command]
+#[specta::specta]
+pub async fn leave_map_anyway(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+) -> Result<topic::LeaveOutcome, CommandError> {
+    shell.leave_map_anyway(map_id).await
+}
+
+/// Makes the member with signing key `key` (from the `active_map_peers`
+/// topic's `ownership`) a manager of the gated map `map_id`, as its owner.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_manager(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    key: String,
+) -> Result<(), CommandError> {
+    shell.add_manager(map_id, key).await
+}
+
+/// Takes the manager with signing key `key` off the gated map `map_id`'s
+/// managers, as its owner.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_manager(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    key: String,
+) -> Result<(), CommandError> {
+    shell.remove_manager(map_id, key).await
+}
+
+/// Hands ownership of the gated map `map_id` over to the manager with
+/// signing key `key`. The UI asks the user first.
+#[tauri::command]
+#[specta::specta]
+pub async fn hand_over_ownership(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    key: String,
+) -> Result<(), CommandError> {
+    shell.hand_over_ownership(map_id, key).await
+}
+
+/// Doesn't make the previous owner of the gated map `map_id` a manager,
+/// as its new owner.
+#[tauri::command]
+#[specta::specta]
+pub async fn decline_previous_owner(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+) -> Result<(), CommandError> {
+    shell.decline_previous_owner(map_id).await
 }

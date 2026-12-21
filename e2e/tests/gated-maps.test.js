@@ -21,6 +21,8 @@ import {
   copyInvite,
   createGatedMap,
   gateCharacters,
+  gatedMapWithArr,
+  joinWith,
   logIn,
   lookUpName,
   mapSwitch,
@@ -55,33 +57,6 @@ const MAP = "Gated chain";
 /** The words shown wherever a gated map is created or joined. */
 const ANONYMITY =
   /Every character you switch on for a gated map is shown to all its members and checked against these corps and alliances\./;
-
-/**
- * A creates gated map `MAP` for Hole Dwellers with Jita on it, logs ARR in
- * and switches it on with its gate login, and returns an invite.
- */
-async function gatedMapWithArr(a) {
-  const browser = a.browser;
-  await createGatedMap(browser, MAP, [DWELLERS.name]);
-  await waitForSwitcher(browser, [MAP], MAP);
-  await addHome(browser, "Jita", JITA);
-  await logIn(a, ARR);
-  await switchOnWithGateLogin(a, ARR, MAP);
-  await closeCharacters(browser);
-  await waitForTor(browser);
-  return copyInvite(a);
-}
-
-/** B pastes `invite` into the join dialog and joins; the map waits to arrive. */
-async function joinWith(b, invite) {
-  const browser = b.browser;
-  await waitForTor(browser);
-  const dialog = await openJoin(browser);
-  await (await dialog.$("textarea")).setValue(invite);
-  await (await dialog.$("button=Join")).click();
-  await dialog.waitForExist({ reverse: true });
-  await (await browser.$(`h1=Waiting for “${MAP}” to arrive`)).waitForDisplayed();
-}
 
 appTest(
   "a gated map is created from the keyboard with the policy picker, choosing between a corp and an alliance of one name",
@@ -187,7 +162,7 @@ sharedTest(
   async (a, b) => {
     const [ba, bb] = [a.browser, b.browser];
     await setUpEve(a);
-    const invite = await gatedMapWithArr(a);
+    const invite = await gatedMapWithArr(a, MAP);
 
     // B has an ungated map of its own too, which its characters go on in.
     await createMap(bb, "Home");
@@ -277,10 +252,10 @@ sharedTest(
   async (a, b) => {
     const bb = b.browser;
     await setUpEve(a);
-    const invite = await gatedMapWithArr(a);
+    const invite = await gatedMapWithArr(a, MAP);
 
     // B joins, then logs in SCOUT, which can't be switched on.
-    await joinWith(b, invite);
+    await joinWith(b, invite, MAP);
     await logIn(b, SCOUT);
     await closeCharacters(bb);
 
@@ -301,8 +276,8 @@ sharedTest(
   async (a, b) => {
     const [ba, bb] = [a.browser, b.browser];
     await setUpEve(a);
-    const invite = await gatedMapWithArr(a);
-    await joinWith(b, invite);
+    const invite = await gatedMapWithArr(a, MAP);
+    await joinWith(b, invite, MAP);
     await logIn(b, BEE);
     await switchOnWithGateLogin(b, BEE, MAP);
     await closeCharacters(bb);
@@ -350,8 +325,8 @@ sharedTest(
   async (a, b) => {
     const [ba, bb] = [a.browser, b.browser];
     await setUpEve(a);
-    const invite = await gatedMapWithArr(a);
-    await joinWith(b, invite);
+    const invite = await gatedMapWithArr(a, MAP);
+    await joinWith(b, invite, MAP);
     await logIn(b, BEE);
     // B's gate tokens are renewed within seconds, so a revocation shows soon.
     await b.eve.setAccessTokenLifetime(40);

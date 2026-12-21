@@ -30,6 +30,7 @@ fn joined_record(n: u8) -> MapRecord {
         known_peers: vec![PEER_A.to_owned()],
         policy: None,
         gate_drops: Default::default(),
+        roles: None,
     }
 }
 

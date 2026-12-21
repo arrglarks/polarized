@@ -14,3 +14,7 @@ Every member of a map can read and edit all of it. There are no read-only member
 - The invite format must leave room for an admin public key later, via its version field. Until such a key exists, the first move to a new map has to be confirmed by members out of band, because a spy still in the map could otherwise send a fake one.
 - Each member writes under its own Automerge **actor ID**. It is random, created once per member (one installation's place in one map), stored locally and never reused across maps, so actor IDs can't link maps (see ADR 0003). `core` takes the actor ID from its caller and never derives it from anything machine-wide. Authorship is unsigned: it lets a group spot a vandal but proves nothing.
 - Vandalism has no undo, moderation or blocklist in M0–M2. Recovery uses the revocation mechanism: move to a new map ID and secret, seeded from the map's state as it was before the vandal's changes, using `heads()` and reading state at given heads (ADR 0002).
+
+## Amendment: gated maps have an owner and managers who sign the ACL (ADR 0018)
+
+A gated map now has an **owner** and **managers**, each holding a signing key for the map, and only they can change its ACL ([#393](https://github.com/arrglarks/polarized/issues/393)). These are the "admin-signed control actions" deferred above, brought forward for the ACL alone. Everything else here still holds: every member can read and edit the whole map, edits are unsigned, and there is no read-only role. See ADR 0018.

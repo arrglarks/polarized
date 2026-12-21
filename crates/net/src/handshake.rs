@@ -4,6 +4,9 @@
 //! D→L  Hello { proto_version, map_id, nonce_D, dialer_onion, dialed_onion }
 //! L→D  Challenge { nonce_L, proof_L }          (or Unsupported { min, max })
 //! D→L  Proof { proof_D }
+//! L→D  Roles(ShownRoles { own, entries })       (v3 only)
+//! D→L  Roles(ShownRoles { own, entries })       (v3 only)
+//!      | Fetch(ShownRoles { own, entries })      (v3 only; ends here)
 //! L→D  Gate { tokens }                          (gated maps only)
 //! D→L  Gate { tokens } | Refuse(Gate(reason))   (gated maps only)
 //! D→L  Doc { epoch: Option<Epoch> }
@@ -19,7 +22,26 @@
 //! access policy into the key: `info = "polarized/handshake/v2/gated" ‖
 //! policy bytes`, with the role labels `polarized/handshake/v2/gated/…`. So
 //! members holding different policies fail the proofs. A listener answers
-//! the other version with `Unsupported`. The listener proves first, and the epoch is only
+//! the other version with `Unsupported`.
+//!
+//! A gated map with an owner key (ADR 0018) speaks [`ACL_PROTO_VERSION`]
+//! and binds the founding owner's public key into the key too: `info =
+//! "polarized/handshake/v3/acl" ‖ policy bytes ‖ owner key`, with the role
+//! labels `polarized/handshake/v3/acl/…`. So members holding different owner
+//! keys fail the proofs, and a v2 and a v3 member never talk. Right after
+//! both proofs, before the gate tokens, each side shows the other the signed
+//! snapshots it holds and a binding of its own signing key to the address
+//! it connected with (`Roles`, the listener first), and hands the peer's to
+//! its [`GateStep`] to keep: so the gate step checks against the merged
+//! ACL. `Roles` frames are capped at [`MAX_ROLES_FRAME`] bytes.
+//!
+//! A member with no character switched on dials only to fetch snapshots
+//! ([`fetch_roles`]): it answers the listener's `Roles` with `Fetch`, which
+//! carries the same, and both sides end there, before any gate token. The
+//! listener reports [`HandshakeError::Fetched`]: not a refusal, and not a
+//! failure it backs off from.
+//!
+//! The listener proves first, and the epoch is only
 //! exchanged after both proofs. Frames use the same `u32` length prefix as
 //! [`PeerMsg`](crate::PeerMsg)s, capped at [`MAX_HANDSHAKE_FRAME`] bytes.
 //!
@@ -40,7 +62,9 @@ use std::time::Duration;
 
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
-use polarized_core::{AccessPolicy, Epoch, MapId};
+use polarized_core::{
+    AccessPolicy, Epoch, MapId, MemberBinding, RoleSnapshots, SigningKey, SigningPublicKey,
+};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
@@ -55,6 +79,9 @@ pub const PROTO_VERSION: u32 = 1;
 /// The protocol version of gated maps (ADR 0014), which go with invite v2.
 /// Revocation takes a later version.
 pub const GATED_PROTO_VERSION: u32 = 2;
+/// The protocol version of gated maps with an owner key (ADR 0018), which
+/// go with invite v3.
+pub const ACL_PROTO_VERSION: u32 = 3;
 /// The whole handshake must finish within this, on both sides.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The largest frame body before `Accept`, except for `Gate` frames.
@@ -67,6 +94,16 @@ pub const MAX_GATE_CHARACTERS: usize = 32;
 /// Each token takes its bytes plus a 2-byte length; the message tag and the
 /// list's length take at most 16 more.
 pub const MAX_GATE_FRAME: usize = 16 + MAX_GATE_CHARACTERS * (2 + MAX_GATE_TOKEN_BYTES);
+/// The largest `Roles` frame body: the message tag, the sender's binding
+/// and every entry [`RoleSnapshots`] keeps at most, each entry and list
+/// with a varint length of at most 3 bytes. About 1.2 MB, almost all of it
+/// a full ACL from the owner and each of 100 managers.
+pub const MAX_ROLES_FRAME: usize = 1
+    + 3
+    + MemberBinding::BYTES
+    + 3
+    + 3 * RoleSnapshots::MAX_ENTRIES
+    + RoleSnapshots::MAX_ENTRIES_BYTES;
 /// Handshakes a [`Gatekeeper`] runs at once before turning new ones away.
 pub const MAX_PENDING_HANDSHAKES: usize = 8;
 /// Consecutive failed handshakes a [`Gatekeeper`] allows before backing off.
@@ -82,6 +119,9 @@ const DIALER_LABEL: &[u8] = b"polarized/handshake/v1/dialer";
 const GATED_HKDF_INFO: &[u8] = b"polarized/handshake/v2/gated";
 const GATED_LISTENER_LABEL: &[u8] = b"polarized/handshake/v2/gated/listener";
 const GATED_DIALER_LABEL: &[u8] = b"polarized/handshake/v2/gated/dialer";
+const ACL_HKDF_INFO: &[u8] = b"polarized/handshake/v3/acl";
+const ACL_LISTENER_LABEL: &[u8] = b"polarized/handshake/v3/acl/listener";
+const ACL_DIALER_LABEL: &[u8] = b"polarized/handshake/v3/acl/dialer";
 
 type Nonce = [u8; 32];
 type Proof = [u8; 32];
@@ -103,6 +143,17 @@ enum ListenerMsg {
     Accept { epoch: Epoch },
     Refuse(RefuseReason),
     Gate { tokens: Vec<String> },
+    Roles(ShownRoles),
+}
+
+/// What each side shows of the roles in the handshake (ADR 0018): its own
+/// binding of its signing key to its address, and every snapshot it keeps.
+#[derive(Debug, Serialize, Deserialize)]
+struct ShownRoles {
+    /// A [`MemberBinding`] in its canonical byte form.
+    own: Vec<u8>,
+    /// Each as `polarized_core::Snapshot::to_bytes` gives it.
+    entries: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -118,6 +169,10 @@ enum DialerMsg {
     },
     /// Only ever `Gate(reason)`.
     Refuse(RefuseReason),
+    Roles(ShownRoles),
+    /// `Roles` from a dialer that only fetches snapshots: the handshake
+    /// ends after it.
+    Fetch(ShownRoles),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -141,6 +196,9 @@ pub enum GateReason {
     /// Some character couldn't be checked because ESI or CCP's keys couldn't
     /// be reached, and no recent check applied.
     Unverifiable,
+    /// The map's ACL is on and lists none of the characters (ADR 0018).
+    /// Last, so the variants before it keep their wire indices.
+    NotAdmitted,
 }
 
 impl fmt::Display for GateReason {
@@ -149,6 +207,7 @@ impl fmt::Display for GateReason {
             GateReason::BadToken => "no gate token verified",
             GateReason::NotAllowed => "no character is in an allowed corporation or alliance",
             GateReason::Unverifiable => "the characters couldn't be checked with EVE's servers",
+            GateReason::NotAdmitted => "no character is on the map's ACL",
         })
     }
 }
@@ -165,6 +224,21 @@ pub trait GateStep: Send {
     /// Checks the peer's gate tokens: the IDs of the characters that pass,
     /// or why none does.
     fn check(&mut self, tokens: Vec<String>) -> BoxFuture<'_, Result<Vec<u64>, GateReason>>;
+
+    /// In a map with an owner key (ADR 0018), the signed snapshots this
+    /// member shows the peer. `None` shows none.
+    fn snapshots(&mut self) -> BoxFuture<'_, Option<RoleSnapshots>> {
+        Box::pin(async { None })
+    }
+
+    /// In a map with an owner key, the peer's snapshots, to keep the latest
+    /// valid of each. They include the binding the peer presented for
+    /// itself, already checked against the address it connected with.
+    /// Called before [`check`](Self::check), so the check sees them.
+    fn take_snapshots(&mut self, theirs: RoleSnapshots) -> BoxFuture<'_, ()> {
+        let _ = theirs;
+        Box::pin(async {})
+    }
 }
 
 /// The gate step of a gated member that was given none: it has no tokens
@@ -193,6 +267,9 @@ pub struct Membership {
     key: [u8; 32],
     proto_version: u32,
     onion_addr: OnionAddr,
+    /// In a map with an owner key, that key and this member's binding of
+    /// its own signing key to `onion_addr`.
+    roles: Option<(SigningPublicKey, MemberBinding)>,
 }
 
 impl fmt::Debug for Membership {
@@ -213,6 +290,7 @@ impl Membership {
             key: derive_key(map_id, secret, &[HKDF_INFO]),
             proto_version: PROTO_VERSION,
             onion_addr,
+            roles: None,
         }
     }
 
@@ -229,46 +307,115 @@ impl Membership {
             key: derive_key(map_id, secret, &[GATED_HKDF_INFO, &policy.to_bytes()]),
             proto_version: GATED_PROTO_VERSION,
             onion_addr,
+            roles: None,
         }
     }
 
-    /// [`Membership::gated`] if `policy` is `Some`, else [`Membership::new`].
+    /// A member of a gated map with `policy` founded by `founding_owner`
+    /// (ADR 0018): [`ACL_PROTO_VERSION`] and a key that binds the policy and
+    /// the owner key. `signing_key` is this member's own signing key for the
+    /// map; only its binding to `onion_addr` is kept.
+    pub fn with_roles(
+        map_id: MapId,
+        secret: &MapSecret,
+        policy: &AccessPolicy,
+        founding_owner: SigningPublicKey,
+        signing_key: &SigningKey,
+        onion_addr: OnionAddr,
+    ) -> Self {
+        let info = [
+            ACL_HKDF_INFO,
+            &policy.to_bytes(),
+            &founding_owner.to_bytes(),
+        ];
+        let binding = MemberBinding::sign(signing_key, map_id, onion_addr.public_key());
+        Membership {
+            map_id,
+            key: derive_key(map_id, secret, &info),
+            proto_version: ACL_PROTO_VERSION,
+            onion_addr,
+            roles: Some((founding_owner, binding)),
+        }
+    }
+
+    /// [`Membership::with_roles`] if `policy` and `keys` (the founding owner
+    /// and this member's signing key) are `Some`, [`Membership::gated`] if
+    /// only `policy` is, else [`Membership::new`].
     pub fn for_map(
         map_id: MapId,
         secret: &MapSecret,
         policy: Option<&AccessPolicy>,
+        keys: Option<(SigningPublicKey, &SigningKey)>,
         onion_addr: OnionAddr,
     ) -> Self {
-        match policy {
-            Some(policy) => Self::gated(map_id, secret, policy, onion_addr),
-            None => Self::new(map_id, secret, onion_addr),
+        match (policy, keys) {
+            (Some(policy), Some((owner, key))) => {
+                Self::with_roles(map_id, secret, policy, owner, key, onion_addr)
+            }
+            (Some(policy), None) => Self::gated(map_id, secret, policy, onion_addr),
+            (None, _) => Self::new(map_id, secret, onion_addr),
         }
     }
 
-    /// The protocol version this member speaks: [`GATED_PROTO_VERSION`] for
-    /// a gated map, else [`PROTO_VERSION`].
+    /// The protocol version this member speaks: [`ACL_PROTO_VERSION`] for a
+    /// gated map with an owner key, [`GATED_PROTO_VERSION`] for one
+    /// without, else [`PROTO_VERSION`].
     pub fn proto_version(&self) -> u32 {
         self.proto_version
     }
 
+    /// The founding owner's key, in a gated map with one.
+    pub fn owner_key(&self) -> Option<SigningPublicKey> {
+        self.roles.as_ref().map(|(owner, _)| *owner)
+    }
+
     fn is_gated(&self) -> bool {
-        self.proto_version == GATED_PROTO_VERSION
+        self.proto_version != PROTO_VERSION
     }
 
     fn listener_label(&self) -> &'static [u8] {
-        if self.is_gated() {
-            GATED_LISTENER_LABEL
-        } else {
-            LISTENER_LABEL
+        match self.proto_version {
+            ACL_PROTO_VERSION => ACL_LISTENER_LABEL,
+            GATED_PROTO_VERSION => GATED_LISTENER_LABEL,
+            _ => LISTENER_LABEL,
         }
     }
 
     fn dialer_label(&self) -> &'static [u8] {
-        if self.is_gated() {
-            GATED_DIALER_LABEL
-        } else {
-            DIALER_LABEL
+        match self.proto_version {
+            ACL_PROTO_VERSION => ACL_DIALER_LABEL,
+            GATED_PROTO_VERSION => GATED_DIALER_LABEL,
+            _ => DIALER_LABEL,
         }
+    }
+
+    /// The `Roles` message this member sends, given what its gate step
+    /// shows.
+    fn roles(&self, shown: Option<RoleSnapshots>) -> ShownRoles {
+        let own = self
+            .roles
+            .as_ref()
+            .map(|(_, b)| b.to_bytes())
+            .unwrap_or_default();
+        let entries = shown.map(|s| s.to_entries()).unwrap_or_default();
+        ShownRoles { own, entries }
+    }
+
+    /// Reads a peer's `Roles`: its entries, plus its own binding, which must
+    /// be for this map and for `peer`, the address it connected with.
+    fn their_roles(
+        &self,
+        peer: &OnionAddr,
+        shown: &ShownRoles,
+    ) -> Result<RoleSnapshots, HandshakeError> {
+        let (owner, _) = self.roles.as_ref().ok_or_else(unexpected)?;
+        let binding = MemberBinding::from_bytes(&shown.own).map_err(|_| unexpected())?;
+        if binding.map_id() != self.map_id || binding.onion_key() != peer.public_key() {
+            return Err(unexpected());
+        }
+        let own = polarized_core::Snapshot::Binding(binding).to_bytes();
+        let entries = (shown.entries.iter().map(Vec::as_slice)).chain([own.as_slice()]);
+        Ok(RoleSnapshots::from_entries(self.map_id, *owner, entries))
     }
 
     pub fn map_id(&self) -> MapId {
@@ -382,6 +529,10 @@ pub enum HandshakeError {
     Unsupported { min: u32, max: u32 },
     /// Both proved membership, but won't sync.
     Refused { peer: OnionAddr, refusal: Refusal },
+    /// The dialer only fetched the signed snapshots (ADR 0018): it has no
+    /// character switched on. Both sides took each other's; nothing else
+    /// happened.
+    Fetched { peer: OnionAddr },
 }
 
 impl fmt::Display for HandshakeError {
@@ -410,6 +561,7 @@ impl fmt::Display for HandshakeError {
                 }
                 Refusal::NoGateToken => f.write_str("we had no gate token to show"),
             },
+            HandshakeError::Fetched { .. } => f.write_str("the peer only fetched snapshots"),
         }
     }
 }
@@ -508,6 +660,29 @@ async fn own_tokens(
     Ok(tokens)
 }
 
+/// Sends one message after both proofs, refusing one over `max` bytes.
+async fn send_capped<S, T>(s: &mut S, msg: &T, max: usize) -> Result<(), HandshakeError>
+where
+    S: AsyncWrite + Unpin,
+    T: Serialize,
+{
+    let body = postcard::to_allocvec(msg).map_err(|_| unexpected())?;
+    if body.len() > max {
+        let len = body.len();
+        return Err(FrameError::TooLarge { len, max }.into());
+    }
+    Ok(write_frame(s, &body).await?)
+}
+
+/// Reads a `Roles` message: only after both proofs.
+async fn read_roles_msg<S, T>(s: &mut S) -> Result<T, HandshakeError>
+where
+    S: AsyncRead + Unpin,
+    T: for<'de> Deserialize<'de>,
+{
+    Ok(decode_exact(&read_body(s, MAX_ROLES_FRAME).await?)?)
+}
+
 /// Sends this member's gate tokens. More than [`MAX_GATE_CHARACTERS`]
 /// tokens, or a frame over [`MAX_GATE_FRAME`], fails the handshake rather
 /// than leave any token out.
@@ -524,12 +699,7 @@ where
         let (len, max) = (tokens.len(), MAX_GATE_CHARACTERS);
         return Err(FrameError::TooLarge { len, max }.into());
     }
-    let body = postcard::to_allocvec(&msg(tokens)).map_err(|_| unexpected())?;
-    if body.len() > MAX_GATE_FRAME {
-        let (len, max) = (body.len(), MAX_GATE_FRAME);
-        return Err(FrameError::TooLarge { len, max }.into());
-    }
-    Ok(write_frame(s, &body).await?)
+    send_capped(s, &msg(tokens), MAX_GATE_FRAME).await
 }
 
 /// Runs the dialer's side of the handshake on a stream to `peer`, within
@@ -562,18 +732,59 @@ pub async fn dial_gated<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    tokio::time::timeout(HANDSHAKE_TIMEOUT, dial_inner(stream, me, peer, epoch, gate))
-        .await
-        .unwrap_or(Err(HandshakeError::TimedOut))
+    let dialing = dial_inner(stream, me, peer, Dialing::Sync(epoch), gate);
+    match tokio::time::timeout(HANDSHAKE_TIMEOUT, dialing).await {
+        Ok(Ok(Some(accepted))) => Ok(accepted),
+        Ok(Ok(None)) => Err(unexpected()),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err(HandshakeError::TimedOut),
+    }
 }
 
+/// Dials `peer` only to swap signed snapshots (ADR 0018), within
+/// [`HANDSHAKE_TIMEOUT`]: for a member of a map with an owner key that has
+/// no character switched on, so shows no gate token and doesn't sync, but
+/// must still learn of a new ACL. `gate` shows this member's snapshots and
+/// takes the peer's. Fails at once for a membership without an owner key.
+pub async fn fetch_roles<S>(
+    stream: S,
+    me: &Membership,
+    peer: &OnionAddr,
+    gate: &mut dyn GateStep,
+) -> Result<(), HandshakeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if me.roles.is_none() {
+        return Err(unexpected());
+    }
+    let fetching = dial_inner(stream, me, peer, Dialing::Fetch, gate);
+    match tokio::time::timeout(HANDSHAKE_TIMEOUT, fetching).await {
+        Ok(Ok(None)) => Ok(()),
+        Ok(Ok(Some(_))) => Err(unexpected()),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err(HandshakeError::TimedOut),
+    }
+}
+
+/// What the dialer dials for.
+#[derive(Debug, Clone, Copy)]
+enum Dialing {
+    /// To sync the document it has at `epoch`, `None` for a joiner with an
+    /// empty one.
+    Sync(Option<Epoch>),
+    /// Only to swap signed snapshots: ends with `None` after them.
+    Fetch,
+}
+
+/// The dialer's side.
 async fn dial_inner<S>(
     mut stream: S,
     me: &Membership,
     peer: &OnionAddr,
-    epoch: Option<Epoch>,
+    dialing: Dialing,
     gate: &mut dyn GateStep,
-) -> Result<Accepted<S>, HandshakeError>
+) -> Result<Option<Accepted<S>>, HandshakeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -603,6 +814,23 @@ where
     let proof = me.prove(me.dialer_label(), &transcript(me, &hello, &nonce_l));
     send(&mut stream, &DialerMsg::Proof { proof }).await?;
 
+    if me.roles.is_some() {
+        // The listener only sends this once it has checked our proof.
+        let ListenerMsg::Roles(shown) = read_roles_msg(&mut stream).await? else {
+            return Err(unexpected());
+        };
+        let theirs = me.their_roles(peer, &shown)?;
+        let ours = me.roles(gate.snapshots().await);
+        let msg = match dialing {
+            Dialing::Sync(_) => DialerMsg::Roles(ours),
+            Dialing::Fetch => DialerMsg::Fetch(ours),
+        };
+        send_capped(&mut stream, &msg, MAX_ROLES_FRAME).await?;
+        gate.take_snapshots(theirs).await;
+    }
+    let Dialing::Sync(epoch) = dialing else {
+        return Ok(None);
+    };
     let mut passing = Vec::new();
     if me.is_gated() {
         // The listener only sends this once it has checked our proof.
@@ -630,12 +858,12 @@ where
             if epoch.is_some_and(|ours| ours != agreed) {
                 return Err(unexpected());
             }
-            return Ok(Accepted {
+            return Ok(Some(Accepted {
                 stream,
                 peer: peer.clone(),
                 epoch: agreed,
                 passing,
-            });
+            }));
         }
         ListenerMsg::Refuse(RefuseReason::Gate(reason)) if me.is_gated() => {
             Refusal::GateRefusedUs(reason)
@@ -695,7 +923,7 @@ impl Admission {
     fn finish(self, outcome: &Result<impl Sized, HandshakeError>) {
         let mut state = lock(&self.0);
         match outcome {
-            Ok(_) | Err(HandshakeError::Refused { .. }) => {
+            Ok(_) | Err(HandshakeError::Refused { .. } | HandshakeError::Fetched { .. }) => {
                 state.failures = 0;
                 state.closed_until = None;
             }
@@ -840,6 +1068,20 @@ where
     }
     let peer = hello.dialer_onion;
 
+    if me.roles.is_some() {
+        let ours = ListenerMsg::Roles(me.roles(gate.snapshots().await));
+        send_capped(&mut stream, &ours, MAX_ROLES_FRAME).await?;
+        let (shown, fetch) = match read_roles_msg(&mut stream).await? {
+            DialerMsg::Roles(shown) => (shown, false),
+            DialerMsg::Fetch(shown) => (shown, true),
+            _ => return Err(unexpected()),
+        };
+        let theirs = me.their_roles(&peer, &shown)?;
+        gate.take_snapshots(theirs).await;
+        if fetch {
+            return Err(HandshakeError::Fetched { peer });
+        }
+    }
     let mut passing = Vec::new();
     if me.is_gated() {
         let tokens = own_tokens(gate, peer.clone()).await?;
@@ -956,6 +1198,55 @@ mod tests {
         let ungated = Membership::new(MAP, &MapSecret([2; 32]), addr);
         assert_eq!(ungated.proto_version(), PROTO_VERSION);
         assert_ne!(gated.key, ungated.key);
+    }
+
+    #[test]
+    fn an_acl_key_is_hkdf_with_the_policy_and_owner_key_after_the_v3_info() {
+        let policy = AccessPolicy::new(vec![98_000_001], vec![99_000_001]).unwrap();
+        let addr = OnionAddr::from_public_key([1; 32]);
+        let owner = SigningPublicKey::from_bytes([4; 32]);
+        let key = SigningKey::from_bytes([5; 32]);
+        let acl = Membership::with_roles(MAP, &MapSecret([2; 32]), &policy, owner, &key, addr);
+        let mut info = b"polarized/handshake/v3/acl".to_vec();
+        info.extend_from_slice(&[1, 0x05, 0xd7, 0x5c, 0x81, 1, 0x05, 0xe6, 0x9e, 0xc1]);
+        info.extend_from_slice(&[4; 32]);
+        let mut expected = [0u8; 32];
+        Hkdf::<Sha256>::new(Some(&[1; 16]), &[2; 32])
+            .expand(&info, &mut expected)
+            .unwrap();
+        assert_eq!(acl.key, expected);
+        assert_eq!(acl.proto_version(), ACL_PROTO_VERSION);
+        assert_eq!(acl.listener_label(), b"polarized/handshake/v3/acl/listener");
+        assert_eq!(acl.dialer_label(), b"polarized/handshake/v3/acl/dialer");
+    }
+
+    #[test]
+    fn a_peers_own_binding_must_be_for_this_map_and_the_address_it_connected_with() {
+        let policy = AccessPolicy::new(vec![98_000_001], vec![]).unwrap();
+        let owner = SigningKey::from_bytes([4; 32]);
+        let me = Membership::with_roles(
+            MAP,
+            &MapSecret([2; 32]),
+            &policy,
+            owner.public(),
+            &owner,
+            OnionAddr::from_public_key([1; 32]),
+        );
+        let peer = OnionAddr::from_public_key([9; 32]);
+        let theirs = SigningKey::from_bytes([6; 32]);
+        let good = MemberBinding::sign(&theirs, MAP, [9; 32]).to_bytes();
+        let shown = |own| ShownRoles {
+            own,
+            entries: Vec::new(),
+        };
+        let roles = me.their_roles(&peer, &shown(good)).unwrap();
+        assert_eq!(roles.address_of(theirs.public()), Some([9; 32]));
+
+        let elsewhere = MemberBinding::sign(&theirs, MAP, [8; 32]).to_bytes();
+        let other_map = MemberBinding::sign(&theirs, MapId([3; 16]), [9; 32]).to_bytes();
+        for bad in [elsewhere, other_map, Vec::new()] {
+            assert!(me.their_roles(&peer, &shown(bad)).is_err());
+        }
     }
 
     /// Someone holding a gated invite stripped back to v1 has the v1 key.

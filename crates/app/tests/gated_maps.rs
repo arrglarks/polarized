@@ -562,6 +562,41 @@ async fn your_character_that_left_the_allowed_corps_is_switched_off_with_a_notic
 }
 
 #[tokio::test]
+async fn your_character_taken_off_the_acl_is_switched_off_with_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, map) = night_ops_with_two_characters(&setup, dir.path()).await;
+
+    shell.report_status(&map, Status::CharacterNotAdmitted { character_id: BEE });
+    wait_for_notice(
+        &shell,
+        &Notice::RemovedFromAcl {
+            map_id: map.clone(),
+            map: "Night Ops".into(),
+            character: "Bee Scout".into(),
+            last: false,
+        },
+    )
+    .await;
+    assert!(!is_on(&shell, BEE, &map));
+    assert!(is_on(&shell, ARR, &map), "ARR is still on the ACL");
+
+    // The last one: disconnected, with the local copy kept.
+    shell.report_status(&map, Status::CharacterNotAdmitted { character_id: ARR });
+    wait_for_notice(
+        &shell,
+        &Notice::RemovedFromAcl {
+            map_id: map.clone(),
+            map: "Night Ops".into(),
+            character: "Arr Glarks".into(),
+            last: true,
+        },
+    )
+    .await;
+    assert!(!is_on(&shell, ARR, &map));
+}
+
+#[tokio::test]
 async fn a_peer_dropped_and_esi_unreachable_within_the_grace_period_each_give_a_notice() {
     let dir = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;

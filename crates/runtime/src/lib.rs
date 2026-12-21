@@ -101,7 +101,26 @@
 //! the cache. A peer none of whose characters pass is refused
 //! ([`RefusalReason::OurCharactersRefused`] on its side,
 //! [`RefusalReason::TheirCharactersRefused`] on ours) and never becomes a
-//! known peer. Before `Accept`, only the affiliation cache is written.
+//! known peer. Before `Accept`, only the affiliation cache and, in a map
+//! with an owner key, the peer's signed snapshots are written: those come
+//! before the gate step, and each is checked against the owner key the map
+//! was created or joined with.
+//!
+//! A gated map created from now on has an owner key (ADR 0018): its
+//! creator's signing key, carried in v3 invites and bound into the
+//! handshake key. Each member keeps the signed snapshots of the owner,
+//! managers and ACL in `map.json`, shows them to every peer in the
+//! handshake, and sends each change to every connected peer (see
+//! [`Member::insert_snapshots`], [`Member::edit_acl`], [`Member::roles`]).
+//! While the ACL in force is on, the gate also needs a character to be on
+//! it ([`Member::admits`]): one that isn't is refused as
+//! `GateReason::NotAdmitted` without an ESI lookup, and can't be switched
+//! on ([`MemberError::NotOnAcl`]). A new ACL drops the live peers'
+//! characters it leaves out at once, a peer left with none is dropped and
+//! forgotten (not redialed), and this member's own characters it leaves
+//! out are reported ([`Status::CharacterNotAdmitted`]) for the app to
+//! switch off. A gated map from before has no owner key and keeps
+//! speaking v2.
 //!
 //! During the session (ADR 0014), each side renews its tokens before
 //! they expire, and a character switched on or off with
@@ -111,7 +130,11 @@
 //! peer left with none is disconnected. A member with no gate character
 //! switched on (from the start, or once it switches off its last one) is
 //! disconnected from the map's peers: it neither dials nor accepts them
-//! until one is switched on again, and keeps its copy. A member none of
+//! until one is switched on again, and keeps its copy. In a map with an
+//! owner key it still dials its known peers every
+//! [`ROLES_FETCH_INTERVAL`], and at start, only to fetch their signed
+//! snapshots (ADR 0018), so it learns of an ACL that lets one of its
+//! characters back in. A member none of
 //! whose characters can get a gate token right now shows a peer none: it
 //! ends the handshake on its own side ([`RefusalReason::NoGateToken`]) and
 //! dials again as usual. A peer's
@@ -143,7 +166,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, ReadError};
+use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, ReadError, SigningKey};
 use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecret};
 use tokio::task::JoinHandle;
 
@@ -154,6 +177,7 @@ mod member;
 mod network;
 mod offline;
 mod presence;
+mod roles;
 mod roster;
 mod unix_millis;
 
@@ -169,26 +193,28 @@ pub use gate::{
     VerifiedToken,
 };
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
-pub use network::REDIAL_INTERVAL;
+pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
 pub use polarized_core::{
     AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
     EndFacts, EndNarrowing, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph,
     HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch, InvalidConnectionId,
     InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, Listings, MapId,
-    MapName, MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade, Narrowing,
-    PairFacts, PasteScope, Possible, Provenance, Removal, Removed, Repoint, Report, ReportWritten,
-    Resolved, Retire, Retirement, RosterEntry, ScanGroup, SigId, Signature, SignatureGroup,
-    SignatureKey, Size, Skip, SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp,
-    Unpinned, Wormhole, cascade_removal, cascade_removal_from, check_lead_to, claim_suggestions,
-    claimants, claimed_by, classify, conflict_cascade, conflict_losers, connection_size,
-    end_candidates, entry_of, estimate, eve_scout_actor, founded_in, founded_on, hole_type_class,
-    hole_type_matches, import_on, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates,
-    listed_as, looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
+    MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade,
+    Narrowing, Ownership, PairFacts, PasteScope, Possible, Provenance, Removal, Removed, Repoint,
+    Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry, ScanGroup,
+    SigId, Signature, SignatureGroup, SignatureKey, SigningPublicKey, Size, Skip, SkippedLine,
+    Space, SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, Wormhole, cascade_removal,
+    cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by, classify,
+    conflict_cascade, conflict_losers, connection_size, end_candidates, entry_of, estimate,
+    eve_scout_actor, founded_in, founded_on, hole_type_class, hole_type_matches, import_on,
+    is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, listed_as,
+    looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
     narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade,
     signature_cascade, signature_estimate, signature_expires_at, sparing_signatures,
     unknown_systems,
 };
+pub use polarized_core::{Acl, InvalidSnapshot};
 pub use polarized_net::{
     BoxFuture, BoxedStream, CharacterPresence, GateReason, Invite, InviteError, Listener, Location,
     MAX_GATE_CHARACTERS, MemoryNetwork, MemoryTransport, OnionAddr, Transport,
@@ -198,6 +224,7 @@ pub use presence::{
     MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
     PRESENCE_STALE_AFTER, PeerCharacter,
 };
+pub use roles::{AclEdit, SignError};
 
 /// How long [`Installation::shutdown`] waits for every map to stop.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -452,6 +479,11 @@ impl Installation {
         let map_id = MapId(random());
         let actor_id = ActorId(random::<16>().to_vec());
         let mut doc = MapDocument::create(map_id, name, actor_id.clone());
+        // A gated map's creator is its founding owner (ADR 0018).
+        let roles = policy.as_ref().map(|_| {
+            let key = SigningKey::generate();
+            roles::RolesShared::record(key.public(), &key)
+        });
         let record = MapRecord {
             map_id,
             epoch: Some(doc.id().epoch),
@@ -465,6 +497,7 @@ impl Installation {
             known_peers: Vec::new(),
             policy,
             gate_drops: Default::default(),
+            roles,
         };
         let snapshot = doc.save();
         let data_dir = dir.clone();
@@ -523,6 +556,10 @@ impl Installation {
                 .collect(),
             policy: invite.policy().cloned(),
             gate_drops: Default::default(),
+            // The joiner's own signing key for the map (ADR 0018).
+            roles: invite
+                .owner_key()
+                .map(|owner| roles::RolesShared::record(owner, &SigningKey::generate())),
         };
         let doc = member::not_yet_arrived(&record);
         let data_dir = dir.clone();
@@ -672,7 +709,13 @@ fn start(
     let map_dir = files.dir().to_owned();
     let (member, task) = member::spawn(doc, files, gate.recheck_timing());
     let gate = policy.map(|policy| {
-        gate::MapGate::new(gate.clone(), policy, map_dir, member.affiliation_cache())
+        gate::MapGate::new(
+            gate.clone(),
+            policy,
+            map_dir,
+            member.affiliation_cache(),
+            member.roles_changed(),
+        )
     });
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
     let roster = roster::keep_roster(member.clone(), Arc::downgrade(dir), closing_rx.clone());
@@ -893,6 +936,9 @@ pub enum MemberError {
     TooManyCharacters {
         max: usize,
     },
+    /// The gated map's ACL is on and doesn't list the character, so it
+    /// can't be switched on (ADR 0018). Nothing was written.
+    NotOnAcl,
 }
 
 fn too_many_characters(f: &mut fmt::Formatter<'_>, max: usize) -> fmt::Result {
@@ -910,6 +956,7 @@ impl fmt::Display for MemberError {
             Self::Read(e) => e.fmt(f),
             Self::Store(e) => write!(f, "the change couldn't be saved: {e}"),
             Self::TooManyCharacters { max } => too_many_characters(f, *max),
+            Self::NotOnAcl => f.write_str("not on this map's ACL; ask a manager to add it"),
         }
     }
 }
@@ -920,7 +967,7 @@ impl std::error::Error for MemberError {
             Self::Edit(e) => Some(e),
             Self::Read(e) => Some(e),
             Self::Store(e) => Some(e),
-            Self::Stopped | Self::TooManyCharacters { .. } => None,
+            Self::Stopped | Self::TooManyCharacters { .. } | Self::NotOnAcl => None,
         }
     }
 }

@@ -10,11 +10,16 @@
 //! A peer passes when at least one of its characters' tokens verifies and
 //! that character passes the access policy, through the map's
 //! [`AffiliationCache`]. Characters that fail are left out of the session.
+//! When the map's ACL is on (ADR 0018), a character must also be on it;
+//! one that isn't is never looked up, and fails as `NotAdmitted`.
 //! When none pass, the peer is refused with a [`GateReason`]:
 //! - `BadToken` if every token failed verification;
 //! - otherwise `Unverifiable` if any character failed only because ESI or
 //!   CCP's keys couldn't be reached and no grace applied;
-//! - otherwise `NotAllowed`.
+//! - otherwise `NotAdmitted` if every character that verified is off the
+//!   ACL;
+//! - otherwise `NotAllowed`: a character on the ACL (or with the ACL off)
+//!   is outside the access policy, so the ACL never widens access.
 //!
 //! During the session, each side sends a fresh token for
 //! each of its gate characters [`GATE_RENEW_BEFORE`] its `exp`, sends a
@@ -27,9 +32,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use polarized_core::AccessPolicy;
+use polarized_core::{AccessPolicy, RoleSnapshots};
 use polarized_net::{BoxFuture, GateReason, GateStep, MAX_GATE_TOKEN_BYTES};
 use polarized_store::StoreError;
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::affiliation::{
@@ -164,6 +170,9 @@ pub(crate) struct MapGate {
     /// The map's affiliation cache, opened on first use (and again after a
     /// failed open), shared with its member.
     cache: SharedCache,
+    /// The member's signed snapshots, for the ACL in force (ADR 0018);
+    /// `None` without an owner key.
+    roles: Option<watch::Receiver<RoleSnapshots>>,
 }
 
 impl MapGate {
@@ -172,20 +181,32 @@ impl MapGate {
         policy: AccessPolicy,
         map_dir: PathBuf,
         cache: SharedCache,
+        roles: Option<watch::Receiver<RoleSnapshots>>,
     ) -> Self {
         Self {
             services,
             policy,
             map_dir: Arc::new(map_dir),
             cache,
+            roles,
         }
     }
 
+    /// Whether the map's ACL, as it stands now, admits `character_id`
+    /// (see [`Member::admits`](crate::Member::admits)).
+    pub fn admits(&self, character_id: u64) -> bool {
+        self.roles
+            .as_ref()
+            .is_none_or(|roles| crate::roles::admits(&roles.borrow(), character_id))
+    }
+
     /// The gate step for one handshake, showing `characters` (this
-    /// member's switched-on characters).
-    pub fn peer(&self, characters: Vec<u64>) -> PeerGate {
+    /// member's switched-on characters). In a map with an owner key, it
+    /// shows `member`'s snapshots and keeps the peer's (ADR 0018).
+    pub fn peer(&self, characters: Vec<u64>, member: crate::Member) -> PeerGate {
         PeerGate {
             map: self.clone(),
+            member,
             checker: self.services.token_checker(),
             own: characters,
             own_expiry: BTreeMap::new(),
@@ -370,6 +391,8 @@ pub(crate) type Passing = Arc<std::sync::Mutex<BTreeSet<u64>>>;
 /// task re-checks the passing characters (#194).
 pub(crate) struct PeerGate {
     map: MapGate,
+    /// Whose signed snapshots it shows, and keeps the peer's.
+    member: crate::Member,
     checker: Box<dyn GateTokenCheck>,
     /// This member's characters shown to the peer.
     own: Vec<u64>,
@@ -471,14 +494,19 @@ impl PeerGate {
                 Err(e) => rejected.push(e),
             }
         }
-        let checked = if verified.is_empty() {
+        // Read after the peer's snapshots were merged (`take_snapshots`).
+        // A character off the ACL is never looked up (ADR 0018).
+        let (listed, unlisted): (Vec<u64>, Vec<u64>) =
+            verified.into_iter().partition(|&id| self.map.admits(id));
+        let mut checked = if listed.is_empty() {
             BTreeMap::new()
         } else {
             self.map
-                .check(&verified)
+                .check(&listed)
                 .await
                 .map_err(|_| GateReason::Unverifiable)?
         };
+        checked.extend(unlisted.into_iter().map(|id| (id, not_admitted())));
         self.last_check = LastCheck::of(&checked);
         let verdict = decide(&rejected, &checked);
         if let Ok(passing) = &verdict {
@@ -641,6 +669,14 @@ impl TheirCharacters {
             let verified = checker.check(&token).await.ok()?;
             let id = verified.character_id;
             let lapses = map.instant_of(verified.expires_at + GATE_TOKEN_SKEW);
+            if !map.admits(id) {
+                return Some(TokenChecked {
+                    id,
+                    token,
+                    lapses,
+                    checked: Some(not_admitted()),
+                });
+            }
             if lock(&passing).contains(&id) {
                 return Some(TokenChecked {
                     id,
@@ -845,8 +881,20 @@ fn decide(
         || checked.values().any(|c| c.verdict == Verdict::Unverifiable)
     {
         Err(GateReason::Unverifiable)
+    } else if checked.values().all(|c| c.verdict == Verdict::NotAdmitted) {
+        Err(GateReason::NotAdmitted)
     } else {
         Err(GateReason::NotAllowed)
+    }
+}
+
+/// The check of a character the map's ACL doesn't admit: it is never
+/// looked up (ADR 0018).
+pub(crate) fn not_admitted() -> Checked {
+    Checked {
+        verdict: Verdict::NotAdmitted,
+        affiliation: None,
+        in_grace: false,
     }
 }
 
@@ -864,6 +912,19 @@ impl GateStep for PeerGate {
             tokio::time::timeout(GATE_CHECK_TIMEOUT, self.check_tokens(tokens))
                 .await
                 .unwrap_or(Err(GateReason::Unverifiable))
+        })
+    }
+
+    fn snapshots(&mut self) -> BoxFuture<'_, Option<RoleSnapshots>> {
+        Box::pin(async move { self.member.role_snapshots() })
+    }
+
+    /// Before `Accept`, so before the peer is let in; safe, since each
+    /// snapshot is checked against the owner key the map was joined with.
+    fn take_snapshots(&mut self, theirs: RoleSnapshots) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            // A failed save is put right by the next change.
+            let _ = self.member.insert_snapshots(&theirs).await;
         })
     }
 }
@@ -925,5 +986,17 @@ mod tests {
             decide(&[TokenRejected::Bad], &checks),
             Err(GateReason::NotAllowed)
         );
+    }
+
+    #[test]
+    fn characters_all_off_the_acl_are_not_admitted() {
+        let checks = BTreeMap::from([(1, not_admitted()), (2, not_admitted())]);
+        assert_eq!(decide(&[], &checks), Err(GateReason::NotAdmitted));
+    }
+
+    #[test]
+    fn a_listed_character_outside_the_policy_is_not_allowed_whatever_else_is_unlisted() {
+        let checks = BTreeMap::from([(1, not_admitted()), (2, checked(Verdict::NotAllowed))]);
+        assert_eq!(decide(&[], &checks), Err(GateReason::NotAllowed));
     }
 }

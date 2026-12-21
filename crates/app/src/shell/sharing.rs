@@ -16,8 +16,8 @@ use super::names::EsiNames;
 use super::{Model, Shared, Shell, Sink};
 use crate::error::{CommandError, ErrorKind};
 use crate::topic::{
-    self, CharacterId, EntityName, GateCharacterLine, GateStanding, MapEntry, Notice, PeerEntry,
-    PeerLine, PeersGate, PolicyKind, PolicyName, TorState, UiMapId,
+    self, CharacterId, EntityName, GateCharacterLine, GateStanding, LeaveOutcome, MapEntry, Notice,
+    PeerEntry, PeerLine, PeersGate, PolicyKind, PolicyName, TorState, UiMapId,
 };
 
 /// How long [`Shell::copy_invite`] waits for the map's onion service to come
@@ -129,12 +129,33 @@ impl<S: Sink> Shell<S> {
     /// of the members connected right now; nothing else is announced to the
     /// others. Another map, if any, becomes the active map. The UI asks the
     /// user first.
-    pub async fn leave_map(&self, map_id: UiMapId) -> Result<(), CommandError> {
+    ///
+    /// The owner of a gated map is asked again, since nobody could change
+    /// its managers after it left: then nothing changes until
+    /// [`leave_map_anyway`](Self::leave_map_anyway).
+    pub async fn leave_map(&self, map_id: UiMapId) -> Result<LeaveOutcome, CommandError> {
+        let member = self.member(&map_id)?;
+        if super::ownership::is_owner(&member) {
+            let map = self.model().names.get(&member.map_id()).cloned();
+            return Ok(LeaveOutcome::NeedsOwnerConfirmation {
+                map: map.unwrap_or_default(),
+            });
+        }
+        self.leave(map_id).await
+    }
+
+    /// Leaves the map `map_id` though this member owns it, once the user has
+    /// said yes to [`LeaveOutcome::NeedsOwnerConfirmation`].
+    pub async fn leave_map_anyway(&self, map_id: UiMapId) -> Result<LeaveOutcome, CommandError> {
+        self.leave(map_id).await
+    }
+
+    async fn leave(&self, map_id: UiMapId) -> Result<LeaveOutcome, CommandError> {
         let id = self.known_map(&map_id)?;
         let _switching = self.switching.lock().await;
         let left = self.shared.installation.leave(id).await;
-        if let Err(LeaveError::UnknownMap | LeaveError::ShutDown) = left {
-            return left.map_err(leave_error);
+        if let Err(e @ (LeaveError::UnknownMap | LeaveError::ShutDown)) = left {
+            return Err(leave_error(e));
         }
         // Otherwise the map has stopped, even if its files couldn't all be
         // deleted: it is gone from this run either way.
@@ -170,7 +191,7 @@ impl<S: Sink> Shell<S> {
         self.shared.presence_may_have_changed();
         left.map_err(leave_error)?;
         remembered?;
-        Ok(())
+        Ok(LeaveOutcome::Left)
     }
 }
 
@@ -228,6 +249,7 @@ impl<S: Sink> Shared<S> {
                 map_id: model.active.map(Into::into),
                 peers: Vec::new(),
                 gate: None,
+                ownership: None,
             };
         };
         let mut names = self.esi_names();
@@ -298,7 +320,12 @@ impl<S: Sink> Shared<S> {
                 .filter(|c| member.is_switched_on(c.id))
                 .map(|c| c.name)
                 .collect();
-            PeersGate { policy, shown_as }
+            let acl = self.acl_view(&member, model, &mut names);
+            PeersGate {
+                policy,
+                shown_as,
+                acl,
+            }
         });
         if names.waiting() {
             self.names_wanted.notify_one();
@@ -307,6 +334,10 @@ impl<S: Sink> Shared<S> {
             map_id: Some(member.map_id().into()),
             peers,
             gate,
+            ownership: super::ownership::controls(
+                &member,
+                super::ownership::roster_of(model, &member),
+            ),
         }
     }
 
@@ -351,6 +382,7 @@ fn gate_character(names: &mut EsiNames, id: u64, checked: Checked) -> GateCharac
             checked_at: a.checked_at.into(),
         },
         (Verdict::NotAllowed, _) => GateStanding::NotAllowed,
+        (Verdict::NotAdmitted, _) => GateStanding::NotAdmitted,
         (Verdict::Passes | Verdict::Unverifiable, _) => GateStanding::Unverifiable,
     };
     GateCharacterLine {

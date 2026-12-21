@@ -3,7 +3,18 @@
 // picker, logging characters in, and switching them on with their gate
 // login. Selectors follow what is on screen, as in `ui.js`.
 
-import { assert, closeMapMenu, openCharacters, openMapMenu, pressMapButton, waitForText } from "./ui.js";
+import {
+  addHome,
+  assert,
+  closeMapMenu,
+  openCharacters,
+  openJoin,
+  openMapMenu,
+  pressMapButton,
+  waitForSwitcher,
+  waitForText,
+  waitForTor,
+} from "./ui.js";
 
 const JITA = 30000142;
 
@@ -19,6 +30,8 @@ export const HOLES_ALLIANCE = { id: 99000002, name: "Holes" };
 export const ARR = { id: 2112000001, name: "Arr Glarks", corp: DWELLERS };
 /** B's character, in the allowed corp. */
 export const BEE = { id: 2112000002, name: "Bee Keeper", corp: DWELLERS };
+/** C's character, in the allowed corp. */
+export const CEE = { id: 2112000004, name: "Cee Farer", corp: DWELLERS };
 /** A character outside the allowed corp. */
 export const SCOUT = { id: 2112000003, name: "Scout Outside", corp: OUTSIDERS };
 
@@ -31,7 +44,7 @@ export async function setUpEve(app) {
     await app.eve.setName(corp.id, "corporation", corp.name);
   }
   await app.eve.setName(HOLES_ALLIANCE.id, "alliance", HOLES_ALLIANCE.name);
-  for (const character of [ARR, BEE, SCOUT]) {
+  for (const character of [ARR, BEE, CEE, SCOUT]) {
     await app.eve.setName(character.id, "character", character.name);
     await app.eve.setAffiliation(character.id, character.corp.id);
   }
@@ -230,4 +243,31 @@ export async function gateCharacters(item) {
   const texts = [];
   for (const line of lines) texts.push((await line.getText()).replace(/\s+/g, " ").trim());
   return texts;
+}
+
+/**
+ * A creates gated map `map` for Hole Dwellers with Jita on it, logs ARR in
+ * and switches it on with its gate login, and returns an invite.
+ */
+export async function gatedMapWithArr(a, map) {
+  const browser = a.browser;
+  await createGatedMap(browser, map, [DWELLERS.name]);
+  await waitForSwitcher(browser, [map], map);
+  await addHome(browser, "Jita", JITA);
+  await logIn(a, ARR);
+  await switchOnWithGateLogin(a, ARR, map);
+  await closeCharacters(browser);
+  await waitForTor(browser);
+  return copyInvite(a);
+}
+
+/** B pastes `invite` to `map` into the join dialog and joins; the map waits to arrive. */
+export async function joinWith(b, invite, map) {
+  const browser = b.browser;
+  await waitForTor(browser);
+  const dialog = await openJoin(browser);
+  await (await dialog.$("textarea")).setValue(invite);
+  await (await dialog.$("button=Join")).click();
+  await dialog.waitForExist({ reverse: true });
+  await (await browser.$(`h1=Waiting for “${map}” to arrive`)).waitForDisplayed();
 }
