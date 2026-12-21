@@ -8,9 +8,9 @@ name: Release
 # workspace.package.version in Cargo.toml. It can also be run by hand
 # (`gh workflow run Release --ref <ref>`): on a tag it does the same, and on
 # a branch it skips the version check and the release, and only uploads the
-# bundles as workflow artifacts, one per platform. GitHub only offers manual runs once this
-# file is on the default branch; before that, push a throwaway tag to test
-# it, then delete the draft release and the tag.
+# bundles as workflow artifacts, one per platform. GitHub only offers manual
+# runs once this file is on the default branch; before that, push a throwaway
+# tag to test it, then delete the draft release and the tag.
 
 on:
   push:
@@ -108,7 +108,7 @@ jobs:
           (cd target/release/bundle && cp ${{ matrix.files }} "$GITHUB_WORKSPACE/dist/")
           ls -l dist
       # An app whose signature doesn't cover its resources is called damaged
-      # by Gatekeeper, with no way for the user to allow it.
+      # by Gatekeeper, with no Open Anyway button.
       - name: Verify the app inside the .dmg
         if: runner.os == 'macOS'
         run: scripts/verify-dmg.sh dist/*.dmg
@@ -142,13 +142,18 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           ls -l dist
-          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+          # Only "release not found" may lead to creating one: after any other
+          # error, a published release could be there and must stay as it is.
+          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>view-error); then
             if [ "$is_draft" != true ]; then
               echo "::error::Release $TAG is already published; not changing its assets."
               exit 1
             fi
-          else
+          elif grep -qx "release not found" view-error; then
             gh release create "$TAG" --draft --verify-tag --title "Polarized $VERSION" \
               --notes "Polarized $VERSION for Linux (x86_64), macOS (Apple Silicon) and Windows (x86_64). See the README for how to install it and get past the first-launch warnings on macOS and Windows."
+          else
+            cat view-error >&2
+            exit 1
           fi
           gh release upload "$TAG" dist/* --clobber
