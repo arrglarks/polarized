@@ -1,15 +1,16 @@
 name: Release
 
-# Builds the x86_64 Linux bundles (.AppImage, .deb, .rpm) and attaches them
-# to a draft GitHub Release for the tag. A human publishes the draft.
+# Builds the bundles for x86_64 Linux (.AppImage, .deb, .rpm), Apple Silicon
+# macOS (.dmg) and x86_64 Windows (NSIS .exe), and attaches them to a draft
+# GitHub Release for the tag. A human publishes the draft.
 #
 # Pushing a tag v<version> runs it; the version must equal
 # workspace.package.version in Cargo.toml. It can also be run by hand
 # (`gh workflow run Release --ref <ref>`): on a tag it does the same, and on
 # a branch it skips the version check and the release, and only uploads the
-# bundles as a workflow artifact. GitHub only offers manual runs once this
-# file is on the default branch; before that, push a throwaway tag to test
-# it, then delete the draft release and the tag.
+# bundles as workflow artifacts, one per platform. GitHub only offers manual
+# runs once this file is on the default branch; before that, push a throwaway
+# tag to test it, then delete the draft release and the tag.
 
 on:
   push:
@@ -26,29 +27,65 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  linux:
-    name: Linux x86_64
-    # The oldest supported Ubuntu: an AppImage built against an older glibc
-    # runs on more distros.
-    runs-on: ubuntu-22.04
-    # To create the release and upload its assets.
+  # Its own job, so that a wrong tag fails before anything is built.
+  version:
+    name: Version
+    runs-on: ubuntu-latest
     permissions:
-      contents: write
-    env:
-      TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - name: Test the version check
         run: scripts/release-version.test.sh
       - name: Check the tag against the Cargo version
         id: version
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         # A separate assignment, so a failed check fails the step (inside
         # `echo "...$(...)"` its exit status would be lost).
         run: |
           version=$(scripts/release-version.sh "$TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.name }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      # One failed build already rules out the release, but the others'
+      # bundles are still worth having as artifacts.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            platform: linux-x86_64
+            # The oldest supported Ubuntu: an AppImage built against an older
+            # glibc runs on more distros.
+            os: ubuntu-22.04
+            bundles: appimage,deb,rpm
+            files: appimage/*.AppImage deb/*.deb rpm/*.rpm
+          - name: macOS arm64
+            platform: macos-arm64
+            os: macos-latest
+            bundles: dmg
+            files: dmg/*.dmg
+          - name: Windows x86_64
+            platform: windows-x86_64
+            os: windows-latest
+            bundles: nsis
+            files: nsis/*.exe
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
       # CI's list, plus patchelf, which the AppImage bundler uses.
       - name: Install Tauri's system libraries
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
@@ -64,32 +101,59 @@ jobs:
       - run: npm ci --prefix crates/app/ui
       - name: Build the bundles
         working-directory: crates/app
-        run: npm --prefix ui exec -- tauri build --bundles appimage,deb,rpm
+        run: npm --prefix ui exec -- tauri build --bundles ${{ matrix.bundles }}
       - name: Collect the bundles
         run: |
           mkdir dist
-          cp target/release/bundle/appimage/*.AppImage \
-             target/release/bundle/deb/*.deb \
-             target/release/bundle/rpm/*.rpm dist/
+          (cd target/release/bundle && cp ${{ matrix.files }} "$GITHUB_WORKSPACE/dist/")
           ls -l dist
+      # An app whose signature doesn't cover its resources is called damaged
+      # by Gatekeeper, with no Open Anyway button.
+      - name: Verify the app inside the .dmg
+        if: runner.os == 'macOS'
+        run: scripts/verify-dmg.sh dist/*.dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: polarized-${{ steps.version.outputs.version }}-linux-x86_64
+          name: polarized-${{ needs.version.outputs.version }}-${{ matrix.platform }}
           path: dist/
           if-no-files-found: error
+
+  # The only job that touches the release, and only once every build has
+  # succeeded, so a failed build can't leave a partial draft.
+  release:
+    name: Draft release
+    needs: [version, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    # To create the release and upload its assets.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Attach the bundles to a draft release
-        if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          # There is no checkout for gh to infer the repository from.
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+          ls -l dist
+          # Only "release not found" may lead to creating one: after any other
+          # error, a published release could be there and must stay as it is.
+          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>view-error); then
             if [ "$is_draft" != true ]; then
               echo "::error::Release $TAG is already published; not changing its assets."
               exit 1
             fi
-          else
+          elif grep -qx "release not found" view-error; then
             gh release create "$TAG" --draft --verify-tag --title "Polarized $VERSION" \
-              --notes "Linux x86_64 builds of Polarized $VERSION. See the README for how to run the AppImage."
+              --notes "Polarized $VERSION for Linux (x86_64), macOS (Apple Silicon) and Windows (x86_64). See the README for how to install it and get past the first-launch warnings on macOS and Windows."
+          else
+            cat view-error >&2
+            exit 1
           fi
           gh release upload "$TAG" dist/* --clobber
