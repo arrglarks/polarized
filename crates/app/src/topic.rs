@@ -346,12 +346,18 @@ pub enum GateStanding {
     /// It couldn't be checked: ESI can't be reached, and no recent check
     /// applies. Left out of the session.
     Unverifiable,
+    /// The map's ACL is on and doesn't list it (ADR 0018): left out of the
+    /// session.
+    NotAdmitted,
 }
 
 impl GateStanding {
     /// Whether a character standing so is left out of the session.
     pub fn left_out(&self) -> bool {
-        matches!(self, Self::NotAllowed | Self::Unverifiable)
+        matches!(
+            self,
+            Self::NotAllowed | Self::Unverifiable | Self::NotAdmitted
+        )
     }
 }
 
@@ -412,6 +418,8 @@ pub enum GateRefusal {
     /// The characters couldn't be checked: EVE's servers couldn't be
     /// reached, and no recent check applied.
     Unverifiable,
+    /// No character is on the map's ACL (ADR 0018).
+    NotAdmitted,
 }
 
 impl From<polarized_runtime::GateReason> for GateRefusal {
@@ -421,6 +429,7 @@ impl From<polarized_runtime::GateReason> for GateRefusal {
             GateReason::NotAllowed => Self::NotAllowed,
             GateReason::BadToken => Self::BadToken,
             GateReason::Unverifiable => Self::Unverifiable,
+            GateReason::NotAdmitted => Self::NotAdmitted,
         }
     }
 }
@@ -508,6 +517,17 @@ pub enum Notice {
     /// EVE's servers couldn't be reached to re-check gated map `map`'s
     /// characters. Those checked in the last 24 h keep passing.
     EsiUnreachableInGrace { map_id: UiMapId, map: String },
+    /// A new ACL for gated map `map` left out this installation's
+    /// `character`, so it was switched off for it (ADR 0018): "Removed from
+    /// this map's ACL". `last` if it was the last character switched on
+    /// there: this installation is disconnected from it, and keeps its
+    /// copy.
+    RemovedFromAcl {
+        map_id: UiMapId,
+        map: String,
+        character: String,
+        last: bool,
+    },
 }
 
 /// What an undoable action did, as its undo toast words it: past tense,
@@ -652,6 +672,9 @@ impl From<polarized_runtime::Verdict> for CheckVerdict {
             polarized_runtime::Verdict::Passes => Self::Passes,
             polarized_runtime::Verdict::NotAllowed => Self::NotAllowed,
             polarized_runtime::Verdict::Unverifiable => Self::Unverifiable,
+            // Only the gate gives this, never a check against the policy,
+            // which is all a `CheckVerdict` is about.
+            polarized_runtime::Verdict::NotAdmitted => Self::NotAllowed,
         }
     }
 }
@@ -685,6 +708,10 @@ pub enum SwitchOutcome {
     /// Nothing changed: `character` isn't in a corporation or alliance the
     /// gated map `map` (by name) allows, so it can't be switched on.
     NotAllowed { character: String, map: String },
+    /// Nothing changed: the gated map `map`'s ACL is on and doesn't list
+    /// `character` (ADR 0018), so it can't be switched on: "Not on this
+    /// map's ACL; ask a manager to add it."
+    NotOnAcl { character: String, map: String },
     /// Nothing changed: `character` couldn't be checked against the gated
     /// map `map`'s policy, because ESI can't be reached and no recent check
     /// applies. Trying again later may work.

@@ -15,6 +15,11 @@
 //! most once an hour, so it gets back in once a character rejoins an
 //! allowed corporation.
 //!
+//! A known peer refused or dropped because none of its characters is on
+//! the map's ACL (`NotAdmitted`, ADR 0018) is forgotten at once and never
+//! redialed: the ACL only changes when someone signs a new one. If a later
+//! ACL admits it again, it gets back in when it dials.
+//!
 //! None of this keeps anyone out: the gate does. It spares dials and
 //! invitees' dials that would be refused anyway.
 //!
@@ -71,6 +76,10 @@ pub(crate) enum Contact {
         characters: Vec<u64>,
         fresh_until: Option<SystemTime>,
     },
+    /// This member refused or dropped it: none of its characters is on
+    /// the map's ACL (ADR 0018). Unlike `NotAllowed`, that doesn't change
+    /// by itself, so it is forgotten at once.
+    NotAdmitted,
     /// It refused or dropped this member's characters as not allowed.
     DroppedUs,
     /// Anything else: unreachable, `Unverifiable`, a bad token, another
@@ -83,7 +92,8 @@ pub(crate) enum Contact {
 pub(crate) enum Fate {
     /// Keep it.
     Keep,
-    /// It has been `NotAllowed` for [`FORGET_AFTER`]: forget it.
+    /// It has been `NotAllowed` for [`FORGET_AFTER`], or is `NotAdmitted`:
+    /// forget it.
     Forget,
 }
 
@@ -122,6 +132,11 @@ pub(crate) fn record(
                 drops.dropped.remove(peer);
                 return Fate::Forget;
             }
+        }
+        Contact::NotAdmitted => {
+            drops.dropped.remove(peer);
+            drops.dropped_by.remove(peer);
+            return Fate::Forget;
         }
         Contact::DroppedUs => {
             drops.dropped_by.insert(peer.to_owned(), in_an_hour);

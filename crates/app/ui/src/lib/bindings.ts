@@ -814,7 +814,9 @@ export type GateRefusal =
  *  The characters couldn't be checked: EVE's servers couldn't be
  *  reached, and no recent check applied.
  */
-"Unverifiable";
+"Unverifiable" | 
+/**  No character is on the map's ACL (ADR 0018). */
+"NotAdmitted";
 
 /**
  *  Where a peer's gate character stands at the gate, as this member last
@@ -834,7 +836,12 @@ export type GateStanding =
  *  It couldn't be checked: ESI can't be reached, and no recent check
  *  applies. Left out of the session.
  */
-{ kind: "Unverifiable" };
+{ kind: "Unverifiable" } | 
+/**
+ *  The map's ACL is on and doesn't list it (ADR 0018): left out of the
+ *  session.
+ */
+{ kind: "NotAdmitted" };
 
 /**  A hole type's static data. */
 export type HoleTypeDetails = {
@@ -1160,7 +1167,15 @@ peer: string; gate: GateRefusal } |
  *  EVE's servers couldn't be reached to re-check gated map `map`'s
  *  characters. Those checked in the last 24 h keep passing.
  */
-{ kind: "EsiUnreachableInGrace"; map_id: MapId; map: string };
+{ kind: "EsiUnreachableInGrace"; map_id: MapId; map: string } | 
+/**
+ *  A new ACL for gated map `map` left out this installation's
+ *  `character`, so it was switched off for it (ADR 0018): "Removed from
+ *  this map's ACL". `last` if it was the last character switched on
+ *  there: this installation is disconnected from it, and keeps its
+ *  copy.
+ */
+{ kind: "RemovedFromAcl"; map_id: MapId; map: string; character: string; last: boolean };
 
 /**  A character of the active map that isn't online. */
 export type OfflineCharacter = {
@@ -1727,6 +1742,12 @@ export type SwitchOutcome =
  *  gated map `map` (by name) allows, so it can't be switched on.
  */
 { kind: "NotAllowed"; character: string; map: string } | 
+/**
+ *  Nothing changed: the gated map `map`'s ACL is on and doesn't list
+ *  `character` (ADR 0018), so it can't be switched on: "Not on this
+ *  map's ACL; ask a manager to add it."
+ */
+{ kind: "NotOnAcl"; character: string; map: string } | 
 /**
  *  Nothing changed: `character` couldn't be checked against the gated
  *  map `map`'s policy, because ESI can't be reached and no recent check

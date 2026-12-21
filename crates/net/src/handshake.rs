@@ -179,6 +179,9 @@ pub enum GateReason {
     /// Some character couldn't be checked because ESI or CCP's keys couldn't
     /// be reached, and no recent check applied.
     Unverifiable,
+    /// The map's ACL is on and lists none of the characters (ADR 0018).
+    /// Last, so the variants before it keep their wire indices.
+    NotAdmitted,
 }
 
 impl fmt::Display for GateReason {
@@ -187,6 +190,7 @@ impl fmt::Display for GateReason {
             GateReason::BadToken => "no gate token verified",
             GateReason::NotAllowed => "no character is in an allowed corporation or alliance",
             GateReason::Unverifiable => "the characters couldn't be checked with EVE's servers",
+            GateReason::NotAdmitted => "no character is on the map's ACL",
         })
     }
 }

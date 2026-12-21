@@ -343,3 +343,34 @@ async fn a_character_logging_in_is_never_switched_on_in_a_gated_map_unchecked() 
         "on in the ungated map instead"
     );
 }
+
+#[tokio::test]
+async fn a_character_not_on_the_map_s_acl_can_t_be_switched_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup
+        .open(dir.path(), &[(ARR, "Arr Glarks"), (BEE, "Bee")])
+        .await;
+    let map = gated_map(&shell).await;
+    for (id, name) in [(ARR, "Arr Glarks"), (BEE, "Bee")] {
+        setup.gate_login(&shell, id, name).await;
+    }
+    // Bee is in the allowed corp, but the ACL lists only Arr.
+    shell.sign_acl_fixture(&map, true, vec![ARR]).await;
+
+    let outcome = set(&shell, BEE, &map, true).await;
+
+    assert_eq!(
+        outcome,
+        SwitchOutcome::NotOnAcl {
+            character: "Bee".into(),
+            map: "Night Ops".into(),
+        }
+    );
+    assert!(!switch(&shell, BEE, &map).on);
+    assert_eq!(set(&shell, ARR, &map, true).await, SwitchOutcome::Switched);
+
+    // With the ACL off, the policy alone decides.
+    shell.sign_acl_fixture(&map, false, vec![ARR]).await;
+    assert_eq!(set(&shell, BEE, &map, true).await, SwitchOutcome::Switched);
+}

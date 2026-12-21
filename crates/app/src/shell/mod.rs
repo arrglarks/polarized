@@ -858,6 +858,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                 Ok(
                     status @ (Status::PeerDropped { .. }
                     | Status::CharacterNotAllowed { .. }
+                    | Status::CharacterNotAdmitted { .. }
                     | Status::EsiUnreachableInGrace { .. }),
                 ) => {
                     shared.gate_status(&member, &status).await;

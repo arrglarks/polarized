@@ -26,7 +26,9 @@ impl<S: Sink> Shell<S> {
     /// the character against the map's access policy through the map's
     /// affiliation cache, so a recent check still counts while ESI is down,
     /// and then needs the character's gate login: until both pass, nothing
-    /// changes and the outcome says why ([`SwitchOutcome::NotAllowed`],
+    /// changes and the outcome says why ([`SwitchOutcome::NotOnAcl`] first,
+    /// without ESI, if the map's ACL doesn't list it;
+    /// [`SwitchOutcome::NotAllowed`],
     /// [`SwitchOutcome::Unverifiable`], [`SwitchOutcome::NeedsGateLogin`]).
     /// Switching off the last character on a gated map disconnects from it,
     /// so it is only asked about ([`SwitchOutcome::NeedsLastOffConfirmation`]);
@@ -75,6 +77,13 @@ impl<S: Sink> Shell<S> {
             let map = map.unwrap_or_default();
             let name = character.name;
             if on {
+                // The ACL needs no ESI, and narrows the policy (ADR 0018).
+                if !member.admits(id) {
+                    return Ok(SwitchOutcome::NotOnAcl {
+                        character: name,
+                        map,
+                    });
+                }
                 let verdicts = self.check_gate_characters(&member, &[id]).await;
                 match verdicts.get(&id) {
                     Some(CheckVerdict::Passes) => {}

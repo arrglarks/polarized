@@ -88,6 +88,10 @@ pub enum Verdict {
     NotAllowed,
     /// ESI couldn't be reached and no recent check applies.
     Unverifiable,
+    /// The map's ACL is on and doesn't list it (ADR 0018). Only the gate
+    /// gives this, and without asking ESI: the affiliation cache never
+    /// holds it.
+    NotAdmitted,
 }
 
 /// One character's check.
