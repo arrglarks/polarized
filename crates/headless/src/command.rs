@@ -1,46 +1,74 @@
-//! The subcommands that act on the installation: `join`, `leave`, `list`
-//! and `invite`. The same code answers them inside `run` (over the control
-//! socket) and in a short-lived installation when nothing runs.
+//! The subcommands that act on the installation: `join`, `leave`, `list`,
+//! `invite`, `switch`, `characters` and `logout`, and adding a character
+//! `login` logged in. The same code answers them inside `run` (over the
+//! control socket) and in a short-lived installation when nothing runs.
 
 use std::fmt::Write as _;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_runtime::{
-    Epoch, Installation, Invite, MapId, Member, MemberError, OnionAddr, PeerState, PeerStatus,
-    Timestamp,
+    Character, Epoch, Installation, Invite, MapId, Member, MemberError, OnionAddr, PeerState,
+    PeerStatus, Timestamp, Verdict,
 };
+
+use crate::gate::Gate;
 
 /// How long `invite` waits for the map's onion address.
 const INVITE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// What `join` says to a gated invite (#420; #421 lifts this).
-pub const GATED_REFUSAL: &str =
-    "this invite is for a gated map, and gated maps aren't supported yet by polarized-headless";
+/// What `join` says to a gated invite without `--character`.
+pub const NEEDS_CHARACTER: &str = "this invite is for a gated map: give the gate character to \
+    switch on for it with --character <name or ID> (log one in first with \
+    `polarized-headless login`)";
+
+/// What `join` says to an ungated invite with `--character`.
+pub const UNGATED_NO_CHARACTER: &str = "this invite is for an ungated map, and the always-on \
+    member switches no character on for an ungated map; leave out --character";
 
 /// A subcommand for the installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    /// Join the map an invite is for.
-    Join(String),
+    /// Join the map an invite is for, with a gate character for a gated
+    /// map (by name or ID).
+    Join {
+        invite: String,
+        character: Option<String>,
+    },
     /// Leave a map, by ID or unique name.
     Leave(String),
     /// Every map, with its epoch, peers and last sync.
     List,
     /// An invite to a map, by ID or unique name.
     Invite(String),
+    /// Switch a gate character on or off for a gated map.
+    Switch {
+        map: String,
+        character: String,
+        on: bool,
+    },
+    /// The characters logged in, and the maps each is switched on in.
+    Characters,
+    /// Log a character out: delete its gate login and switch it off
+    /// everywhere.
+    Logout(String),
+    /// Add a character `login` just logged in (its gate login is already
+    /// in the token file).
+    AddCharacter { id: u64, name: String },
 }
 
-/// Parses `text` as an invite to an ungated map: the check `join` makes
-/// before anything is written.
-pub fn ungated_invite(text: &str) -> Result<Invite, String> {
+/// Parses `text` as an invite and checks `--character` goes with it: one
+/// for a gated map, none for an ungated one. The check `join` makes before
+/// anything is written.
+pub fn check_join(text: &str, character: Option<&str>) -> Result<Invite, String> {
     let invite: Invite = text
         .trim()
         .parse()
         .map_err(|e| format!("that isn't a valid invite: {e}"))?;
-    if invite.policy().is_some() {
-        return Err(GATED_REFUSAL.to_owned());
+    match (invite.policy().is_some(), character.is_some()) {
+        (true, false) => Err(NEEDS_CHARACTER.to_owned()),
+        (false, true) => Err(UNGATED_NO_CHARACTER.to_owned()),
+        _ => Ok(invite),
     }
-    Ok(invite)
 }
 
 /// How a request runs: inside `run`, which knows each peer's state, or in a
@@ -56,20 +84,36 @@ pub enum Mode {
 /// `joined`, for `run` to log its status.
 pub async fn execute(
     installation: &Installation,
+    gate: &Gate,
     request: &Request,
     mode: Mode,
     joined: impl FnOnce(&Member),
 ) -> Result<String, String> {
     match request {
-        Request::Join(text) => {
-            let invite = ungated_invite(text)?;
+        Request::Join { invite, character } => {
+            let invite = check_join(invite, character.as_deref())?;
             let name = invite.name().clone();
+            let switched_on = match character {
+                Some(query) => {
+                    let character = find_character(installation, query)?;
+                    if !has_gate_login(gate, &character).await? {
+                        return Err(no_gate_login(&character));
+                    }
+                    vec![character]
+                }
+                None => Vec::new(),
+            };
+            let ids: Vec<u64> = switched_on.iter().map(|c| c.id).collect();
             let member = installation
-                .join(invite)
+                .join_switched_on(invite, &ids)
                 .await
                 .map_err(|e| format!("couldn't join: {e}"))?;
             joined(&member);
-            Ok(format!("joined {} ({name})\n", member.map_id()))
+            let mut out = format!("joined {} ({name})\n", member.map_id());
+            for character in switched_on {
+                let _ = writeln!(out, "{} is switched on for it", label(&character));
+            }
+            Ok(out)
         }
         Request::Leave(map) => {
             let member = find(installation, map).await?;
@@ -94,7 +138,203 @@ pub async fn execute(
                 })?;
             Ok(format!("{invite}\n"))
         }
+        Request::Switch { map, character, on } => {
+            switch(installation, gate, map, character, *on).await
+        }
+        Request::Characters => characters(installation, gate).await,
+        Request::Logout(query) => {
+            let character = find_character(installation, query)?;
+            let mut off = Vec::new();
+            for member in installation.members() {
+                if member.is_switched_on(character.id) {
+                    member
+                        .set_switch(character.id, false)
+                        .await
+                        .map_err(|e| format!("couldn't switch it off: {e}"))?;
+                    off.push(member.map_id());
+                }
+            }
+            gate.characters
+                .logout(character.id)
+                .await
+                .map_err(|e| format!("couldn't delete its gate login: {e}"))?;
+            let id = character.id;
+            installation
+                .update_characters(move |list| list.retain(|c| c.id != id))
+                .await
+                .map_err(|e| format!("couldn't save the characters: {e}"))?;
+            let mut out = format!("logged out {}\n", label(&character));
+            for map in off {
+                let _ = writeln!(out, "switched off in {map}");
+            }
+            Ok(out)
+        }
+        Request::AddCharacter { id, name } => {
+            let (id, name) = (*id, name.clone());
+            gate.characters.add_known(id, name.clone());
+            let saved = name.clone();
+            installation
+                .update_characters(move |list| match list.iter_mut().find(|c| c.id == id) {
+                    Some(known) => known.name = saved,
+                    None => list.push(Character { id, name: saved }),
+                })
+                .await
+                .map_err(|e| format!("couldn't save the character: {e}"))?;
+            Ok(format!(
+                "logged in {name} ({id}) with a gate login; switch it on for a gated map with \
+                 `polarized-headless join <invite> --character {id}` or `polarized-headless switch`\n"
+            ))
+        }
     }
+}
+
+/// Switches `character` on or off for the gated map `map`, refusing what
+/// the app refuses: one off the map's ACL, outside its access policy (or
+/// that can't be checked), or with no gate login on the box.
+async fn switch(
+    installation: &Installation,
+    gate: &Gate,
+    map: &str,
+    character: &str,
+    on: bool,
+) -> Result<String, String> {
+    let member = find(installation, map).await?;
+    let map_id = member.map_id();
+    if member.policy().is_none() {
+        return Err(format!(
+            "{map_id} is an ungated map, and the always-on member switches no character on for \
+             an ungated map"
+        ));
+    }
+    let character = find_character(installation, character)?;
+    let who = label(&character);
+    if on == member.is_switched_on(character.id) {
+        let state = if on { "on" } else { "off" };
+        return Ok(format!("{who} is already switched {state} for {map_id}\n"));
+    }
+    if on {
+        if !member.admits(character.id) {
+            return Err(format!("{who} is {}", MemberError::NotOnAcl));
+        }
+        let lookup = gate.affiliations();
+        let checked = member
+            .check_affiliations(&lookup, &[character.id], SystemTime::now())
+            .await
+            .map_err(|e| format!("couldn't check {who}: {e}"))?;
+        let verdict = checked
+            .and_then(|c| c.get(&character.id).map(|c| c.verdict))
+            .unwrap_or(Verdict::Unverifiable);
+        match verdict {
+            Verdict::Passes => {}
+            Verdict::NotAllowed => {
+                return Err(format!(
+                    "{who} isn't in a corporation or alliance this map's access policy allows"
+                ));
+            }
+            Verdict::NotAdmitted => {
+                return Err(format!("{who} is {}", MemberError::NotOnAcl));
+            }
+            Verdict::Unverifiable => {
+                return Err(format!(
+                    "{who} couldn't be checked against this map's access policy, as ESI can't \
+                     be reached; try again later"
+                ));
+            }
+        }
+        if !has_gate_login(gate, &character).await? {
+            return Err(no_gate_login(&character));
+        }
+    }
+    member
+        .set_switch(character.id, on)
+        .await
+        .map_err(|e| format!("couldn't switch {who}: {e}"))?;
+    if on {
+        Ok(format!("{who} is switched on for {map_id}\n"))
+    } else if member.switched_on().is_empty() {
+        Ok(format!(
+            "{who} is switched off for {map_id}; with no character on, this member is \
+             disconnected from it until one is switched on again\n"
+        ))
+    } else {
+        Ok(format!("{who} is switched off for {map_id}\n"))
+    }
+}
+
+/// `characters`: each character, whether its gate login is here, and the
+/// maps it is switched on in.
+async fn characters(installation: &Installation, gate: &Gate) -> Result<String, String> {
+    let characters = installation.characters();
+    if characters.is_empty() {
+        return Ok(
+            "no characters: log a gate character in with `polarized-headless login`\n".to_owned(),
+        );
+    }
+    let members = installation.members();
+    let mut out = String::new();
+    for character in characters {
+        let login = if has_gate_login(gate, &character).await? {
+            "gate login"
+        } else {
+            "no gate login: log it in again"
+        };
+        let _ = writeln!(out, "{}  {login}", label(&character));
+        let mut on = 0;
+        for member in members.iter().filter(|m| m.is_switched_on(character.id)) {
+            on += 1;
+            let name = name(member)
+                .await
+                .unwrap_or_else(|| "(not arrived yet)".to_owned());
+            let _ = writeln!(out, "  on in {}  {name}", member.map_id());
+        }
+        if on == 0 {
+            out.push_str("  switched on in no map\n");
+        }
+    }
+    Ok(out)
+}
+
+/// The character `query` names: its ID, or its name (ignoring case).
+fn find_character(installation: &Installation, query: &str) -> Result<Character, String> {
+    let query = query.trim();
+    let characters = installation.characters();
+    if let Ok(id) = query.parse::<u64>()
+        && let Some(character) = characters.iter().find(|c| c.id == id)
+    {
+        return Ok(character.clone());
+    }
+    let mut named: Vec<Character> = characters
+        .into_iter()
+        .filter(|c| c.name.eq_ignore_ascii_case(query))
+        .collect();
+    match named.len() {
+        0 => Err(format!(
+            "no character {query:?} is logged in here; log it in with `polarized-headless login`"
+        )),
+        1 => Ok(named.remove(0)),
+        _ => Err(format!(
+            "several characters are named {query:?}; give its ID"
+        )),
+    }
+}
+
+async fn has_gate_login(gate: &Gate, character: &Character) -> Result<bool, String> {
+    gate.characters
+        .has_gate_login(character.id)
+        .await
+        .map_err(|e| format!("couldn't read the gate logins: {e}"))
+}
+
+fn no_gate_login(character: &Character) -> String {
+    format!(
+        "{} has no gate login on this box; log it in with `polarized-headless login`",
+        label(character)
+    )
+}
+
+/// A character as `Name (ID)`.
+fn label(character: &Character) -> String {
+    format!("{} ({})", character.name, character.id)
 }
 
 /// The map `query` names: its ID, or a name only one map has.

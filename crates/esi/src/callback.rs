@@ -64,7 +64,17 @@ impl Listener {
     /// leftover tab, say): it gets a page saying so and the wait goes on. If the wait
     /// times out after one, the error is [`LoginError::StateMismatch`]
     /// rather than [`LoginError::TimedOut`], as a clue.
-    pub async fn wait_for_code(self, state: &str, timeout: Duration) -> Result<String, LoginError> {
+    ///
+    /// Meanwhile each text from `pasted`, if given, is taken as the
+    /// redirect URL pasted by a user whose browser couldn't load it
+    /// ([`pasted_code`]): the first one ends the wait, with its code or why
+    /// it has none. `pasted` closing just stops it being read.
+    pub async fn wait_for_code(
+        self,
+        state: &str,
+        timeout: Duration,
+        mut pasted: Option<&mut mpsc::Receiver<String>>,
+    ) -> Result<String, LoginError> {
         let state: Arc<str> = state.into();
         let (tx, mut rx) = mpsc::channel(4);
         let deadline = tokio::time::sleep(timeout);
@@ -88,6 +98,14 @@ impl Listener {
                         outcome => return outcome,
                     }
                 }
+                text = recv(&mut pasted) => match text {
+                    Some(text) if text.trim().is_empty() => continue,
+                    Some(text) => return pasted_code(&text, &state),
+                    None => {
+                        pasted = None;
+                        continue;
+                    }
+                },
                 accepted = self.v4.accept() => accepted,
                 accepted = accept(&self.v6) => accepted,
             };
@@ -101,6 +119,14 @@ impl Listener {
                 }
             });
         }
+    }
+}
+
+/// The next pasted text; never, with nothing to read.
+async fn recv(pasted: &mut Option<&mut mpsc::Receiver<String>>) -> Option<String> {
+    match pasted {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -119,14 +145,27 @@ async fn serve(mut stream: TcpStream, state: &str) -> Option<Result<String, Logi
         let _ = http::respond(&mut stream, "404 Not Found", "text/plain", "not found").await;
         return None;
     }
-    let query = request.query();
+    let outcome = outcome(&request.query(), state);
+    let (status, page) = match outcome {
+        Ok(_) => ("200 OK", DONE_PAGE),
+        Err(LoginError::StateMismatch) => ("400 Bad Request", OLDER_LOGIN_PAGE),
+        Err(_) => ("400 Bad Request", FAILED_PAGE),
+    };
+    let _ = http::respond(&mut stream, status, "text/html; charset=utf-8", page).await;
+    Some(outcome)
+}
+
+/// What a callback's query says: the authorization code, or why there is
+/// none. Another (or no) `state` than `state` is
+/// [`LoginError::StateMismatch`].
+fn outcome(query: &[(String, String)], state: &str) -> Result<String, LoginError> {
     let param = |name: &str| {
         query
             .iter()
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.clone())
     };
-    let outcome = if param("state").as_deref() != Some(state) {
+    if param("state").as_deref() != Some(state) {
         Err(LoginError::StateMismatch)
     } else if let Some(error) = param("error") {
         Err(LoginError::Denied(
@@ -138,14 +177,23 @@ async fn serve(mut stream: TcpStream, state: &str) -> Option<Result<String, Logi
         Err(LoginError::Denied(
             "EVE SSO sent no authorization code".into(),
         ))
-    };
-    let (status, page) = match outcome {
-        Ok(_) => ("200 OK", DONE_PAGE),
-        Err(LoginError::StateMismatch) => ("400 Bad Request", OLDER_LOGIN_PAGE),
-        Err(_) => ("400 Bad Request", FAILED_PAGE),
-    };
-    let _ = http::respond(&mut stream, status, "text/html; charset=utf-8", page).await;
-    Some(outcome)
+    }
+}
+
+/// The authorization code in a redirect URL the user pasted, after their
+/// browser failed to load it. One from another login (its `state` isn't
+/// `state`) is [`LoginError::PastedStateMismatch`]; text that isn't a
+/// redirect URL is [`LoginError::NotARedirect`].
+pub(crate) fn pasted_code(text: &str, state: &str) -> Result<String, LoginError> {
+    let url = url::Url::parse(text.trim()).map_err(|_| LoginError::NotARedirect)?;
+    let query: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+    if !query.iter().any(|(k, _)| k == "state") {
+        return Err(LoginError::NotARedirect);
+    }
+    outcome(&query, state).map_err(|e| match e {
+        LoginError::StateMismatch => LoginError::PastedStateMismatch,
+        e => e,
+    })
 }
 
 fn bind_error(port: u16, e: io::Error) -> LoginError {

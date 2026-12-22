@@ -27,8 +27,12 @@ fn run(args: &[&str]) -> Output {
 }
 
 fn invite(gated: bool) -> String {
+    invite_to(7, gated)
+}
+
+fn invite_to(map: u8, gated: bool) -> String {
     let invite = Invite::new(
-        MapId([7; 16]),
+        MapId([map; 16]),
         MapSecret([9; 32]),
         MapName::new("Gated".into()).unwrap(),
         vec![MemoryNetwork::address_of("someone")],
@@ -42,20 +46,122 @@ fn invite(gated: bool) -> String {
     invite.to_string()
 }
 
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// The maps joined in `data`.
+fn maps(data: &Path) -> Vec<String> {
+    match fs::read_dir(data.join("maps")) {
+        Ok(entries) => entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 #[test]
-fn join_refuses_a_gated_invite_and_writes_nothing() {
+fn joining_a_gated_map_needs_a_character_and_writes_nothing_without_one() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
 
     let out = run(&["join", &invite(true), "--data-dir", data.to_str().unwrap()]);
 
     assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr(&out).contains("--character"), "{}", stderr(&out));
+    assert!(!data.exists(), "the data directory was created");
+}
+
+#[test]
+fn joining_a_gated_map_needs_a_character_with_a_gate_login_and_writes_nothing_without_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let dir = data.to_str().unwrap();
+
+    // Nothing at all here yet.
+    let out = run(&[
+        "join",
+        &invite(true),
+        "--character",
+        "Arr Glarks",
+        "--data-dir",
+        dir,
+    ]);
+    assert!(!out.status.success());
     assert!(
-        stderr.contains("gated maps aren't supported yet"),
-        "{stderr}"
+        stderr(&out).contains("polarized-headless login"),
+        "{}",
+        stderr(&out)
     );
     assert!(!data.exists(), "the data directory was created");
+
+    // An installation, but no such character logged in on it.
+    let out = run(&["--data-dir", dir, "join", &invite(false)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let before = maps(&data);
+    let out = run(&[
+        "--data-dir",
+        dir,
+        "join",
+        &invite_to(8, true),
+        "--character=2112625428",
+    ]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("polarized-headless login"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(maps(&data), before, "no map was joined");
+}
+
+#[test]
+fn joining_an_ungated_map_switches_no_character_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+
+    let out = run(&[
+        "join",
+        &invite(false),
+        "--character",
+        "Arr Glarks",
+        "--data-dir",
+        data.to_str().unwrap(),
+    ]);
+
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("ungated"), "{}", stderr(&out));
+    assert!(!data.exists(), "the data directory was created");
+}
+
+#[test]
+fn switch_is_refused_on_an_ungated_map() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let dir = data.to_str().unwrap();
+    let out = run(&["--data-dir", dir, "join", &invite(false)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let map = MapId([7; 16]).to_string();
+
+    let out = run(&["--data-dir", dir, "switch", &map, "Arr Glarks", "on"]);
+
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("ungated"), "{}", stderr(&out));
+}
+
+#[test]
+fn characters_lists_none_before_a_login() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let dir = data.to_str().unwrap();
+    let out = run(&["--data-dir", dir, "join", &invite(false)]);
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let out = run(&["--data-dir", dir, "characters"]);
+
+    assert!(out.status.success(), "{}", stderr(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("polarized-headless login"), "{stdout}");
 }
 
 #[test]

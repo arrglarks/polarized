@@ -1,0 +1,429 @@
+//! The always-on member on gated maps (ADR 0001's amendment, ADR 0014):
+//! a gate character logged in on the box, over the in-memory transport and
+//! a fake EVE SSO and ESI, between app-style installations (opened with the
+//! same shared gate services the app uses).
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use polarized_core::System;
+use polarized_esi::fake::{FakeSso, MemoryKeychain};
+use polarized_esi::{Characters, GateVerifier, Keychain, Poller};
+use polarized_gate::{EsiAffiliations, EsiGate};
+use polarized_headless::control::{self, Reply, Request};
+use polarized_headless::gate::{self, Eve};
+use polarized_headless::login;
+use polarized_runtime::{
+    AccessPolicy, GateReason, Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr,
+    PeerState, RecheckTiming, RefusalReason, SystemId, Timestamp,
+};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+const ARR: u64 = 2112625428;
+const BEE: u64 = 2112000001;
+const KEEPER: u64 = 2112000003;
+const SCOUT: u64 = 2112000002;
+
+const CORP: u32 = 109299958;
+const OTHER_CORP: u32 = 98388312;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+async fn eventually<F, Fut>(what: &str, mut check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let start = std::time::Instant::now();
+    while !check().await {
+        assert!(start.elapsed() < PATIENCE, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn systems(member: &Member) -> Vec<u32> {
+    match member.state().await {
+        Ok(state) => state.systems.keys().map(|s| s.0).collect(),
+        Err(MemberError::Read(_)) => Vec::new(),
+        Err(e) => panic!("{e}"),
+    }
+}
+
+async fn add_system(member: &Member, id: u32) {
+    member
+        .put_system(System::new(SystemId(id), Timestamp(1)))
+        .await
+        .unwrap();
+}
+
+struct Setup {
+    sso: FakeSso,
+    network: MemoryNetwork,
+    tmp: tempfile::TempDir,
+}
+
+impl Setup {
+    async fn new() -> Self {
+        let sso = FakeSso::start().await;
+        for character in [ARR, BEE, KEEPER] {
+            sso.set_affiliation(character, CORP, None);
+        }
+        sso.set_affiliation(SCOUT, OTHER_CORP, None);
+        Self {
+            sso,
+            network: MemoryNetwork::new(),
+            tmp: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn eve(&self) -> Eve {
+        Eve {
+            sso: self.sso.config(),
+            esi: self.sso.esi_config(),
+        }
+    }
+
+    fn dir(&self, name: &str) -> PathBuf {
+        self.tmp.path().join(name)
+    }
+
+    /// An app-style installation in `name`: the shared gate services over
+    /// its characters, as the app wires them.
+    async fn app(&self, name: &str, keychain: &Arc<MemoryKeychain>) -> App {
+        let poller = Arc::new(Poller::new(self.sso.esi_config()));
+        let cell = Arc::new(OnceLock::new());
+        let services = EsiGate {
+            characters: cell.clone(),
+            verifier: GateVerifier::new(&self.sso.config()),
+            affiliations: EsiAffiliations(poller),
+            recheck: RecheckTiming::Standard,
+        };
+        let installation =
+            Installation::open_with_gate(self.dir(name), self.network.transport(), services)
+                .await
+                .unwrap();
+        let characters = Arc::new(Characters::new(
+            self.sso.config(),
+            keychain.clone(),
+            Arc::new(self.sso.browser()),
+            vec![],
+        ));
+        let _ = cell.set(characters.clone());
+        App {
+            installation,
+            characters,
+        }
+    }
+
+    /// Logs `character` in on an app, tracking and gate logins both.
+    async fn log_in(&self, app: &App, character: u64, name: &str) {
+        self.sso.will_log_in(character, name);
+        app.characters.login().await.unwrap();
+        self.sso.will_log_in(character, name);
+        app.characters.gate_login(character).await.unwrap();
+    }
+
+    /// A makes a gated map for CORP with ARR switched on.
+    async fn gated_map(&self, a: &App) -> Member {
+        self.log_in(a, ARR, "Arr Glarks").await;
+        let map = a
+            .installation
+            .create_gated_map_for(
+                MapName::new("Night Ops".into()).unwrap(),
+                AccessPolicy::new(vec![CORP], vec![]).unwrap(),
+                &[ARR],
+            )
+            .await
+            .unwrap();
+        add_system(&map, 31000001).await;
+        map
+    }
+
+    /// Logs `character` in on the box at `dir` with `polarized-headless
+    /// login`, its redirect reaching the box's listener.
+    async fn box_login(&self, dir: &Path, character: u64, name: &str) -> String {
+        self.sso.will_log_in(character, name);
+        let (_paste, pasted) = mpsc::channel(1);
+        login::login(dir, &self.eve(), Arc::new(self.sso.browser()), pasted)
+            .await
+            .unwrap()
+    }
+}
+
+struct App {
+    installation: Installation,
+    characters: Arc<Characters>,
+}
+
+/// A headless member running on `dir`, stopped through `stop`.
+struct Headless {
+    dir: PathBuf,
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<Result<(), polarized_headless::RunError>>,
+}
+
+impl Headless {
+    async fn start(setup: &Setup, dir: PathBuf) -> Self {
+        let (stop, stopped) = oneshot::channel::<()>();
+        let task = tokio::spawn(polarized_headless::run(
+            dir.clone(),
+            setup.network.transport(),
+            setup.eve(),
+            None,
+            async move {
+                let _ = stopped.await;
+            },
+        ));
+        eventually("the control socket to answer", || async {
+            control::send(&dir, &Request::List).await.is_ok()
+        })
+        .await;
+        Self { dir, stop, task }
+    }
+
+    async fn try_ask(&self, request: Request) -> Reply {
+        control::send(&self.dir, &request).await.unwrap()
+    }
+
+    async fn ask(&self, request: Request) -> String {
+        let Reply { ok, text } = self.try_ask(request.clone()).await;
+        assert!(ok, "{request:?} failed: {text}");
+        text
+    }
+
+    async fn join(&self, map: &Member, character: &str) -> String {
+        self.ask(Request::Join {
+            invite: map.invite().await.unwrap().to_string(),
+            character: Some(character.to_owned()),
+        })
+        .await
+    }
+
+    async fn stop(self) {
+        self.stop.send(()).unwrap();
+        self.task.await.unwrap().unwrap();
+    }
+}
+
+fn the_peer(member: &Member) -> OnionAddr {
+    member.peers().into_keys().next().expect("a peer")
+}
+
+fn peer_state(member: &Member) -> Option<PeerState> {
+    member.peers().into_values().next().map(|p| p.state)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_with_a_passing_gate_character_carries_a_gated_map_between_members_never_online_together()
+ {
+    let setup = Setup::new().await;
+    let a_keys = Arc::new(MemoryKeychain::default());
+    let a = setup.app("a", &a_keys).await;
+    let map_a = setup.gated_map(&a).await;
+    let map_id = map_a.map_id();
+
+    // The box logs its gate character in while running, and joins.
+    let box_dir = setup.dir("box");
+    let headless = Headless::start(&setup, box_dir.clone()).await;
+    let said = setup.box_login(&box_dir, KEEPER, "Box Keeper").await;
+    assert!(said.contains("Box Keeper"), "{said}");
+    let said = headless.join(&map_a, "box keeper").await;
+    assert!(said.contains("switched on"), "{said}");
+    eventually("A and the box to sync", || async {
+        map_a.peers().values().any(|p| p.synced_at.is_some())
+    })
+    .await;
+    let box_addr = the_peer(&map_a);
+    let invite = headless.ask(Request::Invite(map_id.to_string())).await;
+    a.installation.shutdown().await.unwrap();
+
+    // B joins from the box's invite with BEE, and gets A's system.
+    let b_keys = Arc::new(MemoryKeychain::default());
+    let b = setup.app("b", &b_keys).await;
+    setup.log_in(&b, BEE, "Bee").await;
+    let map_b = b
+        .installation
+        .join_switched_on(invite.trim().parse().unwrap(), &[BEE])
+        .await
+        .unwrap();
+    eventually("B to get A's system through the box", || async {
+        systems(&map_b).await == [31000001]
+    })
+    .await;
+    assert_eq!(the_peer(&map_b), box_addr);
+    let mut status = map_b.status();
+    add_system(&map_b, 31000002).await;
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let polarized_runtime::Status::Synced { peer, .. } = status.recv().await.unwrap()
+                && peer == box_addr
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("B synced its edit with the box");
+    b.installation.shutdown().await.unwrap();
+
+    // A comes back and gets B's system from the box.
+    let a = setup.app("a", &a_keys).await;
+    a.characters.add_known(ARR, "Arr Glarks".into());
+    let map_a = a.installation.member(map_id).unwrap();
+    eventually("A to get B's system through the box", || async {
+        systems(&map_a).await == [31000001, 31000002]
+    })
+    .await;
+
+    // The box lists its character, switched on for the map.
+    let listed = headless.ask(Request::Characters).await;
+    assert!(listed.contains("Box Keeper (2112000003)"), "{listed}");
+    assert!(listed.contains(&map_id.to_string()), "{listed}");
+    a.installation.shutdown().await.unwrap();
+    headless.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_whose_gate_character_fails_the_policy_is_refused() {
+    let setup = Setup::new().await;
+    let a = setup.app("a", &Arc::new(MemoryKeychain::default())).await;
+    let map_a = setup.gated_map(&a).await;
+    let box_dir = setup.dir("box");
+    let headless = Headless::start(&setup, box_dir.clone()).await;
+    setup.box_login(&box_dir, SCOUT, "Scout").await;
+
+    // Switching it on for a map it doesn't pass is refused...
+    headless.join(&map_a, "Scout").await;
+    let not_allowed = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
+    eventually("A to refuse the box", || async {
+        peer_state(&map_a) == Some(PeerState::Refused(not_allowed))
+    })
+    .await;
+
+    // ...and the map never reaches the box.
+    let listed = headless.ask(Request::List).await;
+    assert!(listed.contains("not arrived yet"), "{listed}");
+    assert!(listed.contains("refused"), "{listed}");
+    // `switch` refuses it as the app does: it isn't in the policy.
+    headless
+        .ask(Request::Switch {
+            map: map_a.map_id().to_string(),
+            character: "Scout".into(),
+            on: false,
+        })
+        .await;
+    let refused = headless
+        .try_ask(Request::Switch {
+            map: map_a.map_id().to_string(),
+            character: "Scout".into(),
+            on: true,
+        })
+        .await;
+    assert!(!refused.ok);
+    assert!(refused.text.contains("access policy"), "{}", refused.text);
+    a.installation.shutdown().await.unwrap();
+    headless.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_whose_gate_character_is_taken_off_the_acl_is_dropped_and_switches_it_off() {
+    let setup = Setup::new().await;
+    let a = setup.app("a", &Arc::new(MemoryKeychain::default())).await;
+    let map_a = setup.gated_map(&a).await;
+    map_a.sign_acl(true, vec![ARR, KEEPER]).await.unwrap();
+    let box_dir = setup.dir("box");
+    let headless = Headless::start(&setup, box_dir.clone()).await;
+    setup.box_login(&box_dir, KEEPER, "Box Keeper").await;
+    headless.join(&map_a, &KEEPER.to_string()).await;
+    eventually("A and the box to sync", || async {
+        map_a.peers().values().any(|p| p.synced_at.is_some())
+    })
+    .await;
+
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+
+    let not_admitted = RefusalReason::TheirCharactersRefused(GateReason::NotAdmitted);
+    eventually("A to drop the box", || async {
+        peer_state(&map_a) == Some(PeerState::Refused(not_admitted))
+    })
+    .await;
+    eventually("the box to switch its character off", || async {
+        headless
+            .ask(Request::Characters)
+            .await
+            .contains("switched on in no map")
+    })
+    .await;
+    // Nor can it be switched on again: it isn't on the ACL.
+    let refused = headless
+        .try_ask(Request::Switch {
+            map: map_a.map_id().to_string(),
+            character: "Box Keeper".into(),
+            on: true,
+        })
+        .await;
+    assert!(!refused.ok);
+    assert!(refused.text.contains("ACL"), "{}", refused.text);
+    a.installation.shutdown().await.unwrap();
+    headless.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logout_deletes_the_gate_login_and_switches_the_character_off_everywhere() {
+    let setup = Setup::new().await;
+    let a = setup.app("a", &Arc::new(MemoryKeychain::default())).await;
+    let map_a = setup.gated_map(&a).await;
+    let box_dir = setup.dir("box");
+    let headless = Headless::start(&setup, box_dir.clone()).await;
+    setup.box_login(&box_dir, KEEPER, "Box Keeper").await;
+    headless.join(&map_a, "Box Keeper").await;
+    let tokens = gate::token_store(&box_dir);
+    assert!(tokens.load_gate(KEEPER).unwrap().is_some());
+
+    let said = headless.ask(Request::Logout("Box Keeper".into())).await;
+
+    assert!(said.contains(&map_a.map_id().to_string()), "{said}");
+    assert!(tokens.load_gate(KEEPER).unwrap().is_none());
+    let listed = headless.ask(Request::Characters).await;
+    assert!(listed.contains("no characters"), "{listed}");
+    a.installation.shutdown().await.unwrap();
+    headless.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_completes_from_a_pasted_redirect_while_nothing_runs() {
+    let setup = Setup::new().await;
+    let box_dir = setup.dir("box");
+    setup.sso.will_log_in(KEEPER, "Box Keeper");
+    let (paste, pasted) = mpsc::channel(1);
+    let browser = Arc::new(setup.sso.browser_that_can_not_load_the_callback());
+
+    let eve = setup.eve();
+    let logging_in = login::login(&box_dir, &eve, browser, pasted);
+    let pasting = async {
+        eventually("the browser to be sent back", || async {
+            !setup.sso.unloaded_callbacks().is_empty()
+        })
+        .await;
+        let url = setup.sso.unloaded_callbacks().pop().unwrap();
+        paste.send(url.to_string()).await.unwrap();
+    };
+    let (said, ()) = tokio::join!(logging_in, pasting);
+
+    let said = said.unwrap();
+    assert!(said.contains("Box Keeper"), "{said}");
+    use std::os::unix::fs::PermissionsExt;
+    let file = box_dir.join(gate::TOKEN_FILE);
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let headless = Headless::start(&setup, box_dir.clone()).await;
+    let listed = headless.ask(Request::Characters).await;
+    assert!(
+        listed.contains("Box Keeper (2112000003)  gate login"),
+        "{listed}"
+    );
+    headless.stop().await;
+}

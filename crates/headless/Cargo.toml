@@ -12,18 +12,23 @@ publish.workspace = true
 name = "polarized-headless"
 path = "src/main.rs"
 
-# `runtime` and `net-arti` only: no Tauri, webview, ESI, SDE or EVE-Scout
-# (#420). `core` and `net` come in through `runtime` already.
+# No Tauri, webview, SDE or EVE-Scout (#420). `esi` and `gate` are for gated
+# maps' gate characters only (#421); `core` and `net` come in through
+# `runtime` already.
 [dependencies]
 humantime = "2"
+polarized-esi = { path = "../esi" }
+polarized-gate = { path = "../gate" }
 polarized-net-arti = { path = "../net-arti" }
 polarized-runtime = { path = "../runtime" }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+url = "2.5"
 
 [dev-dependencies]
 # To send the binary SIGTERM.
 libc = "0.2"
 polarized-core = { path = "../core" }
+polarized-esi = { path = "../esi", features = ["fake"] }
 polarized-net = { path = "../net" }
 polarized-runtime = { path = "../runtime", features = ["fixtures"] }
 tempfile = "3"

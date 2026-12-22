@@ -68,6 +68,8 @@ use polarized_esi::{
     SsoConfig, SystemBrowser,
 };
 use polarized_eve_scout::{EveScoutConfig, Feed};
+use polarized_gate::EsiAffiliations;
+use polarized_gate::EsiGate;
 use polarized_runtime::{
     Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
     MemberError, OpenError, RecheckTiming, SigId, Signature, Status, SystemId, Timestamp,
@@ -78,11 +80,9 @@ use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
-use crate::affiliation::EsiAffiliations;
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
-use crate::gate_services::AppGate;
 use crate::map_view;
 use crate::topic::{
     self, CharacterEntry, CharacterId, HoleTypeEnd, MapEntry, MapSwitch, Notice, OfflineCharacter,
@@ -165,7 +165,7 @@ pub struct Shell<S> {
 /// What the background tasks share with the commands.
 struct Shared<S> {
     installation: Installation,
-    /// Shared with the gated maps' gate services (`gate_services`), which
+    /// Shared with the gated maps' gate services (`polarized_gate::EsiGate`), which
     /// hand out the characters' gate tokens.
     characters: Arc<Characters>,
     /// Shared with the gated maps' gate services, for affiliation lookups.
@@ -358,7 +358,7 @@ impl<S: Sink> Shell<S> {
         // The characters are listed in installation data, so they can only
         // be handed to the gate services once the installation is open.
         let gate_characters = Arc::new(OnceLock::new());
-        let gate = AppGate {
+        let gate = EsiGate {
             characters: gate_characters.clone(),
             verifier: GateVerifier::new(&login.config),
             affiliations: EsiAffiliations(poller.clone()),

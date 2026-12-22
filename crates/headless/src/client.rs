@@ -1,14 +1,15 @@
-//! `join`, `leave`, `list` and `invite` from the command line: through the
-//! running process if there is one, else on the data directory directly.
+//! The subcommands from the command line: through the running process if
+//! there is one, else on the data directory directly.
 
 use std::io;
 use std::path::Path;
 
 use polarized_net_arti::ArtiTransport;
-use polarized_runtime::{Installation, OpenError};
+use polarized_runtime::OpenError;
 
 use crate::command::{self, Mode, Request};
 use crate::control;
+use crate::gate::{self, Eve};
 
 /// Carries out `request` on the installation in `data_dir`: the text to
 /// print, or the message to show.
@@ -16,10 +17,21 @@ use crate::control;
 /// While `run` holds the data directory, the request goes to it over the
 /// control socket. Otherwise the installation is opened here, with Tor
 /// left off (an onion address needs no network), and closed again.
-pub async fn request(data_dir: &Path, request: &Request) -> Result<String, String> {
+///
+/// `eve` is where EVE SSO and ESI are, for gate characters when nothing
+/// runs.
+pub async fn request(data_dir: &Path, eve: &Eve, request: &Request) -> Result<String, String> {
     // Before anything touches the data directory.
-    if let Request::Join(text) = request {
-        command::ungated_invite(text)?;
+    if let Request::Join { invite, character } = request {
+        command::check_join(invite, character.as_deref())?;
+        if let Some(character) = character
+            && !data_dir.exists()
+        {
+            return Err(format!(
+                "no character {character:?} is logged in here; log it in with \
+                 `polarized-headless login`"
+            ));
+        }
     }
     match control::send(data_dir, request).await {
         Ok(reply) if reply.ok => return Ok(reply.text),
@@ -36,8 +48,8 @@ pub async fn request(data_dir: &Path, request: &Request) -> Result<String, Strin
         }
     }
     let transport = ArtiTransport::open(&data_dir.join("tor"));
-    let installation = match Installation::open(data_dir, transport).await {
-        Ok(installation) => installation,
+    let (installation, gate) = match gate::open(data_dir, transport, eve).await {
+        Ok(opened) => opened,
         Err(OpenError::Locked) => {
             return Err(format!(
                 "another process has {} open and isn't answering on its control socket; stop it first",
@@ -46,7 +58,7 @@ pub async fn request(data_dir: &Path, request: &Request) -> Result<String, Strin
         }
         Err(e) => return Err(format!("couldn't open {}: {e}", data_dir.display())),
     };
-    let result = command::execute(&installation, request, Mode::Stopped, |_| {}).await;
+    let result = command::execute(&installation, &gate, request, Mode::Stopped, |_| {}).await;
     if let Err(e) = installation.shutdown().await {
         return Err(format!("the installation didn't close cleanly: {e}"));
     }

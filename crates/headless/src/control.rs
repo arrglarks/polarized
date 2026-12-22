@@ -1,5 +1,5 @@
-//! The control socket: how `join`, `leave`, `list` and `invite` reach the
-//! installation while `run` holds its data directory.
+//! The control socket: how the subcommands reach the installation while
+//! `run` holds its data directory.
 //!
 //! `run` listens on `<data_dir>/control.sock`, a Unix socket only its user
 //! (and root) can open. A client connects, writes one request and closes
@@ -60,27 +60,64 @@ pub async fn send(data_dir: &Path, request: &Request) -> io::Result<Reply> {
     }
 }
 
-/// A request as sent: the subcommand on the first line, its argument after.
+/// A request as sent: the subcommand on the first line, each argument on
+/// a line of its own after it.
 pub fn encode(request: &Request) -> String {
-    match request {
-        Request::Join(invite) => format!("join\n{invite}"),
-        Request::Leave(map) => format!("leave\n{map}"),
-        Request::List => "list\n".to_owned(),
-        Request::Invite(map) => format!("invite\n{map}"),
-    }
+    let lines: Vec<String> = match request {
+        Request::Join { invite, character } => {
+            let mut lines = vec!["join".to_owned(), invite.clone()];
+            lines.extend(character.clone());
+            lines
+        }
+        Request::Leave(map) => vec!["leave".to_owned(), map.clone()],
+        Request::List => vec!["list".to_owned()],
+        Request::Invite(map) => vec!["invite".to_owned(), map.clone()],
+        Request::Switch { map, character, on } => vec![
+            "switch".to_owned(),
+            map.clone(),
+            character.clone(),
+            if *on { "on" } else { "off" }.to_owned(),
+        ],
+        Request::Characters => vec!["characters".to_owned()],
+        Request::Logout(character) => vec!["logout".to_owned(), character.clone()],
+        Request::AddCharacter { id, name } => {
+            vec!["add-character".to_owned(), id.to_string(), name.clone()]
+        }
+    };
+    lines.join("\n")
 }
 
 /// Reads back what [`encode`] wrote.
 pub fn decode(text: &str) -> Option<Request> {
-    let (command, arg) = text.split_once('\n')?;
-    let arg = arg.to_owned();
-    Some(match command {
-        "join" => Request::Join(arg),
-        "leave" => Request::Leave(arg),
+    let mut lines = text.split('\n').map(str::to_owned);
+    let command = lines.next()?;
+    let mut arg = || lines.next();
+    let request = match command.as_str() {
+        "join" => Request::Join {
+            invite: arg()?,
+            character: arg(),
+        },
+        "leave" => Request::Leave(arg()?),
         "list" => Request::List,
-        "invite" => Request::Invite(arg),
+        "invite" => Request::Invite(arg()?),
+        "switch" => Request::Switch {
+            map: arg()?,
+            character: arg()?,
+            on: match arg()?.as_str() {
+                "on" => true,
+                "off" => false,
+                _ => return None,
+            },
+        },
+        "characters" => Request::Characters,
+        "logout" => Request::Logout(arg()?),
+        "add-character" => Request::AddCharacter {
+            id: arg()?.parse().ok()?,
+            name: arg()?,
+        },
         _ => return None,
-    })
+    };
+    Some(request)
 }
 
 /// The answer to a request, as `run` writes it.
@@ -108,10 +145,28 @@ mod tests {
     #[test]
     fn requests_survive_the_wire() {
         for request in [
-            Request::Join("pz1:abc".into()),
+            Request::Join {
+                invite: "pz1:abc".into(),
+                character: None,
+            },
+            Request::Join {
+                invite: "pz1:abc".into(),
+                character: Some("Arr Glarks".into()),
+            },
             Request::Leave("Home chain".into()),
             Request::List,
             Request::Invite("0123".into()),
+            Request::Switch {
+                map: "Home chain".into(),
+                character: "Arr Glarks".into(),
+                on: false,
+            },
+            Request::Characters,
+            Request::Logout("2112625428".into()),
+            Request::AddCharacter {
+                id: 2112625428,
+                name: "Arr Glarks".into(),
+            },
         ] {
             assert_eq!(decode(&encode(&request)), Some(request));
         }

@@ -69,7 +69,7 @@ The build creates installers for your platform under `target/release/bundle/`: `
 
 ## Running an always-on member
 
-A member who opens Polarized while nobody else in the map is online gets nothing new. An **always-on member** closes that gap: `polarized-headless`, an installation with no UI on a machine that stays on (a VPS, a Raspberry Pi, a home server), which keeps every map it belongs to running over Tor. It is an ordinary member, not a relay or a server ([ADR 0001](docs/adr/0001-always-on-member-not-relay.md)): it can read the map like any member, and nothing in an invite marks it. It never tracks characters, records jumps, creates maps or starts a re-base. It runs on Linux (x86_64 and aarch64) and serves ungated maps only for now.
+A member who opens Polarized while nobody else in the map is online gets nothing new. An **always-on member** closes that gap: `polarized-headless`, an installation with no UI on a machine that stays on (a VPS, a Raspberry Pi, a home server), which keeps every map it belongs to running over Tor. It is an ordinary member, not a relay or a server ([ADR 0001](docs/adr/0001-always-on-member-not-relay.md)): it can read the map like any member, and nothing in an invite marks it. It never tracks characters, records jumps, creates maps, signs ACLs or managers lists, or starts a re-base. On a gated map it runs a gate character you log in on the box (see [Gated maps](#gated-maps)); on an ungated map it switches no character on. It runs on Linux (x86_64 and aarch64).
 
 ### Install
 
@@ -102,7 +102,7 @@ sudo systemctl enable --now polarized-headless
 journalctl -u polarized-headless -f
 ```
 
-The log shows Tor's bootstrap progress, each peer's state changes, syncs, and peers that refuse to sync, with the reason. On SIGTERM (`systemctl stop`) it compacts every map and says goodbye to its peers within about 5 seconds.
+The log shows Tor's bootstrap progress, each peer's state changes, syncs, and peers that refuse to sync, with the reason. On gated maps it also shows each gate token sent to peers, peers refused or dropped with why, and the box's own character switched off when a new ACL, or a re-check of the access policy, takes it off a map. On SIGTERM (`systemctl stop`) it compacts every map and says goodbye to its peers within about 5 seconds.
 
 ### Join maps and make invites
 
@@ -116,15 +116,44 @@ pzh invite 'Home chain'    # an invite listing this box's onion address first
 pzh leave 'Home chain'
 ```
 
-A map is named by its ID or, when no other map has it, its name. `join` refuses an invite to a gated map without writing anything.
+A map is named by its ID or, when no other map has it, its name. `join` of an invite to a gated map needs `--character` (see below).
 
 Hand out invites made by the box with `invite`, or have members paste one into the app: each lists the box's onion address first, so a new member reaches the box even when nobody else is online.
 
-**While the service runs**, `join`, `leave`, `list` and `invite` go to it over a Unix socket in the data directory (`control.sock`, readable only by its user and root), and take effect at once: no restart is needed. **When it doesn't run**, they open the data directory themselves (with Tor off) and close it again; `list` then can't show peers' states or syncs, which are only known while it runs.
+**While the service runs**, the subcommands go to it over a Unix socket in the data directory (`control.sock`, readable only by its user and root), and take effect at once: no restart is needed. **When it doesn't run**, they open the data directory themselves (with Tor off) and close it again; `list` then can't show peers' states or syncs, which are only known while it runs.
+
+### Gated maps
+
+A gated map only syncs with members that show a gate character passing its access policy, and its ACL if it has one (ADR 0014, ADR 0018). The box needs one too: a character logged in on it with a **gate login**, an EVE login that asks for no scopes, so it grants no access to the character's data. The box never makes a tracking login. Gate refresh tokens are kept in `gate-logins.json` in the data directory, readable only by its user (mode 0600); `polarized-headless` refuses to use the file if anyone else can read it.
+
+Log a character in with `login`. It prints the EVE SSO URL: open it in a browser on your own machine and log in the character. EVE SSO then sends the browser to `http://localhost:52746/callback`, which only the box listens on. Complete the login either way:
+
+- **Through an SSH tunnel.** Open the tunnel before opening the URL, and the redirect reaches the box by itself:
+
+  ```sh
+  ssh -L 52746:localhost:52746 you@box     # on your machine, and leave it open
+  pzh login                                # on the box, in that SSH session
+  ```
+
+- **By pasting the redirect.** Without a tunnel the browser fails to load the page. Copy the whole address from its address bar (it starts with `http://localhost:52746/callback?code=`), paste it into `login` and press Enter.
+
+Either way the login checks it is the redirect from this login (its `state`), and a URL from another one is refused. The port must be free on the box while `login` runs.
+
+```sh
+pzh login                                          # prints the URL; waits for the redirect or a paste
+pzh join '<invite>' --character 'Box Keeper'       # a gated map, with this character switched on for it
+pzh characters                                     # each character, its gate login, and the maps it is on in
+pzh switch 'Night Ops' 'Box Keeper' off            # or on
+pzh logout 'Box Keeper'                            # deletes its gate login and switches it off everywhere
+```
+
+A character is named by its ID or its name. `join` of a gated invite needs `--character`, naming a character with a gate login on the box, and is refused without writing anything otherwise; `--character` is refused for an ungated invite. The character is switched on for that map only. `switch` refuses as the app does: a character not on the map's ACL, one outside its access policy (or that ESI can't check right now), or one without a gate login on the box. It refuses any character on an ungated map. Switching off the last character on a gated map disconnects the box from it until one is switched on again.
+
+Use a character in a corporation or alliance the map allows, and ask a manager to add it to the map's ACL if it has one. If the character leaves the policy or the ACL, the box switches it off for that map and logs why.
 
 ## Crate layout
 
-The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `eve-scout`, `app` and `headless` exist so far.
+The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-scout`, `app` and `headless` exist so far.
 
 | Crate | Milestone | Owns | Depends on |
 |---|---|---|---|
@@ -134,9 +163,10 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `store` | M1 | Plain-file storage under a data directory (ADR 0005). | `core` |
 | `runtime` | M1 | An `Installation` with one `Member` actor per map (ADR 0007). | `core`, `store`, `net` |
 | `esi` | M1 | SSO, tokens, location polling. | — |
-| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `sde` |
+| `gate` | M3 | The runtime's gate services over ESI and EVE SSO (ADR 0014), shared by `app` and `headless`. | `runtime`, `esi` |
+| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
-| `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti` |
+| `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `esi` |
 
 ## License
 

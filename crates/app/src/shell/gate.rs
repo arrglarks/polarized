@@ -10,12 +10,12 @@ use std::collections::BTreeMap;
 use std::time::SystemTime;
 
 use polarized_esi::{Poller, PublicEsiError};
+use polarized_gate::EsiAffiliations;
 use polarized_runtime::{
     AccessPolicy, AffiliationLookup, Invite, InviteError, LookedUp, LookupUnreachable,
 };
 
 use super::{Shell, Sink};
-use crate::affiliation::EsiAffiliations;
 use crate::error::{CommandError, ErrorKind};
 use crate::topic::{
     CharacterCheck, CharacterId, CheckVerdict, EntityName, GatePreview, InvitePreview,

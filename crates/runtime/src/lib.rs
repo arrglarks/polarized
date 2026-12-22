@@ -390,7 +390,8 @@ impl Installation {
     }
 
     /// The characters logged in on this installation (ID and name only; their
-    /// tokens are in the OS keychain).
+    /// tokens are in the OS keychain, or on an always-on member, its gate
+    /// tokens in a file only its user can read).
     pub fn characters(&self) -> Vec<Character> {
         self.installation_record().characters
     }
@@ -522,8 +523,10 @@ impl Installation {
     }
 
     /// [`join`](Self::join) with `characters` switched on from the start,
-    /// without waiting for the app to switch them on (tests only).
-    #[cfg(feature = "fixtures")]
+    /// in the same write: the always-on member joins a gated map with its
+    /// gate character this way (ADR 0001), and tests use it too. Nothing
+    /// checks them against the map's access policy or its ACL here; its
+    /// peers do.
     pub async fn join_switched_on(
         &self,
         invite: Invite,

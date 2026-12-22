@@ -33,6 +33,7 @@ tauri-build = { version = "2", features = [] }
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 polarized-esi = { path = "../esi" }
 polarized-eve-scout = { path = "../eve-scout" }
+polarized-gate = { path = "../gate" }
 polarized-net-arti = { path = "../net-arti" }
 polarized-runtime = { path = "../runtime" }
 polarized-sde = { path = "../sde" }

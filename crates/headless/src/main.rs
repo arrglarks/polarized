@@ -20,6 +20,8 @@ mod unix {
 
     use polarized_headless::cli::{self, Cli, USAGE};
     use polarized_headless::command::Request;
+    use polarized_headless::gate::Eve;
+    use polarized_headless::login::{self, PrintUrl};
     use polarized_headless::{client, data_dir, error, info};
     use polarized_net_arti::ArtiTransport;
     use polarized_runtime::Offline;
@@ -46,6 +48,7 @@ mod unix {
                 return ExitCode::SUCCESS;
             }
             Cli::Run { data_dir, offline } => (data_dir, Work::Run { offline }),
+            Cli::Login { data_dir } => (data_dir, Work::Login),
             Cli::Request { data_dir, request } => (data_dir, Work::Request(request)),
         };
         let Some(data_dir) = data_dir::from_env(data_dir) else {
@@ -58,20 +61,31 @@ mod unix {
             .enable_all()
             .build()
             .expect("couldn't start the Tokio runtime");
+        let eve = Eve::from_env();
         let code = runtime.block_on(async move {
-            match work {
-                Work::Run { offline } => run(data_dir, offline).await,
-                Work::Request(request) => match client::request(&data_dir, &request).await {
-                    Ok(text) => {
-                        print!("{text}");
-                        let _ = std::io::stdout().flush();
-                        ExitCode::SUCCESS
-                    }
-                    Err(message) => {
-                        eprintln!("polarized-headless: {message}");
-                        ExitCode::FAILURE
-                    }
-                },
+            let result = match work {
+                Work::Run { offline } => return run(data_dir, eve, offline).await,
+                Work::Request(request) => client::request(&data_dir, &eve, &request).await,
+                Work::Login => {
+                    login::login(
+                        &data_dir,
+                        &eve,
+                        std::sync::Arc::new(PrintUrl),
+                        stdin_lines(),
+                    )
+                    .await
+                }
+            };
+            match result {
+                Ok(text) => {
+                    print!("{text}");
+                    let _ = std::io::stdout().flush();
+                    ExitCode::SUCCESS
+                }
+                Err(message) => {
+                    eprintln!("polarized-headless: {message}");
+                    ExitCode::FAILURE
+                }
             }
         });
         // Don't wait on Arti's blocking work (its state database) for long.
@@ -81,10 +95,26 @@ mod unix {
 
     enum Work {
         Run { offline: bool },
+        Login,
         Request(Request),
     }
 
-    async fn run(data_dir: PathBuf, offline: bool) -> ExitCode {
+    /// Each line read from stdin, on a thread of its own; the channel
+    /// closes at end of input.
+    fn stdin_lines() -> tokio::sync::mpsc::Receiver<String> {
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lines() {
+                let Ok(line) = line else { return };
+                if tx.blocking_send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        rx
+    }
+
+    async fn run(data_dir: PathBuf, eve: Eve, offline: bool) -> ExitCode {
         let (Ok(mut terminate), Ok(mut interrupt)) = (
             signal(SignalKind::terminate()),
             signal(SignalKind::interrupt()),
@@ -108,14 +138,14 @@ mod unix {
             });
         };
         let result = if offline {
-            polarized_headless::run(data_dir, Offline, None, stop).await
+            polarized_headless::run(data_dir, Offline, eve, None, stop).await
         } else {
             let tor = std::sync::Arc::new(ArtiTransport::open(&data_dir.join("tor")));
             let status = tor.status();
             // Every map runs from disk at once; Tor connects in the
             // background, retrying until it can (offline first).
             tor.bootstrap();
-            polarized_headless::run(data_dir, tor, Some(status), stop).await
+            polarized_headless::run(data_dir, tor, eve, Some(status), stop).await
         };
         match result {
             Ok(()) => ExitCode::SUCCESS,

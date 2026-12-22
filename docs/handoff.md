@@ -129,7 +129,7 @@ Test sync without Tor by running sessions over in-memory streams. The Tor transp
 
 1. **Peer-to-peer traffic only ever goes over Tor.** No direct TCP, QUIC or WebRTC paths, no mDNS or LAN discovery, no DHT announcements, and no silent "upgrade to a direct connection" fallbacks. Refuse to dial anything that isn't a `.onion` address. Check with Wireshark.
 2. The map secret never goes over the wire; only membership proofs do.
-3. Refresh tokens are stored in the OS keychain, never in plain files.
+3. Tracking refresh tokens are stored in the OS keychain only, never in plain files. On an always-on member (ADR 0001), gate refresh tokens are kept in a file in its data directory with mode 0600; it has no tracking logins.
 4. Keep the Tor state directory in the app's data directory so the onion address (the peer's identity) stays the same across restarts.
 5. Treat every incoming frame as untrusted: limit frame sizes, rate-limit per connection, and reject unexpected message types.
 

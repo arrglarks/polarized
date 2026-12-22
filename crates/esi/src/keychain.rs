@@ -1,5 +1,6 @@
-//! Where refresh tokens live: the OS keychain, and nowhere else (spec #35,
-//! security invariant 3).
+//! Where refresh tokens live: the OS keychain (spec #35, security invariant
+//! 3). Only an always-on member's gate logins live elsewhere, in a file only
+//! its user can read ([`FileKeychain`](crate::FileKeychain), ADR 0001).
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -39,6 +40,9 @@ pub enum KeychainError {
     Locked(String),
     /// The keychain is there but the call failed. Holds why.
     Failed(String),
+    /// The always-on member's token file ([`FileKeychain`](crate::FileKeychain))
+    /// can't be used. Holds the whole message, naming the file.
+    File(String),
 }
 
 impl fmt::Display for KeychainError {
@@ -50,6 +54,7 @@ impl fmt::Display for KeychainError {
                  or accept its prompt when it shows",
             ),
             Self::Failed(why) => write!(f, "the OS keychain failed: {why}"),
+            Self::File(why) => f.write_str(why),
         }
     }
 }

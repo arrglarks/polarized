@@ -4719,6 +4719,7 @@ dependencies = [
  "polarized-core",
  "polarized-esi",
  "polarized-eve-scout",
+ "polarized-gate",
  "polarized-net",
  "polarized-net-arti",
  "polarized-runtime",
@@ -4763,6 +4764,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "url",
  "windows-native-keyring-store",
@@ -4788,17 +4790,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "polarized-gate"
+version = "0.9.1"
+dependencies = [
+ "polarized-esi",
+ "polarized-runtime",
+]
+
+[[package]]
 name = "polarized-headless"
 version = "0.9.1"
 dependencies = [
  "humantime",
  "libc",
  "polarized-core",
+ "polarized-esi",
+ "polarized-gate",
  "polarized-net",
  "polarized-net-arti",
  "polarized-runtime",
  "tempfile",
  "tokio",
+ "url",
 ]
 
 [[package]]
