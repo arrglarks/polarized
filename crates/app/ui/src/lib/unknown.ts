@@ -4,6 +4,7 @@
  * #258); this only picks the text.
  */
 import type { SignatureLine, UnknownSystem } from "./bindings";
+import { classColour, inferredClassColour } from "./classColour";
 import { unknownKey } from "./layout";
 
 /**
@@ -33,6 +34,16 @@ export function ghostLine(u: UnknownSystem): { type: Shown; class: Shown | null 
     type,
     class: u.class === null ? null : { text: u.class, inferred: u.class_inferred },
   };
+}
+
+/**
+ * The ghost card's `--class-colour` (#424): its class's colour, as on a
+ * system card, toned down when the class is inferred. `null` without a
+ * class, so the card stays muted.
+ */
+export function ghostColour(u: UnknownSystem): string | null {
+  if (u.class === null) return null;
+  return u.class_inferred ? inferredClassColour(u.class) : classColour(u.class);
 }
 
 function plain(text: string): Shown {
