@@ -13,7 +13,7 @@ use polarized_runtime::{
     RecheckTiming, Transport,
 };
 
-use crate::{info, warn};
+use crate::{Config, info, warn};
 
 /// The gate logins' token file in the data directory.
 pub const TOKEN_FILE: &str = "gate-logins.json";
@@ -61,10 +61,10 @@ impl Gate {
 /// as the app does: its characters come from installation data, their
 /// gate logins from [`TOKEN_FILE`].
 pub async fn open(
-    data_dir: &Path,
+    config: &Config,
     transport: impl Transport,
-    eve: &Eve,
 ) -> Result<(Installation, Gate), OpenError> {
+    let Config { data_dir, eve } = config;
     let poller = Arc::new(Poller::new(eve.esi.clone()));
     let (services, slot) = EsiGate::new(&eve.sso, poller.clone(), RecheckTiming::Standard);
     let installation = Installation::open_with_gate(data_dir, transport, Logged(services)).await?;

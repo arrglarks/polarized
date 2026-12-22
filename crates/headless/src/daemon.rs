@@ -15,29 +15,30 @@ use tokio::net::UnixListener;
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinSet;
 
+use crate::Config;
 use crate::command::{self, Mode, state_text};
 use crate::control;
 use crate::error::{CommandError, ErrorKind};
-use crate::gate::{self, Eve, Gate};
+use crate::gate::{self, Gate};
 use crate::{error, info, warn};
 
-/// Opens the installation in `data_dir` over `transport` and keeps every
+/// Opens the installation in `config`'s data directory over `transport` and keeps every
 /// map in it running, answering subcommands on the control socket, until
 /// `stop` completes. Then compacts every map and stops it
 /// ([`Installation::shutdown`], bounded by
 /// [`SHUTDOWN_TIMEOUT`](polarized_runtime::SHUTDOWN_TIMEOUT)).
 ///
 /// Gated maps' gate characters use the shared gate services, over EVE
-/// SSO and ESI at `eve`. `tor` is the transport's bootstrap progress,
+/// SSO and ESI where `config` says. `tor` is the transport's bootstrap progress,
 /// logged as it moves.
 pub async fn run(
-    data_dir: PathBuf,
+    config: Config,
     transport: impl Transport,
-    eve: Eve,
     tor: Option<watch::Receiver<TorStatus>>,
     stop: impl Future<Output = ()>,
 ) -> Result<(), RunError> {
-    let (installation, gate) = gate::open(&data_dir, transport, &eve)
+    let data_dir = config.data_dir.clone();
+    let (installation, gate) = gate::open(&config, transport)
         .await
         .map_err(|e| RunError::Open(data_dir.clone(), e))?;
     let installation = Arc::new(installation);

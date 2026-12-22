@@ -20,6 +20,7 @@
 pub mod cli;
 pub mod client;
 pub mod command;
+pub mod config;
 pub mod control;
 mod daemon;
 pub mod data_dir;
@@ -29,5 +30,6 @@ pub mod login;
 #[macro_use]
 pub mod log;
 
+pub use config::Config;
 pub use daemon::{RunError, run};
 pub use error::{CommandError, ErrorKind};

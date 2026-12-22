@@ -14,8 +14,8 @@ use polarized_esi::{Characters, Keychain, Poller};
 use polarized_gate::EsiGate;
 use polarized_headless::control::{self, Request};
 use polarized_headless::gate::{self, Eve};
-use polarized_headless::login;
 use polarized_headless::{CommandError, ErrorKind};
+use polarized_headless::{Config, login};
 use polarized_runtime::{
     AccessPolicy, GateReason, Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr,
     PeerState, RecheckTiming, RefusalReason, SystemId, Timestamp,
@@ -80,6 +80,10 @@ impl Setup {
         }
     }
 
+    fn config(&self, dir: &Path) -> Config {
+        Config::new(dir, self.eve())
+    }
+
     fn eve(&self) -> Eve {
         Eve {
             sso: self.sso.config(),
@@ -141,7 +145,7 @@ impl Setup {
     async fn box_login(&self, dir: &Path, character: u64, name: &str) -> String {
         self.sso.will_log_in(character, name);
         let (_paste, pasted) = mpsc::channel(1);
-        login::login(dir, &self.eve(), Arc::new(self.sso.browser()), pasted)
+        login::login(&self.config(dir), Arc::new(self.sso.browser()), pasted)
             .await
             .unwrap()
     }
@@ -163,9 +167,8 @@ impl Headless {
     async fn start(setup: &Setup, dir: PathBuf) -> Self {
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(polarized_headless::run(
-            dir.clone(),
+            setup.config(&dir),
             setup.network.transport(),
-            setup.eve(),
             None,
             async move {
                 let _ = stopped.await;
@@ -399,8 +402,8 @@ async fn login_completes_from_a_pasted_redirect_while_nothing_runs() {
     let (paste, pasted) = mpsc::channel(1);
     let browser = Arc::new(setup.sso.browser_that_can_not_load_the_callback());
 
-    let eve = setup.eve();
-    let logging_in = login::login(&box_dir, &eve, browser, pasted);
+    let config = setup.config(&box_dir);
+    let logging_in = login::login(&config, browser, pasted);
     let pasting = async {
         eventually("the browser to be sent back", || async {
             !setup.sso.unloaded_callbacks().is_empty()

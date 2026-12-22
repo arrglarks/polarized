@@ -14,7 +14,6 @@ fn main() -> std::process::ExitCode {
 #[cfg(unix)]
 mod unix {
     use std::io::Write;
-    use std::path::PathBuf;
     use std::process::ExitCode;
     use std::time::Duration;
 
@@ -22,7 +21,7 @@ mod unix {
     use polarized_headless::command::Request;
     use polarized_headless::gate::Eve;
     use polarized_headless::login::{self, PrintUrl};
-    use polarized_headless::{client, data_dir, error, info};
+    use polarized_headless::{Config, client, data_dir, error, info};
     use polarized_net_arti::ArtiTransport;
     use polarized_runtime::Offline;
     use tokio::signal::unix::{SignalKind, signal};
@@ -61,19 +60,13 @@ mod unix {
             .enable_all()
             .build()
             .expect("couldn't start the Tokio runtime");
-        let eve = Eve::from_env();
+        let config = Config::new(data_dir, Eve::from_env());
         let code = runtime.block_on(async move {
             let result = match work {
-                Work::Run { offline } => return run(data_dir, eve, offline).await,
-                Work::Request(request) => client::request(&data_dir, &eve, &request).await,
+                Work::Run { offline } => return run(config, offline).await,
+                Work::Request(request) => client::request(&config, &request).await,
                 Work::Login => {
-                    login::login(
-                        &data_dir,
-                        &eve,
-                        std::sync::Arc::new(PrintUrl),
-                        stdin_lines(),
-                    )
-                    .await
+                    login::login(&config, std::sync::Arc::new(PrintUrl), stdin_lines()).await
                 }
             };
             match result {
@@ -114,7 +107,7 @@ mod unix {
         rx
     }
 
-    async fn run(data_dir: PathBuf, eve: Eve, offline: bool) -> ExitCode {
+    async fn run(config: Config, offline: bool) -> ExitCode {
         let (Ok(mut terminate), Ok(mut interrupt)) = (
             signal(SignalKind::terminate()),
             signal(SignalKind::interrupt()),
@@ -138,14 +131,14 @@ mod unix {
             });
         };
         let result = if offline {
-            polarized_headless::run(data_dir, Offline, eve, None, stop).await
+            polarized_headless::run(config, Offline, None, stop).await
         } else {
-            let tor = std::sync::Arc::new(ArtiTransport::open(&data_dir.join("tor")));
+            let tor = std::sync::Arc::new(ArtiTransport::open(&config.data_dir.join("tor")));
             let status = tor.status();
             // Every map runs from disk at once; Tor connects in the
             // background, retrying until it can (offline first).
             tor.bootstrap();
-            polarized_headless::run(data_dir, tor, eve, Some(status), stop).await
+            polarized_headless::run(config, tor, Some(status), stop).await
         };
         match result {
             Ok(()) => ExitCode::SUCCESS,

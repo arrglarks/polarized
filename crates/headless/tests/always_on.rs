@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use polarized_core::System;
+use polarized_headless::Config;
 use polarized_headless::control::{self, Request};
 use polarized_headless::gate::Eve;
 use polarized_runtime::{
@@ -64,9 +65,8 @@ impl Headless {
     async fn start(network: &MemoryNetwork, dir: PathBuf) -> Self {
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(polarized_headless::run(
-            dir.clone(),
+            Config::new(dir.clone(), Eve::from_env()),
             network.transport(),
-            Eve::from_env(),
             None,
             async move {
                 let _ = stopped.await;

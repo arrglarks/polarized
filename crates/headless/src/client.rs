@@ -2,30 +2,24 @@
 //! there is one, else on the data directory directly.
 
 use std::io;
-use std::path::Path;
 
 use polarized_net_arti::ArtiTransport;
 use polarized_runtime::OpenError;
 
+use crate::Config;
 use crate::command::{self, Mode, Request};
 use crate::control;
 use crate::error::{CommandError, ErrorKind};
-use crate::gate::{self, Eve};
+use crate::gate;
 
-/// Carries out `request` on the installation in `data_dir`: the text to
-/// print, or the message to show.
+/// Carries out `request` on the installation in `config`'s data
+/// directory: the text to print, or why it failed.
 ///
 /// While `run` holds the data directory, the request goes to it over the
 /// control socket. Otherwise the installation is opened here, with Tor
 /// left off (an onion address needs no network), and closed again.
-///
-/// `eve` is where EVE SSO and ESI are, for gate characters when nothing
-/// runs.
-pub async fn request(
-    data_dir: &Path,
-    eve: &Eve,
-    request: &Request,
-) -> Result<String, CommandError> {
+pub async fn request(config: &Config, request: &Request) -> Result<String, CommandError> {
+    let data_dir = config.data_dir();
     // Before anything touches the data directory.
     if let Request::Join { invite, character } = request {
         command::check_join(invite, character.as_deref())?;
@@ -56,7 +50,7 @@ pub async fn request(
         }
     }
     let transport = ArtiTransport::open(&data_dir.join("tor"));
-    let (installation, gate) = match gate::open(data_dir, transport, eve).await {
+    let (installation, gate) = match gate::open(config, transport).await {
         Ok(opened) => opened,
         Err(OpenError::Locked) => {
             return Err(CommandError::new(

@@ -19,24 +19,25 @@ use std::sync::Arc;
 use polarized_esi::{Browser, Characters};
 use tokio::sync::mpsc;
 
+use crate::Config;
 use crate::client;
 use crate::command::Request;
 use crate::error::{CommandError, ErrorKind};
-use crate::gate::{self, Eve};
+use crate::gate;
 
-/// Logs a gate character in on the installation in `data_dir`. `browser`
+/// Logs a gate character in on the installation in `config`'s data
+/// directory. `browser`
 /// shows the SSO URL (the command line prints it); `pasted` is each line
 /// the user pastes. The text to print, or the message to show.
 pub async fn login(
-    data_dir: &Path,
-    eve: &Eve,
+    config: &Config,
     browser: Arc<dyn Browser>,
     pasted: mpsc::Receiver<String>,
 ) -> Result<String, CommandError> {
-    create_data_dir(data_dir)?;
+    create_data_dir(config.data_dir())?;
     let characters = Characters::new(
-        eve.sso.clone(),
-        Arc::new(gate::token_store(data_dir)),
+        config.eve.sso.clone(),
+        Arc::new(gate::token_store(config.data_dir())),
         browser,
         Vec::new(),
     );
@@ -48,7 +49,7 @@ pub async fn login(
         id: added.id,
         name: added.name,
     };
-    client::request(data_dir, eve, &request).await
+    client::request(config, &request).await
 }
 
 /// The data directory, made (readable by its user only) if there is none.
