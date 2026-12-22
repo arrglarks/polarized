@@ -57,6 +57,31 @@ jobs:
         working-directory: crates/app
         run: npm --prefix ui exec -- tauri build --debug --no-bundle
 
+  # The always-on member (#420) on both Linux architectures it ships for,
+  # natively: x86_64 and aarch64 (a Raspberry Pi, an ARM VPS). Needs none
+  # of Tauri's libraries, and must never pull in the app's UI, ESI or
+  # static-data crates.
+  headless:
+    name: headless (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: No Tauri, ESI, SDE or EVE-Scout in its dependencies
+        run: |
+          if cargo tree -p polarized-headless -e normal,build --prefix none \
+            | grep -E '^(tauri|wry|webkit2gtk|polarized-(app|esi|sde|eve-scout)) '; then
+            echo "polarized-headless depends on a crate it must not" >&2
+            exit 1
+          fi
+      - run: cargo build --locked -p polarized-headless
+      - run: cargo test --locked -p polarized-headless
+
   # Drives the real app through tauri-driver and WebKitWebDriver. Linux
   # only: there is no WebDriver for macOS's WKWebView.
   e2e:

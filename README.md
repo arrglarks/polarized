@@ -67,9 +67,56 @@ The build creates installers for your platform under `target/release/bundle/`: `
 - On Linux, logins are kept in the Secret Service, so a provider such as GNOME Keyring, KWallet, or KeePassXC (with Secret Service integration enabled) has to be running and unlocked. Desktops like GNOME and KDE start one; tiling window managers such as Hyprland, Sway and i3 usually don't. To check for one, run `busctl --user list | grep org.freedesktop.secrets`. If nothing is listed, logging in fails and the character isn't logged in. Start a provider, then log in again; you don't need to restart Polarized.
 - To use your own EVE developer application instead of Polarized's registered one, set `POLARIZED_SSO_CLIENT_ID` when you build or run the app. The application needs the callback URL above and the location scopes.
 
+## Running an always-on member
+
+A member who opens Polarized while nobody else in the map is online gets nothing new. An **always-on member** closes that gap: `polarized-headless`, an installation with no UI on a machine that stays on (a VPS, a Raspberry Pi, a home server), which keeps every map it belongs to running over Tor. It is an ordinary member, not a relay or a server ([ADR 0001](docs/adr/0001-always-on-member-not-relay.md)): it can read the map like any member, and nothing in an invite marks it. It never tracks characters, records jumps, creates maps or starts a re-base. It runs on Linux (x86_64 and aarch64) and serves ungated maps only for now.
+
+### Install
+
+Build it on the box (no Tauri, Node or webview libraries needed, only Rust 1.92 or newer and a C compiler):
+
+```sh
+git clone https://github.com/arrglarks/polarized.git
+cd polarized
+cargo build --release -p polarized-headless
+sudo install target/release/polarized-headless /usr/local/bin/
+```
+
+### Run it as a service
+
+[`crates/headless/systemd/polarized-headless.service`](crates/headless/systemd/polarized-headless.service) is an example unit. It runs as a dedicated `polarized` user with its data in `/var/lib/polarized`:
+
+```sh
+sudo useradd --system --home-dir /var/lib/polarized --shell /usr/sbin/nologin polarized
+sudo cp crates/headless/systemd/polarized-headless.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now polarized-headless
+journalctl -u polarized-headless -f
+```
+
+The log shows Tor's bootstrap progress, each peer's state changes, syncs, and peers that refuse to sync, with the reason. On SIGTERM (`systemctl stop`) it compacts every map and says goodbye to its peers within about 5 seconds.
+
+### Join maps and make invites
+
+Every subcommand takes `--data-dir <path>`. Without it the data directory is `$STATE_DIRECTORY` (set by the unit's `StateDirectory=`), else `$XDG_DATA_HOME/polarized-headless`, else `~/.local/share/polarized-headless`. That is never the desktop app's directory, so one machine can run both, as two separate members. For the unit above, run the subcommands as its user:
+
+```sh
+alias pzh='sudo -u polarized polarized-headless --data-dir /var/lib/polarized'
+pzh join '<invite>'        # an invite to an ungated map, from any of its members
+pzh list                   # each map's ID, name, epoch, peers with their state, and last sync
+pzh invite 'Home chain'    # an invite listing this box's onion address first
+pzh leave 'Home chain'
+```
+
+A map is named by its ID or, when no other map has it, its name. `join` refuses an invite to a gated map without writing anything.
+
+Hand out invites made by the box with `invite`, or have members paste one into the app: each lists the box's onion address first, so a new member reaches the box even when nobody else is online.
+
+**While the service runs**, `join`, `leave`, `list` and `invite` go to it over a Unix socket in the data directory (`control.sock`, readable only by its user and root), and take effect at once: no restart is needed. **When it doesn't run**, they open the data directory themselves (with Tor off) and close it again; `list` then can't show peers' states or syncs, which are only known while it runs.
+
 ## Crate layout
 
-The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime` and `app` exist so far.
+The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `eve-scout`, `app` and `headless` exist so far.
 
 | Crate | Milestone | Owns | Depends on |
 |---|---|---|---|
@@ -81,6 +128,7 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `esi` | M1 | SSO, tokens, location polling. | — |
 | `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
+| `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti` |
 
 ## License
 
