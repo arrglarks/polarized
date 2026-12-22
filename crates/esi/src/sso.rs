@@ -118,6 +118,11 @@ pub enum LoginError {
     Keychain(KeychainError),
     /// A gate login was asked for a character that isn't logged in.
     UnknownCharacter,
+    /// The redirect URL pasted back was from another login: its `state`
+    /// wasn't the one this login sent.
+    PastedStateMismatch,
+    /// What was pasted back isn't a redirect URL from EVE SSO.
+    NotARedirect,
     /// A gate login for `expected` came back as another character, `got`:
     /// the user picked the wrong one in the browser.
     WrongCharacter {
@@ -146,6 +151,14 @@ impl fmt::Display for LoginError {
             Self::Token(why) => write!(f, "EVE SSO didn't issue tokens: {why}"),
             Self::Jwt(e) => e.fmt(f),
             Self::UnknownCharacter => f.write_str("that character isn't logged in"),
+            Self::PastedStateMismatch => f.write_str(
+                "the pasted URL is from another login (its state doesn't match this one's); \
+                 log in again and paste the URL this login's tab was sent to",
+            ),
+            Self::NotARedirect => f.write_str(
+                "that isn't the URL EVE SSO sent the browser to; paste the whole address \
+                 from the tab that failed to load, starting with http://localhost",
+            ),
             Self::WrongCharacter { .. } => f.write_str(
                 "the gate login was for another character; log in as the same character again",
             ),
@@ -245,14 +258,39 @@ impl Sso {
         self.login_as(browser, Login::Gate).await
     }
 
+    /// [`login_gate`](Self::login_gate) on a box with no browser of its
+    /// own (the always-on member, ADR 0001). `browser` shows the URL to the
+    /// user, who opens it elsewhere. The login completes with whichever
+    /// comes first: the redirect reaching the loopback listener (through
+    /// `ssh -L 52746:localhost:52746`, say), or the redirect URL from
+    /// `pasted`, as the user's browser failed to load it. Both check
+    /// `state` and use the PKCE verifier; a pasted URL from another login
+    /// is [`LoginError::PastedStateMismatch`].
+    pub async fn login_gate_or_pasted(
+        &self,
+        browser: &dyn Browser,
+        pasted: &mut tokio::sync::mpsc::Receiver<String>,
+    ) -> Result<Session, LoginError> {
+        self.login_with(browser, Login::Gate, Some(pasted)).await
+    }
+
     async fn login_as(&self, browser: &dyn Browser, login: Login) -> Result<Session, LoginError> {
+        self.login_with(browser, login, None).await
+    }
+
+    async fn login_with(
+        &self,
+        browser: &dyn Browser,
+        login: Login,
+        pasted: Option<&mut tokio::sync::mpsc::Receiver<String>>,
+    ) -> Result<Session, LoginError> {
         let listener = callback::Listener::bind(self.config.callback_port).await?;
         let pkce = Pkce::generate();
         let state = pkce::random_token();
         let url = self.authorize_url(&listener.redirect_uri(), &pkce, &state, login);
         browser.open(&url).map_err(LoginError::Browser)?;
         let code = listener
-            .wait_for_code(&state, self.config.login_timeout)
+            .wait_for_code(&state, self.config.login_timeout, pasted)
             .await?;
 
         let tokens = self

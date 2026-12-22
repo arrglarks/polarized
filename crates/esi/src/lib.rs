@@ -20,6 +20,11 @@
 //!   [`Characters::gate_token`] hands out its access tokens, refreshed
 //!   without the browser, for showing to peers, and [`GateVerifier`] checks
 //!   the ones peers show (ADR 0014).
+//! - [`Characters::add_gate_login`] logs in a gate login alone, for
+//!   whichever character the user picks, on a box with no browser (the
+//!   always-on member, ADR 0001): the browser only shows the URL, and the
+//!   login completes from the loopback listener or from the redirect URL
+//!   pasted back, whichever comes first.
 //! - [`Characters::logout`] deletes the keychain entries, the gate login's
 //!   too.
 //! - [`Characters::check_all`] refreshes every character's token at start-up,
