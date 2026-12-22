@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -16,9 +16,10 @@ use crate::token::RefreshToken;
 /// Gate logins' refresh tokens in one file, such as
 /// `<data dir>/gate-logins.json`, written with mode 0600.
 ///
-/// - A file any other user can read (any group or other permission bit
-///   set) is refused, read or write, with [`KeychainError::File`] saying
-///   how to fix it.
+/// - A file another user owns, or that any other user can read or write
+///   to (any group or other read or write bit set), is refused, read or
+///   write, with [`KeychainError::File`] saying what is wrong and how to
+///   fix it.
 /// - Saving a tracking login is refused; loading one finds none, and
 ///   deleting one is a no-op, so logging a character out works.
 /// - Each write replaces the file whole (a temporary file renamed over
@@ -54,18 +55,10 @@ impl FileKeychain {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Stored::default()),
             Err(e) => return Err(self.failed("can't be read", &e)),
         };
-        let mode = file
+        let metadata = file
             .metadata()
-            .map_err(|e| self.failed("can't be read", &e))?
-            .permissions()
-            .mode();
-        if mode & 0o077 != 0 {
-            return Err(KeychainError::File(format!(
-                "{path} holds gate logins, and other users can read it; make it readable \
-                 by its owner only (chmod 600 {path}) and try again",
-                path = self.path.display()
-            )));
-        }
+            .map_err(|e| self.failed("can't be read", &e))?;
+        self.check_private(&metadata)?;
         serde_json::from_reader(io::BufReader::new(file)).map_err(|e| {
             KeychainError::File(format!(
                 "{} isn't a gate login file this version can read: {e}",
@@ -102,6 +95,30 @@ impl FileKeychain {
             std::fs::rename(&temporary, &self.path)
         };
         write().map_err(|e| self.failed("can't be written", &e))
+    }
+
+    /// Refuses a file another user owns, or that other users can read or
+    /// write to.
+    fn check_private(&self, metadata: &std::fs::Metadata) -> Result<(), KeychainError> {
+        let path = self.path.display();
+        // SAFETY: geteuid has no preconditions and can't fail.
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(KeychainError::File(format!(
+                "{path} holds gate logins, and another user owns it; make it this user's \
+                 (chown) and readable by its owner only (chmod 600 {path}), and try again"
+            )));
+        }
+        let mode = metadata.permissions().mode();
+        let what = match (mode & 0o044 != 0, mode & 0o022 != 0) {
+            (false, false) => return Ok(()),
+            (true, false) => "other users can read it",
+            (false, true) => "other users can write to it",
+            (true, true) => "other users can read it and write to it",
+        };
+        Err(KeychainError::File(format!(
+            "{path} holds gate logins, and {what}; make it readable and writable by its owner \
+             only (chmod 600 {path}) and try again"
+        )))
     }
 
     /// `<file>.<extension>`, next to the file.

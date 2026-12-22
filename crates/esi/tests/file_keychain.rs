@@ -77,6 +77,42 @@ fn a_file_other_users_can_read_is_refused() {
 }
 
 #[test]
+fn a_file_other_users_can_write_to_is_refused_saying_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gate-logins");
+    let store = FileKeychain::new(&path);
+    store.save_gate(ARR, &token("arr-refresh")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o620)).unwrap();
+
+    let refused = store.load_gate(ARR).unwrap_err();
+
+    let message = refused.to_string();
+    assert!(message.contains("other users can write to it"), "{message}");
+    assert!(!message.contains("can read"), "{message}");
+    assert!(message.contains("chmod 600"), "{message}");
+    assert!(store.save_gate(BEE, &token("bee-refresh")).is_err());
+    assert_eq!(mode(&path), 0o620);
+}
+
+#[test]
+fn a_file_another_user_owns_is_refused() {
+    use std::os::unix::fs::MetadataExt;
+    // /etc/hosts is root's everywhere this runs.
+    let path = std::path::Path::new("/etc/hosts");
+    let me = tempfile::tempfile().unwrap().metadata().unwrap().uid();
+    if std::fs::metadata(path).unwrap().uid() == me {
+        return; // Running as root: nothing here is another user's.
+    }
+    let store = FileKeychain::new(path);
+
+    let refused = store.load_gate(ARR).unwrap_err();
+
+    let message = refused.to_string();
+    assert!(message.contains("another user"), "{message}");
+    assert!(message.contains("/etc/hosts"), "{message}");
+}
+
+#[test]
 fn a_tracking_login_can_not_be_stored() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("gate-logins");

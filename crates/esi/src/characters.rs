@@ -252,12 +252,16 @@ impl Characters {
 
     /// Makes `character_id` known, as logged in by another process sharing
     /// the keychain (the always-on member's `login`, while `run` runs), so
-    /// its gate login is used. One already known keeps its tokens and only
-    /// takes the new name.
+    /// its gate login is used. One already known takes the new name, and
+    /// drops the access token it cached from its old gate login, so its
+    /// next one comes from the new gate login.
     pub fn add_known(&self, character_id: u64, name: String) {
         self.lock()
             .entry(character_id)
-            .and_modify(|k| k.name.clone_from(&name))
+            .and_modify(|k| {
+                k.name.clone_from(&name);
+                k.gate_access = None;
+            })
             .or_insert_with(|| Known {
                 name,
                 status: CharacterStatus::Ok,

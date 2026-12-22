@@ -4757,6 +4757,7 @@ dependencies = [
  "httpdate",
  "jsonwebtoken",
  "keyring-core",
+ "libc",
  "opener",
  "polarized-esi",
  "reqwest",
