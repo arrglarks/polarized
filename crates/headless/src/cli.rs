@@ -10,11 +10,20 @@ polarized-headless: an always-on Polarized member with no UI
 Usage:
   polarized-headless run              Run every map until SIGINT or SIGTERM
   polarized-headless join <invite>    Join an ungated map
+  polarized-headless join <invite> --character <character>
+                                      Join a gated map with a gate character
   polarized-headless leave <map>      Leave a map
   polarized-headless list             List maps, their epochs, peers and last sync
   polarized-headless invite <map>     Print an invite listing this member first
+  polarized-headless login            Log in a gate character (EVE SSO, no scopes)
+  polarized-headless logout <character>
+                                      Delete its gate login; switch it off everywhere
+  polarized-headless characters       List the characters and the maps each is on in
+  polarized-headless switch <map> <character> on|off
+                                      Switch a gate character on or off for a gated map
 
-<map> is a map's ID, or its name if no other map has it.
+<map> is a map's ID, or its name if no other map has it. <character> is a
+character's ID or name.
 
 Options (with any subcommand):
   --data-dir <path>   The installation's data directory. Default:
@@ -34,6 +43,10 @@ pub enum Cli {
         /// No Tor at all: for tests, which shouldn't touch the network.
         offline: bool,
     },
+    /// Log in a gate character.
+    Login {
+        data_dir: Option<PathBuf>,
+    },
     Request {
         data_dir: Option<PathBuf>,
         request: Request,
@@ -45,6 +58,7 @@ pub enum Cli {
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let mut data_dir = None;
     let mut offline = false;
+    let mut character = None;
     let mut words = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -56,8 +70,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 data_dir = Some(PathBuf::from(dir));
             }
             "--offline" => offline = true,
+            "--character" => {
+                character = Some(args.next().ok_or("--character needs a name or ID")?);
+            }
             _ => match arg.strip_prefix("--data-dir=") {
                 Some(dir) => data_dir = Some(PathBuf::from(dir)),
+                None if arg.starts_with("--character=") => {
+                    character = Some(arg["--character=".len()..].to_owned());
+                }
                 None if arg.starts_with('-') && arg.len() > 1 => {
                     return Err(format!("unknown option {arg}"));
                 }
@@ -74,20 +94,39 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
         Ok::<_, String>(arg)
     };
     let request = match command.as_str() {
-        "run" => None,
-        "join" => Some(Request::Join(one("an invite")?)),
+        "run" | "login" => None,
+        "join" => Some(Request::Join {
+            invite: one("an invite")?,
+            character: character.take(),
+        }),
         "leave" => Some(Request::Leave(one("a map's ID or name")?)),
         "invite" => Some(Request::Invite(one("a map's ID or name")?)),
         "list" => Some(Request::List),
+        "characters" => Some(Request::Characters),
+        "logout" => Some(Request::Logout(one("a character's name or ID")?)),
+        "switch" => {
+            let map = one("a map's ID or name")?;
+            let character = one("a character's name or ID")?;
+            let on = match one("on or off")?.as_str() {
+                "on" => true,
+                "off" => false,
+                other => return Err(format!("switch takes on or off, not {other:?}")),
+            };
+            Some(Request::Switch { map, character, on })
+        }
         other => return Err(format!("unknown subcommand {other:?}")),
     };
     if let Some(extra) = words.next() {
         return Err(format!("unexpected argument {extra:?}"));
     }
-    if offline && request.is_some() {
+    if offline && command != "run" {
         return Err("--offline only goes with run".to_owned());
     }
+    if character.is_some() {
+        return Err("--character only goes with join".to_owned());
+    }
     Ok(match request {
+        None if command == "login" => Cli::Login { data_dir },
         None => Cli::Run { data_dir, offline },
         Some(request) => Cli::Request { data_dir, request },
     })
@@ -136,5 +175,45 @@ mod tests {
         assert!(parse(&["list", "--bogus"]).is_err());
         assert!(parse(&["list", "--offline"]).is_err());
         assert!(parse(&["list", "--data-dir"]).is_err());
+        assert!(parse(&["list", "--character", "Arr"]).is_err());
+        assert!(parse(&["join", "pz1:abc", "--character"]).is_err());
+        assert!(parse(&["switch", "Chain", "Arr"]).is_err());
+        assert!(parse(&["switch", "Chain", "Arr", "maybe"]).is_err());
+        assert!(parse(&["login", "--offline"]).is_err());
+    }
+
+    #[test]
+    fn join_takes_a_character_before_or_after_the_invite() {
+        let expected = Ok(Cli::Request {
+            data_dir: None,
+            request: Request::Join {
+                invite: "pz1:abc".into(),
+                character: Some("Arr Glarks".into()),
+            },
+        });
+        assert_eq!(
+            parse(&["join", "--character", "Arr Glarks", "pz1:abc"]),
+            expected
+        );
+        assert_eq!(
+            parse(&["join", "pz1:abc", "--character=Arr Glarks"]),
+            expected
+        );
+    }
+
+    #[test]
+    fn switch_takes_a_map_a_character_and_on_or_off() {
+        assert_eq!(
+            parse(&["switch", "Chain", "2112625428", "off"]),
+            Ok(Cli::Request {
+                data_dir: None,
+                request: Request::Switch {
+                    map: "Chain".into(),
+                    character: "2112625428".into(),
+                    on: false,
+                },
+            })
+        );
+        assert_eq!(parse(&["login"]), Ok(Cli::Login { data_dir: None }));
     }
 }

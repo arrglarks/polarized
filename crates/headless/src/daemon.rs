@@ -5,16 +5,19 @@ use std::future::Future;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use polarized_net_arti::TorStatus;
-use polarized_runtime::{Installation, Member, OpenError, PeerState, Status, Transport};
+use polarized_runtime::{
+    Installation, Member, OpenError, PeerState, RefusalReason, Status, Transport,
+};
 use tokio::net::UnixListener;
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinSet;
 
 use crate::command::{self, Mode, state_text};
 use crate::control;
+use crate::gate::{self, Eve, Gate};
 use crate::{error, info, warn};
 
 /// Opens the installation in `data_dir` over `transport` and keeps every
@@ -23,14 +26,17 @@ use crate::{error, info, warn};
 /// ([`Installation::shutdown`], bounded by
 /// [`SHUTDOWN_TIMEOUT`](polarized_runtime::SHUTDOWN_TIMEOUT)).
 ///
-/// `tor` is the transport's bootstrap progress, logged as it moves.
+/// Gated maps' gate characters use the shared gate services, over EVE
+/// SSO and ESI at `eve`. `tor` is the transport's bootstrap progress,
+/// logged as it moves.
 pub async fn run(
     data_dir: PathBuf,
     transport: impl Transport,
+    eve: Eve,
     tor: Option<watch::Receiver<TorStatus>>,
     stop: impl Future<Output = ()>,
 ) -> Result<(), RunError> {
-    let installation = Installation::open(&data_dir, transport)
+    let (installation, gate) = gate::open(&data_dir, transport, &eve)
         .await
         .map_err(|e| RunError::Open(data_dir.clone(), e))?;
     let installation = Arc::new(installation);
@@ -52,12 +58,12 @@ pub async fn run(
         data_dir.display()
     );
     for member in members {
-        tasks.spawn(log_status(member));
+        tasks.spawn(log_status(member, Arc::downgrade(&installation)));
     }
     if let Some(tor) = tor {
         tasks.spawn(log_tor(tor));
     }
-    tasks.spawn(serve(listener, installation.clone()));
+    tasks.spawn(serve(listener, installation.clone(), gate));
 
     stop.await;
     info!("stopping: compacting every map and saying goodbye to peers");
@@ -75,7 +81,7 @@ pub async fn run(
 }
 
 /// Answers the control socket, one task per connection.
-async fn serve(listener: UnixListener, installation: Arc<Installation>) {
+async fn serve(listener: UnixListener, installation: Arc<Installation>, gate: Gate) {
     let mut connections = JoinSet::new();
     loop {
         let (mut stream, _) = match listener.accept().await {
@@ -86,18 +92,20 @@ async fn serve(listener: UnixListener, installation: Arc<Installation>) {
             }
         };
         let installation = installation.clone();
+        let gate = gate.clone();
         connections.spawn(async move {
             use tokio::io::AsyncWriteExt;
             let result = match control::read_request(&mut stream).await {
                 Ok(Some(request)) => {
                     let mut joined = None;
-                    let result = command::execute(&installation, &request, Mode::Live, |m| {
-                        joined = Some(m.clone());
-                    })
-                    .await;
+                    let result =
+                        command::execute(&installation, &gate, &request, Mode::Live, |m| {
+                            joined = Some(m.clone());
+                        })
+                        .await;
                     if let Some(member) = joined {
                         info!("joined map {}", member.map_id());
-                        tokio::spawn(log_status(member));
+                        tokio::spawn(log_status(member, Arc::downgrade(&installation)));
                     }
                     result
                 }
@@ -113,11 +121,23 @@ async fn serve(listener: UnixListener, installation: Arc<Installation>) {
     }
 }
 
-/// Logs a map's peers' state changes, syncs and refusals until it stops.
-async fn log_status(member: Member) {
+/// Logs a map's peers' state changes, syncs and refusals until it stops,
+/// and the gate's outcomes: peers refused or dropped, with why, and this
+/// member's own gate characters switched off because a new ACL or a
+/// re-check took them off the map (as the app does).
+async fn log_status(member: Member, installation: Weak<Installation>) {
     let map = member.map_id();
     let mut status = member.status();
     drop(member);
+    let off = |character_id: u64, why: &'static str| {
+        let installation = installation.clone();
+        async move {
+            let member = installation.upgrade().and_then(|i| i.member(map));
+            if let Some(member) = member {
+                switch_off(&member, character_id, why).await;
+            }
+        }
+    };
     loop {
         match status.recv().await {
             Ok(Status::Peer { peer, state }) => match state {
@@ -130,8 +150,20 @@ async fn log_status(member: Member) {
                 info!("map {map}: synced with {peer} at {}", command::time(at));
             }
             Ok(Status::PeerDropped { peer, reason }) => {
-                warn!("map {map}: dropped peer {peer}: {reason:?}");
+                let why = RefusalReason::TheirCharactersRefused(reason);
+                warn!("map {map}: dropped peer {peer}: {why}");
             }
+            Ok(Status::CharacterNotAdmitted { character_id }) => {
+                off(character_id, "a new ACL doesn't list it").await;
+            }
+            Ok(Status::CharacterNotAllowed { character_id }) => {
+                let why = "it isn't in a corporation or alliance the map allows any more";
+                off(character_id, why).await;
+            }
+            Ok(Status::EsiUnreachableInGrace { characters }) => warn!(
+                "map {map}: ESI can't be reached; characters {characters:?} keep passing on an \
+                 earlier check for now"
+            ),
             Ok(Status::PeerForgotten { peer }) => info!("map {map}: forgot peer {peer}"),
             Ok(_) => {}
             Err(broadcast::error::RecvError::Lagged(n)) => {
@@ -139,6 +171,21 @@ async fn log_status(member: Member) {
             }
             Err(broadcast::error::RecvError::Closed) => return,
         }
+    }
+}
+
+/// Switches this member's own gate character off for `member`'s map,
+/// logging why.
+async fn switch_off(member: &Member, character_id: u64, why: &str) {
+    let map = member.map_id();
+    if !member.is_switched_on(character_id) {
+        return;
+    }
+    match member.set_switch(character_id, false).await {
+        Ok(()) => warn!("map {map}: switched character {character_id} off: {why}"),
+        Err(e) => error!(
+            "map {map}: character {character_id} should be switched off ({why}), but couldn't be: {e}"
+        ),
     }
 }
 

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use polarized_core::System;
 use polarized_headless::control::{self, Reply, Request};
+use polarized_headless::gate::Eve;
 use polarized_runtime::{
     Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, Status, SystemId,
     Timestamp,
@@ -44,6 +45,14 @@ async fn add_system(member: &Member, id: u32) {
         .unwrap();
 }
 
+/// Joining `map`'s map, as an ungated one is joined: with no character.
+async fn join(map: &Member) -> Request {
+    Request::Join {
+        invite: map.invite().await.unwrap().to_string(),
+        character: None,
+    }
+}
+
 /// A headless member running on `dir`, stopped through `stop`.
 struct Headless {
     dir: PathBuf,
@@ -57,6 +66,7 @@ impl Headless {
         let task = tokio::spawn(polarized_headless::run(
             dir.clone(),
             network.transport(),
+            Eve::from_env(),
             None,
             async move {
                 let _ = stopped.await;
@@ -110,9 +120,7 @@ async fn carries_edits_between_members_never_online_together() {
     add_system(&map_a, 31000001).await;
     let map_id = map_a.map_id();
     let headless = Headless::start(&network, tmp.path().join("box")).await;
-    headless
-        .ask(Request::Join(map_a.invite().await.unwrap().to_string()))
-        .await;
+    headless.ask(join(&map_a).await).await;
     eventually("A and the box to sync", || async {
         map_a.peers().values().any(|p| p.synced_at.is_some())
     })
@@ -173,9 +181,7 @@ async fn list_shows_each_map_with_its_peers_and_last_sync() {
     add_system(&map_a, 31000001).await;
     let a_addr = map_a.invite().await.unwrap().addresses()[0].clone();
     let headless = Headless::start(&network, tmp.path().join("box")).await;
-    headless
-        .ask(Request::Join(map_a.invite().await.unwrap().to_string()))
-        .await;
+    headless.ask(join(&map_a).await).await;
     eventually("A and the box to sync", || async {
         map_a.peers().values().any(|p| p.synced_at.is_some())
     })
@@ -210,9 +216,7 @@ async fn invite_lists_the_box_first() {
         .await
         .unwrap();
     let headless = Headless::start(&network, tmp.path().join("box")).await;
-    headless
-        .ask(Request::Join(map_a.invite().await.unwrap().to_string()))
-        .await;
+    headless.ask(join(&map_a).await).await;
     eventually("A and the box to sync", || async {
         map_a.peers().values().any(|p| p.synced_at.is_some())
     })
@@ -245,9 +249,7 @@ async fn leave_removes_the_map() {
         .await
         .unwrap();
     let headless = Headless::start(&network, tmp.path().join("box")).await;
-    headless
-        .ask(Request::Join(map_a.invite().await.unwrap().to_string()))
-        .await;
+    headless.ask(join(&map_a).await).await;
     headless
         .ask(Request::Leave(map_a.map_id().to_string()))
         .await;

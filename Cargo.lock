@@ -4804,11 +4804,14 @@ dependencies = [
  "humantime",
  "libc",
  "polarized-core",
+ "polarized-esi",
+ "polarized-gate",
  "polarized-net",
  "polarized-net-arti",
  "polarized-runtime",
  "tempfile",
  "tokio",
+ "url",
 ]
 
 [[package]]

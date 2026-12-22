@@ -1,16 +1,20 @@
 //! Polarized's always-on member (ADR 0001): an installation with no UI that
-//! keeps every ungated map it belongs to running, so members who come
-//! online while nobody else is around still get updates.
+//! keeps every map it belongs to running, so members who come online while
+//! nobody else is around still get updates.
 //!
 //! - [`run`] opens the installation and runs every map until told to stop,
 //!   answering subcommands on the [`control`] socket meanwhile.
-//! - [`client::request`] is how `join`, `leave`, `list` and `invite` reach
-//!   it, or the data directory directly when nothing runs.
+//! - [`client::request`] is how the other subcommands reach it, or the
+//!   data directory directly when nothing runs.
+//! - [`login::login`] logs in a gate character for gated maps, and
+//!   [`gate`] opens the installation with the shared gate services.
 //! - [`data_dir`] picks the data directory.
 //!
-//! It never switches characters on, tracks, records jumps, applies scans,
-//! imports from EVE-Scout, creates maps or starts a re-base. It follows
-//! epochs like any member.
+//! On a gated map it runs a gate character with a gate login (no scopes);
+//! on an ungated map it switches no character on. It never tracks,
+//! records jumps, applies scans, imports from EVE-Scout, creates maps,
+//! signs ACLs or managers lists, or starts a re-base. It follows epochs
+//! like any member.
 #![cfg(unix)]
 
 pub mod cli;
@@ -19,6 +23,8 @@ pub mod command;
 pub mod control;
 mod daemon;
 pub mod data_dir;
+pub mod gate;
+pub mod login;
 #[macro_use]
 pub mod log;
 
