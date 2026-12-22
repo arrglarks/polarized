@@ -58,7 +58,7 @@ expect() {
   rm -f "$err"
 }
 
-fixture 1.2.3 >/dev/null; ws=${fixtures[-1]}
+fixture 1.2.3 >/dev/null; ws=${fixtures[${#fixtures[@]}-1]}
 
 expect "a tag matching the workspace version prints the version" \
   0 "1.2.3" "" -- "$ws/scripts/release-version.sh" v1.2.3
@@ -74,11 +74,11 @@ expect "a tag without the leading v fails" \
   1 "" "tag 1.2.3 does not start with v" \
   -- "$ws/scripts/release-version.sh" 1.2.3
 
-fixture 1.2.3-rc.1 >/dev/null; ws_pre=${fixtures[-1]}
+fixture 1.2.3-rc.1 >/dev/null; ws_pre=${fixtures[${#fixtures[@]}-1]}
 expect "a pre-release version matches its tag" \
   0 "1.2.3-rc.1" "" -- "$ws_pre/scripts/release-version.sh" v1.2.3-rc.1
 
-fixture 1.2.3 >/dev/null; ws_none=${fixtures[-1]}
+fixture 1.2.3 >/dev/null; ws_none=${fixtures[${#fixtures[@]}-1]}
 grep -v '^version = "1.2.3"$' "$ws_none/Cargo.toml" >"$ws_none/Cargo.toml.new"
 mv "$ws_none/Cargo.toml.new" "$ws_none/Cargo.toml"
 expect "a workspace without a version fails" \
