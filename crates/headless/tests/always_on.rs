@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use polarized_core::System;
-use polarized_headless::control::{self, Reply, Request};
+use polarized_headless::control::{self, Request};
 use polarized_headless::gate::Eve;
 use polarized_runtime::{
     Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, Status, SystemId,
@@ -80,9 +80,10 @@ impl Headless {
     }
 
     async fn ask(&self, request: Request) -> String {
-        let Reply { ok, text } = control::send(&self.dir, &request).await.unwrap();
-        assert!(ok, "{request:?} failed: {text}");
-        text
+        match control::send(&self.dir, &request).await.unwrap() {
+            Ok(text) => text,
+            Err(e) => panic!("{request:?} failed: {e:?}"),
+        }
     }
 
     /// Stops it as SIGTERM would; returns how long that took.

@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 
 use crate::client;
 use crate::command::Request;
+use crate::error::{CommandError, ErrorKind};
 use crate::gate::{self, Eve};
 
 /// Logs a gate character in on the installation in `data_dir`. `browser`
@@ -31,7 +32,7 @@ pub async fn login(
     eve: &Eve,
     browser: Arc<dyn Browser>,
     pasted: mpsc::Receiver<String>,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     create_data_dir(data_dir)?;
     let characters = Characters::new(
         eve.sso.clone(),
@@ -42,7 +43,7 @@ pub async fn login(
     let added = characters
         .add_gate_login(pasted)
         .await
-        .map_err(|e| format!("the login failed: {e}"))?;
+        .map_err(|e| CommandError::new(ErrorKind::Login, format!("the login failed: {e}")))?;
     let request = Request::AddCharacter {
         id: added.id,
         name: added.name,
@@ -51,13 +52,18 @@ pub async fn login(
 }
 
 /// The data directory, made (readable by its user only) if there is none.
-fn create_data_dir(data_dir: &Path) -> Result<(), String> {
+fn create_data_dir(data_dir: &Path) -> Result<(), CommandError> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(data_dir)
-        .map_err(|e| format!("couldn't create {}: {e}", data_dir.display()))
+        .map_err(|e| {
+            CommandError::new(
+                ErrorKind::Storage,
+                format!("couldn't create {}: {e}", data_dir.display()),
+            )
+        })
 }
 
 /// Prints the SSO URL with what to do next: the box's "browser".

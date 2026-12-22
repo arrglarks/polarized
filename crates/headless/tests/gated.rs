@@ -12,9 +12,10 @@ use polarized_core::System;
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
 use polarized_esi::{Characters, Keychain, Poller};
 use polarized_gate::EsiGate;
-use polarized_headless::control::{self, Reply, Request};
+use polarized_headless::control::{self, Request};
 use polarized_headless::gate::{self, Eve};
 use polarized_headless::login;
+use polarized_headless::{CommandError, ErrorKind};
 use polarized_runtime::{
     AccessPolicy, GateReason, Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr,
     PeerState, RecheckTiming, RefusalReason, SystemId, Timestamp,
@@ -177,14 +178,15 @@ impl Headless {
         Self { dir, stop, task }
     }
 
-    async fn try_ask(&self, request: Request) -> Reply {
+    async fn try_ask(&self, request: Request) -> Result<String, CommandError> {
         control::send(&self.dir, &request).await.unwrap()
     }
 
     async fn ask(&self, request: Request) -> String {
-        let Reply { ok, text } = self.try_ask(request.clone()).await;
-        assert!(ok, "{request:?} failed: {text}");
-        text
+        match self.try_ask(request.clone()).await {
+            Ok(text) => text,
+            Err(e) => panic!("{request:?} failed: {e:?}"),
+        }
     }
 
     async fn join(&self, map: &Member, character: &str) -> String {
@@ -315,9 +317,10 @@ async fn a_box_whose_gate_character_fails_the_policy_is_refused() {
             character: "Scout".into(),
             on: true,
         })
-        .await;
-    assert!(!refused.ok);
-    assert!(refused.text.contains("access policy"), "{}", refused.text);
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::NotAllowed);
+    assert!(refused.message.contains("access policy"), "{refused}");
     a.installation.shutdown().await.unwrap();
     headless.stop().await;
 }
@@ -358,9 +361,10 @@ async fn a_box_whose_gate_character_is_taken_off_the_acl_is_dropped_and_switches
             character: "Box Keeper".into(),
             on: true,
         })
-        .await;
-    assert!(!refused.ok);
-    assert!(refused.text.contains("ACL"), "{}", refused.text);
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::NotAdmitted);
+    assert!(refused.message.contains("ACL"), "{refused}");
     a.installation.shutdown().await.unwrap();
     headless.stop().await;
 }

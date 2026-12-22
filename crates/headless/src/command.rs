@@ -13,6 +13,7 @@ use polarized_runtime::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::{CommandError, ErrorKind};
 use crate::gate::Gate;
 
 /// How long `invite` waits for the map's onion address.
@@ -62,14 +63,14 @@ pub enum Request {
 /// Parses `text` as an invite and checks `--character` goes with it: one
 /// for a gated map, none for an ungated one. The check `join` makes before
 /// anything is written.
-pub fn check_join(text: &str, character: Option<&str>) -> Result<Invite, String> {
+pub fn check_join(text: &str, character: Option<&str>) -> Result<Invite, CommandError> {
     let invite: Invite = text
         .trim()
         .parse()
-        .map_err(|e| format!("that isn't a valid invite: {e}"))?;
+        .map_err(|e| invalid(format!("that isn't a valid invite: {e}")))?;
     match (invite.policy().is_some(), character.is_some()) {
-        (true, false) => Err(NEEDS_CHARACTER.to_owned()),
-        (false, true) => Err(UNGATED_NO_CHARACTER.to_owned()),
+        (true, false) => Err(invalid(NEEDS_CHARACTER)),
+        (false, true) => Err(invalid(UNGATED_NO_CHARACTER)),
         _ => Ok(invite),
     }
 }
@@ -91,7 +92,7 @@ pub async fn execute(
     request: &Request,
     mode: Mode,
     joined: impl FnOnce(&Member),
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     match request {
         Request::Join { invite, character } => {
             let invite = check_join(invite, character.as_deref())?;
@@ -110,7 +111,7 @@ pub async fn execute(
             let member = installation
                 .join_switched_on(invite, &ids)
                 .await
-                .map_err(|e| format!("couldn't join: {e}"))?;
+                .map_err(|e| CommandError::new(ErrorKind::Map, format!("couldn't join: {e}")))?;
             joined(&member);
             let mut out = format!("joined {} ({name})\n", member.map_id());
             for character in switched_on {
@@ -123,7 +124,7 @@ pub async fn execute(
             installation
                 .leave(member.map_id())
                 .await
-                .map_err(|e| format!("couldn't leave: {e}"))?;
+                .map_err(|e| CommandError::new(ErrorKind::Map, format!("couldn't leave: {e}")))?;
             Ok(format!("left {}\n", member.map_id()))
         }
         Request::List => Ok(list(installation, mode).await),
@@ -131,13 +132,18 @@ pub async fn execute(
             let member = find(installation, map).await?;
             let invite = tokio::time::timeout(INVITE_TIMEOUT, member.invite())
                 .await
-                .map_err(|_| "the map's onion service didn't come up in time".to_owned())?
+                .map_err(|_| {
+                    CommandError::new(
+                        ErrorKind::Network,
+                        "the map's onion service didn't come up in time",
+                    )
+                })?
                 .map_err(|e| match e {
-                    MemberError::Read(_) => {
-                        "this map hasn't arrived from a peer yet, so there is nothing to invite to"
-                            .to_owned()
-                    }
-                    e => format!("couldn't make an invite: {e}"),
+                    MemberError::Read(_) => CommandError::new(
+                        ErrorKind::NotArrived,
+                        "this map hasn't arrived from a peer yet, so there is nothing to invite to",
+                    ),
+                    e => CommandError::new(ErrorKind::Map, format!("couldn't make an invite: {e}")),
                 })?;
             Ok(format!("{invite}\n"))
         }
@@ -150,22 +156,21 @@ pub async fn execute(
             let mut off = Vec::new();
             for member in installation.members() {
                 if member.is_switched_on(character.id) {
-                    member
-                        .set_switch(character.id, false)
-                        .await
-                        .map_err(|e| format!("couldn't switch it off: {e}"))?;
+                    member.set_switch(character.id, false).await.map_err(|e| {
+                        CommandError::new(ErrorKind::Map, format!("couldn't switch it off: {e}"))
+                    })?;
                     off.push(member.map_id());
                 }
             }
             gate.characters
                 .logout(character.id)
                 .await
-                .map_err(|e| format!("couldn't delete its gate login: {e}"))?;
+                .map_err(|e| storage(format!("couldn't delete its gate login: {e}")))?;
             let id = character.id;
             installation
                 .update_characters(move |list| list.retain(|c| c.id != id))
                 .await
-                .map_err(|e| format!("couldn't save the characters: {e}"))?;
+                .map_err(|e| storage(format!("couldn't save the characters: {e}")))?;
             let mut out = format!("logged out {}\n", label(&character));
             for map in off {
                 let _ = writeln!(out, "switched off in {map}");
@@ -182,7 +187,7 @@ pub async fn execute(
                     None => list.push(Character { id, name: saved }),
                 })
                 .await
-                .map_err(|e| format!("couldn't save the character: {e}"))?;
+                .map_err(|e| storage(format!("couldn't save the character: {e}")))?;
             Ok(format!(
                 "logged in {name} ({id}) with a gate login; switch it on for a gated map with \
                  `polarized-headless join <invite> --character {id}` or `polarized-headless switch`\n"
@@ -200,14 +205,14 @@ async fn switch(
     map: &str,
     character: &str,
     on: bool,
-) -> Result<String, String> {
+) -> Result<String, CommandError> {
     let member = find(installation, map).await?;
     let map_id = member.map_id();
     if member.policy().is_none() {
-        return Err(format!(
+        return Err(invalid(format!(
             "{map_id} is an ungated map, and the always-on member switches no character on for \
              an ungated map"
-        ));
+        )));
     }
     let character = find_character(installation, character)?;
     let who = label(&character);
@@ -217,30 +222,42 @@ async fn switch(
     }
     if on {
         if !member.admits(character.id) {
-            return Err(format!("{who} is {}", MemberError::NotOnAcl));
+            return Err(CommandError::new(
+                ErrorKind::NotAdmitted,
+                format!("{who} is {}", MemberError::NotOnAcl),
+            ));
         }
         let lookup = gate.affiliations();
         let checked = member
             .check_affiliations(&lookup, &[character.id], SystemTime::now())
             .await
-            .map_err(|e| format!("couldn't check {who}: {e}"))?;
+            .map_err(|e| storage(format!("couldn't check {who}: {e}")))?;
         let verdict = checked
             .and_then(|c| c.get(&character.id).map(|c| c.verdict))
             .unwrap_or(Verdict::Unverifiable);
         match verdict {
             Verdict::Passes => {}
             Verdict::NotAllowed => {
-                return Err(format!(
-                    "{who} isn't in a corporation or alliance this map's access policy allows"
+                return Err(CommandError::new(
+                    ErrorKind::NotAllowed,
+                    format!(
+                        "{who} isn't in a corporation or alliance this map's access policy allows"
+                    ),
                 ));
             }
             Verdict::NotAdmitted => {
-                return Err(format!("{who} is {}", MemberError::NotOnAcl));
+                return Err(CommandError::new(
+                    ErrorKind::NotAdmitted,
+                    format!("{who} is {}", MemberError::NotOnAcl),
+                ));
             }
             Verdict::Unverifiable => {
-                return Err(format!(
-                    "{who} couldn't be checked against this map's access policy, as ESI can't \
-                     be reached; try again later"
+                return Err(CommandError::new(
+                    ErrorKind::EsiUnreachable,
+                    format!(
+                        "{who} couldn't be checked against this map's access policy, as ESI \
+                         can't be reached; try again later"
+                    ),
                 ));
             }
         }
@@ -251,7 +268,7 @@ async fn switch(
     member
         .set_switch(character.id, on)
         .await
-        .map_err(|e| format!("couldn't switch {who}: {e}"))?;
+        .map_err(|e| CommandError::new(ErrorKind::Map, format!("couldn't switch {who}: {e}")))?;
     if on {
         Ok(format!("{who} is switched on for {map_id}\n"))
     } else if member.switched_on().is_empty() {
@@ -266,7 +283,7 @@ async fn switch(
 
 /// `characters`: each character, whether its gate login is here, and the
 /// maps it is switched on in.
-async fn characters(installation: &Installation, gate: &Gate) -> Result<String, String> {
+async fn characters(installation: &Installation, gate: &Gate) -> Result<String, CommandError> {
     let characters = installation.characters();
     if characters.is_empty() {
         return Ok(
@@ -298,7 +315,7 @@ async fn characters(installation: &Installation, gate: &Gate) -> Result<String, 
 }
 
 /// The character `query` names: its ID, or its name (ignoring case).
-fn find_character(installation: &Installation, query: &str) -> Result<Character, String> {
+fn find_character(installation: &Installation, query: &str) -> Result<Character, CommandError> {
     let query = query.trim();
     let characters = installation.characters();
     if let Ok(id) = query.parse::<u64>()
@@ -311,28 +328,42 @@ fn find_character(installation: &Installation, query: &str) -> Result<Character,
         .filter(|c| c.name.eq_ignore_ascii_case(query))
         .collect();
     match named.len() {
-        0 => Err(format!(
-            "no character {query:?} is logged in here; log it in with `polarized-headless login`"
+        0 => Err(CommandError::new(
+            ErrorKind::UnknownCharacter,
+            format!(
+                "no character {query:?} is logged in here; log it in with `polarized-headless login`"
+            ),
         )),
         1 => Ok(named.remove(0)),
-        _ => Err(format!(
+        _ => Err(invalid(format!(
             "several characters are named {query:?}; give its ID"
-        )),
+        ))),
     }
 }
 
-async fn has_gate_login(gate: &Gate, character: &Character) -> Result<bool, String> {
+async fn has_gate_login(gate: &Gate, character: &Character) -> Result<bool, CommandError> {
     gate.characters
         .has_gate_login(character.id)
         .await
-        .map_err(|e| format!("couldn't read the gate logins: {e}"))
+        .map_err(|e| storage(format!("couldn't read the gate logins: {e}")))
 }
 
-fn no_gate_login(character: &Character) -> String {
-    format!(
-        "{} has no gate login on this box; log it in with `polarized-headless login`",
-        label(character)
+fn no_gate_login(character: &Character) -> CommandError {
+    CommandError::new(
+        ErrorKind::NoGateLogin,
+        format!(
+            "{} has no gate login on this box; log it in with `polarized-headless login`",
+            label(character)
+        ),
     )
+}
+
+fn invalid(message: impl std::fmt::Display) -> CommandError {
+    CommandError::new(ErrorKind::InvalidArgument, message)
+}
+
+fn storage(message: impl std::fmt::Display) -> CommandError {
+    CommandError::new(ErrorKind::Storage, message)
 }
 
 /// A character as `Name (ID)`.
@@ -341,7 +372,7 @@ fn label(character: &Character) -> String {
 }
 
 /// The map `query` names: its ID, or a name only one map has.
-async fn find(installation: &Installation, query: &str) -> Result<Member, String> {
+async fn find(installation: &Installation, query: &str) -> Result<Member, CommandError> {
     let query = query.trim();
     if let Ok(id) = query.parse::<MapId>()
         && let Some(member) = installation.member(id)
@@ -355,14 +386,17 @@ async fn find(installation: &Installation, query: &str) -> Result<Member, String
         }
     }
     match named.len() {
-        0 => Err(format!("no map has the ID or name {query:?}")),
+        0 => Err(CommandError::new(
+            ErrorKind::UnknownMap,
+            format!("no map has the ID or name {query:?}"),
+        )),
         1 => Ok(named.remove(0)),
         n => {
             let ids: Vec<String> = named.iter().map(|m| m.map_id().to_string()).collect();
-            Err(format!(
+            Err(invalid(format!(
                 "{n} maps are named {query:?}; give one of their IDs: {}",
                 ids.join(", ")
-            ))
+            )))
         }
     }
 }

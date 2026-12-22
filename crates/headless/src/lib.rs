@@ -23,9 +23,11 @@ pub mod command;
 pub mod control;
 mod daemon;
 pub mod data_dir;
+mod error;
 pub mod gate;
 pub mod login;
 #[macro_use]
 pub mod log;
 
 pub use daemon::{RunError, run};
+pub use error::{CommandError, ErrorKind};

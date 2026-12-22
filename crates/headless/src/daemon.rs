@@ -17,6 +17,7 @@ use tokio::task::JoinSet;
 
 use crate::command::{self, Mode, state_text};
 use crate::control;
+use crate::error::{CommandError, ErrorKind};
 use crate::gate::{self, Eve, Gate};
 use crate::{error, info, warn};
 
@@ -109,10 +110,14 @@ async fn serve(listener: UnixListener, installation: Arc<Installation>, gate: Ga
                     }
                     result
                 }
-                Ok(None) => Err(
-                    "this version of polarized-headless doesn't understand that request".to_owned(),
-                ),
-                Err(e) => Err(format!("couldn't read the request: {e}")),
+                Ok(None) => Err(CommandError::new(
+                    ErrorKind::InvalidArgument,
+                    "this version of polarized-headless doesn't understand that request",
+                )),
+                Err(e) => Err(CommandError::new(
+                    ErrorKind::ControlSocket,
+                    format!("couldn't read the request: {e}"),
+                )),
             };
             let _ = stream.write_all(control::answer(&result).as_bytes()).await;
             let _ = stream.shutdown().await;

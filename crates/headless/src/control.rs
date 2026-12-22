@@ -14,6 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 pub use crate::command::Request;
+use crate::error::CommandError;
 
 /// The socket's file name in the data directory.
 pub const SOCKET: &str = "control.sock";
@@ -26,33 +27,21 @@ pub fn socket_path(data_dir: &Path) -> PathBuf {
     data_dir.join(SOCKET)
 }
 
-/// The running process's answer to a request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Reply {
-    /// Whether the request succeeded.
-    pub ok: bool,
-    /// What to print: on stdout if `ok`, else on stderr.
-    pub text: String,
-}
-
-/// Sends `request` to the `run` process on `data_dir`. Fails with
+/// Sends `request` to the `run` process on `data_dir`, for its answer: the
+/// text to print, or why the request failed. Fails with
 /// [`io::ErrorKind::NotFound`] or [`io::ErrorKind::ConnectionRefused`] when
 /// none is running.
-pub async fn send(data_dir: &Path, request: &Request) -> io::Result<Reply> {
+pub async fn send(data_dir: &Path, request: &Request) -> io::Result<Result<String, CommandError>> {
     let mut stream = UnixStream::connect(socket_path(data_dir)).await?;
     stream.write_all(encode(request).as_bytes()).await?;
     stream.shutdown().await?;
     let mut answer = String::new();
     stream.read_to_string(&mut answer).await?;
-    let answer: Result<String, String> = serde_json::from_str(&answer).map_err(|_| {
+    serde_json::from_str(&answer).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "the running polarized-headless gave an answer this version doesn't understand",
         )
-    })?;
-    Ok(match answer {
-        Ok(text) => Reply { ok: true, text },
-        Err(text) => Reply { ok: false, text },
     })
 }
 
@@ -68,7 +57,7 @@ pub fn decode(text: &str) -> Option<Request> {
 }
 
 /// The answer to a request, as `run` writes it: one JSON document.
-pub fn answer(result: &Result<String, String>) -> String {
+pub fn answer(result: &Result<String, CommandError>) -> String {
     serde_json::to_string(result).expect("an answer always serialises")
 }
 
@@ -135,5 +124,16 @@ mod tests {
         ] {
             assert_eq!(decode(&encode(&request)), Some(request));
         }
+    }
+
+    #[test]
+    fn a_refusal_crosses_the_wire_with_its_kind() {
+        use crate::error::ErrorKind;
+        let refused: Result<String, CommandError> = Err(CommandError::new(
+            ErrorKind::NotAllowed,
+            "Scout (2112000002) isn't in a corporation or alliance\nthis map allows",
+        ));
+        let read: Result<String, CommandError> = serde_json::from_str(&answer(&refused)).unwrap();
+        assert_eq!(read, refused);
     }
 }
