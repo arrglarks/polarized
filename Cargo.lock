@@ -4788,6 +4788,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "polarized-headless"
+version = "0.9.1"
+dependencies = [
+ "humantime",
+ "libc",
+ "polarized-core",
+ "polarized-net",
+ "polarized-net-arti",
+ "polarized-runtime",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "polarized-net"
 version = "0.9.1"
 dependencies = [
