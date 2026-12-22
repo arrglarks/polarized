@@ -98,8 +98,20 @@ impl Setup {
     /// An app-style installation in `name`: the shared gate services over
     /// its characters, as the app wires them.
     async fn app(&self, name: &str, keychain: &Arc<MemoryKeychain>) -> App {
+        self.app_rechecking(name, keychain, RecheckTiming::Standard)
+            .await
+    }
+
+    /// An app-style installation re-checking its gated maps' characters as
+    /// `timing` says.
+    async fn app_rechecking(
+        &self,
+        name: &str,
+        keychain: &Arc<MemoryKeychain>,
+        timing: RecheckTiming,
+    ) -> App {
         let poller = Arc::new(Poller::new(self.sso.esi_config()));
-        let (services, slot) = EsiGate::new(&self.sso.config(), poller, RecheckTiming::Standard);
+        let (services, slot) = EsiGate::new(&self.sso.config(), poller, timing);
         let installation =
             Installation::open_with_gate(self.dir(name), self.network.transport(), services)
                 .await
@@ -456,6 +468,60 @@ async fn a_box_whose_gate_character_is_taken_off_the_acl_is_dropped_and_switches
     assert!(refused.message.contains("ACL"), "{refused}");
     a.installation.shutdown().await.unwrap();
     headless.stop().await;
+}
+
+/// How often the app in [`a_box_whose_gate_character_leaves_the_allowed_corporation_is_dropped_by_peers`]
+/// re-checks its peers' characters.
+const QUICK_RECHECK: Duration = Duration::from_millis(200);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_whose_gate_character_leaves_the_allowed_corporation_is_dropped_by_peers() {
+    let setup = Setup::new().await;
+    let a = setup
+        .app_rechecking(
+            "a",
+            &Arc::new(MemoryKeychain::default()),
+            RecheckTiming::Every(QUICK_RECHECK),
+        )
+        .await;
+    let map_a = setup.gated_map(&a).await;
+    let map_id = map_a.map_id();
+    let box_dir = setup.dir("box");
+    let headless = Headless::start(&setup, box_dir.clone()).await;
+    setup.box_login(&box_dir, KEEPER, "Box Keeper").await;
+    headless.join(&map_a, "Box Keeper").await;
+    eventually("A and the box to sync", || async {
+        map_a.peers().values().any(|p| p.synced_at.is_some())
+    })
+    .await;
+
+    // Box Keeper moves to a corporation the policy doesn't allow.
+    setup.sso.set_affiliation(KEEPER, OTHER_CORP, None);
+
+    let not_allowed = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
+    eventually("A to drop the box on its re-check", || async {
+        peer_state(&map_a) == Some(PeerState::Refused(not_allowed))
+    })
+    .await;
+    let dropped_us = RefusalReason::OurCharactersRefused(GateReason::NotAllowed).to_string();
+    eventually("the box to see A refuse its character", || async {
+        headless.ask(Request::List).await.contains(&dropped_us)
+    })
+    .await;
+    // The box acts on its own re-check, an hour after its last, not on a
+    // peer's word: Box Keeper is still switched on for the map.
+    let listed = headless.ask(Request::Characters).await;
+    assert!(listed.contains(&map_id.to_string()), "{listed}");
+
+    // A's edits no longer reach the box.
+    add_system(&map_a, 31000002).await;
+    tokio::time::sleep(5 * QUICK_RECHECK).await;
+    headless.stop().await;
+    a.installation.shutdown().await.unwrap();
+    let the_box = setup.app("box", &Arc::new(MemoryKeychain::default())).await;
+    let map_box = the_box.installation.member(map_id).unwrap();
+    assert_eq!(systems(&map_box).await, [31000001]);
+    the_box.installation.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
