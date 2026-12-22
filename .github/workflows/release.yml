@@ -151,6 +151,14 @@ jobs:
         run: cargo build --release --locked -p polarized-headless
       - name: Pack the tarball
         run: scripts/package-headless.sh "$VERSION" ${{ matrix.arch }} target/release/polarized-headless dist
+      # Kept before it is checked, so a tarball that fails the check below
+      # is still there to look at; the failed check still fails the job,
+      # and with it the release.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polarized-headless-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
       # Checks the binary as shipped, from the unpacked tarball.
       - name: Check the tarball
         env:
@@ -173,11 +181,6 @@ jobs:
           objdump -T "$bin" | scripts/check-glibc.sh 2.35
           "$bin" --version
           test "$("$bin" --version)" = "polarized-headless $VERSION"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: polarized-headless-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}
-          path: dist/
-          if-no-files-found: error
 
   # The only job that touches the release, and only once every build
   # (headless too) has succeeded, so a failed build can't leave a partial draft.
