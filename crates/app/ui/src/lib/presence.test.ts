@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { OfflineCharacter, Presence, PresenceEntry } from "./bindings";
-import { offlineText, placePresence, shipText, staleText } from "./presence";
+import { offlineText, placePresence, shipText, staleText, whereText } from "./presence";
 
 const now = 1_800_000_000_000;
 
@@ -14,6 +14,8 @@ function entry(over: Partial<PresenceEntry>): PresenceEntry {
     system_name: "J123555",
     ship_type_name: "Heron",
     ship_name: "Scout",
+    location_hidden: false,
+    ship_hidden: false,
     last_heard_at: now,
     stale: false,
     ...over,
@@ -111,5 +113,30 @@ describe("shipText", () => {
     expect(shipText(entry({ ship_name: null }))).toBe("Heron");
     expect(shipText(entry({ ship_type_name: null }))).toBe("“Scout”");
     expect(shipText(entry({ ship_type_name: null, ship_name: null }))).toBe("");
+  });
+
+  test("says a ship its member hides is hidden, not unknown", () => {
+    const hidden = entry({ ours: false, ship_hidden: true, ship_type_name: null, ship_name: null });
+    expect(shipText(hidden)).toBe("ship hidden");
+  });
+});
+
+describe("whereText", () => {
+  test("names the system", () => {
+    expect(whereText(entry({}))).toBe("J123555");
+  });
+
+  test("is empty while the system isn't known yet", () => {
+    expect(whereText(entry({ system_id: null, system_name: null }))).toBe("");
+  });
+
+  test("says a location its member hides is hidden, not unknown", () => {
+    const hidden = entry({
+      ours: false,
+      location_hidden: true,
+      system_id: null,
+      system_name: null,
+    });
+    expect(whereText(hidden)).toBe("location hidden");
   });
 });

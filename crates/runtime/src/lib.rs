@@ -216,10 +216,11 @@ pub use polarized_core::{
 };
 pub use polarized_core::{Acl, InvalidSnapshot};
 pub use polarized_net::{
-    BoxFuture, BoxedStream, CharacterPresence, GateReason, Invite, InviteError, Listener, Location,
-    MAX_GATE_CHARACTERS, MemoryNetwork, MemoryTransport, OnionAddr, Transport,
+    BoxFuture, BoxedStream, CharacterPresence, GateReason, Invite, InviteError, Listener,
+    MAX_GATE_CHARACTERS, MemoryNetwork, MemoryTransport, OnionAddr, PeerVersion, Reported, Ship,
+    Transport,
 };
-pub use polarized_store::{Character, Settings, StoreError};
+pub use polarized_store::{Character, PresenceShown, Settings, ShipShown, StoreError};
 pub use presence::{
     MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
     PRESENCE_STALE_AFTER, PeerCharacter,
@@ -498,6 +499,7 @@ impl Installation {
             policy,
             gate_drops: Default::default(),
             roles,
+            presence_shown: BTreeMap::new(),
         };
         let snapshot = doc.save();
         let data_dir = dir.clone();
@@ -560,6 +562,7 @@ impl Installation {
             roles: invite
                 .owner_key()
                 .map(|owner| roles::RolesShared::record(owner, &SigningKey::generate())),
+            presence_shown: BTreeMap::new(),
         };
         let doc = member::not_yet_arrived(&record);
         let data_dir = dir.clone();

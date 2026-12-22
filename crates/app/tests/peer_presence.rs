@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use polarized_app::topic::{
-    ActiveMapView, CharacterId, CharacterStatus, OfflineCharacter, PresenceEntry, UiMapId,
+    ActiveMapView, CharacterId, CharacterStatus, OfflineCharacter, PresenceEntry, PresenceShown,
+    ShipShown, UiMapId,
 };
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, NoBrowser};
@@ -22,6 +23,7 @@ const ARR: u64 = 2112625428;
 const BEE: u64 = 2112625429;
 const J123555: u32 = 31000709;
 const J105443: u32 = 31000007;
+const JITA: u32 = 30000142;
 
 /// Records every push, in order.
 #[derive(Default)]
@@ -529,4 +531,97 @@ async fn a_character_logged_in_already_switched_on_joins_the_roster_at_once() {
     })
     .await;
     shell.shutdown().await;
+}
+
+/// The connections on the active map of `shell`, as `(low, high)` pairs.
+async fn connections(shell: &Shell<Recorder>) -> Vec<(u32, u32)> {
+    let view = shell.get_active_map_view().await.unwrap().map.unwrap();
+    view.connections.iter().map(|c| (c.a, c.b)).collect()
+}
+
+#[tokio::test]
+async fn presence_shown_hides_a_characters_location_and_ship_from_its_peers() {
+    let pair = Pair::new().await;
+    pair.log_in(ARR, "Arr Glarks", J123555).await;
+    pair.in_b(ARR, "A's character in B", |c| c.system_id == Some(J123555))
+        .await;
+    let switch = |shell: &Shell<Recorder>| {
+        shell
+            .get_characters()
+            .characters
+            .into_iter()
+            .find(|c| c.character_id == CharacterId(ARR))
+            .unwrap()
+            .switches
+            .into_iter()
+            .find(|s| s.map_id == pair.map)
+            .unwrap()
+    };
+    assert_eq!(
+        switch(&pair.a).presence_shown,
+        PresenceShown {
+            location: true,
+            ship: ShipShown::WithName,
+        },
+        "everything is shown at first"
+    );
+
+    let hidden = PresenceShown {
+        location: false,
+        ship: ShipShown::WithoutName,
+    };
+    pair.a
+        .set_presence_shown(CharacterId(ARR), pair.map.clone(), hidden)
+        .await
+        .unwrap();
+    assert_eq!(switch(&pair.a).presence_shown, hidden);
+    let seen = pair
+        .in_b(ARR, "A's character with its location hidden", |c| {
+            c.location_hidden
+        })
+        .await;
+    assert!(seen.online, "still online");
+    assert_eq!(seen.system_id, None, "on no system's card");
+    assert_eq!(seen.system_name, None);
+    assert!(!seen.ship_hidden);
+    assert_eq!(seen.ship_type_name.as_deref(), Some("Heron"));
+    assert_eq!(seen.ship_name, None);
+
+    // A's own view is unchanged.
+    let ours = pair.a.get_presence().characters;
+    assert_eq!(ours[0].system_id, Some(J123555));
+    assert!(!ours[0].location_hidden);
+    assert_eq!(ours[0].ship_name.as_deref(), Some("Scout"));
+
+    // Its jumps still go into the map.
+    pair.sso.update_character(ARR, |p| p.solar_system_id = JITA);
+    pair.poll_a().await;
+    assert_eq!(connections(&pair.a).await, [(JITA, J123555)]);
+    eventually("A's jump in B's map", || async {
+        (connections(&pair.b).await == [(JITA, J123555)]).then_some(())
+    })
+    .await;
+    let seen = pair.in_b(ARR, "A's character", |_| true).await;
+    assert_eq!(seen.system_id, None, "still hidden after the jump");
+
+    pair.a
+        .set_presence_shown(
+            CharacterId(ARR),
+            pair.map.clone(),
+            PresenceShown {
+                location: true,
+                ship: ShipShown::Hidden,
+            },
+        )
+        .await
+        .unwrap();
+    let seen = pair
+        .in_b(ARR, "A's character with its ship hidden", |c| c.ship_hidden)
+        .await;
+    assert!(!seen.location_hidden);
+    assert_eq!(seen.system_id, Some(JITA));
+    assert_eq!(seen.ship_type_name, None);
+    assert_eq!(seen.ship_name, None);
+    pair.a.shutdown().await;
+    pair.b.shutdown().await;
 }

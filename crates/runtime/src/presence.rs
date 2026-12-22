@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use polarized_core::Timestamp;
 use polarized_net::{
-    CharacterPresence, FrameError, OnionAddr, PeerMsg, PresenceSnapshot, write_msg,
+    CharacterPresence, FrameError, OnionAddr, PeerMsg, PresenceSnapshot, Reported, Ship, write_msg,
 };
+use polarized_store::{PresenceShown, ShipShown};
 use tokio::io::AsyncWrite;
 use tokio::time::Instant;
 
@@ -52,18 +53,41 @@ pub struct PeerCharacter {
 /// Cuts ship names to [`MAX_SHIP_NAME`] bytes.
 pub(crate) fn tidy(mut characters: Vec<CharacterPresence>) -> Vec<CharacterPresence> {
     for character in &mut characters {
-        if let Some(location) = &mut character.location {
-            let name = &mut location.ship_name;
-            if name.len() > MAX_SHIP_NAME {
-                let mut end = MAX_SHIP_NAME;
-                while !name.is_char_boundary(end) {
-                    end -= 1;
-                }
-                name.truncate(end);
+        if let Reported::Known(Ship {
+            name: Some(name), ..
+        }) = &mut character.ship
+            && name.len() > MAX_SHIP_NAME
+        {
+            let mut end = MAX_SHIP_NAME;
+            while !name.is_char_boundary(end) {
+                end -= 1;
             }
+            name.truncate(end);
         }
     }
     characters
+}
+
+/// `character` as the map's peers get it: what `shown` hides is
+/// [`Reported::Hidden`], whether it was known or not, so peers can't tell
+/// a hidden ship from one not polled yet.
+pub(crate) fn as_shown(
+    mut character: CharacterPresence,
+    shown: PresenceShown,
+) -> CharacterPresence {
+    if !shown.location {
+        character.system = Reported::Hidden;
+    }
+    match shown.ship {
+        ShipShown::WithName => {}
+        ShipShown::WithoutName => {
+            if let Reported::Known(ship) = &mut character.ship {
+                ship.name = None;
+            }
+        }
+        ShipShown::Hidden => character.ship = Reported::Hidden,
+    }
+    character
 }
 
 /// Writes one snapshot. If it is too big for a presence frame, characters

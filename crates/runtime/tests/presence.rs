@@ -10,8 +10,8 @@ use common::*;
 use polarized_core::SystemId;
 use polarized_net::{FrameReader, Membership, PeerMsg, PresenceSnapshot, write_msg};
 use polarized_runtime::{
-    BoxedStream, CharacterPresence, Location, Member, MemoryNetwork, OnionAddr, PRESENCE_BURST,
-    PeerCharacter, Status, Transport,
+    BoxedStream, CharacterPresence, Member, MemoryNetwork, OnionAddr, PRESENCE_BURST,
+    PeerCharacter, PresenceShown, Reported, Ship, ShipShown, Status, Transport,
 };
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::time::Instant;
@@ -21,11 +21,17 @@ fn pilot(id: u64, name: &str, system: Option<u32>) -> CharacterPresence {
         character_id: id,
         name: name.to_owned(),
         online: system.is_some(),
-        location: system.map(|system_id| Location {
-            system_id: SystemId(system_id),
-            ship_type_id: 11182,
-            ship_name: "Cheetah".to_owned(),
-        }),
+        system: match system {
+            Some(system_id) => Reported::Known(SystemId(system_id)),
+            None => Reported::Unknown,
+        },
+        ship: match system {
+            Some(_) => Reported::Known(Ship {
+                type_id: 11182,
+                name: Some("Cheetah".to_owned()),
+            }),
+            None => Reported::Unknown,
+        },
     }
 }
 
@@ -37,7 +43,7 @@ fn seen(member: &Member, id: u64) -> Option<Option<u32>> {
         .borrow()
         .iter()
         .find(|p| p.character.character_id == id)
-        .map(|p| p.character.location.as_ref().map(|l| l.system_id.0))
+        .map(|p| p.character.system.known().map(|s| s.0))
 }
 
 fn entry(member: &Member, id: u64) -> Option<PeerCharacter> {
@@ -88,7 +94,7 @@ async fn a_peer_sees_a_members_characters_on_connecting_and_within_a_second_of_a
         // the full second; a millisecond covers timer ordering.
         let at_new_system = view.wait_for(|v| {
             v.iter()
-                .any(|p| p.character.location.as_ref().map(|l| l.system_id.0) == Some(system))
+                .any(|p| p.character.system.known().map(|s| s.0) == Some(system))
         });
         tokio::time::timeout_at(
             changed + Duration::from_secs(1) + Duration::from_millis(1),
@@ -471,7 +477,10 @@ async fn presence_never_reaches_the_map_or_the_disk() {
     let mut status_a = map_a.status();
     let heads = map_b.heads().await.unwrap();
     let mut alpha = pilot(1, "Qwertzuiop Presencename", Some(31000009));
-    alpha.location.as_mut().unwrap().ship_name = "Zxcvbnm Shipname".to_owned();
+    alpha.ship = Reported::Known(Ship {
+        type_id: 11182,
+        name: Some("Zxcvbnm Shipname".to_owned()),
+    });
     map_a.set_presence(vec![alpha]);
     map_b.set_presence(vec![pilot(2, "Asdfghjkl Presencename", Some(31000008))]);
     wait_seen(&map_b, 1, Some(Some(31000009))).await;
@@ -499,4 +508,148 @@ async fn presence_never_reaches_the_map_or_the_disk() {
             );
         }
     }
+}
+
+const HIDE_LOCATION_AND_SHIP_NAME: PresenceShown = PresenceShown {
+    location: false,
+    ship: ShipShown::WithoutName,
+};
+
+#[tokio::test(start_paused = true)]
+async fn a_character_shows_everything_until_its_presence_shown_says_otherwise() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = lone_member(&network, &dirs).await;
+    assert_eq!(map_a.presence_shown(1), PresenceShown::default());
+    assert_eq!(
+        PresenceShown::default(),
+        PresenceShown {
+            location: true,
+            ship: ShipShown::WithName,
+        }
+    );
+    map_a.set_presence(vec![pilot(1, "Alpha", Some(31000001))]);
+    let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
+    let first = peer.next_presence().await.unwrap();
+    assert_eq!(first.characters, [pilot(1, "Alpha", Some(31000001))]);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_presence_shown_hides_is_never_sent() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = lone_member(&network, &dirs).await;
+    map_a
+        .set_presence_shown(1, HIDE_LOCATION_AND_SHIP_NAME)
+        .await
+        .unwrap();
+    map_a
+        .set_presence_shown(
+            2,
+            PresenceShown {
+                location: true,
+                ship: ShipShown::Hidden,
+            },
+        )
+        .await
+        .unwrap();
+    map_a.set_presence(vec![
+        pilot(1, "Alpha", Some(31000001)),
+        pilot(2, "Bravo", Some(31000002)),
+        // Offline: nothing to hide, and still shown offline.
+        pilot(3, "Charlie", None),
+    ]);
+    let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
+    let first = peer.next_presence().await.unwrap();
+    assert_eq!(
+        first.characters,
+        [
+            CharacterPresence {
+                character_id: 1,
+                name: "Alpha".to_owned(),
+                online: true,
+                system: Reported::Hidden,
+                ship: Reported::Known(Ship {
+                    type_id: 11182,
+                    name: None,
+                }),
+            },
+            CharacterPresence {
+                character_id: 2,
+                name: "Bravo".to_owned(),
+                online: true,
+                system: Reported::Known(SystemId(31000002)),
+                ship: Reported::Hidden,
+            },
+            pilot(3, "Charlie", None),
+        ]
+    );
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_to_presence_shown_reaches_peers_within_a_second() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = shared_map(&network, &dirs).await;
+    map_a.set_presence(vec![pilot(1, "Alpha", Some(31000009))]);
+    wait_seen(&map_b, 1, Some(Some(31000009))).await;
+
+    let changed = Instant::now();
+    map_a
+        .set_presence_shown(1, HIDE_LOCATION_AND_SHIP_NAME)
+        .await
+        .unwrap();
+    let mut view = map_b.presence();
+    tokio::time::timeout_at(
+        changed + Duration::from_secs(1) + Duration::from_millis(1),
+        view.wait_for(|v| {
+            v.iter().any(|p| {
+                p.character.character_id == 1
+                    && p.character.system == Reported::Hidden
+                    && p.character.ship.known().is_some_and(|s| s.name.is_none())
+            })
+        }),
+    )
+    .await
+    .expect("hidden within a second")
+    .unwrap();
+
+    map_a
+        .set_presence_shown(1, PresenceShown::default())
+        .await
+        .unwrap();
+    wait_seen(&map_b, 1, Some(Some(31000009))).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn presence_shown_is_per_map_and_survives_switching_off_and_a_restart() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Node::open(&network, &dirs, "a").await;
+    let chain = a.installation.create_map(name("Chain")).await.unwrap();
+    let home = a.installation.create_map(name("Home")).await.unwrap();
+    chain.set_switch(1, true).await.unwrap();
+    home.set_switch(1, true).await.unwrap();
+    chain
+        .set_presence_shown(1, HIDE_LOCATION_AND_SHIP_NAME)
+        .await
+        .unwrap();
+    assert_eq!(home.presence_shown(1), PresenceShown::default());
+
+    chain.set_switch(1, false).await.unwrap();
+    chain.set_switch(1, true).await.unwrap();
+    assert_eq!(chain.presence_shown(1), HIDE_LOCATION_AND_SHIP_NAME);
+
+    let (chain_id, home_id) = (chain.map_id(), home.map_id());
+    a.installation.shutdown().await.unwrap();
+    let a = Node::open(&network, &dirs, "a").await;
+    let chain = a.installation.member(chain_id).unwrap();
+    let home = a.installation.member(home_id).unwrap();
+    assert_eq!(chain.presence_shown(1), HIDE_LOCATION_AND_SHIP_NAME);
+    assert_eq!(home.presence_shown(1), PresenceShown::default());
+    a.installation.shutdown().await.unwrap();
 }

@@ -11,7 +11,7 @@ use polarized_net::{
     Accepted, BoxFuture, BoxedStream, FAILURES_BEFORE_BACKOFF, FrameError, FrameReader, GateReason,
     GateStep, Gatekeeper, HANDSHAKE_TIMEOUT, HandshakeError, MAX_GATE_CHARACTERS,
     MAX_GATE_TOKEN_BYTES, MAX_HANDSHAKE_FRAME, MAX_PENDING_HANDSHAKES, MapSecret, Membership,
-    MemoryNetwork, PeerMsg, Refusal, Transport, dial, dial_gated, fetch_roles,
+    MemoryNetwork, PeerMsg, PeerVersion, Refusal, Transport, dial, dial_gated, fetch_roles,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
@@ -192,8 +192,9 @@ async fn an_unknown_protocol_version_gets_unsupported_before_auth() {
     let gatekeeper = l.gatekeeper.clone();
     let listener = tokio::spawn(async move { gatekeeper.accept(incoming, None).await });
 
-    // A Hello from a future version: only its first field, the version (a
-    // postcard varint), is readable to us. 2 is followed by junk.
+    // A Hello from another version: only its first field, the version (a
+    // postcard varint), is readable to us. 2 (a gated map's, before #401)
+    // is followed by junk.
     let body = [2u8, 0xde, 0xad, 0xbe, 0xef];
     stream
         .write_all(&(body.len() as u32).to_be_bytes())
@@ -203,13 +204,13 @@ async fn an_unknown_protocol_version_gets_unsupported_before_auth() {
 
     let mut reply = Vec::new();
     stream.read_to_end(&mut reply).await.unwrap();
-    // Frame: length, then ListenerMsg::Unsupported { min: 1, max: 1 }.
+    // Frame: length, then ListenerMsg::Unsupported { min: 4, max: 4 }.
     let len = u32::from_be_bytes(reply[..4].try_into().unwrap()) as usize;
     assert_eq!(reply.len(), 4 + len);
     let body = &reply[4..];
     assert_eq!(
         body,
-        &[1, 1, 1],
+        &[1, 4, 4],
         "Unsupported is variant 1, then min and max"
     );
     assert!(matches!(
@@ -236,9 +237,74 @@ async fn a_dialer_reports_unsupported() {
     });
     let dialed = dial(stream, &d.membership, &to, None).await;
     assert!(
-        matches!(dialed, Err(HandshakeError::Unsupported { min: 2, max: 3 })),
+        matches!(
+            dialed,
+            Err(HandshakeError::Unsupported { min: 2, max: 3, .. })
+        ),
         "{dialed:?}"
     );
+}
+
+/// What our dial makes of a listener that speaks only `version`.
+async fn refused_by(version: u8) -> Result<Accepted<BoxedStream>, HandshakeError> {
+    let (d, l) = pair().await;
+    let to = l.membership.onion_addr().clone();
+    let stream = d.network.transport().dial(MAP, &to).await.unwrap();
+    let mut listener = l.listener;
+    tokio::spawn(async move {
+        let mut s = listener.accept().await.unwrap();
+        let mut len = [0; 4];
+        s.read_exact(&mut len).await.unwrap();
+        let mut hello = vec![0; u32::from_be_bytes(len) as usize];
+        s.read_exact(&mut hello).await.unwrap();
+        s.write_all(&[0, 0, 0, 3, 1, version, version])
+            .await
+            .unwrap();
+        let _ = s.read(&mut [0]).await;
+    });
+    dial(stream, &d.membership, &to, None).await
+}
+
+#[tokio::test]
+async fn a_dialer_tells_an_older_listener_from_a_newer_one() {
+    // An ungated map's version from before presence shown (#401).
+    let dialed = refused_by(1).await;
+    assert!(
+        matches!(
+            dialed,
+            Err(HandshakeError::Unsupported {
+                peer: PeerVersion::Older,
+                ..
+            })
+        ),
+        "{dialed:?}"
+    );
+    // The ungated map's version one generation on.
+    let dialed = refused_by(7).await;
+    assert!(
+        matches!(
+            dialed,
+            Err(HandshakeError::Unsupported {
+                peer: PeerVersion::Newer,
+                ..
+            })
+        ),
+        "{dialed:?}"
+    );
+    // A gated map's version, old or new: not this kind of map at all.
+    for version in [2, 5] {
+        let dialed = refused_by(version).await;
+        assert!(
+            matches!(
+                dialed,
+                Err(HandshakeError::Unsupported {
+                    peer: PeerVersion::OtherKind,
+                    ..
+                })
+            ),
+            "{dialed:?}"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -505,7 +571,7 @@ async fn gated_members_with_the_same_policy_are_accepted() {
     let network = MemoryNetwork::new();
     let d = gated_member(&network, "dialer", &policy(98_000_001)).await;
     let mut l = gated_member(&network, "listener", &policy(98_000_001)).await;
-    assert_eq!(d.membership.proto_version(), 2);
+    assert_eq!(d.membership.proto_version(), 5);
     let e = epoch(1, 5);
     let (mut d_gate, mut l_gate) = (FakeGate::passing(&[1]), FakeGate::passing(&[2]));
     let (dialed, accepted) =
@@ -539,11 +605,18 @@ async fn a_gated_listener_answers_an_ungated_dialer_with_unsupported() {
     let mut l = gated_member(&network, "listener", &policy(98_000_001)).await;
     let (dialed, accepted) = handshake(&d, None, &mut l, Some(epoch(1, 5))).await;
     assert!(
-        matches!(dialed, Err(HandshakeError::Unsupported { min: 2, max: 2 })),
+        matches!(
+            dialed,
+            Err(HandshakeError::Unsupported {
+                min: 5,
+                max: 5,
+                peer: PeerVersion::OtherKind
+            })
+        ),
         "{dialed:?}"
     );
     assert!(
-        matches!(accepted, Err(HandshakeError::UnsupportedVersion(1))),
+        matches!(accepted, Err(HandshakeError::UnsupportedVersion(4))),
         "{accepted:?}"
     );
 }
@@ -555,11 +628,18 @@ async fn an_ungated_listener_answers_a_gated_dialer_with_unsupported() {
     let mut l = member(&network, "listener", MAP, SECRET).await;
     let (dialed, accepted) = handshake(&d, None, &mut l, Some(epoch(1, 5))).await;
     assert!(
-        matches!(dialed, Err(HandshakeError::Unsupported { min: 1, max: 1 })),
+        matches!(
+            dialed,
+            Err(HandshakeError::Unsupported {
+                min: 4,
+                max: 4,
+                peer: PeerVersion::OtherKind
+            })
+        ),
         "{dialed:?}"
     );
     assert!(
-        matches!(accepted, Err(HandshakeError::UnsupportedVersion(2))),
+        matches!(accepted, Err(HandshakeError::UnsupportedVersion(5))),
         "{accepted:?}"
     );
 }
@@ -930,7 +1010,7 @@ async fn members_with_the_same_owner_key_show_each_other_their_snapshots_before_
     );
     let d = acl_member(&network, "dialer", owner().public(), &d_key).await;
     let mut l = acl_member(&network, "listener", owner().public(), &l_key).await;
-    assert_eq!(d.membership.proto_version(), 3);
+    assert_eq!(d.membership.proto_version(), 6);
     assert_eq!(d.membership.owner_key(), Some(owner().public()));
 
     let mut d_gate = FakeGate::passing(&[1]);
@@ -990,11 +1070,18 @@ async fn a_gated_listener_without_an_owner_key_answers_a_dialer_with_one_with_un
     let mut l = gated_member(&network, "listener", &policy(98_000_001)).await;
     let (dialed, accepted) = handshake(&d, None, &mut l, Some(epoch(1, 5))).await;
     assert!(
-        matches!(dialed, Err(HandshakeError::Unsupported { min: 2, max: 2 })),
+        matches!(
+            dialed,
+            Err(HandshakeError::Unsupported {
+                min: 5,
+                max: 5,
+                peer: PeerVersion::OtherKind
+            })
+        ),
         "{dialed:?}"
     );
     assert!(
-        matches!(accepted, Err(HandshakeError::UnsupportedVersion(3))),
+        matches!(accepted, Err(HandshakeError::UnsupportedVersion(6))),
         "{accepted:?}"
     );
 }

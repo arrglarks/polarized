@@ -20,7 +20,7 @@ use polarized_runtime::{
     CharacterAffiliation, CharacterPresence, CreateMapError, GateReason, GateServices,
     GateTokenCheck, LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError,
     MemoryNetwork, OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming,
-    RefusalReason, SignError, Status, TokenRejected, Verdict, VerifiedToken,
+    RefusalReason, Reported, SignError, Status, TokenRejected, Verdict, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -607,7 +607,8 @@ fn pilot(id: u64, online: bool) -> CharacterPresence {
         character_id: id,
         name: format!("Pilot {id}"),
         online,
-        location: None,
+        system: Reported::Unknown,
+        ship: Reported::Unknown,
     }
 }
 
@@ -986,7 +987,8 @@ fn online(character_id: u64) -> CharacterPresence {
         character_id,
         name: format!("pilot {character_id}"),
         online: true,
-        location: None,
+        system: Reported::Unknown,
+        ship: Reported::Unknown,
     }
 }
 
@@ -1855,6 +1857,7 @@ async fn old_gated_map(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member) {
             policy: Some(policy()),
             gate_drops: Default::default(),
             roles: None,
+            presence_shown: Default::default(),
         };
         dir.create_map(&record, &doc.save()).unwrap();
     }

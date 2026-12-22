@@ -4,9 +4,9 @@
 //! D→L  Hello { proto_version, map_id, nonce_D, dialer_onion, dialed_onion }
 //! L→D  Challenge { nonce_L, proof_L }          (or Unsupported { min, max })
 //! D→L  Proof { proof_D }
-//! L→D  Roles(ShownRoles { own, entries })       (v3 only)
-//! D→L  Roles(ShownRoles { own, entries })       (v3 only)
-//!      | Fetch(ShownRoles { own, entries })      (v3 only; ends here)
+//! L→D  Roles(ShownRoles { own, entries })       (owner key only)
+//! D→L  Roles(ShownRoles { own, entries })       (owner key only)
+//!      | Fetch(ShownRoles { own, entries })      (owner key only; ends here)
 //! L→D  Gate { tokens }                          (gated maps only)
 //! D→L  Gate { tokens } | Refuse(Gate(reason))   (gated maps only)
 //! D→L  Doc { epoch: Option<Epoch> }
@@ -73,15 +73,50 @@ use tokio::time::Instant;
 use crate::framing::{decode_exact, write_frame};
 use crate::{BoxFuture, FrameError, MAX_GATE_TOKEN_BYTES, MapSecret, OnionAddr};
 
-/// The protocol version of ungated maps. Invite v1 and `proto_version` 1 go
-/// together.
-pub const PROTO_VERSION: u32 = 1;
+/// The protocol version of ungated maps, which go with invite v1.
+///
+/// Each kind of map has its own version, and a change to what peers send
+/// moves all three on by [`KINDS_OF_MAP`]: `(version - 1) % 3` is the kind
+/// of map (ungated, gated, gated with an owner key) and `(version - 1) / 3`
+/// the generation. Generation 0 (versions 1 to 3) had no presence shown
+/// (#401). Members of different generations refuse each other, and
+/// [`PeerVersion`] tells which side is older.
+pub const PROTO_VERSION: u32 = 4;
 /// The protocol version of gated maps (ADR 0014), which go with invite v2.
-/// Revocation takes a later version.
-pub const GATED_PROTO_VERSION: u32 = 2;
+pub const GATED_PROTO_VERSION: u32 = 5;
 /// The protocol version of gated maps with an owner key (ADR 0018), which
 /// go with invite v3.
-pub const ACL_PROTO_VERSION: u32 = 3;
+pub const ACL_PROTO_VERSION: u32 = 6;
+/// How many kinds of map there are, each with its own protocol version.
+const KINDS_OF_MAP: u32 = 3;
+
+/// How a peer's protocol version compares with ours, when a handshake
+/// fails on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerVersion {
+    /// The same kind of map, from an older app: the peer has to update.
+    Older,
+    /// The same kind of map, from a newer app: we have to update.
+    Newer,
+    /// Another kind of map altogether, such as an invite stripped of its
+    /// policy: no update helps.
+    OtherKind,
+}
+
+impl PeerVersion {
+    /// How `theirs` compares with `ours`.
+    fn of(ours: u32, theirs: u32) -> PeerVersion {
+        let kind = |v: u32| v.saturating_sub(1) % KINDS_OF_MAP;
+        let generation = |v: u32| v.saturating_sub(1) / KINDS_OF_MAP;
+        if kind(theirs) != kind(ours) {
+            PeerVersion::OtherKind
+        } else if generation(theirs) < generation(ours) {
+            PeerVersion::Older
+        } else {
+            PeerVersion::Newer
+        }
+    }
+}
 /// The whole handshake must finish within this, on both sides.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The largest frame body before `Accept`, except for `Gate` frames.
@@ -525,8 +560,13 @@ pub enum HandshakeError {
     WrongAddress,
     /// The dialer speaks a protocol version we don't; we told it ours.
     UnsupportedVersion(u32),
-    /// The listener doesn't speak our version; it supports `min..=max`.
-    Unsupported { min: u32, max: u32 },
+    /// The listener doesn't speak our version; it supports `min..=max`,
+    /// which makes it `peer`.
+    Unsupported {
+        min: u32,
+        max: u32,
+        peer: PeerVersion,
+    },
     /// Both proved membership, but won't sync.
     Refused { peer: OnionAddr, refusal: Refusal },
     /// The dialer only fetched the signed snapshots (ADR 0018): it has no
@@ -547,7 +587,7 @@ impl fmt::Display for HandshakeError {
             HandshakeError::UnsupportedVersion(v) => {
                 write!(f, "the peer speaks protocol version {v}, which we don't")
             }
-            HandshakeError::Unsupported { min, max } => {
+            HandshakeError::Unsupported { min, max, .. } => {
                 write!(f, "the peer only speaks protocol versions {min} to {max}")
             }
             HandshakeError::Refused { refusal, .. } => match refusal {
@@ -807,7 +847,11 @@ where
             nonce
         }
         ListenerMsg::Unsupported { min, max } => {
-            return Err(HandshakeError::Unsupported { min, max });
+            return Err(HandshakeError::Unsupported {
+                min,
+                max,
+                peer: PeerVersion::of(me.proto_version, max),
+            });
         }
         _ => return Err(unexpected()),
     };

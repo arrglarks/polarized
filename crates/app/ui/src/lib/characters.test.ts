@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { CharacterEntry, MapEntry } from "./bindings";
+import type { CharacterEntry, MapEntry, PresenceShown } from "./bindings";
 import {
   GATE_LOGIN_WAITING,
   checkMark,
@@ -11,6 +11,7 @@ import {
   menuNeedsAttention,
   needsAttention,
   logoutQuestion,
+  othersSeeText,
   statusText,
   switchNote,
   switchQuestion,
@@ -18,6 +19,8 @@ import {
 } from "./characters";
 
 const now = 1_800_000_000_000;
+const EVERYTHING: PresenceShown = { location: true, ship: "WithName" };
+const HIDDEN: PresenceShown = { location: false, ship: "Hidden" };
 
 describe("statusText", () => {
   test("says a working login is logged in", () => {
@@ -72,18 +75,21 @@ describe("switchRows", () => {
 
   test("names each map's switch, in the switcher's order", () => {
     const switches = [
-      { map_id: "b", on: false, gated: true, check: "NotAllowed" as const },
-      { map_id: "a", on: true, gated: false, check: null },
+      { map_id: "b", on: false, gated: true, check: "NotAllowed" as const, presence_shown: HIDDEN },
+      { map_id: "a", on: true, gated: false, check: null, presence_shown: EVERYTHING },
     ];
     expect(switchRows(switches, maps)).toEqual([
-      { mapId: "a", name: "Corp", on: true, gated: false, check: null },
-      { mapId: "b", name: "Home", on: false, gated: true, check: "NotAllowed" },
+      { mapId: "a", name: "Corp", on: true, gated: false, check: null, shown: EVERYTHING },
+      { mapId: "b", name: "Home", on: false, gated: true, check: "NotAllowed", shown: HIDDEN },
     ]);
   });
 
   test("leaves out switches for maps not in the switcher yet", () => {
     expect(
-      switchRows([{ map_id: "c", on: true, gated: false, check: null }], maps),
+      switchRows(
+        [{ map_id: "c", on: true, gated: false, check: null, presence_shown: EVERYTHING }],
+        maps,
+      ),
     ).toEqual([]);
   });
 });
@@ -246,8 +252,14 @@ describe("gated switches", () => {
 });
 
 describe("a character on for a gated map without a gate login", () => {
-  const gated = { map_id: "g", on: true, gated: true, check: "Passes" as const };
-  const ungated = { map_id: "u", on: true, gated: false, check: null };
+  const gated = {
+    map_id: "g",
+    on: true,
+    gated: true,
+    check: "Passes" as const,
+    presence_shown: EVERYTHING,
+  };
+  const ungated = { map_id: "u", on: true, gated: false, check: null, presence_shown: EVERYTHING };
 
   test("flags the menu and its row", () => {
     const arr = character({ gate_login: false, switches: [ungated, gated] });
@@ -281,3 +293,20 @@ function character(fields: Partial<CharacterEntry>): CharacterEntry {
     ...fields,
   };
 }
+
+describe("othersSeeText", () => {
+  test("lists what the map's other members see", () => {
+    expect(othersSeeText(EVERYTHING)).toBe("Others see its location, ship and ship name");
+    expect(othersSeeText({ location: true, ship: "WithoutName" })).toBe(
+      "Others see its location and ship",
+    );
+    expect(othersSeeText({ location: false, ship: "WithName" })).toBe(
+      "Others see its ship and ship name",
+    );
+    expect(othersSeeText({ location: true, ship: "Hidden" })).toBe("Others see its location");
+  });
+
+  test("says when only whether it is online is left", () => {
+    expect(othersSeeText(HIDDEN)).toBe("Others see only whether it is online");
+  });
+});

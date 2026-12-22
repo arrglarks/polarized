@@ -413,6 +413,8 @@ describe("withCharacters", () => {
       system_name: "J123555",
       ship_type_name: "Heron",
       ship_name: "Scout",
+      location_hidden: false,
+      ship_hidden: false,
       last_heard_at: 5,
       stale: false,
     };

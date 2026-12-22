@@ -108,7 +108,14 @@ export function refusalText(refusal: PeerRefusal): string {
     case "OtherEpoch":
       return "it is on another epoch of the map";
     case "UnsupportedVersion":
-      return "it runs an incompatible version";
+      switch (refusal.peer) {
+        case "Older":
+          return "it runs an older version of Polarized";
+        case "Newer":
+          return "it runs a newer version of Polarized: update to sync with it";
+        case "OtherKind":
+          return "it runs an incompatible version";
+      }
     case "OurCharactersRefused":
       switch (refusal.gate) {
         case "NotAllowed":

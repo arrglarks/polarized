@@ -468,7 +468,7 @@ pub enum PeerRefusal {
     /// The two are on different epochs, and neither is newer.
     OtherEpoch,
     /// The peer speaks a protocol version this member doesn't.
-    UnsupportedVersion,
+    UnsupportedVersion { peer: PeerVersion },
     /// In a gated map, the peer refused every one of this member's gate
     /// characters (such as a joiner refused on the waiting screen).
     OurCharactersRefused { gate: GateRefusal },
@@ -507,6 +507,17 @@ impl From<polarized_runtime::GateReason> for GateRefusal {
     }
 }
 
+/// How a refused peer's version compares with this app's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum PeerVersion {
+    /// It runs an older app: it has to update.
+    Older,
+    /// It runs a newer app: this one has to update.
+    Newer,
+    /// It speaks another kind of map's version: no update helps.
+    OtherKind,
+}
+
 impl From<polarized_runtime::RefusalReason> for PeerRefusal {
     fn from(reason: polarized_runtime::RefusalReason) -> Self {
         use polarized_runtime::RefusalReason;
@@ -515,7 +526,13 @@ impl From<polarized_runtime::RefusalReason> for PeerRefusal {
             RefusalReason::NoDocument => Self::NoDocument,
             RefusalReason::EpochMismatch { .. } if reason.we_are_stale() => Self::NewerEpoch,
             RefusalReason::EpochMismatch { .. } => Self::OtherEpoch,
-            RefusalReason::UnsupportedVersion => Self::UnsupportedVersion,
+            RefusalReason::UnsupportedVersion(peer) => Self::UnsupportedVersion {
+                peer: match peer {
+                    polarized_runtime::PeerVersion::Older => PeerVersion::Older,
+                    polarized_runtime::PeerVersion::Newer => PeerVersion::Newer,
+                    polarized_runtime::PeerVersion::OtherKind => PeerVersion::OtherKind,
+                },
+            },
             RefusalReason::OurCharactersRefused(r) => Self::OurCharactersRefused { gate: r.into() },
             RefusalReason::TheirCharactersRefused(r) => {
                 Self::TheirCharactersRefused { gate: r.into() }
@@ -897,6 +914,9 @@ pub struct CharacterEntry {
 pub struct MapSwitch {
     pub map_id: UiMapId,
     pub on: bool,
+    /// What the map's other members see of the character while it is on.
+    /// Kept while it is off, for when it is switched on again.
+    pub presence_shown: PresenceShown,
     /// Whether the map is gated: the character is checked against its
     /// access policy before it can be switched on.
     pub gated: bool,
@@ -904,6 +924,51 @@ pub struct MapSwitch {
     /// the map's affiliation cache; `null` until it has been checked, and
     /// for an ungated map.
     pub check: Option<CheckVerdict>,
+}
+
+/// Which parts of a character's presence the other members of a map see
+/// (#401): a setting of this installation, per character per map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PresenceShown {
+    /// The system it is in.
+    pub location: bool,
+    pub ship: ShipShown,
+}
+
+/// How much of a character's ship the other members of a map see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum ShipShown {
+    WithName,
+    WithoutName,
+    Hidden,
+}
+
+impl From<polarized_runtime::PresenceShown> for PresenceShown {
+    fn from(shown: polarized_runtime::PresenceShown) -> Self {
+        use polarized_runtime::ShipShown as Runtime;
+        Self {
+            location: shown.location,
+            ship: match shown.ship {
+                Runtime::WithName => ShipShown::WithName,
+                Runtime::WithoutName => ShipShown::WithoutName,
+                Runtime::Hidden => ShipShown::Hidden,
+            },
+        }
+    }
+}
+
+impl From<PresenceShown> for polarized_runtime::PresenceShown {
+    fn from(shown: PresenceShown) -> Self {
+        use polarized_runtime::ShipShown as Runtime;
+        Self {
+            location: shown.location,
+            ship: match shown.ship {
+                ShipShown::WithName => Runtime::WithName,
+                ShipShown::WithoutName => Runtime::WithoutName,
+                ShipShown::Hidden => Runtime::Hidden,
+            },
+        }
+    }
 }
 
 /// How a character is doing. Trouble is state, not a notice, so it stays
@@ -978,13 +1043,19 @@ pub struct PresenceEntry {
     pub ours: bool,
     /// Logged in to the game.
     pub online: bool,
-    /// The system it was last seen in, `null` if not known yet.
+    /// The system it was last seen in, `null` if not known yet or hidden.
     pub system_id: Option<u32>,
     /// The system's name, for a character listed off the map.
     pub system_name: Option<String>,
-    /// Such as `Heron`, `null` if not known yet.
+    /// Such as `Heron`, `null` if not known yet or hidden.
     pub ship_type_name: Option<String>,
+    /// `null` if it has none, isn't known yet, or is hidden.
     pub ship_name: Option<String>,
+    /// A peer's character whose member doesn't show its system in this
+    /// map (#401): `system_id` is `null`, and it is on no system's card.
+    pub location_hidden: bool,
+    /// A peer's character whose member doesn't show its ship in this map.
+    pub ship_hidden: bool,
     /// For our own characters, when this entry last changed. Rust pushes
     /// presence only when it changes (ADR 0008), so this is not a sign of
     /// life: a character sitting still keeps its old time. For a peer's

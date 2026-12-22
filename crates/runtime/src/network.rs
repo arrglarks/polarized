@@ -673,8 +673,8 @@ impl Network {
                 if let Some(addr) = dialed {
                     let state = match e {
                         HandshakeError::BadProof => PeerState::Refused(RefusalReason::NotAMember),
-                        HandshakeError::Unsupported { .. } => {
-                            PeerState::Refused(RefusalReason::UnsupportedVersion)
+                        HandshakeError::Unsupported { peer, .. } => {
+                            PeerState::Refused(RefusalReason::UnsupportedVersion(peer))
                         }
                         _ => PeerState::Unreachable {
                             since: match self.member.peer_state(&addr) {

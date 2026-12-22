@@ -57,8 +57,17 @@ export function staleText(entry: PresenceEntry, now: number): string {
   return `last heard ${agoText(entry.last_heard_at, now)}`;
 }
 
-/** The ship type and the ship's name, such as `Heron “Scout”`. */
+/** Where a character is, such as `J123555`: empty while not known yet, and
+ * "location hidden" when its member doesn't show it in this map (#401). */
+export function whereText(entry: PresenceEntry): string {
+  if (entry.location_hidden) return "location hidden";
+  return entry.system_name ?? "";
+}
+
+/** The ship type and the ship's name, such as `Heron “Scout”`, or "ship
+ * hidden" when its member doesn't show it in this map. */
 export function shipText(entry: PresenceEntry): string {
+  if (entry.ship_hidden) return "ship hidden";
   const name = entry.ship_name === null ? null : `“${entry.ship_name}”`;
   return [entry.ship_type_name, name].filter((s) => s !== null).join(" ");
 }

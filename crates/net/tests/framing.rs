@@ -2,8 +2,9 @@ use std::time::Duration;
 
 use polarized_core::SystemId;
 use polarized_net::{
-    CharacterPresence, FrameError, FrameReader, GateReason, Location, MAX_GATE_TOKEN_BYTES,
-    MAX_PRESENCE_FRAME, MAX_ROLES_FRAME, MAX_SYNC_BYTES, PeerMsg, PresenceSnapshot, write_msg,
+    CharacterPresence, FrameError, FrameReader, GateReason, MAX_GATE_TOKEN_BYTES,
+    MAX_PRESENCE_FRAME, MAX_ROLES_FRAME, MAX_SYNC_BYTES, PeerMsg, PresenceSnapshot, Reported, Ship,
+    write_msg,
 };
 use tokio::io::{AsyncWriteExt, duplex};
 
@@ -15,17 +16,37 @@ fn presence() -> PresenceSnapshot {
                 character_id: 2_112_000_001,
                 name: "Ann Scout".into(),
                 online: true,
-                location: Some(Location {
-                    system_id: SystemId(31_000_005),
-                    ship_type_id: 11_188,
-                    ship_name: "Ann's Buzzard".into(),
+                system: Reported::Known(SystemId(31_000_005)),
+                ship: Reported::Known(Ship {
+                    type_id: 11_188,
+                    name: Some("Ann's Buzzard".into()),
                 }),
+            },
+            // Location hidden, ship shown without its name.
+            CharacterPresence {
+                character_id: 2_112_000_003,
+                name: "Ann Covert".into(),
+                online: true,
+                system: Reported::Hidden,
+                ship: Reported::Known(Ship {
+                    type_id: 11_188,
+                    name: None,
+                }),
+            },
+            // Ship hidden, location not known yet.
+            CharacterPresence {
+                character_id: 2_112_000_004,
+                name: "Ann Hauler".into(),
+                online: true,
+                system: Reported::Unknown,
+                ship: Reported::Hidden,
             },
             CharacterPresence {
                 character_id: 2_112_000_002,
                 name: "Ann Alt".into(),
                 online: false,
-                location: None,
+                system: Reported::Unknown,
+                ship: Reported::Unknown,
             },
         ],
     }

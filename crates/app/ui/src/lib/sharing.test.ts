@@ -114,8 +114,17 @@ describe("refusalText", () => {
   });
 
   it("makes a sentence for the map", () => {
-    expect(mapRefusalText({ kind: "UnsupportedVersion" })).toBe(
+    expect(mapRefusalText({ kind: "UnsupportedVersion", peer: "OtherKind" })).toBe(
       "A peer refused: it runs an incompatible version.",
+    );
+  });
+
+  it("says which side has to update when a peer runs another version", () => {
+    expect(mapRefusalText({ kind: "UnsupportedVersion", peer: "Older" })).toBe(
+      "A peer refused: it runs an older version of Polarized.",
+    );
+    expect(mapRefusalText({ kind: "UnsupportedVersion", peer: "Newer" })).toBe(
+      "A peer refused: it runs a newer version of Polarized: update to sync with it.",
     );
   });
 });

@@ -9,12 +9,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use polarized_app::topic::{
-    self, CharacterId, MapSwitch, ScanGroup, SignatureGroup, SwitchOutcome, UiMapId,
+    self, CharacterId, MapSwitch, PresenceShown, ScanGroup, ShipShown, SignatureGroup,
+    SwitchOutcome, UiMapId,
 };
 use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
 const ARR: u64 = 2112625428;
+const SHOW_EVERYTHING: PresenceShown = PresenceShown {
+    location: true,
+    ship: ShipShown::WithName,
+};
 const JITA: u32 = 30000142;
 /// A gate neighbour of Jita.
 const PERIMETER: u32 = 30000144;
@@ -184,6 +189,7 @@ async fn a_switch_turned_off_stops_auto_mapping_and_stays_off_after_a_restart() 
         vec![MapSwitch {
             map_id: home.clone(),
             on: true,
+            presence_shown: SHOW_EVERYTHING,
             gated: false,
             check: None,
         }],
@@ -197,6 +203,7 @@ async fn a_switch_turned_off_stops_auto_mapping_and_stays_off_after_a_restart() 
     let off = vec![MapSwitch {
         map_id: home.clone(),
         on: false,
+        presence_shown: SHOW_EVERYTHING,
         gated: false,
         check: None,
     }];

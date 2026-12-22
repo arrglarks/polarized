@@ -17,15 +17,15 @@ use polarized_core::{
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES, MapSecret,
-    OnionAddr, Refusal,
+    OnionAddr, PeerVersion, Refusal,
 };
-use polarized_store::{GateDrops, MapFiles, MapRecord, StoreError};
+use polarized_store::{GateDrops, MapFiles, MapRecord, PresenceShown, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::affiliation::{self, AffiliationLookup, Checked, SharedCache};
 use crate::dropped::DroppedPeer;
 use crate::gate::RecheckTiming;
-use crate::presence::{PeerCharacter, tidy};
+use crate::presence::{PeerCharacter, as_shown, tidy};
 use crate::roles::RolesShared;
 use crate::{MemberError, now};
 
@@ -111,8 +111,9 @@ pub enum RefusalReason {
     /// The two are on different epochs of the map (ADR 0002). Nothing is
     /// exchanged with such a peer.
     EpochMismatch { ours: Epoch, theirs: Epoch },
-    /// The peer speaks a protocol version this one doesn't.
-    UnsupportedVersion,
+    /// The peer speaks a protocol version this one doesn't: older, newer,
+    /// or another kind of map's.
+    UnsupportedVersion(PeerVersion),
     /// In a gated map, the peer refused every one of this member's gate
     /// characters (ADR 0014).
     OurCharactersRefused(GateReason),
@@ -148,7 +149,15 @@ impl fmt::Display for RefusalReason {
                 f.write_str("it is on a newer epoch of the map")
             }
             Self::EpochMismatch { .. } => f.write_str("it is on another epoch of the map"),
-            Self::UnsupportedVersion => f.write_str("it runs an incompatible version"),
+            Self::UnsupportedVersion(PeerVersion::Older) => {
+                f.write_str("it runs an older version of Polarized")
+            }
+            Self::UnsupportedVersion(PeerVersion::Newer) => {
+                f.write_str("it runs a newer version of Polarized: update to sync with it")
+            }
+            Self::UnsupportedVersion(PeerVersion::OtherKind) => {
+                f.write_str("it runs an incompatible version")
+            }
             Self::OurCharactersRefused(reason) => match reason {
                 GateReason::NotAllowed => {
                     f.write_str("none of your characters switched on for this map is in an allowed corporation or alliance")
@@ -208,7 +217,11 @@ struct NetShared {
     /// The known peers, as in `map.json`: the most recently connected
     /// first, then those never connected to, in invite order.
     known: Mutex<Vec<OnionAddr>>,
-    /// This member's own presence, sent to every peer.
+    /// This member's own presence as last set, before presence shown hides
+    /// anything, so a change of presence shown can apply to it again.
+    own_presence_in_full: Mutex<Vec<CharacterPresence>>,
+    /// This member's own presence as sent to every peer: what presence
+    /// shown hides is already gone from it.
     own_presence: watch::Sender<Vec<CharacterPresence>>,
     /// The peers' presence, kept by the network task.
     peer_presence: watch::Sender<Vec<PeerCharacter>>,
@@ -269,6 +282,7 @@ pub struct Member {
 struct Switches {
     set: std::collections::BTreeMap<u64, bool>,
     default: bool,
+    presence_shown: BTreeMap<u64, PresenceShown>,
 }
 
 impl Switches {
@@ -276,7 +290,16 @@ impl Switches {
         Self {
             set: record.switches.clone(),
             default: record.switch_default,
+            presence_shown: record.presence_shown.clone(),
         }
+    }
+
+    /// `character_id`'s presence shown: everything unless set otherwise.
+    fn presence_shown(&self, character_id: u64) -> PresenceShown {
+        self.presence_shown
+            .get(&character_id)
+            .copied()
+            .unwrap_or_default()
     }
 }
 
@@ -494,9 +517,72 @@ impl Member {
     /// Presence lives in memory only: it never reaches the map or the disk.
     /// Ship names are cut to [`MAX_SHIP_NAME`](crate::MAX_SHIP_NAME) bytes,
     /// and characters that don't fit in one presence frame are left off.
-    /// Setting the same presence again does nothing.
+    /// What each character's [presence shown](Self::presence_shown) hides
+    /// is never sent: peers get [`Reported::Hidden`] in its place. Setting
+    /// the same presence again does nothing.
+    ///
+    /// [`Reported::Hidden`]: polarized_net::Reported::Hidden
     pub fn set_presence(&self, characters: Vec<CharacterPresence>) {
         let characters = tidy(characters);
+        *self
+            .net
+            .own_presence_in_full
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = characters;
+        self.share_own_presence();
+    }
+
+    /// Which parts of `character_id`'s presence this map's peers see (#401).
+    /// Everything, unless [`set_presence_shown`](Self::set_presence_shown)
+    /// said otherwise. Switching the character off and on keeps it.
+    pub fn presence_shown(&self, character_id: u64) -> PresenceShown {
+        self.lock_switches().presence_shown(character_id)
+    }
+
+    /// Sets which parts of `character_id`'s presence this map's peers see.
+    /// It is in `map.json` when this returns, so it survives a restart, and
+    /// peers get the change within
+    /// [`PRESENCE_INTERVAL`](crate::PRESENCE_INTERVAL). It never reaches the
+    /// map: it is a setting of this installation.
+    pub async fn set_presence_shown(
+        &self,
+        character_id: u64,
+        shown: PresenceShown,
+    ) -> Result<(), MemberError> {
+        let switches = self.switches.clone();
+        self.with_files(move |files| {
+            let result = files.update_record(|r| {
+                if shown == PresenceShown::default() {
+                    r.presence_shown.remove(&character_id);
+                } else {
+                    r.presence_shown.insert(character_id, shown);
+                }
+            });
+            if result.is_ok() {
+                *switches.lock().unwrap_or_else(|e| e.into_inner()) = Switches::of(files.record());
+            }
+            result.map_err(MemberError::Store)
+        })
+        .await??;
+        self.share_own_presence();
+        Ok(())
+    }
+
+    /// Sends peers this member's own presence, less what presence shown
+    /// hides, if that changed.
+    fn share_own_presence(&self) {
+        let characters: Vec<CharacterPresence> = {
+            let in_full = self
+                .net
+                .own_presence_in_full
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let switches = self.lock_switches();
+            in_full
+                .iter()
+                .map(|c| as_shown(c.clone(), switches.presence_shown(c.character_id)))
+                .collect()
+        };
         self.net.own_presence.send_if_modified(|own| {
             if *own == characters {
                 return false;
@@ -1700,6 +1786,7 @@ pub(crate) fn spawn(
                 .filter_map(|a| a.parse().ok())
                 .collect(),
         ),
+        own_presence_in_full: Mutex::default(),
         own_presence: watch::Sender::new(Vec::new()),
         peer_presence: watch::Sender::new(Vec::new()),
         switched: watch::Sender::new(()),

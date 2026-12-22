@@ -5,6 +5,7 @@ import type {
   LoginPhase,
   MapEntry,
   MapSwitch,
+  PresenceShown,
   SwitchOutcome,
 } from "./bindings";
 import { verdictMark } from "./verdict";
@@ -66,6 +67,8 @@ export type SwitchRow = {
   on: boolean;
   gated: boolean;
   check: CheckVerdict | null;
+  /** What the map's other members see of the character (#401). */
+  shown: PresenceShown;
 };
 
 /**
@@ -76,9 +79,33 @@ export function switchRows(switches: MapSwitch[], maps: MapEntry[]): SwitchRow[]
   return maps.flatMap((map) => {
     const found = switches.find((s) => s.map_id === map.map_id);
     return found
-      ? [{ mapId: map.map_id, name: map.name, on: found.on, gated: found.gated, check: found.check }]
+      ? [
+          {
+            mapId: map.map_id,
+            name: map.name,
+            on: found.on,
+            gated: found.gated,
+            check: found.check,
+            shown: found.presence_shown,
+          },
+        ]
       : [];
   });
+}
+
+/**
+ * What a map's other members see of a character switched on there, such as
+ * "Others see its location and ship". Whether it is online is always
+ * shown, and its jumps are mapped whatever it hides.
+ */
+export function othersSeeText(shown: PresenceShown): string {
+  const parts = [
+    shown.location ? "location" : null,
+    shown.ship !== "Hidden" ? "ship" : null,
+    shown.ship === "WithName" ? "ship name" : null,
+  ].filter((p) => p !== null);
+  if (parts.length === 0) return "Others see only whether it is online";
+  return `Others see its ${listInWords(parts)}`;
 }
 
 /** "A, B and C". */
