@@ -15,7 +15,7 @@ use polarized_gate::EsiGate;
 use polarized_headless::control::{self, Request};
 use polarized_headless::gate::{self, Eve};
 use polarized_headless::{CommandError, ErrorKind};
-use polarized_headless::{Config, login};
+use polarized_headless::{Config, client, login};
 use polarized_runtime::{
     AccessPolicy, GateReason, Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr,
     PeerState, RecheckTiming, RefusalReason, SystemId, Timestamp,
@@ -285,35 +285,35 @@ async fn a_box_with_a_passing_gate_character_carries_a_gated_map_between_members
     headless.stop().await;
 }
 
+/// What `switch` and `join` say of a character outside the policy.
+const SCOUT_NOT_ALLOWED: &str =
+    "Scout (2112000002) isn't in a corporation or alliance this map's access policy allows";
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_box_whose_gate_character_fails_the_policy_is_refused() {
+async fn joining_with_a_gate_character_outside_the_policy_is_refused_as_switch_refuses_it() {
     let setup = Setup::new().await;
     let a = setup.app("a", &Arc::new(MemoryKeychain::default())).await;
     let map_a = setup.gated_map(&a).await;
     let box_dir = setup.dir("box");
     let headless = Headless::start(&setup, box_dir.clone()).await;
     setup.box_login(&box_dir, SCOUT, "Scout").await;
+    setup.box_login(&box_dir, KEEPER, "Box Keeper").await;
 
-    // Switching it on for a map it doesn't pass is refused...
-    headless.join(&map_a, "Scout").await;
-    let not_allowed = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
-    eventually("A to refuse the box", || async {
-        peer_state(&map_a) == Some(PeerState::Refused(not_allowed))
-    })
-    .await;
-
-    // ...and the map never reaches the box.
-    let listed = headless.ask(Request::List).await;
-    assert!(listed.contains("not arrived yet"), "{listed}");
-    assert!(listed.contains("refused"), "{listed}");
-    // `switch` refuses it as the app does: it isn't in the policy.
-    headless
-        .ask(Request::Switch {
-            map: map_a.map_id().to_string(),
-            character: "Scout".into(),
-            on: false,
+    let refused = headless
+        .try_ask(Request::Join {
+            invite: map_a.invite().await.unwrap().to_string(),
+            character: Some("Scout".into()),
         })
-        .await;
+        .await
+        .unwrap_err();
+
+    assert_eq!(refused.kind, ErrorKind::NotAllowed);
+    assert_eq!(refused.message, SCOUT_NOT_ALLOWED);
+    let listed = headless.ask(Request::List).await;
+    assert!(listed.contains("no maps"), "{listed}");
+
+    // Joined with a character that passes, `switch` refuses it the same way.
+    headless.join(&map_a, "Box Keeper").await;
     let refused = headless
         .try_ask(Request::Switch {
             map: map_a.map_id().to_string(),
@@ -323,9 +323,95 @@ async fn a_box_whose_gate_character_fails_the_policy_is_refused() {
         .await
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::NotAllowed);
-    assert!(refused.message.contains("access policy"), "{refused}");
+    assert_eq!(refused.message, SCOUT_NOT_ALLOWED);
     a.installation.shutdown().await.unwrap();
     headless.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_with_a_gate_character_esi_can_not_check_is_refused() {
+    let setup = Setup::new().await;
+    let a = setup.app("a", &Arc::new(MemoryKeychain::default())).await;
+    let map_a = setup.gated_map(&a).await;
+    let box_dir = setup.dir("box");
+    let headless = Headless::start(&setup, box_dir.clone()).await;
+    setup.box_login(&box_dir, KEEPER, "Box Keeper").await;
+    setup.sso.set_public_down(true);
+
+    let refused = headless
+        .try_ask(Request::Join {
+            invite: map_a.invite().await.unwrap().to_string(),
+            character: Some("Box Keeper".into()),
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(refused.kind, ErrorKind::EsiUnreachable);
+    assert!(
+        refused.message.contains("ESI can't be reached"),
+        "{refused}"
+    );
+    let listed = headless.ask(Request::List).await;
+    assert!(listed.contains("no maps"), "{listed}");
+    a.installation.shutdown().await.unwrap();
+    headless.stop().await;
+}
+
+/// Every file and directory under `dir`, with each file's contents.
+fn snapshot(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut todo = vec![dir.to_owned()];
+    while let Some(dir) = todo.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.insert(path.clone(), None);
+                todo.push(path);
+            } else {
+                found.insert(path.clone(), Some(std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    found
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_join_leaves_the_data_directory_as_it_was_while_nothing_runs() {
+    let setup = Setup::new().await;
+    let a = setup.app("a", &Arc::new(MemoryKeychain::default())).await;
+    let map_a = setup.gated_map(&a).await;
+    let invite = map_a.invite().await.unwrap().to_string();
+    let box_dir = setup.dir("box");
+    // An installation with characters, and nothing running on it.
+    setup.box_login(&box_dir, KEEPER, "Box Keeper").await;
+    setup.box_login(&box_dir, SCOUT, "Scout").await;
+    setup.box_login(&box_dir, BEE, "Bee").await;
+    gate::token_store(&box_dir).delete_gate(BEE).unwrap();
+    let config = setup.config(&box_dir);
+    let before = snapshot(&box_dir);
+    let join = |character: &str| Request::Join {
+        invite: invite.clone(),
+        character: Some(character.to_owned()),
+    };
+
+    for (character, kind) in [
+        ("Nobody", ErrorKind::UnknownCharacter),
+        ("Bee", ErrorKind::NoGateLogin),
+        ("Scout", ErrorKind::NotAllowed),
+    ] {
+        let refused = client::request(&config, &join(character))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.kind, kind, "{character}: {refused}");
+        assert_eq!(snapshot(&box_dir), before, "{character}: something changed");
+    }
+    setup.sso.set_public_down(true);
+    let refused = client::request(&config, &join("Box Keeper"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::EsiUnreachable, "{refused}");
+    assert_eq!(snapshot(&box_dir), before, "ESI down: something changed");
+    a.installation.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

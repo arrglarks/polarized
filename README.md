@@ -124,7 +124,7 @@ Hand out invites made by the box with `invite`, or have members paste one into t
 
 ### Gated maps
 
-A gated map only syncs with members that show a gate character passing its access policy, and its ACL if it has one (ADR 0014, ADR 0018). The box needs one too: a character logged in on it with a **gate login**, an EVE login that asks for no scopes, so it grants no access to the character's data. The box never makes a tracking login. Gate refresh tokens are kept in `gate-logins.json` in the data directory, readable only by its user (mode 0600); `polarized-headless` refuses to use the file if anyone else can read it.
+A gated map only syncs with members that show a gate character passing its access policy, and its ACL if it has one (ADR 0014, ADR 0018). The box needs one too: a character logged in on it with a **gate login**, an EVE login that asks for no scopes, so it grants no access to the character's data. The box never makes a tracking login. Gate refresh tokens are kept in `gate-logins.json` in the data directory, readable only by its user (mode 0600); `polarized-headless` refuses to use the file if another user owns it or can read or write it.
 
 Log a character in with `login`. It prints the EVE SSO URL: open it in a browser on your own machine and log in the character. EVE SSO then sends the browser to `http://localhost:52746/callback`, which only the box listens on. Complete the login either way:
 
@@ -147,7 +147,7 @@ pzh switch 'Night Ops' 'Box Keeper' off            # or on
 pzh logout 'Box Keeper'                            # deletes its gate login and switches it off everywhere
 ```
 
-A character is named by its ID or its name. `join` of a gated invite needs `--character`, naming a character with a gate login on the box, and is refused without writing anything otherwise; `--character` is refused for an ungated invite. The character is switched on for that map only. `switch` refuses as the app does: a character not on the map's ACL, one outside its access policy (or that ESI can't check right now), or one without a gate login on the box. It refuses any character on an ungated map. Switching off the last character on a gated map disconnects the box from it until one is switched on again.
+A character is named by its ID or its name. `join` of a gated invite needs `--character`, naming a character with a gate login on the box that passes the invite's access policy, and is refused without writing anything otherwise, in the same words as `switch` (including when ESI can't be reached to check it). The map's ACL can't be checked at `join`: it only arrives with the map, after the first sync, so the map's peers check it, and the box switches the character off and logs why if the ACL doesn't list it. `--character` is refused for an ungated invite. The character is switched on for that map only. `switch` refuses as the app does: a character not on the map's ACL, one outside its access policy (or that ESI can't check right now), or one without a gate login on the box. It refuses any character on an ungated map. Switching off the last character on a gated map disconnects the box from it until one is switched on again.
 
 Use a character in a corporation or alliance the map allows, and ask a manager to add it to the map's ACL if it has one. If the character leaves the policy or the ACL, the box switches it off for that map and logs why.
 

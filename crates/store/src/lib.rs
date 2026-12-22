@@ -193,7 +193,28 @@ impl DataDir {
     }
 }
 
+/// What `installation.json` in the data directory at `root` holds, read
+/// without taking the lock or writing anything: the default record if
+/// there is none yet. Another process may change it right after.
+pub fn peek_installation(root: &Path) -> Result<InstallationRecord, OpenError> {
+    match read_existing_installation(root)? {
+        Some(record) => Ok(record),
+        None => Ok(InstallationRecord::default()),
+    }
+}
+
 fn read_installation(root: &Path) -> Result<InstallationRecord, OpenError> {
+    match read_existing_installation(root)? {
+        Some(record) => Ok(record),
+        None => {
+            let record = InstallationRecord::default();
+            write_json(&root.join(INSTALLATION_FILE), &record, Access::Normal)?;
+            Ok(record)
+        }
+    }
+}
+
+fn read_existing_installation(root: &Path) -> Result<Option<InstallationRecord>, OpenError> {
     #[derive(Deserialize)]
     struct Version {
         format_version: u32,
@@ -201,9 +222,7 @@ fn read_installation(root: &Path) -> Result<InstallationRecord, OpenError> {
 
     let path = root.join(INSTALLATION_FILE);
     let Some(bytes) = fsutil::read_optional(&path).map_err(|e| StoreError::io(&path, e))? else {
-        let record = InstallationRecord::default();
-        write_json(&path, &record, Access::Normal)?;
-        return Ok(record);
+        return Ok(None);
     };
     let Version { format_version } =
         serde_json::from_slice(&bytes).map_err(|e| StoreError::corrupt(&path, e))?;
@@ -213,7 +232,9 @@ fn read_installation(root: &Path) -> Result<InstallationRecord, OpenError> {
             supported: FORMAT_VERSION,
         });
     }
-    Ok(serde_json::from_slice(&bytes).map_err(|e| StoreError::corrupt(&path, e))?)
+    Ok(Some(
+        serde_json::from_slice(&bytes).map_err(|e| StoreError::corrupt(&path, e))?,
+    ))
 }
 
 pub(crate) fn write_json(

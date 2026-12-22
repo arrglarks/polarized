@@ -9,8 +9,8 @@ use std::sync::Arc;
 use polarized_esi::{Browser, Characters, EsiConfig, FileKeychain, Poller, SsoConfig};
 use polarized_gate::{EsiAffiliations, EsiGate};
 use polarized_runtime::{
-    AffiliationLookup, BoxFuture, GateServices, GateTokenCheck, Installation, OpenError, OwnToken,
-    RecheckTiming, Transport,
+    AffiliationLookup, BoxFuture, Character, GateServices, GateTokenCheck, Installation, OpenError,
+    OwnToken, RecheckTiming, Transport,
 };
 
 use crate::{Config, info, warn};
@@ -51,6 +51,22 @@ pub struct Gate {
 }
 
 impl Gate {
+    /// The characters `known` in the installation of `config`, with their
+    /// gate logins, without opening it: for checks made before anything
+    /// is written. Their tokens are only read.
+    pub fn unopened(config: &Config, known: &[Character]) -> Self {
+        let characters = Characters::new(
+            config.eve.sso.clone(),
+            Arc::new(token_store(&config.data_dir)),
+            Arc::new(NoBrowser),
+            known.iter().map(|c| (c.id, c.name.clone())),
+        );
+        Self {
+            characters: Arc::new(characters),
+            poller: Arc::new(Poller::new(config.eve.esi.clone())),
+        }
+    }
+
     /// ESI's `/characters/affiliation`, for checking characters now.
     pub fn affiliations(&self) -> EsiAffiliations<&Poller> {
         EsiAffiliations(&*self.poller)

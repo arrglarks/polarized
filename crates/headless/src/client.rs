@@ -4,13 +4,13 @@
 use std::io;
 
 use polarized_net_arti::ArtiTransport;
-use polarized_runtime::OpenError;
+use polarized_runtime::{Installation, OpenError};
 
 use crate::Config;
 use crate::command::{self, Mode, Request};
 use crate::control;
 use crate::error::{CommandError, ErrorKind};
-use crate::gate;
+use crate::gate::{self, Gate};
 
 /// Carries out `request` on the installation in `config`'s data
 /// directory: the text to print, or why it failed.
@@ -23,17 +23,6 @@ pub async fn request(config: &Config, request: &Request) -> Result<String, Comma
     // Before anything touches the data directory.
     if let Request::Join { invite, character } = request {
         command::check_join(invite, character.as_deref())?;
-        if let Some(character) = character
-            && !data_dir.exists()
-        {
-            return Err(CommandError::new(
-                ErrorKind::UnknownCharacter,
-                format!(
-                    "no character {character:?} is logged in here; log it in with \
-                     `polarized-headless login`"
-                ),
-            ));
-        }
     }
     match control::send(data_dir, request).await {
         Ok(answer) => return answer,
@@ -47,6 +36,25 @@ pub async fn request(config: &Config, request: &Request) -> Result<String, Comma
                 ErrorKind::ControlSocket,
                 format!("couldn't reach the running polarized-headless: {e}"),
             ));
+        }
+    }
+    // Nothing runs: a join's gate character is checked before the
+    // installation is opened, so a refused one leaves it as it was.
+    if let Request::Join {
+        invite,
+        character: Some(query),
+    } = request
+    {
+        let invite = command::check_join(invite, Some(query))?;
+        let known = Installation::characters_at(data_dir).map_err(|e| {
+            CommandError::new(
+                ErrorKind::Storage,
+                format!("couldn't read {}: {e}", data_dir.display()),
+            )
+        })?;
+        let gate = Gate::unopened(config, &known);
+        if let Some(policy) = invite.policy() {
+            command::check_join_character(&known, &gate, policy, query).await?;
         }
     }
     let transport = ArtiTransport::open(&data_dir.join("tor"));

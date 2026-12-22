@@ -7,8 +7,8 @@ use std::fmt::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_runtime::{
-    Character, Epoch, Installation, Invite, MapId, Member, MemberError, OnionAddr, PeerState,
-    PeerStatus, Timestamp, Verdict,
+    AccessPolicy, AffiliationLookup, Character, Epoch, Installation, Invite, LookupUnreachable,
+    MapId, Member, MemberError, OnionAddr, PeerState, PeerStatus, Timestamp, Verdict,
 };
 
 use serde::{Deserialize, Serialize};
@@ -24,9 +24,14 @@ pub const NEEDS_CHARACTER: &str = "this invite is for a gated map: give the gate
     switch on for it with --character <name or ID> (log one in first with \
     `polarized-headless login`)";
 
-/// What `join` says to an ungated invite with `--character`.
-pub const UNGATED_NO_CHARACTER: &str = "this invite is for an ungated map, and the always-on \
-    member switches no character on for an ungated map; leave out --character";
+/// Why the always-on member never switches a character on for an ungated
+/// map, as `join` and `switch` say it.
+const NO_CHARACTER_ON_UNGATED: &str =
+    "the always-on member switches no character on for an ungated map";
+
+/// What a map not arrived from a peer yet is listed as, in place of its
+/// name.
+const NOT_ARRIVED: &str = "(not arrived yet)";
 
 /// A subcommand for the installation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +75,10 @@ pub fn check_join(text: &str, character: Option<&str>) -> Result<Invite, Command
         .map_err(|e| invalid(format!("that isn't a valid invite: {e}")))?;
     match (invite.policy().is_some(), character.is_some()) {
         (true, false) => Err(invalid(NEEDS_CHARACTER)),
-        (false, true) => Err(invalid(UNGATED_NO_CHARACTER)),
+        (false, true) => Err(invalid(format!(
+            "this invite is for an ungated map, and {NO_CHARACTER_ON_UNGATED}; leave out \
+             --character"
+        ))),
         _ => Ok(invite),
     }
 }
@@ -97,15 +105,12 @@ pub async fn execute(
         Request::Join { invite, character } => {
             let invite = check_join(invite, character.as_deref())?;
             let name = invite.name().clone();
-            let switched_on = match character {
-                Some(query) => {
-                    let character = find_character(installation, query)?;
-                    if !has_gate_login(gate, &character).await? {
-                        return Err(no_gate_login(&character));
-                    }
-                    vec![character]
+            let switched_on = match (character, invite.policy()) {
+                (Some(query), Some(policy)) => {
+                    let known = installation.characters();
+                    vec![check_join_character(&known, gate, policy, query).await?]
                 }
-                None => Vec::new(),
+                _ => Vec::new(),
             };
             let ids: Vec<u64> = switched_on.iter().map(|c| c.id).collect();
             let member = installation
@@ -152,7 +157,7 @@ pub async fn execute(
         }
         Request::Characters => characters(installation, gate).await,
         Request::Logout(query) => {
-            let character = find_character(installation, query)?;
+            let character = find_character(&installation.characters(), query)?;
             let mut off = Vec::new();
             for member in installation.members() {
                 if member.is_switched_on(character.id) {
@@ -210,11 +215,10 @@ async fn switch(
     let map_id = member.map_id();
     if member.policy().is_none() {
         return Err(invalid(format!(
-            "{map_id} is an ungated map, and the always-on member switches no character on for \
-             an ungated map"
+            "{map_id} is an ungated map, and {NO_CHARACTER_ON_UNGATED}"
         )));
     }
-    let character = find_character(installation, character)?;
+    let character = find_character(&installation.characters(), character)?;
     let who = label(&character);
     if on == member.is_switched_on(character.id) {
         let state = if on { "on" } else { "off" };
@@ -235,32 +239,7 @@ async fn switch(
         let verdict = checked
             .and_then(|c| c.get(&character.id).map(|c| c.verdict))
             .unwrap_or(Verdict::Unverifiable);
-        match verdict {
-            Verdict::Passes => {}
-            Verdict::NotAllowed => {
-                return Err(CommandError::new(
-                    ErrorKind::NotAllowed,
-                    format!(
-                        "{who} isn't in a corporation or alliance this map's access policy allows"
-                    ),
-                ));
-            }
-            Verdict::NotAdmitted => {
-                return Err(CommandError::new(
-                    ErrorKind::NotAdmitted,
-                    format!("{who} is {}", MemberError::NotOnAcl),
-                ));
-            }
-            Verdict::Unverifiable => {
-                return Err(CommandError::new(
-                    ErrorKind::EsiUnreachable,
-                    format!(
-                        "{who} couldn't be checked against this map's access policy, as ESI \
-                         can't be reached; try again later"
-                    ),
-                ));
-            }
-        }
+        refuse_unless_passing(&character, verdict)?;
         if !has_gate_login(gate, &character).await? {
             return Err(no_gate_login(&character));
         }
@@ -302,9 +281,7 @@ async fn characters(installation: &Installation, gate: &Gate) -> Result<String, 
         let mut on = 0;
         for member in members.iter().filter(|m| m.is_switched_on(character.id)) {
             on += 1;
-            let name = name(member)
-                .await
-                .unwrap_or_else(|| "(not arrived yet)".to_owned());
+            let name = name(member).await.unwrap_or_else(|| NOT_ARRIVED.to_owned());
             let _ = writeln!(out, "  on in {}  {name}", member.map_id());
         }
         if on == 0 {
@@ -314,18 +291,79 @@ async fn characters(installation: &Installation, gate: &Gate) -> Result<String, 
     Ok(out)
 }
 
-/// The character `query` names: its ID, or its name (ignoring case).
-fn find_character(installation: &Installation, query: &str) -> Result<Character, CommandError> {
+/// The checks `join --character` makes before anything is written: the
+/// character `query` names among those `known` here, with a gate login on
+/// this box, passing the invite's access `policy` (or refused as
+/// unverifiable while ESI can't be reached), each refused with the words
+/// `switch` uses.
+///
+/// The map's ACL isn't checked: it arrives with the map, after the first
+/// sync, so its peers check it. A character it doesn't list is refused by
+/// them, and switched off here once the ACL arrives.
+pub async fn check_join_character(
+    known: &[Character],
+    gate: &Gate,
+    policy: &AccessPolicy,
+    query: &str,
+) -> Result<Character, CommandError> {
+    let character = find_character(known, query)?;
+    if !has_gate_login(gate, &character).await? {
+        return Err(no_gate_login(&character));
+    }
+    let verdict = match gate
+        .affiliations()
+        .look_up(&[character.id], SystemTime::now())
+        .await
+    {
+        Err(LookupUnreachable) => Verdict::Unverifiable,
+        Ok(answer) => match answer.found.iter().find(|a| a.character_id == character.id) {
+            Some(a) if policy.passes(a.corporation_id, a.alliance_id) => Verdict::Passes,
+            // Elsewhere, or an ID ESI calls invalid.
+            _ => Verdict::NotAllowed,
+        },
+    };
+    refuse_unless_passing(&character, verdict)?;
+    Ok(character)
+}
+
+/// Refuses switching `character` on for a gated map unless `verdict` says
+/// it passes.
+fn refuse_unless_passing(character: &Character, verdict: Verdict) -> Result<(), CommandError> {
+    let who = label(character);
+    let (kind, message) = match verdict {
+        Verdict::Passes => return Ok(()),
+        Verdict::NotAllowed => (
+            ErrorKind::NotAllowed,
+            format!("{who} isn't in a corporation or alliance this map's access policy allows"),
+        ),
+        Verdict::NotAdmitted => (
+            ErrorKind::NotAdmitted,
+            format!("{who} is {}", MemberError::NotOnAcl),
+        ),
+        Verdict::Unverifiable => (
+            ErrorKind::EsiUnreachable,
+            format!(
+                "{who} couldn't be checked against this map's access policy, as ESI can't be \
+                 reached; try again later"
+            ),
+        ),
+    };
+    Err(CommandError::new(kind, message))
+}
+
+/// The character `query` names among `characters`: its ID, or its name
+/// (ignoring case).
+fn find_character(characters: &[Character], query: &str) -> Result<Character, CommandError> {
     let query = query.trim();
-    let characters = installation.characters();
     if let Ok(id) = query.parse::<u64>()
         && let Some(character) = characters.iter().find(|c| c.id == id)
     {
         return Ok(character.clone());
     }
     let mut named: Vec<Character> = characters
-        .into_iter()
+        .iter()
         .filter(|c| c.name.eq_ignore_ascii_case(query))
+        .cloned()
         .collect();
     match named.len() {
         0 => Err(CommandError::new(
@@ -421,7 +459,7 @@ async fn list(installation: &Installation, mode: Mode) -> String {
     for member in members {
         let name = name(&member)
             .await
-            .unwrap_or_else(|| "(not arrived yet)".to_owned());
+            .unwrap_or_else(|| NOT_ARRIVED.to_owned());
         let _ = writeln!(out, "{}  {name}", member.map_id());
         let epoch = member.epoch().map_or("none yet".to_owned(), epoch_text);
         let _ = writeln!(out, "  epoch {epoch}");

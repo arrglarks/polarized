@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use polarized_core::System;
 use polarized_net::MapSecret;
 use polarized_runtime::{
-    AccessPolicy, Installation, Invite, MapId, MapName, MemoryNetwork, Offline, SystemId, Timestamp,
+    AccessPolicy, Character, Installation, Invite, MapId, MapName, MemoryNetwork, Offline,
+    SystemId, Timestamp,
 };
 
 fn headless() -> Command {
@@ -50,16 +51,6 @@ fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-/// The maps joined in `data`.
-fn maps(data: &Path) -> Vec<String> {
-    match fs::read_dir(data.join("maps")) {
-        Ok(entries) => entries
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect(),
-        Err(_) => Vec::new(),
-    }
-}
-
 #[test]
 fn joining_a_gated_map_needs_a_character_and_writes_nothing_without_one() {
     let tmp = tempfile::tempdir().unwrap();
@@ -95,24 +86,59 @@ fn joining_a_gated_map_needs_a_character_with_a_gate_login_and_writes_nothing_wi
     );
     assert!(!data.exists(), "the data directory was created");
 
-    // An installation, but no such character logged in on it.
+    // An installation, with a character logged in but with no gate login
+    // here, and nothing running on it.
     let out = run(&["--data-dir", dir, "join", &invite(false)]);
     assert!(out.status.success(), "{}", stderr(&out));
-    let before = maps(&data);
-    let out = run(&[
-        "--data-dir",
-        dir,
-        "join",
-        &invite_to(8, true),
-        "--character=2112625428",
-    ]);
-    assert!(!out.status.success());
-    assert!(
-        stderr(&out).contains("polarized-headless login"),
-        "{}",
-        stderr(&out)
-    );
-    assert_eq!(maps(&data), before, "no map was joined");
+    add_character(&data, 2112625428, "Arr Glarks");
+    let before = snapshot(&data);
+    for (character, says) in [
+        ("--character=2112000001", "no character"),
+        ("--character=2112625428", "no gate login"),
+        ("--character=arr glarks", "no gate login"),
+    ] {
+        let out = run(&["--data-dir", dir, "join", &invite_to(8, true), character]);
+        assert!(!out.status.success(), "{character}");
+        assert!(stderr(&out).contains(says), "{character}: {}", stderr(&out));
+        assert!(
+            stderr(&out).contains("polarized-headless login"),
+            "{}",
+            stderr(&out)
+        );
+        assert_eq!(snapshot(&data), before, "{character}: something changed");
+    }
+}
+
+/// Adds a character to the installation in `data`, as `login` would but
+/// with no gate login.
+fn add_character(data: &Path, id: u64, name: &str) {
+    let name = name.to_owned();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let installation = Installation::open(data, Offline).await.unwrap();
+        installation
+            .update_characters(move |list| list.push(Character { id, name }))
+            .await
+            .unwrap();
+        installation.shutdown().await.unwrap();
+    });
+}
+
+/// Every file and directory under `dir`, with each file's contents.
+fn snapshot(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut todo = vec![dir.to_owned()];
+    while let Some(dir) = todo.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.insert(path.clone(), None);
+                todo.push(path);
+            } else {
+                found.insert(path.clone(), Some(fs::read(&path).unwrap()));
+            }
+        }
+    }
+    found
 }
 
 #[test]
