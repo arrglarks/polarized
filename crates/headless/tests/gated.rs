@@ -17,10 +17,10 @@ use polarized_headless::gate::{self, Eve};
 use polarized_headless::{CommandError, ErrorKind};
 use polarized_headless::{Config, client, login};
 use polarized_runtime::{
-    AccessPolicy, GateReason, Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr,
-    PeerState, RecheckTiming, RefusalReason, SystemId, Timestamp,
+    AccessPolicy, Character, GateReason, Installation, MapName, Member, MemberError, MemoryNetwork,
+    OnionAddr, RecheckTiming, RefusalReason, Status, SystemId, Timestamp,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 const ARR: u64 = 2112625428;
@@ -128,12 +128,22 @@ impl Setup {
         }
     }
 
-    /// Logs `character` in on an app, tracking and gate logins both.
+    /// Logs `character` in on an app, tracking and gate logins both, and
+    /// lists it in the installation as the app does, so the app opened
+    /// there again knows it from the start.
     async fn log_in(&self, app: &App, character: u64, name: &str) {
         self.sso.will_log_in(character, name);
         app.characters.login().await.unwrap();
         self.sso.will_log_in(character, name);
         app.characters.gate_login(character).await.unwrap();
+        let listed = Character {
+            id: character,
+            name: name.to_owned(),
+        };
+        app.installation
+            .update_characters(move |list| list.push(listed))
+            .await
+            .unwrap();
     }
 
     /// A makes a gated map for CORP with ARR switched on.
@@ -222,8 +232,26 @@ fn the_peer(member: &Member) -> OnionAddr {
     member.peers().into_keys().next().expect("a peer")
 }
 
-fn peer_state(member: &Member) -> Option<PeerState> {
-    member.peers().into_values().next().map(|p| p.state)
+/// Waits for the member whose `status` this is to drop `peer` for
+/// `reason`. Subscribe before whatever drops it: a peer dropped as not
+/// admitted is forgotten at once, so its refused state may last too short
+/// a time to be polled.
+async fn dropped(status: &mut broadcast::Receiver<Status>, peer: &OnionAddr, reason: GateReason) {
+    let drop = Status::PeerDropped {
+        peer: peer.clone(),
+        reason,
+    };
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            match status.recv().await {
+                Ok(s) if s == drop => break,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => panic!("the member stopped"),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {peer} to be dropped as {reason:?}"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -269,7 +297,7 @@ async fn a_box_with_a_passing_gate_character_carries_a_gated_map_between_members
     add_system(&map_b, 31000002).await;
     tokio::time::timeout(PATIENCE, async {
         loop {
-            if let polarized_runtime::Status::Synced { peer, .. } = status.recv().await.unwrap()
+            if let Status::Synced { peer, .. } = status.recv().await.unwrap()
                 && peer == box_addr
             {
                 break;
@@ -282,7 +310,6 @@ async fn a_box_with_a_passing_gate_character_carries_a_gated_map_between_members
 
     // A comes back and gets B's system from the box.
     let a = setup.app("a", &a_keys).await;
-    a.characters.add_known(ARR, "Arr Glarks".into());
     let map_a = a.installation.member(map_id).unwrap();
     eventually("A to get B's system through the box", || async {
         systems(&map_a).await == [31000001, 31000002]
@@ -440,12 +467,20 @@ async fn a_box_whose_gate_character_is_taken_off_the_acl_is_dropped_and_switches
         map_a.peers().values().any(|p| p.synced_at.is_some())
     })
     .await;
+    let box_addr = the_peer(&map_a);
+    let mut status = map_a.status();
 
     map_a.sign_acl(true, vec![ARR]).await.unwrap();
 
-    let not_admitted = RefusalReason::TheirCharactersRefused(GateReason::NotAdmitted);
-    eventually("A to drop the box", || async {
-        peer_state(&map_a) == Some(PeerState::Refused(not_admitted))
+    dropped(&mut status, &box_addr, GateReason::NotAdmitted).await;
+    eventually("A to forget the box", || async {
+        !map_a.known_peers().contains(&box_addr)
+    })
+    .await;
+    // The box hears why: the new ACL, and A's GateDrop.
+    let dropped_us = RefusalReason::OurCharactersRefused(GateReason::NotAdmitted).to_string();
+    eventually("the box to see A refuse its character", || async {
+        headless.ask(Request::List).await.contains(&dropped_us)
     })
     .await;
     eventually("the box to switch its character off", || async {
@@ -494,15 +529,13 @@ async fn a_box_whose_gate_character_leaves_the_allowed_corporation_is_dropped_by
         map_a.peers().values().any(|p| p.synced_at.is_some())
     })
     .await;
+    let box_addr = the_peer(&map_a);
+    let mut status = map_a.status();
 
     // Box Keeper moves to a corporation the policy doesn't allow.
     setup.sso.set_affiliation(KEEPER, OTHER_CORP, None);
 
-    let not_allowed = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
-    eventually("A to drop the box on its re-check", || async {
-        peer_state(&map_a) == Some(PeerState::Refused(not_allowed))
-    })
-    .await;
+    dropped(&mut status, &box_addr, GateReason::NotAllowed).await;
     let dropped_us = RefusalReason::OurCharactersRefused(GateReason::NotAllowed).to_string();
     eventually("the box to see A refuse its character", || async {
         headless.ask(Request::List).await.contains(&dropped_us)
