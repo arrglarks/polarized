@@ -158,6 +158,10 @@ _Avoid_: Map setting, option (when meaning a setting), preference
 One installation's place in one map: it holds that map's secret, has its own onion address in that map, and has the characters switched on for that map. An installation in three maps is three members, which other members can't tell are the same installation.
 _Avoid_: User, player, pilot
 
+**Always-on member**:
+A member on an installation with no UI, run on a machine that stays on so that members who come online while nobody else is around still get updates. It is an ordinary member, with no special status, and has no characters except the gate characters a gated map needs.
+_Avoid_: Relay, server, bot
+
 **Active map**:
 The map an installation is showing in its main view and overlay; pasted signatures and manual edits go into it.
 _Avoid_: Current map, selected map
