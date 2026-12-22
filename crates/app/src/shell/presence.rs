@@ -358,16 +358,19 @@ pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
             let mut model = shared.model();
             let presence = shared.presence_topic(&model);
             let changed = model.pushed_presence.as_ref() != Some(&presence);
+            // A dead end with an online character in it has a card of its
+            // own, so the view follows presence (#400). Checked even when
+            // the topic is as last pushed: the view may have been built
+            // from presence since.
+            if model
+                .folding
+                .as_ref()
+                .is_some_and(|f| f.is_outdated(model.active, &present(&presence.characters)))
+            {
+                shared.view_changed.notify_one();
+            }
             if changed {
                 shared.sink.emit(&presence);
-                // A dead end with an online character in it has a card of
-                // its own, so the view follows presence (#400).
-                let refold = model.folding.as_ref().is_some_and(|f| {
-                    model.active == Some(f.map) && f.differs(&present(&presence.characters))
-                });
-                if refold {
-                    shared.view_changed.notify_one();
-                }
                 model.pushed_presence = Some(presence);
             }
             changed

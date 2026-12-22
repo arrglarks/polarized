@@ -271,10 +271,10 @@ impl Folding {
         }
     }
 
-    /// Whether online characters in `present` keep other dead ends out of
-    /// their groups than the view shows.
-    fn differs(&self, present: &BTreeSet<SystemId>) -> bool {
-        !self.dead_ends.intersection(present).eq(&self.unfolded)
+    /// Whether the view of the active map `active` keeps other dead ends
+    /// out of their groups than online characters in `present` do now.
+    fn is_outdated(&self, active: Option<MapId>, present: &BTreeSet<SystemId>) -> bool {
+        active == Some(self.map) && !self.dead_ends.intersection(present).eq(&self.unfolded)
     }
 }
 
