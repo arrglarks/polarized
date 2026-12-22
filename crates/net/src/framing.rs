@@ -1,4 +1,4 @@
-//! Framing of peer messages after `Accept` (`proto_version` 1 to 3).
+//! Framing of peer messages after `Accept` (`proto_version` 4 to 6).
 //!
 //! Each frame is a big-endian `u32` body length, then the body: a postcard
 //! encoded [`PeerMsg`]. Every incoming frame is untrusted (security invariant
@@ -82,15 +82,39 @@ pub struct CharacterPresence {
     pub character_id: u64,
     pub name: String,
     pub online: bool,
-    /// Only while online, once known.
-    pub location: Option<Location>,
+    /// The system it is in. Only known while online.
+    pub system: Reported<SystemId>,
+    /// The ship it flies. Only known while online.
+    pub ship: Reported<Ship>,
+}
+
+/// One part of a character's presence, as its member reports it (#401).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Reported<T> {
+    Known(T),
+    /// Not known yet, or the character is offline.
+    Unknown,
+    /// The character's member doesn't show it in this map: its presence
+    /// shown says so. The value itself is never sent.
+    Hidden,
+}
+
+impl<T> Reported<T> {
+    /// The value, if known and shown.
+    pub fn known(&self) -> Option<&T> {
+        match self {
+            Reported::Known(value) => Some(value),
+            Reported::Unknown | Reported::Hidden => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Location {
-    pub system_id: SystemId,
-    pub ship_type_id: u32,
-    pub ship_name: String,
+pub struct Ship {
+    pub type_id: u32,
+    /// The name its pilot gave it, empty if none; `None` when its member
+    /// doesn't show it. A name is only ever sent with its ship's type.
+    pub name: Option<String>,
 }
 
 /// Why a frame couldn't be read or written. On any of these, close the

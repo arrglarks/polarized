@@ -7,7 +7,7 @@
   import { clock } from "./clock.svelte";
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import MenuPanel from "./MenuPanel.svelte";
-  import { offlineText, shipText, staleText, type OfflineLine } from "./presence";
+  import { offlineText, shipText, staleText, whereText, type OfflineLine } from "./presence";
 
   let { online, offline }: { online: PresenceEntry[]; offline: OfflineLine[] } = $props();
   const now = $derived(clock.now);
@@ -35,7 +35,7 @@
             {#each online as e (e.character_id)}
               <li class:stale={e.stale} title={e.stale ? staleText(e, now) : undefined}>
                 <span class="name">{e.name}</span>
-                {#if e.system_name}<span class="where">{e.system_name}</span>{/if}
+                {#if whereText(e) !== ""}<span class="where">{whereText(e)}</span>{/if}
                 {#if shipText(e) !== ""}<span class="ship">{shipText(e)}</span>{/if}
                 {@render age(e)}
               </li>

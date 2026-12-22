@@ -3,7 +3,7 @@
 
 use super::*;
 
-use polarized_runtime::{CharacterPresence, Location};
+use polarized_runtime::{CharacterPresence, Reported, Ship};
 
 impl<S: Sink> Shell<S> {
     /// The `presence` topic's current value.
@@ -206,6 +206,8 @@ impl<S: Sink> Shared<S> {
                         .and_then(|t| Sde::embedded().ship_type_name(t))
                         .map(str::to_owned),
                     ship_name: presence.ship_name.clone(),
+                    location_hidden: false,
+                    ship_hidden: false,
                     last_heard_at: UtcMillis(timestamp(*at).0),
                     stale: c.status != CharacterStatus::Ok,
                 })
@@ -220,20 +222,22 @@ impl<S: Sink> Shared<S> {
             {
                 continue;
             }
-            let location = c.location.as_ref().filter(|_| c.online);
+            // Where it is and what it flies count only while it is online.
+            let system = c.system.known().filter(|_| c.online);
+            let ship = c.ship.known().filter(|_| c.online);
             characters.push(PresenceEntry {
                 character_id: CharacterId(c.character_id),
                 name: c.name.clone(),
                 ours: false,
                 online: c.online,
-                system_id: location.map(|l| l.system_id.0),
-                system_name: location.map(|l| map_view::system_name(l.system_id)),
-                ship_type_name: location
-                    .and_then(|l| Sde::embedded().ship_type_name(l.ship_type_id))
+                system_id: system.map(|s| s.0),
+                system_name: system.map(|s| map_view::system_name(*s)),
+                ship_type_name: ship
+                    .and_then(|s| Sde::embedded().ship_type_name(s.type_id))
                     .map(str::to_owned),
-                ship_name: location
-                    .map(|l| l.ship_name.clone())
-                    .filter(|n| !n.is_empty()),
+                ship_name: ship.and_then(|s| s.name.clone()).filter(|n| !n.is_empty()),
+                location_hidden: c.online && c.system == Reported::Hidden,
+                ship_hidden: c.online && c.ship == Reported::Hidden,
                 last_heard_at: UtcMillis(peer.last_heard_at.0),
                 stale: peer.stale,
             });
@@ -393,29 +397,32 @@ pub(super) fn present(characters: &[PresenceEntry]) -> BTreeSet<SystemId> {
         .collect()
 }
 
-/// What a map's peers are told about one of our characters: where it is
-/// only while it is online and its system and ship are known.
+/// What a map's peers could be told about one of our characters: where it
+/// is and what it flies, only while it is online and once known. The map's
+/// member leaves out what the character's presence shown hides.
 fn shared_presence(
     character_id: u64,
     name: &str,
     presence: &polarized_esi::Presence,
 ) -> CharacterPresence {
-    let location = match (
-        presence.online,
-        presence.solar_system_id,
-        presence.ship_type_id,
-    ) {
-        (true, Some(system_id), Some(ship_type_id)) => Some(Location {
-            system_id: SystemId(system_id),
-            ship_type_id,
-            ship_name: presence.ship_name.clone().unwrap_or_default(),
-        }),
-        _ => None,
-    };
+    fn known<T>(value: Option<T>, online: bool) -> Reported<T> {
+        match value.filter(|_| online) {
+            Some(value) => Reported::Known(value),
+            None => Reported::Unknown,
+        }
+    }
+    let online = presence.online;
     CharacterPresence {
         character_id,
         name: name.to_owned(),
-        online: presence.online,
-        location,
+        online,
+        system: known(presence.solar_system_id.map(SystemId), online),
+        ship: known(
+            presence.ship_type_id.map(|type_id| Ship {
+                type_id,
+                name: Some(presence.ship_name.clone().unwrap_or_default()),
+            }),
+            online,
+        ),
     }
 }

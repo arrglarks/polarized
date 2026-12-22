@@ -88,6 +88,12 @@ export const commands = {
 	 */
 	setCharacterSwitch: (characterId: CharacterId, mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<SwitchOutcome>("set_character_switch", { characterId, mapId, on }, options),
 	/**
+	 *  Sets which parts of a character's presence the other members of a map
+	 *  see: its location, and its ship with or without its name. Its jumps are
+	 *  mapped whatever it hides.
+	 */
+	setPresenceShown: (characterId: CharacterId, mapId: MapId, shown: PresenceShown, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_presence_shown", { characterId, mapId, shown }, options),
+	/**
 	 *  Switches a character off for a gated map though it is the last one on
 	 *  there, after the user said yes to `NeedsLastOffConfirmation`.
 	 */
@@ -1030,6 +1036,11 @@ export type MapSwitch = {
 	map_id: MapId,
 	on: boolean,
 	/**
+	 *  What the map's other members see of the character while it is on.
+	 *  Kept while it is off, for when it is switched on again.
+	 */
+	presence_shown: PresenceShown,
+	/**
 	 *  Whether the map is gated: the character is checked against its
 	 *  access policy before it can be switched on.
 	 */
@@ -1360,7 +1371,7 @@ export type PeerRefusal =
 /**  The two are on different epochs, and neither is newer. */
 { kind: "OtherEpoch" } | 
 /**  The peer speaks a protocol version this member doesn't. */
-{ kind: "UnsupportedVersion" } | 
+{ kind: "UnsupportedVersion"; peer: PeerVersion } | 
 /**
  *  In a gated map, the peer refused every one of this member's gate
  *  characters (such as a joiner refused on the waiting screen).
@@ -1377,6 +1388,15 @@ export type PeerRefusal =
  *  reach), so it showed the peer none. Not the peer's doing.
  */
 { kind: "NoGateToken" };
+
+/**  How a refused peer's version compares with this app's. */
+export type PeerVersion = 
+/**  It runs an older app: it has to update. */
+"Older" | 
+/**  It runs a newer app: this one has to update. */
+"Newer" | 
+/**  It speaks another kind of map's version: no update helps. */
+"OtherKind";
 
 /**
  *  A gated map's owner, managers and ACL, as the Network menu shows them
@@ -1500,13 +1520,21 @@ export type PresenceEntry = {
 	ours: boolean,
 	/**  Logged in to the game. */
 	online: boolean,
-	/**  The system it was last seen in, `null` if not known yet. */
+	/**  The system it was last seen in, `null` if not known yet or hidden. */
 	system_id: number | null,
 	/**  The system's name, for a character listed off the map. */
 	system_name: string | null,
-	/**  Such as `Heron`, `null` if not known yet. */
+	/**  Such as `Heron`, `null` if not known yet or hidden. */
 	ship_type_name: string | null,
+	/**  `null` if it has none, isn't known yet, or is hidden. */
 	ship_name: string | null,
+	/**
+	 *  A peer's character whose member doesn't show its system in this
+	 *  map (#401): `system_id` is `null`, and it is on no system's card.
+	 */
+	location_hidden: boolean,
+	/**  A peer's character whose member doesn't show its ship in this map. */
+	ship_hidden: boolean,
 	/**
 	 *  For our own characters, when this entry last changed. Rust pushes
 	 *  presence only when it changes (ADR 0008), so this is not a sign of
@@ -1523,6 +1551,16 @@ export type PresenceEntry = {
 	 *  snapshot.
 	 */
 	stale: boolean,
+};
+
+/**
+ *  Which parts of a character's presence the other members of a map see
+ *  (#401): a setting of this installation, per character per map.
+ */
+export type PresenceShown = {
+	/**  The system it is in. */
+	location: boolean,
+	ship: ShipShown,
 };
 
 /**  What a [`SignaturePrompt`] asks. */
@@ -1687,6 +1725,9 @@ export type SeenReports = {
 	eol: EolReport | null,
 	mass: MassReport | null,
 };
+
+/**  How much of a character's ship the other members of a map see. */
+export type ShipShown = "WithName" | "WithoutName" | "Hidden";
 
 /**  What kind of site a signature is; `Unknown` until scanned far enough. */
 export type SignatureGroup = "Wormhole" | "Data" | "Relic" | "Gas" | "Combat" | "Ore" | "Unknown";

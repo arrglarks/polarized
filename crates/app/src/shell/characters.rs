@@ -117,6 +117,26 @@ impl<S: Sink> Shell<S> {
         self.switch(&member, id, on).await
     }
 
+    /// Sets which parts of `character_id`'s presence the other members of
+    /// map `map_id` see (#401). It is a setting: it stays in this member's
+    /// `map.json`, survives switching the character off, and never reaches
+    /// the map. The character's jumps are mapped whatever it hides.
+    pub async fn set_presence_shown(
+        &self,
+        character_id: CharacterId,
+        map_id: UiMapId,
+        shown: topic::PresenceShown,
+    ) -> Result<(), CommandError> {
+        let CharacterId(id) = character_id;
+        let member = self.member(&map_id)?;
+        if !self.character_ids().contains(&id) {
+            return Err(unknown_character(id));
+        }
+        member.set_presence_shown(id, shown.into()).await?;
+        self.shared.push_characters(&self.model());
+        Ok(())
+    }
+
     /// Switches `character_id` off for the gated map `map_id` though it is
     /// the last character switched on there, once the user has said yes to
     /// [`SwitchOutcome::NeedsLastOffConfirmation`]. This member then keeps
@@ -469,6 +489,7 @@ impl<S: Sink> Shared<S> {
                 Some(MapSwitch {
                     map_id: id.into(),
                     on: member.is_switched_on(c.id),
+                    presence_shown: member.presence_shown(c.id).into(),
                     gated,
                     check: model
                         .gate_checks

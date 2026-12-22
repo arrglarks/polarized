@@ -127,6 +127,8 @@ async fn an_online_switched_on_character_is_present_with_its_system_and_ship() {
             system_name: Some("J123555".into()),
             ship_type_name: Some("Heron".into()),
             ship_name: Some("Scout".into()),
+            location_hidden: false,
+            ship_hidden: false,
             last_heard_at: millis(start),
             stale: false,
         }]

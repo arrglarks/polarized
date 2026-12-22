@@ -23,6 +23,7 @@ fn record(n: u8) -> MapRecord {
         policy: None,
         gate_drops: Default::default(),
         roles: None,
+        presence_shown: Default::default(),
     }
 }
 

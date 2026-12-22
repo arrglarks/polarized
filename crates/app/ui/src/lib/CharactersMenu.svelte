@@ -7,7 +7,10 @@
     type Characters,
     type LoginPhase,
     type Maps,
+    type PresenceShown,
+    type ShipShown,
   } from "./bindings";
+  import { changeAtOnce, switchAtOnce } from "./atOnce";
   import { clock, useClock } from "./clock.svelte";
   import {
     GATE_LOGIN_WAITING,
@@ -20,6 +23,7 @@
     logoutQuestion,
     menuNeedsAttention,
     needsAttention,
+    othersSeeText,
     statusText,
     switchNote,
     switchQuestion,
@@ -197,6 +201,17 @@
     }
   }
 
+  /** Sets what a map's other members see of a character (#401). */
+  function setShown(id: CharacterId, mapId: string, shown: PresenceShown) {
+    return commands.setPresenceShown(id, mapId, shown);
+  }
+
+  const SHIP_OPTIONS: { value: ShipShown; label: string }[] = [
+    { value: "WithName", label: "with its name" },
+    { value: "WithoutName", label: "without its name" },
+    { value: "Hidden", label: "hidden" },
+  ];
+
   async function cancelGateLogin(id: CharacterId, mapId: string) {
     setPending(id, mapId, null);
     await cancelLogin();
@@ -331,6 +346,53 @@
                     </label>
                   {/snippet}
                 </FollowUpQuestion>
+                {#if row.on}
+                  <details class="shown">
+                    <summary>{othersSeeText(row.shown)}</summary>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={row.shown.location}
+                        onchange={(e) =>
+                          switchAtOnce(
+                            e.currentTarget,
+                            () => row.shown.location,
+                            () =>
+                              setShown(character.character_id, row.mapId, {
+                                ...row.shown,
+                                location: e.currentTarget.checked,
+                              }),
+                            onError,
+                          )}
+                      />
+                      Location
+                    </label>
+                    <label>
+                      Ship
+                      <select
+                        value={row.shown.ship}
+                        onchange={(e) =>
+                          changeAtOnce(
+                            e.currentTarget,
+                            () => row.shown.ship,
+                            () =>
+                              setShown(character.character_id, row.mapId, {
+                                ...row.shown,
+                                ship: e.currentTarget.value as ShipShown,
+                              }),
+                            onError,
+                          )}
+                      >
+                        {#each SHIP_OPTIONS as option (option.value)}
+                          <option value={option.value}>{option.label}</option>
+                        {/each}
+                      </select>
+                    </label>
+                    {#if !row.shown.location}
+                      <p class="muted">Its jumps still show on the map.</p>
+                    {/if}
+                  </details>
+                {/if}
                 {#if state?.kind === "checking"}
                   <p class="row-note muted" role="status">{checkingText(character.name)}</p>
                 {:else if state?.kind === "browser"}
@@ -410,6 +472,25 @@
 
   .trouble {
     color: var(--danger);
+  }
+
+  /* What the map's other members see, under a switch that is on. */
+  .shown {
+    grid-column: 1 / span 2;
+    margin-left: 1.4rem;
+    font-size: 0.85rem;
+  }
+
+  .shown summary {
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .shown label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-top: 0.25rem;
   }
 
   .row-note {

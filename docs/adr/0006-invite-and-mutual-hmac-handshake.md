@@ -53,3 +53,9 @@ Invite v2 is now taken by gated maps, not by revocation's admin key, and revocat
 ## Amendment: a gated map's owner key (ADR 0018)
 
 A gated map created with an owner key needs a new invite version and `proto_version`. The invite carries the founding owner's public key, and that key is mixed into the handshake key next to the access policy. After both HMAC proofs and before the gate tokens, each side sends its ownership chain, list of managers and ACL. See ADR 0018 ([#393](https://github.com/arrglarks/polarized/issues/393)).
+
+## Amendment: `proto_version` counts generations of each kind of map (#401)
+
+Presence shown ([#401](https://github.com/arrglarks/polarized/issues/401)) changed what peers send, so every member of a map had to move to a new version together. Each kind of map already had its own `proto_version` (1 ungated, 2 gated, 3 gated with an owner key), and a peer of another kind is refused the same way as a peer on another version. To keep the two cases apart, a change to what peers send moves all three versions on by 3. So `(version - 1) % 3` is the kind of map and `(version - 1) / 3` is the generation. Presence shown is generation 1: versions 4, 5 and 6.
+
+A dialer reads the listener's `Unsupported { min, max }` against its own version and tells the user whether the peer runs an **older** app, a **newer** one (update to sync with it), or another kind of map (no update helps). We considered negotiating a version both sides speak instead. That would let members update one at a time, but every later change would then have to keep speaking the old messages too. For now we decided to require all members to update together. The labels in the HKDF key keep their names (`…/v1`, `…/v2/gated`, `…/v3/acl`): the transcript already covers the version.

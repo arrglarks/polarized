@@ -70,6 +70,41 @@ pub struct MapRecord {
     /// Never written to the shared document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roles: Option<RolesRecord>,
+    /// Each character's presence shown in this map (#401), by EVE
+    /// character ID. A character not listed shows everything. Kept when
+    /// the character is switched off, so switching it on again hides what
+    /// it hid before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub presence_shown: BTreeMap<u64, PresenceShown>,
+}
+
+/// Which parts of a character's presence the map's other members see. A
+/// setting of this installation: it never reaches the map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresenceShown {
+    /// The system it is in.
+    pub location: bool,
+    pub ship: ShipShown,
+}
+
+impl Default for PresenceShown {
+    /// Everything, as before presence shown existed.
+    fn default() -> Self {
+        Self {
+            location: true,
+            ship: ShipShown::WithName,
+        }
+    }
+}
+
+/// How much of a character's ship the map's other members see. Its name
+/// only ever goes with its type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShipShown {
+    WithName,
+    WithoutName,
+    Hidden,
 }
 
 /// What a member keeps for a gated map with an owner key (ADR 0018). The

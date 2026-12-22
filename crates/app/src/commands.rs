@@ -244,6 +244,20 @@ pub async fn set_character_switch(
     shell.set_character_switch(character_id, map_id, on).await
 }
 
+/// Sets which parts of a character's presence the other members of a map
+/// see: its location, and its ship with or without its name. Its jumps are
+/// mapped whatever it hides.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_presence_shown(
+    shell: AppShell<'_>,
+    character_id: CharacterId,
+    map_id: UiMapId,
+    shown: topic::PresenceShown,
+) -> Result<(), CommandError> {
+    shell.set_presence_shown(character_id, map_id, shown).await
+}
+
 /// Switches a character off for a gated map though it is the last one on
 /// there, after the user said yes to `NeedsLastOffConfirmation`.
 #[tauri::command]
