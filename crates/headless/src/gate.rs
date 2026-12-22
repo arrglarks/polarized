@@ -4,11 +4,9 @@
 //! refresh tokens in a 0600 file in the data directory ([`FileKeychain`]).
 
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use polarized_esi::{
-    Browser, Characters, EsiConfig, FileKeychain, GateVerifier, Poller, SsoConfig,
-};
+use polarized_esi::{Browser, Characters, EsiConfig, FileKeychain, Poller, SsoConfig};
 use polarized_gate::{EsiAffiliations, EsiGate};
 use polarized_runtime::{
     AffiliationLookup, BoxFuture, GateServices, GateTokenCheck, Installation, OpenError, OwnToken,
@@ -68,26 +66,14 @@ pub async fn open(
     eve: &Eve,
 ) -> Result<(Installation, Gate), OpenError> {
     let poller = Arc::new(Poller::new(eve.esi.clone()));
-    // The characters are listed in installation data, so they can only be
-    // handed to the gate services once the installation is open.
-    let cell = Arc::new(OnceLock::new());
-    let services = Logged(EsiGate {
-        characters: cell.clone(),
-        verifier: GateVerifier::new(&eve.sso),
-        affiliations: EsiAffiliations(poller.clone()),
-        recheck: RecheckTiming::Standard,
-    });
-    let installation = Installation::open_with_gate(data_dir, transport, services).await?;
-    let characters = Arc::new(Characters::new(
+    let (services, slot) = EsiGate::new(&eve.sso, poller.clone(), RecheckTiming::Standard);
+    let installation = Installation::open_with_gate(data_dir, transport, Logged(services)).await?;
+    let characters = slot.fill(
         eve.sso.clone(),
         Arc::new(token_store(data_dir)),
         Arc::new(NoBrowser),
-        installation
-            .characters()
-            .into_iter()
-            .map(|c| (c.id, c.name)),
-    ));
-    let _ = cell.set(characters.clone());
+        &installation,
+    );
     Ok((installation, Gate { characters, poller }))
 }
 

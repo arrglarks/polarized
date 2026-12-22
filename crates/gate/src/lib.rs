@@ -10,4 +10,4 @@ mod affiliation;
 mod esi_gate;
 
 pub use affiliation::EsiAffiliations;
-pub use esi_gate::EsiGate;
+pub use esi_gate::{CharactersSlot, EsiGate};

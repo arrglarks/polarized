@@ -15,10 +15,12 @@
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_esi::{Characters, GateSession, GateTokenError, GateVerifier, Poller};
+use polarized_esi::{
+    Browser, Characters, GateSession, GateTokenError, GateVerifier, Keychain, Poller, SsoConfig,
+};
 use polarized_runtime::{
-    AffiliationLookup, BoxFuture, GateServices, GateTokenCheck, OwnToken, RecheckTiming,
-    TokenRejected, VerifiedToken,
+    AffiliationLookup, BoxFuture, GateServices, GateTokenCheck, Installation, OwnToken,
+    RecheckTiming, TokenRejected, VerifiedToken,
 };
 
 use crate::EsiAffiliations;
@@ -26,11 +28,61 @@ use crate::EsiAffiliations;
 /// Gate services over ESI and EVE SSO. See the module docs.
 pub struct EsiGate {
     /// The installation's characters, set once they can be built.
-    pub characters: Arc<OnceLock<Arc<Characters>>>,
-    pub verifier: GateVerifier,
-    pub affiliations: EsiAffiliations<Arc<Poller>>,
-    /// Always [`RecheckTiming::Standard`], except in end-to-end tests.
-    pub recheck: RecheckTiming,
+    characters: Arc<OnceLock<Arc<Characters>>>,
+    verifier: GateVerifier,
+    affiliations: EsiAffiliations<Arc<Poller>>,
+    recheck: RecheckTiming,
+}
+
+impl EsiGate {
+    /// Gate services checking peers' tokens against `sso`'s keys and
+    /// looking affiliations up through `poller`, re-checking as `recheck`
+    /// says (always [`RecheckTiming::Standard`], except in end-to-end
+    /// tests); and the slot the installation's characters go in once it is
+    /// open with them ([`CharactersSlot::fill`]).
+    pub fn new(
+        sso: &SsoConfig,
+        poller: Arc<Poller>,
+        recheck: RecheckTiming,
+    ) -> (Self, CharactersSlot) {
+        let characters = Arc::new(OnceLock::new());
+        let gate = Self {
+            characters: characters.clone(),
+            verifier: GateVerifier::new(sso),
+            affiliations: EsiAffiliations(poller),
+            recheck,
+        };
+        (gate, CharactersSlot(characters))
+    }
+}
+
+/// Where an [`EsiGate`]'s characters go, once the installation it was
+/// opened with can list them.
+pub struct CharactersSlot(Arc<OnceLock<Arc<Characters>>>);
+
+impl CharactersSlot {
+    /// Builds the characters `installation` lists, their logins in
+    /// `keychain` and logging in through `browser`, and hands them to the
+    /// gate services. Returns them, for the caller to log in, out and list.
+    pub fn fill(
+        self,
+        sso: SsoConfig,
+        keychain: Arc<dyn Keychain>,
+        browser: Arc<dyn Browser>,
+        installation: &Installation,
+    ) -> Arc<Characters> {
+        let characters = Arc::new(Characters::new(
+            sso,
+            keychain,
+            browser,
+            installation
+                .characters()
+                .into_iter()
+                .map(|c| (c.id, c.name)),
+        ));
+        let _ = self.0.set(characters.clone());
+        characters
+    }
 }
 
 impl GateServices for EsiGate {

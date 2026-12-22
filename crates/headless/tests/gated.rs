@@ -5,13 +5,13 @@
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use polarized_core::System;
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
-use polarized_esi::{Characters, GateVerifier, Keychain, Poller};
-use polarized_gate::{EsiAffiliations, EsiGate};
+use polarized_esi::{Characters, Keychain, Poller};
+use polarized_gate::EsiGate;
 use polarized_headless::control::{self, Reply, Request};
 use polarized_headless::gate::{self, Eve};
 use polarized_headless::login;
@@ -94,24 +94,17 @@ impl Setup {
     /// its characters, as the app wires them.
     async fn app(&self, name: &str, keychain: &Arc<MemoryKeychain>) -> App {
         let poller = Arc::new(Poller::new(self.sso.esi_config()));
-        let cell = Arc::new(OnceLock::new());
-        let services = EsiGate {
-            characters: cell.clone(),
-            verifier: GateVerifier::new(&self.sso.config()),
-            affiliations: EsiAffiliations(poller),
-            recheck: RecheckTiming::Standard,
-        };
+        let (services, slot) = EsiGate::new(&self.sso.config(), poller, RecheckTiming::Standard);
         let installation =
             Installation::open_with_gate(self.dir(name), self.network.transport(), services)
                 .await
                 .unwrap();
-        let characters = Arc::new(Characters::new(
+        let characters = slot.fill(
             self.sso.config(),
             keychain.clone(),
             Arc::new(self.sso.browser()),
-            vec![],
-        ));
-        let _ = cell.set(characters.clone());
+            &installation,
+        );
         App {
             installation,
             characters,
