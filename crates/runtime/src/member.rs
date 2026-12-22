@@ -293,6 +293,14 @@ impl Switches {
             presence_shown: record.presence_shown.clone(),
         }
     }
+
+    /// `character_id`'s presence shown: everything unless set otherwise.
+    fn presence_shown(&self, character_id: u64) -> PresenceShown {
+        self.presence_shown
+            .get(&character_id)
+            .copied()
+            .unwrap_or_default()
+    }
 }
 
 /// Work for the actor. Nothing else ever touches the document.
@@ -528,11 +536,7 @@ impl Member {
     /// Everything, unless [`set_presence_shown`](Self::set_presence_shown)
     /// said otherwise. Switching the character off and on keeps it.
     pub fn presence_shown(&self, character_id: u64) -> PresenceShown {
-        self.lock_switches()
-            .presence_shown
-            .get(&character_id)
-            .copied()
-            .unwrap_or_default()
+        self.lock_switches().presence_shown(character_id)
     }
 
     /// Sets which parts of `character_id`'s presence this map's peers see.
@@ -576,14 +580,7 @@ impl Member {
             let switches = self.lock_switches();
             in_full
                 .iter()
-                .map(|c| {
-                    let shown = switches
-                        .presence_shown
-                        .get(&c.character_id)
-                        .copied()
-                        .unwrap_or_default();
-                    as_shown(c.clone(), shown)
-                })
+                .map(|c| as_shown(c.clone(), switches.presence_shown(c.character_id)))
                 .collect()
         };
         self.net.own_presence.send_if_modified(|own| {

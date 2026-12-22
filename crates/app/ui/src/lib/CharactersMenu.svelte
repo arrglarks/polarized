@@ -201,6 +201,12 @@
     }
   }
 
+  /** The switch rows whose "Others see…" controls are open, by `character:map`. */
+  let shownOpen = $state.raw<string[]>([]);
+  function toggleShown(k: string) {
+    shownOpen = shownOpen.includes(k) ? shownOpen.filter((o) => o !== k) : [...shownOpen, k];
+  }
+
   /** Sets what a map's other members see of a character (#401). */
   function setShown(id: CharacterId, mapId: string, shown: PresenceShown) {
     return commands.setPresenceShown(id, mapId, shown);
@@ -347,51 +353,59 @@
                   {/snippet}
                 </FollowUpQuestion>
                 {#if row.on}
-                  <details class="shown">
-                    <summary>{othersSeeText(row.shown)}</summary>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={row.shown.location}
-                        onchange={(e) =>
-                          switchAtOnce(
-                            e.currentTarget,
-                            () => row.shown.location,
-                            () =>
-                              setShown(character.character_id, row.mapId, {
-                                ...row.shown,
-                                location: e.currentTarget.checked,
-                              }),
-                            onError,
-                          )}
-                      />
-                      Location
-                    </label>
-                    <label>
-                      Ship
-                      <select
-                        value={row.shown.ship}
-                        onchange={(e) =>
-                          changeAtOnce(
-                            e.currentTarget,
-                            () => row.shown.ship,
-                            () =>
-                              setShown(character.character_id, row.mapId, {
-                                ...row.shown,
-                                ship: e.currentTarget.value as ShipShown,
-                              }),
-                            onError,
-                          )}
-                      >
-                        {#each SHIP_OPTIONS as option (option.value)}
-                          <option value={option.value}>{option.label}</option>
-                        {/each}
-                      </select>
-                    </label>
-                    {#if !row.shown.location}
-                      <p class="muted">Its jumps still show on the map.</p>
-                    {/if}
-                  </details>
+                  {@const open = shownOpen.includes(k)}
+                  <div class="shown">
+                    <button
+                      class="summary"
+                      aria-expanded={open}
+                      aria-controls="shown-{k}"
+                      onclick={() => toggleShown(k)}>{othersSeeText(row.shown)}</button
+                    >
+                    <div id="shown-{k}" hidden={!open}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={row.shown.location}
+                          onchange={(e) =>
+                            switchAtOnce(
+                              e.currentTarget,
+                              () => row.shown.location,
+                              () =>
+                                setShown(character.character_id, row.mapId, {
+                                  ...row.shown,
+                                  location: e.currentTarget.checked,
+                                }),
+                              onError,
+                            )}
+                        />
+                        Location
+                      </label>
+                      <label>
+                        Ship
+                        <select
+                          value={row.shown.ship}
+                          onchange={(e) =>
+                            changeAtOnce(
+                              e.currentTarget,
+                              () => row.shown.ship,
+                              () =>
+                                setShown(character.character_id, row.mapId, {
+                                  ...row.shown,
+                                  ship: e.currentTarget.value as ShipShown,
+                                }),
+                              onError,
+                            )}
+                        >
+                          {#each SHIP_OPTIONS as option (option.value)}
+                            <option value={option.value}>{option.label}</option>
+                          {/each}
+                        </select>
+                      </label>
+                      {#if !row.shown.location}
+                        <p class="muted">Its jumps still show on the map.</p>
+                      {/if}
+                    </div>
+                  </div>
                 {/if}
                 {#if state?.kind === "checking"}
                   <p class="row-note muted" role="status">{checkingText(character.name)}</p>
@@ -481,8 +495,13 @@
     font-size: 0.85rem;
   }
 
-  .shown summary {
+  .shown .summary {
+    padding: 0;
+    border: none;
+    background: none;
     color: var(--muted);
+    font: inherit;
+    text-align: left;
     cursor: pointer;
   }
 

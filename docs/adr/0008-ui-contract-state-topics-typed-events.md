@@ -53,3 +53,7 @@ So `active_map_view` carries `picks`, how many selections made by hand it includ
 The map view's toolbar no longer lists the characters that aren't on a card. It counts everyone online and everyone offline, and each count opens a list. So `presence` also carries `offline`: every character on the map's roster ([ADR 0017](0017-the-roster-is-part-of-the-map.md)) who isn't online in `characters`, plus the offline ones in `characters`, each with when it joined and when this machine last saw it online. Rust merges them, and keeps the last-seen times in memory only.
 
 A change to the roster alone pushes `presence` and not `active_map_view`, because the UI lays the whole map out again on every push of the view.
+
+## Amendment: presence shown (#401)
+
+A character can hide its system, its ship, or its ship's name from a map's other members ([#401](https://github.com/arrglarks/polarized/issues/401)). The UI sets it with the `set_presence_shown` command. The `characters` topic carries each switch's `presence_shown`, which is kept while the switch is off. A peer's entry in `presence` has `location_hidden` and `ship_hidden`, so the UI can say "hidden" rather than showing the value as not known yet. Hidden fields come with `null` values, so a character with a hidden location is on no card. A peer refused for its version (`UnsupportedVersion`) says whether it runs an older or a newer app, or another kind of map (ADR 0006).
