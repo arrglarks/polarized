@@ -2,9 +2,10 @@
 //! `run` holds its data directory.
 //!
 //! `run` listens on `<data_dir>/control.sock`, a Unix socket only its user
-//! (and root) can open. A client connects, writes one request and closes
-//! its side; `run` answers with `ok` or `error` on the first line, then the
-//! text to print, and closes. One request per connection.
+//! (and root) can open. A client connects, writes one request as a JSON
+//! document and closes its side; `run` answers with one JSON document, the
+//! text to print or the message to show, and closes. One request per
+//! connection.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -43,89 +44,32 @@ pub async fn send(data_dir: &Path, request: &Request) -> io::Result<Reply> {
     stream.shutdown().await?;
     let mut answer = String::new();
     stream.read_to_string(&mut answer).await?;
-    let (status, text) = answer.split_once('\n').unwrap_or((&answer, ""));
-    match status {
-        "ok" => Ok(Reply {
-            ok: true,
-            text: text.to_owned(),
-        }),
-        "error" => Ok(Reply {
-            ok: false,
-            text: text.to_owned(),
-        }),
-        _ => Err(io::Error::new(
+    let answer: Result<String, String> = serde_json::from_str(&answer).map_err(|_| {
+        io::Error::new(
             io::ErrorKind::InvalidData,
             "the running polarized-headless gave an answer this version doesn't understand",
-        )),
-    }
+        )
+    })?;
+    Ok(match answer {
+        Ok(text) => Reply { ok: true, text },
+        Err(text) => Reply { ok: false, text },
+    })
 }
 
-/// A request as sent: the subcommand on the first line, each argument on
-/// a line of its own after it.
+/// A request as sent: one JSON document, so any argument (a line break in
+/// a name included) arrives whole.
 pub fn encode(request: &Request) -> String {
-    let lines: Vec<String> = match request {
-        Request::Join { invite, character } => {
-            let mut lines = vec!["join".to_owned(), invite.clone()];
-            lines.extend(character.clone());
-            lines
-        }
-        Request::Leave(map) => vec!["leave".to_owned(), map.clone()],
-        Request::List => vec!["list".to_owned()],
-        Request::Invite(map) => vec!["invite".to_owned(), map.clone()],
-        Request::Switch { map, character, on } => vec![
-            "switch".to_owned(),
-            map.clone(),
-            character.clone(),
-            if *on { "on" } else { "off" }.to_owned(),
-        ],
-        Request::Characters => vec!["characters".to_owned()],
-        Request::Logout(character) => vec!["logout".to_owned(), character.clone()],
-        Request::AddCharacter { id, name } => {
-            vec!["add-character".to_owned(), id.to_string(), name.clone()]
-        }
-    };
-    lines.join("\n")
+    serde_json::to_string(request).expect("a request always serialises")
 }
 
 /// Reads back what [`encode`] wrote.
 pub fn decode(text: &str) -> Option<Request> {
-    let mut lines = text.split('\n').map(str::to_owned);
-    let command = lines.next()?;
-    let mut arg = || lines.next();
-    let request = match command.as_str() {
-        "join" => Request::Join {
-            invite: arg()?,
-            character: arg(),
-        },
-        "leave" => Request::Leave(arg()?),
-        "list" => Request::List,
-        "invite" => Request::Invite(arg()?),
-        "switch" => Request::Switch {
-            map: arg()?,
-            character: arg()?,
-            on: match arg()?.as_str() {
-                "on" => true,
-                "off" => false,
-                _ => return None,
-            },
-        },
-        "characters" => Request::Characters,
-        "logout" => Request::Logout(arg()?),
-        "add-character" => Request::AddCharacter {
-            id: arg()?.parse().ok()?,
-            name: arg()?,
-        },
-        _ => return None,
-    };
-    Some(request)
+    serde_json::from_str(text).ok()
 }
 
-/// The answer to a request, as `run` writes it.
+/// The answer to a request, as `run` writes it: one JSON document.
 pub fn answer(result: &Result<String, String>) -> String {
-    match result {
-        Ok(text) => format!("ok\n{text}"),
-        Err(message) => format!("error\n{message}\n"),
-    }
+    serde_json::to_string(result).expect("an answer always serialises")
 }
 
 /// Reads one request from `stream` (up to [`MAX_REQUEST`] bytes).
@@ -166,6 +110,27 @@ mod tests {
             Request::AddCharacter {
                 id: 2112625428,
                 name: "Arr Glarks".into(),
+            },
+        ] {
+            assert_eq!(decode(&encode(&request)), Some(request));
+        }
+    }
+
+    #[test]
+    fn arguments_with_line_breaks_arrive_whole() {
+        for request in [
+            Request::Join {
+                invite: "pz1:abc\nlist".into(),
+                character: Some("Arr\nGlarks".into()),
+            },
+            Request::Switch {
+                map: "Home\nchain".into(),
+                character: "Arr Glarks\n".into(),
+                on: true,
+            },
+            Request::AddCharacter {
+                id: 2112625428,
+                name: "Arr\n\nGlarks".into(),
             },
         ] {
             assert_eq!(decode(&encode(&request)), Some(request));

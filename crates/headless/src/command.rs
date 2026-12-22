@@ -11,6 +11,8 @@ use polarized_runtime::{
     PeerStatus, Timestamp, Verdict,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::gate::Gate;
 
 /// How long `invite` waits for the map's onion address.
@@ -26,7 +28,8 @@ pub const UNGATED_NO_CHARACTER: &str = "this invite is for an ungated map, and t
     member switches no character on for an ungated map; leave out --character";
 
 /// A subcommand for the installation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Request {
     /// Join the map an invite is for, with a gate character for a gated
     /// map (by name or ID).

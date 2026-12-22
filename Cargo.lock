@@ -4810,6 +4810,8 @@ dependencies = [
  "polarized-net",
  "polarized-net-arti",
  "polarized-runtime",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "url",
