@@ -55,12 +55,17 @@
 //!
 //! # Secrets
 //!
-//! Refresh tokens are kept in the OS keychain and only there (spec #35,
-//! security invariant 3). [`RefreshToken`] and [`AccessToken`] have no
-//! `Display` or `Serialize`, and their `Debug` hides the secret.
+//! Tracking logins' refresh tokens are kept in the OS keychain and only
+//! there (spec #35, security invariant 3). On an always-on member (ADR
+//! 0001), which has no tracking logins, gate logins' refresh tokens are
+//! kept in a file with mode 0600 instead ([`FileKeychain`]).
+//! [`RefreshToken`] and [`AccessToken`] have no `Display` or `Serialize`,
+//! and their `Debug` hides the secret.
 
 mod callback;
 mod characters;
+#[cfg(unix)]
+mod file_keychain;
 mod gate;
 mod http;
 pub mod jwt;
@@ -74,6 +79,8 @@ mod token;
 pub mod fake;
 
 pub use characters::{CharacterState, CharacterStatus, Characters, LoginPhase, TokenError};
+#[cfg(unix)]
+pub use file_keychain::FileKeychain;
 pub use gate::{GateSession, GateTokenError, GateVerifier};
 pub use keychain::{Keychain, KeychainError, OsKeychain};
 pub use poll::{

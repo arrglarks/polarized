@@ -390,7 +390,8 @@ impl Installation {
     }
 
     /// The characters logged in on this installation (ID and name only; their
-    /// tokens are in the OS keychain).
+    /// tokens are in the OS keychain, or on an always-on member, its gate
+    /// tokens in a file only its user can read).
     pub fn characters(&self) -> Vec<Character> {
         self.installation_record().characters
     }

@@ -154,7 +154,9 @@ impl fmt::Display for LoginError {
                     KeychainError::Unavailable(_) | KeychainError::Locked(_) => {
                         ", then log in again"
                     }
-                    KeychainError::Failed(_) => "; fix that, then log in again",
+                    KeychainError::Failed(_) | KeychainError::File(_) => {
+                        "; fix that, then log in again"
+                    }
                 };
                 write!(
                     f,
