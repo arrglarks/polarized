@@ -11,3 +11,9 @@ publish.workspace = true
 [dependencies]
 polarized-esi = { path = "../esi" }
 polarized-runtime = { path = "../runtime" }
+tokio = { version = "1", features = ["sync"] }
+
+[dev-dependencies]
+polarized-esi = { path = "../esi", features = ["fake"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }

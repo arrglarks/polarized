@@ -10,9 +10,11 @@
 //!
 //! The installation is opened before [`Characters`] can be built (its list
 //! comes from installation data), so the characters are handed over once
-//! they exist. Until then no character has a token.
+//! they exist. A token asked for before then waits for them (the runtime
+//! bounds how long), since a member's network starts as the installation
+//! opens and may reach a peer first.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_esi::{
@@ -23,12 +25,14 @@ use polarized_runtime::{
     RecheckTiming, TokenRejected, VerifiedToken,
 };
 
+use tokio::sync::watch;
+
 use crate::EsiAffiliations;
 
 /// Gate services over ESI and EVE SSO. See the module docs.
 pub struct EsiGate {
     /// The installation's characters, set once they can be built.
-    characters: Arc<OnceLock<Arc<Characters>>>,
+    characters: watch::Receiver<Option<Arc<Characters>>>,
     verifier: GateVerifier,
     affiliations: EsiAffiliations<Arc<Poller>>,
     recheck: RecheckTiming,
@@ -45,20 +49,20 @@ impl EsiGate {
         poller: Arc<Poller>,
         recheck: RecheckTiming,
     ) -> (Self, CharactersSlot) {
-        let characters = Arc::new(OnceLock::new());
+        let (slot, characters) = watch::channel(None);
         let gate = Self {
-            characters: characters.clone(),
+            characters,
             verifier: GateVerifier::new(sso),
             affiliations: EsiAffiliations(poller),
             recheck,
         };
-        (gate, CharactersSlot(characters))
+        (gate, CharactersSlot(slot))
     }
 }
 
 /// Where an [`EsiGate`]'s characters go, once the installation it was
 /// opened with can list them.
-pub struct CharactersSlot(Arc<OnceLock<Arc<Characters>>>);
+pub struct CharactersSlot(watch::Sender<Option<Arc<Characters>>>);
 
 impl CharactersSlot {
     /// Builds the characters `installation` lists, their logins in
@@ -80,7 +84,7 @@ impl CharactersSlot {
                 .into_iter()
                 .map(|c| (c.id, c.name)),
         ));
-        let _ = self.0.set(characters.clone());
+        self.0.send_replace(Some(characters.clone()));
         characters
     }
 }
@@ -88,7 +92,14 @@ impl CharactersSlot {
 impl GateServices for EsiGate {
     fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<OwnToken>> {
         Box::pin(async move {
-            let characters = self.characters.get()?;
+            // Until they are handed over; never, if the slot was dropped.
+            let characters = self
+                .characters
+                .clone()
+                .wait_for(Option::is_some)
+                .await
+                .ok()?
+                .clone()?;
             // No gate login, or it can't be refreshed now: no token.
             let (token, expires_at) = characters.gate_token_expiring(character_id).await.ok()?;
             Some(OwnToken {
