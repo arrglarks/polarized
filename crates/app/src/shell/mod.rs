@@ -68,6 +68,8 @@ use polarized_esi::{
     SsoConfig, SystemBrowser,
 };
 use polarized_eve_scout::{EveScoutConfig, Feed};
+use polarized_gate::EsiAffiliations;
+use polarized_gate::EsiGate;
 use polarized_runtime::{
     Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
     MemberError, OpenError, RecheckTiming, SigId, Signature, Status, SystemId, Timestamp,
@@ -78,11 +80,9 @@ use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
-use polarized_gate::EsiAffiliations;
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
-use polarized_gate::EsiGate;
 use crate::map_view;
 use crate::topic::{
     self, CharacterEntry, CharacterId, HoleTypeEnd, MapEntry, MapSwitch, Notice, OfflineCharacter,

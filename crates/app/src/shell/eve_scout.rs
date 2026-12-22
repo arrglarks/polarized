@@ -26,11 +26,11 @@ use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use polarized_eve_scout::{Entry, FeedCopy, Polled};
+use polarized_gate::EsiAffiliations;
 use polarized_runtime::{Listings, MapId, Member, Timestamp, Verdict, import_on};
 use polarized_sde::Sde;
 
 use super::{POLL_TICK, Shared, Shell, Sink, timestamp};
-use polarized_gate::EsiAffiliations;
 use crate::topic::{EveScoutFeed, Notice};
 
 impl<S: Sink> Shell<S> {
