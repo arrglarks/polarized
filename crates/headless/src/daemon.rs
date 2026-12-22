@@ -4,7 +4,7 @@ use std::fmt;
 use std::future::Future;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
 use polarized_net_arti::TorStatus;
@@ -38,19 +38,15 @@ pub async fn run(
     stop: impl Future<Output = ()>,
 ) -> Result<(), RunError> {
     let data_dir = config.data_dir.clone();
+    crate::data_dir::create(&data_dir).map_err(|e| RunError::Create(data_dir.clone(), e))?;
     let (installation, gate) = gate::open(&config, transport)
         .await
         .map_err(|e| RunError::Open(data_dir.clone(), e))?;
     let installation = Arc::new(installation);
     let mut tasks = JoinSet::new();
 
-    // We hold the data directory's lock, so a socket file left here is a
-    // crashed run's.
     let socket = control::socket_path(&data_dir);
-    let _ = std::fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket).map_err(|e| RunError::Socket(socket.clone(), e))?;
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
-        .map_err(|e| RunError::Socket(socket.clone(), e))?;
+    let listener = bind(&socket).map_err(|e| RunError::Socket(socket.clone(), e))?;
 
     let members = installation.members();
     info!(
@@ -80,6 +76,32 @@ pub async fn run(
         }
         Err(e) => Err(RunError::Shutdown(e)),
     }
+}
+
+/// Listens on the control socket at `socket`, which only this user (and
+/// root) can connect to from the moment it can be connected to at all:
+/// it is bound in a directory only this user can enter, made readable and
+/// writable by its user only, and only then moved into place. However
+/// lax the umask, or the data directory's own mode, there is no moment
+/// another user could connect.
+fn bind(socket: &Path) -> io::Result<UnixListener> {
+    use std::os::unix::fs::DirBuilderExt;
+    // We hold the data directory's lock, so a socket file or private
+    // directory left here is a crashed run's.
+    let private = socket.with_extension("new");
+    let _ = std::fs::remove_file(socket);
+    let _ = std::fs::remove_dir_all(&private);
+    std::fs::DirBuilder::new().mode(0o700).create(&private)?;
+    let bound = private.join(control::SOCKET);
+    let bind = || {
+        let listener = UnixListener::bind(&bound)?;
+        std::fs::set_permissions(&bound, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&bound, socket)?;
+        Ok(listener)
+    };
+    let result = bind();
+    let _ = std::fs::remove_dir_all(&private);
+    result
 }
 
 /// Answers the control socket, one task per connection.
@@ -227,6 +249,8 @@ async fn log_tor(mut tor: watch::Receiver<TorStatus>) {
 /// Error returned by [`run`].
 #[derive(Debug)]
 pub enum RunError {
+    /// The data directory couldn't be created.
+    Create(PathBuf, io::Error),
     Open(PathBuf, OpenError),
     /// The control socket couldn't be set up.
     Socket(PathBuf, io::Error),
@@ -243,6 +267,7 @@ impl fmt::Display for RunError {
                 "another process (polarized-headless or Polarized) has {} open",
                 dir.display()
             ),
+            Self::Create(dir, e) => write!(f, "couldn't create {}: {e}", dir.display()),
             Self::Open(dir, e) => write!(f, "couldn't open {}: {e}", dir.display()),
             Self::Socket(path, e) => {
                 write!(

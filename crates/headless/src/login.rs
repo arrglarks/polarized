@@ -53,18 +53,13 @@ pub async fn login(
 }
 
 /// The data directory, made (readable by its user only) if there is none.
-fn create_data_dir(data_dir: &Path) -> Result<(), CommandError> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(data_dir)
-        .map_err(|e| {
-            CommandError::new(
-                ErrorKind::Storage,
-                format!("couldn't create {}: {e}", data_dir.display()),
-            )
-        })
+pub(crate) fn create_data_dir(data_dir: &Path) -> Result<(), CommandError> {
+    crate::data_dir::create(data_dir).map_err(|e| {
+        CommandError::new(
+            ErrorKind::Storage,
+            format!("couldn't create {}: {e}", data_dir.display()),
+        )
+    })
 }
 
 /// Prints the SSO URL with what to do next: the box's "browser".

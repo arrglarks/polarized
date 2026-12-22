@@ -1,7 +1,8 @@
 //! Where the always-on member keeps its installation.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 /// The data directory's name under `$XDG_DATA_HOME`. Deliberately not the
 /// desktop app's, so one machine can run both as separate members.
@@ -30,6 +31,17 @@ pub fn resolve(flag: Option<PathBuf>, env: impl Fn(&str) -> Option<OsString>) ->
 /// [`resolve`] against this process's environment.
 pub fn from_env(flag: Option<PathBuf>) -> Option<PathBuf> {
     resolve(flag, |key| std::env::var_os(key))
+}
+
+/// Makes the data directory `path`, readable by its user only (mode
+/// 0700), if there is none; one already there is left as it is. Before
+/// anything else creates it, so no umask makes it reachable by others.
+pub fn create(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
 }
 
 #[cfg(test)]

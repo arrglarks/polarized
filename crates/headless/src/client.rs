@@ -11,6 +11,7 @@ use crate::command::{self, Mode, Request};
 use crate::control;
 use crate::error::{CommandError, ErrorKind};
 use crate::gate::{self, Gate};
+use crate::login;
 
 /// Carries out `request` on the installation in `config`'s data
 /// directory: the text to print, or why it failed.
@@ -57,6 +58,7 @@ pub async fn request(config: &Config, request: &Request) -> Result<String, Comma
             command::check_join_character(&known, &gate, policy, query).await?;
         }
     }
+    login::create_data_dir(data_dir)?;
     let transport = ArtiTransport::open(&data_dir.join("tor"));
     let (installation, gate) = match gate::open(config, transport).await {
         Ok(opened) => opened,
