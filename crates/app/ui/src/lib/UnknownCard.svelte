@@ -21,6 +21,8 @@
 {/snippet}
 
 <Handle type="target" position={Position.Left} />
+<!-- The class chip is a bare .class-tag, not ClassTag, so an inferred class
+     keeps its inferred style inside it; it takes --class-colour from here. -->
 <div class="ghost" class:classed={colour !== null} class:selected style:--class-colour={colour}>
   <div class="badge">{@render shown(badge)}</div>
   <div class="body">

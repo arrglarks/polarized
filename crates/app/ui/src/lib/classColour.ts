@@ -9,13 +9,10 @@ export function classColour(cls: string | null): string {
 }
 
 /**
- * How much of its class's colour an inferred class (#258) keeps, in percent;
- * the rest is the unknown colour, so a guess looks less certain than a known
- * class (#424).
+ * `cls`'s colour toned down for an inferred class (#258, #424): mixed with
+ * the unknown one, by `--class-inferred-strength` in app.css, so it looks
+ * less certain than a known class.
  */
-export const INFERRED_STRENGTH = 50;
-
-/** `cls`'s colour toned down for an inferred class: mixed with the unknown one. */
 export function inferredClassColour(cls: string): string {
-  return `color-mix(in srgb, ${classColour(cls)} ${INFERRED_STRENGTH}%, var(--class-unknown))`;
+  return `color-mix(in srgb, ${classColour(cls)} var(--class-inferred-strength), var(--class-unknown))`;
 }

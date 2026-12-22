@@ -86,7 +86,7 @@ describe("the ghost card's colour (#424)", () => {
 
   test("is a toned-down class colour when the class is inferred", () => {
     expect(ghostColour(unknown({ class: "NS", class_inferred: true }))).toBe(
-      "color-mix(in srgb, var(--class-ns, var(--class-unknown)) 50%, var(--class-unknown))",
+      "color-mix(in srgb, var(--class-ns, var(--class-unknown)) var(--class-inferred-strength), var(--class-unknown))",
     );
   });
 
