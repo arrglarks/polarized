@@ -73,7 +73,15 @@ A member who opens Polarized while nobody else in the map is online gets nothing
 
 ### Install
 
-Build it on the box (no Tauri, Node or webview libraries needed, only Rust 1.92 or newer and a C compiler):
+Download `polarized-headless-<version>-linux-x86_64.tar.gz` or `-linux-aarch64.tar.gz` (a Raspberry Pi with a 64-bit OS) from the [latest release](https://github.com/arrglarks/polarized/releases/latest). It needs glibc 2.35 or newer: Ubuntu 22.04+, Debian 12+ or Raspberry Pi OS Bookworm. The tarball holds the binary, the example unit below, this section of the README and the license notices:
+
+```sh
+tar -xzf polarized-headless-*-linux-*.tar.gz
+cd polarized-headless-*/
+sudo install polarized-headless /usr/local/bin/
+```
+
+Or build it on the box (no Tauri, Node or webview libraries needed, only Rust 1.92 or newer and a C compiler):
 
 ```sh
 git clone https://github.com/arrglarks/polarized.git
