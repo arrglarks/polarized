@@ -4719,6 +4719,7 @@ dependencies = [
  "polarized-core",
  "polarized-esi",
  "polarized-eve-scout",
+ "polarized-gate",
  "polarized-net",
  "polarized-net-arti",
  "polarized-runtime",
@@ -4785,6 +4786,14 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "polarized-gate"
+version = "0.9.1"
+dependencies = [
+ "polarized-esi",
+ "polarized-runtime",
 ]
 
 [[package]]

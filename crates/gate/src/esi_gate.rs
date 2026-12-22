@@ -21,10 +21,11 @@ use polarized_runtime::{
     TokenRejected, VerifiedToken,
 };
 
-use crate::affiliation::EsiAffiliations;
+use crate::EsiAffiliations;
 
-/// The app's gate services. See the module docs.
-pub(crate) struct AppGate {
+/// Gate services over ESI and EVE SSO. See the module docs.
+pub struct EsiGate {
+    /// The installation's characters, set once they can be built.
     pub characters: Arc<OnceLock<Arc<Characters>>>,
     pub verifier: GateVerifier,
     pub affiliations: EsiAffiliations<Arc<Poller>>,
@@ -32,7 +33,7 @@ pub(crate) struct AppGate {
     pub recheck: RecheckTiming,
 }
 
-impl GateServices for AppGate {
+impl GateServices for EsiGate {
     fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<OwnToken>> {
         Box::pin(async move {
             let characters = self.characters.get()?;

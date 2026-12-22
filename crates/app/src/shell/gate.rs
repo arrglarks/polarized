@@ -15,7 +15,7 @@ use polarized_runtime::{
 };
 
 use super::{Shell, Sink};
-use crate::affiliation::EsiAffiliations;
+use polarized_gate::EsiAffiliations;
 use crate::error::{CommandError, ErrorKind};
 use crate::topic::{
     CharacterCheck, CharacterId, CheckVerdict, EntityName, GatePreview, InvitePreview,

@@ -1,9 +1,10 @@
 //! ESI's `/characters/affiliation` as the runtime's [`AffiliationLookup`].
 //!
 //! The runtime holds no ESI code (ADR 0007), so its affiliation cache asks
-//! whatever lookup it is handed. In the app that is [`EsiAffiliations`],
-//! over the [`Poller`]'s client: the same user agent, compatibility date and
-//! error-limit pause as polling, over the clear net.
+//! whatever lookup it is handed. In the app and the always-on member that
+//! is [`EsiAffiliations`], over the [`Poller`]'s client: the same user
+//! agent, compatibility date and error-limit pause as polling, over the
+//! clear net.
 
 use std::borrow::Borrow;
 use std::time::SystemTime;

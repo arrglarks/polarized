@@ -1,0 +1,13 @@
+[package]
+name = "polarized-gate"
+description = "Polarized's gate services over ESI and EVE SSO (ADR 0014), shared by the app and the always-on member."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+polarized-esi = { path = "../esi" }
+polarized-runtime = { path = "../runtime" }
