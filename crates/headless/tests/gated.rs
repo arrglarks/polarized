@@ -246,7 +246,8 @@ async fn a_box_with_a_passing_gate_character_carries_a_gated_map_between_members
         systems(&map_b).await == [31000001]
     })
     .await;
-    assert_eq!(the_peer(&map_b), box_addr);
+    // The box's invite may list A's address too, but only the box is up.
+    assert!(map_b.peers().contains_key(&box_addr), "{:?}", map_b.peers());
     let mut status = map_b.status();
     add_system(&map_b, 31000002).await;
     tokio::time::timeout(PATIENCE, async {
