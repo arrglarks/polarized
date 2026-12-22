@@ -1075,7 +1075,8 @@ pub struct FollowedCharacter {
 
 /// One hub's dead ends: the import-only systems (see
 /// [`SystemCard::import_only`]) whose one connection on the view goes to
-/// that hub. A hub with none has no group.
+/// that hub, but for those with an online character in them, which show
+/// as cards of their own (#400). A hub with none has no group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct DeadEnds {
     /// The hub, as in [`SystemCard::id`].

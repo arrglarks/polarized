@@ -227,6 +227,9 @@ struct Model {
     last_seen: BTreeMap<(MapId, u64), Timestamp>,
     /// The `presence` topic as last pushed.
     pushed_presence: Option<topic::Presence>,
+    /// The dead ends of the view last built, to tell when presence changes
+    /// which of them have cards of their own (#400).
+    folding: Option<Folding>,
     /// Signatures a paste didn't contain, offered for removal, by map and
     /// system.
     offers: BTreeMap<(MapId, SystemId), Offer>,
@@ -246,6 +249,33 @@ struct Model {
     gate_checks: BTreeMap<(MapId, u64), topic::CheckVerdict>,
     /// The characters known to hold a gate login.
     gate_logins: BTreeSet<u64>,
+}
+
+/// A map view's dead ends (spec #131 §12.3), as it was built.
+#[derive(Debug)]
+struct Folding {
+    map: MapId,
+    /// Each dead end, grouped or not.
+    dead_ends: BTreeSet<SystemId>,
+    /// The dead ends kept out of their group by an online character.
+    unfolded: BTreeSet<SystemId>,
+}
+
+impl Folding {
+    fn new(map: MapId, dead_ends: BTreeSet<SystemId>, present: &BTreeSet<SystemId>) -> Self {
+        let unfolded = dead_ends.intersection(present).copied().collect();
+        Self {
+            map,
+            dead_ends,
+            unfolded,
+        }
+    }
+
+    /// Whether online characters in `present` keep other dead ends out of
+    /// their groups than the view shows.
+    fn differs(&self, present: &BTreeSet<SystemId>) -> bool {
+        !self.dead_ends.intersection(present).eq(&self.unfolded)
+    }
 }
 
 /// A selection picked by hand. It lasts until a character switched on for
@@ -737,7 +767,10 @@ impl<S: Sink> Shared<S> {
             .collect();
         let selected = self.selected(&model, &member);
         let followed = self.followed_character(&model, &member);
-        let mut view = map_view::build(id, &state, selected, followed, &offers);
+        let present = presence::present(&self.presence_characters(&model, &member));
+        let (mut view, dead_ends) =
+            map_view::build(id, &state, selected, followed, &offers, &present);
+        model.folding = Some(Folding::new(id, dead_ends, &present));
         view.picks = model.picks;
         if let Some(pending) = model.removals.get(&id) {
             match pending.preview(&state) {

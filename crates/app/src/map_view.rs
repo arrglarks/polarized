@@ -27,14 +27,18 @@ const SEARCH_LIMIT: usize = 20;
 
 /// The view of the map `map_id` in `state`, with `selected` as the selected
 /// system and `followed` as the followed character (each if its system is
-/// shown), `offers` as the sig IDs offered for removal in each system.
+/// shown), `offers` as the sig IDs offered for removal in each system, and
+/// `present` as the systems with an online character in them (#400). With
+/// it come the view's dead ends, whether grouped or kept out of their
+/// group by a character in `present`.
 pub(crate) fn build(
     map_id: MapId,
     state: &MapState,
     selected: Option<SystemId>,
     followed: Option<FollowedCharacter>,
     offers: &BTreeMap<SystemId, Vec<SigId>>,
-) -> MapView {
+    present: &BTreeSet<SystemId>,
+) -> (MapView, BTreeSet<SystemId>) {
     let homes: Vec<SystemId> = state
         .homes
         .as_ref()
@@ -106,7 +110,9 @@ pub(crate) fn build(
         .map(|c| as_shown(state, c))
         .collect();
     let systems = mark_imports(systems, &shown);
-    let dead_ends = dead_ends(&systems, &shown);
+    let all_dead_ends = dead_ends(&systems, &shown);
+    let dead_end_ids = all_dead_ends.keys().copied().collect();
+    let dead_ends = group_dead_ends(&all_dead_ends, present);
     let connections = shown.iter().map(|c| connection_line(state, c)).collect();
     let selected = selected
         .filter(|id| systems.iter().any(|s| s.id == id.0))
@@ -116,7 +122,7 @@ pub(crate) fn build(
         .filter(|sig| systems.iter().any(|s| s.id == sig.system_id.0))
         .map(unknown_system)
         .collect();
-    MapView {
+    let view = MapView {
         map_id: map_id.into(),
         name: state.meta.name.to_string(),
         homes: homes.iter().map(|h| h.0).collect(),
@@ -135,7 +141,8 @@ pub(crate) fn build(
             on: state.eve_scout_import.on,
             changed_at: state.eve_scout_import.changed_at.map(UtcMillis::from),
         },
-    }
+    };
+    (view, dead_end_ids)
 }
 
 /// The preview of removing connection `start` by hand, keeping `keep` if
@@ -447,24 +454,37 @@ fn mark_imports(mut systems: Vec<SystemCard>, shown: &[Connection]) -> Vec<Syste
     systems
 }
 
-/// Each hub's dead ends among `systems`, marked by [`mark_imports`]: the
-/// import-only systems whose one connection in `shown` goes to a hub
-/// (spec #131 §12.3), grouped by hub and ordered by hub.
-fn dead_ends(systems: &[SystemCard], shown: &[Connection]) -> Vec<DeadEnds> {
+/// The dead ends among `systems`, marked by [`mark_imports`], each with
+/// its hub: the import-only systems whose one connection in `shown` goes to
+/// a hub (spec #131 §12.3).
+fn dead_ends(systems: &[SystemCard], shown: &[Connection]) -> BTreeMap<SystemId, u32> {
     let hubs: BTreeSet<u32> = systems.iter().filter(|s| s.hub).map(|s| s.id).collect();
+    systems
+        .iter()
+        .filter(|s| s.import_only)
+        .filter_map(|card| {
+            let mut far = shown
+                .iter()
+                .filter(|c| c.id.low().0 == card.id || c.id.high().0 == card.id)
+                .map(|c| other_end(c.id, SystemId(card.id)).0);
+            match (far.next(), far.next()) {
+                (Some(hub), None) if hubs.contains(&hub) => Some((SystemId(card.id), hub)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Each hub's group of the dead ends `dead_ends`, ordered by hub and
+/// counted by class, but for those with an online character in them, in
+/// `present`: they show as cards of their own (#400).
+fn group_dead_ends(
+    dead_ends: &BTreeMap<SystemId, u32>,
+    present: &BTreeSet<SystemId>,
+) -> Vec<DeadEnds> {
     let mut groups: BTreeMap<u32, DeadEnds> = BTreeMap::new();
-    // `systems` is ordered by ID, so each group's systems are too.
-    for card in systems.iter().filter(|s| s.import_only) {
-        let mut far = shown
-            .iter()
-            .filter(|c| c.id.low().0 == card.id || c.id.high().0 == card.id)
-            .map(|c| other_end(c.id, SystemId(card.id)).0);
-        let (Some(hub), None) = (far.next(), far.next()) else {
-            continue;
-        };
-        if !hubs.contains(&hub) {
-            continue;
-        }
+    // `dead_ends` is ordered by ID, so each group's systems are too.
+    for (&system, &hub) in dead_ends.iter().filter(|(s, _)| !present.contains(s)) {
         let group = groups.entry(hub).or_insert_with(|| DeadEnds {
             hub,
             systems: Vec::new(),
@@ -473,10 +493,8 @@ fn dead_ends(systems: &[SystemCard], shown: &[Connection]) -> Vec<DeadEnds> {
             ns: 0,
             wh: 0,
         });
-        group.systems.push(card.id);
-        let class = Sde::embedded()
-            .system(SystemId(card.id))
-            .and_then(|s| s.class);
+        group.systems.push(system.0);
+        let class = Sde::embedded().system(system).and_then(|s| s.class);
         *match class {
             Some(TargetClass::HighSec) => &mut group.hs,
             Some(TargetClass::LowSec) => &mut group.ls,
@@ -1045,8 +1063,27 @@ mod tests {
     }
 
     fn view(doc: &MapDocument, selected: Option<SystemId>) -> MapView {
+        view_with(doc, selected, None, &[])
+    }
+
+    /// The view with `followed` followed and online characters in `present`.
+    fn view_with(
+        doc: &MapDocument,
+        selected: Option<SystemId>,
+        followed: Option<FollowedCharacter>,
+        present: &[SystemId],
+    ) -> MapView {
         let state = doc.state().unwrap();
-        build(state.meta.id, &state, selected, None, &BTreeMap::new())
+        let present = present.iter().copied().collect();
+        build(
+            state.meta.id,
+            &state,
+            selected,
+            followed,
+            &BTreeMap::new(),
+            &present,
+        )
+        .0
     }
 
     fn shown(view: &MapView) -> Vec<u32> {
@@ -2112,5 +2149,74 @@ mod tests {
         let mut doc = fanned();
         doc.add_connection(C, LS2, T).unwrap();
         assert_eq!(group(&view(&doc, None), TURNUR), None);
+    }
+
+    #[test]
+    fn an_online_character_in_a_dead_end_takes_it_out_of_the_group() {
+        let v = view_with(&fanned(), None, None, &[D]);
+        let thera = group(&v, THERA).unwrap();
+        assert_eq!(thera.systems, vec![LS.0, NS.0, WH.0]);
+        assert_eq!((thera.hs, thera.ls, thera.ns, thera.wh), (0, 1, 1, 1));
+        assert!(shown(&v).contains(&D.0), "still on the view");
+    }
+
+    #[test]
+    fn an_online_character_in_a_hubs_only_dead_end_leaves_it_without_a_group() {
+        let v = view_with(&fanned(), None, None, &[LS2]);
+        assert_eq!(group(&v, TURNUR), None);
+        assert!(shown(&v).contains(&LS2.0));
+    }
+
+    #[test]
+    fn with_no_online_character_left_a_dead_end_folds_back_into_its_group() {
+        let doc = fanned();
+        let unfolded = view_with(&doc, None, None, &[D]);
+        assert!(!group(&unfolded, THERA).unwrap().systems.contains(&D.0));
+        // The shell passes only online characters' systems, so one gone
+        // offline leaves nothing here.
+        assert_eq!(
+            view_with(&doc, None, None, &[]).dead_ends,
+            view(&doc, None).dead_ends
+        );
+        assert_eq!(
+            group(&view(&doc, None), THERA).unwrap().systems,
+            vec![LS.0, NS.0, D.0, WH.0]
+        );
+    }
+
+    #[test]
+    fn an_online_character_outside_the_dead_ends_leaves_the_groups_as_they_are() {
+        let doc = fanned();
+        let groups = view(&doc, None).dead_ends;
+        for s in [THERA, TURNUR, HOME, A, C] {
+            assert_eq!(view_with(&doc, None, None, &[s]).dead_ends, groups, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_followed_character_in_a_dead_end_is_followed_and_its_system_selectable() {
+        let followed = FollowedCharacter {
+            system: D.0,
+            name: "Arr Glarks".into(),
+        };
+        let v = view_with(&fanned(), Some(D), Some(followed.clone()), &[D]);
+        assert_eq!(v.followed, Some(followed));
+        assert_eq!(v.selected, Some(D.0));
+        assert!(!group(&v, THERA).unwrap().systems.contains(&D.0));
+    }
+
+    #[test]
+    fn the_dead_ends_come_with_the_view_grouped_or_not() {
+        let state = fanned().state().unwrap();
+        let present = BTreeSet::from([D, HOME]);
+        let (_, dead_ends) = build(
+            state.meta.id,
+            &state,
+            None,
+            None,
+            &BTreeMap::new(),
+            &present,
+        );
+        assert_eq!(dead_ends, BTreeSet::from([LS, NS, D, WH, LS2]));
     }
 }

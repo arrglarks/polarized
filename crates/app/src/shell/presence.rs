@@ -174,6 +174,17 @@ impl<S: Sink> Shared<S> {
                 offline: Vec::new(),
             };
         };
+        let characters = self.presence_characters(model, &member);
+        topic::Presence {
+            map_id: Some(member.map_id().into()),
+            offline: model.offline(member.map_id(), &characters),
+            characters,
+        }
+    }
+
+    /// The characters the `presence` topic lists for `member`'s map, when
+    /// it is the active map.
+    pub(super) fn presence_characters(&self, model: &Model, member: &Member) -> Vec<PresenceEntry> {
         let mut characters: Vec<PresenceEntry> = self
             .characters
             .list()
@@ -228,11 +239,7 @@ impl<S: Sink> Shared<S> {
             });
         }
         characters.sort_by_cached_key(|e| (e.name.to_lowercase(), e.character_id.0));
-        topic::Presence {
-            map_id: Some(member.map_id().into()),
-            offline: model.offline(member.map_id(), &characters),
-            characters,
-        }
+        characters
     }
 
     /// The character `member`'s selection follows, by ID, and its system:
@@ -353,6 +360,14 @@ pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
             let changed = model.pushed_presence.as_ref() != Some(&presence);
             if changed {
                 shared.sink.emit(&presence);
+                // A dead end with an online character in it has a card of
+                // its own, so the view follows presence (#400).
+                let refold = model.folding.as_ref().is_some_and(|f| {
+                    model.active == Some(f.map) && f.differs(&present(&presence.characters))
+                });
+                if refold {
+                    shared.view_changed.notify_one();
+                }
                 model.pushed_presence = Some(presence);
             }
             changed
@@ -363,6 +378,16 @@ pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
             tokio::time::sleep(PRESENCE_INTERVAL).await;
         }
     }
+}
+
+/// The systems with an online character in them among `characters`, as
+/// the `presence` topic lists them: ours and peers', stale or not.
+pub(super) fn present(characters: &[PresenceEntry]) -> BTreeSet<SystemId> {
+    characters
+        .iter()
+        .filter(|c| c.online)
+        .filter_map(|c| c.system_id.map(SystemId))
+        .collect()
 }
 
 /// What a map's peers are told about one of our characters: where it is
