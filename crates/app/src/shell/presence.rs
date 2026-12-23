@@ -296,6 +296,14 @@ impl<S: Sink> Shared<S> {
             None => self.followed(model, member).map(|(_, system)| system),
         }
     }
+
+    /// Clears the selection of `member`'s map if `system`, which left the
+    /// view, is selected.
+    pub(super) fn deselect(&self, model: &mut Model, member: &Member, system: SystemId) {
+        if self.selected(model, member) == Some(system) {
+            model.selected.insert(member.map_id(), Selection::Cleared);
+        }
+    }
 }
 
 impl Model {

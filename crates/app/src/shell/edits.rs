@@ -38,21 +38,29 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Takes `system` off the map's home list. The map's only home can't be
-    /// removed.
+    /// removed. It leaves the view unless it is pinned or connected; when it
+    /// leaves, the selection is cleared if it was selected.
     pub async fn remove_home(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        member
-            .remove_home(args::known_system(system)?)
-            .await?
-            .map_err(|last| {
-                CommandError::new(
-                    ErrorKind::InvalidArgument,
-                    format!(
-                        "{} is the map's only home; add another home first",
-                        map_view::system_name(last.0)
-                    ),
-                )
-            })
+        let system = args::known_system(system)?;
+        member.remove_home(system).await?.map_err(|last| {
+            CommandError::new(
+                ErrorKind::InvalidArgument,
+                format!(
+                    "{} is the map's only home; add another home first",
+                    map_view::system_name(last.0)
+                ),
+            )
+        })?;
+        if map_view::on_view(&member.state().await?, system) {
+            return Ok(());
+        }
+        let mut model = self.model();
+        self.shared.deselect(&mut model, &member, system);
+        if model.active == Some(member.map_id()) {
+            self.shared.view_changed.notify_one();
+        }
+        Ok(())
     }
 
     /// Pins `system`, adding it to the map if needed.
@@ -76,9 +84,7 @@ impl<S: Sink> Shell<S> {
         }
         let id = member.map_id();
         let mut model = self.model();
-        if self.shared.selected(&model, &member) == Some(system) {
-            model.selected.insert(id, Selection::Cleared);
-        }
+        self.shared.deselect(&mut model, &member, system);
         let action = topic::UndoAction::Unpinned {
             system: map_view::system_name(system),
         };
