@@ -14,7 +14,10 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{Dirs, Kind, add_system, address, converge, eventually, name, systems, wait_for_peer};
+use common::{
+    Dirs, FakePeer, Kind, add_system, address, converge, eventually, name, systems, wait_for_peer,
+};
+use polarized_net::PeerMsg;
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
     CharacterAffiliation, CharacterPresence, CreateMapError, GateLoginsUnreadable, GateReason,
@@ -3431,4 +3434,73 @@ async fn in_a_map_without_an_owner_key_a_member_with_no_character_switched_on_ne
     assert_eq!(b.transport.dials(), dials);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
+}
+
+/// A gate token for `character` that expires `lasts` from now by `esi`'s
+/// clock.
+fn token(esi: &FakeEsi, character: u64, lasts: Duration) -> String {
+    let exp = (esi.wall_clock() + lasts)
+        .duration_since(UNIX_EPOCH)
+        .unwrap();
+    format!("gate:{character}:{}", exp.as_secs())
+}
+
+#[tokio::test(start_paused = true)]
+async fn gate_messages_and_signed_snapshots_count_towards_the_message_cap() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let tokens = vec![token(&a.esi, BEE, TOKEN_LIFETIME)];
+    let mut peer = FakePeer::connect_with(&network, &map_a, "fake", tokens).await;
+    wait_for_peer(&map_a, &peer.addr, Kind::Connected).await;
+
+    // Neither changes anything. Either kind alone is within the burst.
+    let started = tokio::time::Instant::now();
+    let nobody = PeerMsg::GateForget { character_id: 1 };
+    let nothing = PeerMsg::Roles { entries: vec![] };
+    for _ in 0..90 {
+        peer.send_msg(&nobody).await;
+        peer.send_msg(&nothing).await;
+    }
+    peer.send(vec![online(BEE)]).await;
+    wait_until_shown(&map_a, &[BEE]).await;
+    // The 81st message after a burst of 100, at 20 a second.
+    let took = started.elapsed().as_millis();
+    assert!((4_000..4_200).contains(&took), "{took} ms");
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_token_lapses_on_time_while_its_peer_is_slowed_down() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let lasts = Duration::from_secs(30);
+    let tokens = vec![token(&a.esi, BEE, lasts)];
+    let shown_at = tokio::time::Instant::now();
+    let mut peer = FakePeer::connect_with(&network, &map_a, "fake", tokens).await;
+    wait_for_peer(&map_a, &peer.addr, Kind::Connected).await;
+    let mut status = map_a.status();
+
+    // More than A takes in that time, all of it there to be read.
+    for _ in 0..4_000 {
+        peer.send_msg(&PeerMsg::GateForget { character_id: 1 })
+            .await;
+    }
+    let dropped = dropped_within(&mut status, Duration::from_secs(120)).await;
+    assert!(matches!(
+        dropped,
+        Some(Status::PeerDropped {
+            reason: GateReason::BadToken,
+            ..
+        })
+    ));
+    let lapsed = shown_at.elapsed();
+    let on_time = lasts + SKEW;
+    // `exp` is in whole seconds.
+    assert!(
+        lapsed + Duration::from_secs(1) >= on_time && lapsed <= on_time + Duration::from_secs(1),
+        "{lapsed:?}"
+    );
+    a.installation.shutdown().await.unwrap();
 }

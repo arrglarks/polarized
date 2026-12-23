@@ -191,6 +191,7 @@ mod gate;
 mod member;
 mod network;
 mod offline;
+mod pace;
 mod peer_characters;
 mod presence;
 mod roles;
@@ -212,6 +213,7 @@ pub use gate::{
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
+pub use pace::{MESSAGE_BURST, MESSAGE_INTERVAL};
 pub use polarized_core::{
     AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
     EndFacts, EndNarrowing, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph,

@@ -2,6 +2,7 @@
 
 #![allow(dead_code)]
 
+mod fake_peer;
 mod transport;
 
 use std::future::Future;
@@ -14,6 +15,7 @@ use polarized_runtime::{
 };
 use tokio::sync::broadcast;
 
+pub use fake_peer::FakePeer;
 pub use transport::TestTransport;
 
 /// One installation on the test network.

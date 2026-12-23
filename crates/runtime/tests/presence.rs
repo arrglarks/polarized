@@ -8,12 +8,12 @@ use std::time::Duration;
 
 use common::*;
 use polarized_core::SystemId;
-use polarized_net::{FrameReader, Membership, PeerMsg, PresenceSnapshot, write_msg};
+use polarized_net::{PeerMsg, PresenceSnapshot};
 use polarized_runtime::{
-    BoxedStream, CharacterPresence, Member, MemoryNetwork, OnionAddr, PRESENCE_BURST,
-    PeerCharacter, PresenceShown, Reported, Ship, ShipShown, Status, Transport,
+    CharacterPresence, Member, MemoryNetwork, PRESENCE_BURST, PeerCharacter, PresenceShown,
+    Reported, Ship, ShipShown, Status,
 };
-use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::io::AsyncWriteExt;
 use tokio::time::Instant;
 
 fn pilot(id: u64, name: &str, system: Option<u32>) -> CharacterPresence {
@@ -106,60 +106,6 @@ async fn a_peer_sees_a_members_characters_on_connecting_and_within_a_second_of_a
     }
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
-}
-
-/// A peer driven by hand: it passes the handshake with the map's secret,
-/// then reads and writes frames directly.
-struct FakePeer {
-    addr: OnionAddr,
-    reader: FrameReader<ReadHalf<BoxedStream>>,
-    writer: WriteHalf<BoxedStream>,
-    seq: u64,
-}
-
-impl FakePeer {
-    async fn connect(network: &MemoryNetwork, to: &Member, nickname: &str) -> Self {
-        let invite = to.invite().await.unwrap();
-        let target = invite.addresses()[0].clone();
-        let addr = MemoryNetwork::address_of(nickname);
-        let stream = network
-            .transport()
-            .dial(invite.map_id(), &target)
-            .await
-            .unwrap();
-        let me = Membership::new(invite.map_id(), invite.secret(), addr.clone());
-        let accepted = polarized_net::dial(stream, &me, &target, to.epoch())
-            .await
-            .unwrap();
-        let (reader, writer) = tokio::io::split(accepted.stream);
-        Self {
-            addr,
-            reader: FrameReader::new(reader),
-            writer,
-            seq: 0,
-        }
-    }
-
-    /// The next presence snapshot, skipping the rest. `None` once the member closed the
-    /// stream.
-    async fn next_presence(&mut self) -> Option<PresenceSnapshot> {
-        loop {
-            match self.reader.read().await {
-                Ok(PeerMsg::Presence(snapshot)) => return Some(snapshot),
-                Ok(_) => {}
-                Err(_) => return None,
-            }
-        }
-    }
-
-    async fn send(&mut self, characters: Vec<CharacterPresence>) {
-        self.seq += 1;
-        let msg = PeerMsg::Presence(PresenceSnapshot {
-            seq: self.seq,
-            characters,
-        });
-        write_msg(&mut self.writer, &msg).await.unwrap();
-    }
 }
 
 fn pilots(snapshot: &PresenceSnapshot) -> Vec<u64> {

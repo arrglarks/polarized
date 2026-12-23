@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use polarized_core::{MapId, RoleSnapshots};
 use polarized_net::{
-    Accepted, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper, HANDSHAKE_TIMEOUT,
+    Accepted, BoxFuture, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper, HANDSHAKE_TIMEOUT,
     HandshakeError, MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal,
     Transport, write_msg,
 };
@@ -27,6 +27,7 @@ use crate::affiliation::{Checked, Verdict};
 use crate::dropped::{self, Contact};
 use crate::gate::{MAX_GATE_CHECKS, MapGate, Outgoing, OwnCharacters, PeerGate, Rechecked};
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
+use crate::pace::Pace;
 use crate::peer_characters::{Answer, CheckStarted, Dropped, Gone, PeerCharacters, TokenChecked};
 use crate::presence::{
     Admission, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PresenceBook, send_snapshot,
@@ -791,6 +792,14 @@ async fn changed<T>(watch: &mut Option<watch::Receiver<T>>) -> Result<(), watch:
     }
 }
 
+/// Waits for `future`'s result; never, without one.
+async fn done<T>(future: &mut Option<BoxFuture<'_, T>>) -> T {
+    match future {
+        Some(future) => future.await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Waits until the map is stopping. Never returns if the map can no longer
 /// be stopped that way.
 async fn until_closing(closing: &mut watch::Receiver<bool>) {
@@ -958,11 +967,31 @@ async fn session(
         // The peer's tokens being checked: lookups run here, off the loop,
         // so sync, presence and lapses carry on meanwhile.
         let mut checking: JoinSet<Option<TokenChecked>> = JoinSet::new();
+        // The actor's work on the last message, if it needs any: nothing
+        // more is read until it is done, so a peer has at most one message
+        // in the actor's queue, which the user's own edits share. `false`
+        // if the actor has stopped.
+        let mut handling: Option<BoxFuture<'_, bool>> = None;
+        let mut pace = Pace::default();
         loop {
+            // Slows a peer down that sends too fast. Only reading waits: the
+            // rest of the session carries on.
+            let wait = pace.wait_until();
             let characters = theirs.as_ref().map(|theirs| &theirs.characters);
             let lapse = characters.and_then(PeerCharacters::next_lapse);
             let msg = tokio::select! {
-                msg = reader.read() => msg,
+                msg = reader.read(), if handling.is_none() && wait.is_none() => {
+                    pace.took_one();
+                    msg
+                }
+                () = sleep_until(wait) => continue,
+                running = done(&mut handling) => {
+                    if !running {
+                        return None;
+                    }
+                    handling = None;
+                    continue;
+                }
                 () = retry_due(characters) => {
                     let theirs = theirs.as_ref().expect("only gated sessions retry");
                     for token in theirs.characters.due_retries() {
@@ -993,9 +1022,7 @@ async fn session(
             };
             match msg {
                 Ok(PeerMsg::Sync(bytes)) => {
-                    if !member.receive(peer.clone(), id, bytes).await {
-                        return None;
-                    }
+                    handling = Some(Box::pin(member.receive(peer.clone(), id, bytes)));
                 }
                 Ok(PeerMsg::GateDrop(reason)) if gated => {
                     return Some(RefusalReason::OurCharactersRefused(reason));
@@ -1018,10 +1045,10 @@ async fn session(
                     let owner = owner.expect("matched");
                     let entries = entries.iter().map(Vec::as_slice);
                     let theirs = RoleSnapshots::from_entries(member.map_id(), owner, entries);
-                    if member.insert_snapshots(&theirs).await.is_err() {
-                        // The actor stopped.
-                        return None;
-                    }
+                    let member = &member;
+                    handling = Some(Box::pin(async move {
+                        member.insert_snapshots(&theirs).await.is_ok()
+                    }));
                 }
                 Ok(PeerMsg::GateForget { character_id }) if gated => {
                     let answer = characters.expect("gated").switched_off(character_id);
