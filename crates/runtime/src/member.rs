@@ -25,8 +25,7 @@ use tokio::time::Instant;
 use crate::affiliation::{AffiliationLookup, Checked};
 use crate::dropped::DroppedPeer;
 use crate::gate::{GateServices, MapGate};
-use crate::network::sleep_until;
-use crate::pace::Pace;
+use crate::pace::{Pace, sleep_until};
 use crate::presence::{PeerCharacter, as_shown, tidy};
 use crate::roles::RolesShared;
 use crate::switching::{OffReason, SwitchError, off_status};
@@ -2169,7 +2168,7 @@ impl Actor {
                 && let Some(message) = self.doc.generate_sync_message(&mut session.state)
             {
                 let _ = session.out.send(message);
-                session.pace.took_one();
+                session.pace.count_one();
             }
             if self.doc.is_in_sync(&session.state) && session.synced.as_ref() != Some(&heads) {
                 session.synced = Some(heads.clone());

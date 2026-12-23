@@ -52,12 +52,7 @@ impl MapCopy {
         let until = Instant::now() + time;
         let mut messages = 0;
         while let Ok(msg) = tokio::time::timeout_at(until, peer.reader.read()).await {
-            if let PeerMsg::Sync(bytes) = msg.unwrap() {
-                self.doc
-                    .receive_sync_message(&mut self.sync, &bytes)
-                    .unwrap();
-                messages += 1;
-            }
+            messages += usize::from(self.take_in(msg.unwrap()));
         }
         messages
     }
@@ -69,11 +64,18 @@ impl MapCopy {
 
     /// Takes in the next message to `peer`, if it is a sync message.
     async fn receive(&mut self, peer: &mut FakePeer) {
-        if let PeerMsg::Sync(bytes) = peer.reader.read().await.unwrap() {
-            self.doc
-                .receive_sync_message(&mut self.sync, &bytes)
-                .unwrap();
-        }
+        self.take_in(peer.reader.read().await.unwrap());
+    }
+
+    /// Takes in `msg` if it is a sync message, and returns whether it is.
+    fn take_in(&mut self, msg: PeerMsg) -> bool {
+        let PeerMsg::Sync(bytes) = msg else {
+            return false;
+        };
+        self.doc
+            .receive_sync_message(&mut self.sync, &bytes)
+            .unwrap();
+        true
     }
 
     /// Adds system `id`, and returns the sync message that brings it.
@@ -372,6 +374,36 @@ async fn changes_in_quick_succession_go_together_even_to_a_peer_that_does_not_an
     assert_eq!(copy.systems(), systems(&map_a).await);
     let quiet = Duration::from_secs(10);
     assert_eq!(copy.receive_for(&mut peer, quiet).await, 0);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_still_hears_that_its_change_arrived_when_the_answer_was_held_back() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = lone_member(&network, &dirs).await;
+    let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
+    let mut copy = MapCopy::sync(&mut peer, &map_a).await;
+    copy.receive_for(&mut peer, Duration::from_secs(10)).await;
+
+    // A has sent its burst when the peer's change arrives, so its answer
+    // waits.
+    for id in 31000002..=31000006 {
+        add_system(&map_a, id).await;
+    }
+    peer.send_msg(&copy.add_system(31000100)).await;
+    eventually("the peer's change to arrive", || async {
+        systems(&map_a).await.len() == 7
+    })
+    .await;
+    // Meanwhile the peer answers the burst: now both have the same map.
+    assert_eq!(copy.receive_for(&mut peer, PROMPTLY).await, 5);
+    assert!(!copy.doc.is_in_sync(&copy.sync));
+    let answer = copy.doc.generate_sync_message(&mut copy.sync);
+    peer.send_msg(&PeerMsg::Sync(answer.unwrap())).await;
+
+    assert_eq!(copy.receive_for(&mut peer, Duration::from_secs(1)).await, 1);
+    assert!(copy.doc.is_in_sync(&copy.sync));
     a.installation.shutdown().await.unwrap();
 }
 

@@ -64,7 +64,7 @@
 //!   dial at once, the connection dialed by the smaller onion address is
 //!   kept.
 //! - After `Accept`, Automerge sync messages go both ways until neither side
-//!   has anything left to send, and again after every change. Incoming
+//!   has anything left to send, and again once the map changes. Incoming
 //!   changes are persisted once per message; each peer's sync state is kept
 //!   in `epochs/<seq>-<id>/sync/<onion address>.bin`, so the next session
 //!   carries on where the last one stopped.

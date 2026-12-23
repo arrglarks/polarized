@@ -29,7 +29,7 @@ use crate::dropped::{self, Contact};
 use crate::gate::{MAX_GATE_CHECKS, MapGate, Outgoing, OwnCharacters, PeerGate, Rechecked};
 use crate::idle::IdleReader;
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
-use crate::pace::Pace;
+use crate::pace::{Pace, sleep_until};
 use crate::peer_characters::{Answer, CheckStarted, Dropped, Gone, PeerCharacters, TokenChecked};
 use crate::presence::{
     Admission, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PresenceBook, send_snapshot,
@@ -835,14 +835,6 @@ async fn retry_due(characters: Option<&PeerCharacters>) {
     }
 }
 
-/// Sleeps until `at`, or for ever if it is `None`.
-pub(crate) async fn sleep_until(at: Option<Instant>) {
-    match at {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
-    }
-}
-
 async fn dial(
     transport: Arc<dyn Transport>,
     map_id: MapId,
@@ -1001,7 +993,7 @@ async fn session(
             let lapse = characters.and_then(PeerCharacters::next_lapse);
             let msg = tokio::select! {
                 msg = reader.read(), if reading => {
-                    pace.took_one();
+                    pace.count_one();
                     msg
                 }
                 () = sleep_until(wait) => continue,
@@ -1009,7 +1001,7 @@ async fn session(
                     // Bytes may have arrived in the same instant.
                     match tokio::time::timeout(Duration::ZERO, reader.read()).await {
                         Ok(msg) => {
-                            pace.took_one();
+                            pace.count_one();
                             msg
                         }
                         Err(_) => {

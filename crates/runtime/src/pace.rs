@@ -1,5 +1,5 @@
-//! How fast a session takes its peer's messages (#28), and sends its own
-//! sync messages (#472).
+//! How fast a session takes its peer's messages (#28), and how often the
+//! map's actor sends the peer sync messages (#472).
 
 use std::time::Duration;
 
@@ -51,8 +51,8 @@ impl Pace {
         }
     }
 
-    /// A message went through.
-    pub fn took_one(&mut self) {
+    /// Counts a message that went through.
+    pub fn count_one(&mut self) {
         let now = Instant::now();
         let busy_until = self.busy_until.map_or(now, |t| t.max(now));
         self.busy_until = Some(busy_until + self.interval);
@@ -65,5 +65,13 @@ impl Pace {
         let ahead = self.interval * (self.burst - 1);
         let wait = self.busy_until?.saturating_duration_since(now + ahead);
         (!wait.is_zero()).then(|| now + wait)
+    }
+}
+
+/// Sleeps until `at`, or for ever if it is `None`.
+pub(crate) async fn sleep_until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
