@@ -1,6 +1,6 @@
 //! Helpers shared by the networked runtime tests.
 
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 mod fake_peer;
 mod transport;

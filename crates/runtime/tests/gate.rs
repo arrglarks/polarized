@@ -21,10 +21,10 @@ use polarized_net::PeerMsg;
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
     CharacterAffiliation, CharacterPresence, CreateMapError, GateLoginsUnreadable, GateReason,
-    GateServices, GateTokenCheck, JoinError, LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS,
-    Member, MemberError, MemoryNetwork, OffReason, OwnToken, PeerState, REDIAL_INTERVAL,
-    ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason, Reported, SignError, Status, SwitchError,
-    TokenRejected, Verdict, VerifiedToken,
+    GateServices, GateTokenCheck, IDLE_TIMEOUT, JoinError, LookedUp, LookupUnreachable,
+    MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OffReason, OwnToken, PeerState,
+    REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason, Reported, SignError,
+    Status, SwitchError, TokenRejected, Verdict, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -2479,6 +2479,18 @@ async fn b_dialed_by_a(
     (a, map_a, b, map_b)
 }
 
+/// How far A's clock is ahead of B's in tests where B's token must lapse
+/// for A before A's does for B, on a connection [`b_dialed_by_a`].
+const A_AHEAD: Duration = Duration::from_secs(5 * 60);
+
+/// Waits until a minute before B's token lapses for A, whose clock is
+/// [`A_AHEAD`]. A only stalls its writes from then on: B closes a session on
+/// which it has heard nothing for [`IDLE_TIMEOUT`].
+async fn a_minute_before_bs_token_lapses() {
+    let _: () = const { assert!(IDLE_TIMEOUT.as_secs() > 2 * 60) };
+    tokio::time::sleep(TOKEN_LIFETIME - A_AHEAD).await;
+}
+
 /// Why peers were dropped, of the statuses waiting on `status`.
 fn drops(status: &mut tokio::sync::broadcast::Receiver<Status>) -> Vec<GateReason> {
     std::iter::from_fn(|| status.try_recv().ok())
@@ -2525,11 +2537,11 @@ async fn a_recheck_says_nothing_of_a_peer_whose_last_token_lapsed_already() {
     let dirs = Dirs::new();
     let every = RecheckTiming::Every(SHORT_RECHECK);
     // A's clock is ahead, so B's token lapses for A before A's does for B.
-    let ahead = Duration::from_secs(5 * 60);
-    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, every, ahead).await;
+    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, every, A_AHEAD).await;
     let mut status_a = map_a.status();
 
     b.esi.stop_tokens(BEE);
+    a_minute_before_bs_token_lapses().await;
     a.transport.stall_writes();
     let lapsed = dropped_within(&mut status_a, TOKEN_LIFETIME).await;
     assert!(matches!(
@@ -2552,15 +2564,15 @@ async fn a_peer_whose_last_token_lapsed_is_refused_at_once_and_nothing_more_is_t
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     // A's clock is ahead, so B's token lapses for A before A's does for B.
-    let ahead = Duration::from_secs(5 * 60);
     let hourly = RecheckTiming::default();
-    let (a, map_a, b, map_b) = b_dialed_by_a(&network, &dirs, hourly, ahead).await;
+    let (a, map_a, b, map_b) = b_dialed_by_a(&network, &dirs, hourly, A_AHEAD).await;
     let addr_b = address(&map_b).await;
     let before = systems(&map_a).await;
     let mut status_a = map_a.status();
 
     // The `GateDrop` doesn't get out, so the session lives on.
     b.esi.stop_tokens(BEE);
+    a_minute_before_bs_token_lapses().await;
     a.transport.stall_writes();
     let lapsed = dropped_within(&mut status_a, TOKEN_LIFETIME).await;
     assert!(lapsed.is_some());
@@ -2571,6 +2583,33 @@ async fn a_peer_whose_last_token_lapsed_is_refused_at_once_and_nothing_more_is_t
     add_system(&map_b, 31000005).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(systems(&map_a).await, before);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_peer_that_has_vanished_does_not_hold_its_session_open() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let hourly = RecheckTiming::default();
+    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, hourly, A_AHEAD).await;
+    let mut status_a = map_a.status();
+
+    // B vanishes without closing the connection, so A can't tell it that
+    // its last token lapsed.
+    b.esi.stop_tokens(BEE);
+    a_minute_before_bs_token_lapses().await;
+    let vanished = tokio::time::Instant::now();
+    a.transport.stall_reads();
+    a.transport.stall_writes();
+    let lapsed = dropped_within(&mut status_a, Duration::from_secs(90)).await;
+    assert!(lapsed.is_some());
+
+    // Once the session has ended, B is redialed.
+    let dials = a.transport.dials();
+    tokio::time::sleep_until(vanished + IDLE_TIMEOUT + REDIAL_INTERVAL).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(a.transport.dials(), dials + 1);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }
@@ -2618,14 +2657,14 @@ async fn a_peer_dropped_for_the_acl_is_not_dropped_again_when_its_token_lapses()
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     // A's clock is ahead, so B's token lapses for A before A's does for B.
-    let ahead = Duration::from_secs(5 * 60);
     let hourly = RecheckTiming::default();
-    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, hourly, ahead).await;
+    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, hourly, A_AHEAD).await;
     let mut status_a = map_a.status();
 
+    a_minute_before_bs_token_lapses().await;
     a.transport.stall_writes();
     map_a.sign_acl(true, vec![ARR]).await.unwrap();
-    tokio::time::sleep(TOKEN_LIFETIME).await;
+    tokio::time::sleep(Duration::from_secs(90)).await;
     assert_eq!(drops(&mut status_a), [GateReason::NotAdmitted]);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();

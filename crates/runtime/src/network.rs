@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use polarized_core::{MapId, RoleSnapshots};
 use polarized_net::{
-    Accepted, BoxFuture, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper, HANDSHAKE_TIMEOUT,
-    HandshakeError, MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal,
-    Transport, write_msg,
+    Accepted, BoxFuture, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper,
+    HANDSHAKE_TIMEOUT, HandshakeError, MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot,
+    Refusal, Transport, write_msg,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -26,6 +26,7 @@ use tokio::time::Instant;
 use crate::affiliation::{Checked, Verdict};
 use crate::dropped::{self, Contact};
 use crate::gate::{MAX_GATE_CHECKS, MapGate, Outgoing, OwnCharacters, PeerGate, Rechecked};
+use crate::idle::Heard;
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
 use crate::pace::Pace;
 use crate::peer_characters::{Answer, CheckStarted, Dropped, Gone, PeerCharacters, TokenChecked};
@@ -904,6 +905,11 @@ async fn turn_away(mut stream: BoxedStream, member: Member, reason: GateReason) 
 /// the peer's snapshots in order and at the allowed rate, and drops the
 /// rest.
 ///
+/// Reads the next message only once the actor has handled the last one and
+/// the peer's [`Pace`] allows it, and ends once nothing has arrived for
+/// [`IDLE_TIMEOUT`](crate::IDLE_TIMEOUT). The rest goes on while reading
+/// waits.
+///
 /// In a gated map, `gate` is the peer's gate side from the handshake, held
 /// for the whole session so its token check keeps owners pinned (ADR 0014):
 /// - the peer's `GateToken`s renew its characters' tokens, or add a
@@ -940,7 +946,7 @@ async fn session(
     let owner = member.owner_key();
     let (theirs, mut ours) = gate.map(|g| g.into_session()).unzip();
     let (reader, mut writer) = tokio::io::split(stream);
-    let mut reader = FrameReader::new(reader);
+    let mut reader = FrameReader::new(Heard::new(reader));
     let read = async {
         let mut admission = Admission::default();
         // The peer's last snapshot, sent again to the network task when
@@ -973,18 +979,34 @@ async fn session(
         // if the actor has stopped.
         let mut handling: Option<BoxFuture<'_, bool>> = None;
         let mut pace = Pace::default();
+        // Since when this member has been reading, while it does.
+        let mut reading_since: Option<Instant> = None;
         loop {
             // Slows a peer down that sends too fast. Only reading waits: the
             // rest of the session carries on.
             let wait = pace.wait_until();
+            let reading = handling.is_none() && wait.is_none();
+            // Silence counts from the last bytes, or from when reading went
+            // on after a wait: the peer may have sent some meanwhile.
+            reading_since = reading.then(|| reading_since.unwrap_or_else(Instant::now));
+            let idle_at = reading_since.map(|since| reader.get_ref().idle_at(since));
             let characters = theirs.as_ref().map(|theirs| &theirs.characters);
             let lapse = characters.and_then(PeerCharacters::next_lapse);
             let msg = tokio::select! {
-                msg = reader.read(), if handling.is_none() && wait.is_none() => {
+                msg = reader.read(), if reading => {
                     pace.took_one();
                     msg
                 }
                 () = sleep_until(wait) => continue,
+                () = sleep_until(idle_at) => {
+                    let since = reading_since.expect("only idle while reading");
+                    if reader.get_ref().idle_at(since) > Instant::now() {
+                        // Part of a message has arrived meanwhile.
+                        continue;
+                    }
+                    // No goodbye: a write to a dead connection could hang.
+                    return None;
+                }
                 running = done(&mut handling) => {
                     if !running {
                         return None;
@@ -1015,7 +1037,10 @@ async fn session(
                     // session ends if it hangs up or switches off.)
                     if answer.gone.is_some() && answer.changed {
                         // Nothing more is taken from it while it is told.
-                        return std::future::pending().await;
+                        let (mut unread, _) = reader.into_parts();
+                        let since = reading_since.unwrap_or_else(Instant::now);
+                        unread.until_silent(since).await;
+                        return None;
                     }
                     continue;
                 }

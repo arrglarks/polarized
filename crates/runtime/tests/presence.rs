@@ -159,6 +159,8 @@ async fn unchanged_presence_is_sent_again_every_60_seconds_and_no_more_often() {
         assert_eq!(again.characters, first.characters);
         assert!(again.seq > first.seq);
         last = Instant::now();
+        // The peer's own heartbeat, or its session would time out.
+        peer.send(Vec::new()).await;
     }
     a.installation.shutdown().await.unwrap();
 }
@@ -264,6 +266,11 @@ async fn presence_goes_stale_after_150_seconds_of_silence_and_is_removed_at_10_m
     assert_eq!(seen_entry.peer, peer.addr);
     assert!(!seen_entry.stale);
 
+    // A snapshot that isn't taken, so that the session outlives the
+    // peer's presence.
+    tokio::time::sleep_until(heard + Duration::from_secs(100)).await;
+    peer.seq = 0;
+    peer.send(vec![pilot(7, "Gamma", Some(31000006))]).await;
     tokio::time::sleep_until(heard + Duration::from_secs(149)).await;
     assert!(!entry(&map_a, 7).unwrap().stale, "fresh at 149 s");
     tokio::time::sleep_until(heard + Duration::from_secs(151)).await;
