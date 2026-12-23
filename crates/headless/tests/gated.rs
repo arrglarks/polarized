@@ -187,9 +187,17 @@ struct Headless {
 
 impl Headless {
     async fn start(setup: &Setup, dir: PathBuf) -> Self {
+        Self::start_rechecking(setup, dir, RecheckTiming::Standard).await
+    }
+
+    /// A headless member re-checking its gated maps' characters as
+    /// `timing` says.
+    async fn start_rechecking(setup: &Setup, dir: PathBuf, timing: RecheckTiming) -> Self {
         let (stop, stopped) = oneshot::channel::<()>();
+        let mut config = setup.config(&dir);
+        config.recheck = timing;
         let task = tokio::spawn(polarized_headless::run(
-            setup.config(&dir),
+            config,
             setup.network.transport(),
             None,
             async move {
@@ -505,8 +513,8 @@ async fn a_box_whose_gate_character_is_taken_off_the_acl_is_dropped_and_switches
     headless.stop().await;
 }
 
-/// How often the app in [`a_box_whose_gate_character_leaves_the_allowed_corporation_is_dropped_by_peers`]
-/// re-checks its peers' characters.
+/// How often the one member that re-checks quickly does so, in the tests
+/// where a gate character leaves the allowed corporation.
 const QUICK_RECHECK: Duration = Duration::from_millis(200);
 
 #[tokio::test(flavor = "multi_thread")]
@@ -555,6 +563,40 @@ async fn a_box_whose_gate_character_leaves_the_allowed_corporation_is_dropped_by
     let map_box = the_box.installation.member(map_id).unwrap();
     assert_eq!(systems(&map_box).await, [31000001]);
     the_box.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_whose_gate_character_leaves_the_allowed_corporation_switches_it_off() {
+    let setup = Setup::new().await;
+    // A's own re-check is an hour off, so only the box can notice.
+    let a = setup.app("a", &Arc::new(MemoryKeychain::default())).await;
+    let map_a = setup.gated_map(&a).await;
+    let box_dir = setup.dir("box");
+    let quick = RecheckTiming::Every(QUICK_RECHECK);
+    let headless = Headless::start_rechecking(&setup, box_dir.clone(), quick).await;
+    setup.box_login(&box_dir, KEEPER, "Box Keeper").await;
+    headless.join(&map_a, "Box Keeper").await;
+    eventually("A and the box to sync", || async {
+        map_a.peers().values().any(|p| p.synced_at.is_some())
+    })
+    .await;
+    // Re-checks that still pass leave it on.
+    tokio::time::sleep(5 * QUICK_RECHECK).await;
+    let listed = headless.ask(Request::Characters).await;
+    assert!(listed.contains(&map_a.map_id().to_string()), "{listed}");
+
+    // Box Keeper moves to a corporation the policy doesn't allow.
+    setup.sso.set_affiliation(KEEPER, OTHER_CORP, None);
+
+    eventually("the box to switch its character off", || async {
+        headless
+            .ask(Request::Characters)
+            .await
+            .contains("switched on in no map")
+    })
+    .await;
+    headless.stop().await;
+    a.installation.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
