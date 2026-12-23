@@ -115,8 +115,8 @@ struct LiveGate {
     theirs: PeerCharacters,
     /// Closes the session.
     close: Option<oneshot::Sender<Close>>,
-    /// Whether the peer being dropped has been acted on.
-    dropped: bool,
+    /// Whether the peer was dropped, and that was carried out.
+    drop_carried_out: bool,
 }
 
 /// Why the network task closes a gated map's session.
@@ -366,9 +366,9 @@ impl Network {
                             if entry.live == Some(id) {
                                 // A peer already dropped stays dropped, also
                                 // if it hung up before its `GateDrop` went out.
-                                self.carry_out(&peer, entry, &mut book);
-                                let theirs = entry.gate.take().map(|gate| gate.theirs.now());
-                                let dropped = theirs.as_ref().and_then(|theirs| theirs.dropped());
+                                let answer = self.carry_out(&peer, entry, &mut book);
+                                let dropped = answer.as_ref().and_then(Answer::dropped);
+                                entry.gate = None;
                                 entry.live = None;
                                 book.disconnected(&peer);
                                 self.member.publish_presence(book.view());
@@ -466,16 +466,20 @@ impl Network {
     /// shows their checks, and the presence only of those that pass. The
     /// first time that is a drop, whatever the reason, it reports the peer
     /// refused and has its session close with `GateDrop`; the rest follows
-    /// once the session has ended ([`failed`](Self::failed)).
-    fn carry_out(&self, addr: &OnionAddr, peer: &mut Peer, book: &mut PresenceBook) {
-        let Some(gate) = &mut peer.gate else {
-            return;
-        };
-        let theirs = gate.theirs.now();
-        if let Some(&Dropped { reason, .. }) = theirs.dropped()
-            && !gate.dropped
+    /// once the session has ended ([`failed`](Self::failed)). Returns what it
+    /// carried out, in a gated map.
+    fn carry_out(
+        &self,
+        addr: &OnionAddr,
+        peer: &mut Peer,
+        book: &mut PresenceBook,
+    ) -> Option<Answer> {
+        let gate = peer.gate.as_mut()?;
+        let answer = gate.theirs.now();
+        if let Some(&Dropped { reason, .. }) = answer.dropped()
+            && !gate.drop_carried_out
         {
-            gate.dropped = true;
+            gate.drop_carried_out = true;
             if let Some(close) = gate.close.take() {
                 let _ = close.send(Close::Drop(reason));
             }
@@ -486,11 +490,13 @@ impl Network {
                 reason,
             });
         }
-        if book.keep_only(addr, |id| theirs.passing.contains(&id)) {
+        if book.keep_only(addr, |id| answer.passing.contains(&id)) {
             self.member.publish_presence(book.view());
         }
-        self.member
-            .update_gate_characters(addr, |characters| *characters = theirs.shown);
+        self.member.update_gate_characters(addr, |characters| {
+            characters.clone_from(&answer.shown);
+        });
+        Some(answer)
     }
 
     /// Takes in what a session told, if that session is still the peer's
@@ -521,7 +527,9 @@ impl Network {
                 book.heard(addr, snapshot);
                 self.member.publish_presence(book.view());
             }
-            News::Gate => self.carry_out(&addr, peer, book),
+            News::Gate => {
+                self.carry_out(&addr, peer, book);
+            }
         }
     }
 
@@ -620,10 +628,10 @@ impl Network {
 
     /// Shows `peer`'s gate characters as a handshake's gate step checked
     /// them, if it checked any.
-    fn show_handshake_checks(&self, peer: &OnionAddr, theirs: Option<&Answer>) {
-        if let Some(theirs) = theirs.filter(|theirs| !theirs.shown.is_empty()) {
+    fn show_handshake_checks(&self, peer: &OnionAddr, answer: Option<&Answer>) {
+        if let Some(answer) = answer.filter(|answer| !answer.shown.is_empty()) {
             self.member.update_gate_characters(peer, |characters| {
-                characters.clone_from(&theirs.shown);
+                characters.clone_from(&answer.shown);
             });
         }
     }
@@ -659,10 +667,10 @@ impl Network {
         let accepted = match result {
             Ok(accepted) => accepted,
             Err(HandshakeError::Refused { peer, refusal }) => {
-                let theirs = gate.map(|gate| gate.theirs().now());
-                self.show_handshake_checks(&peer, theirs.as_ref());
+                let answer = gate.map(|gate| gate.theirs().now());
+                self.show_handshake_checks(&peer, answer.as_ref());
                 let state = PeerState::Refused(refusal.into());
-                let dropped = theirs.as_ref().and_then(Answer::dropped);
+                let dropped = answer.as_ref().and_then(Answer::dropped);
                 self.failed(peers, &peer, state, was_dialed, dropped).await;
                 return false;
             }
@@ -698,9 +706,9 @@ impl Network {
         // The ACL may have changed since the handshake checked it, and the
         // peer hasn't got that one. A change from now on is acted on after
         // this returns, when the session is live.
-        let theirs = gate.as_ref().map(|gate| gate.theirs().registered());
-        if let Some(dropped) = theirs.as_ref().and_then(Answer::dropped) {
-            self.show_handshake_checks(&peer, theirs.as_ref());
+        let answer = gate.as_ref().map(|gate| gate.theirs().registered());
+        if let Some(dropped) = answer.as_ref().and_then(Answer::dropped) {
+            self.show_handshake_checks(&peer, answer.as_ref());
             let reason = dropped.reason;
             let state = PeerState::Refused(RefusalReason::TheirCharactersRefused(reason));
             self.failed(peers, &peer, state, was_dialed, Some(dropped))
@@ -729,7 +737,7 @@ impl Network {
             .await;
         match opened {
             SessionOutcome::Opened => {
-                self.show_handshake_checks(&peer, theirs.as_ref());
+                self.show_handshake_checks(&peer, answer.as_ref());
                 let (gate_close, closed) = oneshot::channel();
                 let entry = peers.entry(peer.clone()).or_default();
                 entry.live = Some(id);
@@ -742,7 +750,7 @@ impl Network {
                     LiveGate {
                         theirs: gate.theirs().clone(),
                         close: Some(gate_close),
-                        dropped: false,
+                        drop_carried_out: false,
                     }
                 });
                 self.contact(&peer, Contact::Passed, was_dialed).await;
@@ -929,10 +937,10 @@ async fn session(
         };
         // Passes an event of the peer's gate characters on, by what stands
         // after it.
-        let gate_event = |theirs: &Answer, last: Option<&PresenceSnapshot>| {
+        let gate_event = |answer: &Answer, last: Option<&PresenceSnapshot>| {
             tell(News::Gate);
-            if theirs.changed
-                && theirs.gone.is_none()
+            if answer.changed
+                && answer.gone.is_none()
                 && let Some(last) = last
             {
                 tell(News::Heard(last.clone()));
@@ -964,9 +972,11 @@ async fn session(
                     continue;
                 }
                 () = sleep_until(lapse) => {
-                    let theirs = characters.expect("only gated sessions lapse").lapse();
-                    gate_event(&theirs, last.as_ref());
-                    if theirs.gone.is_some() {
+                    let answer = characters.expect("only gated sessions lapse").lapse();
+                    gate_event(&answer, last.as_ref());
+                    // (A peer dropped before this is still read, so its
+                    // session ends if it hangs up or switches off.)
+                    if answer.gone.is_some() && answer.changed {
                         // Nothing more is taken from it while it is told.
                         return std::future::pending().await;
                     }
@@ -1006,14 +1016,14 @@ async fn session(
                     }
                 }
                 Ok(PeerMsg::GateForget { character_id }) if gated => {
-                    let theirs = characters.expect("gated").switched_off(character_id);
-                    gate_event(&theirs, last.as_ref());
-                    match theirs.gone {
+                    let answer = characters.expect("gated").switched_off(character_id);
+                    gate_event(&answer, last.as_ref());
+                    match answer.gone {
                         // It is disconnecting.
                         Some(Gone::SwitchedOff) => return None,
                         // Dropped before this: its session needn't wait for
                         // its `GateDrop` to be written.
-                        Some(Gone::Dropped(_)) if !theirs.changed => return None,
+                        Some(Gone::Dropped(_)) if !answer.changed => return None,
                         _ => {}
                     }
                 }
@@ -1045,7 +1055,7 @@ async fn session(
         // Presence goes before the first sync message.
         let first = own.borrow_and_update().clone();
         if send_snapshot(&mut writer, seq, first).await.is_err() {
-            return WriteEnd::HungUp;
+            return End::HungUp;
         }
         // The snapshots go once more after the handshake, in case they
         // changed in between, then on every change.
@@ -1127,7 +1137,7 @@ async fn session(
                     }
                     let _ = write_msg(&mut writer, &PeerMsg::GateDrop(reason)).await;
                     let _ = writer.shutdown().await;
-                    return WriteEnd::Ended(Some(RefusalReason::TheirCharactersRefused(reason)));
+                    return End::Ended(Some(RefusalReason::TheirCharactersRefused(reason)));
                 }
                 Next::Close(Close::Disconnect) | Next::Goodbye => {
                     let _ = send_snapshot(&mut writer, seq + 1, Vec::new()).await;
@@ -1136,24 +1146,24 @@ async fn session(
                 Next::Done => break,
             };
             if written.is_err() {
-                return WriteEnd::HungUp;
+                return End::HungUp;
             }
         }
         let _ = writer.shutdown().await;
-        WriteEnd::Ended(None)
+        End::Ended(None)
     };
     let refusal = {
         let mut read = std::pin::pin!(read);
         let ended = tokio::select! {
-            refusal = &mut read => WriteEnd::Ended(refusal),
+            refusal = &mut read => End::Ended(refusal),
             end = write => end,
         };
         match ended {
-            WriteEnd::Ended(refusal) => refusal,
+            End::Ended(refusal) => refusal,
             // What the peer sent before it hung up is still read: a peer that
             // drops this member sends the new ACL and its `GateDrop`, then
             // hangs up, and a write meanwhile mustn't lose them (ADR 0018).
-            WriteEnd::HungUp => {
+            End::HungUp => {
                 let refusal = tokio::time::timeout(LAST_WORDS_TIMEOUT, &mut read).await;
                 refusal.ok().flatten()
             }
@@ -1162,9 +1172,9 @@ async fn session(
     Event::SessionEnded { peer, id, refusal }
 }
 
-/// How a session's writing ended.
-enum WriteEnd {
-    /// This member ended it, refusing the peer if `Some`.
+/// How a session's reading or writing ended.
+enum End {
+    /// It is over, because of a refusal if `Some`.
     Ended(Option<RefusalReason>),
     /// A write failed: the peer hung up.
     HungUp,

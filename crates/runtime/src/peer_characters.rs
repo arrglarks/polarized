@@ -1,7 +1,8 @@
 //! What is known of one peer's gate characters in a gated map (ADR 0014,
 //! ADR 0018), from the handshake's check until the session has ended:
 //! which of them pass, what to show for each, and whether the peer goes
-//! and why. Nothing else decides any of that.
+//! and why. (Only a handshake check that couldn't be finished refuses the
+//! peer without it, as `Unverifiable`.)
 //!
 //! [`PeerCharacters`] takes every event that can change them, from the
 //! session and from the map's network task, and gives an [`Answer`]. In
@@ -63,7 +64,7 @@ pub(crate) enum Gone {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Dropped {
     pub reason: GateReason,
-    /// The characters whose checks failed.
+    /// The characters whose checks failed last, leaving none.
     pub characters: Vec<u64>,
     /// When the first of their cached checks goes stale, if any was cached.
     pub fresh_until: Option<SystemTime>,
@@ -81,11 +82,21 @@ pub(crate) struct TokenChecked {
     pub token: String,
     /// When the token lapses.
     pub lapses: Instant,
-    /// The character's check against the policy, if it
-    /// [needed](PeerCharacters::needs_lookup) one.
-    pub looked_up: Option<Checked>,
+    /// The character's check, by its [`Lookup`] when the token's check
+    /// began: `None` if it was passing then.
+    pub check: Option<Checked>,
     /// From before the token was checked.
     pub started: CheckStarted,
+}
+
+/// Whether a character whose token verified must be looked up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lookup {
+    Needed,
+    /// It passes already.
+    Passing,
+    /// It is off the ACL, so it is [`not_admitted`] (ADR 0018).
+    NotAdmitted,
 }
 
 struct State {
@@ -98,8 +109,8 @@ struct State {
     /// When the token of each character that passes lapses, and of each
     /// that passed until a re-check or a new ACL took it out.
     lapses: BTreeMap<u64, Instant>,
-    /// Characters whose lookup came out `Unverifiable`, with their last
-    /// token and when it is checked again.
+    /// Characters whose tokens are checked again, with that token and when:
+    /// their lookup came out `Unverifiable`, or they need one after all.
     retries: BTreeMap<u64, (String, Instant)>,
     /// The checks still running or not taken in yet.
     checks: Vec<Weak<Mutex<BTreeSet<u64>>>>,
@@ -140,11 +151,16 @@ impl PeerCharacters {
         self.take_in(|_| ())
     }
 
-    /// Whether a character whose token verified must be looked up: not if
-    /// it passes already, nor if it is off the ACL (ADR 0018).
-    pub fn needs_lookup(&self, id: u64) -> bool {
+    /// Whether `id`, whose token verified, must be looked up.
+    pub fn lookup(&self, id: u64) -> Lookup {
         let state = lock(&self.state);
-        !state.passing.contains(&id) && (state.admits)(id)
+        if !(state.admits)(id) {
+            Lookup::NotAdmitted
+        } else if state.passing.contains(&id) {
+            Lookup::Passing
+        } else {
+            Lookup::Needed
+        }
     }
 
     /// The handshake checked the peer's tokens: `rejected` didn't verify,
@@ -220,7 +236,7 @@ impl PeerCharacters {
             id,
             token,
             lapses,
-            looked_up,
+            check,
             started,
         } = checked;
         self.take_in(|state| {
@@ -237,7 +253,7 @@ impl PeerCharacters {
                 state.lapses.insert(id, lapses);
                 return;
             }
-            match looked_up {
+            match check {
                 Some(check) if check.verdict != Verdict::Passes => {
                     state.shown.insert(id, check);
                     if check.verdict == Verdict::Unverifiable {
@@ -251,9 +267,10 @@ impl PeerCharacters {
                     state.lapses.insert(id, lapses);
                     state.shown.insert(id, check);
                 }
-                // It was off the ACL when its check began.
+                // It passed when its check began, but its last token has
+                // lapsed since: it must be looked up like a new one.
                 None => {
-                    state.shown.insert(id, not_admitted());
+                    state.retries.insert(id, (token, Instant::now()));
                 }
             }
         })
@@ -310,13 +327,13 @@ impl PeerCharacters {
         })
     }
 
-    /// When an `Unverifiable` character is next checked again.
+    /// When a token is next checked again.
     pub fn next_retry(&self) -> Option<Instant> {
         let state = lock(&self.state);
         state.retries.values().map(|(_, at)| *at).min()
     }
 
-    /// The tokens of the `Unverifiable` characters due to be checked again.
+    /// The tokens due to be checked again.
     pub fn due_retries(&self) -> Vec<String> {
         let now = Instant::now();
         let mut state = lock(&self.state);
@@ -447,7 +464,7 @@ fn decide(
 
 /// The check of a character the map's ACL doesn't admit: it is never
 /// looked up (ADR 0018).
-fn not_admitted() -> Checked {
+pub(crate) fn not_admitted() -> Checked {
     Checked {
         verdict: Verdict::NotAdmitted,
         affiliation: None,
@@ -519,7 +536,11 @@ mod tests {
             id,
             token: format!("token of {id}"),
             lapses: Instant::now() + TOKEN_LIFETIME,
-            looked_up: peer.needs_lookup(id).then(|| check(verdict)),
+            check: match peer.lookup(id) {
+                Lookup::Needed => Some(check(verdict)),
+                Lookup::Passing => None,
+                Lookup::NotAdmitted => Some(not_admitted()),
+            },
             started: peer.check_started(),
         }
     }
@@ -649,7 +670,7 @@ mod tests {
     fn a_character_off_the_acl_is_not_looked_up_nor_let_in_by_that_check_later() {
         let (acl, peer) = live([BEE]);
         acl.take_off(CEE);
-        assert!(!peer.needs_lookup(CEE));
+        assert_eq!(peer.lookup(CEE), Lookup::NotAdmitted);
         let checked = token(&peer, CEE, Verdict::Passes);
         acl.put_back(CEE);
         let answer = peer.token_checked(checked);
@@ -722,6 +743,10 @@ mod tests {
         let answer = peer.token_checked(renewal);
         assert_eq!(passing(&answer), [BEE]);
         assert_eq!(answer.shown[&CEE].verdict, Verdict::NotAllowed);
+        assert_eq!(peer.next_retry(), None);
+        // Nor does a new lookup, until its last token has lapsed.
+        let answer = peer.token_checked(token(&peer, CEE, Verdict::Passes));
+        assert_eq!(passing(&answer), [BEE]);
     }
 
     #[test]
@@ -787,6 +812,28 @@ mod tests {
         let answer = peer.lapse();
         assert_eq!(reason(&answer), Some(GateReason::BadToken));
         assert_eq!(peer.next_lapse(), None, "nothing left to wait for");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_character_whose_token_lapses_during_its_renewal_is_looked_up_at_once() {
+        for taken_out in [false, true] {
+            let (_acl, peer) = live([BEE, CEE]);
+            tokio::time::advance(TOKEN_LIFETIME / 2).await;
+            peer.token_checked(token(&peer, BEE, Verdict::Passes));
+            let renewal = token(&peer, CEE, Verdict::Passes);
+            if taken_out {
+                peer.rechecked(None, &checks([(CEE, Verdict::NotAllowed)]));
+            }
+            tokio::time::advance(TOKEN_LIFETIME / 2).await;
+            assert_eq!(passing(&peer.lapse()), [BEE]);
+
+            // Nobody has looked CEE up since, so it can't pass on that.
+            let answer = peer.token_checked(renewal);
+            assert_eq!(shown(&answer), [(BEE, Verdict::Passes)]);
+            assert_eq!(peer.due_retries(), ["token of 2"]);
+            let answer = peer.token_checked(token(&peer, CEE, Verdict::Passes));
+            assert_eq!(passing(&answer), [BEE, CEE]);
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -877,6 +924,10 @@ mod tests {
                 let (acl, peer) = live([BEE, CEE]);
                 // So that a lapse has something to take out.
                 tokio::time::advance(TOKEN_LIFETIME).await;
+                // Checks that began before the drop and end after it.
+                let renewal = token(&peer, BEE, Verdict::Passes);
+                let lookup = token(&peer, 3, Verdict::Passes);
+                let started = peer.check_started();
                 let dropped = cause(&acl, &peer);
                 assert_eq!(reason(&dropped), Some(expected));
                 assert!(dropped.changed);
@@ -886,6 +937,10 @@ mod tests {
                     ..dropped
                 };
                 assert_eq!(after, unchanged, "{expected:?}, then event {n}");
+                assert_eq!(peer.token_checked(renewal), unchanged);
+                assert_eq!(peer.token_checked(lookup), unchanged);
+                let result = checks([(BEE, Verdict::Passes)]);
+                assert_eq!(peer.rechecked(Some(&started), &result), unchanged);
                 assert_eq!((peer.next_lapse(), peer.next_retry()), (None, None));
             }
         }

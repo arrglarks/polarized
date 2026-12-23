@@ -47,7 +47,7 @@ use crate::affiliation::{
     self, AFFILIATION_FRESH_FOR, AffiliationLookup, Checked, LookedUp, LookupUnreachable,
     SharedCache, Verdict,
 };
-use crate::peer_characters::{PeerCharacters, TokenChecked};
+use crate::peer_characters::{Lookup, PeerCharacters, TokenChecked, not_admitted};
 
 /// How long checking a peer's tokens may take before the peer counts as
 /// `Unverifiable`, well within the handshake's 30 s.
@@ -529,7 +529,7 @@ impl PeerGate {
         let listed: Vec<u64> = verified
             .keys()
             .copied()
-            .filter(|&id| self.theirs.needs_lookup(id))
+            .filter(|&id| self.theirs.lookup(id) == Lookup::Needed)
             .collect();
         let looked_up = if listed.is_empty() {
             BTreeMap::new()
@@ -604,16 +604,16 @@ impl TheirTokens {
             let verified = checker.check(&token).await.ok()?;
             let id = verified.character_id;
             let lapses = map.lapse_of(&verified);
-            let looked_up = if characters.needs_lookup(id) {
-                Some(*map.check(&[id]).await.ok()?.get(&id)?)
-            } else {
-                None
+            let check = match characters.lookup(id) {
+                Lookup::Needed => Some(*map.check(&[id]).await.ok()?.get(&id)?),
+                Lookup::Passing => None,
+                Lookup::NotAdmitted => Some(not_admitted()),
             };
             Some(TokenChecked {
                 id,
                 token,
                 lapses,
-                looked_up,
+                check,
                 started,
             })
         };
