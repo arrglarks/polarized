@@ -386,8 +386,9 @@ async fn presence_is_pushed_only_on_change_and_at_most_once_a_second() {
     }
     tokio::time::sleep(Duration::from_millis(1500)).await;
 
+    // Not how many: a slow machine takes longer over the burst, and may
+    // then push more often.
     let pushes = shell.sink().timed::<topic::Presence>();
-    assert!(pushes.len() <= 2, "{} pushes", pushes.len());
     for pair in pushes.windows(2) {
         let gap = pair[1].0 - pair[0].0;
         assert!(gap >= Duration::from_millis(950), "pushed {gap:?} apart");
