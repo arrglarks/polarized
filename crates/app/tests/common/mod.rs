@@ -131,7 +131,8 @@ pub async fn log_in_with_gate(shell: &Shell<Recorder>, sso: &FakeSso, character:
         .unwrap();
 }
 
-/// Switches `character` on for a gated `map` it passes the policy of.
+/// Switches `character` on for the gated `map`, failing the test if the
+/// switch is refused or needs another step first.
 pub async fn switch_on(shell: &Shell<Recorder>, character: u64, map: &UiMapId) {
     let outcome = shell
         .set_character_switch(CharacterId(character), map.clone(), true)
