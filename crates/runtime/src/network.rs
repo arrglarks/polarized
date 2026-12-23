@@ -1030,7 +1030,7 @@ async fn session(
                     Change::None
                 }
                 Ok(PeerMsg::GateToken { token }) if gated => {
-                    let theirs = theirs.as_ref().expect("gated");
+                    let theirs = theirs.as_mut().expect("gated");
                     // A peer has at most one token per character in flight;
                     // any more are left unchecked.
                     if checking.len() < MAX_GATE_CHARACTERS {

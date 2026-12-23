@@ -32,6 +32,8 @@ const BEE: u64 = 90_000_002;
 const OUTSIDER: u64 = 90_000_003;
 /// BEE's alt, in the allowed corporation.
 const CEE: u64 = 90_000_004;
+/// BEE's other alt, outside the policy.
+const DEE: u64 = 90_000_005;
 
 /// How long the fake SSO's gate tokens last, as EVE SSO's do.
 const TOKEN_LIFETIME: Duration = Duration::from_secs(20 * 60);
@@ -92,6 +94,7 @@ impl FakeEsi {
         esi.set_affiliation(BEE, 98_000_009, Some(ALLIANCE));
         esi.set_affiliation(OUTSIDER, OTHER_CORP, None);
         esi.set_affiliation(CEE, CORP, None);
+        esi.set_affiliation(DEE, OTHER_CORP, None);
         esi
     }
 
@@ -1248,6 +1251,117 @@ async fn a_slow_lookup_of_a_character_switched_on_mid_session_holds_up_nothing_e
     release.add_permits(10);
     wait_until_shown(&map_a, &[BEE, CEE]).await;
     assert!(!lost_a_peer(&mut status_a));
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+/// A and B are connected, B with BEE switched on. B switched CEE on and off
+/// again while A's lookup of CEE hangs, and A has taken the `GateForget`
+/// (#451). The lookup is answered once the semaphore gets permits.
+async fn switched_off_during_its_lookup(
+    network: &MemoryNetwork,
+    dirs: &Dirs,
+) -> (Node, Member, Node, Member, Arc<tokio::sync::Semaphore>) {
+    let (a, map_a, b, map_b) = connected(network, dirs, &[BEE, DEE]).await;
+    let addr_b = address(&map_b).await;
+    assert_eq!(
+        verdicts_of(&map_a, &addr_b),
+        [(BEE, Verdict::Passes), (DEE, Verdict::NotAllowed)]
+    );
+    let release = a.esi.stall_lookups();
+    map_b.set_switch(CEE, true).await.unwrap();
+    eventually("A to look CEE up", || async {
+        a.esi.stalled_lookups() == 1
+    })
+    .await;
+    map_b.set_switch(CEE, false).await.unwrap();
+    // DEE's `GateForget` comes after CEE's, and shows once it is taken.
+    map_b.set_switch(DEE, false).await.unwrap();
+    eventually("A to stop showing DEE", || async {
+        verdicts_of(&map_a, &addr_b) == [(BEE, Verdict::Passes)]
+    })
+    .await;
+    (a, map_a, b, map_b, release)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_character_switched_off_while_it_is_looked_up_does_not_pass() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b, release) = switched_off_during_its_lookup(&network, &dirs).await;
+    map_b.set_presence(vec![online(BEE), online(CEE)]);
+    let addr_b = address(&map_b).await;
+
+    let lookups = a.esi.lookups();
+    release.add_permits(10);
+    eventually("CEE's lookup to be answered", || async {
+        a.esi.lookups() == lookups + 1
+    })
+    .await;
+    // A character checked after it is applied as usual.
+    map_b.set_switch(DEE, true).await.unwrap();
+    eventually("A to show DEE", || async {
+        checks_of(&map_a, &addr_b).contains_key(&DEE)
+    })
+    .await;
+    assert_eq!(
+        verdicts_of(&map_a, &addr_b),
+        [(BEE, Verdict::Passes), (DEE, Verdict::NotAllowed)]
+    );
+    wait_until_shown(&map_a, &[BEE]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_character_switched_off_while_esi_fails_to_look_it_up_is_not_checked_again() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b, release) = switched_off_during_its_lookup(&network, &dirs).await;
+    let addr_b = address(&map_b).await;
+
+    a.esi.set_esi_down(true);
+    release.add_permits(10);
+    eventually("CEE's lookup to fail", || async {
+        a.esi.failed_lookups() == 1
+    })
+    .await;
+    a.esi.set_esi_down(false);
+
+    // Past ESI's retry (5 min).
+    let lookups = a.esi.lookups();
+    tokio::time::sleep(Duration::from_secs(6 * 60)).await;
+    assert_eq!(a.esi.lookups(), lookups, "CEE isn't looked up again");
+    assert_eq!(verdicts_of(&map_a, &addr_b), [(BEE, Verdict::Passes)]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_character_switched_off_and_on_again_while_it_is_looked_up_passes() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b, release) = switched_off_during_its_lookup(&network, &dirs).await;
+    map_b.set_presence(vec![online(BEE), online(CEE)]);
+    let addr_b = address(&map_b).await;
+
+    map_b.set_switch(CEE, true).await.unwrap();
+    eventually("A to look CEE up for its new token", || async {
+        a.esi.stalled_lookups() == 2
+    })
+    .await;
+    release.add_permits(10);
+    // Now, not only when B renews CEE's token minutes later.
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        wait_until_shown(&map_a, &[BEE, CEE]),
+    )
+    .await
+    .expect("the new token is applied");
+    assert_eq!(
+        verdicts_of(&map_a, &addr_b),
+        [(BEE, Verdict::Passes), (CEE, Verdict::Passes)]
+    );
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }

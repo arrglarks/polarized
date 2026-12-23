@@ -29,7 +29,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
 use polarized_core::{AccessPolicy, RoleSnapshots};
@@ -496,6 +496,7 @@ impl PeerGate {
             passing: self.passing,
             lapses,
             retries: BTreeMap::new(),
+            running: Vec::new(),
         };
         (theirs, own)
     }
@@ -589,7 +590,14 @@ pub(crate) struct TheirCharacters {
     /// Characters whose first check came out `Unverifiable` (ESI couldn't
     /// be reached), with their last token and when it is checked again.
     retries: BTreeMap<u64, (String, Instant)>,
+    /// For each check still running or not applied yet, the characters
+    /// switched off since it started.
+    running: Vec<Weak<ForgottenSince>>,
 }
+
+/// The characters a peer switched off since a check started: the check has
+/// no effect on them (#451).
+type ForgottenSince = std::sync::Mutex<BTreeSet<u64>>;
 
 /// What became of a peer's gate characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -622,8 +630,12 @@ impl TheirCharacters {
         (self.remove(&lapsed), lapsed)
     }
 
-    /// The peer switched `character_id` off.
+    /// The peer switched `character_id` off. A check of it that has already
+    /// started won't have any effect.
     pub fn forget(&mut self, character_id: u64) -> Change {
+        for forgotten in self.running.iter().filter_map(Weak::upgrade) {
+            lock(&forgotten).insert(character_id);
+        }
         self.retries.remove(&character_id);
         self.remove(&[character_id])
     }
@@ -677,9 +689,12 @@ impl TheirCharacters {
     /// A character not passing already is looked up (at once, not at the
     /// next re-check).
     pub fn check_token(
-        &self,
+        &mut self,
         token: String,
     ) -> impl std::future::Future<Output = Option<TokenChecked>> + Send + 'static {
+        let forgotten = Arc::new(ForgottenSince::default());
+        self.running.retain(|check| check.strong_count() > 0);
+        self.running.push(Arc::downgrade(&forgotten));
         let checker = self.checker.clone();
         let map = self.map.clone();
         let passing = self.passing.clone();
@@ -693,6 +708,7 @@ impl TheirCharacters {
                     token,
                     lapses,
                     checked: Some(not_admitted()),
+                    forgotten,
                 });
             }
             if lock(&passing).contains(&id) {
@@ -701,6 +717,7 @@ impl TheirCharacters {
                     token,
                     lapses,
                     checked: None,
+                    forgotten,
                 });
             }
             let checked = map.check(&[id]).await.ok()?;
@@ -709,6 +726,7 @@ impl TheirCharacters {
                 token,
                 lapses,
                 checked: Some(*checked.get(&id)?),
+                forgotten,
             })
         };
         async move {
@@ -728,6 +746,9 @@ impl TheirCharacters {
     /// the retry interval later (see [`due_retries`](Self::due_retries)),
     /// as a re-check would be, not only when its token is renewed.
     ///
+    /// The check of a character switched off since it started changes
+    /// nothing.
+    ///
     /// Also returns the check of a character it looked up, pass or fail.
     pub fn apply(&mut self, token: TokenChecked) -> (Change, Option<(u64, Checked)>) {
         let TokenChecked {
@@ -735,7 +756,11 @@ impl TheirCharacters {
             token,
             lapses,
             checked,
+            forgotten,
         } = token;
+        if lock(&forgotten).contains(&id) {
+            return (Change::None, None);
+        }
         self.retries.remove(&id);
         let looked_up = checked.map(|c| (id, c));
         if let Some(c) = checked.filter(|c| c.verdict != Verdict::Passes) {
@@ -775,6 +800,7 @@ pub(crate) struct TokenChecked {
     lapses: Instant,
     /// The character's check, if it wasn't passing already.
     checked: Option<Checked>,
+    forgotten: Arc<ForgottenSince>,
 }
 
 /// This member's gate characters, as a live session in a gated map shows
