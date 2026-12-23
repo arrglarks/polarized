@@ -11,7 +11,8 @@ use polarized_runtime::RecheckTiming;
 use crate::gate::Eve;
 
 /// The installation's data directory, where EVE SSO and ESI are for its
-/// gate characters, and how often its gated maps re-check.
+/// gate characters, how often its gated maps re-check, and where `run`
+/// looks for new versions.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub data_dir: PathBuf,

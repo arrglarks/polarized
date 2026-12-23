@@ -5,10 +5,11 @@
 //! # Use
 //!
 //! An installation has one [`Releases`]. Call [`Releases::poll`] often
-//! (every [`POLL_TICK`] suits): it asks GitHub only when a check is due,
+//! (every [`CHECK_TICK`] suits): it asks GitHub only when a check is due,
 //! [`ReleasesConfig::first_check_after`] after launch, then every
 //! [`CHECK_INTERVAL`], or [`RETRY_INTERVAL`] after a failed one. Due times
-//! are by the wall clock, so time asleep counts.
+//! are by the wall clock, so time asleep counts, and a clock set back doesn't
+//! hold a check up.
 //!
 //! # The request
 //!
@@ -39,7 +40,7 @@ pub const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 3600);
 pub const RETRY_INTERVAL: Duration = Duration::from_secs(3600);
 
 /// How often to call [`Releases::poll`].
-pub const POLL_TICK: Duration = Duration::from_secs(1);
+pub const CHECK_TICK: Duration = Duration::from_secs(1);
 
 /// Where GitHub is, when to ask it first, and what its answer is compared
 /// with.
@@ -135,7 +136,10 @@ impl Releases {
     pub async fn poll(&self, at: SystemTime) -> Checked {
         {
             let mut due = self.due();
-            if at < *due {
+            // Due further off than any check is ever set: the clock was ahead
+            // when it was, and has been set back since.
+            let clock_set_back = *due > at + CHECK_INTERVAL + RETRY_INTERVAL;
+            if at < *due && !clock_set_back {
                 return Checked::NotDue;
             }
             // Until an answer says otherwise.

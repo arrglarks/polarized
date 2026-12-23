@@ -150,7 +150,7 @@ pub async fn set_eve_scout_import(
 #[tauri::command]
 #[specta::specta]
 pub fn open_eve_scout() -> Result<(), CommandError> {
-    open_in_browser(polarized_eve_scout::WEBSITE, "EVE-Scout")
+    open_in_browser(&built_in(polarized_eve_scout::WEBSITE), "EVE-Scout")
 }
 
 /// Switches this installation's check for new versions on or off (#474).
@@ -172,7 +172,7 @@ pub async fn dismiss_new_version(shell: AppShell<'_>, version: String) -> Result
 #[specta::specta]
 pub fn open_release(version: String) -> Result<(), CommandError> {
     let page = polarized_releases::release_page(&args::version(&version)?);
-    open_in_browser(page.as_str(), "The release")
+    open_in_browser(&page, "The release")
 }
 
 /// What the About dialog shows: the version, license and notices.
@@ -186,21 +186,25 @@ pub fn get_about() -> About {
 #[tauri::command]
 #[specta::specta]
 pub fn open_repository() -> Result<(), CommandError> {
-    open_in_browser(about::REPOSITORY, "The repository")
+    open_in_browser(&built_in(about::REPOSITORY), "The repository")
 }
 
 /// Opens Polarized's issue tracker in the system's default browser.
 #[tauri::command]
 #[specta::specta]
 pub fn open_issue_tracker() -> Result<(), CommandError> {
-    open_in_browser(about::ISSUES, "The issue tracker")
+    open_in_browser(&built_in(about::ISSUES), "The issue tracker")
+}
+
+/// One of the app's fixed addresses.
+fn built_in(url: &'static str) -> Url {
+    Url::parse(url).expect("a valid built-in URL")
 }
 
 /// Opens `url`, one of the app's own addresses, in the system's default
 /// browser. `name` is what it is, for the error.
-fn open_in_browser(url: &str, name: &str) -> Result<(), CommandError> {
-    let url = Url::parse(url).expect("a valid built-in URL");
-    SystemBrowser.open(&url).map_err(|e| {
+fn open_in_browser(url: &Url, name: &str) -> Result<(), CommandError> {
+    SystemBrowser.open(url).map_err(|e| {
         CommandError::new(
             ErrorKind::Browser,
             format!("{name} couldn't be opened in your browser: {e}"),

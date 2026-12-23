@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { appTest } from "../lib/harness.js";
-import { assert, createMap, gear, openSettings, waitForNotice } from "../lib/ui.js";
+import { assert, createMap, gear, openSettings, pressesLikeMacWebKit, waitForNotice } from "../lib/ui.js";
 
 const VERSION = JSON.parse(
   readFileSync(new URL("../../crates/app/ui/package.json", import.meta.url), "utf8"),
@@ -71,6 +71,19 @@ appTest(
     app.github.publish("v99.0.1");
     browser = await app.restart();
     await waitForNotice(browser, "Polarized 99.0.1 is out.");
+  },
+  { release: "v99.0.0" },
+);
+
+appTest(
+  "a click that dismisses a new version moves focus on, also with no map",
+  "update-dismiss",
+  async (app, browser) => {
+    const notice = await waitForNotice(browser, NOTICE);
+    await pressesLikeMacWebKit(browser);
+    await (await notice.$("button[aria-label=Dismiss]")).click();
+    await waitForNoNotice(browser);
+    assert.equal(await focused(browser), "main", "focus went to the main area");
   },
   { release: "v99.0.0" },
 );

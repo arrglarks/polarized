@@ -114,6 +114,22 @@ async fn a_failed_check_is_tried_again_after_an_hour() {
 }
 
 #[tokio::test]
+async fn a_clock_set_back_does_not_hold_checks_up() {
+    let github = FakeGitHub::start().await;
+    github.publish("v0.10.0");
+    // The clock is a year ahead at first, then set right.
+    let right = SystemTime::now();
+    let ahead = right + 365 * 24 * HOUR;
+    let releases = Releases::new(github.config("0.10.0"), ahead);
+    assert_eq!(releases.poll(ahead).await, Checked::UpToDate);
+    // A small correction right after a check brings no second one.
+    assert_eq!(releases.poll(ahead - SECOND).await, Checked::NotDue);
+
+    assert_eq!(releases.poll(right).await, Checked::UpToDate);
+    assert_eq!(releases.poll(right + SECOND).await, Checked::NotDue);
+}
+
+#[tokio::test]
 async fn it_can_be_made_due_at_once() {
     let github = FakeGitHub::start().await;
     github.publish("v0.10.0");

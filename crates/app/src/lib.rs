@@ -306,9 +306,9 @@ pub fn run() {
             }
             quit_on_signal(app.handle().clone());
             // Watch the clipboard for scanner pastes, fetch EVE-Scout's
-            // feed and check for new versions. Find out which logins still work, without holding up
-            // the window, then start polling ESI for the characters'
-            // locations.
+            // feed and check for new versions. Find out which logins still
+            // work, without holding up the window, then start polling ESI
+            // for the characters' locations.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let shell = handle.state::<Shell<tauri::AppHandle>>();

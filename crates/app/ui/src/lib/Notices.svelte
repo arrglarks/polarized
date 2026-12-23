@@ -24,24 +24,27 @@
   }
 
   async function dismiss({ id, newVersion }: Shown) {
-    if (newVersion !== undefined) {
-      // Rust remembers it, then takes the notice away through the topic.
-      await run(() => commands.dismissNewVersion(newVersion));
-      return;
-    }
     const item = list?.querySelector<HTMLElement>(`[data-notice="${id}"]`);
     if (item) leaving(item);
+    if (newVersion !== undefined) {
+      // Rust remembers it, then takes the notice away through the topic.
+      if (!(await run(() => commands.dismissNewVersion(newVersion)))) fallback.cancel();
+      return;
+    }
     notices.dismiss(id);
     await tick();
     fallback.settle();
   }
 
-  /** Runs `command`. Its failure is a notice of its own. */
-  async function run(command: () => Promise<unknown>) {
+  /** Runs `command`, and says whether it succeeded. Its failure is a notice
+   * of its own. */
+  async function run(command: () => Promise<unknown>): Promise<boolean> {
     try {
       await command();
+      return true;
     } catch (e) {
       notices.show(errorMessage(e));
+      return false;
     }
   }
 

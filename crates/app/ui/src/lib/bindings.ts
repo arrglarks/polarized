@@ -2142,7 +2142,7 @@ export type UnknownSystem = {
 
 /**
  *  The check for new versions of Polarized, in the [`Installation`] topic.
- *  A topic and not a [`Notice`], so that what a check finds before the UI
+ *  State, not a [`Notice`], so that what a check finds before the UI
  *  listens isn't lost.
  */
 export type Updates = {

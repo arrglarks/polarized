@@ -3,24 +3,34 @@
 
 use std::time::SystemTime;
 
-use polarized_releases::{Checked, POLL_TICK, Releases, ReleasesConfig, Version, release_page};
-
-use crate::log::{self, Level};
+use polarized_releases::{
+    CHECK_TICK, CheckFailure, Checked, Releases, ReleasesConfig, Version, release_page,
+};
 
 /// Checks when due and logs what is worth it, until aborted.
 pub(crate) async fn log_new_versions(config: ReleasesConfig) {
     let mut watch = Watch::new(config, SystemTime::now());
     loop {
-        if let Some((level, line)) = watch.check(SystemTime::now()).await {
-            log::write(level, format_args!("{line}"));
+        match watch.check(SystemTime::now()).await {
+            Some(News::Newer(line)) => warn!("{line}"),
+            Some(News::Failed(failure)) => info!("couldn't check for a new version: {failure}"),
+            None => {}
         }
-        tokio::time::sleep(POLL_TICK).await;
+        tokio::time::sleep(CHECK_TICK).await;
     }
+}
+
+/// What a check found that is worth logging.
+#[derive(Debug, PartialEq, Eq)]
+enum News {
+    /// A newer version is out, in words.
+    Newer(String),
+    Failed(CheckFailure),
 }
 
 struct Watch {
     releases: Releases,
-    /// The newer version last logged.
+    /// The newest version logged.
     logged: Option<Version>,
 }
 
@@ -32,12 +42,16 @@ impl Watch {
         }
     }
 
-    /// The line to log after a check as at `at`, if one was due and there
-    /// is anything to say.
-    async fn check(&mut self, at: SystemTime) -> Option<(Level, String)> {
+    /// What to log after a check as at `at`, if one was due and there is
+    /// anything to say.
+    async fn check(&mut self, at: SystemTime) -> Option<News> {
         match self.releases.poll(at).await {
             Checked::NotDue | Checked::UpToDate => None,
-            Checked::Newer(version) if self.logged.as_ref() == Some(&version) => None,
+            Checked::Newer(version)
+                if (self.logged.as_ref()).is_some_and(|l| version.cmp_precedence(l).is_le()) =>
+            {
+                None
+            }
             Checked::Newer(version) => {
                 let line = format!(
                     "Polarized {version} is out; this is {}. Get it from {}",
@@ -45,12 +59,9 @@ impl Watch {
                     release_page(&version)
                 );
                 self.logged = Some(version);
-                Some((Level::Warn, line))
+                Some(News::Newer(line))
             }
-            Checked::Failed(failure) => Some((
-                Level::Info,
-                format!("couldn't check for a new version: {failure}"),
-            )),
+            Checked::Failed(failure) => Some(News::Failed(failure)),
         }
     }
 }
@@ -71,8 +82,7 @@ mod tests {
 
         assert_eq!(
             watch.check(start).await,
-            Some((
-                Level::Warn,
+            Some(News::Newer(
                 "Polarized 0.11.0 is out; this is 0.10.0. Get it from \
                  https://github.com/arrglarks/polarized/releases/tag/v0.11.0"
                     .into()
@@ -82,19 +92,28 @@ mod tests {
         assert_eq!(github.requests().len(), 2);
 
         github.publish("v0.12.0");
-        let (_, line) = watch.check(start + 2 * CHECK_INTERVAL).await.unwrap();
+        let Some(News::Newer(line)) = watch.check(start + 2 * CHECK_INTERVAL).await else {
+            panic!("0.12.0 wasn't logged");
+        };
         assert!(line.starts_with("Polarized 0.12.0 is out"), "{line}");
+
+        // 0.12.0 is withdrawn: 0.11.0 is the latest again, and was logged.
+        github.publish("v0.11.0");
+        assert_eq!(watch.check(start + 3 * CHECK_INTERVAL).await, None);
+        assert_eq!(github.requests().len(), 4);
     }
 
     #[tokio::test]
-    async fn a_failed_check_is_only_information_and_an_up_to_date_one_is_nothing() {
+    async fn a_failed_check_is_told_apart_and_an_up_to_date_one_says_nothing() {
         let github = FakeGitHub::start().await;
         github.answer(FakeAnswer::Status(403));
         let start = SystemTime::now();
         let mut watch = Watch::new(github.config("0.10.0"), start);
 
-        let (level, _) = watch.check(start).await.unwrap();
-        assert_eq!(level, Level::Info);
+        assert_eq!(
+            watch.check(start).await,
+            Some(News::Failed(CheckFailure::Status(403)))
+        );
 
         github.publish("v0.10.0");
         assert_eq!(watch.check(start + RETRY_INTERVAL).await, None);

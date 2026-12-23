@@ -66,7 +66,7 @@ pub struct Installation {
 }
 
 /// The check for new versions of Polarized, in the [`Installation`] topic.
-/// A topic and not a [`Notice`], so that what a check finds before the UI
+/// State, not a [`Notice`], so that what a check finds before the UI
 /// listens isn't lost.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Type)]
 pub struct Updates {

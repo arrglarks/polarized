@@ -5,9 +5,9 @@
 
 use std::time::SystemTime;
 
-use polarized_releases::{Checked, POLL_TICK, Version};
+use polarized_releases::{Checked, Version};
 
-use super::{Model, Shared, Shell, Sink};
+use super::{Model, POLL_TICK, Shared, Shell, Sink};
 use crate::args;
 use crate::error::CommandError;
 use crate::topic::{NewVersion, Updates};
@@ -42,7 +42,7 @@ impl<S: Sink> Shell<S> {
         if on {
             self.shared.releases.check_now();
         }
-        self.shared.push_updates(|_| {});
+        self.shared.push_updates();
         Ok(())
     }
 
@@ -53,7 +53,7 @@ impl<S: Sink> Shell<S> {
             .installation
             .update_settings(move |s| s.dismissed_version = Some(version.to_string()))
             .await?;
-        self.shared.push_updates(|_| {});
+        self.shared.push_updates();
         Ok(())
     }
 }
@@ -73,14 +73,14 @@ impl<S: Sink> Shared<S> {
                 return;
             }
         };
-        self.push_updates(|model| model.newer = newer);
+        self.model().newer = newer;
+        self.push_updates();
     }
 
-    /// Applies `change`, then pushes the `installation` topic if what it
-    /// says of updates changed.
-    fn push_updates(&self, change: impl FnOnce(&mut Model)) {
+    /// Pushes the `installation` topic if what it says of updates changed:
+    /// by a check, the setting or a dismissal.
+    fn push_updates(&self) {
         let mut model = self.model();
-        change(&mut model);
         let updates = self.updates_topic(&model);
         if model.updates != updates {
             model.updates = updates;
