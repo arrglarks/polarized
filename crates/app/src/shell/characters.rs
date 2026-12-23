@@ -365,6 +365,8 @@ impl<S: Sink> Shell<S> {
             model.gate_logins.remove(&id);
             model.gate_checks.retain(|(_, c), _| *c != id);
             self.shared.push_characters(&model);
+            // A gated map's Network menu shows who this member is shown as.
+            self.sink().emit(&self.shared.peers_topic(&model));
         }
         self.shared.view_changed.notify_one();
         self.shared.presence_may_have_changed();

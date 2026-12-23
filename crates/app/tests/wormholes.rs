@@ -1459,15 +1459,10 @@ async fn the_far_end_of_an_h296_connection_is_an_inferred_k162() {
     assert_eq!(end_chips(far), None, "the chips hide once inferred");
     // Both ends lead into a known system, which gives the class.
     assert_eq!(near.class.as_deref(), Some("C5"));
-    assert!(near.class_given && !near.class_inferred);
     assert_eq!(far.class.as_deref(), Some("C5"));
-    assert!(far.class_given && !far.class_inferred);
-    // The pair's size, given by the H296, at both ends.
-    for w in [near, far] {
-        assert_eq!(w.size, Some(Size::Xl));
-        assert!(w.size_given && !w.size_inferred);
-    }
-    assert_eq!((l.size, l.size_inferred), (Some(Size::Xl), false));
+    // The pair's size, given by the H296.
+    assert_eq!(l.size, Some(Size::Xl));
+    assert!(l.size_given && !l.size_inferred);
     shell.shutdown().await;
 }
 
@@ -1491,10 +1486,6 @@ async fn an_inferred_type_drives_a_connections_size_and_expiry() {
     assert_eq!(c14.class.as_deref(), Some("HS"));
     assert_eq!((l.size, l.size_inferred), (Some(Size::L), true));
     assert!(!l.size_given, "an inferred size can be set by hand");
-    for w in [hs, c14] {
-        assert_eq!((w.size, w.size_inferred), (Some(Size::L), true));
-        assert!(!w.size_given);
-    }
     let estimate = l.estimate.expect("the inferred type gives a lifetime");
     assert_eq!(estimate.expires_at.0, l.first_seen.0 + 16 * HOUR);
     assert_eq!(estimate.eol4h_at.0, l.first_seen.0 + 12 * HOUR);
@@ -1819,11 +1810,9 @@ async fn both_ends_entered_as_k162_warns_that_no_type_fits_at_both_ends() {
     for w in [&l.a_wormhole, &l.b_wormhole] {
         assert_eq!(w.hole_type.as_deref(), Some("K162"), "both stay entered");
         assert!(w.no_type_fits, "under each end's type field");
-        assert_eq!(
-            (w.overridden_class.as_deref(), w.overridden_size),
-            (None, None)
-        );
+        assert_eq!(w.overridden_class, None);
     }
+    assert_eq!(l.overridden_size, None);
     assert!(l.warning, "the map line shows a ⚠");
     assert!(
         row_of(&shell, J135100, "ABC-123").await.warning,
@@ -1946,7 +1935,6 @@ async fn a_hand_set_connection_size_the_hole_type_beats_warns_until_cleared() {
     assert_eq!(l.size, Some(Size::Xl));
     assert_eq!(l.overridden_size, Some(Size::S), "named to clear");
     for w in [&l.a_wormhole, &l.b_wormhole] {
-        assert_eq!(w.overridden_size, Some(Size::S), "the same at both ends");
         assert!(!w.no_type_fits);
     }
     assert!(l.warning);

@@ -2048,9 +2048,8 @@ export type UnknownSystem = {
 	 */
 	class_inferred: boolean,
 	/**
-	 *  Whether `class` is given, by the hole type (or, at a connection's
-	 *  end, the far system), so it can't be set by hand: the panel's class
-	 *  control is disabled.
+	 *  Whether `class` comes from the hole type, so it can't be set by
+	 *  hand: the panel's class control is disabled.
 	 */
 	class_given: boolean,
 	/**  When the signature was first added: the wormhole's first seen. */
@@ -2153,26 +2152,6 @@ export type WormholeLine = {
 	 */
 	class: string | null,
 	/**
-	 *  Whether `class` is inferred, as [`UnknownSystem::class_inferred`].
-	 *  The far system is known, so this is `false` whenever static data
-	 *  knows its class.
-	 */
-	class_inferred: boolean,
-	/**
-	 *  Whether `class` is given, by the far system or the hole type, so it
-	 *  can't be set by hand.
-	 */
-	class_given: boolean,
-	/**  The pair's size, the same at both ends: as [`ConnectionLine::size`]. */
-	size: Size | null,
-	/**  Whether `size` is inferred, as [`ConnectionLine::size_inferred`]. */
-	size_inferred: boolean,
-	/**
-	 *  Whether `size` is given by a hole type, as
-	 *  [`ConnectionLine::size_given`].
-	 */
-	size_given: boolean,
-	/**
 	 *  Whether no pair of hole types fits what is known (#261,
 	 *  contradiction a), such as both ends entered as `K162`: the same at
 	 *  both ends, a warning under each type field. Gaps in static data
@@ -2186,11 +2165,6 @@ export type WormholeLine = {
 	 *  (`set_signature_class` on `sig_id` with `null`). `null` otherwise.
 	 */
 	overridden_class: string | null,
-	/**
-	 *  The pair's overridden hand-set size, the same at both ends: as
-	 *  [`ConnectionLine::overridden_size`].
-	 */
-	overridden_size: Size | null,
 	/**
 	 *  What static data says about the hole type. A K162 has no data of its
 	 *  own, so it shows the other end's lifetime and mass once that end's

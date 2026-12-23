@@ -1491,9 +1491,8 @@ pub struct UnknownSystem {
     /// the default option of the panel's class control, which a member can
     /// still set by hand.
     pub class_inferred: bool,
-    /// Whether `class` is given, by the hole type (or, at a connection's
-    /// end, the far system), so it can't be set by hand: the panel's class
-    /// control is disabled.
+    /// Whether `class` comes from the hole type, so it can't be set by
+    /// hand: the panel's class control is disabled.
     pub class_given: bool,
     /// When the signature was first added: the wormhole's first seen.
     pub first_seen: UtcMillis,
@@ -1741,20 +1740,6 @@ pub struct WormholeLine {
     /// the far system's, which is known. `null` when static data doesn't
     /// know it.
     pub class: Option<String>,
-    /// Whether `class` is inferred, as [`UnknownSystem::class_inferred`].
-    /// The far system is known, so this is `false` whenever static data
-    /// knows its class.
-    pub class_inferred: bool,
-    /// Whether `class` is given, by the far system or the hole type, so it
-    /// can't be set by hand.
-    pub class_given: bool,
-    /// The pair's size, the same at both ends: as [`ConnectionLine::size`].
-    pub size: Option<Size>,
-    /// Whether `size` is inferred, as [`ConnectionLine::size_inferred`].
-    pub size_inferred: bool,
-    /// Whether `size` is given by a hole type, as
-    /// [`ConnectionLine::size_given`].
-    pub size_given: bool,
     /// Whether no pair of hole types fits what is known (#261,
     /// contradiction a), such as both ends entered as `K162`: the same at
     /// both ends, a warning under each type field. Gaps in static data
@@ -1765,9 +1750,6 @@ pub struct WormholeLine {
     /// contradiction b): a warning, with "Clear <class>"
     /// (`set_signature_class` on `sig_id` with `null`). `null` otherwise.
     pub overridden_class: Option<String>,
-    /// The pair's overridden hand-set size, the same at both ends: as
-    /// [`ConnectionLine::overridden_size`].
-    pub overridden_size: Option<Size>,
     /// What static data says about the hole type. A K162 has no data of its
     /// own, so it shows the other end's lifetime and mass once that end's
     /// type is known, entered or inferred (#259), leading to the other end's

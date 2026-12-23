@@ -37,14 +37,8 @@ function end(conflict: boolean): WormholeLine {
     inferred_hole_type: null,
     possible_hole_types: null,
     class: null,
-    class_inferred: false,
-    class_given: false,
-    size: null,
-    size_inferred: false,
-    size_given: false,
     no_type_fits: false,
     overridden_class: null,
-    overridden_size: null,
     conflict,
   };
 }

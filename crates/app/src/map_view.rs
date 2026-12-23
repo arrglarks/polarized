@@ -544,7 +544,6 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
                 far: high,
             },
             low_end,
-            size,
             no_type_fits,
         ),
         b_wormhole: wormhole_line(
@@ -556,7 +555,6 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
                 far: low,
             },
             high_end,
-            size,
             no_type_fits,
         ),
         first_seen: c.first_seen.into(),
@@ -598,9 +596,9 @@ fn connection_narrowing(state: &MapState, c: &Connection) -> Narrowing {
     narrowing
 }
 
-/// A connection's size as its line and both its ends show it (#259): the
-/// pair's, as [`polarized_runtime::connection_size`] gives it, and whether
-/// it is inferred or given by a hole type. Nothing once it is collapsed.
+/// A connection's size as its line shows it (#259): the pair's, as
+/// [`polarized_runtime::connection_size`] gives it, and whether it is
+/// inferred or given by a hole type. Nothing once it is collapsed.
 #[derive(Debug, Clone, Copy, Default)]
 struct PairSize {
     value: Option<Size>,
@@ -753,14 +751,12 @@ struct ConnectionEnd<'a> {
 }
 
 /// The wormhole at end `at` of connection `c`, with what narrowing the pair
-/// infers for it (`end`, #259), the pair's `size`, and whether no type fits
-/// the pair (#261).
+/// infers for it (`end`, #259) and whether no type fits the pair (#261).
 fn wormhole_line(
     state: &MapState,
     c: &Connection,
     at: ConnectionEnd<'_>,
     end: &EndNarrowing,
-    size: PairSize,
     no_type_fits: bool,
 ) -> WormholeLine {
     let ConnectionEnd {
@@ -786,16 +782,8 @@ fn wormhole_line(
         inferred_hole_type: end.inferred.as_ref().map(HoleType::to_string),
         possible_hole_types: possible_hole_types(w.hole_type.as_ref(), end),
         class: end.class.map(|c| c.value.short_name()),
-        class_inferred: end
-            .class
-            .is_some_and(|c| c.provenance == Provenance::Inferred),
-        class_given: end.class.is_some_and(|c| c.provenance == Provenance::Given),
-        size: size.value,
-        size_inferred: size.inferred,
-        size_given: size.given,
         no_type_fits,
         overridden_class: end.overridden_class.map(TargetClass::short_name),
-        overridden_size: size.overridden,
         details,
         claimable: unknown_systems(state)
             .filter(|sig| sig.system_id == system)
