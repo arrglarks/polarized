@@ -3501,7 +3501,7 @@ async fn gate_messages_and_signed_snapshots_count_towards_the_message_cap() {
         peer.send_msg(&nobody).await;
         peer.send_msg(&nothing).await;
     }
-    peer.send(vec![online(BEE)]).await;
+    peer.send_presence(vec![online(BEE)]).await;
     wait_until_shown(&map_a, &[BEE]).await;
     // The 81st message after a burst of 100, at 20 a second.
     let took = started.elapsed().as_millis();

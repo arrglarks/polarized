@@ -9,19 +9,20 @@ use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 use tokio::time::Instant;
 
 /// A session closes after this long without a byte from its peer: two
-/// missed heartbeats plus 30 s, as when its presence goes stale. Time in
+/// missed heartbeats plus 30 s, the same as
+/// [`PRESENCE_STALE_AFTER`](crate::PRESENCE_STALE_AFTER). Time in
 /// which the session isn't reading, to slow the peer down, doesn't count.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(150);
 
 /// A peer's stream that remembers when bytes last arrived on it, whole
 /// messages or not: a big one can take minutes over Tor, and hold up the
 /// heartbeats behind it.
-pub(crate) struct Heard<R> {
+pub(crate) struct IdleReader<R> {
     inner: R,
     at: Instant,
 }
 
-impl<R> Heard<R> {
+impl<R> IdleReader<R> {
     /// The peer counts as heard from now.
     pub fn new(inner: R) -> Self {
         Self {
@@ -37,7 +38,7 @@ impl<R> Heard<R> {
     }
 }
 
-impl<R: AsyncRead + Unpin> Heard<R> {
+impl<R: AsyncRead + Unpin> IdleReader<R> {
     /// Drops whatever still arrives, until the session is to close: the
     /// peer has hung up, or has been silent for too long.
     pub async fn until_silent(&mut self, reading_since: Instant) {
@@ -52,7 +53,7 @@ impl<R: AsyncRead + Unpin> Heard<R> {
     }
 }
 
-impl<R: AsyncRead + Unpin> AsyncRead for Heard<R> {
+impl<R: AsyncRead + Unpin> AsyncRead for IdleReader<R> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,

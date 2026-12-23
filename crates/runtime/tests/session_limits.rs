@@ -20,12 +20,12 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 /// A hand-driven peer's own copy of the map, to make sync messages with.
-struct Copy {
+struct MapCopy {
     doc: MapDocument,
     sync: PeerSyncState,
 }
 
-impl Copy {
+impl MapCopy {
     /// Syncs `peer` with `member` until it holds the whole map.
     async fn sync(peer: &mut FakePeer, member: &Member) -> Self {
         let id = DocumentId {
@@ -40,13 +40,18 @@ impl Copy {
             if let Some(bytes) = copy.doc.generate_sync_message(&mut copy.sync) {
                 peer.send_msg(&PeerMsg::Sync(bytes)).await;
             }
-            if let PeerMsg::Sync(bytes) = peer.reader.read().await.unwrap() {
-                copy.doc
-                    .receive_sync_message(&mut copy.sync, &bytes)
-                    .unwrap();
-            }
+            copy.receive(peer).await;
         }
         copy
+    }
+
+    /// Takes in the next message to `peer`, if it is a sync message.
+    async fn receive(&mut self, peer: &mut FakePeer) {
+        if let PeerMsg::Sync(bytes) = peer.reader.read().await.unwrap() {
+            self.doc
+                .receive_sync_message(&mut self.sync, &bytes)
+                .unwrap();
+        }
     }
 
     /// Adds system `id`, and returns the sync message that brings it.
@@ -72,7 +77,7 @@ async fn an_edit_does_not_wait_behind_a_flood_of_a_peers_sync_messages() {
     let dirs = Dirs::new();
     let (a, map_a) = lone_member(&network, &dirs).await;
     let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
-    let mut copy = Copy::sync(&mut peer, &map_a).await;
+    let mut copy = MapCopy::sync(&mut peer, &map_a).await;
     let mut status = map_a.status();
 
     for i in 0..60 {
@@ -104,7 +109,7 @@ async fn a_burst_over_the_cap_is_delayed_and_both_members_still_get_the_same_map
     let dirs = Dirs::new();
     let (a, map_a) = lone_member(&network, &dirs).await;
     let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
-    let mut copy = Copy::sync(&mut peer, &map_a).await;
+    let mut copy = MapCopy::sync(&mut peer, &map_a).await;
     // Whatever syncing took of the burst is back by then.
     tokio::time::sleep(Duration::from_secs(10)).await;
 
@@ -132,13 +137,28 @@ async fn a_burst_over_the_cap_is_delayed_and_both_members_still_get_the_same_map
         .systems
         .contains_key(&SystemId(31000002))
     {
-        if let PeerMsg::Sync(bytes) = peer.reader.read().await.unwrap() {
-            copy.doc
-                .receive_sync_message(&mut copy.sync, &bytes)
-                .unwrap();
-        }
+        copy.receive(&mut peer).await;
     }
     assert_eq!(copy.doc.state().unwrap(), map_a.state().await.unwrap());
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_slowed_down_peer_sent_before_it_hung_up_still_arrives() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = lone_member(&network, &dirs).await;
+    let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
+    let mut copy = MapCopy::sync(&mut peer, &map_a).await;
+
+    // More than the burst and 5 s at the cap.
+    for i in 0..300 {
+        peer.send_msg(&copy.add_system(31000100 + i)).await;
+    }
+    let addr = peer.addr.clone();
+    drop(peer);
+    wait_for_peer(&map_a, &addr, Kind::Unreachable).await;
+    assert_eq!(systems(&map_a).await.len(), 301);
     a.installation.shutdown().await.unwrap();
 }
 
@@ -148,7 +168,7 @@ async fn a_session_with_a_silent_peer_closes_after_150_seconds_and_the_peer_is_r
     let dirs = Dirs::new();
     let (a, map_a) = lone_member(&network, &dirs).await;
     let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
-    peer.send(Vec::new()).await;
+    peer.send_presence(Vec::new()).await;
     wait_for_peer(&map_a, &peer.addr, Kind::Connected).await;
     let heard = Instant::now();
 
@@ -196,7 +216,7 @@ async fn a_sync_message_that_takes_minutes_to_arrive_keeps_the_session_open() {
     let dirs = Dirs::new();
     let (a, map_a) = lone_member(&network, &dirs).await;
     let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
-    let mut copy = Copy::sync(&mut peer, &map_a).await;
+    let mut copy = MapCopy::sync(&mut peer, &map_a).await;
 
     // A few bytes every 100 s, and no heartbeats in between.
     let mut frame = Vec::new();
@@ -228,7 +248,7 @@ async fn slowing_a_peer_down_does_not_count_as_its_silence() {
     // come well before it has taken all of these.
     let sent = Instant::now();
     for _ in 0..4_100 {
-        peer.send(Vec::new()).await;
+        peer.send_presence(Vec::new()).await;
     }
     // A burst of 100, then 4000 at 20 a second.
     let taken = sent + Duration::from_secs(200);

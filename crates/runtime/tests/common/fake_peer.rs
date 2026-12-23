@@ -86,7 +86,7 @@ impl FakePeer {
         }
     }
 
-    pub async fn send(&mut self, characters: Vec<CharacterPresence>) {
+    pub async fn send_presence(&mut self, characters: Vec<CharacterPresence>) {
         self.seq += 1;
         let msg = PeerMsg::Presence(PresenceSnapshot {
             seq: self.seq,

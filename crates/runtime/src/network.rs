@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use polarized_core::{MapId, RoleSnapshots};
@@ -26,7 +27,7 @@ use tokio::time::Instant;
 use crate::affiliation::{Checked, Verdict};
 use crate::dropped::{self, Contact};
 use crate::gate::{MAX_GATE_CHECKS, MapGate, Outgoing, OwnCharacters, PeerGate, Rechecked};
-use crate::idle::Heard;
+use crate::idle::IdleReader;
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
 use crate::pace::Pace;
 use crate::peer_characters::{Answer, CheckStarted, Dropped, Gone, PeerCharacters, TokenChecked};
@@ -794,7 +795,7 @@ async fn changed<T>(watch: &mut Option<watch::Receiver<T>>) -> Result<(), watch:
 }
 
 /// Waits for `future`'s result; never, without one.
-async fn done<T>(future: &mut Option<BoxFuture<'_, T>>) -> T {
+async fn finished<T>(future: &mut Option<BoxFuture<'_, T>>) -> T {
     match future {
         Some(future) => future.await,
         None => std::future::pending().await,
@@ -946,7 +947,10 @@ async fn session(
     let owner = member.owner_key();
     let (theirs, mut ours) = gate.map(|g| g.into_session()).unzip();
     let (reader, mut writer) = tokio::io::split(stream);
-    let mut reader = FrameReader::new(Heard::new(reader));
+    let mut reader = FrameReader::new(IdleReader::new(reader));
+    // Set once a write has failed: the peer is gone, so what it sent before
+    // is read without slowing it down.
+    let hung_up = AtomicBool::new(false);
     let read = async {
         let mut admission = Admission::default();
         // The peer's last snapshot, sent again to the network task when
@@ -975,7 +979,7 @@ async fn session(
         let mut checking: JoinSet<Option<TokenChecked>> = JoinSet::new();
         // The actor's work on the last message, if it needs any: nothing
         // more is read until it is done, so a peer has at most one message
-        // in the actor's queue, which the user's own edits share. `false`
+        // in the actor's queue, which this member's own edits share. `false`
         // if the actor has stopped.
         let mut handling: Option<BoxFuture<'_, bool>> = None;
         let mut pace = Pace::default();
@@ -984,7 +988,9 @@ async fn session(
         loop {
             // Slows a peer down that sends too fast. Only reading waits: the
             // rest of the session carries on.
-            let wait = pace.wait_until();
+            let wait = pace
+                .wait_until()
+                .filter(|_| !hung_up.load(Ordering::Relaxed));
             let reading = handling.is_none() && wait.is_none();
             // Silence counts from the last bytes, or from when reading went
             // on after a wait: the peer may have sent some meanwhile.
@@ -999,15 +1005,25 @@ async fn session(
                 }
                 () = sleep_until(wait) => continue,
                 () = sleep_until(idle_at) => {
-                    let since = reading_since.expect("only idle while reading");
-                    if reader.get_ref().idle_at(since) > Instant::now() {
-                        // Part of a message has arrived meanwhile.
-                        continue;
+                    // Bytes may have arrived in the same instant.
+                    match tokio::time::timeout(Duration::ZERO, reader.read()).await {
+                        Ok(msg) => {
+                            pace.took_one();
+                            msg
+                        }
+                        Err(_) => {
+                            let since = reading_since.expect("only idle while reading");
+                            if reader.get_ref().idle_at(since) > Instant::now() {
+                                // Part of a message has arrived meanwhile.
+                                continue;
+                            }
+                            // No goodbye: a write to a dead connection
+                            // could hang.
+                            return None;
+                        }
                     }
-                    // No goodbye: a write to a dead connection could hang.
-                    return None;
                 }
-                running = done(&mut handling) => {
+                running = finished(&mut handling) => {
                     if !running {
                         return None;
                     }
@@ -1039,7 +1055,13 @@ async fn session(
                         // Nothing more is taken from it while it is told.
                         let (mut unread, _) = reader.into_parts();
                         let since = reading_since.unwrap_or_else(Instant::now);
-                        unread.until_silent(since).await;
+                        // (The last message it took is still seen through.)
+                        let handled = async {
+                            if let Some(handling) = handling {
+                                handling.await;
+                            }
+                        };
+                        tokio::join!(unread.until_silent(since), handled);
                         return None;
                     }
                     continue;
@@ -1224,6 +1246,7 @@ async fn session(
             // drops this member sends the new ACL and its `GateDrop`, then
             // hangs up, and a write meanwhile mustn't lose them (ADR 0018).
             End::HungUp => {
+                hung_up.store(true, Ordering::Relaxed);
                 let refusal = tokio::time::timeout(LAST_WORDS_TIMEOUT, &mut read).await;
                 refusal.ok().flatten()
             }
