@@ -394,6 +394,19 @@ export async function waitForNotice(browser, text, timeout = 10000) {
   return notice;
 }
 
+/**
+ * Keeps the undo toast from running out, as the pointer over it does. Focus
+ * in it would too, but only until the test uses another control: then the
+ * countdown goes on with the time that was left, and on a slow machine it
+ * runs out (#479). Hold it again now and then, in case the real pointer
+ * crosses the toast and ends the hold.
+ */
+export function holdToast(browser) {
+  return browser.execute(() => {
+    document.querySelector(".toast").dispatchEvent(new MouseEvent("mouseenter"));
+  });
+}
+
 /** Waits for `element`'s text to match `pattern`, and returns the text. */
 export async function waitForText(browser, element, pattern, timeout = 10000) {
   let last = "";

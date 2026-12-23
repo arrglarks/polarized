@@ -13,6 +13,7 @@ import {
   cutOff,
   fitView,
   gear,
+  holdToast,
   openSettings,
   overlap,
   panel,
@@ -260,13 +261,14 @@ appTest("a left panel narrowed by a smaller window doesn't move the cards", "pan
   });
 });
 
-/** Raises a prompt, a notice and the undo toast in a map with Jita open. */
+/** Raises a prompt, a notice and the undo toast, held, in a map with Jita open. */
 async function raiseAll(browser) {
   await paste(browser, FULL_SCAN);
   await (await browser.$("section.prompt")).waitForDisplayed();
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   await (await (await signatureRow(browser, "DEF-456")).$("button[aria-label='Remove DEF-456']")).click();
   await waitForText(browser, await browser.$(".toast"), /Deleted signature DEF-456/);
+  await holdToast(browser);
   await push(browser, "notice", { kind: "BackgroundFailure", message: "A stand-in problem" });
   await waitForNotice(browser, "A stand-in problem");
 }
@@ -286,21 +288,19 @@ appTest("prompts, notices and the toast stack in each corner, clear of the rest"
     await searchAndPick(browser, "Connect to a system", "J214534", await panel(browser));
     await waitForCard(browser, J214534);
     await raiseAll(browser);
-    // Held, so it doesn't run out.
-    await browser.execute(() => document.querySelector(".toast button").focus());
 
     await push(browser, "active-map-view", await withDeadEnds(browser, JITA, J214534));
     const group = await browser.$(".svelte-flow__node-deadEnds");
     await group.waitForDisplayed();
     await browser.execute((el) => el.dispatchEvent(new MouseEvent("click", { bubbles: true })), group);
     await (await browser.$(".folds button")).waitForDisplayed();
-    await browser.execute(() => document.querySelector(".toast button").focus());
+    await holdToast(browser);
 
     for (const side of ["Right", "Left"]) {
       for (const corner of CORNERS) {
         await pickSetting(browser, "Side panel", side);
         await pickSetting(browser, "Notifications", corner);
-        await browser.execute(() => document.querySelector(".toast button").focus());
+        await holdToast(browser);
         await browser.pause(150);
         const name = `${corner} with the panel ${side}`;
         const [prompt, notice, toast, aside, controls, folds, map] = await boxes(
@@ -348,7 +348,7 @@ appTest("prompts, notices and the toast stack in each corner, clear of the rest"
     // Rust's push after that has no dead ends.
     await push(browser, "active-map-view", await withDeadEnds(browser, JITA, J214534));
     await (await browser.$(".folds button")).waitForDisplayed();
-    await browser.execute(() => document.querySelector(".toast button").focus());
+    await holdToast(browser);
     await browser.setWindowSize(960, 800);
     await browser.waitUntil(async () => (await browser.execute(() => innerWidth)) === 960);
     await browser.pause(150);
@@ -538,7 +538,7 @@ appTest("at 200% in the smallest window, every arrangement is in reach", "arrang
     await group.waitForDisplayed();
     await browser.execute((el) => el.dispatchEvent(new MouseEvent("click", { bubbles: true })), group);
     await (await browser.$(".folds button")).waitForDisplayed();
-    await browser.execute(() => document.querySelector(".toast button").focus());
+    await holdToast(browser);
     await setTextSize(browser, 200);
     const resize = async (width, height) => {
       await browser.setWindowSize(width, height);
@@ -557,7 +557,7 @@ appTest("at 200% in the smallest window, every arrangement is in reach", "arrang
           await pickSetting(browser, "Side panel", side);
           await pickSetting(browser, "Notifications", corner);
           await resize(640, 480);
-          await browser.execute(() => document.querySelector(".toast button").focus());
+          await holdToast(browser);
           await browser.pause(150);
           const name = `${direction}, ${side}, ${corner}`;
           await app.shot(name.replace(/[ ,]+/g, "-"));
