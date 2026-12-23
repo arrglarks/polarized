@@ -70,6 +70,7 @@ pub async fn open(
         data_dir,
         eve,
         recheck,
+        releases: _,
     } = config;
     let poller = Arc::new(Poller::new(eve.esi.clone()));
     let (services, slot) = EsiGate::new(&eve.sso, poller, *recheck);

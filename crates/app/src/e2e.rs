@@ -16,6 +16,8 @@
 //!   and their peers' every `<secs>` seconds, asking the fake ESI each
 //!   time, and retry a re-check that couldn't reach it as often, instead
 //!   of hourly ([`RecheckTiming::Every`]).
+//! - `--e2e-github <url>`: check for new versions there, at once on launch,
+//!   instead of on GitHub. Without it the check goes to a closed local port.
 //!
 //! EVE-Scout's feed is never fetched from the live API: it points at a
 //! closed local port, so the Network menu says it wasn't reached.
@@ -30,6 +32,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use polarized_net_arti::TorStatus;
+use polarized_releases::ReleasesConfig;
 use polarized_runtime::RecheckTiming;
 
 use polarized_esi::fake::{HttpBrowser, MemoryKeychain, esi_config_at, sso_config_at};
@@ -39,13 +42,24 @@ use crate::{Login, Network};
 #[cfg(not(debug_assertions))]
 compile_error!("the `e2e` feature is for end-to-end tests of debug builds only");
 
-/// EVE-Scout's feed at a local port nothing listens on, so no end-to-end
-/// test calls the live API.
+/// A local port nothing listens on.
+fn nowhere() -> url::Url {
+    url::Url::parse("http://127.0.0.1:9/").expect("a valid URL")
+}
+
+/// EVE-Scout's feed at [`nowhere`], so no end-to-end test calls the live
+/// API.
 pub fn eve_scout() -> polarized_eve_scout::EveScoutConfig {
     polarized_eve_scout::EveScoutConfig {
-        base_url: url::Url::parse("http://127.0.0.1:9/").expect("a valid URL"),
+        base_url: nowhere(),
         timeout: Duration::from_secs(5),
     }
+}
+
+/// The URL given to `option`.
+fn url_after(option: &str, value: Option<String>) -> url::Url {
+    let value = value.unwrap_or_default();
+    url::Url::parse(&value).unwrap_or_else(|e| panic!("{option} {value:?}: {e}"))
 }
 
 /// What the command line asked to override.
@@ -55,6 +69,7 @@ pub struct Overrides {
     pub fake_eve: Option<url::Url>,
     pub network: Option<PathBuf>,
     pub recheck_after: Option<Duration>,
+    pub github: Option<url::Url>,
 }
 
 impl Overrides {
@@ -67,12 +82,8 @@ impl Overrides {
             match arg.as_str() {
                 "--e2e-data-dir" => overrides.data_dir = args.next().map(PathBuf::from),
                 "--e2e-network" => overrides.network = args.next().map(PathBuf::from),
-                "--e2e-fake-eve" => {
-                    let value = args.next().unwrap_or_default();
-                    let url = url::Url::parse(&value)
-                        .unwrap_or_else(|e| panic!("--e2e-fake-eve {value:?}: {e}"));
-                    overrides.fake_eve = Some(url);
-                }
+                "--e2e-fake-eve" => overrides.fake_eve = Some(url_after(&arg, args.next())),
+                "--e2e-github" => overrides.github = Some(url_after(&arg, args.next())),
                 "--e2e-recheck-after" => {
                     let value = args.next().unwrap_or_default();
                     let secs: u64 =
@@ -106,6 +117,17 @@ impl Overrides {
     pub fn recheck(&self) -> RecheckTiming {
         self.recheck_after
             .map_or(RecheckTiming::Standard, RecheckTiming::Every)
+    }
+
+    /// Where to look for new versions: the fake GitHub, if one was given,
+    /// and never the real one.
+    pub fn releases(&self) -> ReleasesConfig {
+        ReleasesConfig {
+            base_url: self.github.clone().unwrap_or_else(nowhere),
+            timeout: Duration::from_secs(5),
+            first_check_after: Duration::ZERO,
+            ..ReleasesConfig::github()
+        }
     }
 
     /// The local test network, if one was given, with Tor shown as ready.

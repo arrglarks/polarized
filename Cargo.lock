@@ -4722,6 +4722,7 @@ dependencies = [
  "polarized-gate",
  "polarized-net",
  "polarized-net-arti",
+ "polarized-releases",
  "polarized-runtime",
  "polarized-sde",
  "serde",
@@ -4811,6 +4812,7 @@ dependencies = [
  "polarized-gate",
  "polarized-net",
  "polarized-net-arti",
+ "polarized-releases",
  "polarized-runtime",
  "serde",
  "serde_json",
@@ -4852,6 +4854,20 @@ dependencies = [
  "tor-keymgr",
  "tor-proto",
  "tor-rtcompat",
+]
+
+[[package]]
+name = "polarized-releases"
+version = "0.10.0"
+dependencies = [
+ "polarized-esi",
+ "polarized-releases",
+ "reqwest",
+ "semver",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]

@@ -87,7 +87,10 @@
       subscribe(
         events.installation,
         commands.getInstallation,
-        (v) => (installation = v),
+        (v) => {
+          installation = v;
+          notices.announce(v.updates.new_version);
+        },
         failed,
       ),
       subscribe(events.maps, commands.getMaps, (v) => (maps = v), failed),
@@ -153,7 +156,13 @@
         onError={failed}
       />
       <CharactersMenu onError={failed} />
-      <div class="settings"><SettingsMenu onOpenAbout={(from) => openDialog("about", from)} /></div>
+      <div class="settings">
+        <SettingsMenu
+          updateCheck={installation.updates.check}
+          onError={failed}
+          onOpenAbout={(from) => openDialog("about", from)}
+        />
+      </div>
     </header>
     {#if maps.maps.length === 0}
       <main class="empty" tabindex="-1" bind:this={emptyState}>

@@ -10,6 +10,7 @@ use polarized_core::System;
 use polarized_headless::Config;
 use polarized_headless::control::{self, Request};
 use polarized_headless::gate::Eve;
+use polarized_releases::fake::FakeGitHub;
 use polarized_runtime::{
     Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, Status, SystemId,
     Timestamp,
@@ -93,6 +94,29 @@ impl Headless {
         self.task.await.unwrap().unwrap();
         start.elapsed()
     }
+}
+
+#[tokio::test]
+async fn it_checks_for_new_versions_while_it_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let github = FakeGitHub::start().await;
+    github.publish("v99.0.0");
+    let mut config = Config::new(tmp.path(), Eve::from_env());
+    config.releases = Some(github.config("0.10.0"));
+    let (stop, stopped) = oneshot::channel::<()>();
+    let task = tokio::spawn(polarized_headless::run(
+        config,
+        MemoryNetwork::new().transport(),
+        None,
+        async move {
+            let _ = stopped.await;
+        },
+    ));
+
+    eventually("a check", || async { !github.requests().is_empty() }).await;
+
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
 }
 
 /// The peer of `member` other than `not`: the headless member's address,

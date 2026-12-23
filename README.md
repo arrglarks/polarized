@@ -65,6 +65,7 @@ The build creates installers for your platform under `target/release/bundle/`: `
 - Polarized keeps its data in the OS's app data directory under `io.github.arrglarks.polarized`. On Linux that's `~/.local/share/io.github.arrglarks.polarized`, on macOS `~/Library/Application Support/io.github.arrglarks.polarized`, and on Windows `%APPDATA%\io.github.arrglarks.polarized`.
 - Logging in a character opens EVE SSO in your default browser, which then redirects to `http://localhost:52746/callback`. No other program can be using port 52746 during a login.
 - On Linux, logins are kept in the Secret Service, so a provider such as GNOME Keyring, KWallet, or KeePassXC (with Secret Service integration enabled) has to be running and unlocked. Desktops like GNOME and KDE start one; tiling window managers such as Hyprland, Sway and i3 usually don't. To check for one, run `busctl --user list | grep org.freedesktop.secrets`. If nothing is listed, logging in fails and the character isn't logged in. Start a provider, then log in again; you don't need to restart Polarized.
+- Polarized asks GitHub shortly after it starts, and then once a day, whether a new version is out, and shows a message with a link to it. It doesn't download anything. The request goes straight to GitHub, not over Tor, so GitHub sees your IP address and the version you run, and nothing about your maps or characters. To switch it off, untick **Check for new versions** in Settings.
 - To use your own EVE developer application instead of Polarized's registered one, set `POLARIZED_SSO_CLIENT_ID` when you build or run the app. The application needs the callback URL above and the location scopes.
 
 ## Running an always-on member
@@ -103,6 +104,8 @@ journalctl -u polarized-headless -f
 ```
 
 The log shows Tor's bootstrap progress, each peer's state changes, syncs, and peers that refuse to sync, with the reason. On gated maps it also shows each gate token sent to peers, peers refused or dropped with why, and the box's own character switched off when a new ACL, or a re-check of the access policy, takes it off a map. On SIGTERM (`systemctl stop`) it compacts every map and says goodbye to its peers within about 5 seconds.
+
+It also asks GitHub once a day whether a new version is out, and logs a warning with a link when there is one. As in the app, the request doesn't go over Tor, so GitHub sees the box's IP address and the version it runs. To switch it off, add `--no-update-check` to `run` in the unit's `ExecStart=`.
 
 ### Join maps and make invites
 
@@ -153,7 +156,7 @@ Use a character in a corporation or alliance the map allows, and ask a manager t
 
 ## Crate layout
 
-The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-scout`, `app` and `headless` exist so far.
+The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-scout`, `releases`, `app` and `headless` exist so far.
 
 | Crate | Milestone | Owns | Depends on |
 |---|---|---|---|
@@ -164,9 +167,10 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `runtime` | M1 | An `Installation` with one `Member` actor per map (ADR 0007). | `core`, `store`, `net` |
 | `esi` | M1 | SSO, tokens, location polling. | — |
 | `gate` | M3 | The runtime's gate services over ESI and EVE SSO (ADR 0014), shared by `app` and `headless`. | `runtime`, `esi` |
-| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `sde` |
+| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `releases`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
-| `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `esi` |
+| `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `releases`, `esi` |
+| `releases` | M3 | The check for new versions on GitHub, shared by `app` and `headless`. | `esi` |
 
 ## License
 

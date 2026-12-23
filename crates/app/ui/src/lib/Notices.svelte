@@ -4,8 +4,10 @@
   // the undo toast, or in a corner of the window when no map shows. Its container
   // positions it.
   import { tick } from "svelte";
+  import { commands } from "./bindings";
+  import { errorMessage } from "./errors";
   import { canvas, FocusFallback } from "./focusFallback";
-  import { notices } from "./noticeList.svelte";
+  import { notices, type Shown } from "./noticeList.svelte";
 
   let list = $state<HTMLUListElement>();
   const fallback = new FocusFallback();
@@ -13,7 +15,7 @@
   /** Plans where focus goes if `item` has it as it leaves (rule 21): the
    * next notice's ×, the previous one's, or else the canvas. */
   function leaving(item: HTMLElement) {
-    const dismissOf = (li: Element | null) => li?.querySelector<HTMLElement>("button") ?? null;
+    const dismissOf = (li: Element | null) => li?.querySelector<HTMLElement>("button.icon") ?? null;
     fallback.leaving(item, {
       next: dismissOf(item.nextElementSibling),
       previous: dismissOf(item.previousElementSibling),
@@ -21,7 +23,12 @@
     });
   }
 
-  async function dismiss(id: number) {
+  async function dismiss({ id, newVersion }: Shown) {
+    if (newVersion !== undefined) {
+      // Rust remembers it, then takes the notice away through the topic.
+      await run(() => commands.dismissNewVersion(newVersion));
+      return;
+    }
     const item = list?.querySelector<HTMLElement>(`[data-notice="${id}"]`);
     if (item) leaving(item);
     notices.dismiss(id);
@@ -29,7 +36,17 @@
     fallback.settle();
   }
 
-  // Good news goes by itself: if it had focus, focus moves on too.
+  /** Runs `command`. Its failure is a notice of its own. */
+  async function run(command: () => Promise<unknown>) {
+    try {
+      await command();
+    } catch (e) {
+      notices.show(errorMessage(e));
+    }
+  }
+
+  // Good news goes by itself, and a new version when Rust says so: if it had
+  // focus, focus moves on too.
   $effect.pre(() => {
     void notices.shown;
     const active = document.activeElement;
@@ -45,8 +62,16 @@
 <ul class="notices" aria-live="polite" bind:this={list}>
   {#each notices.shown as notice (notice.id)}
     <li class:info={notice.info} data-notice={notice.id}>
-      <span>{notice.text}</span>
-      <button class="icon" onclick={() => dismiss(notice.id)} aria-label="Dismiss">×</button>
+      <span>
+        {notice.text}
+        {#if notice.newVersion !== undefined}
+          {@const version = notice.newVersion}
+          <button class="link" onclick={() => run(() => commands.openRelease(version))}>
+            View release
+          </button>
+        {/if}
+      </span>
+      <button class="icon" onclick={() => dismiss(notice)} aria-label="Dismiss">×</button>
     </li>
   {/each}
 </ul>
