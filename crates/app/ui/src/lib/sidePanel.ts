@@ -1,6 +1,7 @@
-// The side panels' rules for closing and swapping (ADR 0016 rules 5, 6,
-// 16, 17; spec #316 §11.2, §11.3): a field being edited commits before a
-// panel closes or swaps, and nothing typed is dropped.
+// The side panels' rules for closing and swapping (ADR 0016 rules 5, 16,
+// 17; spec #316 §11.2, §11.3): a field being edited commits before a panel
+// closes or swaps, and nothing typed is dropped. Which panel is open is in
+// `openPanel.svelte.ts`.
 
 import { ClosingHooks, provideClosingSurface } from "./closingSurface";
 import { isUnhandledEsc, type HandledKey, type KeyPress } from "./keys";
@@ -14,27 +15,6 @@ import { markHandled } from "./shortcuts";
 export function closesPanel(event: KeyPress): boolean {
   if (!isUnhandledEsc(event) || event.isComposing) return false;
   return !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey);
-}
-
-/**
- * The system whose panel shows. It is the selected one, except while a
- * field in the shown panel is being edited: a jump moves the selection at
- * once, but the panel waits to swap until the edit commits or is cancelled
- * (rule 6). A panel whose system has left the view holds nothing.
- */
-export function shownSystem({
-  shown,
-  selected,
-  editing,
-  present,
-}: {
-  shown: number | null;
-  selected: number | null;
-  editing: boolean;
-  present: readonly number[];
-}): number | null {
-  const holds = editing && shown !== null && present.includes(shown);
-  return holds ? shown : selected;
 }
 
 /** A side panel, as its map view holds it. */

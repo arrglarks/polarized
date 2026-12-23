@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { closesOnEsc, closesPanel, reportingRun, shownSystem } from "./sidePanel";
+import { closesOnEsc, closesPanel, reportingRun } from "./sidePanel";
 
 /** A key press as the panel reads it. */
 function key(name: string, more: Partial<KeyboardEvent> = {}) {
@@ -28,23 +28,6 @@ describe("closesPanel", () => {
     expect(closesPanel(key("Enter"))).toBe(false);
     expect(closesPanel(key("Escape", { shiftKey: true }))).toBe(false);
     expect(closesPanel(key("Escape", { isComposing: true }))).toBe(false);
-  });
-});
-
-describe("shownSystem", () => {
-  const present = [1, 2];
-
-  test("the panel shows the selected system", () => {
-    expect(shownSystem({ shown: 1, selected: 2, editing: false, present })).toBe(2);
-    expect(shownSystem({ shown: 1, selected: null, editing: false, present })).toBe(null);
-  });
-
-  test("while a field is being edited, a jump leaves the panel where it is", () => {
-    expect(shownSystem({ shown: 1, selected: 2, editing: true, present })).toBe(1);
-  });
-
-  test("a panel whose system has left the view holds nothing", () => {
-    expect(shownSystem({ shown: 3, selected: 2, editing: true, present })).toBe(2);
   });
 });
 
