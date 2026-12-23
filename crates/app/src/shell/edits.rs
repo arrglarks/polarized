@@ -57,9 +57,7 @@ impl<S: Sink> Shell<S> {
         }
         let mut model = self.model();
         self.shared.deselect(&mut model, &member, system);
-        if model.active == Some(member.map_id()) {
-            self.shared.view_changed.notify_one();
-        }
+        self.shared.changed(&model, Change::Shown(member.map_id()));
         Ok(())
     }
 
@@ -89,9 +87,7 @@ impl<S: Sink> Shell<S> {
             system: map_view::system_name(system),
         };
         model.keep_for_undo(self.sink(), id, action, undo::Undoable::Unpin(unpinned));
-        if model.active == Some(id) {
-            self.shared.view_changed.notify_one();
-        }
+        self.shared.changed(&model, Change::Shown(id));
         Ok(())
     }
 

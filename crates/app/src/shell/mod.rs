@@ -2,7 +2,8 @@
 //! from it, the commands, and the topic pushes they cause.
 //!
 //! This module holds the shell itself, the maps and the active map view.
-//! The rest is split by concern: map edits (`edits`), the selected system,
+//! The rest is split by concern: which topics each change pushes
+//! (`changes`), map edits (`edits`), the selected system,
 //! scanner pastes and the clipboard (`paste`), cascade removals and their
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), gated maps' policy picker and invite preview
@@ -11,6 +12,7 @@
 //! peers (`sharing`).
 
 mod acl;
+mod changes;
 mod characters;
 mod edits;
 mod eve_scout;
@@ -80,6 +82,7 @@ use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
+use self::changes::{Change, Reread, RosterChange};
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
@@ -184,12 +187,10 @@ struct Shared<S> {
     /// What the topics are built from. Pushes happen while it is locked, so
     /// they reach the sink in the order the model changed.
     model: Mutex<Model>,
-    /// Wakes the view pusher: the active map or its contents changed.
-    view_changed: Notify,
+    /// Wakes the view and presence pushers.
+    wakes: changes::Wakes,
     /// The clipboard text last read or pasted.
     clipboard_seen: Mutex<Seen>,
-    /// Wakes the presence pusher: the `presence` topic may have changed.
-    presence_changed: Notify,
     /// Names from ESI that topics show (see [`names`]).
     esi_names: Mutex<names::EsiNames>,
     /// Wakes the name resolver: a topic is waiting for names.
@@ -324,6 +325,25 @@ impl Model {
         self.in_order().first().map(|(id, _)| *id)
     }
 
+    /// Keeps map `id`, just read as `state`, and says what became of its
+    /// roster.
+    fn keep_map(&mut self, id: MapId, state: MapState) -> RosterChange {
+        let Some(was) = self.maps.get_mut(&id) else {
+            self.maps.insert(id, state);
+            return RosterChange::New;
+        };
+        let roster_was = std::mem::replace(&mut was.roster, state.roster.clone());
+        let roster = if roster_was == state.roster {
+            RosterChange::Same
+        } else if *was == state {
+            RosterChange::Only
+        } else {
+            RosterChange::New
+        };
+        *was = state;
+        roster
+    }
+
     /// Drops everything kept for map `id`, which was left. Only `active` is
     /// the caller's to change, through [`Model::set_active`].
     fn forget_map(&mut self, id: MapId) {
@@ -445,9 +465,8 @@ impl<S: Sink> Shell<S> {
             sharing_confirmed,
             sink,
             model: Mutex::new(model),
-            view_changed: Notify::new(),
+            wakes: changes::Wakes::default(),
             clipboard_seen: Mutex::default(),
-            presence_changed: Notify::new(),
             esi_names: Mutex::default(),
             names_wanted: Notify::new(),
         });
@@ -561,16 +580,10 @@ impl<S: Sink> Shell<S> {
                 message: format!("the new map couldn't be remembered as active: {e}"),
             });
         }
-        {
-            let mut model = self.model();
-            model.names.insert(id, name.to_string());
-            model.set_active(Some(id));
-            self.push_installation(&model);
-            self.push_maps(&model);
-            self.shared.push_characters(&model);
-        }
-        self.shared.view_changed.notify_one();
-        self.shared.presence_may_have_changed();
+        let mut model = self.model();
+        model.names.insert(id, name.to_string());
+        model.set_active(Some(id));
+        self.shared.changed(&model, Change::MapList);
         id.into()
     }
 
@@ -584,11 +597,7 @@ impl<S: Sink> Shell<S> {
             return Err(unknown_map(&map_id));
         }
         model.set_active(Some(id));
-        self.push_installation(&model);
-        self.push_maps(&model);
-        self.shared.view_changed.notify_one();
-        // What is shared with peers doesn't change, only what is shown.
-        self.shared.presence_changed.notify_one();
+        self.shared.changed(&model, Change::ActiveMap);
         Ok(())
     }
 
@@ -599,7 +608,7 @@ impl<S: Sink> Shell<S> {
         member.rename(name.clone()).await?;
         let mut model = self.model();
         model.names.insert(member.map_id(), name.to_string());
-        self.push_maps(&model);
+        self.shared.changed(&model, Change::Renamed);
         Ok(())
     }
 
@@ -698,17 +707,6 @@ impl<S: Sink> Shell<S> {
             .installation
             .member(id)
             .ok_or_else(|| unknown_map(map_id))
-    }
-
-    fn push_installation(&self, model: &Model) {
-        self.sink().emit(&model.installation());
-    }
-
-    /// Pushes the `maps` topic, and with it the active map's peers, since
-    /// both change with the active map.
-    fn push_maps(&self, model: &Model) {
-        self.sink().emit(&self.shared.maps_topic(model));
-        self.sink().emit(&self.shared.peers_topic(model));
     }
 
     /// Follows `member`'s status stream until the map is left or the shell
@@ -824,8 +822,7 @@ impl<S: Sink> Shared<S> {
         }
     }
 
-    /// Map `member` changed: refresh its name and, if it is the active map,
-    /// its view.
+    /// Map `member`'s document changed: reads it again.
     async fn map_changed(&self, member: &Member) {
         let Ok(state) = member.state().await else {
             return;
@@ -833,48 +830,13 @@ impl<S: Sink> Shared<S> {
         let id = member.map_id();
         let mut model = self.model();
         let name = state.meta.name.to_string();
-        let roster_was = model.maps.get(&id).map(|m| m.roster.clone());
-        let new_roster = roster_was.as_ref() != Some(&state.roster);
-        let only_roster = self.keep_map(&mut model, id, state);
-        // The Network menu names the owner and managers by their
-        // characters on the roster (ADR 0018), and the owner's controls
-        // name members the same way.
-        if new_roster && model.active == Some(id) && member.owner_key().is_some() {
-            self.sink.emit(&self.peers_topic(&model));
-        }
-        let arrived = model.waiting.remove(&id);
-        if arrived || model.names.get(&id) != Some(&name) {
-            model.names.insert(id, name);
-            self.sink.emit(&self.maps_topic(&model));
-            if arrived {
-                // Its characters' switches are listed under its name.
-                self.push_characters(&model);
-            }
-        }
-        // The view doesn't show the roster, and the UI lays the map out on
-        // every push of it.
-        if model.active == Some(id) && (arrived || !only_roster) {
-            self.view_changed.notify_one();
-        }
-    }
-
-    /// Map `id` was read as `state`: keeps it, and wakes the `presence`
-    /// pusher if its roster is new. Returns whether the roster
-    /// is all that changed.
-    fn keep_map(&self, model: &mut Model, id: MapId, state: MapState) -> bool {
-        let Some(was) = model.maps.get_mut(&id) else {
-            model.maps.insert(id, state);
-            self.presence_changed.notify_one();
-            return false;
+        let reread = Reread {
+            roster: model.keep_map(id, state),
+            arrived: model.waiting.remove(&id),
+            renamed: model.names.get(&id) != Some(&name),
         };
-        let roster_was = std::mem::replace(&mut was.roster, state.roster.clone());
-        let new_roster = roster_was != state.roster;
-        let only_roster = new_roster && *was == state;
-        *was = state;
-        if new_roster {
-            self.presence_changed.notify_one();
-        }
-        only_roster
+        model.names.insert(id, name);
+        self.changed(&model, Change::Document(id, reread));
     }
 }
 
@@ -883,10 +845,10 @@ impl<S: Sink> Shared<S> {
 /// one push at its end.
 async fn push_views<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
     loop {
-        shared.view_changed.notified().await;
+        shared.wakes.view_changed().await;
         shared.push_view().await;
         // A change during the sleep leaves a permit, so the next
-        // `notified()` returns at once.
+        // `view_changed()` returns at once.
         tokio::time::sleep(window).await;
     }
 }
@@ -896,11 +858,16 @@ async fn push_views<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
 fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
     let mut status = member.status();
     let mut presence = member.presence();
+    let id = member.map_id();
+    let switched = Change::Characters { map: Some(id) };
     tokio::spawn(async move {
         // The member adds its own characters to the roster as soon as it runs,
         // perhaps before its status was watched.
         if let Ok(state) = member.state().await {
-            shared.keep_map(&mut shared.model(), member.map_id(), state);
+            let mut model = shared.model();
+            if model.keep_map(id, state) != RosterChange::Same {
+                shared.changed(&model, Change::Roster);
+            }
         }
         let mut presence_open = true;
         loop {
@@ -918,7 +885,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
             match received {
                 Ok(Status::Changed { .. }) => shared.map_changed(&member).await,
                 Ok(status @ Status::CharacterSwitchedOff { .. }) => {
-                    shared.switches_changed(&member);
+                    shared.changed(&shared.model(), switched);
                     shared.gate_status(&member, &status);
                 }
                 Ok(
@@ -927,15 +894,15 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                     | Status::EsiUnreachableInGrace { .. }),
                 ) => {
                     shared.gate_status(&member, &status);
-                    shared.peers_changed(&member);
+                    shared.changed(&shared.model(), Change::Peers(id));
                 }
                 // Anything may have been missed, a character switched off
                 // included.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     shared.map_changed(&member).await;
-                    shared.switches_changed(&member);
+                    shared.changed(&shared.model(), switched);
                 }
-                Ok(_) => shared.peers_changed(&member),
+                Ok(_) => shared.changed(&shared.model(), Change::Peers(id)),
                 Err(broadcast::error::RecvError::Closed) => break,
             }
         }

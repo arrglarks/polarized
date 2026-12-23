@@ -123,7 +123,7 @@ impl<S: Sink> Shell<S> {
                 }
                 Err(_) => {}
             }
-            self.shared.push_characters(&model);
+            self.shared.changed(&model, Change::CharacterDetails);
         }
         let character = character.name;
         Ok(match result {
@@ -164,7 +164,7 @@ impl<S: Sink> Shell<S> {
             return Err(unknown_character(id));
         }
         member.set_presence_shown(id, shown.into()).await?;
-        self.shared.push_characters(&self.model());
+        self.shared.changed(&self.model(), Change::CharacterDetails);
         Ok(())
     }
 
@@ -201,7 +201,7 @@ impl<S: Sink> Shell<S> {
         self.shared.characters.gate_login(id).await?;
         let mut model = self.model();
         model.gate_logins.insert(id);
-        self.shared.push_characters(&model);
+        self.shared.changed(&model, Change::CharacterDetails);
         Ok(())
     }
 
@@ -260,7 +260,7 @@ impl<S: Sink> Shell<S> {
             let verdict = check.verdict.into();
             model.gate_checks.insert((member.map_id(), id), verdict);
         }
-        self.shared.push_characters(&model);
+        self.shared.changed(&model, Change::CharacterDetails);
     }
 
     /// Checks `characters` against every gated map's access policy, and
@@ -342,21 +342,17 @@ impl<S: Sink> Shell<S> {
         if let Err(e) = saved {
             // It isn't listed, so don't keep its token either.
             let _ = self.shared.characters.logout(logged_in.id).await;
-            self.push_characters();
+            self.shared.changed(&self.model(), Change::CharacterDetails);
             return Err(e.into());
         }
         if !listed {
             self.switch_on_in_one_map(logged_in.id).await?;
         }
         self.check_all_gated(&[logged_in.id]).await;
-        let entry = {
-            let model = self.model();
-            self.shared.push_characters(&model);
-            self.shared.entry(&model, logged_in)
-        };
-        self.shared.view_changed.notify_one();
-        self.shared.presence_may_have_changed();
-        Ok(entry)
+        let model = self.model();
+        self.shared
+            .changed(&model, Change::Characters { map: None });
+        Ok(self.shared.entry(&model, logged_in))
     }
 
     /// Cancels the login in progress, whether it is waiting for the browser
@@ -384,12 +380,9 @@ impl<S: Sink> Shell<S> {
             model.last_jump.remove(&id);
             model.gate_logins.remove(&id);
             model.gate_checks.retain(|(_, c), _| *c != id);
-            self.shared.push_characters(&model);
-            // A gated map's Network menu shows who this member is shown as.
-            self.sink().emit(&self.shared.peers_topic(&model));
+            self.shared
+                .changed(&model, Change::Characters { map: None });
         }
-        self.shared.view_changed.notify_one();
-        self.shared.presence_may_have_changed();
         saved?;
         Ok(())
     }
@@ -402,9 +395,12 @@ impl<S: Sink> Shell<S> {
                 message: format!("character {id}: {e}"),
             });
         }
-        self.push_characters();
         // A login found expired is no longer shared with peers (#61).
-        self.shared.presence_may_have_changed();
+        let checked = Change::Heard {
+            statuses: true,
+            moved: false,
+        };
+        self.shared.changed(&self.model(), checked);
         self.check_all_gated(&self.character_ids()).await;
     }
 
@@ -439,10 +435,6 @@ impl<S: Sink> Shell<S> {
         }
         Ok(())
     }
-
-    pub(super) fn push_characters(&self) {
-        self.shared.push_characters(&self.model());
-    }
 }
 
 impl<S: Sink> Shared<S> {
@@ -455,18 +447,9 @@ impl<S: Sink> Shared<S> {
         on: bool,
     ) -> Result<(), SwitchError> {
         member.set_switch(character, on).await?;
-        self.switches_changed(member);
+        let map = Some(member.map_id());
+        self.changed(&self.model(), Change::Characters { map });
         Ok(())
-    }
-
-    /// Pushes what a character switched on or off for `member`'s map
-    /// changes, whether the user or the runtime did it.
-    pub(super) fn switches_changed(&self, member: &Member) {
-        self.push_characters(&self.model());
-        // A gated map's Network menu shows who this member is shown as.
-        self.peers_changed(member);
-        self.view_changed.notify_one();
-        self.presence_may_have_changed();
     }
 
     /// Asks the keychain whether `id` holds a gate login, for the
@@ -483,7 +466,7 @@ impl<S: Sink> Shared<S> {
             model.gate_logins.remove(&id)
         };
         if changed {
-            self.push_characters(&model);
+            self.changed(&model, Change::CharacterDetails);
         }
     }
 
@@ -536,19 +519,13 @@ impl<S: Sink> Shared<S> {
             switches,
         }
     }
-
-    /// Pushes the `characters` topic. Takes the model lock's guard, so
-    /// pushes keep their order.
-    pub(super) fn push_characters(&self, model: &Model) {
-        self.sink.emit(&self.characters_topic(model));
-    }
 }
 
 /// Pushes the `characters` topic whenever the login phase changes.
 pub(super) async fn push_login_phase<S: Sink>(shared: Arc<Shared<S>>) {
     let mut phase = shared.characters.watch_login_phase();
     while phase.changed().await.is_ok() {
-        shared.push_characters(&shared.model());
+        shared.changed(&shared.model(), Change::CharacterDetails);
     }
 }
 

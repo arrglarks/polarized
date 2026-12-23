@@ -28,9 +28,7 @@ impl<S: Sink> Shell<S> {
         let selection = system.map_or(Selection::Cleared, Selection::Picked);
         model.selected.insert(id, selection);
         model.picks += 1;
-        if model.active == Some(id) {
-            self.shared.view_changed.notify_one();
-        }
+        self.shared.changed(&model, Change::Shown(id));
         Ok(model.picks)
     }
 
@@ -200,9 +198,7 @@ impl<S: Sink> Shared<S> {
             updated: count(&applied.updated),
             missing: applied.missing.iter().map(SigId::to_string).collect(),
         });
-        if model.active == Some(id) {
-            self.view_changed.notify_one();
-        }
+        self.changed(&model, Change::Shown(id));
         Ok(())
     }
 
