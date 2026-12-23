@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::topic::CheckVerdict;
-use polarized_esi::KeychainError;
 
 impl<S: Sink> Shell<S> {
     /// The `characters` topic's current value.
@@ -103,7 +102,7 @@ impl<S: Sink> Shell<S> {
             Ok(())
             | Err(
                 SwitchError::NoGateLogin
-                | SwitchError::GateLogins(_)
+                | SwitchError::GateLoginsUnreadable(_)
                 | SwitchError::TooManyCharacters { .. },
             ) => Some(CheckVerdict::Passes),
             Err(SwitchError::NotAllowed) => Some(CheckVerdict::NotAllowed),
@@ -142,7 +141,7 @@ impl<S: Sink> Shell<S> {
             }
             Err(SwitchError::NoGateLogin) => SwitchOutcome::NeedsGateLogin { character, map },
             Err(
-                e @ (SwitchError::GateLogins(_)
+                e @ (SwitchError::GateLoginsUnreadable(_)
                 | SwitchError::TooManyCharacters { .. }
                 | SwitchError::Member(_)),
             ) => return Err(e.into()),
@@ -238,15 +237,11 @@ impl<S: Sink> Shell<S> {
 
     /// Checks `characters` against gated map `member`'s access policy now,
     /// through its affiliation cache, and shows the verdicts in the
-    /// `characters` topic. Empty for an ungated map, or if the cache can't
-    /// be read or saved (reported as a background failure).
-    pub(super) async fn check_gate_characters(
-        &self,
-        member: &Member,
-        characters: &[u64],
-    ) -> BTreeMap<u64, CheckVerdict> {
+    /// `characters` topic. Does nothing for an ungated map. A cache that
+    /// can't be read or saved is reported as a background failure.
+    pub(super) async fn check_gate_characters(&self, member: &Member, characters: &[u64]) {
         if characters.is_empty() {
-            return BTreeMap::new();
+            return;
         }
         let lookup = EsiAffiliations(&*self.shared.poller);
         let checked = match member
@@ -254,22 +249,18 @@ impl<S: Sink> Shell<S> {
             .await
         {
             Ok(Some(checked)) => checked,
-            Ok(None) => return BTreeMap::new(),
+            Ok(None) => return,
             Err(e) => {
                 self.sink().emit(&unchecked(&e));
-                return BTreeMap::new();
+                return;
             }
         };
-        let verdicts: BTreeMap<u64, CheckVerdict> = checked
-            .into_iter()
-            .map(|(id, c)| (id, c.verdict.into()))
-            .collect();
         let mut model = self.model();
-        for (id, verdict) in &verdicts {
-            model.gate_checks.insert((member.map_id(), *id), *verdict);
+        for (id, check) in checked {
+            let verdict = check.verdict.into();
+            model.gate_checks.insert((member.map_id(), id), verdict);
         }
         self.shared.push_characters(&model);
-        verdicts
     }
 
     /// Checks `characters` against every gated map's access policy, and
@@ -287,8 +278,7 @@ impl<S: Sink> Shell<S> {
         }
         for id in characters {
             if gated.iter().any(|m| m.is_switched_on(*id)) {
-                // Keychain trouble shows when the gate login is next needed.
-                let _ = self.shared.has_gate_login(*id).await;
+                self.shared.refresh_gate_login(*id).await;
             }
         }
     }
@@ -477,10 +467,13 @@ impl<S: Sink> Shared<S> {
         self.presence_may_have_changed();
     }
 
-    /// Whether `id` holds a gate login, as the keychain says. Remembered
-    /// for the `characters` topic, which is pushed if that changed.
-    pub(super) async fn has_gate_login(&self, id: u64) -> Result<bool, KeychainError> {
-        let has = self.characters.has_gate_login(id).await?;
+    /// Asks the keychain whether `id` holds a gate login, for the
+    /// `characters` topic, which is pushed if that changed. Keychain trouble
+    /// changes nothing: it shows when the gate login is next needed.
+    async fn refresh_gate_login(&self, id: u64) {
+        let Ok(has) = self.characters.has_gate_login(id).await else {
+            return;
+        };
         let mut model = self.model();
         let changed = if has {
             model.gate_logins.insert(id)
@@ -490,7 +483,6 @@ impl<S: Sink> Shared<S> {
         if changed {
             self.push_characters(&model);
         }
-        Ok(has)
     }
 
     /// The `characters` topic, with switches in the order of `model`'s maps.
@@ -577,7 +569,7 @@ pub(super) async fn forget_revoked_gate_logins<S: Sink>(shared: Arc<Shared<S>>) 
             Err(broadcast::error::RecvError::Closed) => return,
         };
         for id in ids {
-            let _ = shared.has_gate_login(id).await;
+            shared.refresh_gate_login(id).await;
         }
     }
 }

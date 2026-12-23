@@ -4,7 +4,7 @@
 //!
 //! The runtime has no ESI or SSO code. The app hands it both as
 //! [`GateServices`]: a gate token for each of this member's characters,
-//! a [`GateTokenCheck`] per peer session (it remembers each character's
+//! whether one has a gate login at all, a [`GateTokenCheck`] per peer session (it remembers each character's
 //! owner hash for that session), and the [`AffiliationLookup`].
 //!
 //! A peer passes when at least one of its characters' tokens verifies and

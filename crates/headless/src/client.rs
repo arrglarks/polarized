@@ -9,6 +9,7 @@ use polarized_runtime::{Installation, OpenError};
 use crate::Config;
 use crate::command::{self, Mode, Request};
 use crate::control;
+use crate::daemon;
 use crate::error::{CommandError, ErrorKind};
 use crate::gate;
 use crate::login;
@@ -80,6 +81,14 @@ pub async fn request(config: &Config, request: &Request) -> Result<String, Comma
         }
     };
     let result = command::execute(&installation, &characters, request, Mode::Stopped, |_| {}).await;
+    // One may have been switched off as its map started, which `run` won't
+    // hear of any more.
+    for member in installation.members() {
+        let mut status = member.status();
+        while let Ok(status) = status.try_recv() {
+            daemon::log_switched_off(member.map_id(), &status);
+        }
+    }
     if let Err(e) = installation.shutdown().await {
         return Err(CommandError::new(
             ErrorKind::Storage,

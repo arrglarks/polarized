@@ -2453,7 +2453,7 @@ async fn a_character_without_a_gate_login_can_not_be_switched_on() {
     a.esi.world().keychain_locked = true;
     let refused = map_a.set_switch(CEE, true).await;
     assert!(
-        matches!(refused, Err(SwitchError::GateLogins(_))),
+        matches!(refused, Err(SwitchError::GateLoginsUnreadable(_))),
         "{refused:?}"
     );
     assert_eq!(map_a.switched_on(), [ARR]);
@@ -2588,6 +2588,12 @@ async fn a_character_off_the_acl_is_switched_off_when_the_map_starts() {
         map_a.switched_on() == [ARR]
     })
     .await;
+    // Before anything followed the status stream: the first to do so still
+    // hears of it.
+    assert_eq!(
+        next_switched_off(&mut map_a.status()).await,
+        (CEE, OffReason::NotAdmitted, false)
+    );
     a.installation.shutdown().await.unwrap();
 }
 
@@ -2608,6 +2614,37 @@ async fn a_character_that_can_not_be_checked_any_more_stays_switched_on() {
     drop(map_a);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_switch_off_that_can_not_be_saved_is_tried_again_at_the_next_recheck() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.set_switch(CEE, true).await.unwrap();
+    let mut status = map_a.status();
+    let maps = dirs.path("a").join("maps");
+    let map_dir = fs::read_dir(maps).unwrap().next().unwrap().unwrap().path();
+    let set_mode = |mode| fs::set_permissions(&map_dir, fs::Permissions::from_mode(mode)).unwrap();
+
+    set_mode(0o500);
+    map_a.sign_acl(true, vec![ARR]).await.unwrap_err();
+    common::next_matching(&mut status, "the failure to be reported", |s| {
+        matches!(s, Status::CharacterNotSwitchedOff { .. })
+    })
+    .await;
+
+    set_mode(0o700);
+    wait_one_recheck(&[&a]).await;
+    assert_eq!(
+        next_switched_off(&mut status).await,
+        (CEE, OffReason::NotAdmitted, false)
+    );
+    assert_eq!(map_a.switched_on(), [ARR]);
+    a.installation.shutdown().await.unwrap();
 }
 
 #[cfg(unix)]

@@ -1875,8 +1875,8 @@ export type SwitchOutcome =
 { kind: "NotOnAcl"; character: string; map: string; reason: string } | 
 /**
  *  Nothing changed: `character` couldn't be checked against the gated
- *  map `map`'s policy, because ESI can't be reached and no recent check
- *  applies. Trying again later may work.
+ *  map `map`'s policy, because ESI can't be reached or left it out of its
+ *  answer, and no recent check applies. Trying again later may work.
  */
 { kind: "Unverifiable"; character: string; map: string } | 
 /**

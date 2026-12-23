@@ -240,6 +240,10 @@ struct NetShared {
     /// In a gated map with an owner key, this member's signing key and the
     /// signed snapshots it keeps (ADR 0018).
     roles: Option<RolesShared>,
+    /// The latest report about each of this member's own gate characters,
+    /// held until something first follows the status stream; `None` once it
+    /// does.
+    unheard: Mutex<Option<BTreeMap<u64, Status>>>,
     /// See [`Member::play_dishonest`].
     #[cfg(feature = "fixtures")]
     dishonest: std::sync::atomic::AtomicBool,
@@ -370,7 +374,23 @@ impl Member {
     /// Subscribes to this member's status stream. Only events sent after the
     /// call are received. A subscriber that falls far behind gets `Lagged`
     /// and should read [`Member::state`] and [`Member::peers`] again.
+    ///
+    /// The first subscriber also gets what became of this member's own gate
+    /// characters before the call ([`Status::CharacterSwitchedOff`],
+    /// [`Status::CharacterNotSwitchedOff`]), as one may be switched off as
+    /// soon as the map starts.
     pub fn status(&self) -> broadcast::Receiver<Status> {
+        let mut unheard = lock(&self.net.unheard);
+        let status = self.status.subscribe();
+        for held in unheard.take().into_iter().flat_map(BTreeMap::into_values) {
+            let _ = self.status.send(held);
+        }
+        status
+    }
+
+    /// The status stream, for the runtime's own tasks: it leaves what
+    /// [`status`](Self::status) holds for its first subscriber.
+    pub(crate) fn own_status(&self) -> broadcast::Receiver<Status> {
         self.status.subscribe()
     }
 
@@ -847,7 +867,7 @@ impl Member {
         let Some(me) = self.net.own_addr.borrow().clone() else {
             return;
         };
-        let mut status = self.status();
+        let mut status = self.own_status();
         let removed = self
             .edit(move |doc| {
                 let before = doc.heads();
@@ -1657,6 +1677,13 @@ impl Member {
 
     /// Sends `status` to the member's status stream.
     pub(crate) fn report(&self, status: Status) {
+        if let Status::CharacterSwitchedOff { character_id, .. }
+        | Status::CharacterNotSwitchedOff { character_id, .. } = &status
+            && let Some(unheard) = &mut *lock(&self.net.unheard)
+        {
+            unheard.insert(*character_id, status);
+            return;
+        }
         let _ = self.status.send(status);
     }
 
@@ -1874,6 +1901,7 @@ pub(crate) fn spawn(
         gate_drops: Mutex::new(record.gate_drops.clone()),
         gate_characters: Mutex::default(),
         roles,
+        unheard: Mutex::new(Some(BTreeMap::new())),
         #[cfg(feature = "fixtures")]
         dishonest: Default::default(),
     });

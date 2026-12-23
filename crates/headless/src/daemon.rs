@@ -174,34 +174,42 @@ async fn log_status(map: MapId, mut status: broadcast::Receiver<Status>) {
                 let why = RefusalReason::TheirCharactersRefused(reason);
                 warn!("map {map}: dropped peer {peer}: {why}");
             }
-            Ok(Status::CharacterSwitchedOff {
-                character_id, why, ..
-            }) => {
-                let why = off_reason(why);
-                warn!("map {map}: switched character {character_id} off: {why}");
-            }
-            Ok(Status::CharacterNotSwitchedOff {
-                character_id,
-                why,
-                error,
-            }) => {
-                let why = off_reason(why);
-                error!(
-                    "map {map}: character {character_id} should be switched off ({why}), but \
-                     couldn't be: {error}"
-                );
-            }
             Ok(Status::EsiUnreachableInGrace { characters }) => warn!(
                 "map {map}: ESI can't be reached; characters {characters:?} keep passing on an \
                  earlier check for now"
             ),
             Ok(Status::PeerForgotten { peer }) => info!("map {map}: forgot peer {peer}"),
-            Ok(_) => {}
+            Ok(status) => log_switched_off(map, &status),
             Err(broadcast::error::RecvError::Lagged(n)) => {
                 warn!("map {map}: {n} status updates went unlogged");
             }
             Err(broadcast::error::RecvError::Closed) => return,
         }
+    }
+}
+
+/// Logs `status` if it says that this member's own gate character was
+/// switched off, or should have been.
+pub fn log_switched_off(map: MapId, status: &Status) {
+    match status {
+        Status::CharacterSwitchedOff {
+            character_id, why, ..
+        } => {
+            let why = off_reason(*why);
+            warn!("map {map}: switched character {character_id} off: {why}");
+        }
+        Status::CharacterNotSwitchedOff {
+            character_id,
+            why,
+            error,
+        } => {
+            let why = off_reason(*why);
+            error!(
+                "map {map}: character {character_id} should be switched off ({why}), but \
+                 couldn't be: {error}"
+            );
+        }
+        _ => {}
     }
 }
 

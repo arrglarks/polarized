@@ -86,7 +86,8 @@ pub enum Verdict {
     /// Its corporation and alliance aren't in the policy, or ESI calls it
     /// invalid.
     NotAllowed,
-    /// ESI couldn't be reached and no recent check applies.
+    /// ESI couldn't be reached, or left it out of its answer, and no recent
+    /// check applies.
     Unverifiable,
     /// The map's ACL is on and doesn't list it (ADR 0018). Only the gate
     /// gives this, and without asking ESI: the affiliation cache never

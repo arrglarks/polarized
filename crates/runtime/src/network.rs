@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::affiliation::Verdict;
+use crate::affiliation::{Checked, Verdict};
 use crate::dropped::{self, Contact};
 use crate::gate::{
     Change, LastCheck, MapGate, Outgoing, OwnCharacters, Passing, PeerGate, Rechecked,
@@ -332,13 +332,17 @@ impl Network {
                             let next_in = match result {
                                 Some(rechecked) => {
                                     self.rechecked(&rechecked, &mut peers, &mut book, &mut in_grace);
-                                    self.switch_off_failing(&own, &rechecked).await;
+                                    self.switch_off_own(&own, &rechecked.checked).await;
                                     rechecked.next_in
                                 }
-                                None => self.gate.as_ref().map_or(
-                                    crate::gate::RECHECK_RETRY,
-                                    |gate| gate.timing().retry(),
-                                ),
+                                None => {
+                                    // The ACL needs no check.
+                                    self.switch_off_own(&own, &BTreeMap::new()).await;
+                                    self.gate.as_ref().map_or(
+                                        crate::gate::RECHECK_RETRY,
+                                        |gate| gate.timing().retry(),
+                                    )
+                                }
                             };
                             next_recheck = Some(Instant::now() + next_in);
                         }
@@ -456,9 +460,9 @@ impl Network {
     /// Switches off this member's characters among `own` that a re-check
     /// found outside the policy, and those off the ACL that an earlier try
     /// couldn't.
-    async fn switch_off_failing(&self, own: &[u64], rechecked: &Rechecked) {
+    async fn switch_off_own(&self, own: &[u64], checked: &BTreeMap<u64, Checked>) {
         for &id in own {
-            let verdict = rechecked.checked.get(&id).map(|c| c.verdict);
+            let verdict = checked.get(&id).map(|c| c.verdict);
             let why = if !self.member.admits(id) {
                 OffReason::NotAdmitted
             } else if verdict == Some(Verdict::NotAllowed) {

@@ -31,7 +31,7 @@ pub(crate) async fn keep_roster(
 async fn add_switched_on(member: Member, data_dir: Weak<DataDir>) {
     let mut switches = member.switches_changed();
     let mut own_addr = member.own_addr();
-    let mut status = member.status();
+    let mut status = member.own_status();
     // Switched on, but not written yet: name and when, by character ID.
     let mut waiting: BTreeMap<u64, (String, Timestamp)> = BTreeMap::new();
     loop {

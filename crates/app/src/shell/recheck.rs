@@ -2,7 +2,7 @@
 //! the runtime re-checks the map's characters and its peers', and reports
 //! here, for notices. A character of this installation's that has left the
 //! allowed corporations and alliances, or that a new ACL left out (ADR
-//! 0018), is already switched off by then.
+//! 0018), is already switched off by then, unless that couldn't be saved.
 
 use super::*;
 

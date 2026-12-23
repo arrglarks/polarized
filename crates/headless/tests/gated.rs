@@ -415,6 +415,10 @@ async fn joining_with_a_gate_character_esi_leaves_out_of_its_answer_is_refused_a
         .unwrap_err();
 
     assert_eq!(refused.kind, ErrorKind::EsiUnreachable);
+    assert!(
+        refused.message.contains("gave no answer for it"),
+        "{refused}"
+    );
     let listed = headless.ask(Request::List).await;
     assert!(listed.contains("no maps"), "{listed}");
     a.installation.shutdown().await.unwrap();

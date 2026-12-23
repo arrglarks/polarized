@@ -63,7 +63,7 @@ describe("addWarning", () => {
       "Bee Joiner is not in an allowed corp or alliance, so the ACL alone won't let them in.",
     );
     expect(addWarning({ ...BEE, verdict: "Unverifiable" })).toBe(
-      "Bee Joiner can't be checked: the EVE servers are unreachable.",
+      "Bee Joiner can't be checked: the EVE servers gave no answer for it.",
     );
   });
 });

@@ -304,7 +304,7 @@ fn refused(character: &Character, why: SwitchError) -> CommandError {
             ErrorKind::EsiUnreachable,
             format!(
                 "{who} couldn't be checked against this map's access policy, as ESI can't be \
-                 reached; try again later"
+                 reached or gave no answer for it; try again later"
             ),
         ),
         SwitchError::Unchecked(e) => return storage(format!("couldn't check {who}: {e}")),
@@ -314,7 +314,7 @@ fn refused(character: &Character, why: SwitchError) -> CommandError {
                 "{who} has no gate login on this box; log it in with `polarized-headless login`"
             ),
         ),
-        SwitchError::GateLogins(e) => return gate_logins_unreadable(e),
+        SwitchError::GateLoginsUnreadable(e) => return gate_logins_unreadable(e),
         SwitchError::TooManyCharacters { .. } | SwitchError::Member(_) => {
             (ErrorKind::Map, format!("couldn't switch {who}: {why}"))
         }

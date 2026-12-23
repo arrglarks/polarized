@@ -808,8 +808,8 @@ pub enum SwitchOutcome {
         reason: String,
     },
     /// Nothing changed: `character` couldn't be checked against the gated
-    /// map `map`'s policy, because ESI can't be reached and no recent check
-    /// applies. Trying again later may work.
+    /// map `map`'s policy, because ESI can't be reached or left it out of its
+    /// answer, and no recent check applies. Trying again later may work.
     Unverifiable { character: String, map: String },
     /// Nothing changed: `character` passes the gated map `map`'s policy, but
     /// has no gate login yet. Run `gate_login_character`, then switch again.

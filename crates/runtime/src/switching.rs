@@ -8,8 +8,9 @@
 //!
 //! A character that stops passing is switched off here, not by whoever
 //! follows the status stream: one a new ACL leaves out by
-//! [`keep_admitted`], one outside the policy by the map's re-check. Either
-//! is reported as [`Status::CharacterSwitchedOff`].
+//! [`keep_admitted`], one outside the policy by the map's re-check, which
+//! also tries again what [`keep_admitted`] couldn't save. Either is
+//! reported as [`Status::CharacterSwitchedOff`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -41,7 +42,7 @@ pub enum SwitchError {
     /// It has no gate login to show peers.
     NoGateLogin,
     /// Whether it has a gate login couldn't be read.
-    GateLogins(GateLoginsUnreadable),
+    GateLoginsUnreadable(GateLoginsUnreadable),
     /// The gated map already has `max` characters switched on
     /// ([`MAX_GATE_CHARACTERS`]).
     TooManyCharacters { max: usize },
@@ -61,7 +62,7 @@ impl fmt::Display for SwitchError {
             }
             Self::Unchecked(e) | Self::Member(e) => e.fmt(f),
             Self::NoGateLogin => f.write_str("it has no gate login"),
-            Self::GateLogins(e) => e.fmt(f),
+            Self::GateLoginsUnreadable(e) => e.fmt(f),
             Self::TooManyCharacters { max } => too_many_characters(f, *max),
         }
     }
@@ -71,7 +72,7 @@ impl std::error::Error for SwitchError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Unchecked(e) | Self::Member(e) => Some(e),
-            Self::GateLogins(e) => Some(e),
+            Self::GateLoginsUnreadable(e) => Some(e),
             _ => None,
         }
     }
@@ -194,7 +195,7 @@ async fn has_gate_login(services: &dyn GateServices, character_id: u64) -> Resul
     match services.has_gate_login(character_id).await {
         Ok(true) => Ok(()),
         Ok(false) => Err(SwitchError::NoGateLogin),
-        Err(e) => Err(SwitchError::GateLogins(e)),
+        Err(e) => Err(SwitchError::GateLoginsUnreadable(e)),
     }
 }
 
