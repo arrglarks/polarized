@@ -289,6 +289,27 @@ async fn a_character_in_a_system_off_the_map_is_present_but_selects_nothing() {
 }
 
 #[tokio::test]
+async fn a_paste_is_refused_while_the_followed_characters_system_is_off_the_view() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, map_id) = with_map(&setup, tmp.path()).await;
+    // Jita stays in the map's document, hidden.
+    shell.pin_system(map_id.clone(), JITA).await.unwrap();
+    shell.unpin_system(map_id.clone(), JITA).await.unwrap();
+    setup.log_in(&shell, ARR, "Arr Glarks", JITA).await;
+    shell.poll_characters_at(SystemTime::now()).await;
+    assert_eq!(selected(&shell).await, None);
+
+    let notice = paste(&shell, &map_id, None).await;
+
+    assert!(
+        matches!(&notice, Notice::PasteIgnored { reason } if reason.contains("isn't on the map")),
+        "{notice:?}"
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_character_switched_off_is_absent_and_doesnt_move_the_selection() {
     let tmp = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
