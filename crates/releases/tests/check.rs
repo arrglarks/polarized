@@ -61,6 +61,8 @@ async fn an_unexpected_answer_is_a_failed_check() {
     let mut config = github.config("0.10.0");
     drop(github);
     config.base_url = "http://127.0.0.1:9/".parse().unwrap();
+    // Windows tries a refused connection again for about two seconds.
+    config.timeout = 30 * SECOND;
     assert_eq!(
         Releases::new(config, now).poll(now).await,
         Checked::Failed(CheckFailure::Unreachable)
