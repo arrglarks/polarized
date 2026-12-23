@@ -22,8 +22,10 @@
 //! - Switching the last character off is no drop: the peer is
 //!   disconnecting.
 //!
-//! It only decides. Tokens are verified and characters looked up outside,
-//! by [`TheirTokens`](crate::gate::TheirTokens) and
+//! It only decides, and tells the session when a check is due
+//! ([`retry_due`](PeerCharacters::retry_due)). Tokens are verified and
+//! characters looked up outside, by
+//! [`TheirTokens`](crate::gate::TheirTokens) and
 //! [`MapGate`](crate::gate::MapGate), and the network task carries the
 //! answers out.
 
@@ -123,6 +125,14 @@ pub(crate) enum Lookup {
     NotAdmitted,
 }
 
+/// When a character's token is checked again.
+struct Retry {
+    at: Instant,
+    /// The token to check, unless [`State::tokens`] has the character's
+    /// last one.
+    token: String,
+}
+
 struct State {
     /// Whether the ACL in force admits a character.
     admits: Box<dyn Fn(u64) -> bool + Send>,
@@ -134,9 +144,10 @@ struct State {
     /// taken out: it passes no more, or the ACL stopped admitting it while
     /// it was checked.
     tokens: BTreeMap<u64, Token>,
-    /// Characters whose tokens are checked again, with that token and when:
-    /// their lookup came out `Unverifiable`, or they need one after all.
-    retries: BTreeMap<u64, (String, Instant)>,
+    /// Characters whose tokens are checked again: their lookup came out
+    /// `Unverifiable`, or they need one after all. One that was taken out
+    /// stays here while it is checked, in case that gives no result.
+    retries: BTreeMap<u64, Retry>,
     /// The checks still running or not taken in yet.
     checks: Vec<Weak<Mutex<BTreeMap<u64, Since>>>>,
     gone: Option<Gone>,
@@ -305,7 +316,8 @@ impl PeerCharacters {
                 Some(check) if check.verdict == Verdict::Unverifiable => {
                     let at = (now + state.retry).min(token.lapses);
                     state.shown.insert(id, check);
-                    state.check_again(id, token, at);
+                    let token = token.token;
+                    state.retries.insert(id, Retry { at, token });
                 }
                 // (If it is `NotAdmitted`, the ACL has changed since: it is
                 // looked up below if it was taken out.)
@@ -317,7 +329,10 @@ impl PeerCharacters {
                 None if held => {}
                 // It passed when its check began, but its last token has
                 // lapsed since: it must be looked up like a new one.
-                None => state.check_again(id, token, now),
+                None => {
+                    let (at, token) = (now, token.token);
+                    state.retries.insert(id, Retry { at, token });
+                }
             }
         })
     }
@@ -325,6 +340,10 @@ impl PeerCharacters {
     /// A re-check of the map's characters ended. `started` is from before
     /// it, if this session was live then. Characters not in `checked`
     /// (switched on meanwhile) keep passing.
+    ///
+    /// It still counts for one that was taken out and passes again since:
+    /// if it failed, the map's cache has that answer, newer than the one it
+    /// passed on.
     pub fn rechecked(
         &self,
         started: Option<&CheckStarted>,
@@ -378,7 +397,7 @@ impl PeerCharacters {
     }
 
     /// When a token is next checked again.
-    pub fn next_retry(&self) -> Option<Instant> {
+    fn next_retry(&self) -> Option<Instant> {
         lock(&self.state).next_retry()
     }
 
@@ -413,13 +432,14 @@ impl PeerCharacters {
         // By then this check has ended, so they don't pile up.
         let again = now + (*retry).max(GATE_CHECK_TIMEOUT);
         let mut due = Vec::new();
-        retries.retain(|id, (token, at)| {
-            if *at > now {
+        retries.retain(|id, retry| {
+            if retry.at > now {
                 return true;
             }
-            due.push(token.clone());
-            *at = again;
-            tokens.contains_key(id)
+            let last = tokens.get(id).map(|last| &last.token);
+            due.push(last.unwrap_or(&retry.token).clone());
+            retry.at = again;
+            last.is_some()
         });
         due
     }
@@ -495,7 +515,14 @@ impl State {
             if check.verdict == Verdict::Unverifiable
                 && let Some(token) = self.tokens.get(id)
             {
-                self.retries.insert(*id, (token.token.clone(), retry_at));
+                let token = token.token.clone();
+                self.retries.insert(
+                    *id,
+                    Retry {
+                        at: retry_at,
+                        token,
+                    },
+                );
             }
         }
         if self.passing.is_empty() {
@@ -514,9 +541,10 @@ impl State {
             }
             if (self.admits)(*id) {
                 // One already waiting, or being checked, stays as it is.
-                self.retries
-                    .entry(*id)
-                    .or_insert_with(|| (token.token.clone(), Instant::now()));
+                self.retries.entry(*id).or_insert_with(|| Retry {
+                    at: Instant::now(),
+                    token: token.token.clone(),
+                });
             } else {
                 self.retries.remove(id);
             }
@@ -530,24 +558,11 @@ impl State {
         {
             return;
         }
-        if let Some((waiting, _)) = self.retries.get_mut(&id) {
-            waiting.clone_from(&token.token);
-        }
         self.tokens.insert(id, token);
     }
 
-    /// Has `id` checked again at `at`, with its last token: `token`, unless
-    /// it has a later one.
-    fn check_again(&mut self, id: u64, token: Token, at: Instant) {
-        let token = self
-            .tokens
-            .get(&id)
-            .map_or(token.token, |t| t.token.clone());
-        self.retries.insert(id, (token, at));
-    }
-
     fn next_retry(&self) -> Option<Instant> {
-        self.retries.values().map(|(_, at)| *at).min()
+        self.retries.values().map(|retry| retry.at).min()
     }
 
     fn drop_peer(&mut self, reason: GateReason, checks: &BTreeMap<u64, Checked>) {
@@ -1005,6 +1020,14 @@ mod tests {
         assert_eq!(peer.next_retry(), None);
     }
 
+    /// CEE is taken off the ACL and put back, and both are taken in.
+    fn cee_off_and_on_the_acl(acl: &Acl, peer: &PeerCharacters) {
+        acl.take_off(CEE);
+        peer.now();
+        acl.put_back(CEE);
+        peer.now();
+    }
+
     /// BEE and CEE pass, then CEE is taken off the ACL.
     fn cee_off_the_acl() -> (Acl, PeerCharacters) {
         let (acl, peer) = live([BEE, CEE]);
@@ -1124,10 +1147,7 @@ mod tests {
         let (acl, peer) = cee_fails_a_recheck(Verdict::NotAllowed);
         assert_eq!(peer.next_retry(), None);
         // Nor does the ACL change that.
-        acl.take_off(CEE);
-        peer.now();
-        acl.put_back(CEE);
-        peer.now();
+        cee_off_and_on_the_acl(&acl, &peer);
         assert_eq!(peer.next_retry(), None);
         // Still outside it, then back in.
         let answer = peer.token_checked(token(&peer, CEE, Verdict::NotAllowed));
@@ -1148,10 +1168,7 @@ mod tests {
             let recheck = peer.check_started();
             let started = peer.check_started();
             if verdict == Verdict::NotAdmitted {
-                acl.take_off(CEE);
-                peer.now();
-                acl.put_back(CEE);
-                peer.now();
+                cee_off_and_on_the_acl(&acl, &peer);
             } else {
                 peer.rechecked(None, &checks([(CEE, verdict)]));
             }
@@ -1247,10 +1264,7 @@ mod tests {
             assert_eq!(peer.next_retry(), None);
             let answer = peer.token_checked(running);
             assert_eq!(shown(&answer), [(BEE, Verdict::Passes)]);
-            acl.take_off(CEE);
-            peer.now();
-            acl.put_back(CEE);
-            peer.now();
+            cee_off_and_on_the_acl(&acl, &peer);
             assert_eq!(peer.next_retry(), None);
         }
     }
@@ -1281,10 +1295,7 @@ mod tests {
             assert_eq!(peer.next_retry(), None);
             let answer = peer.token_checked(running);
             assert_eq!(shown(&answer), [(BEE, Verdict::Passes)]);
-            acl.take_off(CEE);
-            peer.now();
-            acl.put_back(CEE);
-            peer.now();
+            cee_off_and_on_the_acl(&acl, &peer);
             assert_eq!(peer.next_retry(), None);
             // A new token has it looked up as usual.
             let answer = peer.token_checked(token(&peer, CEE, Verdict::Passes));

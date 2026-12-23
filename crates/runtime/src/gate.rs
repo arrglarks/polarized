@@ -55,7 +55,8 @@ pub(crate) const GATE_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How many of a peer's gate tokens a session checks at once: for each
 /// character, its current token, and an older one from before the peer
-/// switched it off and on again, whose check still runs (#451).
+/// switched it off and on again, or before it was taken out, whose check
+/// still runs (#451, #463).
 pub(crate) const MAX_GATE_CHECKS: usize = 2 * MAX_GATE_CHARACTERS;
 
 /// How long getting this member's own gate tokens may take.
