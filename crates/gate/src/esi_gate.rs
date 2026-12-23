@@ -41,8 +41,8 @@ pub struct EsiGate {
 impl EsiGate {
     /// Gate services checking peers' tokens against `sso`'s keys and
     /// looking affiliations up through `poller`, re-checking as `recheck`
-    /// says (always [`RecheckTiming::Standard`], except in end-to-end
-    /// tests); and the slot the installation's characters go in once it is
+    /// says (always [`RecheckTiming::Standard`], except in tests); and the
+    /// slot the installation's characters go in once it is
     /// open with them ([`CharactersSlot::fill`]).
     pub fn new(
         sso: &SsoConfig,

@@ -350,9 +350,9 @@ pub const RECHECK_RETRY: Duration = Duration::from_secs(5 * 60);
 const RECHECK_AT_MOST_EVERY: Duration = Duration::from_secs(60);
 
 /// How long an affiliation answer stays fresh, and so how often a gated
-/// map re-checks its characters and its peers' (ADR 0014). The app always
-/// uses [`Standard`](Self::Standard); only its end-to-end tests ask for
-/// [`Every`](Self::Every).
+/// map re-checks its characters and its peers' (ADR 0014). The app
+/// and the always-on member always use [`Standard`](Self::Standard); only
+/// tests ask for [`Every`](Self::Every).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RecheckTiming {
     /// An answer is fresh for [`AFFILIATION_FRESH_FOR`], or until ESI's
@@ -645,7 +645,7 @@ pub(crate) enum Change {
     None,
     /// Some were added or removed, and some still pass.
     Passing,
-    /// None of them pass any more.
+    /// The last ones that passed were removed.
     NonePass,
 }
 
@@ -669,10 +669,15 @@ impl TheirCharacters {
         (self.remove(&lapsed), lapsed)
     }
 
-    /// The peer switched `character_id` off.
+    /// The peer switched `character_id` off. With none passing before
+    /// either, that is still `NonePass`: a dropped peer's session needn't
+    /// wait for its `GateDrop` to be written.
     pub fn forget(&mut self, character_id: u64) -> Change {
         self.retries.remove(&character_id);
-        self.remove(&[character_id])
+        match self.remove(&[character_id]) {
+            Change::None if lock(&self.passing).is_empty() => Change::NonePass,
+            change => change,
+        }
     }
 
     /// When an `Unverifiable` character is next checked again.
@@ -706,12 +711,13 @@ impl TheirCharacters {
             self.lapses.remove(id);
             removed |= passing.remove(id);
         }
-        if passing.is_empty() {
-            Change::NonePass
-        } else if removed {
-            Change::Passing
-        } else {
+        if !removed {
+            // Also if none passed before: the peer was dropped already.
             Change::None
+        } else if passing.is_empty() {
+            Change::NonePass
+        } else {
+            Change::Passing
         }
     }
 
@@ -775,7 +781,11 @@ impl TheirCharacters {
     /// the retry interval later (see [`due_retries`](Self::due_retries)),
     /// as a re-check would be, not only when its token is renewed.
     ///
-    /// Also returns the check of a character it looked up, pass or fail.
+    /// Once none of the peer's characters pass, it has been dropped, so no
+    /// other passes any more until its session has ended.
+    ///
+    /// Also returns the check of a character it looked up, to be shown:
+    /// pass or fail, but not one that would pass after the drop.
     pub fn apply(&mut self, token: TokenChecked) -> (Change, Option<(u64, Checked)>) {
         let TokenChecked {
             id,
@@ -792,15 +802,20 @@ impl TheirCharacters {
             }
             return (Change::None, looked_up);
         }
-        // Still passing, unless a re-check dropped it meanwhile.
         let added = {
             let mut passing = lock(&self.passing);
+            // A session starts with a passing character: with none left, the
+            // peer was dropped.
+            if passing.is_empty() {
+                return (Change::None, None);
+            }
             // The ACL may have changed during the lookup. Tested with
             // `passing` held, so a change after this finds the character
             // there and drops it.
             if !self.map.admits(id) {
                 return (Change::None, Some((id, not_admitted())));
             }
+            // Still passing, unless a re-check dropped it meanwhile.
             let known = self.lapses.contains_key(&id);
             if known && !passing.contains(&id) {
                 return (Change::None, None);
@@ -911,6 +926,8 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// What a re-check means for one peer whose passing characters were
 /// `passing`: the characters that pass now, or why none do. Characters
 /// not in `checked` (switched on since the re-check started) keep passing.
+/// With `passing` empty that is `Ok`, and still empty: the peer was dropped
+/// or is disconnecting already, so there is nothing to decide.
 pub(crate) fn recheck_peer(
     passing: &BTreeSet<u64>,
     checked: &BTreeMap<u64, Checked>,
@@ -925,7 +942,7 @@ pub(crate) fn recheck_peer(
         .copied()
         .filter(|id| !failing.contains_key(id))
         .collect();
-    if still.is_empty() {
+    if still.is_empty() && !failing.is_empty() {
         Err(decide(&[], &failing).expect_err("none of them pass"))
     } else {
         Ok(still)
@@ -1031,6 +1048,16 @@ mod tests {
         );
         // No tokens at all: nothing verified either.
         assert_eq!(decide(&[], &none), Err(GateReason::BadToken));
+    }
+
+    #[test]
+    fn a_recheck_decides_nothing_for_a_peer_with_no_passing_characters() {
+        // Its last one was just switched off, say.
+        let none = BTreeSet::new();
+        for verdict in [Verdict::Passes, Verdict::NotAllowed] {
+            let checks = BTreeMap::from([(1, checked(verdict))]);
+            assert_eq!(recheck_peer(&none, &checks), Ok(BTreeSet::new()));
+        }
     }
 
     #[test]

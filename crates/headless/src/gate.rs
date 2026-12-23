@@ -45,7 +45,7 @@ pub fn token_store(data_dir: &Path) -> FileKeychain {
 /// `config`, without opening it: for checks made before anything is
 /// written. Their tokens are only read.
 pub fn unopened(config: &Config, known: &[Character]) -> impl GateServices + use<> {
-    let Config { data_dir, eve } = config;
+    let Config { data_dir, eve, .. } = config;
     let characters = Characters::new(
         eve.sso.clone(),
         Arc::new(token_store(data_dir)),
@@ -66,9 +66,13 @@ pub async fn open(
     config: &Config,
     transport: impl Transport,
 ) -> Result<(Installation, Arc<Characters>), OpenError> {
-    let Config { data_dir, eve } = config;
+    let Config {
+        data_dir,
+        eve,
+        recheck,
+    } = config;
     let poller = Arc::new(Poller::new(eve.esi.clone()));
-    let (services, slot) = EsiGate::new(&eve.sso, poller, RecheckTiming::Standard);
+    let (services, slot) = EsiGate::new(&eve.sso, poller, *recheck);
     let installation = Installation::open_with_gate(data_dir, transport, Logged(services)).await?;
     let characters = slot.fill(
         eve.sso.clone(),
