@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use polarized_app::topic::{self, ActiveMapView, MapView, SystemCard, UiMapId};
+use polarized_app::topic::{self, ActiveMapView, MapView, Notice, SystemCard, UiMapId};
 use polarized_app::{ErrorKind, Login, OpenOptions, Shell, Sink, UiEvent};
 use polarized_esi::fake::{MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, SsoConfig};
@@ -15,6 +15,8 @@ const J123555: u32 = 31000709; // C2, statics E545 (to null) and N062 (to C5)
 const J105443: u32 = 31000007; // C1, static Z060
 const J222914: u32 = 31000023; // C1 pulsar
 const JITA: u32 = 30000142;
+
+const SCAN: &str = "ABC-123\tCosmic Signature\tWormhole\t\t0.0%\t4.72 AU\n";
 
 /// Records every push, in order.
 #[derive(Default)]
@@ -194,6 +196,53 @@ async fn homes_keep_their_list_order_and_the_last_one_cannot_be_removed() {
     let err = shell.remove_home(id.clone(), J105443).await.unwrap_err();
     assert_eq!(err.kind, ErrorKind::InvalidArgument);
     assert_eq!(view(&shell).await.homes, [J105443]);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_paste_after_removing_the_selected_home_off_the_view_asks_for_a_system() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = with_map(tmp.path()).await;
+    shell.add_home(id.clone(), J123555).await.unwrap();
+    shell.add_home(id.clone(), J105443).await.unwrap();
+    shell
+        .select_system(id.clone(), Some(J123555))
+        .await
+        .unwrap();
+
+    shell.remove_home(id.clone(), J123555).await.unwrap();
+    let shown = view(&shell).await;
+    assert_eq!(ids(&shown), [J105443]);
+    assert_eq!(shown.selected, None);
+
+    // Ctrl+V, naming the system the view shows as selected: none.
+    shell
+        .paste_scan(id.clone(), shown.selected, SCAN.into())
+        .await
+        .unwrap();
+    assert_eq!(
+        shell.sink().all::<Notice>(),
+        [Notice::PasteIgnored {
+            reason: "select a system first".into()
+        }]
+    );
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn removing_the_selected_home_keeps_it_selected_while_it_stays_on_the_view() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = with_map(tmp.path()).await;
+    shell.add_home(id.clone(), J123555).await.unwrap();
+    shell.add_home(id.clone(), J105443).await.unwrap();
+    shell.pin_system(id.clone(), J123555).await.unwrap();
+    shell
+        .select_system(id.clone(), Some(J123555))
+        .await
+        .unwrap();
+
+    shell.remove_home(id.clone(), J123555).await.unwrap();
+    assert_eq!(view(&shell).await.selected, Some(J123555));
     shell.shutdown().await;
 }
 
