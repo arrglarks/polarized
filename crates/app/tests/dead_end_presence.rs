@@ -3,16 +3,16 @@
 //! peer's, into or out of a dead end. Installations share an in-memory
 //! network instead of Tor, against a fake EVE SSO, ESI and EVE-Scout.
 
-use std::any::Any;
-use std::future::Future;
+mod common;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use common::{Recorder, eventually, invite, offline_login, sso_login};
 use polarized_app::topic::{ActiveMapView, MapView};
-use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
-use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, NoBrowser};
-use polarized_esi::{EsiConfig, SsoConfig};
+use polarized_app::{Login, Network, OpenOptions, Shell, TorStatus};
+use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_eve_scout::fake::{FakeEntry, FakeEveScout};
 use polarized_runtime::MemoryNetwork;
 use tokio::sync::watch;
@@ -22,46 +22,6 @@ const J123555: u32 = 31000709;
 const THERA: u32 = 31000005;
 /// Jita, Thera's dead end: on the map only through its import.
 const JITA: u32 = 30000142;
-
-/// Records every push, in order.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    /// The last map view pushed, if any.
-    fn last_view(&self) -> Option<MapView> {
-        let pushes = self.0.lock().unwrap();
-        pushes
-            .iter()
-            .rev()
-            .find_map(|(_, e)| e.downcast_ref::<ActiveMapView>())
-            .and_then(|v| v.map.clone())
-    }
-}
-
-/// A clipboard shared between the test and the shell's clipboard thread.
-#[derive(Clone, Default)]
-struct FakeClipboard(Arc<Mutex<Option<String>>>);
-
-impl Clipboard for FakeClipboard {
-    fn read_text(&mut self) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-
-    fn write_text(&mut self, text: &str) -> Result<(), String> {
-        *self.0.lock().unwrap() = Some(text.to_owned());
-        Ok(())
-    }
-}
 
 async fn open(
     dir: &Path,
@@ -84,28 +44,6 @@ async fn open(
     Shell::open_with(dir, Recorder::default(), login, options)
         .await
         .unwrap()
-}
-
-/// How long a test waits for something the in-memory network makes near
-/// instant.
-const PATIENCE: Duration = Duration::from_secs(20);
-
-/// Polls `check` until it returns `Some`.
-async fn eventually<T, F: Future<Output = Option<T>>>(
-    what: &str,
-    mut check: impl FnMut() -> F,
-) -> T {
-    let deadline = tokio::time::Instant::now() + PATIENCE;
-    loop {
-        if let Some(value) = check().await {
-            return value;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "gave up waiting for {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
 
 /// Whether `view` folds Jita into Thera's group.
@@ -133,15 +71,8 @@ impl Pair {
         let network = MemoryNetwork::new();
         let sso = FakeSso::start().await;
         let eve_scout = FakeEveScout::start().await;
-        let login = Login {
-            config: sso.config(),
-            esi: sso.esi_config(),
-            keychain: Arc::new(MemoryKeychain::default()),
-            browser: Arc::new(sso.browser()),
-        };
+        let login = sso_login(&sso, Arc::new(MemoryKeychain::default()));
         let a = open(&dir.path().join("a"), &network, login, Some(&eve_scout)).await;
-        let clipboard = FakeClipboard::default();
-        a.watch_clipboard_every(clipboard.clone(), Duration::from_millis(10));
         let map = a.create_map("Chain".into()).await.unwrap();
         a.add_home(map.clone(), J123555).await.unwrap();
         let now = SystemTime::now();
@@ -153,16 +84,9 @@ impl Pair {
             now,
         );
         a.poll_eve_scout_at(now).await;
-        a.copy_invite(map.clone()).await.unwrap();
-        let invite = clipboard.0.lock().unwrap().clone().unwrap();
+        let invite = invite(&a, &map).await;
 
-        let offline = Login {
-            config: SsoConfig::eve("unused"),
-            esi: EsiConfig::eve(),
-            keychain: Arc::new(MemoryKeychain::default()),
-            browser: Arc::new(NoBrowser),
-        };
-        let b = open(&dir.path().join("b"), &network, offline, None).await;
+        let b = open(&dir.path().join("b"), &network, offline_login(), None).await;
         b.join_map(invite).await.unwrap();
         let pair = Self {
             sso,
@@ -190,7 +114,8 @@ impl Pair {
     /// Waits for a view pushed to `shell` for which `check` holds.
     async fn pushed(&self, shell: &Shell<Recorder>, what: &str, check: impl Fn(&MapView) -> bool) {
         eventually(what, || async {
-            shell.sink().last_view().filter(|v| check(v)).map(|_| ())
+            let view = shell.sink().last::<ActiveMapView>()?.map?;
+            check(&view).then_some(())
         })
         .await
     }

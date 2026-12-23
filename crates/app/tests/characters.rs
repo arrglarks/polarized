@@ -1,43 +1,16 @@
 //! The `characters` topic and the login and logout commands, against a fake
 //! EVE SSO and an in-memory keychain.
 
-use std::any::Any;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+mod common;
 
+use std::path::Path;
+use std::sync::Arc;
+
+use common::{Recorder, sso_login};
 use polarized_app::topic::{self, CharacterEntry, CharacterId, CharacterStatus, LoginPhase};
-use polarized_app::{CommandError, ErrorKind, Login, Shell, Sink, UiEvent};
+use polarized_app::{CommandError, ErrorKind, Login, Shell};
 use polarized_esi::Keychain;
 use polarized_esi::fake::{FakeSso, MemoryKeychain, PromptingKeychain};
-
-/// Records every push, in order.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-            .collect()
-    }
-
-    fn last<E: UiEvent>(&self) -> Option<E> {
-        self.all::<E>().pop()
-    }
-}
 
 struct Setup {
     sso: FakeSso,
@@ -53,12 +26,7 @@ impl Setup {
     }
 
     async fn open(&self, dir: &Path) -> Shell<Recorder> {
-        let login = Login {
-            config: self.sso.config(),
-            esi: self.sso.esi_config(),
-            keychain: self.keychain.clone(),
-            browser: Arc::new(self.sso.browser()),
-        };
+        let login = sso_login(&self.sso, self.keychain.clone());
         Shell::open(dir, Recorder::default(), login).await.unwrap()
     }
 }
@@ -203,10 +171,8 @@ async fn a_failed_login_says_why_and_lists_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
     let login = Login {
-        config: setup.sso.config(),
-        esi: setup.sso.esi_config(),
-        keychain: setup.keychain.clone(),
         browser: Arc::new(setup.sso.browser_that_declines()),
+        ..sso_login(&setup.sso, setup.keychain.clone())
     };
     let shell = Shell::open(tmp.path(), Recorder::default(), login)
         .await
@@ -236,12 +202,7 @@ async fn a_login_waiting_on_a_keychain_prompt_says_so_and_can_be_cancelled() {
     let tmp = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
     let keychain = Arc::new(PromptingKeychain::default());
-    let login = Login {
-        config: setup.sso.config(),
-        esi: setup.sso.esi_config(),
-        keychain: keychain.clone(),
-        browser: Arc::new(setup.sso.browser()),
-    };
+    let login = sso_login(&setup.sso, keychain.clone());
     let shell = Shell::open(tmp.path(), Recorder::default(), login)
         .await
         .unwrap();

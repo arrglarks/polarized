@@ -1,57 +1,18 @@
 //! The Rust side of the UI contract (ADR 0008), without a window: commands
 //! called on a `Shell` and the topic pushes it sends.
 
-use std::any::Any;
+mod common;
+
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
+use common::{Recorder, offline_login};
 use polarized_app::topic::{self, MapEntry, UiMapId};
-use polarized_app::{CommandError, ErrorKind, Login, Shell, Sink, UiEvent};
-use polarized_esi::fake::{MemoryKeychain, NoBrowser};
-use polarized_esi::{EsiConfig, SsoConfig};
-
-/// Records every push, in order.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    /// Every push of `E` so far.
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-            .collect()
-    }
-
-    fn last<E: UiEvent>(&self) -> Option<E> {
-        self.all::<E>().pop()
-    }
-
-    fn clear(&self) {
-        self.0.lock().unwrap().clear();
-    }
-}
+use polarized_app::{CommandError, ErrorKind, Shell};
 
 async fn open(dir: &Path) -> Shell<Recorder> {
-    let login = Login {
-        config: SsoConfig::eve("unused"),
-        esi: EsiConfig::eve(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(NoBrowser),
-    };
-    Shell::open(dir, Recorder::default(), login).await.unwrap()
+    Shell::open(dir, Recorder::default(), offline_login())
+        .await
+        .unwrap()
 }
 
 fn names(maps: &topic::Maps) -> Vec<(&str, bool)> {

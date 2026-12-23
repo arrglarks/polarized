@@ -1,15 +1,14 @@
 //! The `active_map_view` topic and the map edits behind it (#41): homes,
 //! pins, labels and connections, resolved through static data in Rust.
 
-use std::any::Any;
+mod common;
+
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use common::{Recorder, offline_login};
 use polarized_app::topic::{self, ActiveMapView, MapView, Notice, SystemCard, UiMapId};
-use polarized_app::{ErrorKind, Login, OpenOptions, Shell, Sink, UiEvent};
-use polarized_esi::fake::{MemoryKeychain, NoBrowser};
-use polarized_esi::{EsiConfig, SsoConfig};
+use polarized_app::{ErrorKind, OpenOptions, Shell};
 
 const J123555: u32 = 31000709; // C2, statics E545 (to null) and N062 (to C5)
 const J105443: u32 = 31000007; // C1, static Z060
@@ -17,45 +16,6 @@ const J222914: u32 = 31000023; // C1 pulsar
 const JITA: u32 = 30000142;
 
 const SCAN: &str = "ABC-123\tCosmic Signature\tWormhole\t\t0.0%\t4.72 AU\n";
-
-/// Records every push, in order.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-            .collect()
-    }
-
-    fn clear(&self) {
-        self.0.lock().unwrap().clear();
-    }
-}
-
-/// No character logs in here.
-fn offline_login() -> Login {
-    Login {
-        config: SsoConfig::eve("unused"),
-        esi: EsiConfig::eve(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(NoBrowser),
-    }
-}
 
 async fn open(dir: &Path) -> Shell<Recorder> {
     Shell::open(dir, Recorder::default(), offline_login())

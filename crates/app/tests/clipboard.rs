@@ -1,14 +1,16 @@
 //! Scanner pastes read from the clipboard by polling and on focus (#44),
 //! with a fake clipboard.
 
-use std::any::Any;
+mod common;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use common::{Recorder, sso_login};
 use polarized_app::topic::{CharacterId, Notice, SystemCard, UiMapId};
-use polarized_app::{CLIPBOARD_POLL, Clipboard, Login, Shell, Sink, UiEvent};
+use polarized_app::{CLIPBOARD_POLL, Clipboard, Login, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
 const J123555: u32 = 31000709;
@@ -23,34 +25,6 @@ const OTHER_SCAN: &str =
 /// A poll interval short enough that tests don't wait long, for the tests
 /// that don't check the real one.
 const FAST: Duration = Duration::from_millis(10);
-
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-            .collect()
-    }
-
-    fn clear(&self) {
-        self.0.lock().unwrap().clear();
-    }
-}
 
 /// What the fake clipboard holds: text, nothing, or a read error.
 type Contents = Result<Option<String>, String>;
@@ -99,12 +73,7 @@ const ARR: u64 = 90000001;
 
 /// A login through `sso`.
 fn login(sso: &FakeSso) -> Login {
-    Login {
-        config: sso.config(),
-        esi: sso.esi_config(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(sso.browser()),
-    }
+    sso_login(sso, Arc::new(MemoryKeychain::default()))
 }
 
 /// A shell with an active map whose homes are J123555 and J105443, and no

@@ -5,22 +5,14 @@
 //! another: an alternative the map no longer offers is refused, and nothing
 //! is written. Installations share an in-memory network instead of Tor.
 
-use std::any::Any;
-use std::future::Future;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+mod common;
 
+use common::{Recorder, eventually, invite, offline_login, open_on_network};
 use polarized_app::topic::{
     MapView, PasteScope, RemovalChoice, ScanGroup, SignatureGroup, UiMapId,
 };
-use polarized_app::{
-    Clipboard, ErrorKind, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent,
-};
-use polarized_esi::fake::{MemoryKeychain, NoBrowser};
-use polarized_esi::{EsiConfig, SsoConfig};
+use polarized_app::{ErrorKind, Shell};
 use polarized_runtime::MemoryNetwork;
-use tokio::sync::watch;
 
 const HOME: u32 = 31000709;
 const A: u32 = 31000007;
@@ -28,75 +20,6 @@ const B: u32 = 31000023;
 const C: u32 = 31000001;
 const E: u32 = 31000003;
 const F: u32 = 31000004;
-
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-/// A clipboard shared between the test and the shell's clipboard thread.
-#[derive(Clone, Default)]
-struct FakeClipboard(Arc<Mutex<Option<String>>>);
-
-impl Clipboard for FakeClipboard {
-    fn read_text(&mut self) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-
-    fn write_text(&mut self, text: &str) -> Result<(), String> {
-        *self.0.lock().unwrap() = Some(text.to_owned());
-        Ok(())
-    }
-}
-
-fn offline_login() -> Login {
-    Login {
-        config: SsoConfig::eve("unused"),
-        esi: EsiConfig::eve(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(NoBrowser),
-    }
-}
-
-/// One installation on the test network.
-async fn open(dir: &Path, network: &MemoryNetwork) -> Shell<Recorder> {
-    let (_tor, status) = watch::channel(TorStatus::Ready);
-    let options = OpenOptions {
-        network: Network {
-            transport: Arc::new(network.transport()),
-            tor: status,
-        },
-        ..OpenOptions::default()
-    };
-    Shell::open_with(dir, Recorder::default(), offline_login(), options)
-        .await
-        .unwrap()
-}
-
-/// Polls `check` until it returns `Some`.
-async fn eventually<T, F: Future<Output = Option<T>>>(
-    what: &str,
-    mut check: impl FnMut() -> F,
-) -> T {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Some(value) = check().await {
-            return value;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "gave up waiting for {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
 
 /// `me` built a map with home HOME and the given connections, and `peer`
 /// joined it and holds all of it.
@@ -115,7 +38,7 @@ impl Pair {
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let network = MemoryNetwork::new();
-        let me = open(&dir.path().join("me"), &network).await;
+        let me = open_on_network(&dir.path().join("me"), &network, offline_login()).await;
         let map = me.create_map("Chain".into()).await.unwrap();
         me.add_home(map.clone(), HOME).await.unwrap();
         for &(a, b) in links {
@@ -130,12 +53,9 @@ impl Pair {
         for &(system, sig) in unclaimed {
             add_signature(&me, &map, system, sig).await;
         }
-        let clipboard = FakeClipboard::default();
-        me.watch_clipboard_every(clipboard.clone(), Duration::from_millis(10));
-        me.copy_invite(map.clone()).await.unwrap();
-        let invite = clipboard.0.lock().unwrap().clone().unwrap();
+        let invite = invite(&me, &map).await;
 
-        let peer = open(&dir.path().join("peer"), &network).await;
+        let peer = open_on_network(&dir.path().join("peer"), &network, offline_login()).await;
         peer.join_map(invite).await.unwrap();
         let mine = view(&me).await;
         eventually("the peer to hold the map", || async {
