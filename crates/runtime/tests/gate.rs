@@ -1726,6 +1726,8 @@ async fn a_snapshot_signed_during_a_session_reaches_a_third_peer_through_a_secon
         acl_version(&map_c) == Some(1)
     })
     .await;
+    // The ACL can reach C before the map does, which `address` needs.
+    converge(&[&map_b, &map_c]).await;
     let addr_c = address(&map_c).await;
     assert!(!map_a.peers().contains_key(&addr_c), "A never met C");
     a.installation.shutdown().await.unwrap();
