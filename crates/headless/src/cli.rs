@@ -25,10 +25,12 @@ Usage:
 <map> is a map's ID, or its name if no other map has it. <character> is a
 character's ID or name.
 
-Options (with any subcommand):
+Options (with any subcommand, unless they say otherwise):
   --data-dir <path>   The installation's data directory. Default:
                       $STATE_DIRECTORY, else $XDG_DATA_HOME/polarized-headless,
                       else ~/.local/share/polarized-headless
+  --no-update-check   With run: don't ask GitHub, once a day, whether a new
+                      version of Polarized is out
   -h, --help          Show this help
   -V, --version       Show the version
 ";
@@ -42,6 +44,9 @@ pub enum Cli {
         data_dir: Option<PathBuf>,
         /// No Tor at all: for tests, which shouldn't touch the network.
         offline: bool,
+        /// Ask GitHub for new versions (#474): unless `--no-update-check`
+        /// or `--offline` is given.
+        update_check: bool,
     },
     /// Log in a gate character.
     Login {
@@ -58,6 +63,7 @@ pub enum Cli {
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let mut data_dir = None;
     let mut offline = false;
+    let mut no_update_check = false;
     let mut character = None;
     let mut words = Vec::new();
     let mut args = args.into_iter();
@@ -70,6 +76,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 data_dir = Some(PathBuf::from(dir));
             }
             "--offline" => offline = true,
+            "--no-update-check" => no_update_check = true,
             "--character" => {
                 character = Some(args.next().ok_or("--character needs a name or ID")?);
             }
@@ -122,12 +129,19 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     if offline && command != "run" {
         return Err("--offline only goes with run".to_owned());
     }
+    if no_update_check && command != "run" {
+        return Err("--no-update-check only goes with run".to_owned());
+    }
     if character.is_some() {
         return Err("--character only goes with join".to_owned());
     }
     Ok(match request {
         None if command == "login" => Cli::Login { data_dir },
-        None => Cli::Run { data_dir, offline },
+        None => Cli::Run {
+            data_dir,
+            offline,
+            update_check: !(offline || no_update_check),
+        },
         Some(request) => Cli::Request { data_dir, request },
     })
 }
@@ -162,9 +176,23 @@ mod tests {
             parse(&["run"]),
             Ok(Cli::Run {
                 data_dir: None,
-                offline: false
+                offline: false,
+                update_check: true,
             })
         );
+    }
+
+    #[test]
+    fn run_checks_for_updates_unless_told_not_to_or_offline() {
+        let checks = |args: &[&str]| match parse(args) {
+            Ok(Cli::Run { update_check, .. }) => update_check,
+            other => panic!("{other:?}"),
+        };
+        assert!(checks(&["run"]));
+        assert!(!checks(&["run", "--no-update-check"]));
+        assert!(!checks(&["--no-update-check", "run"]));
+        assert!(!checks(&["run", "--offline"]));
+        assert!(parse(&["list", "--no-update-check"]).is_err());
     }
 
     #[test]

@@ -35,6 +35,7 @@ polarized-esi = { path = "../esi" }
 polarized-eve-scout = { path = "../eve-scout" }
 polarized-gate = { path = "../gate" }
 polarized-net-arti = { path = "../net-arti" }
+polarized-releases = { path = "../releases" }
 polarized-runtime = { path = "../runtime" }
 polarized-sde = { path = "../sde" }
 serde = { version = "1", features = ["derive"] }
@@ -53,5 +54,6 @@ polarized-core = { path = "../core", features = ["fixtures"] }
 polarized-esi = { path = "../esi", features = ["fake"] }
 polarized-eve-scout = { path = "../eve-scout", features = ["fake"] }
 polarized-net = { path = "../net" }
+polarized-releases = { path = "../releases", features = ["fake"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }

@@ -18,8 +18,8 @@
 //! [`Shared::changed`], adding it to each change that affects it.
 //!
 //! A change that is noticed in one place and affects one topic may push it
-//! there instead: Tor's status, EVE-Scout's freshness and names arriving
-//! from ESI do.
+//! there instead: Tor's status, EVE-Scout's freshness, the check for new
+//! versions and names arriving from ESI do.
 
 use super::*;
 

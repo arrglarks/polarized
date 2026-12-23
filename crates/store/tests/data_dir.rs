@@ -98,6 +98,24 @@ fn settings_with_the_removed_eol_threshold_still_open_and_ignore_it() {
         Settings {
             active_map: None,
             shared_characters_confirmed: true,
+            update_check_off: false,
+            dismissed_version: None,
         }
     );
+}
+
+#[test]
+fn settings_from_before_the_update_check_open_with_it_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    // As 0.10.0 wrote it.
+    fs::write(
+        tmp.path().join("installation.json"),
+        r#"{ "format_version": 1, "characters": [],
+             "settings": { "active_map": null, "shared_characters_confirmed": false } }"#,
+    )
+    .unwrap();
+
+    let settings = DataDir::open(tmp.path()).unwrap().installation().settings;
+    assert!(!settings.update_check_off);
+    assert_eq!(settings.dismissed_version, None);
 }

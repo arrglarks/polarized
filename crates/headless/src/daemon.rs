@@ -21,7 +21,7 @@ use crate::command::{self, Mode, state_text};
 use crate::control;
 use crate::error::{CommandError, ErrorKind};
 use crate::gate;
-use crate::{error, info, warn};
+use crate::{error, info, updates, warn};
 
 /// Opens the installation in `config`'s data directory over `transport` and keeps every
 /// map in it running, answering subcommands on the control socket, until
@@ -31,7 +31,8 @@ use crate::{error, info, warn};
 ///
 /// Gated maps' gate characters use the shared gate services, over EVE
 /// SSO and ESI where `config` says. `tor` is the transport's bootstrap progress,
-/// logged as it moves.
+/// logged as it moves. New versions are logged too, if `config` says where
+/// to look for them.
 pub async fn run(
     config: Config,
     transport: impl Transport,
@@ -61,6 +62,9 @@ pub async fn run(
     }
     if let Some(tor) = tor {
         tasks.spawn(log_tor(tor));
+    }
+    if let Some(releases) = config.releases {
+        tasks.spawn(updates::log_new_versions(releases));
     }
     tasks.spawn(serve(listener, installation.clone(), characters));
 

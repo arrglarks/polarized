@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/core", "crates/esi", "crates/eve-scout", "crates/gate", "crates/headless", "crates/net", "crates/net-arti", "crates/runtime", "crates/sde", "crates/sde-import", "crates/store"]
+members = ["crates/app", "crates/core", "crates/esi", "crates/eve-scout", "crates/gate", "crates/headless", "crates/net", "crates/net-arti", "crates/releases", "crates/runtime", "crates/sde", "crates/sde-import", "crates/store"]
 
 [workspace.package]
 version = "0.10.0"

@@ -23,6 +23,7 @@ mod unix {
     use polarized_headless::login::{self, PrintUrl};
     use polarized_headless::{Config, client, data_dir, error, info};
     use polarized_net_arti::ArtiTransport;
+    use polarized_releases::ReleasesConfig;
     use polarized_runtime::Offline;
     use tokio::signal::unix::{SignalKind, signal};
 
@@ -46,7 +47,17 @@ mod unix {
                 println!("polarized-headless {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
-            Cli::Run { data_dir, offline } => (data_dir, Work::Run { offline }),
+            Cli::Run {
+                data_dir,
+                offline,
+                update_check,
+            } => (
+                data_dir,
+                Work::Run {
+                    offline,
+                    update_check,
+                },
+            ),
             Cli::Login { data_dir } => (data_dir, Work::Login),
             Cli::Request { data_dir, request } => (data_dir, Work::Request(request)),
         };
@@ -60,10 +71,16 @@ mod unix {
             .enable_all()
             .build()
             .expect("couldn't start the Tokio runtime");
-        let config = Config::new(data_dir, Eve::from_env());
+        let mut config = Config::new(data_dir, Eve::from_env());
         let code = runtime.block_on(async move {
             let result = match work {
-                Work::Run { offline } => return run(config, offline).await,
+                Work::Run {
+                    offline,
+                    update_check,
+                } => {
+                    config.releases = update_check.then(ReleasesConfig::github);
+                    return run(config, offline).await;
+                }
                 Work::Request(request) => client::request(&config, &request).await,
                 Work::Login => {
                     login::login(&config, std::sync::Arc::new(PrintUrl), stdin_lines()).await
@@ -87,7 +104,7 @@ mod unix {
     }
 
     enum Work {
-        Run { offline: bool },
+        Run { offline: bool, update_check: bool },
         Login,
         Request(Request),
     }

@@ -2,9 +2,12 @@
   // The top bar's Settings panel (#265): preferences of this installation
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
   // share is in the Map menu. Text size, and how the main view is arranged
-  // (#447), apply and are kept at once. The About dialog opens from here too
-  // (#367).
+  // (#447), apply and are kept at once. The check for new versions (#474)
+  // is Rust's setting, in the `installation` topic. The About dialog opens
+  // from here too (#367).
   import { notificationCorner, panelSide, treeDirection } from "./arrangement";
+  import { switchAtOnce } from "./atOnce";
+  import { commands } from "./bindings";
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import MenuPanel from "./MenuPanel.svelte";
   import SettingChoice from "./SettingChoice.svelte";
@@ -19,8 +22,13 @@
   } from "./textSize";
 
   let {
+    updateCheck,
+    onError,
     onOpenAbout,
   }: {
+    /** Whether the check for new versions is on, as last pushed. */
+    updateCheck: boolean;
+    onError: (e: unknown) => void;
     /** Opens the About dialog; focus goes back to `opener` after it. */
     onOpenAbout: (opener: HTMLElement) => void;
   } = $props();
@@ -47,6 +55,13 @@
   function reset() {
     larger?.focus();
     setSize(DEFAULT_TEXT_SIZE);
+  }
+
+  /** The checkbox changed. It keeps focus, as − and + do. */
+  function switchUpdateCheck(checkbox: HTMLInputElement) {
+    checkbox.focus();
+    const on = checkbox.checked;
+    void switchAtOnce(checkbox, () => updateCheck, () => commands.setUpdateCheck(on), onError);
   }
 
   /** Closes the panel, then opens the dialog. */
@@ -103,6 +118,14 @@
       <SettingChoice choice={panelSide} />
       <SettingChoice choice={notificationCorner} />
       <SettingChoice choice={treeDirection} />
+      <label class="switch">
+        <input
+          type="checkbox"
+          checked={updateCheck}
+          onchange={(e) => switchUpdateCheck(e.currentTarget)}
+        />
+        Check for new versions
+      </label>
       <button class="about" onclick={() => openAbout(close)}>About Polarized…</button>
     </MenuPanel>
   {/snippet}
@@ -146,6 +169,12 @@
 
   .reset {
     margin-left: auto;
+  }
+
+  .switch {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
   }
 
   .about {

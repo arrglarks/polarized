@@ -56,6 +56,12 @@ export const commands = {
 	 *  app's webview, which ignores `target="_blank"` links (#283).
 	 */
 	openEveScout: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_eve_scout", undefined, options),
+	/**  Switches this installation's check for new versions on or off (#474). */
+	setUpdateCheck: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_update_check", { on }, options),
+	/**  Never announces `version` of Polarized, or one before it, again. */
+	dismissNewVersion: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_new_version", { version }, options),
+	/**  Opens the page of `version`'s release in the system's default browser. */
+	openRelease: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_release", { version }, options),
 	/**  What the About dialog shows: the version, license and notices. */
 	getAbout: (options?: InvokeOptions) => __TAURI_INVOKE<About>("get_about", undefined, options),
 	/**  Opens Polarized's repo in the system's default browser. */
@@ -927,6 +933,8 @@ export type Installation = {
 	 *  Network menu. Local: never stored in a map.
 	 */
 	eve_scout: EveScoutFeed,
+	/**  The check for new versions of Polarized (#474). */
+	updates: Updates,
 };
 
 /**  What a pasted invite is for, shown in the join dialog before joining. */
@@ -1155,6 +1163,14 @@ export type MassState =
 "Reduced" | 
 /**  Under 10% of its mass left. */
 "Critical";
+
+/**  A published release newer than the version that runs. */
+export type NewVersion = {
+	/**  Such as `0.11.0`. */
+	version: string,
+	/**  The version that runs. */
+	running: string,
+};
 
 /**  A one-off message for the user, not state: shown once and forgotten. */
 export type Notice = 
@@ -2122,6 +2138,21 @@ export type UnknownSystem = {
 	 *  edit.
 	 */
 	warning: boolean,
+};
+
+/**
+ *  The check for new versions of Polarized, in the [`Installation`] topic.
+ *  State, not a [`Notice`], so that what a check finds before the UI
+ *  listens isn't lost.
+ */
+export type Updates = {
+	/**  The setting: whether this installation asks GitHub at all. */
+	check: boolean,
+	/**
+	 *  The newer version to announce, or `null` when there is none, the
+	 *  user has dismissed it, or the check is off.
+	 */
+	new_version: NewVersion | null,
 };
 
 /**  A moment as Unix milliseconds (UTC). A `number` in TypeScript. */

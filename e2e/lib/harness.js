@@ -21,6 +21,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { remote } from "webdriverio";
+import { FakeGitHub } from "./github.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../..");
@@ -213,9 +214,11 @@ export class Harness {
    * Starts the fake EVE and tauri-driver; call `open()` next. Apps given the
    * same `network` directory can share maps; by default each has its own.
    * `recheckAfter` (seconds) makes gated maps re-check that often instead
-   * of hourly.
+   * of hourly. `release` publishes a release with that tag on a fake GitHub,
+   * `harness.github`, which the app then checks for new versions as it
+   * starts; without it the check reaches nothing.
    */
-  static async start(name, network = null, { recheckAfter = null } = {}) {
+  static async start(name, network = null, { recheckAfter = null, release = null } = {}) {
     const dataDir = mkdtempSync(join(tmpdir(), "polarized-e2e-"));
     const ownNetwork = network === null;
     network ??= mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
@@ -240,6 +243,7 @@ export class Harness {
       throw e;
     }
     const harness = new Harness(name, dataDir, eve, driver, port, network, ownNetwork, recheckAfter);
+    if (release !== null) harness.github = await FakeGitHub.start(release);
     harness.opened = opened;
     harness.recorder = recorder;
     return harness;
@@ -257,6 +261,7 @@ export class Harness {
     this.browser = null;
     this.shots = 0;
     this.clipboard = null;
+    this.github = null;
   }
 
   /** Starts the app and waits for its first screen. */
@@ -278,6 +283,7 @@ export class Harness {
             "--e2e-network",
             this.network,
             ...(this.recheckAfter === null ? [] : ["--e2e-recheck-after", String(this.recheckAfter)]),
+            ...(this.github === null ? [] : ["--e2e-github", this.github.url]),
           ],
         },
       },
@@ -386,6 +392,7 @@ export class Harness {
     if (this.clipboard) await stop(this.clipboard);
     await stop(this.driver);
     await this.eve.stop();
+    this.github?.stop();
     rmSync(this.dataDir, { recursive: true, force: true });
     rmSync(this.opened, { force: true });
     rmSync(this.recorder, { force: true });

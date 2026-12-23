@@ -22,7 +22,8 @@
 //! `app` depends on `runtime` for everything about maps, never directly on
 //! `store` or `core`'s storage, on `sde` for static data, which it resolves
 //! into the topics (`map_view.rs`) so the UI holds none, on `esi` for
-//! characters, and on `eve-scout` for EVE-Scout's feed.
+//! characters, on `eve-scout` for EVE-Scout's feed, and on `releases` for
+//! the check for new versions.
 //!
 //! # EVE SSO client ID
 //!
@@ -79,6 +80,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::rename_map,
             commands::set_eve_scout_import,
             commands::open_eve_scout,
+            commands::set_update_check,
+            commands::dismiss_new_version,
+            commands::open_release,
             commands::get_about,
             commands::open_repository,
             commands::open_issue_tracker,
@@ -175,6 +179,8 @@ struct Setup {
     recheck: polarized_runtime::RecheckTiming,
     /// Where EVE-Scout's feed is.
     eve_scout: polarized_eve_scout::EveScoutConfig,
+    /// Where to look for new versions.
+    releases: polarized_releases::ReleasesConfig,
 }
 
 /// The OS data directory, the real EVE SSO and ESI, and Tor.
@@ -188,6 +194,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         tor,
         recheck: polarized_runtime::RecheckTiming::Standard,
         eve_scout: polarized_eve_scout::EveScoutConfig::eve_scout(),
+        releases: polarized_releases::ReleasesConfig::github(),
     })
 }
 
@@ -208,6 +215,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         tor,
         recheck: overrides.recheck(),
         eve_scout: e2e::eve_scout(),
+        releases: overrides.releases(),
     })
 }
 
@@ -278,11 +286,13 @@ pub fn run() {
                     tor,
                     recheck,
                     eve_scout,
+                    releases,
                 } = setup(os_data_dir).await?;
                 let options = OpenOptions {
                     network,
                     recheck,
                     eve_scout,
+                    releases,
                     ..OpenOptions::default()
                 };
                 let shell = Shell::open_with(data_dir, handle, login, options).await?;
@@ -295,14 +305,15 @@ pub fn run() {
                 tauri::async_runtime::block_on(async move { tor.bootstrap() });
             }
             quit_on_signal(app.handle().clone());
-            // Watch the clipboard for scanner pastes and fetch EVE-Scout's
-            // feed. Find out which logins still work, without holding up
-            // the window, then start polling ESI for the characters'
-            // locations.
+            // Watch the clipboard for scanner pastes, fetch EVE-Scout's
+            // feed and check for new versions. Find out which logins still
+            // work, without holding up the window, then start polling ESI
+            // for the characters' locations.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let shell = handle.state::<Shell<tauri::AppHandle>>();
                 shell.start_eve_scout();
+                shell.start_update_checks();
                 shell.watch_clipboard(SystemClipboard::default());
                 shell.check_characters().await;
                 shell.start_polling();

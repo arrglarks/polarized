@@ -114,6 +114,13 @@ pub struct Settings {
     /// in more than one map (a shared character, ADR 0003).
     #[serde(default, alias = "linked_maps_warned")]
     pub shared_characters_confirmed: bool,
+    /// The user switched off the check for new versions (#474).
+    #[serde(default)]
+    pub update_check_off: bool,
+    /// The newest version whose notice the user dismissed (#474), such as
+    /// `0.11.0`: neither it nor an earlier one is announced again.
+    #[serde(default)]
+    pub dismissed_version: Option<String>,
 }
 
 /// An open data directory. Holds its `LOCK` while it, or any [`MapFiles`]

@@ -9,6 +9,7 @@
 //! - [`login::login`] logs in a gate character for gated maps, and
 //!   [`gate`] opens the installation with the shared gate services.
 //! - [`data_dir`] picks the data directory.
+//! - `updates` checks for new versions while it runs, and logs them.
 //!
 //! On a gated map it runs a gate character with a gate login (no scopes);
 //! on an ungated map it switches no character on. It never tracks,
@@ -29,6 +30,7 @@ pub mod gate;
 pub mod login;
 #[macro_use]
 pub mod log;
+mod updates;
 
 pub use config::Config;
 pub use daemon::{RunError, run};

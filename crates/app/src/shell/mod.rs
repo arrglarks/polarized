@@ -8,8 +8,8 @@
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), gated maps' policy picker and invite preview
 //! (`gate`), names from ESI for the Network menu (`names`), ESI polling and the `presence` topic
-//! (`presence`), EVE-Scout's feed (`eve_scout`), signature prompts (`prompts`), and sharing maps: Tor status, invites, joining, leaving and
-//! peers (`sharing`).
+//! (`presence`), EVE-Scout's feed (`eve_scout`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
+//! peers (`sharing`), and the check for new versions (`updates`).
 
 mod acl;
 mod changes;
@@ -26,6 +26,7 @@ mod recheck;
 mod removal;
 mod sharing;
 mod undo;
+mod updates;
 
 pub use sharing::{INVITE_TIMEOUT, Network};
 
@@ -45,6 +46,10 @@ pub struct OpenOptions {
     /// Where EVE-Scout's feed is. The real one unless given; it is only
     /// fetched once [`Shell::start_polling`] runs, or a test polls it.
     pub eve_scout: EveScoutConfig,
+    /// Where to look for new versions. The real GitHub unless given; it is
+    /// only asked once [`Shell::start_update_checks`] runs, or a test
+    /// checks.
+    pub releases: ReleasesConfig,
 }
 
 impl Default for OpenOptions {
@@ -54,6 +59,7 @@ impl Default for OpenOptions {
             combine_window: COMBINE_WINDOW,
             recheck: RecheckTiming::Standard,
             eve_scout: EveScoutConfig::eve_scout(),
+            releases: ReleasesConfig::github(),
         }
     }
 }
@@ -72,6 +78,7 @@ use polarized_esi::{
 use polarized_eve_scout::{EveScoutConfig, Feed};
 use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
+use polarized_releases::{Releases, ReleasesConfig, Version};
 use polarized_runtime::{
     Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
     MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature, Status, SwitchError,
@@ -180,6 +187,8 @@ struct Shared<S> {
     /// When other members' fetches of the feed were first seen here (see
     /// [`eve_scout`]).
     peer_fetches: Mutex<eve_scout::PeerFetches>,
+    /// The check for new versions.
+    releases: Releases,
     /// The user has confirmed that characters may be switched on in more
     /// than one map (shared characters).
     sharing_confirmed: AtomicBool,
@@ -206,6 +215,11 @@ struct Model {
     tor: TorState,
     /// How fresh EVE-Scout's feed is, as last pushed.
     eve_scout: topic::EveScoutFeed,
+    /// The newer version the last check that got an answer found, if any,
+    /// dismissed or not.
+    newer: Option<Version>,
+    /// The check for new versions, as last pushed.
+    updates: topic::Updates,
     /// Each map's selected system, where it was picked by hand: where
     /// scanner pastes go. A map that isn't here follows its characters (see
     /// [`Shared::followed`]). A UI idea, not part of the map, so it
@@ -310,6 +324,7 @@ impl Model {
             active_map: self.active.map(UiMapId::from),
             tor: self.tor,
             eve_scout: self.eve_scout.clone(),
+            updates: self.updates.clone(),
         }
     }
 
@@ -354,6 +369,8 @@ impl Model {
             active: _,
             tor: _,
             eve_scout: _,
+            newer: _,
+            updates: _,
             selected,
             picks: _,
             heard: _,
@@ -413,6 +430,7 @@ impl<S: Sink> Shell<S> {
             combine_window,
             recheck,
             eve_scout,
+            releases,
         } = options;
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
@@ -460,6 +478,7 @@ impl<S: Sink> Shell<S> {
             characters,
             poller,
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
+            releases: Releases::new(releases, SystemTime::now()),
             retiring: Mutex::default(),
             peer_fetches: Mutex::default(),
             sharing_confirmed,
@@ -473,6 +492,7 @@ impl<S: Sink> Shell<S> {
         {
             let mut model = shared.model();
             model.pushed_presence = Some(shared.presence_topic(&model));
+            model.updates = shared.updates_topic(&model);
         }
         let tasks = vec![
             tokio::spawn(push_views(shared.clone(), combine_window)),

@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use polarized_releases::Version;
 use polarized_runtime::{ConnectionId, HoleType, SigId, SignatureKey, SystemId, TargetClass};
 use polarized_sde::Sde;
 
@@ -57,6 +58,16 @@ pub(crate) fn sig_ids(ids: &[String]) -> Result<BTreeSet<SigId>, CommandError> {
 pub(crate) fn connection_id(text: &str) -> Result<ConnectionId, CommandError> {
     text.parse()
         .map_err(|e| CommandError::new(ErrorKind::InvalidArgument, e))
+}
+
+/// `text` as a version of Polarized, such as `0.11.0`.
+pub(crate) fn version(text: &str) -> Result<Version, CommandError> {
+    Version::parse(text).map_err(|e| {
+        CommandError::new(
+            ErrorKind::InvalidArgument,
+            format!("{text:?} is not a version: {e}"),
+        )
+    })
 }
 
 /// The key of signature `sig_id` (such as `ABC-123`) in system `system`,

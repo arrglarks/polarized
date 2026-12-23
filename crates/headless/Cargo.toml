@@ -20,6 +20,7 @@ humantime = "2"
 polarized-esi = { path = "../esi" }
 polarized-gate = { path = "../gate" }
 polarized-net-arti = { path = "../net-arti" }
+polarized-releases = { path = "../releases" }
 polarized-runtime = { path = "../runtime" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -32,5 +33,6 @@ libc = "0.2"
 polarized-core = { path = "../core" }
 polarized-esi = { path = "../esi", features = ["fake"] }
 polarized-net = { path = "../net" }
+polarized-releases = { path = "../releases", features = ["fake"] }
 polarized-runtime = { path = "../runtime", features = ["fixtures"] }
 tempfile = "3"

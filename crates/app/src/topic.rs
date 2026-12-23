@@ -61,6 +61,29 @@ pub struct Installation {
     /// How fresh EVE-Scout's feed is on this installation, for the
     /// Network menu. Local: never stored in a map.
     pub eve_scout: EveScoutFeed,
+    /// The check for new versions of Polarized (#474).
+    pub updates: Updates,
+}
+
+/// The check for new versions of Polarized, in the [`Installation`] topic.
+/// State, not a [`Notice`], so that what a check finds before the UI
+/// listens isn't lost.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Type)]
+pub struct Updates {
+    /// The setting: whether this installation asks GitHub at all.
+    pub check: bool,
+    /// The newer version to announce, or `null` when there is none, the
+    /// user has dismissed it, or the check is off.
+    pub new_version: Option<NewVersion>,
+}
+
+/// A published release newer than the version that runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct NewVersion {
+    /// Such as `0.11.0`.
+    pub version: String,
+    /// The version that runs.
+    pub running: String,
 }
 
 /// EVE-Scout's feed on this installation, in the [`Installation`] topic:

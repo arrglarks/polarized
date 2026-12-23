@@ -3,6 +3,8 @@
 //! edits between members who are never online together.
 #![cfg(unix)]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,9 +12,9 @@ use polarized_core::System;
 use polarized_headless::Config;
 use polarized_headless::control::{self, Request};
 use polarized_headless::gate::Eve;
+use polarized_releases::fake::FakeGitHub;
 use polarized_runtime::{
-    Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, Status, SystemId,
-    Timestamp,
+    Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, SystemId, Timestamp,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -95,6 +97,29 @@ impl Headless {
     }
 }
 
+#[tokio::test]
+async fn it_checks_for_new_versions_while_it_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let github = FakeGitHub::start().await;
+    github.publish("v99.0.0");
+    let mut config = Config::new(tmp.path(), Eve::from_env());
+    config.releases = Some(github.config("0.10.0"));
+    let (stop, stopped) = oneshot::channel::<()>();
+    let task = tokio::spawn(polarized_headless::run(
+        config,
+        MemoryNetwork::new().transport(),
+        None,
+        async move {
+            let _ = stopped.await;
+        },
+    ));
+
+    eventually("a check", || async { !github.requests().is_empty() }).await;
+
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+}
+
 /// The peer of `member` other than `not`: the headless member's address,
 /// as `member` saw it complete a handshake.
 fn other_peer(member: &Member, not: Option<&OnionAddr>) -> OnionAddr {
@@ -141,17 +166,7 @@ async fn carries_edits_between_members_never_online_together() {
     .await;
     let mut status = map_b.status();
     add_system(&map_b, 31000002).await;
-    tokio::time::timeout(PATIENCE, async {
-        loop {
-            if let Status::Synced { peer, .. } = status.recv().await.unwrap()
-                && peer == box_addr
-            {
-                break;
-            }
-        }
-    })
-    .await
-    .expect("B synced its edit with the box");
+    common::synced_with(&map_b, &mut status, &box_addr).await;
     b.shutdown().await.unwrap();
 
     // A comes back and gets B's system from the box.
