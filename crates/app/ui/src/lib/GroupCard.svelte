@@ -11,11 +11,11 @@
   import { countsText } from "./folding";
   import type { GroupNode } from "./flow";
 
-  let { data }: NodeProps<GroupNode> = $props();
+  let { data, sourcePosition, targetPosition }: NodeProps<GroupNode> = $props();
   const group = $derived(data.group);
 </script>
 
-<Handle type="target" position={Position.Left} />
+<Handle type="target" position={targetPosition ?? Position.Left} />
 <div class="card" title="Dead ends EVE-Scout lists off this hub. Click to unfold them here.">
   <div class="badge">
     {#if SHOW_EVE_SCOUT_LOGO}
@@ -29,7 +29,7 @@
     <div class="meta">{countsText(group)}</div>
   </div>
 </div>
-<Handle type="source" position={Position.Right} />
+<Handle type="source" position={sourcePosition ?? Position.Right} />
 
 <style>
   :global(.svelte-flow__node-deadEnds) {

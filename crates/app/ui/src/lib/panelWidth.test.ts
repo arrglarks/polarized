@@ -6,6 +6,8 @@ import {
   MIN_CANVAS,
   MIN_WIDTH,
   saveWidth,
+  widenBy,
+  widthTo,
 } from "./panelWidth";
 import type { UiStorage } from "./uiStorage";
 
@@ -31,6 +33,20 @@ test("in a tiny window the minimum wins over the canvas's room", () => {
 
 test("a width in range is kept, rounded to whole px", () => {
   expect(clampWidth(412.6, 1200)).toBe(413);
+});
+
+test("the inner edge follows the pointer on either side", () => {
+  const mapView = { left: 0, right: 1200 };
+  expect(widthTo("right", 800, mapView)).toBe(400);
+  expect(widthTo("left", 400, mapView)).toBe(400);
+});
+
+test("the arrow towards the map widens the panel, the other narrows it", () => {
+  expect(widenBy("right", "ArrowLeft")).toBe(16);
+  expect(widenBy("right", "ArrowRight")).toBe(-16);
+  expect(widenBy("left", "ArrowRight")).toBe(16);
+  expect(widenBy("left", "ArrowLeft")).toBe(-16);
+  expect(widenBy("left", "ArrowUp")).toBe(0);
 });
 
 test("the width is remembered", () => {

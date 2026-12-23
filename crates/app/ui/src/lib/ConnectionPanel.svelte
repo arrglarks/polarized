@@ -299,7 +299,6 @@
     align-content: start;
     gap: 0.75rem;
     padding: 0.75rem 1rem;
-    border-left: 1px solid var(--border);
     background: var(--surface);
     overflow-y: auto;
   }

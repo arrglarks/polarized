@@ -9,6 +9,7 @@
     type MapId,
     type Maps,
   } from "./lib/bindings";
+  import { notificationCorner } from "./lib/arrangement";
   import AboutDialog from "./lib/AboutDialog.svelte";
   import CharactersMenu from "./lib/CharactersMenu.svelte";
   import CreateMapDialog from "./lib/CreateMapDialog.svelte";
@@ -34,6 +35,7 @@
   let opener = $state.raw<HTMLElement | null>(null);
   let emptyState: HTMLElement | undefined = $state();
   let mapControls: HTMLElement | undefined = $state();
+  let barHeight = $state(0);
 
   // The empty state goes when the first map arrives, as after a join from
   // it, whose dialog put focus back on its "Join a map…". Focus then goes
@@ -128,7 +130,7 @@
   {#if maps === null || installation === null}
     <main class="empty" aria-busy="true" tabindex="-1"></main>
   {:else}
-    <header>
+    <header bind:offsetHeight={barHeight}>
       {#if maps.maps.length > 0}
         <div class="map-controls" bind:this={mapControls}>
           <MapSwitcher maps={maps.maps} onSwitch={switchTo} />
@@ -205,9 +207,9 @@
 
 <!-- With a map showing, its map area draws the notices between the
      signature prompts and the undo toast, beside the panel (spec #316 §1.8,
-     §14.4). -->
+     §14.4). Without one they are in the same corner of the window (#447). -->
 {#if !mapShown}
-  <div class="window-notices">
+  <div class="window-notices {notificationCorner.value}" style:--bar-height="{barHeight}px">
     <Notices />
   </div>
 {/if}
@@ -224,6 +226,17 @@
     overflow-y: auto;
     padding: 1rem;
     pointer-events: none;
+  }
+
+  .window-notices:is(.top-left, .bottom-left) {
+    justify-content: flex-start;
+  }
+
+  /* Below the top bar. */
+  .window-notices:is(.top-left, .top-right) {
+    top: var(--bar-height);
+    bottom: auto;
+    max-height: calc(100% - var(--bar-height));
   }
 
   .window-notices > :global(*) {

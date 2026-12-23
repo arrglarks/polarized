@@ -12,7 +12,7 @@
   import EveScoutBadge from "./EveScoutBadge.svelte";
   import { SHOW_EVE_SCOUT_LOGO } from "./eveScout";
 
-  let { data, selected }: NodeProps<SystemNode> = $props();
+  let { data, selected, sourcePosition, targetPosition }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
   const characters = $derived(data.characters ?? []);
   const now = $derived(clock.now);
@@ -29,7 +29,7 @@
   );
 </script>
 
-<Handle type="target" position={Position.Left} />
+<Handle type="target" position={targetPosition ?? Position.Left} />
 <!-- The class's colour (#351) fills the badge and draws the home outline. -->
 <div
   class="card"
@@ -77,7 +77,7 @@
     <div class="hub-text"><EveScoutBadge title="Connections here come from EVE-Scout" /></div>
   {/if}
 {/if}
-<Handle type="source" position={Position.Right} />
+<Handle type="source" position={sourcePosition ?? Position.Right} />
 
 <style>
   :global(.svelte-flow__handle) {

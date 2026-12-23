@@ -1,15 +1,18 @@
 <script lang="ts">
   // The active map drawn as a graph. Layout is automatic and the same for
-  // every member (#17): nobody can drag systems; pan and zoom are local.
+  // every member with the same tree direction (#17, #447): nobody can drag
+  // systems; pan and zoom are local.
   import {
     Background,
     Controls,
     SvelteFlow,
     type EdgeTypes,
     type NodeTypes,
+    type Viewport,
   } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { onMount, untrack } from "svelte";
+  import { notificationCorner, panelSide, treeDirection } from "./arrangement";
   import {
     commands,
     events,
@@ -61,14 +64,15 @@
   import UnknownPanel from "./UnknownPanel.svelte";
   import UnknownPathLine from "./UnknownPath.svelte";
   import { expiredKeys, sameKeys } from "./unknown";
-  import { FIT_VIEW, viewports } from "./viewports";
+  import { FIT_VIEW, PannedView, viewports } from "./viewports";
   import {
     clampWidth,
     DEFAULT_WIDTH,
-    KEY_STEP,
     loadWidth,
     MIN_WIDTH,
     saveWidth,
+    widenBy,
+    widthTo,
   } from "./panelWidth";
 
   let {
@@ -81,10 +85,6 @@
     eveScout: EveScoutState;
     onError: (e: unknown) => void;
   } = $props();
-
-  // This map's pan and zoom from the last time it was shown, if any. Read
-  // once per map: the canvas is rebuilt when the map changes.
-  const savedViewport = $derived(viewports.get(view.map_id));
 
   const nodeTypes: NodeTypes = {
     system: SystemNodeCard,
@@ -225,19 +225,27 @@
     showing?.kind === "unknown" ? unknownKey(showing.unknown) : null,
   );
 
-  // Lay the whole map out again on every push, and when an unknown system
-  // expires. Reads `view`, `selected`, `openGhost` and `expired`, writes
-  // `nodes` and `edges`, so the writes and the clock are untracked.
+  // The tree direction `nodes` are laid out in. The canvas is rebuilt when
+  // it changes, as the cards' handles move to other sides, and fits the map:
+  // its viewport has been forgotten.
+  let laidDirection = $state(treeDirection.value);
+
+  // Lay the whole map out again on every push, when an unknown system
+  // expires, and when the tree direction changes. Reads `view`, `selected`,
+  // `openGhost`, `expired` and the direction, writes `nodes` and `edges`, so
+  // the writes and the clock are untracked.
   $effect(() => {
     void expired;
     const now = untrack(() => clock.now);
-    const laid = flowGraph(fold.view, selected, openGhost, now, fold.groups);
+    const direction = treeDirection.value;
+    const laid = flowGraph(fold.view, selected, openGhost, now, fold.groups, direction);
     const graph = withImports(laid.nodes, laid.edges, selected);
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
       const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
       nodes = keepMeasured(withCharacters(marked.nodes, placed.onCards), nodes);
       edges = marked.edges;
+      laidDirection = direction;
     });
   });
 
@@ -266,6 +274,32 @@
   const panelWidth = $derived(
     mapWidth > 0 ? clampWidth(chosenWidth, mapWidth) : chosenWidth,
   );
+  /** How far the panel moves the canvas's left edge into the map area. */
+  const inset = $derived(panelSide.value === "left" && showing !== null ? panelWidth : 0);
+
+  // This map's pan and zoom from the last time it was shown; with none, the
+  // canvas fits the map. The canvas's own viewport makes up for a panel on
+  // the left, so no card moves on screen when one opens, closes, is resized
+  // or changes side.
+  let panned = $state.raw(
+    new PannedView(untrack(() => viewports.get(view.map_id)) ?? { x: 0, y: 0, zoom: 1 }),
+  );
+
+  function setViewport(viewport: Viewport) {
+    panned = new PannedView(viewport, inset);
+    viewports.remember(view.map_id, panned.at(0));
+  }
+
+  // The notifications keep their corner, and what else is over the map makes
+  // room: the zoom controls and the "Fold … dead ends" buttons.
+  const corner = $derived(notificationCorner.value);
+  const controlsCorner = $derived(corner === "bottom-left" ? "bottom-right" : "bottom-left");
+  let canvasHeight = $state(0);
+  let foldsHeight = $state(0);
+  /** Too low, in px, for notifications in a top corner to end above the zoom
+   * controls: they go beside them. */
+  const LOW_CANVAS = 400;
+
   // A drag in progress: the width before it, which Esc puts back.
   let drag = $state<{ before: number; pointer: number } | null>(null);
   const resizing = $derived(drag !== null);
@@ -299,7 +333,7 @@
     if (!resizing) return;
     const mapView = (event.currentTarget as HTMLElement).closest(".map-view");
     if (!mapView) return;
-    setWidth(mapView.getBoundingClientRect().right - event.clientX, false);
+    setWidth(widthTo(panelSide.value, event.clientX, mapView.getBoundingClientRect()), false);
   }
 
   function endResize() {
@@ -310,8 +344,7 @@
 
   function resizeByKey(event: KeyboardEvent) {
     if (event.key === "Escape") return cancelResize(event);
-    const by =
-      event.key === "ArrowLeft" ? KEY_STEP : event.key === "ArrowRight" ? -KEY_STEP : 0;
+    const by = widenBy(panelSide.value, event.key);
     if (by === 0) return;
     event.preventDefault();
     setWidth(panelWidth + by, true);
@@ -409,6 +442,7 @@
 <div
   class="map-view"
   class:with-panel={showing !== null}
+  class:panel-left={panelSide.value === "left"}
   bind:clientWidth={mapWidth}
   style:--panel-width="{panelWidth}px"
 >
@@ -437,19 +471,20 @@
     tabindex="-1"
     role="region"
     aria-label="Map"
+    bind:clientHeight={canvasHeight}
     onkeydowncapture={cardKeydown}
   >
-    <!-- At the bottom of the map area, beside the panel and never over
-         it, one column with none over another: the signature prompts, the
-         notices, then the undo toast nearest the corner (spec #316 §1.8,
-         §14.4). -->
-    <div class="bottom-stack">
-      <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
-      <Notices />
-      <UndoToast mapId={view.map_id} {onError} />
-    </div>
-    {#if fold.unfolded.length > 0}
-      <div class="folds">
+    <!-- Over the map area, beside the panel and never over it, with nothing
+         over anything else. The stack is one column in the corner picked in
+         Settings (#447): the signature prompts, the notices, then the undo
+         toast nearest the corner (spec #316 §1.8, §14.4), so in a top corner
+         it runs upwards. -->
+    <div
+      class="over-map {corner} controls-{controlsCorner}"
+      class:low={canvasHeight < LOW_CANVAS}
+      style:--folds-height="{foldsHeight}px"
+    >
+      <div class="folds" bind:offsetHeight={foldsHeight}>
         {#each fold.unfolded as g (g.hub)}
           <button
             bind:this={foldButtons[g.hub]}
@@ -459,23 +494,27 @@
           </button>
         {/each}
       </div>
-    {/if}
+      <div class="stack">
+        <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
+        <Notices />
+        <UndoToast mapId={view.map_id} {onError} />
+      </div>
+    </div>
     {#if view.systems.length === 0}
       <p class="hint">
         Add a home to start the map, then select a system to connect it to
         others.
       </p>
     {:else}
-      {#key view.map_id}
+      {#key laidDirection}
         <SvelteFlow
           bind:nodes
           bind:edges
+          bind:viewport={() => panned.at(inset), setViewport}
           {nodeTypes}
           {edgeTypes}
-          fitView={savedViewport === undefined}
+          fitView={viewports.get(view.map_id) === undefined}
           fitViewOptions={FIT_VIEW}
-          initialViewport={savedViewport}
-          onmoveend={(_, viewport) => viewports.remember(view.map_id, viewport)}
           minZoom={0.2}
           nodesDraggable={false}
           nodesConnectable={false}
@@ -491,7 +530,7 @@
           }}
         >
           <Background gap={24} />
-          <Controls showLock={false} fitViewOptions={FIT_VIEW}>
+          <Controls showLock={false} fitViewOptions={FIT_VIEW} position={controlsCorner}>
             <CentreButton target={centreTarget(view.followed, nodes)} />
           </Controls>
         </SvelteFlow>
@@ -580,7 +619,16 @@
     grid-template-columns: minmax(0, 1fr) var(--panel-width);
   }
 
+  .map-view.with-panel.panel-left {
+    grid-template-columns: var(--panel-width) minmax(0, 1fr);
+  }
+
+  .canvas {
+    grid-area: 2 / 1;
+  }
+
   .panel {
+    grid-area: 2 / 2;
     position: relative;
     display: grid;
     grid-template-rows: minmax(0, 1fr);
@@ -595,6 +643,8 @@
      it scrolls with it. */
   .panel > :global(aside) {
     position: relative;
+    border: 0 solid var(--border);
+    border-left-width: 1px;
     grid-template-columns: minmax(0, 1fr);
     padding-inline: min(1rem, 15px);
     overflow-wrap: break-word;
@@ -649,8 +699,12 @@
     }
   }
 
-  /* Straddles the panel's left border: drag it, or focus it and use the
-     arrow keys. Double-click puts the default width back. */
+  .panel-left > .panel > :global(aside) {
+    border-width: 0 1px 0 0;
+  }
+
+  /* Straddles the panel's border with the map: drag it, or focus it and use
+     the arrow keys. Double-click puts the default width back. */
   .resize {
     position: absolute;
     top: 0;
@@ -660,6 +714,11 @@
     z-index: 10;
     cursor: col-resize;
     touch-action: none;
+  }
+
+  .panel-left .resize {
+    left: auto;
+    right: -3px;
   }
 
   /* Focused, it shows the ring every control does (spec #316 §1.3). */
@@ -690,23 +749,85 @@
     overflow: hidden auto;
   }
 
-  .bottom-stack {
+  .panel-left.with-panel > .canvas {
+    grid-column: 2;
+  }
+
+  .panel-left.with-panel > .panel {
+    grid-column: 1;
+  }
+
+  /* The fold buttons and the notifications, over the whole map area: with
+     the notifications in a bottom corner, one at the top and one at the
+     bottom. */
+  .over-map {
     position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 20;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    pointer-events: none;
+    /* What the zoom controls take up along each side of their corner:
+       Svelte Flow's margin, the buttons and a gap. */
+    --controls-width: 49px;
+    --controls-height: 134px;
+  }
+
+  /* In a top corner the notifications are beside the fold buttons, or below
+     them when there isn't the width for both. */
+  .over-map:is(.top-left, .top-right) {
+    flex-flow: row wrap;
+    place-content: flex-start;
+    align-items: flex-start;
+  }
+
+  .over-map.top-left {
+    flex-direction: row-reverse;
+  }
+
+  .stack {
+    position: relative;
+    /* Under an open menu or a search's list, whose options it would cover:
+       the Settings panel's own, with large text. */
+    z-index: 9;
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    /* Taller than the map area, it scrolls. */
-    max-height: 100%;
+    /* Taller than the room it has, it scrolls. */
+    max-height: calc(100% - var(--folds-height));
     overflow: hidden auto;
     padding: 1rem;
-    pointer-events: none;
   }
 
-  .bottom-stack > :global(*) {
+  .over-map:is(.top-left, .top-right) > .stack {
+    /* As wide as a notice gets, with the padding. */
+    flex: 1 1 30rem;
+    max-width: 100%;
+    /* Upwards, so what is last is nearest the corner here too. */
+    flex-direction: column-reverse;
+  }
+
+  .over-map:is(.top-left, .bottom-left) > .stack {
+    align-items: flex-start;
+  }
+
+  /* Clear of the zoom controls: beside them, or, in the corner above them,
+     ending higher up if the map area has the height. */
+  .over-map.controls-bottom-left > .stack {
+    padding-left: max(1rem, var(--controls-width));
+  }
+
+  .over-map.controls-bottom-right > .stack {
+    padding-right: max(1rem, var(--controls-width));
+  }
+
+  .over-map.top-left:not(.low) > .stack {
+    padding-left: 1rem;
+    max-height: calc(100% - var(--folds-height) - var(--controls-height));
+  }
+
+  .stack > :global(*) {
     flex-shrink: 0;
     pointer-events: auto;
   }
@@ -714,24 +835,44 @@
   /* The same gap between whichever of them show. Two children are always
      there: the notices' list, kept while empty so its live region is
      ready, takes no gap then; the undo toast's live region is absolutely
-     positioned, so it takes none either. Both rules weigh the same, so the
-     :empty one must stay last. */
-  .bottom-stack > :global(*:not(:first-child)) {
+     positioned, so it takes none either. */
+  .stack > :global(*:not(:first-child):not(:empty)) {
     margin-top: 0.5rem;
   }
 
-  .bottom-stack > :global(:empty) {
-    margin-top: 0;
+  .over-map:is(.top-left, .top-right) > .stack > :global(*:not(:first-child):not(:empty)) {
+    margin-block: 0 0.5rem;
   }
 
-  /* "Fold Thera's N dead ends", one per hub unfolded on this screen. */
+  /* "Fold Thera's N dead ends", one per hub unfolded on this screen: top
+     right, or top left while the notifications are there. */
   .folds {
-    position: absolute;
-    top: 10px;
-    right: 10px;
+    position: relative;
     z-index: 5;
+    align-self: flex-end;
+    max-width: 100%;
     display: grid;
     gap: 4px;
+  }
+
+  .over-map:is(.top-left, .top-right) > .folds {
+    align-self: flex-start;
+  }
+
+  .folds:not(:empty) {
+    padding: 10px 10px 0;
+  }
+
+  .over-map.low.controls-bottom-left > .folds:not(:empty) {
+    padding-left: var(--controls-width);
+  }
+
+  .over-map.low.controls-bottom-right > .folds:not(:empty) {
+    padding-right: var(--controls-width);
+  }
+
+  .folds > button {
+    pointer-events: auto;
   }
 
   .hint {

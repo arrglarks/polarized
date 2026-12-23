@@ -1,3 +1,4 @@
+import { Position } from "@xyflow/svelte";
 import { describe, expect, test } from "vitest";
 import type {
   ConnectionLine,
@@ -17,6 +18,8 @@ import {
   type GroupNode,
   type SystemNode,
 } from "./flow";
+import { LABEL_BOX, labelSpot } from "./labelSpot";
+import { CARD } from "./layout";
 
 const HOME = 31000709;
 const NEXT = 31000007;
@@ -613,6 +616,116 @@ describe("label ends (#255)", () => {
     expect(ends[`${HOME}:${B}`]).toBeNull();
     // A label alone on its side of a card still goes there.
     expect(ends[`${NEXT}:${A}`]).toBe("target");
+  });
+});
+
+describe("top to bottom", () => {
+  const [A, B, C, D, E, HOME2] = [31000001, 31000002, 31000003, 31000004, 31000005, 31000006];
+  const down = (v: MapView) => flowGraph(v, null, null, undefined, [], "top-to-bottom");
+  const mapOf = (homes: number[], ids: number[], links: [number, number][]): MapView => ({
+    ...view,
+    homes,
+    systems: ids.map((id) => card(id, { home: homes.includes(id) })),
+    connections: links.map(([a, b]) => link(a, b, false)),
+  });
+
+  type Box = { what: string; left: number; right: number; top: number; bottom: number };
+
+  /** Every card and every line's label, as wide as a label gets, as drawn. */
+  function drawn(v: MapView): { cards: Box[]; labels: Box[] } {
+    const { nodes, edges } = down(v);
+    const at = new Map(nodes.map((n) => [n.id, n.position]));
+    return {
+      cards: nodes.map((n) => ({
+        what: n.id,
+        left: n.position.x,
+        right: n.position.x + CARD.width,
+        top: n.position.y,
+        bottom: n.position.y + CARD.height,
+      })),
+      labels: (edges as ConnectionPath[]).map((e) => {
+        const [from, to] = [at.get(e.source)!, at.get(e.target)!];
+        const { x, y, shift } = labelSpot(
+          {
+            sourceX: from.x + CARD.width / 2,
+            sourceY: from.y + CARD.height,
+            sourcePosition: Position.Bottom,
+            targetX: to.x + CARD.width / 2,
+            targetY: to.y,
+            targetPosition: Position.Top,
+          },
+          e.data!.labelEnd,
+        );
+        const [cx, cy] = [
+          x + (shift[0] / 100) * LABEL_BOX.width,
+          y + (shift[1] / 100) * LABEL_BOX.height,
+        ];
+        return {
+          what: `label of ${e.id}`,
+          left: cx - LABEL_BOX.width / 2,
+          right: cx + LABEL_BOX.width / 2,
+          top: cy - LABEL_BOX.height / 2,
+          bottom: cy + LABEL_BOX.height / 2,
+        };
+      }),
+    };
+  }
+
+  function overlaps(v: MapView): string[] {
+    const { cards, labels } = drawn(v);
+    const found: string[] = [];
+    for (const [i, p] of labels.entries()) {
+      for (const q of [...cards, ...labels.slice(i + 1)]) {
+        if (p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom) {
+          found.push(`${p.what} over ${q.what}`);
+        }
+      }
+    }
+    return found;
+  }
+
+  test("lines leave a card's bottom and enter the next one's top", () => {
+    for (const n of down(view).nodes) {
+      expect([n.sourcePosition, n.targetPosition]).toEqual([Position.Bottom, Position.Top]);
+    }
+    for (const n of flowGraph(view, null).nodes) {
+      expect([n.sourcePosition, n.targetPosition]).toEqual([Position.Right, Position.Left]);
+    }
+  });
+
+  test("a hub's fan has its labels side by side, clear of the cards", () => {
+    const fan = [...Array(12).keys()].map((i) => 31000100 + i);
+    expect(overlaps(mapOf([HOME], [HOME, ...fan], fan.map((id) => [HOME, id])))).toEqual([]);
+    // Each card has as many lines as its hub, or more.
+    const even = mapOf([HOME], [HOME, A, B, C, D], [[HOME, A], [HOME, B], [A, C], [B, D]]);
+    expect(overlaps(even)).toEqual([]);
+  });
+
+  test("a cross-link's label is clear of the cards it passes and of other labels", () => {
+    // Every system joined to every other.
+    const all = [HOME, A, B, C];
+    const pairs = all.flatMap((a, i) => all.slice(i + 1).map((b): [number, number] => [a, b]));
+    expect(overlaps(mapOf([HOME], all, pairs))).toEqual([]);
+    // Down two rows, past the card between.
+    const past = mapOf(
+      [HOME],
+      [HOME, A, B, C, D, E],
+      [[HOME, A], [A, B], [B, C], [HOME, D], [D, E], [D, C], [A, E]],
+    );
+    expect(overlaps(past)).toEqual([]);
+    // Between two chains, their homes included.
+    const chains = mapOf(
+      [HOME, HOME2],
+      [HOME, HOME2, A, B, C, D],
+      [[HOME, A], [HOME, B], [HOME2, C], [HOME2, D], [HOME, HOME2], [A, D], [HOME2, B]],
+    );
+    expect(overlaps(chains)).toEqual([]);
+  });
+
+  test("two connections between the same systems have a label each", () => {
+    const twice = mapOf([HOME], [HOME, A], [[HOME, A]]);
+    twice.connections.push({ ...link(HOME, A, false), id: `${HOME}:${A}@${HOME}/ABC-123` });
+    expect(overlaps(twice)).toEqual([]);
   });
 });
 

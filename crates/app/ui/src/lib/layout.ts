@@ -1,8 +1,9 @@
 /**
  * The map's layout: where each system card sits (GLOSSARY "Layout", #17).
  *
- * Worked out from the map alone and never stored, so every member sees the
- * same picture:
+ * Worked out from the map and the tree direction alone and never stored, so
+ * every member with the same tree direction sees the same picture. Left to
+ * right:
  *
  * - Each home's chain is a tree, laid out left to right by dagre and stacked
  *   top to bottom in the order of the home list.
@@ -17,6 +18,10 @@
  *   their own small trees, single pinned systems in rows.
  * - Everything is sorted by system ID (and unknown systems by sig ID) before
  *   dagre runs, so input order never matters.
+ *
+ * Top to bottom (#447) is the same with the axes swapped: homes on top, each
+ * jump a new row, chains side by side and the group right of them, its
+ * single systems in columns.
  */
 import dagre from "@dagrejs/dagre";
 
@@ -30,6 +35,9 @@ export interface UnknownRef {
 export function unknownKey(u: UnknownRef): string {
   return `${u.system}/${u.sig_id}`;
 }
+
+/** The way chains grow from their home (GLOSSARY "Tree direction"). */
+export type TreeDirection = "left-to-right" | "top-to-bottom";
 
 export interface LayoutInput {
   /** Home systems in the map's home-list order. */
@@ -47,7 +55,8 @@ export interface Position {
 
 export interface LaidEdge {
   id: string;
-  /** The end nearer the home (or further left, for a cross-link). */
+  /** The end nearer the home (or, for a cross-link, further left; top to
+   * bottom, further up, or further left when level). */
   source: number;
   target: number;
   collapsed: boolean;
@@ -66,12 +75,21 @@ export interface Layout {
 
 /** Size of a system card, in pixels. */
 export const CARD = { width: 168, height: 64 } as const;
+/** Between single systems, and between siblings left to right. */
 const NODE_SEP = 14;
-/** Gap between columns: wide enough for a connection's countdown label. */
-const RANK_SEP = 150;
-/** Vertical gap between chains and before the group below them. */
+/**
+ * dagre's settings for each direction. The gap between ranks (columns, or
+ * rows top to bottom) is wide enough for a connection's label. Top to
+ * bottom, a label is above its lower card (`flow.ts`) and may be as wide as
+ * it (`LABEL_BOX`), so siblings are far enough apart for two side by side.
+ */
+const DAGRE = {
+  "left-to-right": { rankdir: "LR", nodesep: NODE_SEP, ranksep: 150 },
+  "top-to-bottom": { rankdir: "TB", nodesep: 28, ranksep: 100 },
+} as const;
+/** Gap between chains and before the group after them. */
 const GROUP_GAP = 40;
-/** Single systems per row in the group below the chains. */
+/** Single systems per row (or column) in the group after the chains. */
 const ROW_LENGTH = 6;
 
 interface Tree {
@@ -81,7 +99,11 @@ interface Tree {
   leaves: UnknownRef[];
 }
 
-export function layout(input: LayoutInput): Layout {
+export function layout(
+  input: LayoutInput,
+  direction: TreeDirection = "left-to-right",
+): Layout {
+  const down = direction === "top-to-bottom";
   const ids = [...new Set(input.systems.map((s) => s.id))].sort(byNumber);
   const shown = new Set(ids);
   const connections = input.connections
@@ -134,29 +156,32 @@ export function layout(input: LayoutInput): Layout {
 
   const positions: Record<number, Position> = {};
   const unknownPositions: Record<string, Position> = {};
-  let y = 0;
+  // Trees go one after another across the direction they grow in: `offset`
+  // is where the next one starts, down the map or, top to bottom, along it.
+  let offset = 0;
+  const past = (by: number, p: Position): Position =>
+    down ? { x: p.x + by, y: p.y } : { x: p.x, y: p.y + by };
   const place = (tree: Tree) => {
-    const placed = layoutTree(tree);
-    let height = 0;
-    for (const [id, p] of placed.systems) {
-      positions[id] = { x: p.x, y: p.y + y };
-      height = Math.max(height, p.y + CARD.height);
-    }
-    for (const [key, p] of placed.unknowns) {
-      unknownPositions[key] = { x: p.x, y: p.y + y };
-      height = Math.max(height, p.y + CARD.height);
-    }
-    y += height + GROUP_GAP;
+    const placed = layoutTree(tree, direction);
+    let size = 0;
+    const put = (p: Position): Position => {
+      size = Math.max(size, down ? p.x + CARD.width : p.y + CARD.height);
+      return past(offset, p);
+    };
+    for (const [id, p] of placed.systems) positions[id] = put(p);
+    for (const [key, p] of placed.unknowns) unknownPositions[key] = put(p);
+    offset += size + GROUP_GAP;
   };
   chains.forEach(place);
   others.filter((t) => !isSingle(t)).forEach(place);
   const singles = others.filter(isSingle).map((t) => t.members[0]);
   singles.forEach((id, i) => {
-    const row = Math.floor(i / ROW_LENGTH);
-    positions[id] = {
-      x: (i % ROW_LENGTH) * (CARD.width + NODE_SEP),
-      y: y + row * (CARD.height + NODE_SEP),
-    };
+    const [along, row] = [i % ROW_LENGTH, Math.floor(i / ROW_LENGTH)];
+    const [column, line] = down ? [row, along] : [along, row];
+    positions[id] = past(offset, {
+      x: column * (CARD.width + NODE_SEP),
+      y: line * (CARD.height + NODE_SEP),
+    });
   });
 
   const edges = connections.map((c): LaidEdge => {
@@ -168,7 +193,9 @@ export function layout(input: LayoutInput): Layout {
       return { ...common, source: c.high, target: c.low, crossLink: false };
     }
     const [p, q] = [positions[c.low], positions[c.high]];
-    const lowFirst = p.x < q.x || (p.x === q.x && p.y <= q.y);
+    const lowFirst = down
+      ? p.y < q.y || (p.y === q.y && p.x <= q.x)
+      : p.x < q.x || (p.x === q.x && p.y <= q.y);
     return lowFirst
       ? { ...common, source: c.low, target: c.high, crossLink: true }
       : { ...common, source: c.high, target: c.low, crossLink: true };
@@ -181,12 +208,12 @@ export function layout(input: LayoutInput): Layout {
  * Lays out one tree with dagre, with its top-left corner at (0, 0): its
  * systems by ID, and its unknown systems by key.
  */
-function layoutTree(tree: Tree): {
+function layoutTree(tree: Tree, direction: TreeDirection): {
   systems: Map<number, Position>;
   unknowns: Map<string, Position>;
 } {
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: "LR", nodesep: NODE_SEP, ranksep: RANK_SEP });
+  g.setGraph({ ...DAGRE[direction] });
   g.setDefaultEdgeLabel(() => ({}));
   // A new label per node: dagre writes each node's position into it.
   const card = () => ({ width: CARD.width, height: CARD.height });

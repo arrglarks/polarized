@@ -9,7 +9,7 @@
   import type { UnknownNode } from "./flow";
   import { ghostBadge, ghostColour, ghostLine, type Shown } from "./unknown";
 
-  let { data, selected }: NodeProps<UnknownNode> = $props();
+  let { data, selected, sourcePosition, targetPosition }: NodeProps<UnknownNode> = $props();
   const unknown = $derived(data.unknown);
   const badge = $derived(ghostBadge(unknown));
   const line = $derived(ghostLine(unknown));
@@ -20,7 +20,7 @@
   {#if value.inferred}<i class="inferred">{value.text}</i>{:else}{value.text}{/if}
 {/snippet}
 
-<Handle type="target" position={Position.Left} />
+<Handle type="target" position={targetPosition ?? Position.Left} />
 <!-- The class chip is a bare .class-tag, not ClassTag, so an inferred class
      keeps its inferred style inside it; it takes --class-colour from here. -->
 <div class="ghost" class:classed={colour !== null} class:selected style:--class-colour={colour}>
@@ -32,7 +32,7 @@
     </div>
   </div>
 </div>
-<Handle type="source" position={Position.Right} />
+<Handle type="source" position={sourcePosition ?? Position.Right} />
 
 <style>
   :global(.svelte-flow__node-unknown) {

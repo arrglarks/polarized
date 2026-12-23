@@ -1,7 +1,7 @@
 // What the UI itself remembers on this installation (the side panel's width,
-// text size): the webview's `localStorage`, kept across restarts. It may be
-// missing or throw (private mode, blocked site data); whatever uses it then
-// works for the session only.
+// and settings such as text size): the webview's `localStorage`, kept across
+// restarts. It may be missing or throw (private mode, blocked site data);
+// whatever uses it then works for the session only.
 
 export interface UiStorage {
   getItem(key: string): string | null;

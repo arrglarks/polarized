@@ -1,0 +1,61 @@
+// A setting (GLOSSARY.md) with a few named options, on this installation
+// only: picked in the Settings panel, applied at once and kept across
+// restarts, as text size is (`textSize.ts`).
+
+import { browserStorage, type UiStorage } from "./uiStorage";
+
+export interface ChoiceSetting<T extends string> {
+  /** What it is saved under. */
+  readonly key: string;
+  /** Its name in the Settings panel. */
+  readonly label: string;
+  readonly options: readonly { readonly value: T; readonly label: string }[];
+  /** What it is until the user picks, or if what is saved isn't an option. */
+  readonly initial: T;
+}
+
+/** A `ChoiceSetting` and what is picked, which is reactive. */
+export class Choice<T extends string> {
+  readonly setting: ChoiceSetting<T>;
+  readonly #storage: UiStorage | null;
+  readonly #onChange: () => void;
+  #value: T;
+
+  constructor(
+    setting: ChoiceSetting<T>,
+    {
+      storage = browserStorage(),
+      onChange = () => {},
+    }: { storage?: UiStorage | null; onChange?: () => void } = {},
+  ) {
+    this.setting = setting;
+    this.#storage = storage;
+    this.#onChange = onChange;
+    this.#value = $state(this.#load());
+  }
+
+  get value(): T {
+    return this.#value;
+  }
+
+  pick(value: T): void {
+    if (value === this.#value) return;
+    this.#value = value;
+    try {
+      this.#storage?.setItem(this.setting.key, value);
+    } catch {
+      // Not remembered; it still applies for this session.
+    }
+    this.#onChange();
+  }
+
+  #load(): T {
+    const { key, options, initial } = this.setting;
+    try {
+      const saved = this.#storage?.getItem(key);
+      return options.find((o) => o.value === saved)?.value ?? initial;
+    } catch {
+      return initial;
+    }
+  }
+}

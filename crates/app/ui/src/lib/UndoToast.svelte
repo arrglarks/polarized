@@ -1,7 +1,7 @@
 <script lang="ts">
   // The undo toast (ADR 0016 rules 12–14, 21, 23; spec #316 §1.8): offers to
   // undo this installation's latest undoable action in map `mapId`. It sits
-  // at the bottom of the map area, by the panel, and shows for 15 s, held
+  // in a corner of the map area, by the panel, and shows for 15 s, held
   // while the pointer is over it or focus is inside it. Rust keeps one undo
   // slot, so a newer action replaces the toast. It is announced through its
   // own live region and never takes focus. Cmd/Ctrl+Z presses Undo; Esc
@@ -159,7 +159,7 @@
 {/if}
 
 <style>
-  /* MapView puts it at the bottom of the map area, beside the panel. */
+  /* MapView puts it in a corner of the map area, beside the panel. */
   .toast {
     position: relative;
     display: flex;
@@ -186,6 +186,19 @@
 
   span {
     flex: 1;
+  }
+
+  /* In a map area narrow for its text, the buttons go under what it says. */
+  @container (max-width: 22rem) {
+    .toast {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    span {
+      flex-basis: 100%;
+      overflow-wrap: anywhere;
+    }
   }
 
   /* The time left: it shrinks to nothing over 15 s, paused while held. */

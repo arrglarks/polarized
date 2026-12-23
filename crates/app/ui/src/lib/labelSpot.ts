@@ -2,12 +2,17 @@
  * Where a line's label goes on its curve (#255): next to the card at its
  * label end (the end with fewer lines, see `LabelEnd`), so the labels of a
  * hub's fan spread out with its lines, or in the middle when it has none.
+ * Top to bottom (#447), where a label is as wide as a card, some lines get
+ * a spot of their own instead (`clearSpot`).
  */
 import { getBezierPath, Position } from "@xyflow/svelte";
-import type { LabelEnd } from "./flow";
+import type { LabelPlace } from "./flow";
 
 /** Along the line, between the card and its label's near edge, in px. */
 export const LABEL_GAP = 16;
+
+/** The most room a label takes, in px. */
+export const LABEL_BOX = { width: 180, height: 16 } as const;
 
 /** The curvature Svelte Flow's `getBezierPath` draws with by default. */
 const CURVATURE = 0.25;
@@ -15,7 +20,7 @@ const CURVATURE = 0.25;
 /** Points the line is cut into to measure along it. */
 const STEPS = 64;
 
-type Ends = {
+export type Ends = {
   sourceX: number;
   sourceY: number;
   sourcePosition: Position;
@@ -30,12 +35,13 @@ type Ends = {
  * percent of its own width and height. At `end` the label's near edge is
  * `LABEL_GAP` along the line from that card (but never past the middle),
  * and it reaches back along the line, away from the card. With no `end` it
- * is centred on the middle.
+ * is centred on the middle, and a spot of its own is just that.
  */
 export function labelSpot(
   ends: Ends,
-  end: LabelEnd,
+  end: LabelPlace,
 ): { x: number; y: number; shift: [number, number] } {
+  if (typeof end === "object" && end !== null) return { ...end, shift: [0, 0] };
   if (end === null) {
     const [, x, y] = getBezierPath(ends);
     return { x, y, shift: [0, 0] };
@@ -60,6 +66,39 @@ export function labelSpot(
   }
   const side = end === "source" ? ends.sourcePosition : ends.targetPosition;
   return { x: at[0], y: at[1], shift: AWAY[side] };
+}
+
+/** A box on the map: its left, top, right and bottom edges. */
+export type Box = readonly [left: number, top: number, right: number, bottom: number];
+
+/** The box of a label centred on `(x, y)`, as big as a label gets. */
+export function labelBox({ x, y }: { x: number; y: number }): Box {
+  const [w, h] = [LABEL_BOX.width / 2, LABEL_BOX.height / 2];
+  return [x - w, y - h, x + w, y + h];
+}
+
+/**
+ * Where a label centred on the line from `ends`, which leaves a card's
+ * bottom, is clear of every box in `taken`: as near the line's middle as it
+ * can be, or else under the card the line leaves, below any label there.
+ * The middle itself when there is no such place.
+ */
+export function clearSpot(ends: Ends, taken: readonly Box[]): { x: number; y: number } {
+  const points = curve(ends).map(([x, y]) => ({ x, y }));
+  const middle = STEPS / 2;
+  const outwards = points
+    .map((p, i) => ({ p, off: Math.abs(i - middle) }))
+    .sort((a, b) => a.off - b.off)
+    .map(({ p }) => p);
+  const under = [0, 1, 2, 3].map((row) => ({
+    x: ends.sourceX,
+    y: ends.sourceY + (row + 0.5) * (LABEL_BOX.height + 1),
+  }));
+  const clear = (p: { x: number; y: number }) => {
+    const [left, top, right, bottom] = labelBox(p);
+    return !taken.some(([l, t, r, b]) => left < r && l < right && top < b && t < bottom);
+  };
+  return [...outwards, ...under].find(clear) ?? points[middle];
 }
 
 /** Which way a label reaches from a card's side: out from it, along the line. */
