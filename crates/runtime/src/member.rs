@@ -20,10 +20,13 @@ use polarized_net::{
 };
 use polarized_store::{GateDrops, MapFiles, MapRecord, PresenceShown, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::time::Instant;
 
 use crate::affiliation::{AffiliationLookup, Checked};
 use crate::dropped::DroppedPeer;
 use crate::gate::{GateServices, MapGate};
+use crate::network::sleep_until;
+use crate::pace::Pace;
 use crate::presence::{PeerCharacter, as_shown, tidy};
 use crate::roles::RolesShared;
 use crate::switching::{OffReason, SwitchError, off_status};
@@ -1951,6 +1954,11 @@ struct Session {
     saved: Vec<u8>,
     /// The heads [`Status::Synced`] was last sent for.
     synced: Option<Heads>,
+    /// When the peer may be sent its next sync message.
+    pace: Pace,
+    /// Since the last sync message, something came up that may need another
+    /// one, but `pace` didn't allow it yet.
+    held_back: bool,
 }
 
 impl Actor {
@@ -1959,7 +1967,15 @@ impl Actor {
             // Best effort: the change files are still there if this fails.
             let _ = self.compact().await;
         }
-        while let Some(command) = commands.recv().await {
+        loop {
+            let command = tokio::select! {
+                command = commands.recv() => command,
+                () = sleep_until(self.next_held_back()) => {
+                    self.send_sync_messages();
+                    continue;
+                }
+            };
+            let Some(command) = command else { break };
             match command {
                 Command::Edit(job) => {
                     let before = self.doc.heads();
@@ -2079,6 +2095,8 @@ impl Actor {
                 state,
                 saved,
                 synced: None,
+                pace: Pace::of_sync_sent(),
+                held_back: false,
             },
         );
         SessionOutcome::Opened
@@ -2127,14 +2145,31 @@ impl Actor {
         self.save_sync_state(&peer).await;
     }
 
+    /// When the first peer that something is held back from may be sent it.
+    fn next_held_back(&self) -> Option<Instant> {
+        let held_back = self.sessions.values().filter(|s| s.held_back);
+        held_back
+            .map(|s| s.pace.wait_until().unwrap_or_else(Instant::now))
+            .min()
+    }
+
     /// Sends each peer what it lacks, and reports peers that now hold
     /// exactly this map.
+    ///
+    /// A peer whose [`Pace`] is used up gets it later, in one message with
+    /// whatever else has come up by then. Otherwise, when changes come
+    /// faster than a round trip, each one would start another back-and-forth
+    /// that goes on until the map is quiet (#472).
     fn send_sync_messages(&mut self) {
         let mut synced = Vec::new();
         let heads = self.doc.heads();
         for (peer, session) in &mut self.sessions {
-            if let Some(message) = self.doc.generate_sync_message(&mut session.state) {
+            session.held_back = session.pace.wait_until().is_some();
+            if !session.held_back
+                && let Some(message) = self.doc.generate_sync_message(&mut session.state)
+            {
                 let _ = session.out.send(message);
+                session.pace.took_one();
             }
             if self.doc.is_in_sync(&session.state) && session.synced.as_ref() != Some(&heads) {
                 session.synced = Some(heads.clone());

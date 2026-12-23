@@ -835,7 +835,8 @@ async fn retry_due(characters: Option<&PeerCharacters>) {
     }
 }
 
-async fn sleep_until(at: Option<Instant>) {
+/// Sleeps until `at`, or for ever if it is `None`.
+pub(crate) async fn sleep_until(at: Option<Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
@@ -982,7 +983,7 @@ async fn session(
         // in the actor's queue, which this member's own edits share. `false`
         // if the actor has stopped.
         let mut handling: Option<BoxFuture<'_, bool>> = None;
-        let mut pace = Pace::default();
+        let mut pace = Pace::of_received();
         // Since when this member has been reading, while it does.
         let mut reading_since: Option<Instant> = None;
         loop {
