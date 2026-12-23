@@ -37,9 +37,7 @@ impl<S: Sink> Shell<S> {
         if let Some(prompts) = model.prompts.get_mut(&id) {
             prompts.retain(|p| (p.connection, p.system) != (connection, system));
         }
-        if model.active == Some(id) {
-            self.shared.view_changed.notify_one();
-        }
+        self.shared.changed(&model, Change::Shown(id));
         Ok(())
     }
 }
@@ -111,8 +109,8 @@ impl<S: Sink> Shared<S> {
             prompts.push(prompt);
             any = true;
         }
-        if any && model.active == Some(map) {
-            self.view_changed.notify_one();
+        if any {
+            self.changed(&model, Change::Shown(map));
         }
     }
 }

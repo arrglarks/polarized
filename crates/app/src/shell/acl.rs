@@ -12,6 +12,7 @@ use polarized_esi::{EntityKind, PublicEsiError};
 use polarized_gate::EsiAffiliations;
 use polarized_runtime::{AclEdit, InvalidSnapshot, Member, SignError, Verdict, check_policy};
 
+use super::changes::Change;
 use super::gate::{names, unreachable};
 use super::names::EsiNames;
 use super::ownership::{is_owner, role_member, roster_of};
@@ -117,7 +118,8 @@ impl<S: Sink> Shell<S> {
                 reason: sentence(&e.to_string()),
             },
         };
-        self.shared.peers_changed(&member);
+        self.shared
+            .changed(&self.model(), Change::Peers(member.map_id()));
         Ok(outcome)
     }
 }

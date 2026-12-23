@@ -7,11 +7,12 @@ use std::time::Duration;
 
 use polarized_net_arti::TorStatus;
 use polarized_runtime::{
-    AFFILIATION_GRACE, Checked, GateReason, JoinError, LeaveError, MapId, Member, Offline,
-    PeerState, RefusalReason, Transport, Verdict,
+    AFFILIATION_GRACE, Checked, GateReason, JoinError, LeaveError, MapId, Offline, PeerState,
+    RefusalReason, Transport, Verdict,
 };
 use tokio::sync::watch;
 
+use super::changes::Change;
 use super::names::EsiNames;
 use super::{Model, Shared, Shell, Sink};
 use crate::error::{CommandError, ErrorKind};
@@ -103,9 +104,7 @@ impl<S: Sink> Shell<S> {
             model.names.insert(id, name.clone());
             model.waiting.insert(id);
             model.set_active(Some(id));
-            self.push_installation(&model);
-            self.push_maps(&model);
-            self.shared.push_characters(&model);
+            self.shared.changed(&model, Change::MapAddedOrLeft);
         }
         if gated {
             self.check_gate_characters(&member, &self.character_ids())
@@ -119,8 +118,6 @@ impl<S: Sink> Shell<S> {
         }
         // In case it arrived before its status was watched.
         self.shared.map_changed(&member).await;
-        self.shared.view_changed.notify_one();
-        self.shared.presence_may_have_changed();
         Ok(id.into())
     }
 
@@ -176,14 +173,7 @@ impl<S: Sink> Shell<S> {
             .installation
             .update_settings(move |s| s.active_map = active)
             .await;
-        {
-            let model = self.model();
-            self.push_installation(&model);
-            self.push_maps(&model);
-            self.shared.push_characters(&model);
-        }
-        self.shared.view_changed.notify_one();
-        self.shared.presence_may_have_changed();
+        self.shared.changed(&self.model(), Change::MapAddedOrLeft);
         left.map_err(leave_error)?;
         remembered?;
         Ok(LeaveOutcome::Left)
@@ -333,15 +323,6 @@ impl<S: Sink> Shared<S> {
                 &member,
                 super::ownership::roster_of(model, &member),
             ),
-        }
-    }
-
-    /// How `member`'s map stands with its peers changed.
-    pub(super) fn peers_changed(&self, member: &Member) {
-        let model = self.model();
-        self.sink.emit(&self.maps_topic(&model));
-        if model.active == Some(member.map_id()) {
-            self.sink.emit(&self.peers_topic(&model));
         }
     }
 }

@@ -68,99 +68,86 @@ impl<S: Sink> Shared<S> {
             }
         }
         let list = self.characters.list();
-        let moved = {
-            let mut model = self.model();
-            for jump in &polled.jumps {
-                model.jumps_seen += 1;
-                let seen = model.jumps_seen;
-                model.last_jump.insert(jump.character_id, seen);
-                // The selection follows the jump again.
-                for member in self.installation.members() {
-                    if member.is_switched_on(jump.character_id) {
-                        model.selected.remove(&member.map_id());
-                    }
+        let mut model = self.model();
+        for jump in &polled.jumps {
+            model.jumps_seen += 1;
+            let seen = model.jumps_seen;
+            model.last_jump.insert(jump.character_id, seen);
+            // The selection follows the jump again.
+            for member in self.installation.members() {
+                if member.is_switched_on(jump.character_id) {
+                    model.selected.remove(&member.map_id());
                 }
             }
-            model.heard.retain(|id, _| list.iter().any(|c| c.id == *id));
-            model
-                .last_jump
-                .retain(|id, _| list.iter().any(|c| c.id == *id));
-            let mut moved = !polled.jumps.is_empty();
-            for c in &list {
-                let Some(presence) = self.poller.presence(c.id) else {
-                    continue;
-                };
-                if model
-                    .heard
-                    .get(&c.id)
-                    .is_none_or(|h| h.presence != presence)
-                {
-                    model.heard.insert(c.id, Heard { presence, at });
-                    moved = true;
-                }
-            }
-            for c in list.iter().filter(|c| c.status == CharacterStatus::Ok) {
-                if !model.heard.get(&c.id).is_some_and(|h| h.presence.online) {
-                    continue;
-                }
-                for member in self.installation.members() {
-                    if member.is_switched_on(c.id) {
-                        model.saw(member.map_id(), c.id, timestamp(at));
-                    }
-                }
-            }
-            if polled.changed {
-                self.push_characters(&model);
-            }
-            moved
-        };
-        if moved {
-            self.view_changed.notify_one();
         }
-        self.presence_may_have_changed();
+        model.heard.retain(|id, _| list.iter().any(|c| c.id == *id));
+        model
+            .last_jump
+            .retain(|id, _| list.iter().any(|c| c.id == *id));
+        let mut moved = !polled.jumps.is_empty();
+        for c in &list {
+            let Some(presence) = self.poller.presence(c.id) else {
+                continue;
+            };
+            if model
+                .heard
+                .get(&c.id)
+                .is_none_or(|h| h.presence != presence)
+            {
+                model.heard.insert(c.id, Heard { presence, at });
+                moved = true;
+            }
+        }
+        for c in list.iter().filter(|c| c.status == CharacterStatus::Ok) {
+            if !model.heard.get(&c.id).is_some_and(|h| h.presence.online) {
+                continue;
+            }
+            for member in self.installation.members() {
+                if member.is_switched_on(c.id) {
+                    model.saw(member.map_id(), c.id, timestamp(at));
+                }
+            }
+        }
+        let change = Change::Polled {
+            statuses: polled.changed,
+            moved,
+        };
+        self.changed(&model, change);
     }
 
-    /// Our characters or their switches may have changed: shares each
-    /// map's switched-on characters with its peers (the member sends only
-    /// changes) and wakes the `presence` pusher, which compares with what it
-    /// last pushed.
+    /// Shares each map's switched-on characters with its peers (the member
+    /// sends only changes).
     ///
     /// A character whose login has expired isn't shared: it is never polled
     /// again, so its last location would read as current for good (#61).
     /// One with an ESI error still is, since it is polled again soon.
-    pub(super) fn presence_may_have_changed(&self) {
-        {
-            let model = self.model();
-            let list = self.characters.list();
-            for member in self.installation.members() {
-                let ours = list
-                    .iter()
-                    .filter(|c| member.is_switched_on(c.id))
-                    .filter(|c| c.status != CharacterStatus::TokenExpired)
-                    .filter_map(|c| {
-                        let Heard { presence, .. } = model.heard.get(&c.id)?;
-                        Some(shared_presence(c.id, &c.name, presence))
-                    })
-                    .collect();
-                member.set_presence(ours);
-            }
+    pub(super) fn share_presence(&self, model: &Model) {
+        let list = self.characters.list();
+        for member in self.installation.members() {
+            let ours = list
+                .iter()
+                .filter(|c| member.is_switched_on(c.id))
+                .filter(|c| c.status != CharacterStatus::TokenExpired)
+                .filter_map(|c| {
+                    let Heard { presence, .. } = model.heard.get(&c.id)?;
+                    Some(shared_presence(c.id, &c.name, presence))
+                })
+                .collect();
+            member.set_presence(ours);
         }
-        self.presence_changed.notify_one();
     }
 
     /// The peers' characters in `member`'s map may have changed: notes which
-    /// are online, and wakes the `presence` pusher.
+    /// are online, and has the topic follow.
     pub(super) fn peer_presence_changed(&self, member: &Member) {
-        {
-            let mut model = self.model();
-            for peer in member.presence().borrow().iter() {
-                if peer.character.online {
-                    let id = peer.character.character_id;
-                    model.saw(member.map_id(), id, peer.last_heard_at);
-                }
+        let mut model = self.model();
+        for peer in member.presence().borrow().iter() {
+            if peer.character.online {
+                let id = peer.character.character_id;
+                model.saw(member.map_id(), id, peer.last_heard_at);
             }
         }
-        self.presence_changed.notify_one();
+        self.changed(&model, Change::PeersPresence);
     }
 
     /// The `presence` topic for `model`'s active map: our characters that
@@ -365,7 +352,7 @@ fn our_systems<'a>(
 /// every [`PRESENCE_INTERVAL`].
 pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
     loop {
-        shared.presence_changed.notified().await;
+        shared.wakes.presence_changed().await;
         let pushed = {
             let mut model = shared.model();
             let presence = shared.presence_topic(&model);
@@ -374,12 +361,10 @@ pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
             // own, so the view follows presence (#400). Checked even when
             // the topic is as last pushed: the view may have been built
             // from presence since.
-            if model
-                .folding
-                .as_ref()
-                .is_some_and(|f| f.is_outdated(model.active, &present(&presence.characters)))
+            if let Some(folding) = &model.folding
+                && folding.is_outdated(model.active, &present(&presence.characters))
             {
-                shared.view_changed.notify_one();
+                shared.changed(&model, Change::Shown(folding.map));
             }
             if changed {
                 shared.sink.emit(&presence);
@@ -389,7 +374,7 @@ pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
         };
         if pushed {
             // A change during the sleep leaves a permit, so the next
-            // `notified()` returns at once.
+            // `presence_changed()` returns at once.
             tokio::time::sleep(PRESENCE_INTERVAL).await;
         }
     }

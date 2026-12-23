@@ -388,9 +388,7 @@ impl<S: Sink> Shell<S> {
         if let Some(action) = chosen.told(&removed) {
             model.keep_for_undo(self.sink(), id, action, undo::Undoable::Removal(removed));
         }
-        if model.active == Some(id) {
-            self.shared.view_changed.notify_one();
-        }
+        self.shared.changed(&model, Change::Shown(id));
         Ok(())
     }
 
@@ -448,9 +446,7 @@ impl<S: Sink> Shell<S> {
             Some(p) => model.removals.insert(id, p),
             None => model.removals.remove(&id),
         };
-        if model.active == Some(id) {
-            self.shared.view_changed.notify_one();
-        }
+        self.shared.changed(&model, Change::Shown(id));
     }
 }
 

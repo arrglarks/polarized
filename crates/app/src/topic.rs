@@ -11,8 +11,8 @@
 //!    `#[derive(Debug, Clone, PartialEq, Serialize, Type, Event)]`. The event
 //!    name is the type name in kebab case.
 //! 2. Build its value in [`Shell`](crate::Shell) from the model there, add a
-//!    `get_*` method, and push it with `self.sink.emit(&value)` wherever the
-//!    value can change (while holding the model lock, so pushes keep order).
+//!    `get_*` method, and push it from `shell/changes.rs` for each change
+//!    that affects it, as its docs say.
 //! 3. Add a `get_*` command in `commands.rs`, and register the command and the
 //!    event in [`crate::specta_builder`].
 //! 4. Regenerate `ui/src/lib/bindings.ts` (see the crate docs) and subscribe

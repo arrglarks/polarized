@@ -1,0 +1,239 @@
+//! Which topics each change pushes or wakes (#439).
+//!
+//! Whoever changes something says what happened, as a [`Change`], and
+//! [`Shared::changed`] does all the pushing for it. It takes the locked
+//! model, so what it pushes at once reaches the sink in the order the model
+//! changed, and it never takes that lock itself. `active_map_view` and
+//! `presence` aren't pushed at once: their pushers ([`push_views`] and
+//! [`push_presence`](presence::push_presence)) are woken, combine changes
+//! and read the model later (ADR 0008).
+//!
+//! To add a change: give [`Change`] a variant that says what happened, not
+//! what to push, give it an arm in [`Shared::changed`], and name it where
+//! it happens, once the model is up to date. If an existing variant's
+//! description fits, use that one.
+//!
+//! To add a topic: give it a `push_*` function here (or, if it is pushed by
+//! a task of its own, a [`Notify`] in [`Wakes`]) and go through every arm of
+//! [`Shared::changed`], adding it to each change that affects it.
+//!
+//! A change that is noticed in one place and affects one topic may push it
+//! there instead: Tor's status, EVE-Scout's freshness and names arriving
+//! from ESI do.
+
+use super::*;
+
+/// Something that happened, which topics may show.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Change {
+    /// A map was created, joined or left. The active map changed with it,
+    /// or may have.
+    MapAddedOrLeft,
+    /// Another map was made the active map.
+    ActiveMap,
+    /// A map was renamed here. Its view follows once the map's document
+    /// says so ([`Change::Document`]).
+    Renamed,
+    /// What this installation shows on the map changed, but not the map
+    /// itself: its selection, an offer, the removal preview, a prompt, or
+    /// which dead ends are kept out of their groups.
+    Shown(MapId),
+    /// The map's document was read again after an edit, made here or
+    /// synced.
+    Document(MapId, Reread),
+    /// A map's roster turned out to be new when its status began to be
+    /// watched. Any other edit gets a [`Change::Document`] of its own.
+    Roster,
+    /// How the map stands with its peers changed, or its owner, managers or
+    /// ACL.
+    Peers(MapId),
+    /// What peers share about their characters may have changed.
+    PeersPresence,
+    /// A character was logged in or out, or switched on or off for a map.
+    Characters {
+        /// The only map it can matter to; `None` if that is every map.
+        map: Option<MapId>,
+    },
+    /// A character got or lost its gate login, was checked against a gated
+    /// map's policy or had its presence shown set, or a login got further
+    /// or failed. Who is logged in and switched on stays the same.
+    CharacterDetails,
+    /// Our characters were polled, or their logins checked at start-up.
+    Polled {
+        /// A character's status changed, or may have.
+        statuses: bool,
+        /// A character jumped, or where it is, what it flies or whether it
+        /// is online changed.
+        moved: bool,
+    },
+}
+
+/// What reading a map's document again found.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Reread {
+    /// The map has another name.
+    pub renamed: bool,
+    /// The map, joined earlier, has only now arrived.
+    pub arrived: bool,
+    pub roster: RosterChange,
+}
+
+/// How a map's roster compares with the one last read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RosterChange {
+    /// It is the same.
+    Same,
+    /// It is new, and so may the rest of the map be.
+    New,
+    /// It is new, and the rest of the map is as it was.
+    NewAlone,
+}
+
+/// Wakes the tasks that push `active_map_view` and `presence`. Only
+/// [`Shared::changed`] does; the tasks wait here.
+#[derive(Default)]
+pub(super) struct Wakes {
+    view: Notify,
+    presence: Notify,
+}
+
+impl Wakes {
+    /// Waits until the active map or its contents may have changed.
+    pub(super) async fn view_changed(&self) {
+        self.view.notified().await;
+    }
+
+    /// Waits until the `presence` topic may have changed.
+    pub(super) async fn presence_changed(&self) {
+        self.presence.notified().await;
+    }
+}
+
+impl<S: Sink> Shared<S> {
+    /// Pushes every topic `change` affects, as `model` now has it, and
+    /// wakes the pushers of the others.
+    pub(super) fn changed(&self, model: &Model, change: Change) {
+        match change {
+            Change::MapAddedOrLeft => {
+                self.push_installation(model);
+                self.push_maps(model);
+                self.push_active_map_peers(model);
+                self.push_characters(model);
+                self.wakes.view.notify_one();
+                self.our_presence_changed(model);
+            }
+            Change::ActiveMap => {
+                self.push_installation(model);
+                self.push_maps(model);
+                self.push_active_map_peers(model);
+                self.wakes.view.notify_one();
+                // What is shared with peers doesn't change, only what is
+                // shown.
+                self.wakes.presence.notify_one();
+            }
+            Change::Renamed => {
+                self.push_maps(model);
+                self.push_active_map_peers(model);
+            }
+            Change::Shown(map) => self.wake_view_of(model, map),
+            Change::Document(map, reread) => self.document_changed(model, map, reread),
+            Change::Roster | Change::PeersPresence => self.wakes.presence.notify_one(),
+            Change::Peers(map) => self.push_peers_of(model, map),
+            Change::Characters { map } => {
+                self.push_characters(model);
+                // A gated map's Network menu shows who this member is shown
+                // as, and its peers come and go with the last switch.
+                match map {
+                    Some(map) => self.push_peers_of(model, map),
+                    None => self.push_active_map_peers(model),
+                }
+                self.wakes.view.notify_one();
+                self.our_presence_changed(model);
+            }
+            Change::CharacterDetails => self.push_characters(model),
+            Change::Polled { statuses, moved } => {
+                if statuses {
+                    self.push_characters(model);
+                }
+                if moved {
+                    self.wakes.view.notify_one();
+                }
+                self.our_presence_changed(model);
+            }
+        }
+    }
+
+    fn document_changed(&self, model: &Model, map: MapId, reread: Reread) {
+        let Reread {
+            renamed,
+            arrived,
+            roster,
+        } = reread;
+        if roster != RosterChange::Same {
+            // The Network menu names the owner and managers by their
+            // characters on the roster (ADR 0018), and the owner's controls
+            // name members the same way.
+            let owned = self
+                .installation
+                .member(map)
+                .is_some_and(|m| m.owner_key().is_some());
+            if owned && model.active == Some(map) {
+                self.push_active_map_peers(model);
+            }
+            self.wakes.presence.notify_one();
+        }
+        if renamed || arrived {
+            self.push_maps(model);
+        }
+        if arrived {
+            // Its characters' switches are listed under its name.
+            self.push_characters(model);
+        }
+        // The view doesn't show the roster, and the UI lays the map out on
+        // every push of it.
+        if arrived || roster != RosterChange::NewAlone {
+            self.wake_view_of(model, map);
+        }
+    }
+
+    /// Wakes the view pusher if `map` is the active map, the only one whose
+    /// view is pushed.
+    fn wake_view_of(&self, model: &Model, map: MapId) {
+        if model.active == Some(map) {
+            self.wakes.view.notify_one();
+        }
+    }
+
+    /// Our characters or their switches may have changed: shares them with
+    /// each map's peers and wakes the `presence` pusher, which compares with
+    /// what it last pushed.
+    fn our_presence_changed(&self, model: &Model) {
+        self.share_presence(model);
+        self.wakes.presence.notify_one();
+    }
+
+    fn push_installation(&self, model: &Model) {
+        self.sink.emit(&model.installation());
+    }
+
+    fn push_maps(&self, model: &Model) {
+        self.sink.emit(&self.maps_topic(model));
+    }
+
+    fn push_active_map_peers(&self, model: &Model) {
+        self.sink.emit(&self.peers_topic(model));
+    }
+
+    /// Pushes how `map` stands with its peers: its line in `maps`, and
+    /// `active_map_peers` if it is the active map.
+    fn push_peers_of(&self, model: &Model, map: MapId) {
+        self.push_maps(model);
+        if model.active == Some(map) {
+            self.push_active_map_peers(model);
+        }
+    }
+
+    fn push_characters(&self, model: &Model) {
+        self.sink.emit(&self.characters_topic(model));
+    }
+}
