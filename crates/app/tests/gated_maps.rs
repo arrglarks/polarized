@@ -10,12 +10,12 @@ use std::time::Duration;
 
 use common::{Recorder, invite, open_on_network, sso_login, switch_on};
 use polarized_app::topic::{
-    CharacterCheck, CharacterId, CheckVerdict, EntityName, GatePreview, GateRefusal, InvitePreview,
-    Notice, PolicyEntity, PolicyIds, PolicyKind, PolicyName, UiMapId,
+    CharacterCheck, CharacterId, Characters, CheckVerdict, EntityName, GatePreview, GateRefusal,
+    InvitePreview, Notice, PolicyEntity, PolicyIds, PolicyKind, PolicyName, UiMapId,
 };
 use polarized_app::{ErrorKind, Shell};
 use polarized_esi::fake::{FakeCategory, FakeSso, MemoryKeychain};
-use polarized_runtime::{AccessPolicy, GateReason, Invite, MemoryNetwork, Status};
+use polarized_runtime::{AccessPolicy, GateReason, Invite, MemoryNetwork, OffReason, Status};
 
 const ARR: u64 = 2112625428;
 const BEE: u64 = 2112000001;
@@ -381,6 +381,22 @@ async fn while_esi_is_unreachable_a_gated_invite_shows_raw_ids_and_no_character_
 }
 
 #[tokio::test]
+async fn a_character_esi_leaves_out_of_its_answer_previews_as_unverifiable() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let invite = invite_from_a(&setup, dir.path(), Some(policy(&[CORP], &[]))).await;
+    let b = setup
+        .open(&dir.path().join("b"), &[(ARR, "Arr Glarks"), (BEE, "Bee")])
+        .await;
+    setup.sso.leave_out_affiliation(BEE);
+
+    let gate = b.preview_invite(invite).await.unwrap().gate.unwrap();
+
+    let verdicts: Vec<_> = gate.characters.iter().map(|c| c.verdict).collect();
+    assert_eq!(verdicts, [CheckVerdict::Passes, CheckVerdict::Unverifiable]);
+}
+
+#[tokio::test]
 async fn text_that_isnt_an_invite_has_no_preview() {
     let dir = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
@@ -414,8 +430,12 @@ async fn joining_a_gated_map_says_to_switch_on_a_character_that_passes() {
 
 /// Whether `character` is switched on for `map`.
 fn is_on(shell: &Shell<Recorder>, character: u64, map: &UiMapId) -> bool {
-    shell
-        .get_characters()
+    on_in(&shell.get_characters(), character, map)
+}
+
+/// Whether `characters` shows `character` switched on for `map`.
+fn on_in(characters: &Characters, character: u64, map: &UiMapId) -> bool {
+    characters
         .characters
         .iter()
         .find(|c| c.character_id == CharacterId(character))
@@ -455,13 +475,22 @@ async fn night_ops_with_two_characters(setup: &Setup, dir: &Path) -> (Shell<Reco
     (shell, map)
 }
 
+/// What the runtime reports once a re-check has switched `character_id` off.
+fn switched_off(character_id: u64, last: bool) -> Status {
+    Status::CharacterSwitchedOff {
+        character_id,
+        why: OffReason::NotAllowed,
+        last,
+    }
+}
+
 #[tokio::test]
-async fn your_character_that_left_the_allowed_corps_is_switched_off_with_a_notice() {
+async fn your_character_that_left_the_allowed_corps_gives_a_notice_once_it_is_switched_off() {
     let dir = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
     let (shell, map) = night_ops_with_two_characters(&setup, dir.path()).await;
 
-    shell.report_status(&map, Status::CharacterNotAllowed { character_id: BEE });
+    shell.report_status(&map, switched_off(BEE, false));
     wait_for_notice(
         &shell,
         &Notice::CharacterSwitchedOff {
@@ -471,11 +500,9 @@ async fn your_character_that_left_the_allowed_corps_is_switched_off_with_a_notic
         },
     )
     .await;
-    assert!(!is_on(&shell, BEE, &map));
-    assert!(is_on(&shell, ARR, &map), "ARR still passes");
 
-    // The last one: disconnected, with the local copy kept.
-    shell.report_status(&map, Status::CharacterNotAllowed { character_id: ARR });
+    // The last one.
+    shell.report_status(&map, switched_off(ARR, true));
     wait_for_notice(
         &shell,
         &Notice::LastCharacterGone {
@@ -485,11 +512,6 @@ async fn your_character_that_left_the_allowed_corps_is_switched_off_with_a_notic
         },
     )
     .await;
-    assert!(!is_on(&shell, ARR, &map));
-    assert!(
-        shell.get_installation().active_map == Some(map),
-        "the map is kept"
-    );
 }
 
 #[tokio::test]
@@ -498,7 +520,7 @@ async fn your_character_taken_off_the_acl_is_switched_off_with_a_notice() {
     let setup = Setup::new().await;
     let (shell, map) = night_ops_with_two_characters(&setup, dir.path()).await;
 
-    shell.report_status(&map, Status::CharacterNotAdmitted { character_id: BEE });
+    shell.sign_acl_fixture(&map, true, vec![ARR]).await;
     wait_for_notice(
         &shell,
         &Notice::RemovedFromAcl {
@@ -513,7 +535,7 @@ async fn your_character_taken_off_the_acl_is_switched_off_with_a_notice() {
     assert!(is_on(&shell, ARR, &map), "ARR is still on the ACL");
 
     // The last one: disconnected, with the local copy kept.
-    shell.report_status(&map, Status::CharacterNotAdmitted { character_id: ARR });
+    shell.sign_acl_fixture(&map, true, vec![]).await;
     wait_for_notice(
         &shell,
         &Notice::RemovedFromAcl {
@@ -525,6 +547,75 @@ async fn your_character_taken_off_the_acl_is_switched_off_with_a_notice() {
     )
     .await;
     assert!(!is_on(&shell, ARR, &map));
+}
+
+#[tokio::test]
+async fn your_character_that_couldn_t_be_switched_off_is_a_background_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, map) = night_ops_with_two_characters(&setup, dir.path()).await;
+
+    shell.report_status(
+        &map,
+        Status::CharacterNotSwitchedOff {
+            character_id: BEE,
+            why: OffReason::NotAllowed,
+            error: "the disk is full".into(),
+        },
+    );
+
+    wait_for_notice(
+        &shell,
+        &Notice::BackgroundFailure {
+            message: format!(
+                "character {BEE} couldn't be switched off in Night Ops: the disk is full"
+            ),
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_character_switched_off_in_a_burst_of_statuses_still_shows_as_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let (shell, map) = night_ops_with_two_characters(&setup, dir.path()).await;
+
+    // Bursts of more than the status stream holds, from before BEE is
+    // switched off until after, so the shell misses the report of it.
+    let burst = || {
+        for _ in 0..1_000 {
+            shell.report_status(
+                &map,
+                Status::EsiUnreachableInGrace {
+                    characters: vec![ARR],
+                },
+            );
+        }
+    };
+    burst();
+    shell.sign_acl_fixture(&map, true, vec![ARR]).await;
+    while is_on(&shell, BEE, &map) {
+        burst();
+        tokio::task::yield_now().await;
+    }
+    burst();
+
+    for _ in 0..400 {
+        let shown = shell.sink().all::<Characters>().pop();
+        if shown.is_some_and(|c| !on_in(&c, BEE, &map)) {
+            let missed = shell.sink().all::<Notice>();
+            assert!(
+                !missed
+                    .iter()
+                    .any(|n| matches!(n, Notice::RemovedFromAcl { .. })),
+                "the report wasn't missed, so this tested nothing"
+            );
+            return;
+        }
+        tokio::time::sleep(FAST).await;
+    }
+    panic!("BEE still shows as switched on");
 }
 
 #[tokio::test]

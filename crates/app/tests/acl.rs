@@ -433,6 +433,15 @@ async fn a_character_to_add_is_looked_up_by_exact_name_with_its_corp() {
         .unwrap_err();
     assert_eq!(corp.kind, ErrorKind::InvalidArgument);
 
+    // Left out of ESI's answer: it couldn't be checked, but may be added.
+    setup.sso.leave_out_affiliation(SCOUT);
+    let left_out = a
+        .resolve_acl_character(map.clone(), "Scout".into())
+        .await
+        .unwrap();
+    assert_eq!(left_out.verdict, CheckVerdict::Unverifiable);
+    assert_eq!(left_out.corporation, None);
+
     setup.sso.set_public_down(true);
     let down = a
         .resolve_acl_character(map, "Bee Joiner".into())

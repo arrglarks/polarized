@@ -2,7 +2,7 @@
 //! affiliations (`POST /characters/affiliation`), names for IDs
 //! (`POST /universe/names`) and IDs for exact names (`POST /universe/ids`).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, SystemTime};
 
 use super::esi::Response;
@@ -60,6 +60,8 @@ impl PublicRequest {
 pub(super) struct PublicState {
     /// Character -> corporation and alliance.
     pub affiliations: BTreeMap<u64, (u32, Option<u32>)>,
+    /// Characters `/characters/affiliation` leaves out of its answers.
+    pub left_out: BTreeSet<u64>,
     /// ID -> category and name.
     pub names: BTreeMap<u64, (FakeCategory, String)>,
     pub requests: Vec<PublicRequest>,
@@ -128,6 +130,9 @@ pub(super) fn serve(
             }
             let mut answer = Vec::new();
             for id in ids {
+                if state.left_out.contains(&id) {
+                    continue;
+                }
                 // One unknown ID makes the whole batch a 400, as on ESI.
                 let Some((corp, alliance)) = state.affiliations.get(&id) else {
                     return Some(error("400 Bad Request", headers));

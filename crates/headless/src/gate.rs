@@ -7,10 +7,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use polarized_esi::{Browser, Characters, EsiConfig, FileKeychain, Poller, SsoConfig};
-use polarized_gate::{EsiAffiliations, EsiGate};
+use polarized_gate::EsiGate;
 use polarized_runtime::{
-    AffiliationLookup, BoxFuture, Character, GateServices, GateTokenCheck, Installation, OpenError,
-    OwnToken, RecheckTiming, Transport,
+    AffiliationLookup, BoxFuture, Character, GateLoginsUnreadable, GateServices, GateTokenCheck,
+    Installation, OpenError, OwnToken, RecheckTiming, Transport,
 };
 
 use crate::{Config, info, warn};
@@ -41,52 +41,38 @@ pub fn token_store(data_dir: &Path) -> FileKeychain {
     FileKeychain::new(data_dir.join(TOKEN_FILE))
 }
 
-/// What the subcommands need besides the installation: the characters with
-/// their gate logins, and ESI for checking them against a map's access
-/// policy.
-#[derive(Clone)]
-pub struct Gate {
-    pub characters: Arc<Characters>,
-    pub poller: Arc<Poller>,
-}
-
-impl Gate {
-    /// The characters `known` in the installation of `config`, with their
-    /// gate logins, without opening it: for checks made before anything
-    /// is written. Their tokens are only read.
-    pub fn unopened(config: &Config, known: &[Character]) -> Self {
-        let characters = Characters::new(
-            config.eve.sso.clone(),
-            Arc::new(token_store(&config.data_dir)),
-            Arc::new(NoBrowser),
-            known.iter().map(|c| (c.id, c.name.clone())),
-        );
-        Self {
-            characters: Arc::new(characters),
-            poller: Arc::new(Poller::new(config.eve.esi.clone())),
-        }
-    }
-
-    /// ESI's `/characters/affiliation`, for checking characters now.
-    pub fn affiliations(&self) -> EsiAffiliations<&Poller> {
-        EsiAffiliations(&*self.poller)
-    }
+/// The gate services for the characters `known` in the installation of
+/// `config`, without opening it: for checks made before anything is
+/// written. Their tokens are only read.
+pub fn unopened(config: &Config, known: &[Character]) -> impl GateServices + use<> {
+    let Config { data_dir, eve, .. } = config;
+    let characters = Characters::new(
+        eve.sso.clone(),
+        Arc::new(token_store(data_dir)),
+        Arc::new(NoBrowser),
+        known.iter().map(|c| (c.id, c.name.clone())),
+    );
+    let poller = Arc::new(Poller::new(eve.esi.clone()));
+    let (services, slot) = EsiGate::new(&eve.sso, poller, RecheckTiming::Standard);
+    slot.fill_with(Arc::new(characters));
+    services
 }
 
 /// Opens the installation in `data_dir` with the shared gate services,
 /// as the app does: its characters come from installation data, their
-/// gate logins from [`TOKEN_FILE`].
+/// gate logins from [`TOKEN_FILE`]. Returns those too, for the subcommands
+/// that log one in or out or list them.
 pub async fn open(
     config: &Config,
     transport: impl Transport,
-) -> Result<(Installation, Gate), OpenError> {
+) -> Result<(Installation, Arc<Characters>), OpenError> {
     let Config {
         data_dir,
         eve,
         recheck,
     } = config;
     let poller = Arc::new(Poller::new(eve.esi.clone()));
-    let (services, slot) = EsiGate::new(&eve.sso, poller.clone(), *recheck);
+    let (services, slot) = EsiGate::new(&eve.sso, poller, *recheck);
     let installation = Installation::open_with_gate(data_dir, transport, Logged(services)).await?;
     let characters = slot.fill(
         eve.sso.clone(),
@@ -94,7 +80,7 @@ pub async fn open(
         Arc::new(NoBrowser),
         &installation,
     );
-    Ok((installation, Gate { characters, poller }))
+    Ok((installation, characters))
 }
 
 /// The box opens no browser: only `login` shows a URL, with its own.
@@ -122,6 +108,13 @@ impl GateServices for Logged {
             }
             token
         })
+    }
+
+    fn has_gate_login(
+        &self,
+        character_id: u64,
+    ) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+        self.0.has_gate_login(character_id)
     }
 
     fn token_checker(&self) -> Box<dyn GateTokenCheck> {

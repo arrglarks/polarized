@@ -12,14 +12,15 @@ use std::time::SystemTime;
 use polarized_esi::{Poller, PublicEsiError};
 use polarized_gate::EsiAffiliations;
 use polarized_runtime::{
-    AccessPolicy, AffiliationLookup, Invite, InviteError, LookedUp, LookupUnreachable,
+    AccessPolicy, AffiliationLookup, Invite, InviteError, LookedUp, LookupUnreachable, Verdict,
+    check_policy,
 };
 
 use super::{Shell, Sink};
 use crate::error::{CommandError, ErrorKind};
 use crate::topic::{
-    CharacterCheck, CharacterId, CheckVerdict, EntityName, GatePreview, InvitePreview,
-    PolicyEntity, PolicyIds, PolicyKind, PolicyName,
+    CharacterCheck, CharacterId, EntityName, GatePreview, InvitePreview, PolicyEntity, PolicyIds,
+    PolicyKind, PolicyName,
 };
 
 /// NPC corporations' IDs, such as the starter corps every new character is
@@ -116,14 +117,15 @@ impl<S: Sink> Shell<S> {
         };
         let characters = self.shared.characters.list();
         let ids: Vec<u64> = characters.iter().map(|c| c.id).collect();
-        let looked_up = look_up(&self.shared.poller, &ids).await.ok();
+        let lookup = EsiAffiliations(&*self.shared.poller);
+        let checked = check_policy(&lookup, policy, &ids, SystemTime::now()).await;
         let mut wanted: Vec<u32> = policy
             .corp_ids()
             .iter()
             .chain(policy.alliance_ids())
             .copied()
             .collect();
-        for a in looked_up.iter().flat_map(|l| &l.found) {
+        for a in checked.characters.values().filter_map(|c| c.affiliation) {
             wanted.push(a.corporation_id);
             wanted.extend(a.alliance_id);
         }
@@ -155,17 +157,9 @@ impl<S: Sink> Shell<S> {
         let checks = characters
             .into_iter()
             .map(|c| {
-                let found = looked_up
-                    .as_ref()
-                    .and_then(|l| l.found.iter().find(|a| a.character_id == c.id));
-                let verdict = match (&looked_up, found) {
-                    (None, _) => CheckVerdict::Unverifiable,
-                    (Some(_), Some(a)) if policy.passes(a.corporation_id, a.alliance_id) => {
-                        CheckVerdict::Passes
-                    }
-                    // ESI calls it invalid, or it isn't in the policy.
-                    (Some(_), _) => CheckVerdict::NotAllowed,
-                };
+                let check = checked.characters.get(&c.id);
+                let found = check.and_then(|c| c.affiliation);
+                let verdict = check.map_or(Verdict::Unverifiable, |c| c.verdict).into();
                 CharacterCheck {
                     character_id: CharacterId(c.id),
                     name: c.name,
@@ -197,10 +191,7 @@ pub(super) fn parse_invite(text: &str) -> Result<Invite, CommandError> {
 }
 
 /// Looks `characters` up on ESI now.
-pub(super) async fn look_up(
-    poller: &Poller,
-    characters: &[u64],
-) -> Result<LookedUp, LookupUnreachable> {
+async fn look_up(poller: &Poller, characters: &[u64]) -> Result<LookedUp, LookupUnreachable> {
     if characters.is_empty() {
         return Ok(LookedUp::default());
     }

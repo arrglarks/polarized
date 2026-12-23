@@ -508,7 +508,10 @@ export type Characters = {
 export type CheckVerdict = "Passes" | 
 /**  Neither its corporation nor its alliance is in the policy. */
 "NotAllowed" | 
-/**  ESI couldn't be reached to check it. */
+/**
+ *  It couldn't be checked: ESI couldn't be reached, or left it out of
+ *  its answer.
+ */
 "Unverifiable";
 
 /**  One of the connections claiming a conflicted signature. */
@@ -1872,8 +1875,8 @@ export type SwitchOutcome =
 { kind: "NotOnAcl"; character: string; map: string; reason: string } | 
 /**
  *  Nothing changed: `character` couldn't be checked against the gated
- *  map `map`'s policy, because ESI can't be reached and no recent check
- *  applies. Trying again later may work.
+ *  map `map`'s policy, because ESI can't be reached or left it out of its
+ *  answer, and no recent check applies. Trying again later may work.
  */
 { kind: "Unverifiable"; character: string; map: string } | 
 /**

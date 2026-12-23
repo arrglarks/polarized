@@ -72,8 +72,8 @@ use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
 use polarized_runtime::{
     Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
-    MemberError, OpenError, RecheckTiming, SigId, Signature, Status, SystemId, Timestamp,
-    looks_like_scanner_paste,
+    MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature, Status, SwitchError,
+    SystemId, Timestamp, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
 use serde::Serialize;
@@ -917,18 +917,23 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
             };
             match received {
                 Ok(Status::Changed { .. }) => shared.map_changed(&member).await,
+                Ok(status @ Status::CharacterSwitchedOff { .. }) => {
+                    shared.switches_changed(&member);
+                    shared.gate_status(&member, &status);
+                }
                 Ok(
                     status @ (Status::PeerDropped { .. }
-                    | Status::CharacterNotAllowed { .. }
-                    | Status::CharacterNotAdmitted { .. }
+                    | Status::CharacterNotSwitchedOff { .. }
                     | Status::EsiUnreachableInGrace { .. }),
                 ) => {
-                    shared.gate_status(&member, &status).await;
+                    shared.gate_status(&member, &status);
                     shared.peers_changed(&member);
                 }
+                // Anything may have been missed, a character switched off
+                // included.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     shared.map_changed(&member).await;
-                    shared.peers_changed(&member);
+                    shared.switches_changed(&member);
                 }
                 Ok(_) => shared.peers_changed(&member),
                 Err(broadcast::error::RecvError::Closed) => break,

@@ -17,10 +17,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use common::{Dirs, Kind, add_system, address, converge, eventually, name, systems, wait_for_peer};
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
-    CharacterAffiliation, CharacterPresence, CreateMapError, GateReason, GateServices,
-    GateTokenCheck, LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError,
-    MemoryNetwork, OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming,
-    RefusalReason, Reported, SignError, Status, TokenRejected, Verdict, VerifiedToken,
+    CharacterAffiliation, CharacterPresence, CreateMapError, GateLoginsUnreadable, GateReason,
+    GateServices, GateTokenCheck, JoinError, LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS,
+    Member, MemberError, MemoryNetwork, OffReason, OwnToken, PeerState, REDIAL_INTERVAL,
+    ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason, Reported, SignError, Status, SwitchError,
+    TokenRejected, Verdict, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -49,8 +50,14 @@ struct World {
     affiliations: BTreeMap<u64, (u32, Option<u32>)>,
     /// Characters whose gate login hands out a token with scopes.
     scoped: BTreeSet<u64>,
-    /// Characters whose gate login is gone: no more tokens.
+    /// Characters whose gate login hands out no tokens, though it is there.
+    no_tokens: BTreeSet<u64>,
+    /// Characters with no gate login.
     no_gate_login: BTreeSet<u64>,
+    /// The keychain with the gate logins can't be read.
+    keychain_locked: bool,
+    /// Characters ESI leaves out of its answers, neither found nor invalid.
+    left_out: BTreeSet<u64>,
     esi_down: bool,
     /// The wall clock when this fake was made, and tokio's clock then: the
     /// wall clock moves on with tokio's, so paused tests move it too.
@@ -80,7 +87,10 @@ impl FakeEsi {
         let esi = Self(Arc::new(Mutex::new(World {
             affiliations: BTreeMap::new(),
             scoped: BTreeSet::new(),
+            no_tokens: BTreeSet::new(),
             no_gate_login: BTreeSet::new(),
+            keychain_locked: false,
+            left_out: BTreeSet::new(),
             esi_down: false,
             started: (SystemTime::now(), tokio::time::Instant::now()),
             ahead: Duration::ZERO,
@@ -116,14 +126,22 @@ impl FakeEsi {
         self.world().scoped.insert(character);
     }
 
-    /// `character`'s gate login stops handing out tokens.
-    fn lose_gate_login(&self, character: u64) {
-        self.world().no_gate_login.insert(character);
+    /// This installation finds OUTSIDER and DEE in the allowed corporation,
+    /// so its own check lets them be switched on; its peers' don't.
+    fn believe_outsiders(&self) {
+        self.set_affiliation(OUTSIDER, CORP, None);
+        self.set_affiliation(DEE, CORP, None);
+    }
+
+    /// `character`'s gate login stops handing out tokens, as while EVE SSO
+    /// can't be reached.
+    fn stop_tokens(&self, character: u64) {
+        self.world().no_tokens.insert(character);
     }
 
     /// `character`'s gate login hands out tokens again.
-    fn regain_gate_login(&self, character: u64) {
-        self.world().no_gate_login.remove(&character);
+    fn resume_tokens(&self, character: u64) {
+        self.world().no_tokens.remove(&character);
     }
 
     fn move_clock_ahead(&self, by: Duration) {
@@ -179,6 +197,9 @@ impl AffiliationLookup for FakeEsi {
             world.lookups += 1;
             let mut looked_up = LookedUp::default();
             for &id in character_ids {
+                if world.left_out.contains(&id) {
+                    continue;
+                }
                 match world.affiliations.get(&id) {
                     Some(&(corporation_id, alliance_id)) => {
                         looked_up.found.push(CharacterAffiliation {
@@ -224,7 +245,8 @@ impl GateServices for FakeEsi {
     fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<OwnToken>> {
         let world = self.world();
         let scoped = world.scoped.contains(&character_id);
-        let gone = world.no_gate_login.contains(&character_id);
+        let gone =
+            world.no_tokens.contains(&character_id) || world.no_gate_login.contains(&character_id);
         drop(world);
         let expires_at = self.wall_clock() + TOKEN_LIFETIME;
         let exp = expires_at.duration_since(UNIX_EPOCH).unwrap().as_secs();
@@ -238,6 +260,19 @@ impl GateServices for FakeEsi {
                 expires_at: UNIX_EPOCH + Duration::from_secs(exp),
             })
         })
+    }
+
+    fn has_gate_login(
+        &self,
+        character_id: u64,
+    ) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+        let world = self.world();
+        let has = if world.keychain_locked {
+            Err(GateLoginsUnreadable("the keychain is locked".into()))
+        } else {
+            Ok(!world.no_gate_login.contains(&character_id))
+        };
+        Box::pin(async move { has })
     }
 
     fn token_checker(&self) -> Box<dyn GateTokenCheck> {
@@ -326,6 +361,26 @@ async fn join(b: &Node, map_a: &Member, characters: &[u64]) -> Member {
         .unwrap()
 }
 
+/// The next of a member's own characters its `status` says was switched off,
+/// why, and whether it was the last one on.
+async fn next_switched_off(
+    status: &mut tokio::sync::broadcast::Receiver<Status>,
+) -> (u64, OffReason, bool) {
+    let off = common::next_matching(status, "a character to be switched off", |s| {
+        matches!(s, Status::CharacterSwitchedOff { .. })
+    })
+    .await;
+    let Status::CharacterSwitchedOff {
+        character_id,
+        why,
+        last,
+    } = off
+    else {
+        unreachable!()
+    };
+    (character_id, why, last)
+}
+
 fn refused(member: &Member, peer: &polarized_runtime::OnionAddr) -> Option<RefusalReason> {
     match member.peers().get(peer)?.state {
         PeerState::Refused(reason) => Some(reason),
@@ -407,14 +462,14 @@ async fn members_of_a_gated_map_pass_the_policy_on_and_resync_after_a_restart() 
 async fn a_member_opened_without_gate_services_can_not_pass_the_gate() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
-    let (a, map_a, _) = gated_map(&network, &dirs).await;
-    let b = common::Node::open(&network, &dirs, "plain").await;
-    let invite = map_a.invite().await.unwrap();
-    let map_b = b
-        .installation
-        .join_switched_on(invite, &[BEE])
-        .await
-        .unwrap();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    // Joining needs them, so B loses them after that.
+    b.transport.set_blocked(true);
+    let map_id = join(&b, &map_a, &[BEE]).await.map_id();
+    b.installation.shutdown().await.unwrap();
+    let b = common::Node::open(&network, &dirs, "b").await;
+    let map_b = b.installation.member(map_id).unwrap();
+    assert_eq!(map_b.switched_on(), [BEE]);
     let addr_a = address(&map_a).await;
     // B can't check A's tokens, so it refuses A first.
     let unverifiable = RefusalReason::TheirCharactersRefused(GateReason::Unverifiable);
@@ -428,6 +483,7 @@ async fn an_outsider_in_the_wrong_corp_is_refused_and_never_becomes_a_known_peer
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
+    b.esi.believe_outsiders();
     let map_b = join(&b, &map_a, &[OUTSIDER]).await;
     let (addr_a, addr_b) = (address(&map_a).await, only_peer(&map_a).await);
 
@@ -475,6 +531,7 @@ async fn refusing_an_outsider_again_and_again_writes_nothing_to_the_map_record()
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
+    b.esi.believe_outsiders();
     let map_b = join(&b, &map_a, &[OUTSIDER]).await;
     let addr_b = only_peer(&map_a).await;
     let refusal = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
@@ -514,6 +571,7 @@ async fn a_member_passes_on_one_character_while_another_fails() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
+    b.esi.believe_outsiders();
     let map_b = join(&b, &map_a, &[OUTSIDER, BEE]).await;
     converge(&[&map_a, &map_b]).await;
     a.installation.shutdown().await.unwrap();
@@ -725,7 +783,7 @@ async fn a_peer_whose_last_character_leaves_is_dropped_with_gate_drop() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_members_own_character_that_leaves_is_reported_on_the_recheck() {
+async fn a_members_own_character_that_leaves_is_switched_off_on_the_recheck() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
@@ -736,11 +794,20 @@ async fn a_members_own_character_that_leaves_is_reported_on_the_recheck() {
     // B's own lookup finds BEE has left; A's ESI hasn't caught up yet.
     b.esi.set_affiliation(BEE, OTHER_CORP, None);
     wait_one_recheck(&[&b]).await;
-    let reported = common::next_matching(&mut status_b, "BEE to be reported", |s| {
-        matches!(s, Status::CharacterNotAllowed { .. })
-    })
-    .await;
-    assert_eq!(reported, Status::CharacterNotAllowed { character_id: BEE });
+    assert_eq!(
+        next_switched_off(&mut status_b).await,
+        (BEE, OffReason::NotAllowed, false)
+    );
+    assert_eq!(map_b.switched_on(), [CEE]);
+
+    // Then the last one.
+    b.esi.set_affiliation(CEE, OTHER_CORP, None);
+    wait_one_recheck(&[&b]).await;
+    assert_eq!(
+        next_switched_off(&mut status_b).await,
+        (CEE, OffReason::NotAllowed, true)
+    );
+    assert!(map_b.switched_on().is_empty());
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }
@@ -960,7 +1027,7 @@ async fn a_member_none_of_whose_characters_gets_a_gate_token_says_so_and_syncs_o
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
     // As when BEE's gate login is revoked or EVE SSO can't be reached.
-    b.esi.lose_gate_login(BEE);
+    b.esi.stop_tokens(BEE);
     let map_b = join(&b, &map_a, &[BEE]).await;
     let addr_a = address(&map_a).await;
 
@@ -977,7 +1044,7 @@ async fn a_member_none_of_whose_characters_gets_a_gate_token_says_so_and_syncs_o
         map_a.peers()
     );
 
-    b.esi.regain_gate_login(BEE);
+    b.esi.resume_tokens(BEE);
     wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
     converge(&[&map_a, &map_b]).await;
     a.installation.shutdown().await.unwrap();
@@ -1034,6 +1101,7 @@ async fn connected(
     characters: &[u64],
 ) -> (Node, Member, Node, Member) {
     let (a, map_a, b) = gated_map(network, dirs).await;
+    b.esi.believe_outsiders();
     let map_b = join(&b, &map_a, characters).await;
     converge(&[&map_a, &map_b]).await;
     let addr_b = address(&map_b).await;
@@ -1109,7 +1177,7 @@ async fn a_lapsed_token_drops_its_character_and_then_the_peer() {
     let mut status_a = map_a.status();
 
     // CEE's token isn't renewed: it lapses past `exp` and the skew.
-    b.esi.lose_gate_login(CEE);
+    b.esi.stop_tokens(CEE);
     tokio::time::sleep(TOKEN_LIFETIME - Duration::from_secs(5)).await;
     assert_eq!(shown(&map_a), [BEE, CEE], "not before it lapses");
     tokio::time::sleep(SKEW + Duration::from_secs(10)).await;
@@ -1117,7 +1185,7 @@ async fn a_lapsed_token_drops_its_character_and_then_the_peer() {
     assert!(!lost_a_peer(&mut status_a), "B still has BEE");
 
     // Then BEE's too: B has no passing character left.
-    b.esi.lose_gate_login(BEE);
+    b.esi.stop_tokens(BEE);
     tokio::time::sleep(TOKEN_LIFETIME + SKEW).await;
     let addr_b = address(&map_b).await;
     // Reported as a drop, as a re-check's drop is. (A's redials since then
@@ -1151,12 +1219,13 @@ async fn switching_on_more_characters_than_a_gated_map_allows_is_refused() {
         .await
         .unwrap();
     let one_more = 92_000_000;
+    a.esi.set_affiliation(one_more, CORP, None);
 
     let refused = gated.set_switch(one_more, true).await;
     assert!(
         matches!(
             refused,
-            Err(MemberError::TooManyCharacters {
+            Err(SwitchError::TooManyCharacters {
                 max: MAX_GATE_CHARACTERS
             })
         ),
@@ -1386,6 +1455,7 @@ async fn as_many_characters_as_allowed_switched_off_and_on_again_while_looked_up
     };
     for &id in &alts {
         a.esi.set_affiliation(id, CORP, None);
+        b.esi.set_affiliation(id, CORP, None);
     }
 
     let release = a.esi.stall_lookups();
@@ -1657,6 +1727,7 @@ async fn a_peers_gate_characters_are_shown_with_their_checks_passing_or_not() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
+    b.esi.believe_outsiders();
     let map_b = join(&b, &map_a, &[OUTSIDER, BEE]).await;
     converge(&[&map_a, &map_b]).await;
     let addr_b = address(&map_b).await;
@@ -2155,6 +2226,7 @@ async fn with_the_acl_on_a_listed_character_passes_and_an_unlisted_one_is_refuse
 
     // CEE is in the allowed corporation, but not on the ACL.
     let map_b = join(&b, &map_a, &[CEE]).await;
+    map_b.play_dishonest();
     let (addr_a, addr_b) = (address(&map_a).await, only_peer(&map_a).await);
     let not_admitted = GateReason::NotAdmitted;
     wait_for_refusal(
@@ -2191,6 +2263,7 @@ async fn a_listed_character_outside_the_policy_is_still_refused_as_not_allowed()
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
     map_a.sign_acl(true, vec![ARR, OUTSIDER]).await.unwrap();
+    b.esi.believe_outsiders();
     let map_b = join(&b, &map_a, &[OUTSIDER]).await;
     let addr_b = only_peer(&map_a).await;
     let not_allowed = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
@@ -2220,16 +2293,12 @@ async fn taking_characters_off_the_acl_mid_session_drops_them_then_the_peer_whic
     map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
     wait_until_shown(&map_a, &[BEE]).await;
     assert!(common::peer_is(&map_a, &addr_b, Kind::Connected));
-    common::eventually("A to show CEE as not admitted", || async {
-        verdicts_of(&map_a, &addr_b).contains(&(CEE, Verdict::NotAdmitted))
-    })
-    .await;
-    // B is told its own CEE is off the ACL, so its app switches it off.
-    let reported = common::next_matching(&mut status_b, "CEE to be reported", |s| {
-        matches!(s, Status::CharacterNotAdmitted { .. })
-    })
-    .await;
-    assert_eq!(reported, Status::CharacterNotAdmitted { character_id: CEE });
+    // B switches its own CEE off.
+    assert_eq!(
+        next_switched_off(&mut status_b).await,
+        (CEE, OffReason::NotAdmitted, false)
+    );
+    assert_eq!(map_b.switched_on(), [BEE]);
 
     // BEE goes too: A drops B with `GateDrop(NotAdmitted)`.
     map_a.sign_acl(true, vec![ARR]).await.unwrap();
@@ -2382,7 +2451,7 @@ async fn a_recheck_says_nothing_of_a_peer_whose_last_token_lapsed_already() {
     let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, every, ahead).await;
     let mut status_a = map_a.status();
 
-    b.esi.lose_gate_login(BEE);
+    b.esi.stop_tokens(BEE);
     a.transport.stall_writes();
     let lapsed = dropped_within(&mut status_a, TOKEN_LIFETIME).await;
     assert!(matches!(
@@ -2520,7 +2589,8 @@ async fn a_dropped_peer_let_back_in_on_a_new_connection_is_not_forgotten_when_th
 /// B joins A's map, whose ACL lists BEE and CEE, with `characters` switched
 /// on; A signs an ACL of `then` once its handshake has found them on the
 /// old one, while it waits for their lookup (#433). In real time: a paused
-/// clock would jump ahead and time the handshake out.
+/// clock would jump ahead and time the handshake out. B leaves its
+/// characters on whatever the ACL says, so what A makes of them shows.
 async fn acl_changed_while_connecting(
     network: &MemoryNetwork,
     dirs: &Dirs,
@@ -2531,6 +2601,7 @@ async fn acl_changed_while_connecting(
     map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
     let release = a.esi.stall_lookups();
     let map_b = join(&b, &map_a, characters).await;
+    map_b.play_dishonest();
     eventually("A to look B's characters up", || async {
         a.esi.stalled_lookups() == 1
     })
@@ -2604,6 +2675,7 @@ async fn a_character_taken_off_the_acl_while_it_is_looked_up_mid_session_does_no
     let map_b = join(&b, &map_a, &[BEE]).await;
     converge(&[&map_a, &map_b]).await;
     let addr_b = address(&map_b).await;
+    map_b.play_dishonest();
 
     // B switches CEE on: A finds it on the ACL, then waits for its lookup.
     let release = a.esi.stall_lookups();
@@ -2644,11 +2716,10 @@ async fn a_member_dropped_for_its_last_character_leaving_the_acl_gets_that_acl_f
     let not_admitted = RefusalReason::OurCharactersRefused(GateReason::NotAdmitted);
     wait_for_refusal(&map_b, &addr_a, not_admitted).await;
     assert!(!map_b.admits(BEE), "B holds the ACL that dropped it");
-    let reported = common::next_matching(&mut status_b, "BEE to be reported", |s| {
-        matches!(s, Status::CharacterNotAdmitted { .. })
-    })
-    .await;
-    assert_eq!(reported, Status::CharacterNotAdmitted { character_id: BEE });
+    assert_eq!(
+        next_switched_off(&mut status_b).await,
+        (BEE, OffReason::NotAdmitted, true)
+    );
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }
@@ -2660,6 +2731,7 @@ async fn turning_the_acl_off_admits_the_whole_policy_again() {
     let (a, map_a, b) = gated_map(&network, &dirs).await;
     map_a.sign_acl(true, vec![ARR]).await.unwrap();
     let map_b = join(&b, &map_a, &[CEE]).await;
+    map_b.play_dishonest();
     let addr_a = address(&map_a).await;
     let not_admitted = RefusalReason::OurCharactersRefused(GateReason::NotAdmitted);
     wait_for_refusal(&map_b, &addr_a, not_admitted).await;
@@ -2682,7 +2754,7 @@ async fn switching_on_a_character_not_on_the_acl_is_refused() {
     assert!(!map_a.admits(CEE));
     assert!(matches!(
         map_a.set_switch(CEE, true).await,
-        Err(MemberError::NotOnAcl)
+        Err(SwitchError::NotOnAcl)
     ));
     assert!(!map_a.is_switched_on(CEE));
     map_a.set_switch(BEE, true).await.unwrap();
@@ -2693,6 +2765,311 @@ async fn switching_on_a_character_not_on_the_acl_is_refused() {
     // With the ACL off, any character can be switched on again.
     map_a.sign_acl(false, vec![ARR]).await.unwrap();
     map_a.set_switch(CEE, true).await.unwrap();
+    a.installation.shutdown().await.unwrap();
+}
+
+// --- Switching a gate character on and off (#436) ---
+
+#[tokio::test]
+async fn a_character_outside_the_policy_can_not_be_switched_on() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+
+    let refused = map_a.set_switch(OUTSIDER, true).await;
+
+    assert!(
+        matches!(refused, Err(SwitchError::NotAllowed)),
+        "{refused:?}"
+    );
+    assert_eq!(map_a.switched_on(), [ARR]);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_character_that_can_not_be_checked_can_not_be_switched_on() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+
+    a.esi.set_esi_down(true);
+    let refused = map_a.set_switch(CEE, true).await;
+    assert!(
+        matches!(refused, Err(SwitchError::Unverifiable)),
+        "ESI is down: {refused:?}"
+    );
+    a.esi.set_esi_down(false);
+    a.esi.world().left_out.insert(CEE);
+    let refused = map_a.set_switch(CEE, true).await;
+    assert!(
+        matches!(refused, Err(SwitchError::Unverifiable)),
+        "ESI left it out: {refused:?}"
+    );
+    assert_eq!(map_a.switched_on(), [ARR]);
+
+    // Once checked, it can be, also while ESI is down again.
+    a.esi.world().left_out.clear();
+    map_a.set_switch(CEE, true).await.unwrap();
+    map_a.set_switch(CEE, false).await.unwrap();
+    a.esi.set_esi_down(true);
+    a.esi.move_clock_ahead(2 * HOUR);
+    map_a.set_switch(CEE, true).await.unwrap();
+    assert_eq!(map_a.switched_on(), [ARR, CEE]);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_character_without_a_gate_login_can_not_be_switched_on() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+
+    a.esi.world().no_gate_login.insert(CEE);
+    let refused = map_a.set_switch(CEE, true).await;
+    assert!(
+        matches!(refused, Err(SwitchError::NoGateLogin)),
+        "{refused:?}"
+    );
+    a.esi.world().keychain_locked = true;
+    let refused = map_a.set_switch(CEE, true).await;
+    assert!(
+        matches!(refused, Err(SwitchError::GateLoginsUnreadable(_))),
+        "{refused:?}"
+    );
+    assert_eq!(map_a.switched_on(), [ARR]);
+
+    // Neither the login nor ESI matters for switching off, or for one
+    // that is on already.
+    a.esi.set_esi_down(true);
+    map_a.set_switch(ARR, true).await.unwrap();
+    map_a.set_switch(ARR, false).await.unwrap();
+    assert!(map_a.switched_on().is_empty());
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_character_off_the_acl_is_refused_without_asking_esi() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+
+    let refused = map_a.set_switch(OUTSIDER, true).await;
+
+    assert!(matches!(refused, Err(SwitchError::NotOnAcl)), "{refused:?}");
+    assert_eq!(a.esi.lookups(), 0);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn joining_with_a_character_that_may_not_be_switched_on_writes_nothing() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    b.esi.world().no_gate_login.insert(CEE);
+    let invite = map_a.invite().await.unwrap();
+
+    let refused = async |characters: &[u64]| {
+        let joined = b.installation.join_switched_on(invite.clone(), characters);
+        match joined.await.err() {
+            Some(JoinError::Refused { character_id, why }) => (character_id, why),
+            other => panic!("{other:?}"),
+        }
+    };
+    let not_allowed = refused(&[BEE, OUTSIDER]).await;
+    assert!(matches!(not_allowed, (OUTSIDER, SwitchError::NotAllowed)));
+    let no_login = refused(&[BEE, CEE]).await;
+    assert!(matches!(no_login, (CEE, SwitchError::NoGateLogin)));
+    b.esi.world().left_out.insert(BEE);
+    let left_out = refused(&[BEE]).await;
+    assert!(matches!(left_out, (BEE, SwitchError::Unverifiable)));
+
+    assert!(b.installation.members().is_empty());
+    assert_eq!(
+        fs::read_dir(dirs.path("b").join("maps")).unwrap().count(),
+        0
+    );
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_acl_change_while_a_character_is_checked_keeps_it_off() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, CEE]).await.unwrap();
+
+    let release = a.esi.stall_lookups();
+    let switching = tokio::spawn({
+        let map_a = map_a.clone();
+        async move { map_a.set_switch(CEE, true).await }
+    });
+    eventually("CEE to be looked up", || async {
+        a.esi.stalled_lookups() == 1
+    })
+    .await;
+    // The lookup holds up nothing else in the map.
+    add_system(&map_a, 31000002).await;
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    release.add_permits(10);
+
+    let refused = switching.await.unwrap();
+    assert!(matches!(refused, Err(SwitchError::NotOnAcl)), "{refused:?}");
+    assert_eq!(map_a.switched_on(), [ARR]);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn failing_characters_are_switched_off_with_nobody_reading_the_status_stream() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE, CEE]).await;
+    converge(&[&map_a, &map_b]).await;
+
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    eventually("CEE to be switched off", || async {
+        map_b.switched_on() == [BEE]
+    })
+    .await;
+    b.esi.set_affiliation(BEE, OTHER_CORP, None);
+    wait_one_recheck(&[&b]).await;
+    eventually("BEE to be switched off", || async {
+        map_b.switched_on().is_empty()
+    })
+    .await;
+
+    // On disk too.
+    let map_id = map_b.map_id();
+    b.installation.shutdown().await.unwrap();
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = b.installation.member(map_id).unwrap();
+    assert!(map_b.switched_on().is_empty());
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_character_off_the_acl_is_switched_off_when_the_map_starts() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.set_switch(CEE, true).await.unwrap();
+    // As when the app closes before it could switch CEE off.
+    map_a.play_dishonest();
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    a.installation.shutdown().await.unwrap();
+
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a.installation.member(map_a.map_id()).unwrap();
+    eventually("CEE to be switched off", || async {
+        map_a.switched_on() == [ARR]
+    })
+    .await;
+    // Before anything followed the status stream: the first to do so still
+    // hears of it.
+    assert_eq!(
+        next_switched_off(&mut map_a.status()).await,
+        (CEE, OffReason::NotAdmitted, false)
+    );
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_character_that_can_not_be_checked_any_more_stays_switched_on() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = connected(&network, &dirs, &[BEE]).await;
+
+    // Past the grace period.
+    b.esi.set_esi_down(true);
+    a.esi.move_clock_ahead(25 * HOUR);
+    b.esi.move_clock_ahead(25 * HOUR);
+    tokio::time::sleep(2 * HOUR).await;
+
+    assert!(b.esi.failed_lookups() > 0);
+    assert_eq!(map_b.switched_on(), [BEE]);
+    drop(map_a);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_switch_off_that_can_not_be_saved_is_tried_again_at_the_next_recheck() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.set_switch(CEE, true).await.unwrap();
+    let mut status = map_a.status();
+    let maps = dirs.path("a").join("maps");
+    let map_dir = fs::read_dir(maps).unwrap().next().unwrap().unwrap().path();
+    let set_mode = |mode| fs::set_permissions(&map_dir, fs::Permissions::from_mode(mode)).unwrap();
+
+    set_mode(0o500);
+    map_a.sign_acl(true, vec![ARR]).await.unwrap_err();
+    common::next_matching(&mut status, "the failure to be reported", |s| {
+        matches!(s, Status::CharacterNotSwitchedOff { .. })
+    })
+    .await;
+
+    set_mode(0o700);
+    wait_one_recheck(&[&a]).await;
+    assert_eq!(
+        next_switched_off(&mut status).await,
+        (CEE, OffReason::NotAdmitted, false)
+    );
+    assert_eq!(map_a.switched_on(), [ARR]);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_switch_off_that_can_not_be_saved_is_reported_and_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.set_switch(CEE, true).await.unwrap();
+    let mut status = map_a.status();
+    let maps = dirs.path("a").join("maps");
+    let map_dir = fs::read_dir(maps).unwrap().next().unwrap().unwrap().path();
+    let writable = |yes: bool| {
+        let mode = if yes { 0o700 } else { 0o500 };
+        fs::set_permissions(&map_dir, fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    writable(false);
+    // In force, though it can't be saved either.
+    map_a.sign_acl(true, vec![ARR]).await.unwrap_err();
+    let failed = common::next_matching(&mut status, "the failure to be reported", |s| {
+        matches!(s, Status::CharacterNotSwitchedOff { .. })
+    })
+    .await;
+    assert!(
+        matches!(
+            failed,
+            Status::CharacterNotSwitchedOff {
+                character_id: CEE,
+                why: OffReason::NotAdmitted,
+                ..
+            }
+        ),
+        "{failed:?}"
+    );
+    assert_eq!(map_a.switched_on(), [ARR, CEE]);
+
+    writable(true);
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    assert_eq!(
+        next_switched_off(&mut status).await,
+        (CEE, OffReason::NotAdmitted, false)
+    );
     a.installation.shutdown().await.unwrap();
 }
 
@@ -2873,8 +3250,7 @@ async fn an_edit_that_wins_the_tie_break_or_is_built_on_is_not_applied_again() {
 // --- A member with no character switched on still fetches snapshots (ADR 0018, #410) ---
 
 /// A and B share a map whose ACL lists BEE, B with BEE switched on; then
-/// A takes BEE off and B switches it off, as its app does. A has forgotten
-/// B.
+/// A takes BEE off and B switches it off. A has forgotten B.
 async fn taken_off_the_acl(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member, Node, Member) {
     let (a, map_a, b) = gated_map(network, dirs).await;
     map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
@@ -2883,11 +3259,7 @@ async fn taken_off_the_acl(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Membe
     let addr_b = address(&map_b).await;
     let mut status_b = map_b.status();
     map_a.sign_acl(true, vec![ARR]).await.unwrap();
-    common::next_matching(&mut status_b, "BEE to be reported", |s| {
-        matches!(s, Status::CharacterNotAdmitted { .. })
-    })
-    .await;
-    map_b.set_switch(BEE, false).await.unwrap();
+    next_switched_off(&mut status_b).await;
     eventually("A to forget B", || async {
         !map_a.known_peers().contains(&addr_b)
     })
