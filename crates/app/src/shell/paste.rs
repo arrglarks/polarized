@@ -46,7 +46,8 @@ impl<S: Sink> Shell<S> {
     ///
     /// With no system given, the scan goes into the map's selected system:
     /// the one picked by hand or, unless the selection was cleared, the
-    /// system of the character it follows.
+    /// system of the character it follows. A scan never goes into a system
+    /// that isn't on the view, such as one another member took off it.
     pub async fn paste_scan(
         &self,
         map_id: UiMapId,
@@ -143,18 +144,24 @@ impl<S: Sink> Shared<S> {
 
     /// Merges the scanner paste `text` into `system` of `member`'s map, or
     /// with no system into the map's selected system (see
-    /// [`Shell::paste_scan`]). A selection cleared by hand takes no pastes.
+    /// [`Shell::paste_scan`]). A selection cleared by hand takes no pastes,
+    /// and neither does a system that isn't on the view.
     pub(super) async fn paste(
         &self,
         member: &Member,
         system: Option<SystemId>,
         text: String,
     ) -> Result<(), CommandError> {
-        let system = system.or_else(|| self.selected(&self.model(), member));
+        let state = member.state().await?;
+        let system = system.or_else(|| self.paste_target(&self.model(), member, &state));
         let Some(system) = system else {
             self.ignore_paste("select a system first");
             return Ok(());
         };
+        if !map_view::on_view(&state, system) {
+            self.ignore_paste(not_on_map(system));
+            return Ok(());
+        }
         let at = now();
         let applied = match member.apply_scan(system, text, at).await {
             Ok(Ok(applied)) => applied,
@@ -199,18 +206,39 @@ impl<S: Sink> Shared<S> {
         Ok(())
     }
 
+    /// The system of `member`'s map, now `state`, that a paste naming none
+    /// goes into: the selected one. A system picked by hand that has left
+    /// the view since, as another member's edit can make it, doesn't count:
+    /// the view shows nothing selected.
+    fn paste_target(&self, model: &Model, member: &Member, state: &MapState) -> Option<SystemId> {
+        match model.selected.get(&member.map_id()) {
+            Some(Selection::Picked(system)) if !map_view::on_view(state, *system) => None,
+            _ => self.selected(model, member),
+        }
+    }
+
     /// Handles a scanner paste from the clipboard: into the active map's
     /// selected system, as Ctrl+V would, but only while one of our
     /// characters switched on for the map is in that system. Otherwise it
     /// is held back with a notice saying Ctrl+V still adds it; it stays
     /// seen, so it isn't retried. Without an active map it is dropped.
     pub(super) async fn paste_from_clipboard(&self, text: String) {
-        let (member, system) = {
+        let active = self.model().active;
+        let Some(member) = active.and_then(|id| self.installation.member(id)) else {
+            return;
+        };
+        let failed = |message: String| {
+            self.sink.emit(&Notice::BackgroundFailure {
+                message: format!("a scan from the clipboard couldn't be added: {message}"),
+            });
+        };
+        let state = match member.state().await {
+            Ok(state) => state,
+            Err(e) => return failed(CommandError::from(e).message),
+        };
+        let system = {
             let model = self.model();
-            let Some(member) = model.active.and_then(|id| self.installation.member(id)) else {
-                return;
-            };
-            let system = self.selected(&model, &member);
+            let system = self.paste_target(&model, &member, &state);
             if let Some(system) = system
                 && !self.has_character_in(&model, &member, system)
             {
@@ -221,12 +249,10 @@ impl<S: Sink> Shared<S> {
                 ));
                 return;
             }
-            (member, system)
+            system
         };
         if let Err(e) = self.paste(&member, system, text).await {
-            self.sink.emit(&Notice::BackgroundFailure {
-                message: format!("a scan from the clipboard couldn't be added: {}", e.message),
-            });
+            failed(e.message);
         }
     }
 
