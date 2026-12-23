@@ -28,6 +28,10 @@ sha2 = "0.10"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 url = "2.5"
 
+# The file token store's owner check (`geteuid`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # The OS keychain stores, used directly rather than through `keyring`'s `v1`
 # layer, which caches a failed store setup for the life of the process (#57).
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -44,4 +48,5 @@ zbus = { version = "5", default-features = false }
 
 [dev-dependencies]
 polarized-esi = { path = ".", features = ["fake"] }
+tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt"] }

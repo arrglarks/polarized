@@ -67,9 +67,93 @@ The build creates installers for your platform under `target/release/bundle/`: `
 - On Linux, logins are kept in the Secret Service, so a provider such as GNOME Keyring, KWallet, or KeePassXC (with Secret Service integration enabled) has to be running and unlocked. Desktops like GNOME and KDE start one; tiling window managers such as Hyprland, Sway and i3 usually don't. To check for one, run `busctl --user list | grep org.freedesktop.secrets`. If nothing is listed, logging in fails and the character isn't logged in. Start a provider, then log in again; you don't need to restart Polarized.
 - To use your own EVE developer application instead of Polarized's registered one, set `POLARIZED_SSO_CLIENT_ID` when you build or run the app. The application needs the callback URL above and the location scopes.
 
+## Running an always-on member
+
+A member who opens Polarized while nobody else in the map is online gets nothing new. An **always-on member** closes that gap: `polarized-headless`, an installation with no UI on a machine that stays on (a VPS, a Raspberry Pi, a home server), which keeps every map it belongs to running over Tor. It is an ordinary member, not a relay or a server ([ADR 0001](docs/adr/0001-always-on-member-not-relay.md)): it can read the map like any member, and nothing in an invite marks it. It never tracks characters, records jumps, creates maps, signs ACLs or managers lists, or starts a re-base. On a gated map it runs a gate character you log in on the box (see [Gated maps](#gated-maps)); on an ungated map it switches no character on. It runs on Linux (x86_64 and aarch64).
+
+### Install
+
+Download `polarized-headless-<version>-linux-x86_64.tar.gz` or `-linux-aarch64.tar.gz` (a Raspberry Pi with a 64-bit OS) from the [latest release](https://github.com/arrglarks/polarized/releases/latest). It needs glibc 2.35 or newer: Ubuntu 22.04+, Debian 12+ or Raspberry Pi OS Bookworm. The tarball holds the binary, the example unit below, this section of the README and the license notices:
+
+```sh
+tar -xzf polarized-headless-*-linux-*.tar.gz
+cd polarized-headless-*/
+sudo install polarized-headless /usr/local/bin/
+```
+
+Or build it on the box (no Tauri, Node or webview libraries needed, only Rust 1.92 or newer and a C compiler):
+
+```sh
+git clone https://github.com/arrglarks/polarized.git
+cd polarized
+cargo build --release -p polarized-headless
+sudo install target/release/polarized-headless /usr/local/bin/
+```
+
+### Run it as a service
+
+[`crates/headless/systemd/polarized-headless.service`](crates/headless/systemd/polarized-headless.service) is an example unit. It runs as a dedicated `polarized` user with its data in `/var/lib/polarized`:
+
+```sh
+sudo useradd --system --home-dir /var/lib/polarized --shell /usr/sbin/nologin polarized
+sudo cp crates/headless/systemd/polarized-headless.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now polarized-headless
+journalctl -u polarized-headless -f
+```
+
+The log shows Tor's bootstrap progress, each peer's state changes, syncs, and peers that refuse to sync, with the reason. On gated maps it also shows each gate token sent to peers, peers refused or dropped with why, and the box's own character switched off when a new ACL, or a re-check of the access policy, takes it off a map. On SIGTERM (`systemctl stop`) it compacts every map and says goodbye to its peers within about 5 seconds.
+
+### Join maps and make invites
+
+Every subcommand takes `--data-dir <path>`. Without it the data directory is `$STATE_DIRECTORY` (set by the unit's `StateDirectory=`), else `$XDG_DATA_HOME/polarized-headless`, else `~/.local/share/polarized-headless`. That is never the desktop app's directory, so one machine can run both, as two separate members. For the unit above, run the subcommands as its user:
+
+```sh
+alias pzh='sudo -u polarized polarized-headless --data-dir /var/lib/polarized'
+pzh join '<invite>'        # an invite to an ungated map, from any of its members
+pzh list                   # each map's ID, name, epoch, peers with their state, and last sync
+pzh invite 'Home chain'    # an invite listing this box's onion address first
+pzh leave 'Home chain'
+```
+
+A map is named by its ID or, when no other map has it, its name. `join` of an invite to a gated map needs `--character` (see below).
+
+Hand out invites made by the box with `invite`, or have members paste one into the app: each lists the box's onion address first, so a new member reaches the box even when nobody else is online.
+
+**While the service runs**, the subcommands go to it over a Unix socket in the data directory (`control.sock`, readable only by its user and root), and take effect at once: no restart is needed. **When it doesn't run**, they open the data directory themselves (with Tor off) and close it again; `list` then can't show peers' states or syncs, which are only known while it runs.
+
+### Gated maps
+
+A gated map only syncs with members that show a gate character passing its access policy, and its ACL if it has one (ADR 0014, ADR 0018). The box needs one too: a character logged in on it with a **gate login**, an EVE login that asks for no scopes, so it grants no access to the character's data. The box never makes a tracking login. Gate refresh tokens are kept in `gate-logins.json` in the data directory, readable only by its user (mode 0600); `polarized-headless` refuses to use the file if another user owns it or can read or write it.
+
+Log a character in with `login`. It prints the EVE SSO URL: open it in a browser on your own machine and log in the character. EVE SSO then sends the browser to `http://localhost:52746/callback`, which only the box listens on. Complete the login either way:
+
+- **Through an SSH tunnel.** Open the tunnel before opening the URL, and the redirect reaches the box by itself:
+
+  ```sh
+  ssh -L 52746:localhost:52746 you@box     # on your machine, and leave it open
+  pzh login                                # on the box, in that SSH session
+  ```
+
+- **By pasting the redirect.** Without a tunnel the browser fails to load the page. Copy the whole address from its address bar (it starts with `http://localhost:52746/callback?code=`), paste it into `login` and press Enter.
+
+Either way the login checks it is the redirect from this login (its `state`), and a URL from another one is refused. The port must be free on the box while `login` runs.
+
+```sh
+pzh login                                          # prints the URL; waits for the redirect or a paste
+pzh join '<invite>' --character 'Box Keeper'       # a gated map, with this character switched on for it
+pzh characters                                     # each character, its gate login, and the maps it is on in
+pzh switch 'Night Ops' 'Box Keeper' off            # or on
+pzh logout 'Box Keeper'                            # deletes its gate login and switches it off everywhere
+```
+
+A character is named by its ID or its name. `join` of a gated invite needs `--character`, naming a character with a gate login on the box that passes the invite's access policy, and is refused without writing anything otherwise, in the same words as `switch` (including when ESI can't be reached to check it). The map's ACL can't be checked at `join`: it only arrives with the map, after the first sync, so the map's peers check it, and the box switches the character off and logs why if the ACL doesn't list it. `--character` is refused for an ungated invite. The character is switched on for that map only. `switch` refuses as the app does: a character not on the map's ACL, one outside its access policy (or that ESI can't check right now), or one without a gate login on the box. It refuses any character on an ungated map. Switching off the last character on a gated map disconnects the box from it until one is switched on again.
+
+Use a character in a corporation or alliance the map allows, and ask a manager to add it to the map's ACL if it has one. If the character leaves the policy or the ACL, the box switches it off for that map and logs why.
+
 ## Crate layout
 
-The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime` and `app` exist so far.
+The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-scout`, `app` and `headless` exist so far.
 
 | Crate | Milestone | Owns | Depends on |
 |---|---|---|---|
@@ -79,8 +163,10 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `store` | M1 | Plain-file storage under a data directory (ADR 0005). | `core` |
 | `runtime` | M1 | An `Installation` with one `Member` actor per map (ADR 0007). | `core`, `store`, `net` |
 | `esi` | M1 | SSO, tokens, location polling. | — |
-| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `sde` |
+| `gate` | M3 | The runtime's gate services over ESI and EVE SSO (ADR 0014), shared by `app` and `headless`. | `runtime`, `esi` |
+| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
+| `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `esi` |
 
 ## License
 

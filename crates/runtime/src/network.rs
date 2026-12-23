@@ -1063,7 +1063,7 @@ async fn session(
         // Presence goes before the first sync message.
         let first = own.borrow_and_update().clone();
         if send_snapshot(&mut writer, seq, first).await.is_err() {
-            return None;
+            return WriteEnd::HungUp;
         }
         // The snapshots go once more after the handshake, in case they
         // changed in between, then on every change.
@@ -1145,7 +1145,7 @@ async fn session(
                     }
                     let _ = write_msg(&mut writer, &PeerMsg::GateDrop(reason)).await;
                     let _ = writer.shutdown().await;
-                    return Some(RefusalReason::TheirCharactersRefused(reason));
+                    return WriteEnd::Ended(Some(RefusalReason::TheirCharactersRefused(reason)));
                 }
                 Next::Close(Close::Disconnect) | Next::Goodbye => {
                     let _ = send_snapshot(&mut writer, seq + 1, Vec::new()).await;
@@ -1154,15 +1154,28 @@ async fn session(
                 Next::Done => break,
             };
             if written.is_err() {
-                return None;
+                return WriteEnd::HungUp;
             }
         }
         let _ = writer.shutdown().await;
-        None
+        WriteEnd::Ended(None)
     };
-    let (refusal, from_read) = tokio::select! {
-        refusal = read => (refusal, true),
-        refusal = write => (refusal, false),
+    let (refusal, from_read) = {
+        let mut read = std::pin::pin!(read);
+        match tokio::select! {
+            refusal = &mut read => Ok(refusal),
+            end = write => Err(end),
+        } {
+            Ok(refusal) => (refusal, true),
+            Err(WriteEnd::Ended(refusal)) => (refusal, false),
+            // What the peer sent before it hung up is still read: a peer that
+            // drops this member sends the new ACL and its `GateDrop`, then
+            // hangs up, and a write meanwhile mustn't lose them (ADR 0018).
+            Err(WriteEnd::HungUp) => {
+                let refusal = tokio::time::timeout(LAST_WORDS_TIMEOUT, &mut read).await;
+                (refusal.ok().flatten(), true)
+            }
+        }
     };
     if from_read && let Some(RefusalReason::TheirCharactersRefused(reason)) = refusal {
         // The peer's last token lapsed.
@@ -1171,6 +1184,18 @@ async fn session(
     }
     Event::SessionEnded { peer, id, refusal }
 }
+
+/// How a session's writing ended.
+enum WriteEnd {
+    /// This member ended it, refusing the peer if `Some`.
+    Ended(Option<RefusalReason>),
+    /// A write failed: the peer hung up.
+    HungUp,
+}
+
+/// How long a session whose peer hung up goes on reading what the peer
+/// sent before it did.
+const LAST_WORDS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Sends every snapshot `held` has now, and marks them seen.
 async fn send_roles<W>(

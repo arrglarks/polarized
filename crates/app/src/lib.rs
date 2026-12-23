@@ -38,21 +38,19 @@ use std::path::{Path, PathBuf};
 use tauri::{Manager, RunEvent, WindowEvent};
 
 mod about;
-mod affiliation;
 mod args;
 mod clipboard;
 mod commands;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod error;
-mod gate_services;
 mod map_view;
 mod shell;
 pub mod topic;
 
-pub use affiliation::EsiAffiliations;
 pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
+pub use polarized_gate::EsiAffiliations;
 pub use polarized_net_arti::TorStatus;
 pub use shell::{
     COMBINE_WINDOW, INVITE_TIMEOUT, Login, Network, OpenOptions, POLL_TICK, PRESENCE_INTERVAL,

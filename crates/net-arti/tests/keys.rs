@@ -46,7 +46,8 @@ async fn a_maps_keys_live_under_the_tor_directory_under_its_nickname() {
     );
 }
 
-/// Security invariant 3: onion keys are files only their owner can read.
+/// Onion keys are files only their owner can read (they are the peer's
+/// identity, security invariant 4).
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn key_files_are_private_to_their_owner() {

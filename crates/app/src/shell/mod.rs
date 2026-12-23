@@ -60,14 +60,16 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_esi::{
-    Browser, CharacterStatus, Characters, EsiConfig, GateVerifier, Keychain, OsKeychain, Poller,
-    SsoConfig, SystemBrowser,
+    Browser, CharacterStatus, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig,
+    SystemBrowser,
 };
 use polarized_eve_scout::{EveScoutConfig, Feed};
+use polarized_gate::EsiAffiliations;
+use polarized_gate::EsiGate;
 use polarized_runtime::{
     Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
     MemberError, OpenError, RecheckTiming, SigId, Signature, Status, SystemId, Timestamp,
@@ -78,11 +80,9 @@ use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
-use crate::affiliation::EsiAffiliations;
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
-use crate::gate_services::AppGate;
 use crate::map_view;
 use crate::topic::{
     self, CharacterEntry, CharacterId, HoleTypeEnd, MapEntry, MapSwitch, Notice, OfflineCharacter,
@@ -165,7 +165,7 @@ pub struct Shell<S> {
 /// What the background tasks share with the commands.
 struct Shared<S> {
     installation: Installation,
-    /// Shared with the gated maps' gate services (`gate_services`), which
+    /// Shared with the gated maps' gate services (`polarized_gate::EsiGate`), which
     /// hand out the characters' gate tokens.
     characters: Arc<Characters>,
     /// Shared with the gated maps' gate services, for affiliation lookups.
@@ -357,24 +357,10 @@ impl<S: Sink> Shell<S> {
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
         // be handed to the gate services once the installation is open.
-        let gate_characters = Arc::new(OnceLock::new());
-        let gate = AppGate {
-            characters: gate_characters.clone(),
-            verifier: GateVerifier::new(&login.config),
-            affiliations: EsiAffiliations(poller.clone()),
-            recheck,
-        };
+        let (gate, gate_characters) = EsiGate::new(&login.config, poller.clone(), recheck);
         let installation = Installation::open_with_gate(data_dir, network.transport, gate).await?;
-        let characters = Arc::new(Characters::new(
-            login.config,
-            login.keychain,
-            login.browser,
-            installation
-                .characters()
-                .into_iter()
-                .map(|c| (c.id, c.name)),
-        ));
-        let _ = gate_characters.set(characters.clone());
+        let characters =
+            gate_characters.fill(login.config, login.keychain, login.browser, &installation);
         let mut model = Model {
             tor: TorState::from(*network.tor.borrow()),
             ..Model::default()

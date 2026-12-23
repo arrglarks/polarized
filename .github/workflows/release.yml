@@ -1,8 +1,9 @@
 name: Release
 
 # Builds the bundles for x86_64 Linux (.AppImage, .deb, .rpm), Apple Silicon
-# macOS (.dmg) and x86_64 Windows (NSIS .exe), and attaches them to a draft
-# GitHub Release for the tag. A human publishes the draft.
+# macOS (.dmg) and x86_64 Windows (NSIS .exe), and polarized-headless tarballs
+# for x86_64 and aarch64 Linux, and attaches them all to a draft GitHub
+# Release for the tag. A human publishes the draft.
 #
 # Pushing a tag v<version> runs it; the version must equal
 # workspace.package.version in Cargo.toml. It can also be run by hand
@@ -37,8 +38,11 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - name: Test the version check
-        run: scripts/release-version.test.sh
+      - name: Test the release scripts
+        run: |
+          scripts/release-version.test.sh
+          scripts/package-headless.test.sh
+          scripts/check-glibc.test.sh
       - name: Check the tag against the Cargo version
         id: version
         env:
@@ -118,11 +122,71 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # The only job that touches the release, and only once every build has
-  # succeeded, so a failed build can't leave a partial draft.
+  # polarized-headless, the always-on member: no UI, so no Node or Tauri
+  # libraries. Built natively on each architecture, not cross-compiled.
+  headless:
+    name: Headless Linux ${{ matrix.arch }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04's glibc (2.35), like the AppImage: the binary then
+          # runs on Ubuntu 22.04+, Debian 12+ and Raspberry Pi OS Bookworm.
+          - arch: x86_64
+            os: ubuntu-22.04
+            file: x86-64
+          - arch: aarch64
+            os: ubuntu-22.04-arm
+            file: ARM aarch64
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build polarized-headless
+        run: cargo build --release --locked -p polarized-headless
+      - name: Pack the tarball
+        run: scripts/package-headless.sh "$VERSION" ${{ matrix.arch }} target/release/polarized-headless dist
+      # Kept before it is checked, so a tarball that fails the check below
+      # is still there to look at; the failed check still fails the job,
+      # and with it the release.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polarized-headless-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+      # Checks the binary as shipped, from the unpacked tarball.
+      - name: Check the tarball
+        env:
+          FILE_ARCH: ${{ matrix.file }}
+        run: |
+          name=polarized-headless-$VERSION-linux-${{ matrix.arch }}
+          mkdir unpacked
+          tar -xzf "dist/$name.tar.gz" -C unpacked
+          ls -lR unpacked
+          if [ "$(ls unpacked)" != "$name" ]; then
+            echo "::error::The tarball must unpack to the single directory $name"
+            exit 1
+          fi
+          bin=unpacked/$name/polarized-headless
+          file "$bin"
+          if ! file "$bin" | grep -qF "$FILE_ARCH"; then
+            echo "::error::polarized-headless is not a $FILE_ARCH binary"
+            exit 1
+          fi
+          objdump -T "$bin" | scripts/check-glibc.sh 2.35
+          "$bin" --version
+          test "$("$bin" --version)" = "polarized-headless $VERSION"
+
+  # The only job that touches the release, and only once every build
+  # (headless too) has succeeded, so a failed build can't leave a partial draft.
   release:
     name: Draft release
-    needs: [version, build]
+    needs: [version, build, headless]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     # To create the release and upload its assets.
@@ -151,7 +215,7 @@ jobs:
             fi
           elif grep -qx "release not found" view-error; then
             gh release create "$TAG" --draft --verify-tag --title "Polarized $VERSION" \
-              --notes "Polarized $VERSION for Linux (x86_64), macOS (Apple Silicon) and Windows (x86_64). See the README for how to install it and get past the first-launch warnings on macOS and Windows."
+              --notes "Polarized $VERSION for Linux (x86_64), macOS (Apple Silicon) and Windows (x86_64), and polarized-headless, the always-on member, for Linux (x86_64 and aarch64). See the README for how to install it and get past the first-launch warnings on macOS and Windows, and for running an always-on member."
           else
             cat view-error >&2
             exit 1

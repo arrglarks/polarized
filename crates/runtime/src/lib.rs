@@ -162,7 +162,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -391,9 +391,19 @@ impl Installation {
     }
 
     /// The characters logged in on this installation (ID and name only; their
-    /// tokens are in the OS keychain).
+    /// tokens are in the OS keychain, or on an always-on member, its gate
+    /// tokens in a file only its user can read).
     pub fn characters(&self) -> Vec<Character> {
         self.installation_record().characters
+    }
+
+    /// The characters logged in on the installation in `data_dir`, read
+    /// without opening it: nothing is locked or written, and an
+    /// installation that doesn't exist yet has none. For checks made
+    /// before deciding to open it; another process may change the list
+    /// right after.
+    pub fn characters_at(data_dir: &Path) -> Result<Vec<Character>, OpenError> {
+        Ok(polarized_store::peek_installation(data_dir)?.characters)
     }
 
     /// Changes the list of characters with `change` and writes it to disk
@@ -524,8 +534,14 @@ impl Installation {
     }
 
     /// [`join`](Self::join) with `characters` switched on from the start,
-    /// without waiting for the app to switch them on (tests only).
-    #[cfg(feature = "fixtures")]
+    /// in the same write: the always-on member joins a gated map with its
+    /// gate character this way (ADR 0001), and tests use it too.
+    ///
+    /// Nothing is checked here: the caller must check that each character
+    /// has a gate login to show peers and passes the invite's access
+    /// policy, as switching one on does, or every peer refuses this
+    /// member. The map's ACL can't be checked yet: it arrives with the map,
+    /// on the first sync, and peers check it.
     pub async fn join_switched_on(
         &self,
         invite: Invite,

@@ -39,6 +39,8 @@ struct FakeState {
     opened: Vec<Url>,
     /// The status and page a fake browser got back from each callback.
     callback_responses: Vec<CallbackResponse>,
+    /// Callbacks a browser was sent to but couldn't load.
+    unloaded: Vec<Url>,
     down: bool,
     /// How long access tokens issued from now live, in seconds, if not
     /// [`ACCESS_TOKEN_LIFETIME`].
@@ -296,6 +298,21 @@ impl FakeSso {
     /// A browser the user never finishes the login in.
     pub fn browser_that_never_returns(&self) -> FakeBrowser {
         self.browser_doing(Act::Nothing)
+    }
+
+    /// A browser in which the user logs in as [`browser`](Self::browser)
+    /// does, but which can't load the callback, as a laptop's browser can't
+    /// reach a headless box's `localhost`: the user has the redirect URL
+    /// in the address bar, from [`unloaded_callbacks`](Self::unloaded_callbacks).
+    pub fn browser_that_can_not_load_the_callback(&self) -> FakeBrowser {
+        self.browser_doing(Act::LogInWithoutLoading)
+    }
+
+    /// Every callback URL a browser from
+    /// [`browser_that_can_not_load_the_callback`](Self::browser_that_can_not_load_the_callback)
+    /// was sent to, oldest first.
+    pub fn unloaded_callbacks(&self) -> Vec<Url> {
+        self.lock().unloaded.clone()
     }
 
     fn browser_doing(&self, act: Act) -> FakeBrowser {
@@ -557,6 +574,7 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
 #[derive(Debug, Clone, Copy)]
 enum Act {
     LogIn,
+    LogInWithoutLoading,
     OlderLoginOnly,
     OlderLoginThenLogIn,
     Decline,
@@ -573,6 +591,10 @@ pub struct FakeBrowser {
 impl Browser for FakeBrowser {
     fn open(&self, url: &Url) -> Result<(), String> {
         let callbacks = authorize(&mut lock(&self.state), url, self.act)?;
+        if let Act::LogInWithoutLoading = self.act {
+            lock(&self.state).unloaded.extend(callbacks);
+            return Ok(());
+        }
         let state = self.state.clone();
         tokio::spawn(async move {
             // One after the other, so an older login's tab is served first.
@@ -620,7 +642,7 @@ fn authorize(state: &mut FakeState, url: &Url, act: Act) -> Result<Vec<Url>, Str
             ("state", &param("state")),
         ])),
         Act::OlderLoginOnly => callbacks.push(older_login()),
-        Act::LogIn | Act::OlderLoginThenLogIn => {
+        Act::LogIn | Act::LogInWithoutLoading | Act::OlderLoginThenLogIn => {
             if let Act::OlderLoginThenLogIn = act {
                 callbacks.push(older_login());
             }

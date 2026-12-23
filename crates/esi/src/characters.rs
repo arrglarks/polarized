@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tokio::sync::{broadcast, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::keychain::{Keychain, KeychainError};
 use crate::sso::{Browser, LoginError, RefreshError, Session, Sso, SsoConfig};
@@ -178,7 +178,7 @@ impl Characters {
     ///
     /// [`login_phase`](Self::login_phase) says how far it has got meanwhile.
     pub async fn login(&self) -> Result<CharacterState, LoginError> {
-        let (session, _writes) = self.run_login(Kind::Tracking, None).await?;
+        let (session, _writes) = self.run_login(Kind::Tracking, None, None).await?;
         let state = CharacterState {
             id: session.character_id,
             name: session.name.clone(),
@@ -210,7 +210,7 @@ impl Characters {
         if !self.lock().contains_key(&character_id) {
             return Err(LoginError::UnknownCharacter);
         }
-        let (session, _writes) = self.run_login(Kind::Gate, Some(character_id)).await?;
+        let (session, _writes) = self.run_login(Kind::Gate, Some(character_id), None).await?;
         if let Some(known) = self.lock().get_mut(&character_id) {
             known.gate_access = Some((session.access_token, session.expires_at));
             return Ok(());
@@ -221,6 +221,55 @@ impl Characters {
         Err(LoginError::UnknownCharacter)
     }
 
+    /// Logs in a gate login, with no tracking login, for whichever character
+    /// the user picks, on a box with no browser of its own (the always-on
+    /// member, ADR 0001); see [`Sso::login_gate_or_pasted`]. The browser
+    /// only shows the URL; the login completes from the loopback listener
+    /// or from a redirect URL read from `pasted`. The character becomes
+    /// known (the caller adds it to installation data), and logging it in
+    /// again replaces its gate login. It shares the callback port and
+    /// [`cancel_login`](Self::cancel_login) with [`login`](Self::login).
+    pub async fn add_gate_login(
+        &self,
+        pasted: mpsc::Receiver<String>,
+    ) -> Result<CharacterState, LoginError> {
+        let (session, _writes) = self.run_login(Kind::Gate, None, Some(pasted)).await?;
+        let mut known = self.lock();
+        let entry = known.entry(session.character_id).or_insert_with(|| Known {
+            name: session.name.clone(),
+            status: CharacterStatus::Ok,
+            access: None,
+            gate_access: None,
+        });
+        entry.name.clone_from(&session.name);
+        entry.gate_access = Some((session.access_token, session.expires_at));
+        Ok(CharacterState {
+            id: session.character_id,
+            name: session.name,
+            status: entry.status,
+        })
+    }
+
+    /// Makes `character_id` known, as logged in by another process sharing
+    /// the keychain (the always-on member's `login`, while `run` runs), so
+    /// its gate login is used. One already known takes the new name, and
+    /// drops the access token it cached from its old gate login, so its
+    /// next one comes from the new gate login.
+    pub fn add_known(&self, character_id: u64, name: String) {
+        self.lock()
+            .entry(character_id)
+            .and_modify(|k| {
+                k.name.clone_from(&name);
+                k.gate_access = None;
+            })
+            .or_insert_with(|| Known {
+                name,
+                status: CharacterStatus::Ok,
+                access: None,
+                gate_access: None,
+            });
+    }
+
     /// Runs a login through EVE SSO and stores its refresh token, holding
     /// the keychain writes until the caller has listed the result. When
     /// `expect` is given, a login as any other character is refused before
@@ -229,6 +278,7 @@ impl Characters {
         &self,
         kind: Kind,
         expect: Option<u64>,
+        mut pasted: Option<mpsc::Receiver<String>>,
     ) -> Result<(Session, tokio::sync::OwnedMutexGuard<()>), LoginError> {
         let (cancel_tx, mut cancel_rx) = oneshot::channel();
         let number = {
@@ -250,9 +300,12 @@ impl Characters {
             biased;
             _ = &mut cancel_rx => return Err(LoginError::Cancelled),
             session = async {
-                match kind {
-                    Kind::Tracking => self.sso.login(browser).await,
-                    Kind::Gate => self.sso.login_gate(browser).await,
+                match (kind, pasted.as_mut()) {
+                    (Kind::Tracking, _) => self.sso.login(browser).await,
+                    (Kind::Gate, None) => self.sso.login_gate(browser).await,
+                    (Kind::Gate, Some(pasted)) => {
+                        self.sso.login_gate_or_pasted(browser, pasted).await
+                    }
                 }
             } => session?,
         };

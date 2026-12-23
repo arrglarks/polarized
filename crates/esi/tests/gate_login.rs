@@ -228,3 +228,34 @@ async fn a_gate_login_is_kept_while_sso_is_unreachable() {
     setup.sso.set_down(false);
     assert!(characters.gate_token(7).await.is_ok());
 }
+
+#[tokio::test]
+async fn a_character_logged_in_again_elsewhere_uses_its_new_gate_login() {
+    let setup = Setup::new().await;
+    let running = setup.seven();
+    setup.sso.will_log_in(7, "Seven");
+    running.gate_login(7).await.unwrap();
+    running.gate_token(7).await.unwrap();
+    // Another process sharing the keychain logs it in again; SSO now
+    // names it differently, which only the new login's tokens say.
+    setup.sso.will_log_in(7, "Seven Renamed");
+    setup.seven().gate_login(7).await.unwrap();
+
+    running.add_known(7, "Seven Renamed".into());
+    let token = running.gate_token(7).await.unwrap();
+
+    assert!(
+        claims(token.secret()).contains("Seven Renamed"),
+        "the old login's cached token was used"
+    );
+}
+
+/// A JWT's claims, as JSON text.
+fn claims(jwt: &str) -> String {
+    use base64::Engine;
+    let payload = jwt.split('.').nth(1).unwrap();
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .unwrap();
+    String::from_utf8(bytes).unwrap()
+}

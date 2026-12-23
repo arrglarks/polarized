@@ -2,7 +2,8 @@
 
 use std::fmt;
 
-/// An SSO refresh token. It belongs in the OS keychain and nowhere else:
+/// An SSO refresh token. It belongs in the OS keychain (or, for an
+/// always-on member's gate login, its 0600 token file) and nowhere else:
 /// it has no `Display` or `Serialize`, and `Debug` hides it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RefreshToken(String);

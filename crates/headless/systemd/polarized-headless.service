@@ -1,0 +1,46 @@
+# An example unit for polarized-headless, the always-on member (#420).
+#
+# Install the binary as /usr/local/bin/polarized-headless, create its user
+# (`sudo useradd --system --home-dir /var/lib/polarized --shell /usr/sbin/nologin polarized`),
+# copy this file to /etc/systemd/system/ and run
+# `sudo systemctl enable --now polarized-headless`.
+#
+# Logs go to the journal: `journalctl -u polarized-headless -f`.
+
+[Unit]
+Description=Polarized always-on member
+Documentation=https://github.com/arrglarks/polarized#running-an-always-on-member
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/polarized-headless run
+# A dedicated user, so `sudo -u polarized polarized-headless ...` can run the
+# other subcommands. (DynamicUser=yes works too, but then only root can.)
+User=polarized
+Group=polarized
+# /var/lib/polarized, passed in as $STATE_DIRECTORY: the data directory.
+StateDirectory=polarized
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=10s
+# `run` compacts every map and stops within about 5 s of SIGTERM.
+KillSignal=SIGTERM
+TimeoutStopSec=15s
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

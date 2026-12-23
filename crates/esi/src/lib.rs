@@ -20,6 +20,11 @@
 //!   [`Characters::gate_token`] hands out its access tokens, refreshed
 //!   without the browser, for showing to peers, and [`GateVerifier`] checks
 //!   the ones peers show (ADR 0014).
+//! - [`Characters::add_gate_login`] logs in a gate login alone, for
+//!   whichever character the user picks, on a box with no browser (the
+//!   always-on member, ADR 0001): the browser only shows the URL, and the
+//!   login completes from the loopback listener or from the redirect URL
+//!   pasted back, whichever comes first.
 //! - [`Characters::logout`] deletes the keychain entries, the gate login's
 //!   too.
 //! - [`Characters::check_all`] refreshes every character's token at start-up,
@@ -55,12 +60,17 @@
 //!
 //! # Secrets
 //!
-//! Refresh tokens are kept in the OS keychain and only there (spec #35,
-//! security invariant 3). [`RefreshToken`] and [`AccessToken`] have no
-//! `Display` or `Serialize`, and their `Debug` hides the secret.
+//! Tracking logins' refresh tokens are kept in the OS keychain and only
+//! there (spec #35, security invariant 3). On an always-on member (ADR
+//! 0001), which has no tracking logins, gate logins' refresh tokens are
+//! kept in a file with mode 0600 instead ([`FileKeychain`]).
+//! [`RefreshToken`] and [`AccessToken`] have no `Display` or `Serialize`,
+//! and their `Debug` hides the secret.
 
 mod callback;
 mod characters;
+#[cfg(unix)]
+mod file_keychain;
 mod gate;
 mod http;
 pub mod jwt;
@@ -74,6 +84,8 @@ mod token;
 pub mod fake;
 
 pub use characters::{CharacterState, CharacterStatus, Characters, LoginPhase, TokenError};
+#[cfg(unix)]
+pub use file_keychain::FileKeychain;
 pub use gate::{GateSession, GateTokenError, GateVerifier};
 pub use keychain::{Keychain, KeychainError, OsKeychain};
 pub use poll::{
