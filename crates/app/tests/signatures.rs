@@ -2,17 +2,16 @@
 //! signatures a scan didn't contain, signatures edited by hand (#43), and
 //! where each claimed signature's wormhole leads (#88).
 
-use std::any::Any;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+mod common;
 
+use std::path::Path;
+
+use common::{Recorder, offline_login};
 use polarized_app::topic::{
     FarEnd, FarSystem, MapView, Notice, ScanGroup, SignatureGroup, SignatureLine, Size, SystemCard,
     UiMapId,
 };
-use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
-use polarized_esi::fake::{MemoryKeychain, NoBrowser};
-use polarized_esi::{EsiConfig, SsoConfig};
+use polarized_app::{ErrorKind, Shell};
 
 const J123555: u32 = 31000709;
 const J105443: u32 = 31000007;
@@ -25,43 +24,6 @@ GHI-789\tCosmic Anomaly\tCombat Site\tSerpentis Hideaway\t100.0%\t2.1 AU\n";
 /// ABC-123 seen again without its group, DEF-456 resolved, GHI-789 gone.
 const SMALLER_SCAN: &str = "ABC-123\tCosmic Signature\t\t\t50.0%\t4.2 AU\n\
 DEF-456\tCosmic Signature\tRelic Site\tForgotten Frontier\t100.0%\t18 AU";
-
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-            .collect()
-    }
-
-    fn clear(&self) {
-        self.0.lock().unwrap().clear();
-    }
-}
-
-fn offline_login() -> Login {
-    Login {
-        config: SsoConfig::eve("unused"),
-        esi: EsiConfig::eve(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(NoBrowser),
-    }
-}
 
 async fn open(dir: &Path) -> Shell<Recorder> {
     Shell::open(dir, Recorder::default(), offline_login())

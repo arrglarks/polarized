@@ -3,16 +3,18 @@
 //! the `characters` topic. A character is never switched on in a second map
 //! (made a shared character) without the user confirming it once.
 
-use std::any::Any;
+mod common;
+
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use common::{Recorder, sso_login};
 use polarized_app::topic::{
     self, CharacterId, MapSwitch, PresenceShown, ScanGroup, ShipShown, SignatureGroup,
     SwitchOutcome, UiMapId,
 };
-use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
+use polarized_app::{ErrorKind, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
 const ARR: u64 = 2112625428;
@@ -29,35 +31,6 @@ const CAPSULE: u32 = 670;
 /// An Upwell structure in J105443.
 const CITADEL: u64 = 1_035_466_617_946;
 
-/// Records every push, in order.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-            .collect()
-    }
-
-    fn last<E: UiEvent>(&self) -> Option<E> {
-        self.all::<E>().pop()
-    }
-}
-
 struct Setup {
     sso: FakeSso,
     keychain: Arc<MemoryKeychain>,
@@ -72,12 +45,7 @@ impl Setup {
     }
 
     async fn open(&self, dir: &Path) -> Shell<Recorder> {
-        let login = Login {
-            config: self.sso.config(),
-            esi: self.sso.esi_config(),
-            keychain: self.keychain.clone(),
-            browser: Arc::new(self.sso.browser()),
-        };
+        let login = sso_login(&self.sso, self.keychain.clone());
         Shell::open(dir, Recorder::default(), login).await.unwrap()
     }
 

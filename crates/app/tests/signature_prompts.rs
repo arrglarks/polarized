@@ -4,14 +4,17 @@
 //! never written to the map; choosing a candidate claims it, dismissing it
 //! claims nothing.
 
+mod common;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use common::sso_login;
 use polarized_app::topic::{
     CharacterId, MapView, PromptQuestion, ScanGroup, SignatureGroup, SignaturePrompt, UiMapId,
 };
-use polarized_app::{Login, Shell, Sink, UiEvent};
+use polarized_app::{Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
 const ARR: u64 = 2112625428;
@@ -41,12 +44,7 @@ impl Setup {
     /// flying there.
     async fn new(dir: &Path) -> Self {
         let sso = FakeSso::start().await;
-        let login = Login {
-            config: sso.config(),
-            esi: sso.esi_config(),
-            keychain: Arc::new(MemoryKeychain::default()),
-            browser: Arc::new(sso.browser()),
-        };
+        let login = sso_login(&sso, Arc::new(MemoryKeychain::default()));
         let shell = Shell::open(dir, Quiet, login).await.unwrap();
         let map = shell.create_map("Home".into()).await.unwrap();
         shell.add_home(map.clone(), J123555).await.unwrap();

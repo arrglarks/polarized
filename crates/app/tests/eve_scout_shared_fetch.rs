@@ -5,15 +5,15 @@
 //! in-memory network instead of Tor, against one fake EVE-Scout, so its
 //! request count is the load on EVE-Scout.
 
-use std::future::Future;
+mod common;
+
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use common::{FakeClipboard, eventually, offline_login};
 use polarized_app::topic::{EveScoutState, MapView, UiMapId, UtcMillis};
-use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
-use polarized_esi::fake::{MemoryKeychain, NoBrowser};
-use polarized_esi::{EsiConfig, SsoConfig};
+use polarized_app::{Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_eve_scout::fake::{FakeEntry, FakeEveScout};
 use polarized_eve_scout::{PEER_GRACE, POLL_INTERVAL};
 use polarized_runtime::MemoryNetwork;
@@ -29,28 +29,9 @@ impl Sink for Quiet {
     fn emit<E: UiEvent>(&self, _: &E) {}
 }
 
-#[derive(Clone, Default)]
-struct FakeClipboard(Arc<Mutex<Option<String>>>);
-
-impl Clipboard for FakeClipboard {
-    fn read_text(&mut self) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-
-    fn write_text(&mut self, text: &str) -> Result<(), String> {
-        *self.0.lock().unwrap() = Some(text.to_owned());
-        Ok(())
-    }
-}
-
 async fn open(dir: &Path, network: &MemoryNetwork, eve_scout: &FakeEveScout) -> Shell<Quiet> {
     let (_tor, status) = watch::channel(TorStatus::Ready);
-    let login = Login {
-        config: SsoConfig::eve("unused"),
-        esi: EsiConfig::eve(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(NoBrowser),
-    };
+    let login = offline_login();
     let options = OpenOptions {
         network: Network {
             transport: Arc::new(network.transport()),
@@ -68,24 +49,6 @@ fn now() -> SystemTime {
         .unwrap()
         .as_secs();
     SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
-}
-
-/// Polls `check` until it returns `Some`.
-async fn eventually<T, F: Future<Output = Option<T>>>(
-    what: &str,
-    mut check: impl FnMut() -> F,
-) -> T {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Some(value) = check().await {
-            return value;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "gave up waiting for {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
 
 /// A creates a map with home J150625, and B joins it.
@@ -108,7 +71,7 @@ impl Pair {
         let map = a.create_map("Chain".into()).await.unwrap();
         a.add_home(map.clone(), J150625).await.unwrap();
         a.copy_invite(map.clone()).await.unwrap();
-        let invite = clipboard.0.lock().unwrap().clone().unwrap();
+        let invite = clipboard.text().unwrap();
         let b = open(&dir.path().join("b"), &network, &eve_scout).await;
         b.join_map(invite).await.unwrap();
         b.set_active_map(map.clone()).await.unwrap();
