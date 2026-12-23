@@ -323,6 +323,46 @@ impl Model {
     fn first_map(&self) -> Option<MapId> {
         self.in_order().first().map(|(id, _)| *id)
     }
+
+    /// Drops everything kept for map `id`, which was left. Only `active` is
+    /// the caller's to change, through [`Model::set_active`].
+    fn forget_map(&mut self, id: MapId) {
+        // Every field is named, so that a new one can't be missed here.
+        let Self {
+            names,
+            waiting,
+            active: _,
+            tor: _,
+            eve_scout: _,
+            selected,
+            picks: _,
+            heard: _,
+            last_jump: _,
+            jumps_seen: _,
+            maps,
+            last_seen,
+            pushed_presence: _,
+            folding,
+            offers,
+            removals,
+            prompts,
+            undo,
+            undo_tokens: _,
+            gate_checks,
+            gate_logins: _,
+        } = self;
+        names.remove(&id);
+        waiting.remove(&id);
+        selected.remove(&id);
+        maps.remove(&id);
+        last_seen.retain(|(map, _), _| *map != id);
+        folding.take_if(|folding| folding.map == id);
+        offers.retain(|(map, _), _| *map != id);
+        removals.remove(&id);
+        prompts.remove(&id);
+        undo.take_if(|record| record.is_for(id));
+        gate_checks.retain(|(map, _), _| *map != id);
+    }
 }
 
 impl<S: Sink> Shell<S> {

@@ -379,6 +379,43 @@ async fn leaving_a_map_removes_it_and_another_map_becomes_active() {
 }
 
 #[tokio::test]
+async fn a_map_left_and_joined_again_shows_no_earlier_preview_or_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let network = MemoryNetwork::new();
+    let (a, _tor_a) = open(&dir.path().join("a"), &network).await;
+    let (map, invite) = create_and_invite(&a).await;
+    a.connect(map.clone(), J123555, J105443).await.unwrap();
+    // On the map before B joins, so it is there again when B rejoins.
+    let scan = "ABC-123\tCosmic Signature\tWormhole\tUnstable Wormhole\t100.0%\t4.21 AU\n";
+    a.paste_scan(map.clone(), Some(J123555), scan.into())
+        .await
+        .unwrap();
+    let (b, _tor_b) = open(&dir.path().join("b"), &network).await;
+    let arrived = || async {
+        let view = b.get_active_map_view().await.ok()?.map?;
+        (view.connections.len() == 1).then_some(view)
+    };
+    b.join_map(invite.clone()).await.unwrap();
+    eventually("B to hold A's map", arrived).await;
+    b.paste_scan(map.clone(), Some(J123555), scan.into())
+        .await
+        .unwrap();
+    let link = format!("{J105443}:{J123555}");
+    b.preview_connection_removal(map.clone(), link, None)
+        .await
+        .unwrap();
+    let before = b.get_active_map_view().await.unwrap().map.unwrap();
+    assert!(before.removal.is_some());
+    assert_eq!(before.prompts.len(), 1);
+
+    b.leave_map(map.clone()).await.unwrap();
+    b.join_map(invite).await.unwrap();
+
+    let again = eventually("B to hold A's map again", arrived).await;
+    assert_eq!((again.removal, again.prompts), (None, vec![]));
+}
+
+#[tokio::test]
 async fn a_peer_that_refuses_shows_why_in_both_topics() {
     let dir = tempfile::tempdir().unwrap();
     let network = MemoryNetwork::new();

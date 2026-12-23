@@ -7,7 +7,8 @@
 //! map, token and wording; the UI's Undo calls [`Shell::undo`] with them.
 //! An ordinary edit leaves the record. It is dropped when the toast closes
 //! ([`Shell::forget_undo`]), by a newer undoable action, a switch of the
-//! active map ([`Model::set_active`]), a new epoch (found when undoing), or
+//! active map ([`Model::set_active`]), leaving its map
+//! ([`Model::forget_map`]), a new epoch (found when undoing), or
 //! quitting.
 //!
 //! To add an undoable action: give [`Undoable`] a variant holding what its
@@ -51,6 +52,13 @@ pub(super) struct UndoRecord {
     token: u32,
     map: MapId,
     undoable: Undoable,
+}
+
+impl UndoRecord {
+    /// Whether the action was in map `map`.
+    pub(super) fn is_for(&self, map: MapId) -> bool {
+        self.map == map
+    }
 }
 
 impl Model {

@@ -164,12 +164,7 @@ impl<S: Sink> Shell<S> {
         }
         let active = {
             let mut model = self.model();
-            model.names.remove(&id);
-            model.waiting.remove(&id);
-            model.selected.remove(&id);
-            model.offers.retain(|(map, _), _| *map != id);
-            model.maps.remove(&id);
-            model.last_seen.retain(|(map, _), _| *map != id);
+            model.forget_map(id);
             if model.active == Some(id) {
                 let first = model.first_map();
                 model.set_active(first);
