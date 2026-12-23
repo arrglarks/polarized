@@ -33,6 +33,7 @@ use crate::member::{Member, SessionOutcome, SessionStart, Status};
 use crate::presence::{
     Admission, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PresenceBook, send_snapshot,
 };
+use crate::switching::OffReason;
 use crate::{PeerState, RefusalReason, now};
 
 /// How long a disconnected known peer waits before it is dialed again, and
@@ -330,7 +331,8 @@ impl Network {
                         Event::Rechecked { own, result } => {
                             let next_in = match result {
                                 Some(rechecked) => {
-                                    self.rechecked(&own, &rechecked, &mut peers, &mut book, &mut in_grace);
+                                    self.rechecked(&rechecked, &mut peers, &mut book, &mut in_grace);
+                                    self.switch_off_failing(&own, &rechecked).await;
                                     rechecked.next_in
                                 }
                                 None => self.gate.as_ref().map_or(
@@ -394,11 +396,9 @@ impl Network {
 
     /// Acts on a re-check (ADR 0014): drops each peer's
     /// characters that fail, and closes the session with `GateDrop` when
-    /// none pass; reports this member's own characters that fail, and ESI
-    /// being unreachable within the grace period.
+    /// none pass; reports ESI being unreachable within the grace period.
     fn rechecked(
         &self,
-        own: &[u64],
         rechecked: &Rechecked,
         peers: &mut BTreeMap<OnionAddr, Peer>,
         book: &mut PresenceBook,
@@ -440,15 +440,6 @@ impl Network {
         if presence_changed {
             self.member.publish_presence(book.view());
         }
-        for &id in own {
-            let fails = checked
-                .get(&id)
-                .is_some_and(|c| c.verdict == Verdict::NotAllowed);
-            if fails && self.member.is_switched_on(id) {
-                self.member
-                    .report(Status::CharacterNotAllowed { character_id: id });
-            }
-        }
         let grace: Vec<u64> = checked
             .iter()
             .filter(|(_, c)| c.in_grace)
@@ -462,11 +453,28 @@ impl Network {
         *in_grace = !grace.is_empty();
     }
 
+    /// Switches off this member's characters among `own` that a re-check
+    /// found outside the policy, and those off the ACL that an earlier try
+    /// couldn't.
+    async fn switch_off_failing(&self, own: &[u64], rechecked: &Rechecked) {
+        for &id in own {
+            let verdict = rechecked.checked.get(&id).map(|c| c.verdict);
+            let why = if !self.member.admits(id) {
+                OffReason::NotAdmitted
+            } else if verdict == Some(Verdict::NotAllowed) {
+                OffReason::NotAllowed
+            } else {
+                continue;
+            };
+            self.member.switch_off_failing(id, why).await;
+        }
+    }
+
     /// Acts on a change of the signed snapshots at once, with no ESI
     /// (ADR 0018): drops each live peer's characters the ACL in force no
     /// longer admits, and closes the session with `GateDrop(NotAdmitted)`
-    /// when none are left; reports this member's own switched-on
-    /// characters it doesn't admit.
+    /// when none are left. (This member's own are switched off by
+    /// [`keep_admitted`](crate::switching::keep_admitted).)
     fn acl_changed(&self, peers: &mut BTreeMap<OnionAddr, Peer>, book: &mut PresenceBook) {
         let Some(gate) = &self.gate else {
             return;
@@ -513,12 +521,6 @@ impl Network {
         }
         if presence_changed {
             self.member.publish_presence(book.view());
-        }
-        for id in self.member.switched_on() {
-            if !gate.admits(id) {
-                self.member
-                    .report(Status::CharacterNotAdmitted { character_id: id });
-            }
         }
     }
 

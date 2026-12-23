@@ -508,7 +508,10 @@ export type Characters = {
 export type CheckVerdict = "Passes" | 
 /**  Neither its corporation nor its alliance is in the policy. */
 "NotAllowed" | 
-/**  ESI couldn't be reached to check it. */
+/**
+ *  It couldn't be checked: ESI couldn't be reached, or left it out of
+ *  its answer.
+ */
 "Unverifiable";
 
 /**  One of the connections claiming a conflicted signature. */

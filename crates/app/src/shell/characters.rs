@@ -22,14 +22,11 @@ impl<S: Sink> Shell<S> {
     /// nothing changes and [`SwitchOutcome::NeedsConfirmation`] says which
     /// maps it would be on in.
     ///
-    /// For a gated map (ADR 0014), switching on first checks
-    /// the character against the map's access policy through the map's
-    /// affiliation cache, so a recent check still counts while ESI is down,
-    /// and then needs the character's gate login: until both pass, nothing
-    /// changes and the outcome says why ([`SwitchOutcome::NotOnAcl`] first,
-    /// without ESI, if the map's ACL doesn't list it;
-    /// [`SwitchOutcome::NotAllowed`],
-    /// [`SwitchOutcome::Unverifiable`], [`SwitchOutcome::NeedsGateLogin`]).
+    /// For a gated map, the runtime decides whether the character may be
+    /// switched on (see [`Member::set_switch`]). If not, nothing changes and
+    /// the outcome says why ([`SwitchOutcome::NotOnAcl`],
+    /// [`SwitchOutcome::NotAllowed`], [`SwitchOutcome::Unverifiable`],
+    /// [`SwitchOutcome::NeedsGateLogin`]).
     /// Switching off the last character on a gated map disconnects from it,
     /// so it is only asked about ([`SwitchOutcome::NeedsLastOffConfirmation`]);
     /// [`switch_off_last_character`](Self::switch_off_last_character) does it.
@@ -72,49 +69,84 @@ impl<S: Sink> Shell<S> {
                 });
             }
         }
-        if member.policy().is_some() && on != member.is_switched_on(id) {
-            let map = self.model().names.get(&member.map_id()).cloned();
-            let map = map.unwrap_or_default();
-            let name = character.name;
-            if on {
-                // The ACL needs no ESI, and narrows the policy (ADR 0018).
-                if !member.admits(id) {
-                    return Ok(SwitchOutcome::NotOnAcl {
-                        character: name,
-                        map,
-                        reason: super::acl::sentence(&MemberError::NotOnAcl.to_string()),
-                    });
-                }
-                let verdicts = self.check_gate_characters(&member, &[id]).await;
-                match verdicts.get(&id) {
-                    Some(CheckVerdict::Passes) => {}
-                    Some(CheckVerdict::NotAllowed) => {
-                        return Ok(SwitchOutcome::NotAllowed {
-                            character: name,
-                            map,
-                        });
-                    }
-                    Some(CheckVerdict::Unverifiable) | None => {
-                        return Ok(SwitchOutcome::Unverifiable {
-                            character: name,
-                            map,
-                        });
-                    }
-                }
-                if !self.shared.has_gate_login(id).await? {
-                    return Ok(SwitchOutcome::NeedsGateLogin {
-                        character: name,
-                        map,
-                    });
-                }
-            } else if self.is_last_on(&member, id) {
-                return Ok(SwitchOutcome::NeedsLastOffConfirmation {
-                    character: name,
-                    map,
-                });
-            }
+        if member.policy().is_none() || on == member.is_switched_on(id) {
+            return self.switch(&member, id, on).await;
         }
-        self.switch(&member, id, on).await
+        let map = self.model().names.get(&member.map_id()).cloned();
+        let map = map.unwrap_or_default();
+        if on {
+            self.switch_on_gated(&member, character, map).await
+        } else if self.is_last_on(&member, id) {
+            Ok(SwitchOutcome::NeedsLastOffConfirmation {
+                character: character.name,
+                map,
+            })
+        } else {
+            self.switch(&member, id, false).await
+        }
+    }
+
+    /// Switches `character` on for gated map `member`, named `map`: the
+    /// runtime decides whether it may be ([`Member::set_switch`]), and this
+    /// words the outcome and shows what it says about the character in the
+    /// `characters` topic.
+    async fn switch_on_gated(
+        &self,
+        member: &Member,
+        character: polarized_esi::CharacterState,
+        map: String,
+    ) -> Result<SwitchOutcome, CommandError> {
+        let id = character.id;
+        let result = self.shared.set_switch(member, id, true).await;
+        let verdict = match &result {
+            // Refused on the way to the gate login, or after it.
+            Ok(())
+            | Err(
+                SwitchError::NoGateLogin
+                | SwitchError::GateLogins(_)
+                | SwitchError::TooManyCharacters { .. },
+            ) => Some(CheckVerdict::Passes),
+            Err(SwitchError::NotAllowed) => Some(CheckVerdict::NotAllowed),
+            Err(SwitchError::Unverifiable) => Some(CheckVerdict::Unverifiable),
+            Err(SwitchError::NotOnAcl | SwitchError::Unchecked(_) | SwitchError::Member(_)) => None,
+        };
+        {
+            let mut model = self.model();
+            if let Some(verdict) = verdict {
+                model.gate_checks.insert((member.map_id(), id), verdict);
+            }
+            match &result {
+                Ok(()) => {
+                    model.gate_logins.insert(id);
+                }
+                Err(SwitchError::NoGateLogin) => {
+                    model.gate_logins.remove(&id);
+                }
+                Err(_) => {}
+            }
+            self.shared.push_characters(&model);
+        }
+        let character = character.name;
+        Ok(match result {
+            Ok(()) => SwitchOutcome::Switched,
+            Err(e @ SwitchError::NotOnAcl) => SwitchOutcome::NotOnAcl {
+                character,
+                map,
+                reason: super::acl::sentence(&e.to_string()),
+            },
+            Err(SwitchError::NotAllowed) => SwitchOutcome::NotAllowed { character, map },
+            Err(SwitchError::Unverifiable) => SwitchOutcome::Unverifiable { character, map },
+            Err(SwitchError::Unchecked(e)) => {
+                self.sink().emit(&unchecked(&e));
+                SwitchOutcome::Unverifiable { character, map }
+            }
+            Err(SwitchError::NoGateLogin) => SwitchOutcome::NeedsGateLogin { character, map },
+            Err(
+                e @ (SwitchError::GateLogins(_)
+                | SwitchError::TooManyCharacters { .. }
+                | SwitchError::Member(_)),
+            ) => return Err(e.into()),
+        })
     }
 
     /// Sets which parts of `character_id`'s presence the other members of
@@ -224,9 +256,7 @@ impl<S: Sink> Shell<S> {
             Ok(Some(checked)) => checked,
             Ok(None) => return BTreeMap::new(),
             Err(e) => {
-                self.sink().emit(&Notice::BackgroundFailure {
-                    message: format!("characters couldn't be checked for a gated map: {e}"),
-                });
+                self.sink().emit(&unchecked(&e));
                 return BTreeMap::new();
             }
         };
@@ -425,21 +455,26 @@ impl<S: Sink> Shell<S> {
 
 impl<S: Sink> Shared<S> {
     /// Switches `character` on or off for `member`'s map and pushes what
-    /// that changes: the one local switch path, for the command and for a
-    /// character a gated map's re-check found outside its policy.
+    /// that changes.
     pub(super) async fn set_switch(
         &self,
         member: &Member,
         character: u64,
         on: bool,
-    ) -> Result<(), MemberError> {
+    ) -> Result<(), SwitchError> {
         member.set_switch(character, on).await?;
+        self.switches_changed(member);
+        Ok(())
+    }
+
+    /// Pushes what a character switched on or off for `member`'s map
+    /// changes, whether the user or the runtime did it.
+    pub(super) fn switches_changed(&self, member: &Member) {
         self.push_characters(&self.model());
         // A gated map's Network menu shows who this member is shown as.
         self.peers_changed(member);
         self.view_changed.notify_one();
         self.presence_may_have_changed();
-        Ok(())
     }
 
     /// Whether `id` holds a gate login, as the keychain says. Remembered
@@ -544,6 +579,13 @@ pub(super) async fn forget_revoked_gate_logins<S: Sink>(shared: Arc<Shared<S>>) 
         for id in ids {
             let _ = shared.has_gate_login(id).await;
         }
+    }
+}
+
+/// The notice that a gated map's affiliation cache couldn't be used.
+fn unchecked(e: &MemberError) -> Notice {
+    Notice::BackgroundFailure {
+        message: format!("characters couldn't be checked for a gated map: {e}"),
     }
 }
 

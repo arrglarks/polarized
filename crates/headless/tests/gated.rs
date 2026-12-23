@@ -396,6 +396,31 @@ async fn joining_with_a_gate_character_esi_can_not_check_is_refused() {
     headless.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_with_a_gate_character_esi_leaves_out_of_its_answer_is_refused_as_unchecked() {
+    let setup = Setup::new().await;
+    let a = setup.app("a", &Arc::new(MemoryKeychain::default())).await;
+    let map_a = setup.gated_map(&a).await;
+    let box_dir = setup.dir("box");
+    let headless = Headless::start(&setup, box_dir.clone()).await;
+    setup.box_login(&box_dir, KEEPER, "Box Keeper").await;
+    setup.sso.leave_out_affiliation(KEEPER);
+
+    let refused = headless
+        .try_ask(Request::Join {
+            invite: map_a.invite().await.unwrap().to_string(),
+            character: Some("Box Keeper".into()),
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(refused.kind, ErrorKind::EsiUnreachable);
+    let listed = headless.ask(Request::List).await;
+    assert!(listed.contains("no maps"), "{listed}");
+    a.installation.shutdown().await.unwrap();
+    headless.stop().await;
+}
+
 /// Every file and directory under `dir`, with each file's contents.
 fn snapshot(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut found = std::collections::BTreeMap::new();

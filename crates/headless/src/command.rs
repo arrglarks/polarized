@@ -4,17 +4,17 @@
 //! control socket) and in a short-lived installation when nothing runs.
 
 use std::fmt::Write as _;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
+use polarized_esi::Characters;
 use polarized_runtime::{
-    AccessPolicy, AffiliationLookup, Character, Epoch, Installation, Invite, LookupUnreachable,
-    MapId, Member, MemberError, OnionAddr, PeerState, PeerStatus, Timestamp, Verdict,
+    AccessPolicy, Character, Epoch, GateServices, Installation, Invite, JoinError, MapId, Member,
+    MemberError, OnionAddr, PeerState, PeerStatus, SwitchError, Timestamp, check_to_join,
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CommandError, ErrorKind};
-use crate::gate::Gate;
 
 /// How long `invite` waits for the map's onion address.
 const INVITE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -91,12 +91,13 @@ pub enum Mode {
     Stopped,
 }
 
-/// Carries out `request` on `installation`: the text to print on success,
-/// or the message to show on failure. A map joined here is passed to
-/// `joined`, for `run` to log its status.
+/// Carries out `request` on `installation`, whose characters' gate logins
+/// `logins` has: the text to print on success, or the message to show on
+/// failure. A map joined here is passed to `joined`, for `run` to log its
+/// status.
 pub async fn execute(
     installation: &Installation,
-    gate: &Gate,
+    logins: &Characters,
     request: &Request,
     mode: Mode,
     joined: impl FnOnce(&Member),
@@ -105,21 +106,21 @@ pub async fn execute(
         Request::Join { invite, character } => {
             let invite = check_join(invite, character.as_deref())?;
             let name = invite.name().clone();
-            let switched_on = match (character, invite.policy()) {
-                (Some(query), Some(policy)) => {
-                    let known = installation.characters();
-                    vec![check_join_character(&known, gate, policy, query).await?]
-                }
-                _ => Vec::new(),
+            let switched_on = match character {
+                Some(query) => Some(find_character(&installation.characters(), query)?),
+                None => None,
             };
             let ids: Vec<u64> = switched_on.iter().map(|c| c.id).collect();
             let member = installation
                 .join_switched_on(invite, &ids)
                 .await
-                .map_err(|e| CommandError::new(ErrorKind::Map, format!("couldn't join: {e}")))?;
+                .map_err(|e| match (e, &switched_on) {
+                    (JoinError::Refused { why, .. }, Some(character)) => refused(character, why),
+                    (e, _) => CommandError::new(ErrorKind::Map, format!("couldn't join: {e}")),
+                })?;
             joined(&member);
             let mut out = format!("joined {} ({name})\n", member.map_id());
-            for character in switched_on {
+            if let Some(character) = switched_on {
                 let _ = writeln!(out, "{} is switched on for it", label(&character));
             }
             Ok(out)
@@ -152,10 +153,8 @@ pub async fn execute(
                 })?;
             Ok(format!("{invite}\n"))
         }
-        Request::Switch { map, character, on } => {
-            switch(installation, gate, map, character, *on).await
-        }
-        Request::Characters => characters(installation, gate).await,
+        Request::Switch { map, character, on } => switch(installation, map, character, *on).await,
+        Request::Characters => characters(installation, logins).await,
         Request::Logout(query) => {
             let character = find_character(&installation.characters(), query)?;
             let mut off = Vec::new();
@@ -167,7 +166,7 @@ pub async fn execute(
                     off.push(member.map_id());
                 }
             }
-            gate.characters
+            logins
                 .logout(character.id)
                 .await
                 .map_err(|e| storage(format!("couldn't delete its gate login: {e}")))?;
@@ -184,7 +183,7 @@ pub async fn execute(
         }
         Request::AddCharacter { id, name } => {
             let (id, name) = (*id, name.clone());
-            gate.characters.add_known(id, name.clone());
+            logins.add_known(id, name.clone());
             let saved = name.clone();
             installation
                 .update_characters(move |list| match list.iter_mut().find(|c| c.id == id) {
@@ -201,12 +200,10 @@ pub async fn execute(
     }
 }
 
-/// Switches `character` on or off for the gated map `map`, refusing what
-/// the app refuses: one off the map's ACL, outside its access policy (or
-/// that can't be checked), or with no gate login on the box.
+/// Switches `character` on or off for the gated map `map`, wording why the
+/// runtime refuses to ([`Member::set_switch`]).
 async fn switch(
     installation: &Installation,
-    gate: &Gate,
     map: &str,
     character: &str,
     on: bool,
@@ -224,30 +221,10 @@ async fn switch(
         let state = if on { "on" } else { "off" };
         return Ok(format!("{who} is already switched {state} for {map_id}\n"));
     }
-    if on {
-        if !member.admits(character.id) {
-            return Err(CommandError::new(
-                ErrorKind::NotAdmitted,
-                format!("{who} is {}", MemberError::NotOnAcl),
-            ));
-        }
-        let lookup = gate.affiliations();
-        let checked = member
-            .check_affiliations(&lookup, &[character.id], SystemTime::now())
-            .await
-            .map_err(|e| storage(format!("couldn't check {who}: {e}")))?;
-        let verdict = checked
-            .and_then(|c| c.get(&character.id).map(|c| c.verdict))
-            .unwrap_or(Verdict::Unverifiable);
-        refuse_unless_passing(&character, verdict)?;
-        if !has_gate_login(gate, &character).await? {
-            return Err(no_gate_login(&character));
-        }
-    }
     member
         .set_switch(character.id, on)
         .await
-        .map_err(|e| CommandError::new(ErrorKind::Map, format!("couldn't switch {who}: {e}")))?;
+        .map_err(|e| refused(&character, e))?;
     if on {
         Ok(format!("{who} is switched on for {map_id}\n"))
     } else if member.switched_on().is_empty() {
@@ -262,7 +239,10 @@ async fn switch(
 
 /// `characters`: each character, whether its gate login is here, and the
 /// maps it is switched on in.
-async fn characters(installation: &Installation, gate: &Gate) -> Result<String, CommandError> {
+async fn characters(
+    installation: &Installation,
+    logins: &Characters,
+) -> Result<String, CommandError> {
     let characters = installation.characters();
     if characters.is_empty() {
         return Ok(
@@ -272,7 +252,11 @@ async fn characters(installation: &Installation, gate: &Gate) -> Result<String, 
     let members = installation.members();
     let mut out = String::new();
     for character in characters {
-        let login = if has_gate_login(gate, &character).await? {
+        let has_gate_login = logins
+            .has_gate_login(character.id)
+            .await
+            .map_err(gate_logins_unreadable)?;
+        let login = if has_gate_login {
             "gate login"
         } else {
             "no gate login: log it in again"
@@ -291,64 +275,51 @@ async fn characters(installation: &Installation, gate: &Gate) -> Result<String, 
     Ok(out)
 }
 
-/// The checks `join --character` makes before anything is written: the
-/// character `query` names among those `known` here, with a gate login on
-/// this box, passing the invite's access `policy` (or refused as
-/// unverifiable while ESI can't be reached), each refused with the words
-/// `switch` uses.
-///
-/// The map's ACL isn't checked: it arrives with the map, after the first
-/// sync, so its peers check it. A character it doesn't list is refused by
-/// them, and switched off here once the ACL arrives.
+/// The checks `join --character` makes before the installation is opened:
+/// the character `query` names among those `known` here may be switched on
+/// for a map with `policy` ([`check_to_join`]), or is refused with the
+/// words `switch` uses.
 pub async fn check_join_character(
     known: &[Character],
-    gate: &Gate,
+    services: &dyn GateServices,
     policy: &AccessPolicy,
     query: &str,
-) -> Result<Character, CommandError> {
+) -> Result<(), CommandError> {
     let character = find_character(known, query)?;
-    if !has_gate_login(gate, &character).await? {
-        return Err(no_gate_login(&character));
-    }
-    let verdict = match gate
-        .affiliations()
-        .look_up(&[character.id], SystemTime::now())
+    check_to_join(services, policy, &[character.id])
         .await
-    {
-        Err(LookupUnreachable) => Verdict::Unverifiable,
-        Ok(answer) => match answer.found.iter().find(|a| a.character_id == character.id) {
-            Some(a) if policy.passes(a.corporation_id, a.alliance_id) => Verdict::Passes,
-            // Elsewhere, or an ID ESI calls invalid.
-            _ => Verdict::NotAllowed,
-        },
-    };
-    refuse_unless_passing(&character, verdict)?;
-    Ok(character)
+        .map_err(|(_, why)| refused(&character, why))
 }
 
-/// Refuses switching `character` on for a gated map unless `verdict` says
-/// it passes.
-fn refuse_unless_passing(character: &Character, verdict: Verdict) -> Result<(), CommandError> {
+/// Why `character` wasn't switched on or off, in words.
+fn refused(character: &Character, why: SwitchError) -> CommandError {
     let who = label(character);
-    let (kind, message) = match verdict {
-        Verdict::Passes => return Ok(()),
-        Verdict::NotAllowed => (
+    let (kind, message) = match why {
+        SwitchError::NotOnAcl => (ErrorKind::NotAdmitted, format!("{who} is {why}")),
+        SwitchError::NotAllowed => (
             ErrorKind::NotAllowed,
             format!("{who} isn't in a corporation or alliance this map's access policy allows"),
         ),
-        Verdict::NotAdmitted => (
-            ErrorKind::NotAdmitted,
-            format!("{who} is {}", MemberError::NotOnAcl),
-        ),
-        Verdict::Unverifiable => (
+        SwitchError::Unverifiable => (
             ErrorKind::EsiUnreachable,
             format!(
                 "{who} couldn't be checked against this map's access policy, as ESI can't be \
                  reached; try again later"
             ),
         ),
+        SwitchError::Unchecked(e) => return storage(format!("couldn't check {who}: {e}")),
+        SwitchError::NoGateLogin => (
+            ErrorKind::NoGateLogin,
+            format!(
+                "{who} has no gate login on this box; log it in with `polarized-headless login`"
+            ),
+        ),
+        SwitchError::GateLogins(e) => return gate_logins_unreadable(e),
+        SwitchError::TooManyCharacters { .. } | SwitchError::Member(_) => {
+            (ErrorKind::Map, format!("couldn't switch {who}: {why}"))
+        }
     };
-    Err(CommandError::new(kind, message))
+    CommandError::new(kind, message)
 }
 
 /// The character `query` names among `characters`: its ID, or its name
@@ -379,21 +350,8 @@ fn find_character(characters: &[Character], query: &str) -> Result<Character, Co
     }
 }
 
-async fn has_gate_login(gate: &Gate, character: &Character) -> Result<bool, CommandError> {
-    gate.characters
-        .has_gate_login(character.id)
-        .await
-        .map_err(|e| storage(format!("couldn't read the gate logins: {e}")))
-}
-
-fn no_gate_login(character: &Character) -> CommandError {
-    CommandError::new(
-        ErrorKind::NoGateLogin,
-        format!(
-            "{} has no gate login on this box; log it in with `polarized-headless login`",
-            label(character)
-        ),
-    )
+fn gate_logins_unreadable(e: impl std::fmt::Display) -> CommandError {
+    storage(format!("couldn't read the gate logins: {e}"))
 }
 
 fn invalid(message: impl std::fmt::Display) -> CommandError {

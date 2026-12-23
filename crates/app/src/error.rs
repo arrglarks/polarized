@@ -4,7 +4,7 @@ use std::fmt;
 
 use polarized_runtime::{
     CreateMapError, EditError, InvalidMapId, InvalidMapName, InvalidSigId, MemberError,
-    SettingsError, StoreError,
+    SettingsError, StoreError, SwitchError,
 };
 use serde::Serialize;
 use specta::Type;
@@ -128,14 +128,25 @@ impl From<polarized_esi::KeychainError> for CommandError {
     }
 }
 
+impl From<SwitchError> for CommandError {
+    fn from(e: SwitchError) -> Self {
+        match e {
+            SwitchError::Unchecked(e) | SwitchError::Member(e) => e.into(),
+            SwitchError::GateLogins(_) => Self::new(ErrorKind::Keychain, e),
+            SwitchError::Unverifiable => Self::new(ErrorKind::EsiUnreachable, e),
+            SwitchError::NotOnAcl
+            | SwitchError::NotAllowed
+            | SwitchError::NoGateLogin
+            | SwitchError::TooManyCharacters { .. } => Self::new(ErrorKind::InvalidArgument, e),
+        }
+    }
+}
+
 impl From<MemberError> for CommandError {
     fn from(e: MemberError) -> Self {
         match e {
             MemberError::Stopped => Self::new(ErrorKind::ShutDown, e),
             MemberError::Store(e) => e.into(),
-            MemberError::TooManyCharacters { .. } | MemberError::NotOnAcl => {
-                Self::new(ErrorKind::InvalidArgument, e)
-            }
             // The command named a system, connection or signature the edit
             // can't use.
             MemberError::Edit(

@@ -28,6 +28,7 @@
 //! [`GATE_TOKEN_SKEW`]) with no replacement.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -98,6 +99,19 @@ pub trait GateTokenCheck: Send + Sync {
     fn check<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<VerifiedToken, TokenRejected>>;
 }
 
+/// The gate logins couldn't be read, such as from a locked keychain. Says
+/// why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateLoginsUnreadable(pub String);
+
+impl fmt::Display for GateLoginsUnreadable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for GateLoginsUnreadable {}
+
 /// What gated maps need from ESI and SSO, which the runtime can't reach
 /// itself. The app implements it; [`Installation::open`](crate::Installation::open)
 /// uses one that has no tokens and can't check any.
@@ -107,6 +121,14 @@ pub trait GateServices: Send + Sync {
     /// [`GATE_RENEW_BEFORE`] the last one's `expires_at`, so it must then
     /// hand out a new one.
     fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<OwnToken>>;
+
+    /// Whether one of this member's characters has a gate login: unlike
+    /// [`own_token`](Self::own_token), it doesn't matter whether EVE SSO
+    /// can be reached.
+    fn has_gate_login(
+        &self,
+        character_id: u64,
+    ) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>>;
 
     /// A token check for one peer session.
     fn token_checker(&self) -> Box<dyn GateTokenCheck>;
@@ -152,6 +174,10 @@ impl GateServices for NoGateServices {
         Box::pin(async { None })
     }
 
+    fn has_gate_login(&self, _: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+        Box::pin(async { Ok(false) })
+    }
+
     fn token_checker(&self) -> Box<dyn GateTokenCheck> {
         Box::new(Unreachable)
     }
@@ -161,18 +187,28 @@ impl GateServices for NoGateServices {
     }
 }
 
-/// What a gated map's network side needs for every handshake.
+/// A gated map's gate: what its member needs to check characters, and its
+/// network side for every handshake.
 #[derive(Clone)]
 pub(crate) struct MapGate {
     pub services: Arc<dyn GateServices>,
     pub policy: AccessPolicy,
     map_dir: Arc<PathBuf>,
     /// The map's affiliation cache, opened on first use (and again after a
-    /// failed open), shared with its member.
+    /// failed open), shared by every clone.
     cache: SharedCache,
     /// The member's signed snapshots, for the ACL in force (ADR 0018);
     /// `None` without an owner key.
     roles: Option<watch::Receiver<RoleSnapshots>>,
+}
+
+impl fmt::Debug for MapGate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MapGate")
+            .field("policy", &self.policy)
+            .field("map_dir", &self.map_dir)
+            .finish_non_exhaustive()
+    }
 }
 
 impl MapGate {
@@ -180,14 +216,13 @@ impl MapGate {
         services: Arc<dyn GateServices>,
         policy: AccessPolicy,
         map_dir: PathBuf,
-        cache: SharedCache,
         roles: Option<watch::Receiver<RoleSnapshots>>,
     ) -> Self {
         Self {
             services,
             policy,
             map_dir: Arc::new(map_dir),
-            cache,
+            cache: SharedCache::default(),
             roles,
         }
     }
@@ -245,14 +280,26 @@ impl MapGate {
 
     /// Checks `character_ids` through the map's cache, without holding it
     /// while ESI is asked.
-    async fn check(&self, character_ids: &[u64]) -> Result<BTreeMap<u64, Checked>, StoreError> {
+    pub async fn check(&self, character_ids: &[u64]) -> Result<BTreeMap<u64, Checked>, StoreError> {
+        let services = &self.services;
+        self.check_with(services.affiliations(), character_ids, services.now())
+            .await
+    }
+
+    /// [`check`](Self::check), asking `lookup`, at `now`.
+    pub async fn check_with(
+        &self,
+        lookup: &dyn AffiliationLookup,
+        character_ids: &[u64],
+        now: SystemTime,
+    ) -> Result<BTreeMap<u64, Checked>, StoreError> {
         affiliation::check_shared(
             &self.cache,
             &self.map_dir,
-            self.services.affiliations(),
+            lookup,
             &self.policy,
             character_ids,
-            self.services.now(),
+            now,
             self.timing(),
         )
         .await

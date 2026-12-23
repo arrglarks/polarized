@@ -21,8 +21,8 @@ use polarized_esi::{
     Browser, Characters, GateSession, GateTokenError, GateVerifier, Keychain, Poller, SsoConfig,
 };
 use polarized_runtime::{
-    AffiliationLookup, BoxFuture, GateServices, GateTokenCheck, Installation, OwnToken,
-    RecheckTiming, TokenRejected, VerifiedToken,
+    AffiliationLookup, BoxFuture, GateLoginsUnreadable, GateServices, GateTokenCheck, Installation,
+    OwnToken, RecheckTiming, TokenRejected, VerifiedToken,
 };
 
 use tokio::sync::watch;
@@ -65,6 +65,12 @@ impl EsiGate {
 pub struct CharactersSlot(watch::Sender<Option<Arc<Characters>>>);
 
 impl CharactersSlot {
+    /// Hands `characters`, built without an installation, to the gate
+    /// services: for checks made before one is opened.
+    pub fn fill_with(self, characters: Arc<Characters>) {
+        self.0.send_replace(Some(characters));
+    }
+
     /// Builds the characters `installation` lists, their logins in
     /// `keychain` and logging in through `browser`, and hands them to the
     /// gate services. Returns them, for the caller to log in, out and list.
@@ -84,28 +90,46 @@ impl CharactersSlot {
                 .into_iter()
                 .map(|c| (c.id, c.name)),
         ));
-        self.0.send_replace(Some(characters.clone()));
+        self.fill_with(characters.clone());
         characters
+    }
+}
+
+impl EsiGate {
+    /// The characters, once they are handed over; `None` if the slot was
+    /// dropped, so they never are.
+    async fn characters(&self) -> Option<Arc<Characters>> {
+        let mut slot = self.characters.clone();
+        let characters = slot.wait_for(Option::is_some).await.ok()?;
+        characters.clone()
     }
 }
 
 impl GateServices for EsiGate {
     fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<OwnToken>> {
         Box::pin(async move {
-            // Until they are handed over; never, if the slot was dropped.
-            let characters = self
-                .characters
-                .clone()
-                .wait_for(Option::is_some)
-                .await
-                .ok()?
-                .clone()?;
+            let characters = self.characters().await?;
             // No gate login, or it can't be refreshed now: no token.
             let (token, expires_at) = characters.gate_token_expiring(character_id).await.ok()?;
             Some(OwnToken {
                 token: token.secret().to_owned(),
                 expires_at: unix(expires_at),
             })
+        })
+    }
+
+    fn has_gate_login(
+        &self,
+        character_id: u64,
+    ) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+        Box::pin(async move {
+            let Some(characters) = self.characters().await else {
+                return Ok(false);
+            };
+            characters
+                .has_gate_login(character_id)
+                .await
+                .map_err(|e| GateLoginsUnreadable(e.to_string()))
         })
     }
 

@@ -6,24 +6,28 @@
 //! peer, and makes it again if another manager's edit at the same version
 //! wins the tie-break. The app only turns the outcome into words.
 
-use polarized_esi::{EntityKind, PublicEsiError};
-use polarized_runtime::{AclEdit, InvalidSnapshot, Member, SignError};
+use std::time::SystemTime;
 
-use super::gate::{look_up, names, unreachable};
+use polarized_esi::{EntityKind, PublicEsiError};
+use polarized_gate::EsiAffiliations;
+use polarized_runtime::{AclEdit, InvalidSnapshot, Member, SignError, Verdict, check_policy};
+
+use super::gate::{names, unreachable};
 use super::names::EsiNames;
 use super::ownership::{is_owner, role_member, roster_of};
 use super::{Model, Shared, Shell, Sink};
 use crate::error::{CommandError, ErrorKind};
 use crate::topic::{
-    AclCharacter, AclEditOutcome, CharacterCheck, CharacterId, CheckVerdict, EntityName, PeersAcl,
-    UiAclEdit, UiMapId,
+    AclCharacter, AclEditOutcome, CharacterCheck, CharacterId, EntityName, PeersAcl, UiAclEdit,
+    UiMapId,
 };
 
 impl<S: Sink> Shell<S> {
     /// The character EVE calls `name` exactly, with its corporation and
     /// alliance and whether they are in map `map_id`'s access policy: what
     /// adding it to the ACL asks the user to confirm. A character outside
-    /// the policy is only warned about, since the ACL can't let it in.
+    /// the policy, or one ESI leaves out of its answer, is only warned
+    /// about, since the ACL can't let it in.
     /// Fails with `InvalidArgument` if no character has that name, and
     /// with `EsiUnreachable` if ESI can't be asked.
     pub async fn resolve_acl_character(
@@ -32,6 +36,12 @@ impl<S: Sink> Shell<S> {
         name: String,
     ) -> Result<CharacterCheck, CommandError> {
         let member = self.member(&map_id)?;
+        let Some(policy) = member.policy() else {
+            return Err(CommandError::new(
+                ErrorKind::InvalidArgument,
+                "this map isn't gated, so it has no ACL",
+            ));
+        };
         let name = name.trim();
         let unknown = || {
             CommandError::new(
@@ -53,10 +63,14 @@ impl<S: Sink> Shell<S> {
             .find(|e| e.kind == EntityKind::Character)
             .ok_or_else(unknown)?;
         let id = u64::from(character.id);
-        let looked_up = look_up(&self.shared.poller, &[id])
-            .await
-            .map_err(|_| unreachable())?;
-        let affiliation = looked_up.found.into_iter().find(|a| a.character_id == id);
+        let lookup = EsiAffiliations(&*self.shared.poller);
+        let checked = check_policy(&lookup, policy, &[id], SystemTime::now()).await;
+        if checked.unreachable {
+            return Err(unreachable());
+        }
+        let check = checked.characters.get(&id);
+        let affiliation = check.and_then(|c| c.affiliation);
+        let verdict = check.map_or(Verdict::Unverifiable, |c| c.verdict).into();
         let ids: Vec<u32> = affiliation
             .iter()
             .flat_map(|a| std::iter::once(a.corporation_id).chain(a.alliance_id))
@@ -65,13 +79,6 @@ impl<S: Sink> Shell<S> {
         let entity = |id: u32| EntityName {
             id,
             name: named.get(&id).cloned(),
-        };
-        let verdict = match (member.policy(), &affiliation) {
-            (Some(policy), Some(a)) if !policy.passes(a.corporation_id, a.alliance_id) => {
-                CheckVerdict::NotAllowed
-            }
-            (_, Some(_)) => CheckVerdict::Passes,
-            (_, None) => CheckVerdict::NotAllowed,
         };
         Ok(CharacterCheck {
             character_id: CharacterId(id),
