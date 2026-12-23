@@ -1,6 +1,7 @@
-// The side panels' rules for closing and swapping (ADR 0016 rules 5, 6,
-// 16, 17; spec #316 §11.2, §11.3): a field being edited commits before a
-// panel closes or swaps, and nothing typed is dropped.
+// The side panels' rules for closing and swapping (ADR 0016 rules 5, 16,
+// 17; spec #316 §11.2, §11.3): a field being edited commits before a panel
+// closes or swaps, and nothing typed is dropped. Which panel is open is in
+// `openPanel.svelte.ts`.
 
 import { ClosingHooks, provideClosingSurface } from "./closingSurface";
 import { isUnhandledEsc, type HandledKey, type KeyPress } from "./keys";

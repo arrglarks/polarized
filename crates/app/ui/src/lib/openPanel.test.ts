@@ -194,11 +194,14 @@ describe("a panel over the System panel", () => {
     expect(showing()).toBeNull();
   });
 
-  test("a jump leaves it open, and shows once it closes", async () => {
+  test.each([
+    ["c1", (panel: OpenPanel) => panel.openConnection("c1")],
+    ["ABC-123", (panel: OpenPanel) => panel.openUnknown(ghost(JITA, "ABC-123"))],
+  ])("a jump leaves %s's open, and shows once it closes", async (name, open) => {
     const { panel, showing, push } = setUp({ selected: JITA });
-    await panel.openConnection("c1");
+    await open(panel);
     push({ selected: AMARR });
-    expect(showing()).toBe("c1");
+    expect(showing()).toBe(name);
     expect(panel.selected).toBe(AMARR);
     await panel.close();
     expect(showing()).toBe(AMARR);
@@ -375,6 +378,34 @@ describe("a connection replaced as its founding signature is switched (#397)", (
     expect(showing()).toBe(JITA);
   });
 
+  test.each([
+    ["closed", (panel: OpenPanel) => panel.close()],
+    ["left for another", (panel: OpenPanel) => panel.openConnection("c3")],
+  ])("a panel %s and opened again before the push still follows", async (_how, leave) => {
+    const { panel, showing, push, answer, claimed } = await switching();
+    await leave(panel);
+    await panel.openConnection("c1");
+    answer.accept("c2");
+    await claimed;
+    push(replaced);
+    expect(showing()).toBe("c2");
+  });
+
+  test.each([
+    ["followed", async () => {}],
+    ["closed first", (panel: OpenPanel) => panel.close()],
+  ])("once done, %s, the old connection's own panel opens if it is back", async (_how, before) => {
+    const { panel, showing, push, answer, claimed } = await switching();
+    await before(panel);
+    answer.accept("c2");
+    await claimed;
+    push(replaced);
+    push({ connections: [line("c1"), line("c2")] });
+    await panel.openConnection("c1");
+    push({});
+    expect(showing()).toBe("c1");
+  });
+
   test("it doesn't move a panel opened for something else since", async () => {
     const { panel, showing, push, answer, claimed } = await switching();
     await panel.openConnection("c3");
@@ -415,9 +446,9 @@ describe("a connection replaced as its founding signature is switched (#397)", (
 describe("focus (ADR 0016 rules 21 and 34)", () => {
   const abc = ghost(JITA, "ABC-123");
   const closes: [string, (panel: OpenPanel) => Promise<unknown>, FocusTarget][] = [
-    ["a System panel", async () => {}, { to: "system", id: JITA }],
-    ["an Unknown panel", (panel) => panel.openUnknown(abc), { to: "unknown", unknown: abc }],
-    ["a Connection panel", (panel) => panel.openConnection("c1"), { to: "heading" }],
+    ["a System panel", async () => {}, { kind: "system", id: JITA }],
+    ["an Unknown panel", (panel) => panel.openUnknown(abc), { kind: "unknown", unknown: abc }],
+    ["a Connection panel", (panel) => panel.openConnection("c1"), { kind: "heading" }],
   ];
 
   test.each(closes)("closing %s moves it on, from the panel or from nowhere", async (_name, open, to) => {
@@ -437,6 +468,15 @@ describe("focus (ADR 0016 rules 21 and 34)", () => {
     page.focusIn = "elsewhere";
     await panel.close();
     expect(seen.focus).toEqual([]);
+  });
+
+  test("closing a panel an edit held after a jump sends it to that system's card", async () => {
+    const { panel, page, push, seen } = setUp({ selected: JITA });
+    panel.editing = true;
+    push({ selected: AMARR });
+    page.focusIn = "panel";
+    await panel.close();
+    expect(seen.focus).toEqual([{ kind: "system", id: JITA }]);
   });
 
   test("opening a panel doesn't move it", async () => {
@@ -460,7 +500,7 @@ describe("focus (ADR 0016 rules 21 and 34)", () => {
     page.focusIn = "panel";
     await panel.followConnection(JITA);
     expect(showing()).toBe(JITA);
-    expect(seen.focus).toEqual([{ to: "heading" }]);
+    expect(seen.focus).toEqual([{ kind: "heading" }]);
   });
 
   test("a claim that closes an Unknown panel sends it to the system's card or the canvas", async () => {
@@ -468,7 +508,7 @@ describe("focus (ADR 0016 rules 21 and 34)", () => {
     await panel.openUnknown(abc);
     page.focusIn = "panel";
     push({ unknowns: [] });
-    expect(seen.focus).toEqual([{ to: "system", id: JITA, orCanvas: true }]);
+    expect(seen.focus).toEqual([{ kind: "system", id: JITA, orCanvas: true }]);
     push({});
     expect(seen.focus).toHaveLength(1);
   });
@@ -485,7 +525,7 @@ describe("focus (ADR 0016 rules 21 and 34)", () => {
     await panel.openUnknown(abc);
     page.focusIn = "panel";
     expire(`${JITA}/ABC-123`);
-    expect(seen.focus).toEqual([{ to: "system", id: JITA, orCanvas: true }]);
+    expect(seen.focus).toEqual([{ kind: "system", id: JITA, orCanvas: true }]);
   });
 });
 

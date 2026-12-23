@@ -36,11 +36,11 @@ export type FocusIn = "panel" | "nowhere" | "elsewhere";
 /** Where focus goes when a panel closes or gives way to another. */
 export type FocusTarget =
   /** A system's card; with `orCanvas`, the canvas if it has none. */
-  | { to: "system"; id: number; orCanvas?: true }
+  | { kind: "system"; id: number; orCanvas?: true }
   /** An unknown system's ghost card. */
-  | { to: "unknown"; unknown: UnknownSystem }
+  | { kind: "unknown"; unknown: UnknownSystem }
   /** The heading of the System panel, or else the canvas. */
-  | { to: "heading" };
+  | { kind: "heading" };
 
 /** The map view, as its open panel needs it. */
 export interface PanelHost {
@@ -68,6 +68,8 @@ export interface PanelHost {
 /** A connection whose founding signature is being switched (#397): another
  * connection, with another ID, takes its place. */
 type Switching = {
+  /** The connection being switched. */
+  from: string;
   /** The one that takes its place, once Rust has answered with it. */
   to: string | null;
   /** The old one, shown until the new one is in the view. */
@@ -76,7 +78,7 @@ type Switching = {
 
 /** The panel open over the System panel. */
 type Over =
-  | { kind: "connection"; id: string; opening: number; switching: Switching | null }
+  | { kind: "connection"; id: string; opening: number }
   | { kind: "unknown"; key: string; system: number };
 
 export class OpenPanel {
@@ -85,10 +87,13 @@ export class OpenPanel {
    * they take pastes; what is open over their panel is local. */
   readonly #selection: Selection;
   #over = $state.raw<Over | null>(null);
+  /** Kept apart from `#over`, so a panel closed and opened again meanwhile
+   * still follows. */
+  #switching = $state.raw<Switching | null>(null);
   #openings = 0;
   #editing = $state(false);
-  /** The system whose panel a field being edited holds, though a jump may
-   * have moved the selection (rule 6). */
+  /** While `#editing`, the system whose panel the edit holds, though a jump
+   * may have moved the selection (rule 6). */
   #held = $state<number | null>(null);
 
   /** The system whose panel shows, or would with nothing over it. */
@@ -99,7 +104,8 @@ export class OpenPanel {
     const over = this.#over;
     if (over?.kind !== "connection") return null;
     const line = this.#host.view().connections.find((c) => c.id === over.id);
-    return line ?? over.switching?.line ?? null;
+    if (line) return line;
+    return this.#switching?.from === over.id ? this.#switching.line : null;
   });
   readonly #unknown = $derived.by(() => {
     const over = this.#over;
@@ -159,29 +165,37 @@ export class OpenPanel {
     if (this.#held !== null && !view.systems.some((s) => s.id === this.#held)) {
       this.#held = null;
     }
+    this.#connectionsChanged(view.connections.map((c) => c.id));
+
     const over = this.#over;
-    if (over?.kind === "connection") {
-      const present = (id: string) => view.connections.some((c) => c.id === id);
-      const { switching } = over;
-      // The push and Rust's answer come in either order, so until the
-      // answer the panel stays, even with its connection gone.
-      if (switching && switching.to === null) return;
-      if (switching?.to && present(switching.to)) {
-        this.#over = { ...over, id: switching.to, switching: null };
-      } else if (!present(over.id)) {
-        this.#over = null;
-      }
-    } else if (over?.kind === "unknown") {
-      if (this.#unknown && !expired.includes(over.key)) return;
-      this.#over = null;
-      // The panel goes, maybe with focus in it (spec #316 §19.3).
-      if (this.#host.focusIn() !== "panel") return;
-      this.#host.moveFocus({ to: "system", id: over.system, orCanvas: true });
-    }
+    if (over?.kind !== "unknown") return;
+    if (this.#unknown && !expired.includes(over.key)) return;
+    this.#over = null;
+    // The panel goes, maybe with focus in it (spec #316 §19.3).
+    if (this.#host.focusIn() !== "panel") return;
+    this.#host.moveFocus({ kind: "system", id: over.system, orCanvas: true });
   }
 
-  /** Selects a system, or none, and shows its panel. Whether it did: not
-   * if a field being edited couldn't commit. */
+  /** Closes a Connection panel whose connection isn't one of `present`, or
+   * moves it to the one that replaced it. */
+  #connectionsChanged(present: readonly string[]): void {
+    const over = this.#over;
+    const switching = this.#switching;
+    if (over?.kind === "connection") {
+      const own = switching?.from === over.id ? switching : null;
+      // The push and Rust's answer come in either order, so until the
+      // answer the panel stays, even with its connection gone.
+      const waits = own !== null && own.to === null;
+      if (own?.to && present.includes(own.to)) this.#over = { ...over, id: own.to };
+      else if (!waits && !present.includes(over.id)) this.#over = null;
+    }
+    // Replaced, so done with: an undo may bring the old one back as itself.
+    if (switching?.to && !present.includes(switching.from)) this.#switching = null;
+  }
+
+  /** Selects a system, or none, and shows its panel. Whether a field being
+   * edited could commit; if Rust refuses the system, that is reported and
+   * the selection goes back. */
   async select(system: number | null): Promise<boolean> {
     let picked: Promise<void> | undefined;
     const changed = await this.#change(() => {
@@ -202,7 +216,7 @@ export class OpenPanel {
   async openConnection(id: string): Promise<void> {
     await this.#change(() => {
       if (this.#over?.kind === "connection" && this.#over.id === id) return;
-      this.#over = { kind: "connection", id, opening: ++this.#openings, switching: null };
+      this.#over = { kind: "connection", id, opening: ++this.#openings };
     });
   }
 
@@ -218,7 +232,7 @@ export class OpenPanel {
    * (rule 34). */
   async followConnection(system: number): Promise<void> {
     const moves = this.#focusMovesOn();
-    if ((await this.select(system)) && moves) this.#host.moveFocus({ to: "heading" });
+    if ((await this.select(system)) && moves) this.#host.moveFocus({ kind: "heading" });
   }
 
   /** Claims `sigId` for the open connection's end in `system`. On its
@@ -227,18 +241,15 @@ export class OpenPanel {
     const over = this.#over;
     const line = this.#line;
     if (over?.kind !== "connection" || line === null) return;
-    const asked: Switching = { to: null, line };
-    this.#over = { ...over, switching: asked };
+    const asked: Switching = { from: over.id, to: null, line };
+    this.#switching = asked;
     let to: string | null = null;
     try {
       const mapId = this.#host.view().map_id;
       to = await this.#host.claimSignature(mapId, over.id, system, sigId);
     } finally {
-      // A later claim has its own, and so does a panel opened since.
-      const now = this.#over;
-      if (now?.kind === "connection" && now.switching === asked) {
-        this.#over = { ...now, switching: to === null ? null : { ...asked, to } };
-      }
+      // A later claim has its own.
+      if (this.#switching === asked) this.#switching = to === null ? null : { ...asked, to };
     }
   }
 
@@ -260,11 +271,11 @@ export class OpenPanel {
           });
     if (!closed || !moves) return;
     if (closing.kind === "system") {
-      this.#host.moveFocus({ to: "system", id: closing.card.id });
+      this.#host.moveFocus({ kind: "system", id: closing.card.id });
     } else if (closing.kind === "unknown") {
-      this.#host.moveFocus({ to: "unknown", unknown: closing.unknown });
+      this.#host.moveFocus({ kind: "unknown", unknown: closing.unknown });
     } else {
-      this.#host.moveFocus({ to: "heading" });
+      this.#host.moveFocus({ kind: "heading" });
     }
   }
 

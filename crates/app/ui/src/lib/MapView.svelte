@@ -164,8 +164,8 @@
   let panelBox = $state<HTMLElement>();
 
   function focusTarget(to: FocusTarget): HTMLElement | null {
-    if (to.to === "heading") return panelBox?.querySelector<HTMLElement>("aside h2") ?? canvas();
-    if (to.to === "unknown") return cardElement(unknownNodeId(to.unknown));
+    if (to.kind === "heading") return panelBox?.querySelector<HTMLElement>("aside h2") ?? canvas();
+    if (to.kind === "unknown") return cardElement(unknownNodeId(to.unknown));
     return cardElement(String(to.id)) ?? (to.orCanvas ? canvas() : null);
   }
 
