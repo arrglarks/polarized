@@ -1,5 +1,6 @@
 //! What a session puts up with from its peer (#471): one that sends too
-//! fast is slowed down, and one that falls silent is given up on.
+//! fast is slowed down, and one that falls silent is given up on. And how a
+//! member keeps from sending too fast itself (#472).
 
 mod common;
 
@@ -45,13 +46,36 @@ impl MapCopy {
         copy
     }
 
+    /// Takes in every sync message that reaches `peer` within `time`, without
+    /// answering. Returns how many there were.
+    async fn receive_for(&mut self, peer: &mut FakePeer, time: Duration) -> usize {
+        let until = Instant::now() + time;
+        let mut messages = 0;
+        while let Ok(msg) = tokio::time::timeout_at(until, peer.reader.read()).await {
+            messages += usize::from(self.take_in(msg.unwrap()));
+        }
+        messages
+    }
+
+    fn systems(&self) -> Vec<u32> {
+        let state = self.doc.state().unwrap();
+        state.systems.keys().map(|s| s.0).collect()
+    }
+
     /// Takes in the next message to `peer`, if it is a sync message.
     async fn receive(&mut self, peer: &mut FakePeer) {
-        if let PeerMsg::Sync(bytes) = peer.reader.read().await.unwrap() {
-            self.doc
-                .receive_sync_message(&mut self.sync, &bytes)
-                .unwrap();
-        }
+        self.take_in(peer.reader.read().await.unwrap());
+    }
+
+    /// Takes in `msg` if it is a sync message, and returns whether it is.
+    fn take_in(&mut self, msg: PeerMsg) -> bool {
+        let PeerMsg::Sync(bytes) = msg else {
+            return false;
+        };
+        self.doc
+            .receive_sync_message(&mut self.sync, &bytes)
+            .unwrap();
+        true
     }
 
     /// Adds system `id`, and returns the sync message that brings it.
@@ -309,6 +333,80 @@ async fn a_peer_turned_away_as_a_duplicate_gets_a_session_once_the_old_one_times
     far.installation.shutdown().await.unwrap();
 }
 
+/// Long enough for a message to arrive on a connection without latency.
+const PROMPTLY: Duration = Duration::from_millis(50);
+
+#[tokio::test(start_paused = true)]
+async fn on_a_quiet_map_each_change_goes_at_once_even_to_a_peer_that_does_not_answer() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = lone_member(&network, &dirs).await;
+    let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
+    let mut copy = MapCopy::sync(&mut peer, &map_a).await;
+
+    for id in 31000002..31000022 {
+        copy.receive_for(&mut peer, Duration::from_secs(1)).await;
+        add_system(&map_a, id).await;
+        assert_eq!(copy.receive_for(&mut peer, PROMPTLY).await, 1);
+        assert_eq!(copy.systems(), systems(&map_a).await);
+    }
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn changes_in_quick_succession_go_together_even_to_a_peer_that_does_not_answer() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = lone_member(&network, &dirs).await;
+    let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
+    let mut copy = MapCopy::sync(&mut peer, &map_a).await;
+    // Whatever syncing took of the burst is back by then.
+    copy.receive_for(&mut peer, Duration::from_secs(10)).await;
+
+    for id in 31000002..31000052 {
+        add_system(&map_a, id).await;
+    }
+    // A burst of 5, and the rest in one message 200 ms later.
+    assert_eq!(copy.receive_for(&mut peer, PROMPTLY).await, 5);
+    assert_eq!(copy.systems().len(), 6);
+    let later = Duration::from_millis(200);
+    assert_eq!(copy.receive_for(&mut peer, later).await, 1);
+    assert_eq!(copy.systems(), systems(&map_a).await);
+    let quiet = Duration::from_secs(10);
+    assert_eq!(copy.receive_for(&mut peer, quiet).await, 0);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_still_hears_that_its_change_arrived_when_the_answer_was_held_back() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = lone_member(&network, &dirs).await;
+    let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
+    let mut copy = MapCopy::sync(&mut peer, &map_a).await;
+    copy.receive_for(&mut peer, Duration::from_secs(10)).await;
+
+    // A has sent its burst when the peer's change arrives, so its answer
+    // waits.
+    for id in 31000002..=31000006 {
+        add_system(&map_a, id).await;
+    }
+    peer.send_msg(&copy.add_system(31000100)).await;
+    eventually("the peer's change to arrive", || async {
+        systems(&map_a).await.len() == 7
+    })
+    .await;
+    // Meanwhile the peer answers the burst: now both have the same map.
+    assert_eq!(copy.receive_for(&mut peer, PROMPTLY).await, 5);
+    assert!(!copy.doc.is_in_sync(&copy.sync));
+    let answer = copy.doc.generate_sync_message(&mut copy.sync);
+    peer.send_msg(&PeerMsg::Sync(answer.unwrap())).await;
+
+    assert_eq!(copy.receive_for(&mut peer, Duration::from_secs(1)).await, 1);
+    assert!(copy.doc.is_in_sync(&copy.sync));
+    a.installation.shutdown().await.unwrap();
+}
+
 /// No stargates, no known classes and no known hole types: every jump is
 /// through a wormhole.
 struct NoGates;
@@ -352,8 +450,9 @@ fn most_ahead(sent: &[Instant]) -> f64 {
 /// 20 characters, spread over 4 members all connected to each other with
 /// `latency` each way, each jumping into a new system every 5 s for half a
 /// minute. Returns the furthest that the messages in any direction of any
-/// connection got ahead of the cap.
-async fn busy_map(latency: Duration) -> f64 {
+/// connection got ahead of the cap, and how long after the last change all
+/// members had the same map.
+async fn busy_map(latency: Duration) -> (f64, Duration) {
     const MEMBERS: usize = 4;
     const JUMPS: u32 = 6;
     let network = MemoryNetwork::new();
@@ -414,7 +513,9 @@ async fn busy_map(latency: Duration) -> f64 {
     while let Some(done) = jumping.join_next().await {
         done.unwrap();
     }
+    let last_change = Instant::now();
     converge(&maps.iter().collect::<Vec<_>>()).await;
+    let settled = last_change.elapsed();
     assert_eq!(systems(&maps[0]).await.len(), 1 + 20 * JUMPS as usize);
 
     let sent = nodes.iter().flat_map(|node| node.transport.frames());
@@ -422,15 +523,26 @@ async fn busy_map(latency: Duration) -> f64 {
     for node in nodes {
         node.installation.shutdown().await.unwrap();
     }
-    ahead
+    (ahead, settled)
 }
 
-/// Up to some 250 ms each way. From about 300 ms it goes over (measured on
-/// #471): a member answers each sync message while the two maps differ, and
-/// sends one for each change without waiting for the last one's answer, so
-/// on a map that never settles, ever more of them go back and forth.
+/// Without a limit on the sync messages sent, it goes over from about 300 ms
+/// each way: a member answers each one while the two maps differ, so on a map
+/// that never settles, ever more of them go back and forth (#472).
 #[tokio::test(start_paused = true)]
 async fn a_busy_map_stays_under_the_cap() {
-    let ahead = busy_map(Duration::from_millis(150)).await;
-    assert!(ahead < 100.0, "{ahead} messages ahead");
+    // Side by side, each on its own network, as one takes a while.
+    let run = |ms| {
+        let latency = Duration::from_millis(ms);
+        async move { (latency, busy_map(latency).await) }
+    };
+    let runs = tokio::join!(run(150), run(500));
+    for (latency, (ahead, settled)) in [runs.0, runs.1] {
+        assert!(ahead < 100.0, "{ahead} messages ahead at {latency:?}");
+        let round_trips = settled.as_secs_f64() / (2 * latency).as_secs_f64();
+        assert!(
+            round_trips < 3.0,
+            "{round_trips} round trips at {latency:?}"
+        );
+    }
 }

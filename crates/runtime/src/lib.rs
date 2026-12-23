@@ -64,10 +64,15 @@
 //!   dial at once, the connection dialed by the smaller onion address is
 //!   kept.
 //! - After `Accept`, Automerge sync messages go both ways until neither side
-//!   has anything left to send, and again after every change. Incoming
+//!   has anything left to send, and again once the map changes. Incoming
 //!   changes are persisted once per message; each peer's sync state is kept
 //!   in `epochs/<seq>-<id>/sync/<onion address>.bin`, so the next session
 //!   carries on where the last one stopped.
+//! - A peer is sent at most one sync message per [`SYNC_INTERVAL`], after a
+//!   burst of [`SYNC_BURST`], whether or not it has answered the last one.
+//!   Changes in between go together in the next one. So a change on a quiet
+//!   map goes at once, and a busy map over a slow connection doesn't fill it
+//!   with messages.
 //! - A peer that sends too fast is slowed down, against bugs and overload
 //!   rather than malice (#28). A session reads its next message only once
 //!   the actor has handled the last one, so a peer has at most one in the
@@ -231,7 +236,7 @@ pub use idle::IDLE_TIMEOUT;
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
-pub use pace::{MESSAGE_BURST, MESSAGE_INTERVAL};
+pub use pace::{MESSAGE_BURST, MESSAGE_INTERVAL, SYNC_BURST, SYNC_INTERVAL};
 pub use polarized_core::{
     AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
     EndFacts, EndNarrowing, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph,

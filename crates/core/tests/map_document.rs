@@ -590,6 +590,38 @@ fn each_side_knows_when_the_peer_has_exactly_its_changes() {
     assert!(!a.is_in_sync(&a_to_b));
 }
 
+#[test]
+fn a_peer_hears_that_its_change_arrived_even_if_it_reports_the_same_map_first() {
+    let (mut a, mut b) = two_members();
+    let mut a_to_b = PeerSyncState::new();
+    let mut b_to_a = PeerSyncState::new();
+    while let Some(msg) = a.generate_sync_message(&mut a_to_b) {
+        b.receive_sync_message(&mut b_to_a, &msg).unwrap();
+        if let Some(reply) = b.generate_sync_message(&mut b_to_a) {
+            a.receive_sync_message(&mut a_to_b, &reply).unwrap();
+        }
+    }
+
+    // Their changes cross, and A doesn't answer B's at once.
+    a.put_system(&System::new(THIRD, t(5_000))).unwrap();
+    let from_a = a.generate_sync_message(&mut a_to_b).unwrap();
+    b.put_system(&System::new(SystemId(31000099), t(5_000)))
+        .unwrap();
+    let from_b = b.generate_sync_message(&mut b_to_a).unwrap();
+    a.receive_sync_message(&mut a_to_b, &from_b).unwrap();
+    b.receive_sync_message(&mut b_to_a, &from_a).unwrap();
+    let from_b = b.generate_sync_message(&mut b_to_a).unwrap();
+    a.receive_sync_message(&mut a_to_b, &from_b).unwrap();
+
+    assert!(a.is_in_sync(&a_to_b));
+    assert!(!b.is_in_sync(&b_to_a));
+    let answer = a.generate_sync_message(&mut a_to_b).expect("an answer");
+    b.receive_sync_message(&mut b_to_a, &answer).unwrap();
+    assert!(b.is_in_sync(&b_to_a));
+    assert_eq!(a.generate_sync_message(&mut a_to_b), None);
+    assert_eq!(b.generate_sync_message(&mut b_to_a), None);
+}
+
 // ----- Removed systems and connections (ADR 0011) -----
 
 #[test]

@@ -447,7 +447,11 @@ impl std::error::Error for SyncError {}
 /// Keep one per peer (and per epoch). [`PeerSyncState::encode`] gives the part
 /// worth persisting between sessions.
 #[derive(Debug, Clone, Default)]
-pub struct PeerSyncState(automerge::sync::State);
+pub struct PeerSyncState {
+    state: automerge::sync::State,
+    /// This document's heads in the last message generated for the peer.
+    told: Option<Vec<automerge::ChangeHash>>,
+}
 
 impl PeerSyncState {
     /// The state for a peer we know nothing about yet.
@@ -457,13 +461,13 @@ impl PeerSyncState {
 
     /// The persistent part of the state, as bytes.
     pub fn encode(&self) -> Vec<u8> {
-        self.0.encode()
+        self.state.encode()
     }
 
     /// Reads back bytes from [`PeerSyncState::encode`].
     pub fn decode(bytes: &[u8]) -> Result<Self, SyncError> {
         automerge::sync::State::decode(bytes)
-            .map(Self)
+            .map(|state| Self { state, told: None })
             .map_err(|e| SyncError(e.to_string()))
     }
 }
@@ -593,23 +597,29 @@ impl MapDocument {
     /// The next message to send to the peer, or `None` if there's nothing to
     /// send until the peer replies. A message may hold the whole document.
     pub fn generate_sync_message(&mut self, peer: &mut PeerSyncState) -> Option<Vec<u8>> {
-        self.doc
-            .sync()
-            .generate_sync_message(&mut peer.0)
-            .map(|m| m.encode())
+        // Automerge takes a peer that reports these heads to know that this
+        // document has them too. It doesn't if they came from elsewhere, or
+        // from the peer itself, since the last message.
+        let heads = self.doc.get_heads();
+        if peer.told.as_ref() != Some(&heads) {
+            peer.state.have_responded = false;
+        }
+        let message = self.doc.sync().generate_sync_message(&mut peer.state)?;
+        peer.told = Some(heads);
+        Some(message.encode())
     }
 
     /// Whether the peer is known to hold exactly this document's changes:
     /// the heads it last reported are this document's heads.
     pub fn is_in_sync(&mut self, peer: &PeerSyncState) -> bool {
-        let Some(theirs) = &peer.0.their_heads else {
+        let Some(theirs) = &peer.state.their_heads else {
             return false;
         };
         let mut theirs: Vec<[u8; 32]> = theirs.iter().map(|h| h.0).collect();
         let mut ours = self.heads().0;
         theirs.sort_unstable();
         ours.sort_unstable();
-        theirs == ours && peer.0.their_need.as_ref().is_none_or(Vec::is_empty)
+        theirs == ours && peer.state.their_need.as_ref().is_none_or(Vec::is_empty)
     }
 
     /// Applies a message received from the peer. The bytes are untrusted:
@@ -623,7 +633,7 @@ impl MapDocument {
             automerge::sync::Message::decode(message).map_err(|e| SyncError(e.to_string()))?;
         self.doc
             .sync()
-            .receive_sync_message(&mut peer.0, message)
+            .receive_sync_message(&mut peer.state, message)
             .map_err(|e| SyncError(e.to_string()))
     }
 
