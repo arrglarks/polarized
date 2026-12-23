@@ -3,17 +3,18 @@
 //! returns, and the map view, which the UI lays out on every push, is
 //! pushed no more often than it has to be.
 
-use std::any::Any;
+mod common;
+
 use std::fmt::Debug;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use common::{Recorder, invite, sso_login};
 use polarized_app::topic::{
-    ActiveMapPeers, ActiveMapView, CharacterId, Characters, Installation, Maps, PolicyIds,
+    ActiveMapPeers, ActiveMapView, CharacterId, Characters, Installation, Maps, Notice, PolicyIds,
     Presence, ScanGroup, SignatureGroup, SwitchOutcome, UiMapId,
 };
-use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
+use polarized_app::{Network, OpenOptions, Shell, TorStatus, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_runtime::MemoryNetwork;
 use tokio::sync::watch;
@@ -24,82 +25,36 @@ const CORP: u32 = 109299958;
 const J123555: u32 = 31000709;
 const J105443: u32 = 31000007;
 
-/// Records every push, in order, and when the last one came.
-#[derive(Default)]
-struct Recorder(Mutex<Pushes>);
-
-#[derive(Default)]
-struct Pushes {
-    all: Vec<(&'static str, Box<dyn Any + Send>)>,
-    last_at: Option<Instant>,
+/// The last push of `E`, which must have been pushed.
+fn last<E: UiEvent>(shell: &Shell<Recorder>) -> E {
+    let pushed = shell.sink().last::<E>();
+    pushed.unwrap_or_else(|| panic!("{} wasn't pushed", E::NAME))
 }
 
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        let mut pushes = self.0.lock().unwrap();
-        pushes.all.push((E::NAME, Box::new(event.clone())));
-        pushes.last_at = Some(Instant::now());
-    }
+/// How many times the map view was pushed.
+fn views(shell: &Shell<Recorder>) -> usize {
+    shell.sink().all::<ActiveMapView>().len()
 }
 
-impl Recorder {
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        let pushes = self.0.lock().unwrap();
-        pushes
-            .all
-            .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-            .collect()
-    }
-
-    /// The last push of `E`, which must have been pushed.
-    fn last<E: UiEvent>(&self) -> E {
-        let pushed = self.all::<E>().pop();
-        pushed.unwrap_or_else(|| panic!("{} wasn't pushed", E::NAME))
-    }
-
-    /// How many times the map view was pushed.
-    fn views(&self) -> usize {
-        self.all::<ActiveMapView>().len()
-    }
-
-    /// Waits until nothing has been pushed for longer than the pushers hold
-    /// changes back (`presence` for a second, the map view for less), with
-    /// time to spare for a slow disk.
-    async fn settle(&self) {
-        const QUIET: Duration = Duration::from_millis(2500);
-        let start = Instant::now();
-        loop {
-            let last_at = self.0.lock().unwrap().last_at;
-            let quiet = last_at.unwrap_or(start).max(start).elapsed();
-            if quiet >= QUIET {
-                return;
-            }
-            tokio::time::sleep(QUIET - quiet).await;
+/// Waits until nothing has been pushed for longer than the pushers hold
+/// changes back (`presence` for a second, the map view for less), with time
+/// to spare for a slow disk.
+async fn settle(shell: &Shell<Recorder>) {
+    const QUIET: Duration = Duration::from_millis(2500);
+    let pushed = || shell.sink().0.lock().unwrap().len();
+    let (mut seen, mut since) = (pushed(), Instant::now());
+    while since.elapsed() < QUIET {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if pushed() != seen {
+            (seen, since) = (pushed(), Instant::now());
         }
     }
-
-    /// Forgets every push so far, once they have all come.
-    async fn start_over(&self) {
-        self.settle().await;
-        self.0.lock().unwrap().all.clear();
-    }
 }
 
-/// A clipboard shared between the test and the shell's clipboard thread.
-#[derive(Clone, Default)]
-struct FakeClipboard(Arc<Mutex<Option<String>>>);
-
-impl Clipboard for FakeClipboard {
-    fn read_text(&mut self) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-
-    fn write_text(&mut self, text: &str) -> Result<(), String> {
-        *self.0.lock().unwrap() = Some(text.to_owned());
-        Ok(())
-    }
+/// Forgets every push so far, once they have all come.
+async fn start_over(shell: &Shell<Recorder>) {
+    settle(shell).await;
+    shell.sink().clear();
 }
 
 /// A fake EVE and a network without Tor, where Arr and Bee are in the
@@ -123,13 +78,6 @@ impl World {
     }
 
     async fn open(&self, name: &str) -> Shell<Recorder> {
-        let dir: &Path = &self.dir.path().join(name);
-        let login = Login {
-            config: self.sso.config(),
-            esi: self.sso.esi_config(),
-            keychain: Arc::new(MemoryKeychain::default()),
-            browser: Arc::new(self.sso.browser()),
-        };
         let (_tor, tor) = watch::channel(TorStatus::Ready);
         let options = OpenOptions {
             network: Network {
@@ -140,9 +88,15 @@ impl World {
             combine_window: Duration::from_millis(500),
             ..OpenOptions::default()
         };
-        Shell::open_with(dir, Recorder::default(), login, options)
-            .await
-            .unwrap()
+        let login = sso_login(&self.sso, Arc::new(MemoryKeychain::default()));
+        Shell::open_with(
+            self.dir.path().join(name),
+            Recorder::default(),
+            login,
+            options,
+        )
+        .await
+        .unwrap()
     }
 
     /// Logs a character in to `shell`, flying in space in J123555.
@@ -179,27 +133,26 @@ fn same<T: PartialEq + Debug>(pushed: T, got: T) {
 
 /// `installation`, `maps` and `active_map_peers` were pushed as they are.
 fn maps_were_pushed(shell: &Shell<Recorder>) {
-    let sink = shell.sink();
-    same(sink.last::<Installation>(), shell.get_installation());
-    same(sink.last::<Maps>(), shell.get_maps());
-    same(sink.last::<ActiveMapPeers>(), shell.get_active_map_peers());
+    same(last::<Installation>(shell), shell.get_installation());
+    same(last::<Maps>(shell), shell.get_maps());
+    same(last::<ActiveMapPeers>(shell), shell.get_active_map_peers());
 }
 
 /// The map view and `presence` were pushed as they are.
 async fn map_was_pushed(shell: &Shell<Recorder>) {
     view_was_pushed(shell).await;
-    same(shell.sink().last::<Presence>(), shell.get_presence());
+    same(last::<Presence>(shell), shell.get_presence());
 }
 
 async fn view_was_pushed(shell: &Shell<Recorder>) {
     same(
-        shell.sink().last::<ActiveMapView>(),
+        last::<ActiveMapView>(shell),
         shell.get_active_map_view().await.unwrap(),
     );
 }
 
 fn characters_were_pushed(shell: &Shell<Recorder>) {
-    same(shell.sink().last::<Characters>(), shell.get_characters());
+    same(last::<Characters>(shell), shell.get_characters());
 }
 
 async fn switch(shell: &Shell<Recorder>, id: u64, map: &UiMapId, on: bool) {
@@ -214,7 +167,7 @@ async fn switch(shell: &Shell<Recorder>, id: u64, map: &UiMapId, on: bool) {
 /// Each `most` is what the code before #439 pushed.
 #[track_caller]
 fn views_at_most(shell: &Shell<Recorder>, most: usize) {
-    let views = shell.sink().views();
+    let views = views(shell);
     assert!(
         (1..=most).contains(&views),
         "{views} pushes, not 1..={most}"
@@ -226,10 +179,10 @@ async fn creating_a_map_pushes_every_topic_it_is_in() {
     let world = World::new().await;
     let shell = world.open("a").await;
     world.log_in(&shell, ARR, "Arr Glarks").await;
-    shell.sink().start_over().await;
+    start_over(&shell).await;
 
     shell.create_map("Chain".into()).await.unwrap();
-    shell.sink().settle().await;
+    settle(&shell).await;
 
     maps_were_pushed(&shell);
     characters_were_pushed(&shell);
@@ -242,10 +195,7 @@ async fn creating_a_map_pushes_every_topic_it_is_in() {
 async fn invited(world: &World) -> (Shell<Recorder>, String) {
     let host = world.open("host").await;
     let map = connected_map(&host, "Chain").await;
-    let clipboard = FakeClipboard::default();
-    host.watch_clipboard_every(clipboard.clone(), Duration::from_millis(10));
-    host.copy_invite(map).await.unwrap();
-    let invite = clipboard.0.lock().unwrap().clone().unwrap();
+    let invite = invite(&host, &map).await;
     (host, invite)
 }
 
@@ -258,10 +208,10 @@ async fn joining_a_map_pushes_every_topic_it_is_in() {
     let shell = world.open("a").await;
     world.log_in(&shell, ARR, "Arr Glarks").await;
     shell.create_map("Home".into()).await.unwrap();
-    shell.sink().start_over().await;
+    start_over(&shell).await;
 
     shell.join_map(invite).await.unwrap();
-    shell.sink().settle().await;
+    settle(&shell).await;
 
     maps_were_pushed(&shell);
     characters_were_pushed(&shell);
@@ -276,10 +226,10 @@ async fn a_joined_map_that_arrives_pushes_every_topic_it_is_in() {
     let (host, invite) = invited(&world).await;
     let shell = world.open("a").await;
     world.log_in(&shell, ARR, "Arr Glarks").await;
-    shell.sink().start_over().await;
+    start_over(&shell).await;
 
     shell.join_map(invite).await.unwrap();
-    shell.sink().settle().await;
+    settle(&shell).await;
 
     maps_were_pushed(&shell);
     assert!(shell.get_maps().maps[0].arrived);
@@ -297,10 +247,10 @@ async fn leaving_a_map_pushes_every_topic_it_was_in() {
     world.log_in(&shell, ARR, "Arr Glarks").await;
     shell.create_map("Home".into()).await.unwrap();
     let map = shell.create_map("Chain".into()).await.unwrap();
-    shell.sink().start_over().await;
+    start_over(&shell).await;
 
     shell.leave_map(map).await.unwrap();
-    shell.sink().settle().await;
+    settle(&shell).await;
 
     maps_were_pushed(&shell);
     characters_were_pushed(&shell);
@@ -316,10 +266,10 @@ async fn switching_the_active_map_pushes_what_shows_it() {
     world.log_in(&shell, ARR, "Arr Glarks").await;
     let home = shell.create_map("Home".into()).await.unwrap();
     shell.create_map("Chain".into()).await.unwrap();
-    shell.sink().start_over().await;
+    start_over(&shell).await;
 
     shell.set_active_map(home).await.unwrap();
-    shell.sink().settle().await;
+    settle(&shell).await;
 
     maps_were_pushed(&shell);
     map_was_pushed(&shell).await;
@@ -332,14 +282,13 @@ async fn renaming_a_map_pushes_the_topics_that_list_it() {
     let world = World::new().await;
     let shell = world.open("a").await;
     let map = shell.create_map("Chain".into()).await.unwrap();
-    shell.sink().start_over().await;
+    start_over(&shell).await;
 
     shell.rename_map(map, "Old chain".into()).await.unwrap();
-    shell.sink().settle().await;
+    settle(&shell).await;
 
-    let sink = shell.sink();
-    same(sink.last::<Maps>(), shell.get_maps());
-    same(sink.last::<ActiveMapPeers>(), shell.get_active_map_peers());
+    same(last::<Maps>(&shell), shell.get_maps());
+    same(last::<ActiveMapPeers>(&shell), shell.get_active_map_peers());
     shell.shutdown().await;
 }
 
@@ -349,15 +298,15 @@ async fn change_what_is_shown(shell: &Shell<Recorder>, map: &UiMapId) {
     let link = format!("{J105443}:{J123555}");
     let select = shell.select_system(map.clone(), Some(J105443));
     select.await.unwrap();
-    shell.sink().settle().await;
+    settle(shell).await;
     let dismiss = shell.dismiss_signature_prompt(map.clone(), link.clone(), J123555);
     dismiss.await.unwrap();
-    shell.sink().settle().await;
+    settle(shell).await;
     shell
         .preview_connection_removal(map.clone(), link, None)
         .await
         .unwrap();
-    shell.sink().settle().await;
+    settle(shell).await;
 }
 
 /// A map named `name` with a home, J123555, connected to J105443.
@@ -373,7 +322,7 @@ async fn what_is_shown_on_the_active_map_pushes_its_view() {
     let world = World::new().await;
     let shell = world.open("a").await;
     let map = connected_map(&shell, "Chain").await;
-    shell.sink().start_over().await;
+    start_over(&shell).await;
 
     change_what_is_shown(&shell, &map).await;
 
@@ -381,11 +330,11 @@ async fn what_is_shown_on_the_active_map_pushes_its_view() {
     let view = shell.get_active_map_view().await.unwrap().map.unwrap();
     assert!(view.removal.is_some());
     assert_eq!(view.selected, Some(J105443));
-    assert_eq!(shell.sink().views(), 3, "one for each change");
-    shell.sink().start_over().await;
+    assert_eq!(views(&shell), 3, "one for each change");
+    start_over(&shell).await;
 
     shell.cancel_removal(map).await.unwrap();
-    shell.sink().settle().await;
+    settle(&shell).await;
 
     view_was_pushed(&shell).await;
     views_at_most(&shell, 1);
@@ -398,7 +347,7 @@ async fn a_change_to_a_map_that_isnt_active_pushes_no_view() {
     let shell = world.open("a").await;
     let map = connected_map(&shell, "Chain").await;
     shell.create_map("Home".into()).await.unwrap();
-    shell.sink().start_over().await;
+    start_over(&shell).await;
 
     change_what_is_shown(&shell, &map).await;
     shell.cancel_removal(map.clone()).await.unwrap();
@@ -411,6 +360,10 @@ async fn a_change_to_a_map_that_isnt_active_pushes_no_view() {
         )
         .await
         .unwrap();
+    assert!(matches!(
+        last::<Notice>(&shell),
+        Notice::PasteAccepted { .. }
+    ));
     shell
         .add_signature(
             map.clone(),
@@ -425,9 +378,9 @@ async fn a_change_to_a_map_that_isnt_active_pushes_no_view() {
     shell.pin_system(map.clone(), J105443).await.unwrap();
     shell.unpin_system(map.clone(), J105443).await.unwrap();
     shell.rename_map(map, "Old chain".into()).await.unwrap();
-    shell.sink().settle().await;
+    settle(&shell).await;
 
-    assert_eq!(shell.sink().views(), 0);
+    assert_eq!(views(&shell), 0);
     shell.shutdown().await;
 }
 
@@ -436,28 +389,22 @@ async fn logging_a_character_in_and_out_pushes_every_topic_it_is_in() {
     let world = World::new().await;
     let shell = world.open("a").await;
     shell.create_map("Chain".into()).await.unwrap();
-    shell.sink().start_over().await;
+    start_over(&shell).await;
 
     world.log_in(&shell, ARR, "Arr Glarks").await;
-    shell.sink().settle().await;
+    settle(&shell).await;
 
-    let peers = |shell: &Shell<Recorder>| {
-        same(
-            shell.sink().last::<ActiveMapPeers>(),
-            shell.get_active_map_peers(),
-        );
-    };
     characters_were_pushed(&shell);
-    peers(&shell);
+    same(last::<ActiveMapPeers>(&shell), shell.get_active_map_peers());
     map_was_pushed(&shell).await;
     views_at_most(&shell, 2);
-    shell.sink().start_over().await;
+    start_over(&shell).await;
 
     shell.logout_character(CharacterId(ARR)).await.unwrap();
-    shell.sink().settle().await;
+    settle(&shell).await;
 
     characters_were_pushed(&shell);
-    peers(&shell);
+    same(last::<ActiveMapPeers>(&shell), shell.get_active_map_peers());
     map_was_pushed(&shell).await;
     views_at_most(&shell, 1);
     shell.shutdown().await;
@@ -473,16 +420,16 @@ async fn switching_a_character_pushes_every_topic_it_is_in() {
     switch(&shell, BEE, &map, true).await;
 
     for on in [true, false] {
-        shell.sink().start_over().await;
+        start_over(&shell).await;
 
         switch(&shell, ARR, &map, on).await;
-        shell.sink().settle().await;
+        settle(&shell).await;
 
         characters_were_pushed(&shell);
         let peers = shell.get_active_map_peers();
         let shown_as = &peers.gate.as_ref().unwrap().shown_as;
         assert_eq!(shown_as.contains(&"Arr Glarks".to_owned()), on);
-        same(shell.sink().last::<ActiveMapPeers>(), peers);
+        same(last::<ActiveMapPeers>(&shell), peers);
         map_was_pushed(&shell).await;
         views_at_most(&shell, 1);
     }
