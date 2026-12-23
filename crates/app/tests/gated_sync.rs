@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use polarized_app::topic::{
-    CharacterId, Characters, CheckVerdict, EntityName, GateStanding, PeerLine, PeersGate,
-    PolicyIds, PolicyKind, PolicyName, SwitchOutcome, UiMapId,
+    ActiveMapPeers, CharacterId, Characters, CheckVerdict, EntityName, GateStanding, PeerLine,
+    PeersGate, PolicyIds, PolicyKind, PolicyName, SwitchOutcome, UiMapId,
 };
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::Keychain;
@@ -364,6 +364,36 @@ async fn a_member_whose_character_fails_never_gets_a_gated_map() {
     })
     .await;
     assert!(!arrived(&b, &map));
+}
+
+#[tokio::test]
+async fn logging_out_a_gate_character_pushes_that_you_are_no_longer_shown_as_it() {
+    let setup = Setup::new().await;
+    let a_node = node();
+    let a = setup.open(&a_node).await;
+    setup.log_in(&a, ARR, "Arr Glarks").await;
+    let map = a
+        .create_gated_map(
+            "Night Ops".into(),
+            PolicyIds {
+                corp_ids: vec![CORP],
+                alliance_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    switch_on(&a, ARR, &map).await;
+    let pushed = || a.sink().last::<ActiveMapPeers>().unwrap();
+    let shown_as = || pushed().gate.unwrap().shown_as;
+    assert_eq!(shown_as(), ["Arr Glarks"]);
+    // Anything else that pushes the topic, such as the switch reaching the
+    // roster, must come before the logout, or it would hide a missing push.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    a.logout_character(CharacterId(ARR)).await.unwrap();
+
+    assert!(shown_as().is_empty());
+    assert_eq!(pushed(), a.get_active_map_peers());
 }
 
 #[tokio::test]
