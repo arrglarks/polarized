@@ -432,6 +432,24 @@ impl PeerGate {
         &self.last_check
     }
 
+    /// Tests the peer's passing characters against the ACL in force now,
+    /// which may have changed since the handshake checked them (it looks
+    /// them up in between): those it no longer admits don't pass, and with
+    /// none left the peer is refused, as the handshake would now.
+    pub fn retest_acl(&mut self) -> Result<(), GateReason> {
+        let mut passing = lock(&self.passing);
+        let (listed, unlisted): (BTreeSet<u64>, BTreeSet<u64>) =
+            passing.iter().partition(|&&id| self.map.admits(id));
+        if unlisted.is_empty() {
+            return Ok(());
+        }
+        let mut checked = std::mem::take(&mut self.last_check.checked);
+        checked.extend(unlisted.into_iter().map(|id| (id, not_admitted())));
+        self.last_check = LastCheck::of(&checked);
+        *passing = listed;
+        decide(&[], &checked).map(|_| ())
+    }
+
     /// When the peer's characters are due for a re-check, from the
     /// handshake's check.
     pub fn due_in(&self) -> Duration {
@@ -730,6 +748,12 @@ impl TheirCharacters {
         // Still passing, unless a re-check dropped it meanwhile.
         let added = {
             let mut passing = lock(&self.passing);
+            // The ACL may have changed during the lookup. Tested with
+            // `passing` held, so a change after this finds the character
+            // there and drops it.
+            if !self.map.admits(id) {
+                return (Change::None, Some((id, not_admitted())));
+            }
             let known = self.lapses.contains_key(&id);
             if known && !passing.contains(&id) {
                 return (Change::None, None);

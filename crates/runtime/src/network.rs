@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use polarized_core::{MapId, RoleSnapshots};
 use polarized_net::{
-    Accepted, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper, HandshakeError,
-    MAX_GATE_CHARACTERS, MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal,
-    Transport, write_msg,
+    Accepted, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper, HANDSHAKE_TIMEOUT,
+    HandshakeError, MAX_GATE_CHARACTERS, MapSecret, Membership, OnionAddr, PeerMsg,
+    PresenceSnapshot, Refusal, Transport, write_msg,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -90,6 +90,8 @@ enum Event {
     },
     /// A dial only to fetch signed snapshots ended, either way.
     Fetched,
+    /// A peer refused after its handshake has been told, or couldn't be.
+    TurnedAway,
     /// A re-check of a gated map's characters ended: `own` were this
     /// member's switched-on characters among them. `None` if it failed.
     Rechecked {
@@ -324,7 +326,7 @@ impl Network {
                                 return;
                             }
                         }
-                        Event::Fetched => {}
+                        Event::Fetched | Event::TurnedAway => {}
                         Event::Rechecked { own, result } => {
                             let next_in = match result {
                                 Some(rechecked) => {
@@ -646,7 +648,7 @@ impl Network {
         me: &OnionAddr,
         dialed: Option<OnionAddr>,
         result: Result<Accepted<BoxedStream>, HandshakeError>,
-        gate: Option<Box<PeerGate>>,
+        mut gate: Option<Box<PeerGate>>,
         peers: &mut BTreeMap<OnionAddr, Peer>,
         tasks: &mut JoinSet<Event>,
         next_session: &mut u64,
@@ -691,6 +693,19 @@ impl Network {
 
         let peer = accepted.peer;
         if peer == *me {
+            return false;
+        }
+        // `acl_changed` only reaches live sessions, so the ACL is tested
+        // again here. A change from now on is acted on after this returns,
+        // when the session is live.
+        let retested = gate.as_mut().map_or(Ok(()), |gate| gate.retest_acl());
+        let check = gate.as_ref().map(|g| g.last_check().clone());
+        if let Err(reason) = retested {
+            self.checked_gate_characters(&peer, check.as_ref());
+            let state = PeerState::Refused(RefusalReason::TheirCharactersRefused(reason));
+            self.failed(peers, &peer, state, was_dialed, check.as_ref())
+                .await;
+            tasks.spawn(turn_away(accepted.stream, self.member.clone(), reason));
             return false;
         }
         let dialer = if dialed.is_some() {
@@ -859,6 +874,21 @@ async fn fetch(
         let _ = polarized_net::fetch_roles(stream, &membership, &peer, gate.as_mut()).await;
     }
     Event::Fetched
+}
+
+/// Refuses a peer whose handshake succeeded, before any session with it:
+/// sends the signed snapshots, so it learns of the ACL that refuses it
+/// (ADR 0018), then `GateDrop`.
+async fn turn_away(mut stream: BoxedStream, member: Member, reason: GateReason) -> Event {
+    let telling = async {
+        if let Some(mut held) = member.roles_changed() {
+            send_roles(&mut stream, &mut held).await?;
+        }
+        write_msg(&mut stream, &PeerMsg::GateDrop(reason)).await?;
+        stream.shutdown().await.map_err(FrameError::Io)
+    };
+    let _ = tokio::time::timeout(HANDSHAKE_TIMEOUT, telling).await;
+    Event::TurnedAway
 }
 
 /// Moves sync messages between one peer's stream and the map's actor until

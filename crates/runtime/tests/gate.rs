@@ -1726,6 +1726,8 @@ async fn a_snapshot_signed_during_a_session_reaches_a_third_peer_through_a_secon
         acl_version(&map_c) == Some(1)
     })
     .await;
+    // The ACL can reach C before the map does, which `address` needs.
+    converge(&[&map_b, &map_c]).await;
     let addr_c = address(&map_c).await;
     assert!(!map_a.peers().contains_key(&addr_c), "A never met C");
     a.installation.shutdown().await.unwrap();
@@ -2133,6 +2135,116 @@ async fn a_peer_off_the_acl_that_hangs_up_before_its_gate_drop_is_sent_is_still_
     let dials = a.transport.dials();
     tokio::time::sleep(REDIAL_INTERVAL * 5).await;
     assert_eq!(a.transport.dials(), dials, "A never dialed B again");
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+/// B joins A's map, whose ACL lists BEE and CEE, with `characters` switched
+/// on; A signs an ACL of `then` once its handshake has found them on the
+/// old one, while it waits for their lookup (#433). In real time: a paused
+/// clock would jump ahead and time the handshake out.
+async fn acl_changed_while_connecting(
+    network: &MemoryNetwork,
+    dirs: &Dirs,
+    characters: &[u64],
+    then: Vec<u64>,
+) -> (Node, Member, Node, Member) {
+    let (a, map_a, b) = gated_map(network, dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let release = a.esi.stall_lookups();
+    let map_b = join(&b, &map_a, characters).await;
+    eventually("A to look B's characters up", || async {
+        a.esi.stalled_lookups() == 1
+    })
+    .await;
+    map_a.sign_acl(true, then).await.unwrap();
+    release.add_permits(10);
+    (a, map_a, b, map_b)
+}
+
+#[tokio::test]
+async fn a_peer_taken_off_the_acl_while_it_connects_is_refused_and_gets_that_acl() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) =
+        acl_changed_while_connecting(&network, &dirs, &[BEE], vec![ARR]).await;
+    let (addr_a, addr_b) = (address(&map_a).await, only_peer(&map_a).await);
+
+    eventually("A to be done with the handshake", || async {
+        map_a
+            .peers()
+            .get(&addr_b)
+            .is_some_and(|p| p.state != PeerState::Connecting)
+    })
+    .await;
+    let not_admitted = GateReason::NotAdmitted;
+    assert_eq!(
+        refused(&map_a, &addr_b),
+        Some(RefusalReason::TheirCharactersRefused(not_admitted))
+    );
+    assert_eq!(verdicts_of(&map_a, &addr_b), [(BEE, Verdict::NotAdmitted)]);
+    assert!(!map_a.known_peers().contains(&addr_b));
+
+    // B learns why, with the ACL that refused it, and gets no map.
+    wait_for_refusal(
+        &map_b,
+        &addr_a,
+        RefusalReason::OurCharactersRefused(not_admitted),
+    )
+    .await;
+    assert!(!map_b.admits(BEE), "B holds the ACL that refused it");
+    assert!(matches!(map_b.state().await, Err(MemberError::Read(_))));
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_character_taken_off_the_acl_while_its_peer_connects_is_left_out_of_the_session() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) =
+        acl_changed_while_connecting(&network, &dirs, &[BEE, CEE], vec![ARR, BEE]).await;
+    map_b.set_presence(vec![online(BEE), online(CEE)]);
+    converge(&[&map_a, &map_b]).await;
+    let addr_b = address(&map_b).await;
+
+    wait_until_shown(&map_a, &[BEE]).await;
+    assert_eq!(
+        verdicts_of(&map_a, &addr_b),
+        [(BEE, Verdict::Passes), (CEE, Verdict::NotAdmitted)]
+    );
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_character_taken_off_the_acl_while_it_is_looked_up_mid_session_does_not_pass() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let addr_b = address(&map_b).await;
+
+    // B switches CEE on: A finds it on the ACL, then waits for its lookup.
+    let release = a.esi.stall_lookups();
+    map_b.set_switch(CEE, true).await.unwrap();
+    eventually("A to look CEE up", || async {
+        a.esi.stalled_lookups() == 1
+    })
+    .await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    release.add_permits(10);
+
+    eventually("A to have checked CEE", || async {
+        verdicts_of(&map_a, &addr_b).len() == 2
+    })
+    .await;
+    assert_eq!(
+        verdicts_of(&map_a, &addr_b),
+        [(BEE, Verdict::Passes), (CEE, Verdict::NotAdmitted)]
+    );
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }
