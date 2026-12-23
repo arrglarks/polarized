@@ -414,7 +414,7 @@ appTest(
       browser,
       BEE,
       "[role=alert]",
-      `Can't check ${BEE.name}: the EVE servers are unreachable. Try again later.`,
+      `Can't check ${BEE.name}: the EVE servers gave no answer for it. Try again later.`,
       "switching on a character never checked said nothing with ESI down",
     );
     assert.equal(
@@ -458,8 +458,8 @@ appTest(
       checks.push((await line.getText()).replace(/\s+/g, " ").trim());
     }
     assert.deepEqual(checks, [
-      `${ARR.name} ? can't be checked: the EVE servers are unreachable`,
-      `${BEE.name} ? can't be checked: the EVE servers are unreachable`,
+      `${ARR.name} ? can't be checked: the EVE servers gave no answer for it`,
+      `${BEE.name} ? can't be checked: the EVE servers gave no answer for it`,
     ]);
     await app.shot("preview-unreachable");
     await (await join.$("button=Cancel")).click();
