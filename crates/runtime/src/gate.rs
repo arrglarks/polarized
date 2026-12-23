@@ -598,7 +598,7 @@ pub(crate) enum Change {
     None,
     /// Some were added or removed, and some still pass.
     Passing,
-    /// None of them pass any more.
+    /// The last ones that passed were removed.
     NonePass,
 }
 
@@ -659,12 +659,13 @@ impl TheirCharacters {
             self.lapses.remove(id);
             removed |= passing.remove(id);
         }
-        if passing.is_empty() {
-            Change::NonePass
-        } else if removed {
-            Change::Passing
-        } else {
+        if !removed {
+            // Also if none passed before: the peer has gone already.
             Change::None
+        } else if passing.is_empty() {
+            Change::NonePass
+        } else {
+            Change::Passing
         }
     }
 
@@ -748,6 +749,11 @@ impl TheirCharacters {
         // Still passing, unless a re-check dropped it meanwhile.
         let added = {
             let mut passing = lock(&self.passing);
+            // A session starts with a passing character, so with none left
+            // the peer has gone already, and none passes again.
+            if passing.is_empty() {
+                return (Change::None, None);
+            }
             // The ACL may have changed during the lookup. Tested with
             // `passing` held, so a change after this finds the character
             // there and drops it.
@@ -864,6 +870,8 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// What a re-check means for one peer whose passing characters were
 /// `passing`: the characters that pass now, or why none do. Characters
 /// not in `checked` (switched on since the re-check started) keep passing.
+/// A peer with none passing before the re-check has gone already, for
+/// whatever reason: the re-check finds no other.
 pub(crate) fn recheck_peer(
     passing: &BTreeSet<u64>,
     checked: &BTreeMap<u64, Checked>,
@@ -878,7 +886,7 @@ pub(crate) fn recheck_peer(
         .copied()
         .filter(|id| !failing.contains_key(id))
         .collect();
-    if still.is_empty() {
+    if still.is_empty() && !failing.is_empty() {
         Err(decide(&[], &failing).expect_err("none of them pass"))
     } else {
         Ok(still)
@@ -984,6 +992,16 @@ mod tests {
         );
         // No tokens at all: nothing verified either.
         assert_eq!(decide(&[], &none), Err(GateReason::BadToken));
+    }
+
+    #[test]
+    fn a_recheck_decides_nothing_for_a_peer_with_no_passing_characters() {
+        // Its last one was just switched off, say.
+        let none = BTreeSet::new();
+        for verdict in [Verdict::Passes, Verdict::NotAllowed] {
+            let checks = BTreeMap::from([(1, checked(verdict))]);
+            assert_eq!(recheck_peer(&none, &checks), Ok(BTreeSet::new()));
+        }
     }
 
     #[test]
