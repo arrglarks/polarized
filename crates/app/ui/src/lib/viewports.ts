@@ -60,5 +60,28 @@ export class PannedView {
   }
 }
 
+/** The pointer of a pan or pinch in progress, in px from the canvas's edge,
+ * and the spot on the map it holds. */
+type Grab = [pointer: [x: number, y: number], ...rest: unknown[]];
+
+/** The element d3-zoom, under Svelte Flow, keeps a pan in progress on. */
+export type PanSurface = {
+  __zooming?: Partial<Record<"mouse" | "touch0" | "touch1", Grab>>;
+};
+
+/**
+ * Tells a pan in progress on `surface` that the canvas's left edge has moved
+ * `by` px into the map area. d3-zoom measures the pointer from that edge and
+ * only at its next move, so a viewport set before then would have it hold
+ * another spot, and the map would jump by `by`. Call it before the viewport
+ * is set. It reaches into d3-zoom, which has no way to say this.
+ */
+export function keepGrab(surface: PanSurface | null, by: number): void {
+  const pan = surface?.__zooming;
+  for (const grab of [pan?.mouse, pan?.touch0, pan?.touch1]) {
+    if (grab) grab[0] = [grab[0][0] - by, grab[0][1]];
+  }
+}
+
 /** The app's one store, kept for as long as the window is open. */
 export const viewports = new Viewports();

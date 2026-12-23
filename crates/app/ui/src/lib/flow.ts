@@ -13,7 +13,15 @@ import type {
   SystemCard,
   UnknownSystem,
 } from "./bindings";
-import { clearSpot, labelBox, LABEL_BOX, LABEL_GAP, type Box, type Ends } from "./labelSpot";
+import {
+  clearSpot,
+  labelBox,
+  LABEL_BOX,
+  LABEL_GAP,
+  type Box,
+  type Ends,
+  type Point,
+} from "./labelSpot";
 import { CARD, layout, unknownKey, type TreeDirection } from "./layout";
 import { isExpired } from "./unknown";
 
@@ -34,14 +42,14 @@ export type MapNode = SystemNode | UnknownNode | GroupNode;
 export type LabelEnd = "source" | "target" | null;
 
 /** Where a line's label goes: at an end, or centred on a spot of its own. */
-export type LabelPlace = LabelEnd | { x: number; y: number };
+export type LabelPlace = LabelEnd | Point;
 
 export type ConnectionPath = Edge<
   {
     collapsed: boolean;
     crossLink: boolean;
     line: ConnectionLine;
-    labelEnd: LabelPlace;
+    labelPlace: LabelPlace;
     /** Next to the selected system, so its label lights up with it. */
     nearSelected?: boolean;
   },
@@ -49,7 +57,7 @@ export type ConnectionPath = Edge<
 >;
 /** The dashed line from a system to one of its unknown systems, drawn like a connection. */
 export type UnknownPath = Edge<
-  { unknown: UnknownSystem; labelEnd: LabelPlace },
+  { unknown: UnknownSystem; labelPlace: LabelPlace },
   "unknown"
 >;
 /** The line from a hub to its folded dead ends' card: not clickable. */
@@ -157,7 +165,7 @@ export function flowGraph(
         collapsed: e.collapsed,
         crossLink: e.crossLink,
         line: lines.get(e.id)!,
-        labelEnd: null,
+        labelPlace: null,
       },
       class: [e.collapsed && "collapsed", e.crossLink && "cross-link"]
         .filter(Boolean)
@@ -174,7 +182,7 @@ export function flowGraph(
       type: "unknown",
       source: String(u.system),
       target: unknownNodeId(u),
-      data: { unknown: u, labelEnd: null },
+      data: { unknown: u, labelPlace: null },
       ariaLabel: "Line to an unknown system",
       selectable: false,
       deletable: false,
@@ -197,21 +205,22 @@ const SIDES = {
 } as const;
 
 /**
- * `edges` with each label's place, top to bottom. A label is as wide as a
- * card there, so two in their lines' middles would overlap in a hub's fan:
- * each goes above its line's lower card instead, past the hub's badge
- * there, where it has the card's width to itself. Only one line of the tree
+ * `edges` with each label's place, top to bottom. A label can be a little
+ * wider than a card, so two in their lines' middles would overlap in a
+ * hub's fan: each goes above its line's lower card instead, past the hub's
+ * badge there, where siblings are far enough apart for it. Only one line of the tree
  * comes in there; any other line (a cross-link, or a second connection
  * between the same two systems) gets a spot clear of the cards and of the
  * labels already placed.
  */
 function withLabelsAbove(nodes: MapNode[], edges: MapEdge[]): MapEdge[] {
   const at = new Map(nodes.map((n) => [n.id, n.position]));
-  // Each card, with the label above it.
+  // Each card, with the label above it, which sticks out on both sides.
+  const out = (LABEL_BOX.width - CARD.width) / 2;
   const taken = nodes.map(({ position: { x, y } }): Box => [
-    x,
+    x - out,
     y - LABEL_GAP - LABEL_BOX.height,
-    x + CARD.width,
+    x + CARD.width + out,
     y + CARD.height,
   ]);
   const above = new Set<string>();
@@ -240,11 +249,11 @@ function withLabelsAbove(nodes: MapNode[], edges: MapEdge[]): MapEdge[] {
 }
 
 /**
- * `edges` with each labelled line's `labelEnd`, left to right, counting
+ * `edges` with each labelled line's `labelPlace`, left to right, counting
  * every line drawn at a card: connections, lines to unknown systems and to
- * a folded group card. A card's lines in meet at its left and its lines out at its right, so two
- * labels sent to the same side of a card would sit on top of each other:
- * those stay in their lines' middles.
+ * a folded group card. A card's lines in meet at its left and its lines out
+ * at its right, so two labels sent to the same side of a card would sit on
+ * top of each other: those stay in their lines' middles.
  */
 function withLabelEnds(edges: MapEdge[]): MapEdge[] {
   const linesAt = tally(edges.flatMap((e) => [e.source, e.target]));
@@ -273,12 +282,12 @@ function labelled(e: MapEdge): e is ConnectionPath | UnknownPath {
   return e.type === "connection" || e.type === "unknown";
 }
 
-/** Line `e` with its label at `labelEnd`. */
+/** Line `e` with its label at `labelPlace`. */
 function labelledAt<E extends ConnectionPath | UnknownPath>(
   e: E,
-  labelEnd: LabelPlace,
+  labelPlace: LabelPlace,
 ): E {
-  return { ...e, data: { ...e.data!, labelEnd } };
+  return { ...e, data: { ...e.data!, labelPlace } };
 }
 
 /** How many times each of `keys` comes up. */

@@ -20,7 +20,7 @@
  *   dagre runs, so input order never matters.
  *
  * Top to bottom (#447) is the same with the axes swapped: homes on top, each
- * jump a new row, chains side by side and the group right of them, its
+ * step from them a new row, chains side by side and the group right of them, its
  * single systems in columns.
  */
 import dagre from "@dagrejs/dagre";
@@ -80,7 +80,7 @@ const NODE_SEP = 14;
 /**
  * dagre's settings for each direction. The gap between ranks (columns, or
  * rows top to bottom) is wide enough for a connection's label. Top to
- * bottom, a label is above its lower card (`flow.ts`) and may be as wide as
+ * bottom, a label is above its lower card (`flow.ts`) and may be wider than
  * it (`LABEL_BOX`), so siblings are far enough apart for two side by side.
  */
 const DAGRE = {

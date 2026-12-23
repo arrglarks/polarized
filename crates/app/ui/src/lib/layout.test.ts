@@ -183,7 +183,7 @@ describe("top to bottom", () => {
     expect(layout(input, "left-to-right")).toEqual(layout(input));
   });
 
-  test("the home is on top and each jump is a new row", () => {
+  test("the home is on top and each step from it is a new row", () => {
     const l = down(map([H1], [H1, A, B], [[H1, A], [A, B]]));
 
     expect(l.positions[H1].y).toBeLessThan(l.positions[A].y);

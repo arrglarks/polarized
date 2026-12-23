@@ -64,7 +64,7 @@
   import UnknownPanel from "./UnknownPanel.svelte";
   import UnknownPathLine from "./UnknownPath.svelte";
   import { expiredKeys, sameKeys } from "./unknown";
-  import { FIT_VIEW, PannedView, viewports } from "./viewports";
+  import { FIT_VIEW, keepGrab, PannedView, viewports, type PanSurface } from "./viewports";
   import {
     clampWidth,
     DEFAULT_WIDTH,
@@ -285,6 +285,14 @@
     new PannedView(untrack(() => viewports.get(view.map_id)) ?? { x: 0, y: 0, zoom: 1 }),
   );
 
+  // Before the canvas gets the viewport that makes up for the panel.
+  let lastInset = untrack(() => inset);
+  $effect.pre(() => {
+    const surface = document.querySelector(`#${CANVAS_ID} .svelte-flow__zoom`);
+    keepGrab(surface as PanSurface | null, inset - lastInset);
+    lastInset = inset;
+  });
+
   function setViewport(viewport: Viewport) {
     panned = new PannedView(viewport, inset);
     viewports.remember(view.map_id, panned.at(0));
@@ -484,6 +492,11 @@
       class:low={canvasHeight < LOW_CANVAS}
       style:--folds-height="{foldsHeight}px"
     >
+      <div class="stack">
+        <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
+        <Notices />
+        <UndoToast mapId={view.map_id} {onError} />
+      </div>
       <div class="folds" bind:offsetHeight={foldsHeight}>
         {#each fold.unfolded as g (g.hub)}
           <button
@@ -493,11 +506,6 @@
             Fold {nameOf(g.hub)}'s {g.systems.length} dead ends
           </button>
         {/each}
-      </div>
-      <div class="stack">
-        <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
-        <Notices />
-        <UndoToast mapId={view.map_id} {onError} />
       </div>
     </div>
     {#if view.systems.length === 0}
@@ -623,8 +631,16 @@
     grid-template-columns: var(--panel-width) minmax(0, 1fr);
   }
 
+  /* It scrolls only for the hint of an empty map: the flow fills it. */
   .canvas {
     grid-area: 2 / 1;
+    position: relative;
+    min-height: 0;
+    overflow: hidden auto;
+  }
+
+  .with-panel.panel-left > .canvas {
+    grid-column: 2;
   }
 
   .panel {
@@ -635,6 +651,10 @@
     grid-template-columns: minmax(0, 1fr);
     min-height: 0;
     container-type: inline-size;
+  }
+
+  .panel-left > .panel {
+    grid-column: 1;
   }
 
   /* Whatever the panel, it fits its width: that can be 240px with text at
@@ -742,27 +762,16 @@
     max-width: 16rem;
   }
 
-  /* It scrolls only for the hint of an empty map: the flow fills it. */
-  .canvas {
-    position: relative;
-    min-height: 0;
-    overflow: hidden auto;
-  }
-
-  .panel-left.with-panel > .canvas {
-    grid-column: 2;
-  }
-
-  .panel-left.with-panel > .panel {
-    grid-column: 1;
-  }
-
   /* The fold buttons and the notifications, over the whole map area: with
      the notifications in a bottom corner, one at the top and one at the
      bottom. */
   .over-map {
     position: absolute;
     inset: 0;
+    /* Over the map, but under an open menu or a search's list, whose options
+       it would cover: the Settings panel's own, with large text. */
+    z-index: 9;
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -787,10 +796,8 @@
 
   .stack {
     position: relative;
-    /* Under an open menu or a search's list, whose options it would cover:
-       the Settings panel's own, with large text. */
-    z-index: 9;
-    container-type: inline-size;
+    /* Drawn after the fold buttons, though Tab reaches it first. */
+    order: 1;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
@@ -801,15 +808,24 @@
   }
 
   .over-map:is(.top-left, .top-right) > .stack {
-    /* As wide as a notice gets, with the padding. */
-    flex: 1 1 30rem;
-    max-width: 100%;
+    /* Beside the fold buttons if what it holds now fits there; with room
+       to spare, as wide as a notice gets, with the padding. */
+    flex: 1 1 auto;
+    max-width: min(100%, 33rem);
     /* Upwards, so what is last is nearest the corner here too. */
     flex-direction: column-reverse;
   }
 
   .over-map:is(.top-left, .bottom-left) > .stack {
     align-items: flex-start;
+  }
+
+  .over-map.top-left > .stack {
+    margin-right: auto;
+  }
+
+  .over-map.top-right > .stack {
+    margin-left: auto;
   }
 
   /* Clear of the zoom controls: beside them, or, in the corner above them,
@@ -847,8 +863,6 @@
   /* "Fold Thera's N dead ends", one per hub unfolded on this screen: top
      right, or top left while the notifications are there. */
   .folds {
-    position: relative;
-    z-index: 5;
     align-self: flex-end;
     max-width: 100%;
     display: grid;

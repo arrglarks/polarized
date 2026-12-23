@@ -198,15 +198,62 @@ appTest("cards stay put as a panel on either side comes, goes and resizes", "pan
       await switchTo(browser, "First");
       await waitForCard(browser, JITA);
       await browser.pause(300);
-      const open = await (await panel(browser)).isExisting();
-      await stays(`switching maps and back, with the panel ${open ? "open" : "closed"}`);
-      if (open) assert.deepEqual(await viewport(browser), pan);
-      else await (await card(browser, JITA)).click();
       await waitForPanel(browser, "System Jita");
-      await stays("with the panel open again");
+      await stays("switching maps and back, with the panel open");
+      assert.deepEqual(await viewport(browser), pan);
       await switchTo(browser, "Second");
       await waitForCard(browser, AMARR);
     }
+  });
+});
+
+// A jump or a peer's edit can open or close the panel at any moment.
+appTest("a left panel that opens or closes during a pan doesn't move the cards", "panel-pan", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await createMap(browser, "Panning");
+    await addHome(browser, "Jita", JITA);
+    await pickSetting(browser, "Side panel", "Left");
+    const { map } = await browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_active_map_view"));
+    const drag = async (...actions) => {
+      for (const action of actions) await action.perform(true);
+      await browser.pause(300);
+    };
+    const move = (x, y) => browser.action("pointer").move({ x, y, origin: "viewport", duration: 0 });
+
+    await drag(move(900, 650).down(), move(880, 650), move(870, 650));
+    let at = await onScreen(browser, JITA);
+    // The selection follows a jump, and then what it selected goes.
+    for (const [selected, label] of [[JITA, "System Jita"], [null, null]]) {
+      await push(browser, "active-map-view", { map: { ...map, selected } });
+      await waitForPanel(browser, label);
+      assertStayed(await onScreen(browser, JITA), at, `as the panel ${label ? "opened" : "closed"}`);
+      await drag(move(label ? 860 : 850, 650));
+      const next = await onScreen(browser, JITA);
+      assertStayed(next, { left: at.left - 10, top: at.top }, "but 10 px left, with the pointer");
+      at = next;
+    }
+    await browser.action("pointer").up().perform();
+  });
+});
+
+appTest("a left panel narrowed by a smaller window doesn't move the cards", "panel-clamped", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await createMap(browser, "Clamped");
+    await addHome(browser, "Jita", JITA);
+    await pickSetting(browser, "Side panel", "Left");
+    await (await card(browser, JITA)).click();
+    await waitForPanel(browser, "System Jita");
+    await (await browser.$(EDGE)).dragAndDrop({ x: 250, y: 0 });
+    await browser.pause(300);
+    const before = await onScreen(browser, JITA);
+    await browser.setWindowSize(700, 800);
+    await browser.waitUntil(async () => (await boxes(browser, "aside"))[0].right === 460, {
+      timeoutMsg: "the panel never left the map its 240 px",
+    });
+    assertStayed(await onScreen(browser, JITA), before, "as the window narrowed the panel");
+    await browser.setWindowSize(1200, 800);
+    await browser.pause(300);
+    await resetPanelWidth(browser);
   });
 });
 
@@ -284,6 +331,28 @@ appTest("prompts, notices and the toast stack in each corner, clear of the rest"
         assert.equal(folds.left < (map.left + map.right) / 2, corner === "Top right", `fold buttons: ${name}`);
       }
     }
+
+    // With the width for a toast beside the fold button, but not for a
+    // whole notice, the toast alone still has the corner.
+    await pickSetting(browser, "Side panel", "Right");
+    await pickSetting(browser, "Notifications", "Top right");
+    for (const dismiss of [".notices button", ".prompt .dismiss"]) {
+      while (await (await browser.$(dismiss)).isExisting()) {
+        await browser.execute((s) => document.querySelector(s)?.click(), dismiss);
+        await browser.pause(200);
+      }
+    }
+    // Rust's push after that has no dead ends.
+    await push(browser, "active-map-view", await withDeadEnds(browser, JITA, J214534));
+    await (await browser.$(".folds button")).waitForDisplayed();
+    await browser.execute(() => document.querySelector(".toast button").focus());
+    await browser.setWindowSize(960, 800);
+    await browser.waitUntil(async () => (await browser.execute(() => innerWidth)) === 960);
+    await browser.pause(150);
+    await app.shot("toast-alone");
+    const [toast, folds, map] = await boxes(browser, ".toast", ".folds button", ".canvas");
+    assert.ok(!overlap(toast, folds), "the toast is over the fold button");
+    assert.ok(toast.top - map.top < 20 && map.right - toast.right < 20, "the toast left its corner");
   });
 });
 

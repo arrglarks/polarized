@@ -37,11 +37,12 @@
       targetPosition,
     }),
   );
-  // Next to the card at its label end, if it has one (#255).
+  // Next to the card at one end, in the middle, or where `flowGraph` found
+  // it a clear spot (#255, #447).
   const spot = $derived(
     labelSpot(
       { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition },
-      data!.labelEnd,
+      data!.labelPlace,
     ),
   );
   const line = $derived(data!.line);

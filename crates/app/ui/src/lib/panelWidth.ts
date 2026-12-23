@@ -13,7 +13,7 @@ export const DEFAULT_WIDTH = 330;
 /** The map canvas always keeps at least this many px. */
 export const MIN_CANVAS = 240;
 /** How far one arrow-key press moves the edge, in px. */
-export const KEY_STEP = 16;
+const KEY_STEP = 16;
 
 const STORAGE_KEY = "polarized.panelWidth";
 

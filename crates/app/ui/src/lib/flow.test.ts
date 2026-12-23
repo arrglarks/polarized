@@ -542,7 +542,7 @@ describe("label ends (#255)", () => {
     Object.fromEntries(
       flowGraph(v, null).edges.map((e) => [
         e.id,
-        (e as ConnectionPath).data?.labelEnd,
+        (e as ConnectionPath).data?.labelPlace,
       ]),
     );
 
@@ -654,7 +654,7 @@ describe("top to bottom", () => {
             targetY: to.y,
             targetPosition: Position.Top,
           },
-          e.data!.labelEnd,
+          e.data!.labelPlace,
         );
         const [cx, cy] = [
           x + (shift[0] / 100) * LABEL_BOX.width,

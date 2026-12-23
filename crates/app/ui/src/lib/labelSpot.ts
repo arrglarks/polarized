@@ -32,23 +32,23 @@ export type Ends = {
 /**
  * The label's anchor on the line from `ends`, drawn as `getBezierPath`
  * draws it, and `shift`: how far to move the label off its anchor, in
- * percent of its own width and height. At `end` the label's near edge is
+ * percent of its own width and height. At an end the label's near edge is
  * `LABEL_GAP` along the line from that card (but never past the middle),
- * and it reaches back along the line, away from the card. With no `end` it
+ * and it reaches back along the line, away from the card. With `null` it
  * is centred on the middle, and a spot of its own is just that.
  */
 export function labelSpot(
   ends: Ends,
-  end: LabelPlace,
+  place: LabelPlace,
 ): { x: number; y: number; shift: [number, number] } {
-  if (typeof end === "object" && end !== null) return { ...end, shift: [0, 0] };
-  if (end === null) {
+  if (typeof place === "object" && place !== null) return { ...place, shift: [0, 0] };
+  if (place === null) {
     const [, x, y] = getBezierPath(ends);
     return { x, y, shift: [0, 0] };
   }
   const points = curve(ends);
   // Walk in from the label end.
-  if (end === "target") points.reverse();
+  if (place === "target") points.reverse();
   const steps = points
     .slice(1)
     .map((p, i) => Math.hypot(p[0] - points[i][0], p[1] - points[i][1]));
@@ -64,15 +64,18 @@ export function labelSpot(
     }
     left -= steps[i];
   }
-  const side = end === "source" ? ends.sourcePosition : ends.targetPosition;
+  const side = place === "source" ? ends.sourcePosition : ends.targetPosition;
   return { x: at[0], y: at[1], shift: AWAY[side] };
 }
+
+/** A spot on the map. */
+export type Point = { x: number; y: number };
 
 /** A box on the map: its left, top, right and bottom edges. */
 export type Box = readonly [left: number, top: number, right: number, bottom: number];
 
 /** The box of a label centred on `(x, y)`, as big as a label gets. */
-export function labelBox({ x, y }: { x: number; y: number }): Box {
+export function labelBox({ x, y }: Point): Box {
   const [w, h] = [LABEL_BOX.width / 2, LABEL_BOX.height / 2];
   return [x - w, y - h, x + w, y + h];
 }
@@ -83,7 +86,7 @@ export function labelBox({ x, y }: { x: number; y: number }): Box {
  * can be, or else under the card the line leaves, below any label there.
  * The middle itself when there is no such place.
  */
-export function clearSpot(ends: Ends, taken: readonly Box[]): { x: number; y: number } {
+export function clearSpot(ends: Ends, taken: readonly Box[]): Point {
   const points = curve(ends).map(([x, y]) => ({ x, y }));
   const middle = STEPS / 2;
   const outwards = points
@@ -94,7 +97,7 @@ export function clearSpot(ends: Ends, taken: readonly Box[]): { x: number; y: nu
     x: ends.sourceX,
     y: ends.sourceY + (row + 0.5) * (LABEL_BOX.height + 1),
   }));
-  const clear = (p: { x: number; y: number }) => {
+  const clear = (p: Point) => {
     const [left, top, right, bottom] = labelBox(p);
     return !taken.some(([l, t, r, b]) => left < r && l < right && top < b && t < bottom);
   };
