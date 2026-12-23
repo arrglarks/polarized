@@ -747,6 +747,8 @@ async fn a_members_own_character_that_leaves_is_reported_on_the_recheck() {
 
 /// A short re-check interval, as the end-to-end tests ask for.
 const SHORT_RECHECK: Duration = Duration::from_secs(30);
+/// Within this, two of them have ended.
+const TWO_SHORT_RECHECKS: Duration = Duration::from_secs(70);
 
 /// A and B share a gated map, B with BEE switched on, both re-checking on
 /// `timing`; B's presence shows on A.
@@ -2301,6 +2303,216 @@ async fn a_peer_off_the_acl_that_hangs_up_before_its_gate_drop_is_sent_is_still_
     let dials = a.transport.dials();
     tokio::time::sleep(REDIAL_INTERVAL * 5).await;
     assert_eq!(a.transport.dials(), dials, "A never dialed B again");
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+/// A and B share a gated map whose ACL lists ARR, BEE and CEE, B with BEE
+/// switched on, on a connection A dialed: once A's transport stalls its
+/// writes, a peer A drops isn't told, so its session lives on. A re-checks
+/// on `timing`, its wall clock `ahead` of B's.
+async fn b_dialed_by_a(
+    network: &MemoryNetwork,
+    dirs: &Dirs,
+    timing: RecheckTiming,
+    ahead: Duration,
+) -> (Node, Member, Node, Member) {
+    let esi_a = FakeEsi::new();
+    esi_a.world().timing = timing;
+    esi_a.move_clock_ahead(ahead);
+    let (a, map_a, b) = gated_map_with(network, dirs, esi_a, FakeEsi::new()).await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let addr_b = address(&map_b).await;
+    b.transport.set_blocked(true);
+    b.transport.cut();
+    wait_for_peer(&map_a, &addr_b, Kind::Unreachable).await;
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+    (a, map_a, b, map_b)
+}
+
+/// Why peers were dropped, of the statuses waiting on `status`.
+fn drops(status: &mut tokio::sync::broadcast::Receiver<Status>) -> Vec<GateReason> {
+    std::iter::from_fn(|| status.try_recv().ok())
+        .filter_map(|s| match s {
+            Status::PeerDropped { reason, .. } => Some(reason),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recheck_leaves_a_peer_already_dropped_for_the_acl_alone() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let every = RecheckTiming::Every(SHORT_RECHECK);
+    let (a, map_a, b, map_b) = b_dialed_by_a(&network, &dirs, every, Duration::ZERO).await;
+    let addr_b = address(&map_b).await;
+    let mut status_a = map_a.status();
+
+    // A drops B, but the `GateDrop` doesn't get out before two re-checks.
+    a.transport.stall_writes();
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    tokio::time::sleep(TWO_SHORT_RECHECKS).await;
+    let not_admitted = GateReason::NotAdmitted;
+    assert_eq!(drops(&mut status_a), [not_admitted]);
+    assert_eq!(
+        refused(&map_a, &addr_b),
+        Some(RefusalReason::TheirCharactersRefused(not_admitted))
+    );
+
+    a.transport.cut();
+    eventually("A to forget B", || async {
+        !map_a.known_peers().contains(&addr_b)
+    })
+    .await;
+    assert_eq!(drops(&mut status_a), []);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recheck_says_nothing_of_a_peer_whose_last_token_lapsed_already() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let every = RecheckTiming::Every(SHORT_RECHECK);
+    // A's clock is ahead, so B's token lapses for A before A's does for B.
+    let ahead = Duration::from_secs(5 * 60);
+    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, every, ahead).await;
+    let mut status_a = map_a.status();
+
+    b.esi.lose_gate_login(BEE);
+    a.transport.stall_writes();
+    let lapsed = dropped_within(&mut status_a, TOKEN_LIFETIME).await;
+    assert!(matches!(
+        lapsed,
+        Some(Status::PeerDropped {
+            reason: GateReason::BadToken,
+            ..
+        })
+    ));
+
+    // The `GateDrop` doesn't get out before two re-checks.
+    tokio::time::sleep(TWO_SHORT_RECHECKS).await;
+    assert_eq!(drops(&mut status_a), []);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_peer_that_switches_a_character_on_stays_dropped_for_the_first_reason() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let every = RecheckTiming::Every(SHORT_RECHECK);
+    let (a, map_a, b, map_b) = b_dialed_by_a(&network, &dirs, every, Duration::ZERO).await;
+    let addr_b = address(&map_b).await;
+    let mut status_a = map_a.status();
+
+    // B doesn't hear that A dropped it for BEE, and switches CEE on.
+    a.transport.stall_writes();
+    map_a.sign_acl(true, vec![ARR, CEE]).await.unwrap();
+    let release = a.esi.stall_lookups();
+    map_b.set_presence(vec![online(CEE)]);
+    map_b.set_switch(CEE, true).await.unwrap();
+    eventually("A to look CEE up", || async { a.esi.stalled_lookups() > 0 }).await;
+    release.add_permits(100);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(shown(&map_a), Vec::<u64>::new());
+    // Nor does it matter that CEE would fail the next re-checks.
+    a.esi.set_affiliation(CEE, OTHER_CORP, None);
+    tokio::time::sleep(TWO_SHORT_RECHECKS).await;
+    let not_admitted = GateReason::NotAdmitted;
+    assert_eq!(drops(&mut status_a), [not_admitted]);
+    assert_eq!(
+        refused(&map_a, &addr_b),
+        Some(RefusalReason::TheirCharactersRefused(not_admitted))
+    );
+
+    a.transport.cut();
+    eventually("A to forget B", || async {
+        !map_a.known_peers().contains(&addr_b)
+    })
+    .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_dropped_for_the_acl_is_not_dropped_again_when_its_token_lapses() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    // A's clock is ahead, so B's token lapses for A before A's does for B.
+    let ahead = Duration::from_secs(5 * 60);
+    let hourly = RecheckTiming::default();
+    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, hourly, ahead).await;
+    let mut status_a = map_a.status();
+
+    a.transport.stall_writes();
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    tokio::time::sleep(TOKEN_LIFETIME).await;
+    assert_eq!(drops(&mut status_a), [GateReason::NotAdmitted]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_peer_that_switches_that_character_off_is_forgotten_at_once() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let hourly = RecheckTiming::default();
+    let (a, map_a, b, map_b) = b_dialed_by_a(&network, &dirs, hourly, Duration::ZERO).await;
+    let addr_b = address(&map_b).await;
+    let mut status_a = map_a.status();
+
+    // B doesn't hear that A dropped it, and stays connected with CEE.
+    a.transport.stall_writes();
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    map_b.set_switch(CEE, true).await.unwrap();
+    map_b.set_switch(BEE, false).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!map_a.known_peers().contains(&addr_b));
+    assert_eq!(drops(&mut status_a), [GateReason::NotAdmitted]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_peer_let_back_in_on_a_new_connection_is_not_forgotten_when_that_one_ends() {
+    let network = MemoryNetwork::new();
+    // A connection B dials only replaces the one A dialed if B's address is
+    // the smaller (ADR 0006).
+    let (_dirs, a, map_a, b, addr_b) = loop {
+        let dirs = Dirs::new();
+        let hourly = RecheckTiming::default();
+        let (a, map_a, b, map_b) = b_dialed_by_a(&network, &dirs, hourly, Duration::ZERO).await;
+        let addr_b = address(&map_b).await;
+        if addr_b < address(&map_a).await {
+            break (dirs, a, map_a, b, addr_b);
+        }
+        a.installation.shutdown().await.unwrap();
+        b.installation.shutdown().await.unwrap();
+    };
+
+    // A drops B on a connection that is dead, which A doesn't notice.
+    a.transport.stall_writes();
+    a.transport.stall_reads();
+    a.transport.set_blocked(true);
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    let not_admitted = RefusalReason::TheirCharactersRefused(GateReason::NotAdmitted);
+    wait_for_refusal(&map_a, &addr_b, not_admitted).await;
+
+    // The ACL lets B in again, and B dials A.
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    b.transport.set_blocked(false);
+    a.transport.cut();
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+
+    // The new connection ends for no reason of the gate's.
+    b.transport.set_blocked(true);
+    b.transport.cut();
+    wait_for_peer(&map_a, &addr_b, Kind::Unreachable).await;
+    assert!(map_a.known_peers().contains(&addr_b));
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }

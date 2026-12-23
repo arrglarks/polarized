@@ -38,6 +38,8 @@ struct Ctl {
     dials: AtomicU64,
     /// Writes on connections it dialed never finish.
     stalled: Arc<AtomicBool>,
+    /// Reads on connections it dialed never finish.
+    reads_stalled: Arc<AtomicBool>,
 }
 
 impl TestTransport {
@@ -65,6 +67,12 @@ impl TestTransport {
     /// finish, as if the peer had stopped reading. Reads still work.
     pub fn stall_writes(&self) {
         self.ctl.stalled.store(true, Ordering::SeqCst);
+    }
+
+    /// From now on, reads on connections this installation dialed never
+    /// finish, not even once the connection is cut.
+    pub fn stall_reads(&self) {
+        self.ctl.reads_stalled.store(true, Ordering::SeqCst);
     }
 
     /// Makes the next dial wait at `barrier` before connecting.
@@ -116,6 +124,7 @@ impl Transport for TestTransport {
                 inner: ours,
                 sent: self.ctl.sent.clone(),
                 stalled: self.ctl.stalled.clone(),
+                reads_stalled: self.ctl.reads_stalled.clone(),
             }) as BoxedStream)
         })
     }
@@ -125,11 +134,12 @@ impl Transport for TestTransport {
     }
 }
 
-/// A stream that counts the bytes written to it, and can stall writes.
+/// A stream that counts the bytes written to it, and can stall.
 struct Counted {
     inner: DuplexStream,
     sent: Arc<AtomicU64>,
     stalled: Arc<AtomicBool>,
+    reads_stalled: Arc<AtomicBool>,
 }
 
 impl AsyncRead for Counted {
@@ -138,6 +148,10 @@ impl AsyncRead for Counted {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        if self.reads_stalled.load(Ordering::SeqCst) {
+            // Never woken: a stall doesn't end.
+            return Poll::Pending;
+        }
         Pin::new(&mut self.inner).poll_read(cx, buf)
     }
 }
