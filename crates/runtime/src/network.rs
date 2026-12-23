@@ -735,6 +735,9 @@ impl Network {
                 entry.live = Some(id);
                 entry.next_dial = None;
                 entry.known = true;
+                // Why a session this one replaces was dropped says nothing
+                // about this one.
+                entry.dropped = None;
                 entry.gate = gate.as_ref().map(|gate| {
                     // Re-checked once the handshake's checks go stale.
                     let due = Instant::now() + gate.due_in();
