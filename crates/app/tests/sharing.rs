@@ -2,62 +2,20 @@
 //! peers' state in the `maps` and `active_map_peers` topics. Installations
 //! share an in-memory network instead of Tor.
 
-use std::any::Any;
-use std::future::Future;
+mod common;
+
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+use common::{FakeClipboard, Recorder, eventually, invite, offline_login};
 use polarized_app::topic::{self, MapEntry, PeerLine, PeerRefusal, TorState, UiMapId, UtcMillis};
-use polarized_app::{
-    Clipboard, ErrorKind, INVITE_TIMEOUT, Login, Network, OpenOptions, Shell, Sink, TorStatus,
-    UiEvent,
-};
-use polarized_esi::fake::{MemoryKeychain, NoBrowser};
-use polarized_esi::{EsiConfig, SsoConfig};
+use polarized_app::{ErrorKind, INVITE_TIMEOUT, Network, OpenOptions, Shell, TorStatus};
 use polarized_runtime::{Invite, MapName, MemoryNetwork};
 use tokio::sync::watch;
 
 const J123555: u32 = 31000709;
 const J105443: u32 = 31000007;
-
-/// Records every push, in order.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-            .collect()
-    }
-
-    fn last<E: UiEvent>(&self) -> Option<E> {
-        self.all::<E>().pop()
-    }
-}
-
-fn offline_login() -> Login {
-    Login {
-        config: SsoConfig::eve("unused"),
-        esi: EsiConfig::eve(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(NoBrowser),
-    }
-}
 
 /// One installation on the test network, with Tor status under the test's
 /// control.
@@ -75,28 +33,6 @@ async fn open(dir: &Path, network: &MemoryNetwork) -> (Shell<Recorder>, watch::S
         .await
         .unwrap();
     (shell, tor)
-}
-
-/// How long a test waits for something the in-memory network makes near
-/// instant.
-const PATIENCE: Duration = Duration::from_secs(20);
-
-/// Polls `check` until it returns `Some`.
-async fn eventually<T, F: Future<Output = Option<T>>>(
-    what: &str,
-    mut check: impl FnMut() -> F,
-) -> T {
-    let deadline = tokio::time::Instant::now() + PATIENCE;
-    loop {
-        if let Some(value) = check().await {
-            return value;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "gave up waiting for {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
 
 #[tokio::test]
@@ -129,27 +65,6 @@ async fn the_installation_topic_shows_tor_status_as_it_changes() {
     .await;
 }
 
-/// A clipboard shared between the test and the shell's clipboard thread.
-#[derive(Clone, Default)]
-struct FakeClipboard(Arc<Mutex<Option<String>>>);
-
-impl FakeClipboard {
-    fn text(&self) -> Option<String> {
-        self.0.lock().unwrap().clone()
-    }
-}
-
-impl Clipboard for FakeClipboard {
-    fn read_text(&mut self) -> Result<Option<String>, String> {
-        Ok(self.text())
-    }
-
-    fn write_text(&mut self, text: &str) -> Result<(), String> {
-        *self.0.lock().unwrap() = Some(text.to_owned());
-        Ok(())
-    }
-}
-
 /// How often the fake clipboard is read.
 const FAST: Duration = Duration::from_millis(10);
 
@@ -164,15 +79,10 @@ async fn homes(shell: &Shell<Recorder>) -> Option<Vec<u32>> {
 
 /// A creates a map with home J123555 and copies an invite to it.
 async fn create_and_invite(a: &Shell<Recorder>) -> (UiMapId, String) {
-    let clipboard = FakeClipboard::default();
-    a.watch_clipboard_every(clipboard.clone(), FAST);
     let map = a.create_map("Chain".into()).await.unwrap();
     a.add_home(map.clone(), J123555).await.unwrap();
-    a.copy_invite(map.clone()).await.unwrap();
-    (
-        map,
-        clipboard.text().expect("the invite is on the clipboard"),
-    )
+    let invite = invite(a, &map).await;
+    (map, invite)
 }
 
 #[tokio::test]

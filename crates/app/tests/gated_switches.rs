@@ -3,14 +3,16 @@
 //! login, and asking before the last character is switched off. Against a
 //! fake EVE SSO and ESI.
 
-use std::any::Any;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+mod common;
 
+use std::path::Path;
+use std::sync::Arc;
+
+use common::{Recorder, sso_login};
+use polarized_app::Shell;
 use polarized_app::topic::{
     CharacterEntry, CharacterId, CheckVerdict, MapSwitch, PolicyIds, SwitchOutcome, UiMapId,
 };
-use polarized_app::{Login, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
 
 const ARR: u64 = 2112625428;
@@ -19,19 +21,6 @@ const SCOUT: u64 = 2112000002;
 
 const CORP: u32 = 109299958;
 const OTHER_CORP: u32 = 98388312;
-
-/// Records every push, in order.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
 
 /// A fake EVE where Arr and Bee are in the allowed corp and the scout isn't.
 struct Setup {
@@ -52,12 +41,7 @@ impl Setup {
     }
 
     async fn open(&self, dir: &Path, characters: &[(u64, &str)]) -> Shell<Recorder> {
-        let login = Login {
-            config: self.sso.config(),
-            esi: self.sso.esi_config(),
-            keychain: self.keychain.clone(),
-            browser: Arc::new(self.sso.browser()),
-        };
+        let login = sso_login(&self.sso, self.keychain.clone());
         let shell = Shell::open(dir, Recorder::default(), login).await.unwrap();
         for (id, name) in characters {
             self.sso.will_log_in(*id, name);

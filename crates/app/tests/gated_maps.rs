@@ -2,21 +2,20 @@
 //! picker's lookups and the join dialog's preview of a gated invite, against
 //! a fake EVE SSO and ESI.
 
-use std::any::Any;
+mod common;
+
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
+use common::{Recorder, invite, open_on_network, sso_login, switch_on};
 use polarized_app::topic::{
     CharacterCheck, CharacterId, CheckVerdict, EntityName, GatePreview, GateRefusal, InvitePreview,
-    Notice, PolicyEntity, PolicyIds, PolicyKind, PolicyName, SwitchOutcome, UiMapId,
+    Notice, PolicyEntity, PolicyIds, PolicyKind, PolicyName, UiMapId,
 };
-use polarized_app::{
-    Clipboard, ErrorKind, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent,
-};
+use polarized_app::{ErrorKind, Shell};
 use polarized_esi::fake::{FakeCategory, FakeSso, MemoryKeychain};
 use polarized_runtime::{AccessPolicy, GateReason, Invite, MemoryNetwork, Status};
-use tokio::sync::watch;
 
 const ARR: u64 = 2112625428;
 const BEE: u64 = 2112000001;
@@ -27,46 +26,6 @@ const ALLIANCE: u32 = 434243723;
 const OTHER_CORP: u32 = 98388312;
 /// An NPC corporation, where new characters start.
 const NPC_CORP: u32 = 1000044;
-
-/// Records every push, in order.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-            .collect()
-    }
-}
-
-/// A clipboard shared between the test and the shell's clipboard thread.
-#[derive(Clone, Default)]
-struct FakeClipboard(Arc<Mutex<Option<String>>>);
-
-impl Clipboard for FakeClipboard {
-    fn read_text(&mut self) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-
-    fn write_text(&mut self, text: &str) -> Result<(), String> {
-        *self.0.lock().unwrap() = Some(text.to_owned());
-        Ok(())
-    }
-}
 
 /// A fake EVE knowing three characters, their corps and alliance, and their
 /// names.
@@ -105,23 +64,8 @@ impl Setup {
 
     /// An installation with `characters` logged in.
     async fn open(&self, dir: &Path, characters: &[(u64, &str)]) -> Shell<Recorder> {
-        let (_, tor) = watch::channel(TorStatus::Ready);
-        let options = OpenOptions {
-            network: Network {
-                transport: Arc::new(self.network.transport()),
-                tor,
-            },
-            ..OpenOptions::default()
-        };
-        let login = Login {
-            config: self.sso.config(),
-            esi: self.sso.esi_config(),
-            keychain: Arc::new(MemoryKeychain::default()),
-            browser: Arc::new(self.sso.browser()),
-        };
-        let shell = Shell::open_with(dir, Recorder::default(), login, options)
-            .await
-            .unwrap();
+        let login = sso_login(&self.sso, Arc::new(MemoryKeychain::default()));
+        let shell = open_on_network(dir, &self.network, login).await;
         for (id, name) in characters {
             self.sso.will_log_in(*id, name);
             shell.login_character().await.unwrap();
@@ -131,15 +75,6 @@ impl Setup {
 }
 
 const FAST: Duration = Duration::from_millis(10);
-
-/// Copies an invite to `map` through a fake clipboard.
-async fn invite(shell: &Shell<Recorder>, map: &UiMapId) -> String {
-    let clipboard = FakeClipboard::default();
-    shell.watch_clipboard_every(clipboard.clone(), FAST);
-    shell.copy_invite(map.clone()).await.unwrap();
-    let text = clipboard.0.lock().unwrap().clone();
-    text.expect("the invite is on the clipboard")
-}
 
 fn policy(corp_ids: &[u32], alliance_ids: &[u32]) -> PolicyIds {
     PolicyIds {
@@ -515,11 +450,7 @@ async fn night_ops_with_two_characters(setup: &Setup, dir: &Path) -> (Shell<Reco
             .gate_login_character(CharacterId(character))
             .await
             .unwrap();
-        let outcome = shell
-            .set_character_switch(CharacterId(character), map.clone(), true)
-            .await
-            .unwrap();
-        assert_eq!(outcome, SwitchOutcome::Switched);
+        switch_on(&shell, character, &map).await;
     }
     (shell, map)
 }

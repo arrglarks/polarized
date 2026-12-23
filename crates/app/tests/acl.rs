@@ -2,21 +2,21 @@
 //! #405): shown to every member, named by their characters on the roster,
 //! and edited one change at a time by the owner and managers.
 
-use std::any::Any;
-use std::future::Future;
-use std::sync::{Arc, Mutex};
+mod common;
+
+use std::sync::Arc;
 use std::time::Duration;
 
+use common::{
+    Recorder, eventually, invite, log_in_with_gate, open_on_network, sso_login, switch_on,
+};
 use polarized_app::topic::{
     AclCharacter, AclEditOutcome, ActiveMapPeers, CharacterCheck, CharacterId, CheckVerdict,
-    EntityName, PeersAcl, RoleMember, SwitchOutcome, UiAclEdit, UiMapId,
+    EntityName, PeersAcl, RoleMember, UiAclEdit, UiMapId,
 };
-use polarized_app::{
-    Clipboard, ErrorKind, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent,
-};
+use polarized_app::{ErrorKind, Shell};
 use polarized_esi::fake::{FakeCategory, FakeSso, MemoryKeychain};
 use polarized_runtime::MemoryNetwork;
-use tokio::sync::watch;
 
 const ARR: u64 = 2112625428;
 const BEE: u64 = 2112000001;
@@ -26,44 +26,6 @@ const CORP: u32 = 109299958;
 const OTHER_CORP: u32 = 98388312;
 
 const PATIENCE: Duration = Duration::from_secs(20);
-
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn last<E: UiEvent>(&self) -> Option<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-    }
-}
-
-#[derive(Clone, Default)]
-struct FakeClipboard(Arc<Mutex<Option<String>>>);
-
-impl Clipboard for FakeClipboard {
-    fn read_text(&mut self) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-
-    fn write_text(&mut self, text: &str) -> Result<(), String> {
-        *self.0.lock().unwrap() = Some(text.to_owned());
-        Ok(())
-    }
-}
 
 struct Setup {
     sso: FakeSso,
@@ -90,34 +52,8 @@ impl Setup {
     }
 
     async fn open(&self, node: &Node) -> Shell<Recorder> {
-        let (_, tor) = watch::channel(TorStatus::Ready);
-        let options = OpenOptions {
-            network: Network {
-                transport: Arc::new(self.network.transport()),
-                tor,
-            },
-            ..OpenOptions::default()
-        };
-        let login = Login {
-            config: self.sso.config(),
-            esi: self.sso.esi_config(),
-            keychain: node.keychain.clone(),
-            browser: Arc::new(self.sso.browser()),
-        };
-        Shell::open_with(node.dir.path(), Recorder::default(), login, options)
-            .await
-            .unwrap()
-    }
-
-    /// Logs `character` in, with its gate login.
-    async fn log_in(&self, shell: &Shell<Recorder>, character: u64, name: &str) {
-        self.sso.will_log_in(character, name);
-        shell.login_character().await.unwrap();
-        self.sso.will_log_in(character, name);
-        shell
-            .gate_login_character(CharacterId(character))
-            .await
-            .unwrap();
+        let login = sso_login(&self.sso, node.keychain.clone());
+        open_on_network(node.dir.path(), &self.network, login).await
     }
 }
 
@@ -125,33 +61,6 @@ fn node() -> Node {
     Node {
         dir: tempfile::tempdir().unwrap(),
         keychain: Arc::new(MemoryKeychain::default()),
-    }
-}
-
-async fn switch_on(shell: &Shell<Recorder>, character: u64, map: &UiMapId) {
-    let outcome = shell
-        .set_character_switch(CharacterId(character), map.clone(), true)
-        .await
-        .unwrap();
-    assert_eq!(outcome, SwitchOutcome::Switched);
-}
-
-async fn invite(shell: &Shell<Recorder>, map: &UiMapId) -> String {
-    let clipboard = FakeClipboard::default();
-    shell.watch_clipboard_every(clipboard.clone(), Duration::from_millis(10));
-    shell.copy_invite(map.clone()).await.unwrap();
-    let text = clipboard.0.lock().unwrap().clone();
-    text.expect("the invite is on the clipboard")
-}
-
-async fn eventually<F: Future<Output = bool>>(what: &str, mut check: impl FnMut() -> F) {
-    let deadline = tokio::time::Instant::now() + PATIENCE;
-    while !check().await {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "gave up waiting for {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -166,7 +75,7 @@ fn arrived(shell: &Shell<Recorder>, map: &UiMapId) -> bool {
 /// once, without waiting for the redial interval or a restart.
 async fn join_with(setup: &Setup, b: &Node, invite: String, character: u64) -> Shell<Recorder> {
     let shell = setup.open(b).await;
-    setup.log_in(&shell, character, "Joiner").await;
+    log_in_with_gate(&shell, &setup.sso, character, "Joiner").await;
     join(&shell, invite, character).await;
     shell
 }
@@ -199,7 +108,7 @@ const CEE: u64 = 2112000003;
 /// on the roster: the map's owner is named by it.
 async fn owned_map(setup: &Setup, a_node: &Node) -> (Shell<Recorder>, UiMapId) {
     let a = setup.open(a_node).await;
-    setup.log_in(&a, ARR, "Arr Glarks").await;
+    log_in_with_gate(&a, &setup.sso, ARR, "Arr Glarks").await;
     let map = a
         .create_gated_map(
             "Night Ops".into(),
@@ -212,10 +121,12 @@ async fn owned_map(setup: &Setup, a_node: &Node) -> (Shell<Recorder>, UiMapId) {
         .unwrap();
     switch_on(&a, ARR, &map).await;
     eventually("A to be named by ARR", || async {
-        acl_of(&a).is_some_and(|acl| {
-            acl.owner
-                .is_some_and(|o| o.characters == ["Arr Glarks".to_owned()])
-        })
+        acl_of(&a)
+            .is_some_and(|acl| {
+                acl.owner
+                    .is_some_and(|o| o.characters == ["Arr Glarks".to_owned()])
+            })
+            .then_some(())
     })
     .await;
     (a, map)
@@ -336,7 +247,9 @@ async fn the_owner_adds_characters_turns_the_acl_on_and_removes_one() {
         AclEditOutcome::Signed
     );
     eventually("A to show BEE by name", || async {
-        acl_of(&a).is_some_and(|acl| acl.characters.iter().all(|c| c.name.is_some()))
+        acl_of(&a)
+            .is_some_and(|acl| acl.characters.iter().all(|c| c.name.is_some()))
+            .then_some(())
     })
     .await;
     let acl = acl_of(&a).unwrap();
@@ -434,11 +347,14 @@ async fn a_member_sees_the_owner_and_the_acl_but_cannot_edit_it() {
     // Pushed, too: as the owner's binding and characters arrive.
     eventually("B to name the owner and show the ACL", || async {
         let pushed = b.sink().last::<ActiveMapPeers>();
-        pushed.and_then(|p| p.gate?.acl).is_some_and(|acl| {
-            acl.owner
-                .is_some_and(|o| o.characters == ["Arr Glarks".to_owned()] && !o.you)
-                && acl.characters.len() == 2
-        })
+        pushed
+            .and_then(|p| p.gate?.acl)
+            .is_some_and(|acl| {
+                acl.owner
+                    .is_some_and(|o| o.characters == ["Arr Glarks".to_owned()] && !o.you)
+                    && acl.characters.len() == 2
+            })
+            .then_some(())
     })
     .await;
     let acl = acl_of(&b).unwrap();

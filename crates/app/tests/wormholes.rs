@@ -1,61 +1,22 @@
 //! Wormholes on the map (#42): each connection's two wormholes with their
 //! hole-type details, reported state, and the estimate as absolute times.
 
-use std::any::Any;
+mod common;
+
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use common::{Recorder, offline_login};
 use polarized_app::topic::{
     ActiveMapView, ConnectionLine, ConnectionPick, EolStage, HoleTypeEnd, LeadsTo, MapView,
     MassState, ScanGroup, SignatureGroup, SignatureLine, Size, UiMapId, UnknownSystem, UtcMillis,
     WormholeLine,
 };
-use polarized_app::{ErrorKind, Login, Shell, Sink, UiEvent};
-use polarized_esi::fake::{MemoryKeychain, NoBrowser};
-use polarized_esi::{EsiConfig, SsoConfig};
+use polarized_app::{ErrorKind, Shell};
 
 const J123555: u32 = 31000709; // C2, statics E545 (to null) and N062 (to C5)
 const J105443: u32 = 31000007; // C1, static Z060
 const HOUR: i64 = 60 * 60 * 1000;
-
-/// Records every push, in order.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-            .collect()
-    }
-
-    fn clear(&self) {
-        self.0.lock().unwrap().clear();
-    }
-}
-
-fn offline_login() -> Login {
-    Login {
-        config: SsoConfig::eve("unused"),
-        esi: EsiConfig::eve(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(NoBrowser),
-    }
-}
 
 async fn open(dir: &Path) -> Shell<Recorder> {
     Shell::open(dir, Recorder::default(), offline_login())

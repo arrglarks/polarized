@@ -2,45 +2,19 @@
 //! 5-minute tick, and its freshness in the `installation` topic for the
 //! Network menu.
 
-use std::any::Any;
+mod common;
+
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use common::{Recorder, offline_login};
 use polarized_app::topic::{self, EveScoutState, FeedFailure, UtcMillis};
-use polarized_app::{Login, OpenOptions, Shell, Sink, UiEvent};
-use polarized_esi::fake::{MemoryKeychain, NoBrowser};
-use polarized_esi::{EsiConfig, SsoConfig};
+use polarized_app::{OpenOptions, Shell, Sink};
 use polarized_eve_scout::POLL_INTERVAL;
 use polarized_eve_scout::fake::{FakeAnswer, FakeEntry, FakeEveScout};
 
 /// J150625, a C4.
 const J150625: u32 = 31_001_827;
-
-/// Records every push, in order.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-            .collect()
-    }
-}
 
 /// An installation with one map, so it has a map with the import on and
 /// fetches (spec #131 §1.2).
@@ -51,12 +25,7 @@ async fn open(dir: &Path, fake: &FakeEveScout) -> Shell<Recorder> {
 }
 
 async fn open_bare(dir: &Path, fake: &FakeEveScout) -> Shell<Recorder> {
-    let login = Login {
-        config: SsoConfig::eve("unused"),
-        esi: EsiConfig::eve(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(NoBrowser),
-    };
+    let login = offline_login();
     let options = OpenOptions {
         eve_scout: fake.config(),
         ..OpenOptions::default()

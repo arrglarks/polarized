@@ -3,119 +3,25 @@
 //! merges them with our own. Installations share an in-memory network
 //! instead of Tor.
 
-use std::any::Any;
-use std::future::Future;
-use std::path::Path;
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use common::{Recorder, eventually, invite, offline_login, open_on_network, sso_login};
+use polarized_app::Shell;
 use polarized_app::topic::{
     ActiveMapView, CharacterId, CharacterStatus, OfflineCharacter, PresenceEntry, PresenceShown,
     ShipShown, UiMapId,
 };
-use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
-use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, NoBrowser};
-use polarized_esi::{EsiConfig, SsoConfig};
+use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_runtime::{Installation, MapName, MemoryNetwork};
-use tokio::sync::watch;
 
 const ARR: u64 = 2112625428;
 const BEE: u64 = 2112625429;
 const J123555: u32 = 31000709;
 const J105443: u32 = 31000007;
 const JITA: u32 = 30000142;
-
-/// Records every push, in order.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    /// How many times `E` was pushed.
-    fn count<E: UiEvent>(&self) -> usize {
-        let pushes = self.0.lock().unwrap();
-        pushes.iter().filter(|(name, _)| *name == E::NAME).count()
-    }
-}
-
-/// A clipboard shared between the test and the shell's clipboard thread.
-#[derive(Clone, Default)]
-struct FakeClipboard(Arc<Mutex<Option<String>>>);
-
-impl Clipboard for FakeClipboard {
-    fn read_text(&mut self) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-
-    fn write_text(&mut self, text: &str) -> Result<(), String> {
-        *self.0.lock().unwrap() = Some(text.to_owned());
-        Ok(())
-    }
-}
-
-/// One installation on the test network.
-async fn open(dir: &Path, network: &MemoryNetwork, login: Login) -> Shell<Recorder> {
-    let (_tor, status) = watch::channel(TorStatus::Ready);
-    let network = Network {
-        transport: Arc::new(network.transport()),
-        tor: status,
-    };
-    let options = OpenOptions {
-        network,
-        ..OpenOptions::default()
-    };
-    Shell::open_with(dir, Recorder::default(), login, options)
-        .await
-        .unwrap()
-}
-
-fn offline_login() -> Login {
-    Login {
-        config: SsoConfig::eve("unused"),
-        esi: EsiConfig::eve(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(NoBrowser),
-    }
-}
-
-fn sso_login(sso: &FakeSso) -> Login {
-    Login {
-        config: sso.config(),
-        esi: sso.esi_config(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: Arc::new(sso.browser()),
-    }
-}
-
-/// How long a test waits for something the in-memory network makes near
-/// instant.
-const PATIENCE: Duration = Duration::from_secs(20);
-
-/// Polls `check` until it returns `Some`.
-async fn eventually<T, F: Future<Output = Option<T>>>(
-    what: &str,
-    mut check: impl FnMut() -> F,
-) -> T {
-    let deadline = tokio::time::Instant::now() + PATIENCE;
-    loop {
-        if let Some(value) = check().await {
-            return value;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "gave up waiting for {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
 
 /// A (with the fake EVE) creates a map with homes J123555 and J105443, and
 /// B joins it.
@@ -134,16 +40,18 @@ impl Pair {
         let dir = tempfile::tempdir().unwrap();
         let network = MemoryNetwork::new();
         let sso = FakeSso::start().await;
-        let a = open(&dir.path().join("a"), &network, sso_login(&sso)).await;
-        let clipboard = FakeClipboard::default();
-        a.watch_clipboard_every(clipboard.clone(), Duration::from_millis(10));
+        let a = open_on_network(
+            &dir.path().join("a"),
+            &network,
+            sso_login(&sso, Arc::new(MemoryKeychain::default())),
+        )
+        .await;
         let map = a.create_map("Chain".into()).await.unwrap();
         a.add_home(map.clone(), J123555).await.unwrap();
         a.add_home(map.clone(), J105443).await.unwrap();
-        a.copy_invite(map.clone()).await.unwrap();
-        let invite = clipboard.0.lock().unwrap().clone().unwrap();
+        let invite = invite(&a, &map).await;
 
-        let b = open(&dir.path().join("b"), &network, offline_login()).await;
+        let b = open_on_network(&dir.path().join("b"), &network, offline_login()).await;
         b.join_map(invite).await.unwrap();
         Self {
             sso,
@@ -438,7 +346,7 @@ async fn a_peers_character_stays_offline_after_the_peer_has_gone_and_after_a_res
 
     // Only the roster outlives a restart: when B last saw it is forgotten.
     let network = MemoryNetwork::new();
-    let b = open(&pair._dir.path().join("b"), &network, offline_login()).await;
+    let b = open_on_network(&pair._dir.path().join("b"), &network, offline_login()).await;
     let presence = b.get_presence();
     assert_eq!(presence.characters, []);
     assert_eq!(
@@ -482,7 +390,7 @@ async fn a_change_to_the_roster_alone_doesnt_push_the_map_view() {
     .await;
     // Pushes are combined for 100 ms: let the last ones out.
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let views = || pair.b.sink().count::<ActiveMapView>();
+    let views = || pair.b.sink().all::<ActiveMapView>().len();
     let before = views();
 
     pair.log_in(ARR, "Arr Glarks", J123555).await;
@@ -520,7 +428,12 @@ async fn a_character_logged_in_already_switched_on_joins_the_roster_at_once() {
     installation.shutdown().await.unwrap();
 
     let sso = FakeSso::start().await;
-    let shell = open(dir.path(), &network, sso_login(&sso)).await;
+    let shell = open_on_network(
+        dir.path(),
+        &network,
+        sso_login(&sso, Arc::new(MemoryKeychain::default())),
+    )
+    .await;
     sso.set_character(ARR, FakeCharacter::in_space(J123555));
     sso.will_log_in(ARR, "Arr Glarks");
     shell.login_character().await.unwrap();

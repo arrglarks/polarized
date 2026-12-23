@@ -1,15 +1,18 @@
 //! Own characters on the map (#47): the `presence` topic, built from ESI
 //! polling, and the selected system following a character's jumps.
 
+mod common;
+
 use std::any::Any;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use common::sso_login;
 use polarized_app::topic::{
     self, CharacterId, FollowedCharacter, Notice, PresenceEntry, UiMapId, UtcMillis,
 };
-use polarized_app::{Login, Shell, Sink, UiEvent};
+use polarized_app::{Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
 const ARR: u64 = 2112625428;
@@ -70,12 +73,7 @@ impl Setup {
     }
 
     async fn open(&self, dir: &Path) -> Shell<Recorder> {
-        let login = Login {
-            config: self.sso.config(),
-            esi: self.sso.esi_config(),
-            keychain: self.keychain.clone(),
-            browser: Arc::new(self.sso.browser()),
-        };
+        let login = sso_login(&self.sso, self.keychain.clone());
         Shell::open(dir, Recorder::default(), login).await.unwrap()
     }
 

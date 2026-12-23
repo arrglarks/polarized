@@ -3,64 +3,24 @@
 //! menu names members by their characters on the roster. Two installations
 //! share an in-memory network, with a fake EVE SSO and ESI.
 
-use std::any::Any;
-use std::future::Future;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+mod common;
 
-use polarized_app::topic::{
-    ActiveMapPeers, CharacterId, LeaveOutcome, OwnershipControls, PolicyIds, RoleMember,
-    SwitchOutcome, UiMapId,
+use std::sync::Arc;
+
+use common::{
+    Recorder, eventually, invite, log_in_with_gate, open_on_network, sso_login, switch_on,
 };
-use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
+use polarized_app::Shell;
+use polarized_app::topic::{
+    ActiveMapPeers, LeaveOutcome, OwnershipControls, PolicyIds, RoleMember, UiMapId,
+};
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
 use polarized_runtime::MemoryNetwork;
-use tokio::sync::watch;
 
 const ARR: u64 = 2112625428;
 const BEE: u64 = 2112000001;
 
 const CORP: u32 = 109299958;
-
-const PATIENCE: Duration = Duration::from_secs(20);
-
-#[derive(Default)]
-struct Recorder(Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn last<E: UiEvent>(&self) -> Option<E> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
-    }
-}
-
-#[derive(Clone, Default)]
-struct FakeClipboard(Arc<Mutex<Option<String>>>);
-
-impl Clipboard for FakeClipboard {
-    fn read_text(&mut self) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-
-    fn write_text(&mut self, text: &str) -> Result<(), String> {
-        *self.0.lock().unwrap() = Some(text.to_owned());
-        Ok(())
-    }
-}
 
 struct Setup {
     sso: FakeSso,
@@ -79,40 +39,14 @@ impl Setup {
     }
 
     async fn open(&self, dir: &tempfile::TempDir) -> Shell<Recorder> {
-        let (_, tor) = watch::channel(TorStatus::Ready);
-        let options = OpenOptions {
-            network: Network {
-                transport: Arc::new(self.network.transport()),
-                tor,
-            },
-            ..OpenOptions::default()
-        };
-        let login = Login {
-            config: self.sso.config(),
-            esi: self.sso.esi_config(),
-            keychain: Arc::new(MemoryKeychain::default()),
-            browser: Arc::new(self.sso.browser()),
-        };
-        Shell::open_with(dir.path(), Recorder::default(), login, options)
-            .await
-            .unwrap()
-    }
-
-    /// Logs `character` in, with its gate login.
-    async fn log_in(&self, shell: &Shell<Recorder>, character: u64, name: &str) {
-        self.sso.will_log_in(character, name);
-        shell.login_character().await.unwrap();
-        self.sso.will_log_in(character, name);
-        shell
-            .gate_login_character(CharacterId(character))
-            .await
-            .unwrap();
+        let login = sso_login(&self.sso, Arc::new(MemoryKeychain::default()));
+        open_on_network(dir.path(), &self.network, login).await
     }
 
     /// A creates the gated map "Night Ops" with Arr Glarks switched on.
     async fn owner(&self, dir: &tempfile::TempDir) -> (Shell<Recorder>, UiMapId) {
         let a = self.open(dir).await;
-        self.log_in(&a, ARR, "Arr Glarks").await;
+        log_in_with_gate(&a, &self.sso, ARR, "Arr Glarks").await;
         let map = a
             .create_gated_map(
                 "Night Ops".into(),
@@ -136,42 +70,17 @@ impl Setup {
         map: &UiMapId,
     ) -> Shell<Recorder> {
         let b = self.open(dir).await;
-        self.log_in(&b, BEE, "Bee Joiner").await;
+        log_in_with_gate(&b, &self.sso, BEE, "Bee Joiner").await;
         b.join_map(invite(a, map).await).await.unwrap();
         b.confirm_shared_characters().await.unwrap();
         switch_on(&b, BEE, map).await;
         eventually("A to offer Bee Joiner as a manager", || async {
-            controls(a).is_some_and(|c| c.candidates.iter().any(|m| m.characters == ["Bee Joiner"]))
+            controls(a)
+                .is_some_and(|c| c.candidates.iter().any(|m| m.characters == ["Bee Joiner"]))
+                .then_some(())
         })
         .await;
         b
-    }
-}
-
-async fn switch_on(shell: &Shell<Recorder>, character: u64, map: &UiMapId) {
-    let outcome = shell
-        .set_character_switch(CharacterId(character), map.clone(), true)
-        .await
-        .unwrap();
-    assert_eq!(outcome, SwitchOutcome::Switched);
-}
-
-async fn invite(shell: &Shell<Recorder>, map: &UiMapId) -> String {
-    let clipboard = FakeClipboard::default();
-    shell.watch_clipboard_every(clipboard.clone(), Duration::from_millis(10));
-    shell.copy_invite(map.clone()).await.unwrap();
-    let text = clipboard.0.lock().unwrap().clone();
-    text.expect("the invite is on the clipboard")
-}
-
-async fn eventually<F: Future<Output = bool>>(what: &str, mut check: impl FnMut() -> F) {
-    let deadline = tokio::time::Instant::now() + PATIENCE;
-    while !check().await {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "gave up waiting for {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -217,6 +126,7 @@ async fn the_owner_makes_a_member_picked_by_its_characters_a_manager_and_removes
         b.get_active_map_peers()
             .ownership
             .is_some_and(|c| !c.is_owner && !c.frozen)
+            .then_some(())
     })
     .await;
     let member = b.get_active_map_peers().ownership.unwrap();
@@ -229,7 +139,10 @@ async fn the_owner_makes_a_member_picked_by_its_characters_a_manager_and_removes
     let acl = |shell: &Shell<Recorder>| shell.get_active_map_peers().gate.unwrap().acl.unwrap();
     assert_eq!(acl(&a).managers, None);
     eventually("B's ACL section to list the manager", || async {
-        acl(&b).managers.is_some_and(|m| m.len() == 1 && m[0].you)
+        acl(&b)
+            .managers
+            .is_some_and(|m| m.len() == 1 && m[0].you)
+            .then_some(())
     })
     .await;
     let refused = b.add_manager(map.clone(), bee.key.clone()).await;
@@ -263,7 +176,9 @@ async fn the_owner_hands_over_to_a_manager_who_makes_the_previous_owner_a_manage
 
     assert!(!controls(&a).unwrap().is_owner);
     eventually("B to own the map and offer to keep A on", || async {
-        controls(&b).is_some_and(|c| c.is_owner && c.previous_owner.is_some())
+        controls(&b)
+            .is_some_and(|c| c.is_owner && c.previous_owner.is_some())
+            .then_some(())
     })
     .await;
     let previous = controls(&b).unwrap().previous_owner.unwrap();
@@ -293,7 +208,9 @@ async fn the_new_owner_can_decline_to_keep_the_previous_owner_on() {
         .await
         .unwrap();
     eventually("B to offer to keep A on", || async {
-        controls(&b).is_some_and(|c| c.previous_owner.is_some())
+        controls(&b)
+            .is_some_and(|c| c.previous_owner.is_some())
+            .then_some(())
     })
     .await;
 
@@ -323,7 +240,9 @@ async fn a_forked_ownership_chain_freezes_owner_actions_on_every_peer() {
 
     for shell in [&a, &b] {
         eventually("the fork to show", || async {
-            controls(shell).is_some_and(|c| c.frozen && !c.is_owner)
+            controls(shell)
+                .is_some_and(|c| c.frozen && !c.is_owner)
+                .then_some(())
         })
         .await;
     }

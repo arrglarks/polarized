@@ -3,14 +3,17 @@
 //! gated map with no passing gate character switched on. Against a fake
 //! EVE-Scout, and a fake EVE SSO and ESI for gate characters.
 
+mod common;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use common::sso_login;
 use polarized_app::topic::{
     CharacterId, EveScoutImport, MapView, PolicyIds, SwitchOutcome, UiMapId, UtcMillis,
 };
-use polarized_app::{Login, OpenOptions, Shell, Sink, UiEvent};
+use polarized_app::{OpenOptions, Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
 use polarized_eve_scout::fake::{FakeAnswer, FakeEntry, FakeEveScout};
 
@@ -48,12 +51,7 @@ impl Setup {
     }
 
     async fn open(&self, dir: &Path) -> Shell<Quiet> {
-        let login = Login {
-            config: self.sso.config(),
-            esi: self.sso.esi_config(),
-            keychain: self.keychain.clone(),
-            browser: Arc::new(self.sso.browser()),
-        };
+        let login = sso_login(&self.sso, self.keychain.clone());
         let options = OpenOptions {
             eve_scout: self.eve_scout.config(),
             ..OpenOptions::default()
