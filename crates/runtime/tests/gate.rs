@@ -2470,6 +2470,34 @@ async fn a_recheck_says_nothing_of_a_peer_whose_last_token_lapsed_already() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_peer_whose_last_token_lapsed_is_refused_at_once_and_nothing_more_is_taken_from_it() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    // A's clock is ahead, so B's token lapses for A before A's does for B.
+    let ahead = Duration::from_secs(5 * 60);
+    let hourly = RecheckTiming::default();
+    let (a, map_a, b, map_b) = b_dialed_by_a(&network, &dirs, hourly, ahead).await;
+    let addr_b = address(&map_b).await;
+    let before = systems(&map_a).await;
+    let mut status_a = map_a.status();
+
+    // The `GateDrop` doesn't get out, so the session lives on.
+    b.esi.stop_tokens(BEE);
+    a.transport.stall_writes();
+    let lapsed = dropped_within(&mut status_a, TOKEN_LIFETIME).await;
+    assert!(lapsed.is_some());
+    assert_eq!(
+        refused(&map_a, &addr_b),
+        Some(RefusalReason::TheirCharactersRefused(GateReason::BadToken))
+    );
+    add_system(&map_b, 31000005).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(systems(&map_a).await, before);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_dropped_peer_that_switches_a_character_on_stays_dropped_for_the_first_reason() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();

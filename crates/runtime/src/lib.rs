@@ -119,6 +119,14 @@
 //! is dropped and forgotten (not redialed). A gated map from before has no
 //! owner key and keeps speaking v2.
 //!
+//! One module, `peer_characters`, decides which of a peer's characters
+//! pass, what is shown for each ([`Member::peer_gate_characters`]) and when
+//! the peer is dropped, from the handshake's check until the session has
+//! ended. The session and the map's network task hand it what happens (a
+//! token checked or lapsed, a re-check, a character switched off), and it
+//! tests the ACL in force each time. Whatever the reason for a drop, the
+//! network task carries it out in one place, and the first reason stands.
+//!
 //! The runtime decides which of this member's own characters may be on:
 //! [`Member::set_switch`] switches one on only if it is on the ACL, passes
 //! the access policy and has a gate login, or says why not
@@ -183,6 +191,7 @@ mod gate;
 mod member;
 mod network;
 mod offline;
+mod peer_characters;
 mod presence;
 mod roles;
 mod roster;
