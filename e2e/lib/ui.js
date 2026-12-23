@@ -173,7 +173,11 @@ export function card(browser, systemId) {
   return browser.$(`.svelte-flow__node[data-id="${systemId}"]`);
 }
 
-/** Waits for a card to show, and returns it. */
+/**
+ * Waits for a card to show, and returns it. After switching maps, wait for a
+ * system the map before doesn't have: that map's card would do too, and the
+ * lookup fails with a stale element if the switch removes it meanwhile (#469).
+ */
 export async function waitForCard(browser, systemId) {
   const found = await card(browser, systemId);
   await found.waitForDisplayed({ timeoutMsg: `system ${systemId} never showed on the map` });

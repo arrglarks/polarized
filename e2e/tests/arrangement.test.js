@@ -34,6 +34,7 @@ import {
 
 const JITA = 30000142;
 const AMARR = 30002187;
+const DODIXIE = 30002659;
 const J214534 = 31000100;
 
 const EDGE = "[role='separator'][aria-label='Resize panel']";
@@ -193,7 +194,8 @@ appTest("cards stay put as a panel on either side comes, goes and resizes", "pan
     const pan = await viewport(browser);
     await createMap(browser, "Second");
     await waitForSwitcher(browser, ["First", "Second"], "Second");
-    await addHome(browser, "Amarr", AMARR);
+    // Not Amarr, which First has too: see `waitForCard`.
+    await addHome(browser, "Dodixie", DODIXIE);
     for (let i = 0; i < 2; i++) {
       await switchTo(browser, "First");
       await waitForCard(browser, JITA);
@@ -202,7 +204,7 @@ appTest("cards stay put as a panel on either side comes, goes and resizes", "pan
       await stays("switching maps and back, with the panel open");
       assert.deepEqual(await viewport(browser), pan);
       await switchTo(browser, "Second");
-      await waitForCard(browser, AMARR);
+      await waitForCard(browser, DODIXIE);
     }
   });
 });
