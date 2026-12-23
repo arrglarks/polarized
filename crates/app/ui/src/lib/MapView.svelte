@@ -13,7 +13,6 @@
   import {
     commands,
     events,
-    type ConnectionLine,
     type EveScoutState,
     type MapView,
     type Presence,
@@ -44,11 +43,10 @@
   import GroupPathLine from "./GroupPath.svelte";
   import { unknownKey } from "./layout";
   import { setOpenConnection } from "./openConnection";
-  import { openAfterSwitch, stillOpen, type Replacement } from "./openPanel";
+  import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
   import { markHandled, shortcutFires } from "./shortcuts";
   import { placePresence } from "./presence";
-  import { Selection } from "./selection.svelte";
-  import { shownSystem, type Committable } from "./sidePanel";
+  import type { Committable } from "./sidePanel";
   import PresenceCounts from "./PresenceCounts.svelte";
   import { provideRemovalHost } from "./removal";
   import UndoToast from "./UndoToast.svelte";
@@ -142,24 +140,34 @@
   // One local 1 s tick drives every countdown on the map.
   onMount(useClock);
 
-  // The connection whose panel is open. Local: only systems are selected
-  // in Rust, since only they take pastes.
-  let openConnection = $state<string | null>(null);
-  // Set while its founding signature is switched, which replaces the
-  // connection (#397): its panel shows `line` until the new one is here.
-  let replacement = $state.raw<(Replacement & { line: ConnectionLine }) | null>(null);
-  const connectionLine = $derived(
-    view.connections.find((c) => c.id === openConnection) ??
-      (replacement?.from === openConnection ? replacement?.line : null) ??
-      null,
-  );
-  // Counts the panels opened. A panel that follows its connection to the
-  // one replacing it stays the same panel, so it keeps its focus.
-  let connectionPanels = $state(0);
+  // Which side panel is open. The rules for that are all in `OpenPanel`.
+  const openPanel = new OpenPanel({
+    view: () => view,
+    commit: async () => (await panel?.commit()) ?? true,
+    selectSystem: commands.selectSystem,
+    claimSignature: commands.claimSignature,
+    focusIn() {
+      const active = document.activeElement;
+      if (active === null || active === document.body) return "nowhere";
+      return holdsFocus(panelBox) ? "panel" : "elsewhere";
+    },
+    moveFocus: (to) => focusOnceShown(() => focusTarget(to)),
+    onError: (e) => onError(e),
+  });
+  const showing = $derived(openPanel.showing);
+  const selected = $derived(openPanel.selected);
+  // Kept apart from `showing`: a System panel that has just gone may still
+  // read its card.
+  const card = $derived(openPanel.card);
+  /** The panel drawn now. */
+  let panel = $state<Committable | null>(null);
+  let panelBox = $state<HTMLElement>();
 
-  // The unknown system whose panel is open, by `unknownKey`. Local too: it
-  // doesn't change the selected system, so pastes still go to its parent.
-  let openUnknown = $state<string | null>(null);
+  function focusTarget(to: FocusTarget): HTMLElement | null {
+    if (to.to === "heading") return panelBox?.querySelector<HTMLElement>("aside h2") ?? canvas();
+    if (to.to === "unknown") return cardElement(unknownNodeId(to.unknown));
+    return cardElement(String(to.id)) ?? (to.orCanvas ? canvas() : null);
+  }
 
   // The keys of the unknown systems expired by now (spec #100 §2), sorted.
   // Replaced only when the set changes, so the map is laid out again only
@@ -169,47 +177,10 @@
     const next = expiredKeys(view.unknowns, clock.now);
     if (!sameKeys(untrack(() => expired), next)) expired = next;
   });
-  // An open unknown system's panel closes once it expires.
-  const unknown = $derived(
-    view.unknowns.find(
-      (u) => unknownKey(u) === openUnknown && !expired.includes(unknownKey(u)),
-    ) ?? null,
-  );
+  // Before the DOM update, while a panel about to go still shows whether it
+  // holds focus.
+  $effect.pre(() => openPanel.viewChanged(expired));
 
-  // A panel closes for good once its item leaves the view: removed,
-  // claimed or expired. If undo or a peer brings it back, its panel stays
-  // closed until it's opened again (#297). Writes only to clear, so each
-  // effect settles after one more run.
-  $effect(() => {
-    const kept = openAfterSwitch(
-      openConnection,
-      view.connections.map((c) => c.id),
-      replacement,
-    );
-    if (kept !== openConnection) openConnection = kept;
-  });
-  $effect(() => {
-    const kept = stillOpen(
-      openUnknown,
-      view.unknowns.map(unknownKey).filter((key) => !expired.includes(key)),
-    );
-    if (kept !== openUnknown) openUnknown = kept;
-  });
-  // When a claim (or expiry) takes the open unknown system away, its panel
-  // goes, maybe with focus in it: focus goes to the card of the system
-  // its signature is in, or else the canvas (spec #316 §19.3). Before the
-  // DOM update, while the panel still shows whether it holds focus.
-  let shownUnknown: number | null = null;
-  $effect.pre(() => {
-    const was = shownUnknown;
-    shownUnknown = unknown?.system ?? null;
-    if (unknown !== null || was === null || untrack(() => openUnknown) === null) return;
-    if (!holdsFocus(panelBox)) return;
-    focusOnceShown(() => cardElement(String(was)) ?? canvas());
-  });
-
-  const selection = new Selection(() => view);
-  const selected = $derived(selection.current);
   let nodes = $state.raw<MapNode[]>([]);
   let edges = $state.raw<MapEdge[]>([]);
 
@@ -231,112 +202,36 @@
   let outline = $state<Outline | null>(null);
   // A row that goes with its panel takes its outline along: a removed
   // element hears no blur or mouseleave.
+  const openLine = $derived(showing?.kind === "connection" ? showing.line.id : null);
+  const cardId = $derived(card?.id ?? null);
   $effect(() => {
-    void openConnection;
-    void shown;
+    void openLine;
+    void cardId;
     outline = null;
   });
 
-  /** Opens a connection's panel once a field being edited in the open one
-   * has committed. Focus stays where it is (rule 34). */
-  async function openConnectionPanel(id: string) {
-    if (!(await panelSettled())) return;
-    openUnknown = null;
-    if (id !== openConnection) connectionPanels++;
-    openConnection = id;
-  }
-
-  /** Claims `sigId` for the open connection's end in `systemId`. On its
-   * founding side that replaces the connection, and its panel follows. */
-  async function claimOnOpen(systemId: number, sigId: string | null) {
-    const line = connectionLine;
-    if (line === null) return;
-    const asked = { from: line.id, to: null, line };
-    replacement = asked;
-    let to: string | null = null;
-    try {
-      to = await commands.claimSignature(view.map_id, line.id, systemId, sigId);
-    } finally {
-      // A later pick has its own.
-      if (replacement === asked) replacement = to === null ? null : { ...asked, to };
-    }
-  }
-
-  /** The open System panel's heading, else the canvas: where focus goes
-   * when a Connection panel gives way to it (rule 34). */
-  function panelHeading(): HTMLElement | null {
-    return panelBox?.querySelector<HTMLElement>("aside h2") ?? canvas();
-  }
-
-  /** "In X" in a Connection panel: selects X, focus on its panel's heading
-   * (rule 34). */
-  async function followConnection(systemId: number) {
-    const moveFocus = panelHoldsFocus();
-    if (!(await select(systemId)) || !moveFocus) return;
-    focusOnceShown(panelHeading);
-  }
   // A connection's label opens it too, wherever on its line it sits.
-  setOpenConnection(openConnectionPanel);
+  setOpenConnection((id) => openPanel.openConnection(id));
 
-  // The open side panel, and whether a field in the System panel is being
-  // edited. A field being edited commits before its panel closes or swaps
-  // (rule 5), and a jump's swap waits for it (rule 6).
-  let panel = $state<Committable | null>(null);
-  let panelEditing = $state(false);
-  let panelBox = $state<HTMLElement>();
-
-  // The system whose panel shows: the selected one, held while a field in
-  // its panel is being edited.
-  // svelte-ignore state_referenced_locally
-  let shown = $state<number | null>(view.selected);
-  $effect(() => {
-    const next = shownSystem({
-      shown: untrack(() => shown),
-      selected,
-      editing: panelEditing,
-      present: view.systems.map((s) => s.id),
-    });
-    if (next !== untrack(() => shown)) shown = next;
-  });
-
-  const selectedCard = $derived(
-    view.systems.find((s) => s.id === shown) ?? null,
-  );
   // An Unpin or Remove home that takes the system off the view closes its
   // panel; focus then goes to the canvas, not to the page (rule 21).
   const panelFallback = new FocusFallback();
   $effect(() => {
-    void selectedCard;
+    void card;
     panelFallback.settle();
   });
 
-  /** Commits a field being edited in the open panel. Whether the panel may
-   * close or swap: a failed commit keeps it, with what you typed. */
-  async function panelSettled(): Promise<boolean> {
-    return (await panel?.commit()) ?? true;
-  }
-
-  /** Whether focus is in the side panel, or has fallen to `body` (as a
-   * pointer press on a button in WebKit leaves it), so closing the panel
-   * should move it on (rule 21). */
-  function panelHoldsFocus(): boolean {
-    const active = document.activeElement;
-    return active === null || active === document.body || holdsFocus(panelBox);
-  }
+  const openGhost = $derived(
+    showing?.kind === "unknown" ? unknownKey(showing.unknown) : null,
+  );
 
   // Lay the whole map out again on every push, and when an unknown system
-  // expires. Reads `view`, `selected`, `openUnknown` and `expired`, writes
+  // expires. Reads `view`, `selected`, `openGhost` and `expired`, writes
   // `nodes` and `edges`, so the writes and the clock are untracked.
   $effect(() => {
     void expired;
     const now = untrack(() => clock.now);
-    const laid = flowGraph(
-      fold.view,
-      selected,
-      unknown ? openUnknown : null,
-      now,
-      fold.groups,
-    );
+    const laid = flowGraph(fold.view, selected, openGhost, now, fold.groups);
     const graph = withImports(laid.nodes, laid.edges, selected);
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
@@ -363,10 +258,6 @@
       nodes = withCharacters(nodes, onCards);
     });
   });
-
-  const hasPanel = $derived(
-    selectedCard !== null || connectionLine !== null || unknown !== null,
-  );
 
   // The side panel's width: the user's choice, clamped so a smaller window
   // still leaves the canvas its room.
@@ -441,81 +332,26 @@
     nameOf,
     onError: (e) => onError(e),
     panel: () => panelBox?.querySelector<HTMLElement>("aside h2[tabindex]") ?? null,
-    card: () => (shown === null ? null : cardElement(String(shown))),
+    card: () => (card ? cardElement(String(card.id)) : null),
   });
 
   function nameOf(systemId: number): string {
     return view.systems.find((s) => s.id === systemId)?.name ?? String(systemId);
   }
 
-  /** Selects a system, or none, once a field being edited in the open
-   * panel has committed. Whether it did. */
-  async function select(systemId: number | null): Promise<boolean> {
-    if (!(await panelSettled())) return false;
-    openConnection = null;
-    openUnknown = null;
-    shown = systemId;
-    // Read now: the command may be sent only after an earlier one's answer.
-    const mapId = view.map_id;
-    try {
-      await selection.pick(systemId, () => commands.selectSystem(mapId, systemId));
-    } catch (e) {
-      onError(e);
-    }
-    return true;
-  }
-
   /** What a click on a card, or Enter or Space on it, does. */
-  async function openCard(node: MapNode) {
-    if (node.type === "deadEnds") {
-      unfold((node as GroupNode).data.group.hub);
-    } else if (node.type === "unknown") {
-      if (!(await panelSettled())) return;
-      openConnection = null;
-      openUnknown = unknownKey((node as UnknownNode).data.unknown);
-    } else {
-      select(Number(node.id));
-    }
+  function openCard(node: MapNode) {
+    if (node.type === "deadEnds") unfold((node as GroupNode).data.group.hub);
+    else if (node.type === "unknown") openPanel.openUnknown((node as UnknownNode).data.unknown);
+    else openPanel.select(Number(node.id));
   }
 
-  /** The System panel's × or Esc: deselects, and focus goes to its card. */
-  async function closeSystemPanel() {
-    const id = shown;
-    const moveFocus = panelHoldsFocus();
-    if (!(await select(null)) || id === null || !moveFocus) return;
-    focusOnceShown(() => cardElement(String(id)));
-  }
-
-  /** The Connection panel's × or Esc: its system's panel comes back, with
-   * the selection kept, and focus goes to its heading, or else to the
-   * canvas (rule 34). */
-  async function closeConnectionPanel() {
-    const moveFocus = panelHoldsFocus();
-    if (!(await panelSettled())) return;
-    openConnection = null;
-    if (moveFocus) focusOnceShown(panelHeading);
-  }
-
-  /** The Unknown panel's × or Esc: focus goes to its ghost card. */
-  async function closeUnknownPanel() {
-    const ghost = unknown && unknownNodeId(unknown);
-    const moveFocus = panelHoldsFocus();
-    if (!(await panelSettled())) return;
-    openUnknown = null;
-    if (ghost && moveFocus) focusOnceShown(() => cardElement(ghost));
-  }
-
-  /** Closes `node`'s own panel, if it is open. Whether it was. */
+  /** Closes `node`'s own panel, if it is showing. Whether it was. */
   function closeCard(node: MapNode): boolean {
-    if (node.type === "unknown") {
-      if (openUnknown !== unknownKey((node as UnknownNode).data.unknown)) return false;
-      closeUnknownPanel();
-      return true;
-    }
-    if (node.type !== "system" || Number(node.id) !== shown) return false;
-    if (selectedCard === null || connectionLine !== null || unknown !== null) return false;
-    closeSystemPanel();
-    return true;
+    if (node.type === "deadEnds") return false;
+    return openPanel.closeOwn(
+      node.type === "unknown" ? (node as UnknownNode).data.unknown : Number(node.id),
+    );
   }
 
   /**
@@ -572,7 +408,7 @@
 
 <div
   class="map-view"
-  class:with-panel={hasPanel}
+  class:with-panel={showing !== null}
   bind:clientWidth={mapWidth}
   style:--panel-width="{panelWidth}px"
 >
@@ -649,9 +485,9 @@
           multiSelectionKey={null}
           proOptions={{ hideAttribution: true }}
           onnodeclick={({ node }) => openCard(node as MapNode)}
-          onpaneclick={() => select(null)}
+          onpaneclick={() => openPanel.select(null)}
           onedgeclick={({ edge }) => {
-            if (edge.type === "connection") openConnectionPanel(edge.id);
+            if (edge.type === "connection") openPanel.openConnection(edge.id);
           }}
         >
           <Background gap={24} />
@@ -663,7 +499,7 @@
     {/if}
   </div>
 
-  {#if hasPanel}
+  {#if showing}
   <div class="panel" bind:this={panelBox}>
   <!-- A focusable separator is a widget (WAI-ARIA window splitter). -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -684,44 +520,44 @@
     onkeydown={resizeByKey}
     ondblclick={() => setWidth(DEFAULT_WIDTH, true)}
   ></div>
-  {#if connectionLine}
-    {#key connectionPanels}
+  {#if showing.kind === "connection"}
+    {#key showing.opening}
       <ConnectionPanel
         mapId={view.map_id}
-        line={connectionLine}
+        line={showing.line}
         sizes={view.sizes}
         {eveScout}
         {nameOf}
-        onClaim={claimOnOpen}
-        onSelectSystem={followConnection}
-        onClose={closeConnectionPanel}
+        onClaim={(system, sigId) => openPanel.claimOnOpen(system, sigId)}
+        onSelectSystem={(system) => openPanel.followConnection(system)}
+        onClose={() => openPanel.close()}
         {onError}
         bind:this={panel}
       />
     {/key}
-  {:else if unknown}
-    {#key openUnknown}
+  {:else if showing.kind === "unknown"}
+    {#key openGhost}
       <UnknownPanel
         mapId={view.map_id}
-        {unknown}
+        unknown={showing.unknown}
         classes={view.classes}
         sizes={view.sizes}
-        systemName={nameOf(unknown.system)}
-        onSelectSystem={() => select(unknown.system)}
-        onClose={closeUnknownPanel}
+        systemName={nameOf(showing.unknown.system)}
+        onSelectSystem={() => openPanel.select(showing.unknown.system)}
+        onClose={() => openPanel.close()}
         {onError}
         bind:this={panel}
       />
     {/key}
-  {:else if selectedCard}
-    {#key selectedCard.id}
+  {:else if card}
+    {#key card.id}
       <SystemPanel
         mapId={view.map_id}
-        card={selectedCard}
-        onClose={closeSystemPanel}
+        {card}
+        onClose={() => openPanel.close()}
         {onError}
         onOutline={(o) => (outline = o)}
-        bind:editing={panelEditing}
+        bind:editing={openPanel.editing}
         bind:this={panel}
         fallback={panelFallback}
       />

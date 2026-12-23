@@ -16,27 +16,6 @@ export function closesPanel(event: KeyPress): boolean {
   return !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey);
 }
 
-/**
- * The system whose panel shows. It is the selected one, except while a
- * field in the shown panel is being edited: a jump moves the selection at
- * once, but the panel waits to swap until the edit commits or is cancelled
- * (rule 6). A panel whose system has left the view holds nothing.
- */
-export function shownSystem({
-  shown,
-  selected,
-  editing,
-  present,
-}: {
-  shown: number | null;
-  selected: number | null;
-  editing: boolean;
-  present: readonly number[];
-}): number | null {
-  const holds = editing && shown !== null && present.includes(shown);
-  return holds ? shown : selected;
-}
-
 /** A side panel, as its map view holds it. */
 export interface Committable {
   /** Commits a field being edited in it; whether nothing uncommitted is left. */
