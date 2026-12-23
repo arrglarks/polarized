@@ -30,11 +30,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
 use polarized_core::{AccessPolicy, RoleSnapshots};
-use polarized_net::{BoxFuture, GateReason, GateStep, MAX_GATE_TOKEN_BYTES};
+use polarized_net::{BoxFuture, GateReason, GateStep, MAX_GATE_CHARACTERS, MAX_GATE_TOKEN_BYTES};
 use polarized_store::StoreError;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -47,6 +47,11 @@ use crate::affiliation::{
 /// How long checking a peer's tokens may take before the peer counts as
 /// `Unverifiable`, well within the handshake's 30 s.
 pub(crate) const GATE_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How many of a peer's gate tokens a session checks at once: for each
+/// character, its current token, and an older one from before the peer
+/// switched it off and on again, whose check still runs (#451).
+pub(crate) const MAX_GATE_CHECKS: usize = 2 * MAX_GATE_CHARACTERS;
 
 /// How long getting this member's own gate tokens may take.
 pub(crate) const GATE_TOKENS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -543,6 +548,7 @@ impl PeerGate {
             passing: self.passing,
             lapses,
             retries: BTreeMap::new(),
+            forgotten_during_checks: Vec::new(),
         };
         (theirs, own)
     }
@@ -636,7 +642,14 @@ pub(crate) struct TheirCharacters {
     /// Characters whose first check came out `Unverifiable` (ESI couldn't
     /// be reached), with their last token and when it is checked again.
     retries: BTreeMap<u64, (String, Instant)>,
+    /// For each check still running or not applied yet, the characters
+    /// switched off since it started.
+    forgotten_during_checks: Vec<Weak<ForgottenDuringCheck>>,
 }
+
+/// The characters a peer switched off since a check started: the check has
+/// no effect on them (#451).
+type ForgottenDuringCheck = std::sync::Mutex<BTreeSet<u64>>;
 
 /// What became of a peer's gate characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -669,10 +682,17 @@ impl TheirCharacters {
         (self.remove(&lapsed), lapsed)
     }
 
-    /// The peer switched `character_id` off. With none passing before
-    /// either, that is still `NonePass`: a dropped peer's session needn't
-    /// wait for its `GateDrop` to be written.
+    /// The peer switched `character_id` off. A check of it that has already
+    /// started won't have any effect.
+    ///
+    /// With none passing before either, that is still `NonePass`: a dropped
+    /// peer's session needn't wait for its `GateDrop` to be written.
     pub fn forget(&mut self, character_id: u64) -> Change {
+        for forgotten in &self.forgotten_during_checks {
+            if let Some(forgotten) = forgotten.upgrade() {
+                lock(&forgotten).insert(character_id);
+            }
+        }
         self.retries.remove(&character_id);
         match self.remove(&[character_id]) {
             Change::None if lock(&self.passing).is_empty() => Change::NonePass,
@@ -730,9 +750,14 @@ impl TheirCharacters {
     /// A character not passing already is looked up (at once, not at the
     /// next re-check).
     pub fn check_token(
-        &self,
+        &mut self,
         token: String,
     ) -> impl std::future::Future<Output = Option<TokenChecked>> + Send + 'static {
+        let forgotten = Arc::new(ForgottenDuringCheck::default());
+        self.forgotten_during_checks
+            .retain(|check| check.strong_count() > 0);
+        self.forgotten_during_checks
+            .push(Arc::downgrade(&forgotten));
         let checker = self.checker.clone();
         let map = self.map.clone();
         let passing = self.passing.clone();
@@ -740,28 +765,19 @@ impl TheirCharacters {
             let verified = checker.check(&token).await.ok()?;
             let id = verified.character_id;
             let lapses = map.instant_of(verified.expires_at + GATE_TOKEN_SKEW);
-            if !map.admits(id) {
-                return Some(TokenChecked {
-                    id,
-                    token,
-                    lapses,
-                    checked: Some(not_admitted()),
-                });
-            }
-            if lock(&passing).contains(&id) {
-                return Some(TokenChecked {
-                    id,
-                    token,
-                    lapses,
-                    checked: None,
-                });
-            }
-            let checked = map.check(&[id]).await.ok()?;
+            let checked = if !map.admits(id) {
+                Some(not_admitted())
+            } else if lock(&passing).contains(&id) {
+                None
+            } else {
+                Some(*map.check(&[id]).await.ok()?.get(&id)?)
+            };
             Some(TokenChecked {
                 id,
                 token,
                 lapses,
-                checked: Some(*checked.get(&id)?),
+                checked,
+                forgotten,
             })
         };
         async move {
@@ -781,18 +797,24 @@ impl TheirCharacters {
     /// the retry interval later (see [`due_retries`](Self::due_retries)),
     /// as a re-check would be, not only when its token is renewed.
     ///
-    /// Once none of the peer's characters pass, it has been dropped, so no
-    /// other passes any more until its session has ended.
+    /// The check of a character switched off since it started changes
+    /// nothing. Once none of the peer's characters pass, it has been
+    /// dropped, so no other passes any more until its session has ended.
     ///
     /// Also returns the check of a character it looked up, to be shown:
-    /// pass or fail, but not one that would pass after the drop.
+    /// pass or fail, but not one that would pass after the drop, or of a
+    /// character switched off meanwhile.
     pub fn apply(&mut self, token: TokenChecked) -> (Change, Option<(u64, Checked)>) {
         let TokenChecked {
             id,
             token,
             lapses,
             checked,
+            forgotten,
         } = token;
+        if lock(&forgotten).contains(&id) {
+            return (Change::None, None);
+        }
         self.retries.remove(&id);
         let looked_up = checked.map(|c| (id, c));
         if let Some(c) = checked.filter(|c| c.verdict != Verdict::Passes) {
@@ -837,6 +859,7 @@ pub(crate) struct TokenChecked {
     lapses: Instant,
     /// The character's check, if it wasn't passing already.
     checked: Option<Checked>,
+    forgotten: Arc<ForgottenDuringCheck>,
 }
 
 /// This member's gate characters, as a live session in a gated map shows

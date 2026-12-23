@@ -15,8 +15,8 @@ use std::time::Duration;
 use polarized_core::{MapId, RoleSnapshots};
 use polarized_net::{
     Accepted, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper, HANDSHAKE_TIMEOUT,
-    HandshakeError, MAX_GATE_CHARACTERS, MapSecret, Membership, OnionAddr, PeerMsg,
-    PresenceSnapshot, Refusal, Transport, write_msg,
+    HandshakeError, MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal,
+    Transport, write_msg,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -26,8 +26,8 @@ use tokio::time::Instant;
 use crate::affiliation::{Checked, Verdict};
 use crate::dropped::{self, Contact};
 use crate::gate::{
-    Change, LastCheck, MapGate, Outgoing, OwnCharacters, Passing, PeerGate, Rechecked,
-    TheirCharacters, TokenChecked, recheck_peer,
+    Change, LastCheck, MAX_GATE_CHECKS, MapGate, Outgoing, OwnCharacters, Passing, PeerGate,
+    Rechecked, TheirCharacters, TokenChecked, recheck_peer,
 };
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
 use crate::presence::{
@@ -970,7 +970,7 @@ async fn session(
                 () = sleep_until(retry) => {
                     let theirs = theirs.as_mut().expect("only gated sessions retry");
                     for token in theirs.due_retries() {
-                        if checking.len() < MAX_GATE_CHARACTERS {
+                        if checking.len() < MAX_GATE_CHECKS {
                             checking.spawn(theirs.check_token(token));
                         }
                     }
@@ -1039,10 +1039,9 @@ async fn session(
                     Change::None
                 }
                 Ok(PeerMsg::GateToken { token }) if gated => {
-                    let theirs = theirs.as_ref().expect("gated");
-                    // A peer has at most one token per character in flight;
-                    // any more are left unchecked.
-                    if checking.len() < MAX_GATE_CHARACTERS {
+                    let theirs = theirs.as_mut().expect("gated");
+                    // Any more are left unchecked, until they are renewed.
+                    if checking.len() < MAX_GATE_CHECKS {
                         checking.spawn(theirs.check_token(token));
                     }
                     Change::None
