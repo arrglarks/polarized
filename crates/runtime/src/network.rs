@@ -815,6 +815,15 @@ async fn say_goodbye(peers: &mut BTreeMap<OnionAddr, Peer>, tasks: &mut JoinSet<
     }
 }
 
+/// Waits until one of `characters`' tokens is due to be checked again;
+/// never, in an ungated map.
+async fn retry_due(characters: Option<&PeerCharacters>) {
+    match characters {
+        Some(characters) => characters.retry_due().await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn sleep_until(at: Option<Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
@@ -952,10 +961,9 @@ async fn session(
         loop {
             let characters = theirs.as_ref().map(|theirs| &theirs.characters);
             let lapse = characters.and_then(PeerCharacters::next_lapse);
-            let retry = characters.and_then(PeerCharacters::next_retry);
             let msg = tokio::select! {
                 msg = reader.read() => msg,
-                () = sleep_until(retry) => {
+                () = retry_due(characters) => {
                     let theirs = theirs.as_ref().expect("only gated sessions retry");
                     for token in theirs.characters.due_retries() {
                         if checking.len() < MAX_GATE_CHECKS {
