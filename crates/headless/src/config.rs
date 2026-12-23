@@ -1,16 +1,21 @@
 //! What every part of the always-on member needs to know: where its
-//! installation's data is, and where EVE SSO and ESI are.
+//! installation's data is, where EVE SSO and ESI are, and how often its
+//! gated maps re-check their characters.
 
 use std::path::{Path, PathBuf};
 
+use polarized_runtime::RecheckTiming;
+
 use crate::gate::Eve;
 
-/// The installation's data directory, and where EVE SSO and ESI are for
-/// its gate characters.
+/// The installation's data directory, where EVE SSO and ESI are for its
+/// gate characters, and how often its gated maps re-check.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub data_dir: PathBuf,
     pub eve: Eve,
+    /// [`RecheckTiming::Standard`] unless a test sets it otherwise.
+    pub recheck: RecheckTiming,
 }
 
 impl Config {
@@ -18,6 +23,7 @@ impl Config {
         Self {
             data_dir: data_dir.into(),
             eve,
+            recheck: RecheckTiming::Standard,
         }
     }
 

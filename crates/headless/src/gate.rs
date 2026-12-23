@@ -80,9 +80,13 @@ pub async fn open(
     config: &Config,
     transport: impl Transport,
 ) -> Result<(Installation, Gate), OpenError> {
-    let Config { data_dir, eve } = config;
+    let Config {
+        data_dir,
+        eve,
+        recheck,
+    } = config;
     let poller = Arc::new(Poller::new(eve.esi.clone()));
-    let (services, slot) = EsiGate::new(&eve.sso, poller.clone(), RecheckTiming::Standard);
+    let (services, slot) = EsiGate::new(&eve.sso, poller.clone(), *recheck);
     let installation = Installation::open_with_gate(data_dir, transport, Logged(services)).await?;
     let characters = slot.fill(
         eve.sso.clone(),
