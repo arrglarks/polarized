@@ -1,10 +1,13 @@
 <script lang="ts">
   // The top bar's Settings panel (#265): preferences of this installation
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
-  // share is in the Map menu. Text size applies and is kept at once. The
-  // About dialog opens from here too (#367).
+  // share is in the Map menu. Text size, and how the main view is arranged
+  // (#447), apply and are kept at once. The About dialog opens from here too
+  // (#367).
+  import { notificationCorner, panelSide, treeDirection } from "./arrangement";
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import MenuPanel from "./MenuPanel.svelte";
+  import SettingChoice from "./SettingChoice.svelte";
   import {
     applyTextSize,
     DEFAULT_TEXT_SIZE,
@@ -97,6 +100,9 @@
           <button class="reset" onclick={reset}>Reset to {DEFAULT_TEXT_SIZE}%</button>
         {/if}
       </div>
+      <SettingChoice choice={panelSide} />
+      <SettingChoice choice={notificationCorner} />
+      <SettingChoice choice={treeDirection} />
       <button class="about" onclick={() => openAbout(close)}>About Polarized…</button>
     </MenuPanel>
   {/snippet}

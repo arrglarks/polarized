@@ -1,7 +1,7 @@
 // The window's notices: problems, and good news that goes by itself. One
-// list for the whole window, so `Notices` can be drawn where it fits: above
-// the undo toast at the bottom of the map area, beside the panel (spec #316
-// §1.8), or at the bottom of the window when no map shows.
+// list for the whole window, so `Notices` can be drawn where it fits: next to
+// the undo toast in a corner of the map area, beside the panel (spec #316
+// §1.8, #447), or in that corner of the window when no map shows.
 
 import { events, type Notice } from "./bindings";
 import { noticeText } from "./paste";

@@ -243,5 +243,9 @@ Every character that has been switched on in a map, with the member it belongs t
 _Avoid_: Member list, character list, offline list
 
 **Layout**:
-Where each system sits in the map view. It is worked out automatically from the map, comes out the same for every member, and is never part of the map.
+Where each system sits in the map view. It is worked out automatically from the map, comes out the same for every member with the same **tree direction**, and is never part of the map.
 _Avoid_: Positions (when meaning something members set or share)
+
+**Tree direction**:
+The way chains grow from their home in the map view: left to right, or top to bottom. It is a setting.
+_Avoid_: Horizontal, vertical (ambiguous: they could mean how chains grow or how siblings stack)

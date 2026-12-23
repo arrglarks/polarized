@@ -11,16 +11,21 @@ import {
   card,
   clickConnection,
   createMap,
+  cutOff,
   fitView,
+  gear,
   ghost,
   networkButton,
   openCharacters,
   openMapMenu,
   openNetwork,
+  openSettings,
   pressesLikeMacWebKit,
   pressMapButton,
   resetPanelWidth,
+  restoringSettings,
   searchAndPick,
+  setTextSize,
   waitForCard,
   waitForGhosts,
   waitForSwitcher,
@@ -29,46 +34,13 @@ import {
 const JITA = 30000142;
 const AMARR = 30002187;
 
-function gear(browser) {
-  return browser.$("button[aria-label='Open settings']");
-}
-
-async function openSettings(browser) {
-  const button = await gear(browser);
-  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
-  const panel = await browser.$(".settings-panel");
-  await panel.waitForDisplayed();
-  return panel;
-}
-
-/** Presses − or + until text size reads `percent`, and closes Settings. */
-async function setTextSize(browser, percent) {
-  const panel = await openSettings(browser);
-  const shown = async () => Number.parseInt(await (await panel.$("output")).getText(), 10);
-  while ((await shown()) !== percent) {
-    const label = (await shown()) < percent ? "Increase text size" : "Decrease text size";
-    await (await panel.$(`button[aria-label='${label}']`)).click();
-  }
-  await (await gear(browser)).click();
-}
-
 /** The font size in px of the first element `selector` matches. */
 function fontSize(browser, selector) {
   return browser.execute((s) => Number.parseFloat(getComputedStyle(document.querySelector(s)).fontSize), selector);
 }
 
-/** Runs `body`, then puts text size back: tests share what is saved. */
-async function restoringTextSize(app, body) {
-  try {
-    await body();
-  } finally {
-    await app.browser?.execute(() => localStorage.removeItem("polarized.textSize")).catch(() => {});
-    await app.browser?.pause(1000);
-  }
-}
-
 appTest("text size steps from 50% to 200%, and is kept", "text-size", async (app, browser) => {
-  await restoringTextSize(app, async () => {
+  await restoringSettings(app, async () => {
     await createMap(browser, "Home chain");
     await addHome(browser, "Jita", JITA);
     const CARD = ".svelte-flow__node .card";
@@ -152,63 +124,8 @@ appTest("text size steps from 50% to 200%, and is kept", "text-size", async (app
   });
 });
 
-/**
- * What can't be seen or reached: anything outside the map canvas that runs
- * past the window, or past a box that cuts it off without scrolling to it.
- * Nothing should need scrolling sideways. The map switcher may shorten its
- * name, and a field its text.
- */
-function cutOff(browser) {
-  return browser.execute(() => {
-    const problems = [];
-    const page = document.documentElement;
-    if (page.scrollHeight > innerHeight) problems.push(`the page is ${page.scrollHeight} high in ${innerHeight}`);
-    if (page.scrollWidth > innerWidth) problems.push(`the page is ${page.scrollWidth} wide in ${innerWidth}`);
-    const name = (el) => {
-      const label = el.getAttribute("aria-label") ?? el.textContent.trim().replace(/\s+/g, " ").slice(0, 40);
-      return `<${el.tagName.toLowerCase()} class="${el.getAttribute("class") ?? ""}"> ${label}`;
-    };
-    const modal = document.querySelector("dialog[open]");
-    for (const el of (modal ?? document.querySelector(".shell")).querySelectorAll("*")) {
-      if (el.closest(".svelte-flow, .visually-hidden, .resize, .switcher, option, svg *")) continue;
-      const r = el.getBoundingClientRect();
-      const style = getComputedStyle(el);
-      if (/auto|scroll/.test(style.overflowX) && !el.matches("input, textarea") && el.scrollWidth > el.clientWidth) {
-        problems.push(`${name(el)}: scrolls sideways, ${el.scrollWidth} wide in ${el.clientWidth}`);
-      }
-      if (r.width === 0 || r.height === 0 || style.visibility === "hidden") continue;
-      let [left, right, top, bottom] = [0, innerWidth, 0, innerHeight];
-      let scrolls = false;
-      for (let box = el.parentElement; box; box = box.parentElement) {
-        const { overflowX, overflowY } = getComputedStyle(box);
-        if (overflowX === "visible" && overflowY === "visible") continue;
-        const b = box.getBoundingClientRect();
-        left = Math.max(left, b.left);
-        right = Math.min(right, b.right);
-        if (overflowY === "auto" || overflowY === "scroll") scrolls = true;
-      }
-      if (r.left < left - 1 || r.right > right + 1) {
-        problems.push(`${name(el)}: ${Math.round(r.left)}–${Math.round(r.right)} in ${Math.round(left)}–${Math.round(right)}`);
-      } else if (!scrolls && (r.top < top - 1 || r.bottom > bottom + 1)) {
-        problems.push(`${name(el)}: down to ${Math.round(r.bottom)} of ${bottom}`);
-      } else if (el.matches("button, p, h1, h2, h3, h4, label, li") && el.scrollWidth > el.clientWidth + 1 && style.display !== "inline" && style.display !== "contents") {
-        problems.push(`${name(el)}: its content is ${el.scrollWidth} wide in ${el.clientWidth}`);
-      }
-      // A select can't wrap: what it shows must fit beside its arrow.
-      if (el.matches("select")) {
-        const ruler = document.createElement("canvas").getContext("2d");
-        ruler.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-        const wide = ruler.measureText(el.selectedOptions[0]?.textContent.trim() ?? "").width;
-        const room = el.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
-        if (wide > room + 1) problems.push(`${name(el).slice(0, 60)}: “${el.selectedOptions[0].textContent.trim()}” is ${Math.round(wide)} wide in ${Math.round(room)}`);
-      }
-    }
-    return problems;
-  });
-}
-
 appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", async (app, browser) => {
-  await restoringTextSize(app, async () => {
+  await restoringSettings(app, async () => {
     const found = [];
     const look = async (step) => {
       await browser.pause(150);

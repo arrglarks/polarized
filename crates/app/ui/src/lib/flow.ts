@@ -3,7 +3,7 @@
  * by the automatic layout. Nobody can drag a system or draw a connection by
  * hand (#17); pan and zoom stay with Svelte Flow and are local.
  */
-import type { Edge, Node } from "@xyflow/svelte";
+import { Position, type Edge, type Node } from "@xyflow/svelte";
 import type {
   ConnectionLine,
   DeadEnds,
@@ -13,7 +13,16 @@ import type {
   SystemCard,
   UnknownSystem,
 } from "./bindings";
-import { layout, unknownKey } from "./layout";
+import {
+  clearSpot,
+  labelBox,
+  LABEL_BOX,
+  LABEL_GAP,
+  type Box,
+  type Ends,
+  type Point,
+} from "./labelSpot";
+import { CARD, layout, unknownKey, type TreeDirection } from "./layout";
 import { isExpired } from "./unknown";
 
 /** A system card, with the characters in it (see `withCharacters`). */
@@ -32,12 +41,15 @@ export type MapNode = SystemNode | UnknownNode | GroupNode;
  */
 export type LabelEnd = "source" | "target" | null;
 
+/** Where a line's label goes: at an end, or centred on a spot of its own. */
+export type LabelPlace = LabelEnd | Point;
+
 export type ConnectionPath = Edge<
   {
     collapsed: boolean;
     crossLink: boolean;
     line: ConnectionLine;
-    labelEnd: LabelEnd;
+    labelPlace: LabelPlace;
     /** Next to the selected system, so its label lights up with it. */
     nearSelected?: boolean;
   },
@@ -45,7 +57,7 @@ export type ConnectionPath = Edge<
 >;
 /** The dashed line from a system to one of its unknown systems, drawn like a connection. */
 export type UnknownPath = Edge<
-  { unknown: UnknownSystem; labelEnd: LabelEnd },
+  { unknown: UnknownSystem; labelPlace: LabelPlace },
   "unknown"
 >;
 /** The line from a hub to its folded dead ends' card: not clickable. */
@@ -69,7 +81,8 @@ export function unknownNodeId(u: UnknownSystem): string {
  * selected system. Unknown systems expired at `now` are left out, card and
  * line, and take no room in the layout; `now` defaults to before anything
  * expires. Each of `groups` is a card past its hub, laid out like a dead
- * end (see `folded`, which leaves its systems out of `view`).
+ * end (see `folded`, which leaves its systems out of `view`). Chains grow
+ * in `direction`.
  */
 export function flowGraph(
   view: MapView,
@@ -77,11 +90,12 @@ export function flowGraph(
   openUnknown: string | null = null,
   now: number = Number.NEGATIVE_INFINITY,
   groups: DeadEnds[] = [],
+  direction: TreeDirection = "left-to-right",
 ): { nodes: MapNode[]; edges: MapEdge[] } {
   const live = view.unknowns.filter((u) => !isExpired(u, now));
   // A group takes the place of its dead ends in the layout, under an ID no
   // system has: minus its hub's.
-  const laid = layout({
+  const input = {
     ...view,
     systems: [...view.systems, ...groups.map((g) => ({ id: -g.hub }))],
     connections: [
@@ -89,8 +103,14 @@ export function flowGraph(
       ...groups.map((g) => ({ id: groupNodeId(g.hub), a: g.hub, b: -g.hub, collapsed: false })),
     ],
     unknowns: live,
-  });
-  const fixed = { draggable: false, connectable: false, deletable: false };
+  };
+  const laid = layout(input, direction);
+  const fixed = {
+    draggable: false,
+    connectable: false,
+    deletable: false,
+    ...SIDES[direction],
+  };
   const systems = view.systems.map(
     (card): SystemNode => ({
       id: String(card.id),
@@ -145,7 +165,7 @@ export function flowGraph(
         collapsed: e.collapsed,
         crossLink: e.crossLink,
         line: lines.get(e.id)!,
-        labelEnd: null,
+        labelPlace: null,
       },
       class: [e.collapsed && "collapsed", e.crossLink && "cross-link"]
         .filter(Boolean)
@@ -162,25 +182,78 @@ export function flowGraph(
       type: "unknown",
       source: String(u.system),
       target: unknownNodeId(u),
-      data: { unknown: u, labelEnd: null },
+      data: { unknown: u, labelPlace: null },
       ariaLabel: "Line to an unknown system",
       selectable: false,
       deletable: false,
       focusable: false,
     }),
   );
+  const nodes = [...systems, ...folds, ...ghosts];
+  const edges = [...connections, ...foldLines, ...ghostLines];
   return {
-    nodes: [...systems, ...folds, ...ghosts],
-    edges: withLabelEnds([...connections, ...foldLines, ...ghostLines]),
+    nodes,
+    edges:
+      direction === "top-to-bottom" ? withLabelsAbove(nodes, edges) : withLabelEnds(edges),
   };
 }
 
+/** The sides of a card its lines leave from and arrive at. */
+const SIDES = {
+  "left-to-right": { sourcePosition: Position.Right, targetPosition: Position.Left },
+  "top-to-bottom": { sourcePosition: Position.Bottom, targetPosition: Position.Top },
+} as const;
+
 /**
- * `edges` with each labelled line's `labelEnd`, counting every line drawn at
- * a card: connections, lines to unknown systems and to a folded group card.
- * A card's lines in meet at its left and its lines out at its right, so two
- * labels sent to the same side of a card would sit on top of each other:
- * those stay in their lines' middles.
+ * `edges` with each label's place, top to bottom. A label can be a little
+ * wider than a card, so two in their lines' middles would overlap in a
+ * hub's fan: each goes above its line's lower card instead, past the hub's
+ * badge there, where siblings are far enough apart for it. Only one line of the tree
+ * comes in there; any other line (a cross-link, or a second connection
+ * between the same two systems) gets a spot clear of the cards and of the
+ * labels already placed.
+ */
+function withLabelsAbove(nodes: MapNode[], edges: MapEdge[]): MapEdge[] {
+  const at = new Map(nodes.map((n) => [n.id, n.position]));
+  // Each card, with the label above it, which sticks out on both sides.
+  const out = (LABEL_BOX.width - CARD.width) / 2;
+  const taken = nodes.map(({ position: { x, y } }): Box => [
+    x - out,
+    y - LABEL_GAP - LABEL_BOX.height,
+    x + CARD.width + out,
+    y + CARD.height,
+  ]);
+  const above = new Set<string>();
+  return edges.map((e) => {
+    if (!labelled(e)) return e;
+    const [from, to] = [at.get(e.source)!, at.get(e.target)!];
+    const crossLink = e.type === "connection" && e.data!.crossLink;
+    if (!crossLink && !above.has(e.target)) {
+      above.add(e.target);
+      return labelledAt(e, {
+        x: to.x + CARD.width / 2,
+        y: to.y - LABEL_GAP - LABEL_BOX.height / 2,
+      });
+    }
+    const ends: Ends = {
+      ...SIDES["top-to-bottom"],
+      sourceX: from.x + CARD.width / 2,
+      sourceY: from.y + CARD.height,
+      targetX: to.x + CARD.width / 2,
+      targetY: to.y,
+    };
+    const spot = clearSpot(ends, taken);
+    taken.push(labelBox(spot));
+    return labelledAt(e, spot);
+  });
+}
+
+/**
+ * `edges` with each labelled line's `labelPlace`, left to right, counting
+ * every line drawn at a card: connections, lines to unknown systems and to
+ * a folded group card. A card's lines in meet at its left and its lines out
+ * at its right, so two labels sent to the same side of a card would sit on
+ * top of each other: those stay in their lines' middles.
  */
 function withLabelEnds(edges: MapEdge[]): MapEdge[] {
   const linesAt = tally(edges.flatMap((e) => [e.source, e.target]));
@@ -209,12 +282,12 @@ function labelled(e: MapEdge): e is ConnectionPath | UnknownPath {
   return e.type === "connection" || e.type === "unknown";
 }
 
-/** Line `e` with its label at `labelEnd`. */
+/** Line `e` with its label at `labelPlace`. */
 function labelledAt<E extends ConnectionPath | UnknownPath>(
   e: E,
-  labelEnd: LabelEnd,
+  labelPlace: LabelPlace,
 ): E {
-  return { ...e, data: { ...e.data!, labelEnd } };
+  return { ...e, data: { ...e.data!, labelPlace } };
 }
 
 /** How many times each of `keys` comes up. */

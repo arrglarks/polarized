@@ -84,7 +84,7 @@ function flowPosition(browser, systemId) {
 }
 
 // Pan and zoom are the user's: a map is fitted (never past 1:1) only the
-// first time it shows, systems added later don't move the view, and each
+// first time it shows (or the tree direction changes), systems added later don't move the view, and each
 // map keeps its own pan and zoom across switches.
 appTest("each map keeps the user's pan and zoom", "viewport", async (app, browser) => {
   await createMap(browser, "First");
@@ -117,7 +117,7 @@ appTest("each map keeps the user's pan and zoom", "viewport", async (app, browse
   await app.shot("kept");
 });
 
-// The side panel is resizable by dragging its left edge, and keeps its
+// The side panel is resizable by dragging its inner edge, and keeps its
 // width from one panel to the next.
 appTest("the side panel can be resized", "panel-resize", async (app, browser) => {
   await createMap(browser, "Wide");

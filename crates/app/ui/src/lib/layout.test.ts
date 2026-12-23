@@ -170,3 +170,102 @@ describe("unknown systems in the layout", () => {
     expect(l.positions[P].y).toBeGreaterThan(bottom(l, [H1, A]));
   });
 });
+
+describe("top to bottom", () => {
+  const down = (input: LayoutInput) => layout(input, "top-to-bottom");
+  const left = (l: ReturnType<typeof layout>, ids: number[]) =>
+    Math.min(...ids.map((id) => l.positions[id].x));
+  const right = (l: ReturnType<typeof layout>, ids: number[]) =>
+    Math.max(...ids.map((id) => l.positions[id].x + CARD.width));
+
+  test("left to right is the layout with no direction given", () => {
+    const input = map([H1], [H1, A, B, P], [[H1, A], [H1, B]]);
+    expect(layout(input, "left-to-right")).toEqual(layout(input));
+  });
+
+  test("the home is on top and each step from it is a new row", () => {
+    const l = down(map([H1], [H1, A, B], [[H1, A], [A, B]]));
+
+    expect(l.positions[H1].y).toBeLessThan(l.positions[A].y);
+    expect(l.positions[A].y).toBeLessThan(l.positions[B].y);
+    expect(l.positions[A].x).toBe(l.positions[H1].x);
+    expect(l.edges.map((e) => [e.source, e.target, e.crossLink])).toEqual([
+      [H1, A, false],
+      [A, B, false],
+    ]);
+  });
+
+  test("siblings are side by side, unknown systems among them", () => {
+    const l = down(map([H1], [H1, A, B], [[H1, A], [H1, B]], [[H1, "ABC-123"]]));
+
+    const ghost = l.unknowns[unknownKey({ system: H1, sig_id: "ABC-123" })];
+    expect(l.positions[A].y).toBe(l.positions[B].y);
+    expect(ghost.y).toBe(l.positions[A].y);
+    const xs = [l.positions[A].x, l.positions[B].x, ghost.x].sort((a, b) => a - b);
+    expect(xs[1] - xs[0]).toBeGreaterThan(CARD.width);
+    expect(xs[2] - xs[1]).toBeGreaterThan(CARD.width);
+  });
+
+  test("chains go side by side in home-list order, their homes level", () => {
+    const l = down(
+      map([H2, H1], [H1, H2, A, B, C, D], [[H1, A], [H1, B], [H2, C], [H2, D]]),
+    );
+
+    expect(right(l, [H2, C, D])).toBeLessThan(left(l, [H1, A, B]));
+    expect(l.positions[H1].y).toBe(l.positions[H2].y);
+  });
+
+  test("systems no home reaches go right of the chains: small trees, then single ones", () => {
+    const l = down(map([H1], [H1, A, B, P, C, D], [[H1, A], [A, B], [C, D]]));
+
+    expect(left(l, [C, D])).toBeGreaterThan(right(l, [H1, A, B]));
+    expect(l.positions[P].x).toBeGreaterThan(right(l, [C, D]));
+    expect(l.positions[C].y).toBeLessThan(l.positions[D].y);
+  });
+
+  test("single pinned systems fill downwards, six to a column", () => {
+    const pins = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => P + n);
+    const l = down(map([H1], [H1, ...pins], []));
+
+    const at = pins.map((id) => l.positions[id]);
+    expect(new Set(at.slice(0, 6).map((p) => p.x)).size).toBe(1);
+    for (let i = 1; i < 6; i++) expect(at[i].y - at[i - 1].y).toBeGreaterThan(CARD.height);
+    expect(at[6].x - at[0].x).toBeGreaterThan(CARD.width);
+    expect(at[7].x).toBe(at[6].x);
+    expect(at[6].y).toBe(at[0].y);
+    expect(at[0].x).toBeGreaterThan(right(l, [H1]));
+  });
+
+  test("a cross-link's source is the end further up, or further left when level", () => {
+    // A is B's child, a row below C.
+    const up = down(map([H1], [H1, A, B, C], [[H1, B], [B, A], [H1, C], [A, C]]));
+    expect(up.positions[C].y).toBeLessThan(up.positions[A].y);
+    const link = up.edges.find((e) => e.id === `${A}:${C}`);
+    expect([link?.source, link?.target, link?.crossLink]).toEqual([C, A, true]);
+
+    // H2 is listed first, so it is further left though H1 has the lower ID.
+    const level = down(map([H2, H1], [H1, H2], [[H1, H2]]));
+    expect(level.edges.map((e) => [e.source, e.target, e.crossLink])).toEqual([[H2, H1, true]]);
+  });
+
+  test("no two cards overlap, and the input order never matters", () => {
+    const input = map(
+      [H2, H1],
+      [H1, H2, A, B, C, D, P, P + 1, P + 2, P + 3],
+      [[H1, A], [A, B], [H1, B], [H2, C], [C, D, true], [D, A], [P, P + 1]],
+      [[A, "ABC-123"], [A, "DEF-456"], [P + 2, "GHI-789"], [H2, "JKL-012"]],
+    );
+    const l = down(input);
+    for (let seed = 1; seed <= 20; seed++) expect(down(shuffled(input, seed))).toEqual(l);
+
+    const cards = [...Object.values(l.positions), ...Object.values(l.unknowns)];
+    expect(cards).toHaveLength(14);
+    for (const [i, p] of cards.entries()) {
+      for (const q of cards.slice(i + 1)) {
+        const apart =
+          Math.abs(p.x - q.x) >= CARD.width || Math.abs(p.y - q.y) >= CARD.height;
+        expect(apart, `${JSON.stringify(p)} and ${JSON.stringify(q)}`).toBe(true);
+      }
+    }
+  });
+});
