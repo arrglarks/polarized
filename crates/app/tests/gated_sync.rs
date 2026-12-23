@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use polarized_app::topic::{
-    CharacterId, Characters, EntityName, GateStanding, PeerLine, PeersGate, PolicyIds, PolicyKind,
-    PolicyName, SwitchOutcome, UiMapId,
+    CharacterId, Characters, CheckVerdict, EntityName, GateStanding, PeerLine, PeersGate,
+    PolicyIds, PolicyKind, PolicyName, SwitchOutcome, UiMapId,
 };
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::Keychain;
@@ -40,6 +40,16 @@ impl Sink for Recorder {
 }
 
 impl Recorder {
+    fn all<E: UiEvent>(&self) -> Vec<E> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, _)| *name == E::NAME)
+            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
+            .collect()
+    }
+
     fn last<E: UiEvent>(&self) -> Option<E> {
         self.0
             .lock()
@@ -215,6 +225,49 @@ async fn members_whose_characters_pass_sync_a_gated_map() {
     let b = join_with(&setup, &b_node, invite, BEE).await;
 
     wait_for_arrival(&b, &map).await;
+}
+
+#[tokio::test]
+async fn a_gated_map_left_and_joined_again_shows_no_earlier_check() {
+    let setup = Setup::new().await;
+    let (a_node, b_node) = (node(), node());
+    let a = setup.open(&a_node).await;
+    setup.log_in(&a, ARR, "Arr Glarks").await;
+    let map = a
+        .create_gated_map(
+            "Night Ops".into(),
+            PolicyIds {
+                corp_ids: vec![CORP],
+                alliance_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    switch_on(&a, ARR, &map).await;
+    let invite = invite(&a, &map).await;
+    let b = setup.open(&b_node).await;
+    setup.log_in(&b, BEE, "Joiner").await;
+    b.join_map(invite.clone()).await.unwrap();
+    // BEE's check in the map in each push that lists the map, in order.
+    let checks = || {
+        b.sink()
+            .all::<Characters>()
+            .into_iter()
+            .flat_map(|t| t.characters)
+            .flat_map(|c| c.switches)
+            .filter(|s| s.map_id == map)
+            .map(|s| s.check)
+            .collect::<Vec<_>>()
+    };
+    let before = checks();
+    assert_eq!(before.last(), Some(&Some(CheckVerdict::Passes)));
+
+    b.leave_map(map.clone()).await.unwrap();
+    b.join_map(invite).await.unwrap();
+
+    let after = checks().split_off(before.len());
+    assert_eq!(after.first(), Some(&None), "not checked yet");
+    assert_eq!(after.last(), Some(&Some(CheckVerdict::Passes)));
 }
 
 #[tokio::test]
