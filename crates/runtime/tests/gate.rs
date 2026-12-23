@@ -2340,6 +2340,81 @@ async fn taking_characters_off_the_acl_mid_session_drops_them_then_the_peer_whic
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_character_put_straight_back_on_the_acl_passes_again_at_once() {
+    // #463
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE, CEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    map_b.set_presence(vec![online(BEE), online(CEE)]);
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+    let addr_b = address(&map_b).await;
+    let lookups = a.esi.lookups();
+
+    // B doesn't get the ACL without CEE before CEE is back on it.
+    b.transport.stall_reads();
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    eventually("A to take CEE out", || async {
+        verdicts_of(&map_a, &addr_b) == [(BEE, Verdict::Passes), (CEE, Verdict::NotAdmitted)]
+    })
+    .await;
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(map_b.switched_on(), [BEE, CEE], "B never switched CEE off");
+    assert_eq!(
+        verdicts_of(&map_a, &addr_b),
+        [(BEE, Verdict::Passes), (CEE, Verdict::Passes)]
+    );
+    assert_eq!(shown(&map_a), [BEE, CEE]);
+    assert_eq!(a.esi.lookups(), lookups, "its affiliation is still fresh");
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_character_esi_left_out_past_the_grace_period_passes_within_a_retry_of_its_answer() {
+    // #463
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = connected(&network, &dirs, &[BEE, CEE]).await;
+    let addr_b = address(&map_b).await;
+
+    // CEE's last good check is almost 24 h old when B connects again.
+    a.esi.world().left_out.insert(CEE);
+    let ahead = DAY - Duration::from_secs(5 * 60);
+    a.esi.move_clock_ahead(ahead);
+    b.esi.move_clock_ahead(ahead);
+    b.transport.cut();
+    wait_for_peer(&map_a, &addr_b, Kind::Unreachable).await;
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+    map_b.set_presence(vec![online(BEE), online(CEE)]);
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+    // B sends no new token for CEE from now on.
+    b.esi.stop_tokens(CEE);
+
+    // A re-check finds it too old.
+    let ten_minutes = tokio::time::Instant::now() + Duration::from_secs(10 * 60);
+    while verdicts_of(&map_a, &addr_b) != [(BEE, Verdict::Passes), (CEE, Verdict::Unverifiable)] {
+        assert!(tokio::time::Instant::now() < ten_minutes, "CEE passes");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    eventually("A to hide CEE", || async { shown(&map_a) == [BEE] }).await;
+
+    a.esi.world().left_out.remove(&CEE);
+    let retry = Duration::from_secs(5 * 60);
+    tokio::time::sleep(retry + Duration::from_secs(1)).await;
+    assert_eq!(
+        verdicts_of(&map_a, &addr_b),
+        [(BEE, Verdict::Passes), (CEE, Verdict::Passes)]
+    );
+    assert_eq!(shown(&map_a), [BEE, CEE]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_peer_off_the_acl_that_hangs_up_before_its_gate_drop_is_sent_is_still_forgotten() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
