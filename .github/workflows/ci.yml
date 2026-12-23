@@ -24,10 +24,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # PRs check Linux only; macOS and Windows run on pushes to main and
-        # on manual runs. They cover the per-OS keychain stores, the
-        # non-Unix fsutil/app branches, and the native Tauri builds.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        # PRs check Linux only; Windows also runs on pushes to main, and
+        # macOS only on manual runs. They cover the per-OS keychain stores,
+        # the non-Unix fsutil/app branches, and the native Tauri builds.
+        # GitHub's hosted macOS arm64 runners are often too busy to take the
+        # job, which it then cancels unrun after 15 minutes and leaves main
+        # red: run CI by hand to check macOS. #427 moves it to a runner of
+        # our own.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || github.event_name == 'push' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Tauri's system libraries
