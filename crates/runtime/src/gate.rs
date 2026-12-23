@@ -303,9 +303,9 @@ pub const RECHECK_RETRY: Duration = Duration::from_secs(5 * 60);
 const RECHECK_AT_MOST_EVERY: Duration = Duration::from_secs(60);
 
 /// How long an affiliation answer stays fresh, and so how often a gated
-/// map re-checks its characters and its peers' (ADR 0014). The app always
-/// uses [`Standard`](Self::Standard); only its end-to-end tests ask for
-/// [`Every`](Self::Every).
+/// map re-checks its characters and its peers' (ADR 0014). The app
+/// and the always-on member always use [`Standard`](Self::Standard); only
+/// tests ask for [`Every`](Self::Every).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RecheckTiming {
     /// An answer is fresh for [`AFFILIATION_FRESH_FOR`], or until ESI's

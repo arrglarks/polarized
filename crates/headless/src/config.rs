@@ -1,6 +1,6 @@
 //! What every part of the always-on member needs to know: where its
 //! installation's data is, where EVE SSO and ESI are, and how often its
-//! gated maps re-check their characters.
+//! gated maps re-check their characters and their peers'.
 
 use std::path::{Path, PathBuf};
 
