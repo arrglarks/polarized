@@ -127,7 +127,7 @@ describe("checkText", () => {
   it("marks one that can't be checked, with raw IDs for missing names", () => {
     expect(
       checkText(check({ verdict: "Unverifiable", corporation: null, alliance: null })),
-    ).toEqual({ mark: "?", text: "can't be checked: the EVE servers are unreachable" });
+    ).toEqual({ mark: "?", text: "can't be checked: the EVE servers gave no answer for it" });
     expect(
       checkText(check({ corporation: { id: 7, name: null }, alliance: null })).text,
     ).toBe("#7");

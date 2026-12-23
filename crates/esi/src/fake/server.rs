@@ -184,6 +184,12 @@ impl FakeSso {
             .insert(character_id, (corporation_id, alliance_id));
     }
 
+    /// From now on `/characters/affiliation` answers without
+    /// `character_id`, though it was asked about it.
+    pub fn leave_out_affiliation(&self, character_id: u64) {
+        self.lock().public.left_out.insert(character_id);
+    }
+
     /// Names `id`, for `/universe/names` and `/universe/ids`.
     pub fn set_name(&self, id: u64, category: FakeCategory, name: &str) {
         self.lock().public.names.insert(id, (category, name.into()));

@@ -246,7 +246,7 @@ export function switchNote(outcome: SwitchOutcome): SwitchNote | null {
     case "Unverifiable":
       return {
         kind: "failure",
-        text: `Can't check ${outcome.character}: the EVE servers are unreachable. Try again later.`,
+        text: `Can't check ${outcome.character}: the EVE servers gave no answer for it. Try again later.`,
       };
     case "NotOnAcl":
       return { kind: "failure", text: outcome.reason };

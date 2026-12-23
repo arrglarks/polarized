@@ -5,11 +5,12 @@ use std::future::Future;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
+use polarized_esi::Characters;
 use polarized_net_arti::TorStatus;
 use polarized_runtime::{
-    Installation, Member, OpenError, PeerState, RefusalReason, Status, Transport,
+    Installation, MapId, OffReason, OpenError, PeerState, RefusalReason, Status, Transport,
 };
 use tokio::net::UnixListener;
 use tokio::sync::{broadcast, watch};
@@ -19,7 +20,7 @@ use crate::Config;
 use crate::command::{self, Mode, state_text};
 use crate::control;
 use crate::error::{CommandError, ErrorKind};
-use crate::gate::{self, Gate};
+use crate::gate;
 use crate::{error, info, warn};
 
 /// Opens the installation in `config`'s data directory over `transport` and keeps every
@@ -39,7 +40,7 @@ pub async fn run(
 ) -> Result<(), RunError> {
     let data_dir = config.data_dir.clone();
     crate::data_dir::create(&data_dir).map_err(|e| RunError::Create(data_dir.clone(), e))?;
-    let (installation, gate) = gate::open(&config, transport)
+    let (installation, characters) = gate::open(&config, transport)
         .await
         .map_err(|e| RunError::Open(data_dir.clone(), e))?;
     let installation = Arc::new(installation);
@@ -56,12 +57,12 @@ pub async fn run(
         data_dir.display()
     );
     for member in members {
-        tasks.spawn(log_status(member, Arc::downgrade(&installation)));
+        tasks.spawn(log_status(member.map_id(), member.status()));
     }
     if let Some(tor) = tor {
         tasks.spawn(log_tor(tor));
     }
-    tasks.spawn(serve(listener, installation.clone(), gate));
+    tasks.spawn(serve(listener, installation.clone(), characters));
 
     stop.await;
     info!("stopping: compacting every map and saying goodbye to peers");
@@ -105,7 +106,11 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
 }
 
 /// Answers the control socket, one task per connection.
-async fn serve(listener: UnixListener, installation: Arc<Installation>, gate: Gate) {
+async fn serve(
+    listener: UnixListener,
+    installation: Arc<Installation>,
+    characters: Arc<Characters>,
+) {
     let mut connections = JoinSet::new();
     loop {
         let (mut stream, _) = match listener.accept().await {
@@ -116,20 +121,20 @@ async fn serve(listener: UnixListener, installation: Arc<Installation>, gate: Ga
             }
         };
         let installation = installation.clone();
-        let gate = gate.clone();
+        let characters = characters.clone();
         connections.spawn(async move {
             use tokio::io::AsyncWriteExt;
             let result = match control::read_request(&mut stream).await {
                 Ok(Some(request)) => {
                     let mut joined = None;
                     let result =
-                        command::execute(&installation, &gate, &request, Mode::Live, |m| {
+                        command::execute(&installation, &characters, &request, Mode::Live, |m| {
                             joined = Some(m.clone());
                         })
                         .await;
                     if let Some(member) = joined {
                         info!("joined map {}", member.map_id());
-                        tokio::spawn(log_status(member, Arc::downgrade(&installation)));
+                        tokio::spawn(log_status(member.map_id(), member.status()));
                     }
                     result
                 }
@@ -152,20 +157,8 @@ async fn serve(listener: UnixListener, installation: Arc<Installation>, gate: Ga
 /// Logs a map's peers' state changes, syncs and refusals until it stops,
 /// and the gate's outcomes: peers refused or dropped, with why, and this
 /// member's own gate characters switched off because a new ACL or a
-/// re-check took them off the map (as the app does).
-async fn log_status(member: Member, installation: Weak<Installation>) {
-    let map = member.map_id();
-    let mut status = member.status();
-    drop(member);
-    let off = |character_id: u64, why: &'static str| {
-        let installation = installation.clone();
-        async move {
-            let member = installation.upgrade().and_then(|i| i.member(map));
-            if let Some(member) = member {
-                switch_off(&member, character_id, why).await;
-            }
-        }
-    };
+/// re-check took them off the map.
+async fn log_status(map: MapId, mut status: broadcast::Receiver<Status>) {
     loop {
         match status.recv().await {
             Ok(Status::Peer { peer, state }) => match state {
@@ -181,19 +174,12 @@ async fn log_status(member: Member, installation: Weak<Installation>) {
                 let why = RefusalReason::TheirCharactersRefused(reason);
                 warn!("map {map}: dropped peer {peer}: {why}");
             }
-            Ok(Status::CharacterNotAdmitted { character_id }) => {
-                off(character_id, "a new ACL doesn't list it").await;
-            }
-            Ok(Status::CharacterNotAllowed { character_id }) => {
-                let why = "it isn't in a corporation or alliance the map allows any more";
-                off(character_id, why).await;
-            }
             Ok(Status::EsiUnreachableInGrace { characters }) => warn!(
                 "map {map}: ESI can't be reached; characters {characters:?} keep passing on an \
                  earlier check for now"
             ),
             Ok(Status::PeerForgotten { peer }) => info!("map {map}: forgot peer {peer}"),
-            Ok(_) => {}
+            Ok(status) => log_switched_off(map, &status),
             Err(broadcast::error::RecvError::Lagged(n)) => {
                 warn!("map {map}: {n} status updates went unlogged");
             }
@@ -202,18 +188,36 @@ async fn log_status(member: Member, installation: Weak<Installation>) {
     }
 }
 
-/// Switches this member's own gate character off for `member`'s map,
-/// logging why.
-async fn switch_off(member: &Member, character_id: u64, why: &str) {
-    let map = member.map_id();
-    if !member.is_switched_on(character_id) {
-        return;
+/// Logs `status` if it says that this member's own gate character was
+/// switched off, or should have been.
+pub fn log_switched_off(map: MapId, status: &Status) {
+    match status {
+        Status::CharacterSwitchedOff {
+            character_id, why, ..
+        } => {
+            let why = off_reason(*why);
+            warn!("map {map}: switched character {character_id} off: {why}");
+        }
+        Status::CharacterNotSwitchedOff {
+            character_id,
+            why,
+            error,
+        } => {
+            let why = off_reason(*why);
+            error!(
+                "map {map}: character {character_id} should be switched off ({why}), but \
+                 couldn't be: {error}"
+            );
+        }
+        _ => {}
     }
-    match member.set_switch(character_id, false).await {
-        Ok(()) => warn!("map {map}: switched character {character_id} off: {why}"),
-        Err(e) => error!(
-            "map {map}: character {character_id} should be switched off ({why}), but couldn't be: {e}"
-        ),
+}
+
+/// Why a gate character was switched off, in words.
+fn off_reason(why: OffReason) -> &'static str {
+    match why {
+        OffReason::NotAdmitted => "a new ACL doesn't list it",
+        OffReason::NotAllowed => "it isn't in a corporation or alliance the map allows any more",
     }
 }
 

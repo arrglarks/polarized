@@ -114,13 +114,20 @@
 //! [`Member::insert_snapshots`], [`Member::edit_acl`], [`Member::roles`]).
 //! While the ACL in force is on, the gate also needs a character to be on
 //! it ([`Member::admits`]): one that isn't is refused as
-//! `GateReason::NotAdmitted` without an ESI lookup, and can't be switched
-//! on ([`MemberError::NotOnAcl`]). A new ACL drops the live peers'
-//! characters it leaves out at once, a peer left with none is dropped and
-//! forgotten (not redialed), and this member's own characters it leaves
-//! out are reported ([`Status::CharacterNotAdmitted`]) for the app to
-//! switch off. A gated map from before has no owner key and keeps
-//! speaking v2.
+//! `GateReason::NotAdmitted` without an ESI lookup. A new ACL drops the
+//! live peers' characters it leaves out at once, and a peer left with none
+//! is dropped and forgotten (not redialed). A gated map from before has no
+//! owner key and keeps speaking v2.
+//!
+//! The runtime decides which of this member's own characters may be on:
+//! [`Member::set_switch`] switches one on only if it is on the ACL, passes
+//! the access policy and has a gate login, or says why not
+//! ([`SwitchError`]). It switches off a character that a re-check finds
+//! outside the policy or a new ACL leaves out, and reports it
+//! ([`Status::CharacterSwitchedOff`]); one that only can't be checked stays
+//! on. [`Installation::join_switched_on`] applies the rule to an invite
+//! ([`check_to_join`]), and [`check_policy`] tests characters against a
+//! policy alone.
 //!
 //! During the session (ADR 0014), each side renews its tokens before
 //! they expire, and a character switched on or off with
@@ -179,6 +186,7 @@ mod offline;
 mod presence;
 mod roles;
 mod roster;
+mod switching;
 mod unix_millis;
 
 #[cfg(feature = "fixtures")]
@@ -189,8 +197,8 @@ pub use affiliation::{
 };
 pub use dropped::{DroppedPeer, FORGET_AFTER};
 pub use gate::{
-    GATE_RENEW_BEFORE, GateServices, GateTokenCheck, OwnToken, RecheckTiming, TokenRejected,
-    VerifiedToken,
+    GATE_RENEW_BEFORE, GateLoginsUnreadable, GateServices, GateTokenCheck, OwnToken, RecheckTiming,
+    TokenRejected, VerifiedToken,
 };
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
@@ -226,6 +234,9 @@ pub use presence::{
     PRESENCE_STALE_AFTER, PeerCharacter,
 };
 pub use roles::{AclEdit, SignError};
+pub use switching::{
+    OffReason, PolicyCheck, PolicyChecks, SwitchError, check_policy, check_to_join,
+};
 
 /// How long [`Installation::shutdown`] waits for every map to stop.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -461,6 +472,10 @@ impl Installation {
     /// (ADR 0014): `policy` is kept in the map's record, copied into every
     /// invite, and bound into the handshake key, so only members holding the
     /// same policy sync.
+    ///
+    /// `characters` aren't checked, unlike in
+    /// [`Member::set_switch`]: the app creates a gated map with none
+    /// switched on.
     pub async fn create_gated_map_for(
         &self,
         name: MapName,
@@ -537,16 +552,25 @@ impl Installation {
     /// in the same write: the always-on member joins a gated map with its
     /// gate character this way (ADR 0001), and tests use it too.
     ///
-    /// Nothing is checked here: the caller must check that each character
-    /// has a gate login to show peers and passes the invite's access
-    /// policy, as switching one on does, or every peer refuses this
-    /// member. The map's ACL can't be checked yet: it arrives with the map,
-    /// on the first sync, and peers check it.
+    /// In a gated map each is checked first, as switching it on would: it
+    /// must pass the invite's access policy and have a gate login, or
+    /// nothing is written and [`JoinError::Refused`] says why
+    /// ([`check_to_join`]). The map's ACL can't be checked yet: it arrives
+    /// with the first sync, and a character it doesn't list is switched off
+    /// then.
     pub async fn join_switched_on(
         &self,
         invite: Invite,
         characters: &[u64],
     ) -> Result<Member, JoinError> {
+        if self.member(invite.map_id()).is_some() {
+            return Err(JoinError::AlreadyMember);
+        }
+        if let Some(policy) = invite.policy() {
+            check_to_join(&*self.gate, policy, characters)
+                .await
+                .map_err(|(character_id, why)| JoinError::Refused { character_id, why })?;
+        }
         self.join_with(invite, characters).await
     }
 
@@ -724,26 +748,17 @@ fn start(
     let nickname = record.onion_nickname.clone();
     let map_id = record.map_id;
     let secret = polarized_net::MapSecret(record.secret.0);
-    let policy = record.policy.clone();
-    let map_dir = files.dir().to_owned();
-    let (member, task) = member::spawn(doc, files, gate.recheck_timing());
-    let gate = policy.map(|policy| {
-        gate::MapGate::new(
-            gate.clone(),
-            policy,
-            map_dir,
-            member.affiliation_cache(),
-            member.roles_changed(),
-        )
-    });
+    let (member, task) = member::spawn(doc, files, gate);
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
+    // Not waited for: it holds nothing but the member's handle.
+    tokio::spawn(switching::keep_admitted(member.clone(), closing_rx.clone()));
     let roster = roster::keep_roster(member.clone(), Arc::downgrade(dir), closing_rx.clone());
     let roster = tokio::spawn(roster);
     let network = network::Network {
         map_id,
         nickname: nickname.clone(),
         secret,
-        gate,
+        gate: member.gate(),
         transport: transport.clone(),
         member: member.clone(),
         closing: closing_rx,
@@ -950,14 +965,6 @@ pub enum MemberError {
     /// The change couldn't be written to disk. It is in memory and is saved
     /// with the next successful write or compaction.
     Store(StoreError),
-    /// A gated map already has `max` characters switched on
-    /// ([`MAX_GATE_CHARACTERS`]), so no other can be. Nothing was written.
-    TooManyCharacters {
-        max: usize,
-    },
-    /// The gated map's ACL is on and doesn't list the character, so it
-    /// can't be switched on (ADR 0018). Nothing was written.
-    NotOnAcl,
 }
 
 fn too_many_characters(f: &mut fmt::Formatter<'_>, max: usize) -> fmt::Result {
@@ -974,8 +981,6 @@ impl fmt::Display for MemberError {
             Self::Edit(e) => e.fmt(f),
             Self::Read(e) => e.fmt(f),
             Self::Store(e) => write!(f, "the change couldn't be saved: {e}"),
-            Self::TooManyCharacters { max } => too_many_characters(f, *max),
-            Self::NotOnAcl => f.write_str("not on this map's ACL; ask a manager to add it"),
         }
     }
 }
@@ -986,7 +991,7 @@ impl std::error::Error for MemberError {
             Self::Edit(e) => Some(e),
             Self::Read(e) => Some(e),
             Self::Store(e) => Some(e),
-            Self::Stopped | Self::TooManyCharacters { .. } | Self::NotOnAcl => None,
+            Self::Stopped => None,
         }
     }
 }
@@ -1018,6 +1023,12 @@ pub enum JoinError {
     AlreadyMember,
     /// The installation has been shut down.
     ShutDown,
+    /// In a gated map, `character_id` can't be switched on
+    /// ([`check_to_join`]). Nothing was written.
+    Refused {
+        character_id: u64,
+        why: SwitchError,
+    },
     Store(StoreError),
 }
 
@@ -1032,6 +1043,9 @@ impl fmt::Display for JoinError {
         match self {
             Self::AlreadyMember => f.write_str("you are already in this map"),
             Self::ShutDown => f.write_str("the installation has been shut down"),
+            Self::Refused { character_id, why } => {
+                write!(f, "character {character_id} can't be switched on: {why}")
+            }
             Self::Store(e) => write!(f, "the map couldn't be written: {e}"),
         }
     }
@@ -1041,6 +1055,7 @@ impl std::error::Error for JoinError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Store(e) => Some(e),
+            Self::Refused { why, .. } => Some(why),
             _ => None,
         }
     }

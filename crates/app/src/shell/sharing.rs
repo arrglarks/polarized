@@ -409,6 +409,7 @@ fn join_error(e: JoinError) -> CommandError {
     match e {
         JoinError::AlreadyMember => CommandError::new(ErrorKind::InvalidArgument, e),
         JoinError::ShutDown => CommandError::new(ErrorKind::ShutDown, e),
+        JoinError::Refused { why, .. } => why.into(),
         JoinError::Store(e) => e.into(),
     }
 }

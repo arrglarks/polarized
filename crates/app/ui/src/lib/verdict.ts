@@ -10,7 +10,7 @@ const VERDICTS: Record<CheckVerdict, { mark: string; text: string }> = {
   NotAllowed: { mark: "✗", text: "not in an allowed corp or alliance" },
   Unverifiable: {
     mark: "?",
-    text: "can't be checked: the EVE servers are unreachable",
+    text: "can't be checked: the EVE servers gave no answer for it",
   },
 };
 

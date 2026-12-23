@@ -6,14 +6,16 @@ mod common;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use common::*;
 use polarized_core::{AccessPolicy, ActorId, MapDocument};
 use polarized_net::MapSecret;
 use polarized_runtime::{
-    Installation, Invite, MemberError, MemoryNetwork, PeerState, REDIAL_INTERVAL, RefusalReason,
-    Status, Transport,
+    AffiliationLookup, BoxFuture, CharacterAffiliation, GateLoginsUnreadable, GateServices,
+    GateTokenCheck, Installation, Invite, LookedUp, LookupUnreachable, MemberError, MemoryNetwork,
+    OwnToken, PeerState, REDIAL_INTERVAL, RefusalReason, Status, TokenRejected, Transport,
+    VerifiedToken,
 };
 use polarized_store::{DataDir, MapRecord};
 use tokio::sync::Barrier;
@@ -476,6 +478,55 @@ async fn an_ungated_map_has_no_policy() {
     b.installation.shutdown().await.unwrap();
 }
 
+/// Gate services that find every character in one corporation, with a gate
+/// login: enough to join a gated map with one switched on.
+struct InCorp(u32);
+
+impl AffiliationLookup for InCorp {
+    fn look_up<'a>(
+        &'a self,
+        character_ids: &'a [u64],
+        _: SystemTime,
+    ) -> BoxFuture<'a, Result<LookedUp, LookupUnreachable>> {
+        let found = character_ids
+            .iter()
+            .map(|&character_id| CharacterAffiliation {
+                character_id,
+                corporation_id: self.0,
+                alliance_id: None,
+            });
+        let looked_up = LookedUp {
+            found: found.collect(),
+            ..LookedUp::default()
+        };
+        Box::pin(async move { Ok(looked_up) })
+    }
+}
+
+impl GateTokenCheck for InCorp {
+    fn check<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<VerifiedToken, TokenRejected>> {
+        Box::pin(async { Err(TokenRejected::Bad) })
+    }
+}
+
+impl GateServices for InCorp {
+    fn own_token(&self, _: u64) -> BoxFuture<'_, Option<OwnToken>> {
+        Box::pin(async { None })
+    }
+
+    fn has_gate_login(&self, _: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn token_checker(&self) -> Box<dyn GateTokenCheck> {
+        Box::new(Self(self.0))
+    }
+
+    fn affiliations(&self) -> &dyn AffiliationLookup {
+        self
+    }
+}
+
 #[tokio::test]
 async fn an_invite_with_an_edited_policy_is_refused_as_not_a_member() {
     let network = MemoryNetwork::new();
@@ -498,7 +549,7 @@ async fn an_invite_with_an_edited_policy_is_refused_as_not_a_member() {
     .with_policy(policy(98_000_002))
     .with_owner_key(real.owner_key().unwrap());
 
-    let b = Node::open(&network, &dirs, "b").await;
+    let b = Node::open_gated(&network, &dirs, "b", InCorp(98_000_002)).await;
     // Each with a character switched on, or neither would sync (ADR 0014).
     let map_b = b
         .installation
@@ -539,7 +590,7 @@ async fn an_invite_with_an_edited_owner_key_is_refused_as_not_a_member() {
     .with_policy(real.policy().unwrap().clone())
     .with_owner_key(spy);
 
-    let b = Node::open(&network, &dirs, "b").await;
+    let b = Node::open_gated(&network, &dirs, "b", InCorp(98_000_001)).await;
     let map_b = b
         .installation
         .join_switched_on(edited, &[90_000_001])

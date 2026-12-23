@@ -13,7 +13,7 @@ describe("a check against a gated map's policy", () => {
       "not in an allowed corp or alliance",
     );
     expect(verdictText("Unverifiable")).toBe(
-      "can't be checked: the EVE servers are unreachable",
+      "can't be checked: the EVE servers gave no answer for it",
     );
     expect(verdictTitle("Passes")).toBe("In an allowed corp or alliance");
   });

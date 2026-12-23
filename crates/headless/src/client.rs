@@ -9,8 +9,9 @@ use polarized_runtime::{Installation, OpenError};
 use crate::Config;
 use crate::command::{self, Mode, Request};
 use crate::control;
+use crate::daemon;
 use crate::error::{CommandError, ErrorKind};
-use crate::gate::{self, Gate};
+use crate::gate;
 use crate::login;
 
 /// Carries out `request` on the installation in `config`'s data
@@ -53,14 +54,14 @@ pub async fn request(config: &Config, request: &Request) -> Result<String, Comma
                 format!("couldn't read {}: {e}", data_dir.display()),
             )
         })?;
-        let gate = Gate::unopened(config, &known);
         if let Some(policy) = invite.policy() {
-            command::check_join_character(&known, &gate, policy, query).await?;
+            let services = gate::unopened(config, &known);
+            command::check_join_character(&known, &services, policy, query).await?;
         }
     }
     login::create_data_dir(data_dir)?;
     let transport = ArtiTransport::open(&data_dir.join("tor"));
-    let (installation, gate) = match gate::open(config, transport).await {
+    let (installation, characters) = match gate::open(config, transport).await {
         Ok(opened) => opened,
         Err(OpenError::Locked) => {
             return Err(CommandError::new(
@@ -79,7 +80,15 @@ pub async fn request(config: &Config, request: &Request) -> Result<String, Comma
             ));
         }
     };
-    let result = command::execute(&installation, &gate, request, Mode::Stopped, |_| {}).await;
+    let result = command::execute(&installation, &characters, request, Mode::Stopped, |_| {}).await;
+    // One may have been switched off as its map started, which `run` won't
+    // hear of any more.
+    for member in installation.members() {
+        let mut status = member.status();
+        while let Ok(status) = status.try_recv() {
+            daemon::log_switched_off(member.map_id(), &status);
+        }
+    }
     if let Err(e) = installation.shutdown().await {
         return Err(CommandError::new(
             ErrorKind::Storage,

@@ -134,6 +134,11 @@ impl RolesShared {
         })
     }
 
+    /// Follows the snapshots kept.
+    pub fn subscribe(&self) -> watch::Receiver<RoleSnapshots> {
+        self.snapshots.subscribe()
+    }
+
     fn founding_owner(&self) -> SigningPublicKey {
         self.snapshots.borrow().roles().founding_owner()
     }
@@ -250,7 +255,7 @@ impl Member {
     /// Changes whenever the snapshots this member keeps change. `None`
     /// without an owner key.
     pub fn roles_changed(&self) -> Option<watch::Receiver<RoleSnapshots>> {
-        Some(self.roles_shared()?.snapshots.subscribe())
+        Some(self.roles_shared()?.subscribe())
     }
 
     /// Keeps the latest valid of each snapshot in `theirs` (see
