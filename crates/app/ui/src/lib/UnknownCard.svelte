@@ -2,15 +2,18 @@
   // An unknown system as a ghost card (#102, spec #100 §3.1): the size of a
   // system card, dashed, with no fill. Its badge is the class its hole type
   // leads to; EOL, mass and first seen stay off the card. Inferred values
-  // (#258) are italic with a dotted underline.
+  // (#258) are italic with a dotted underline. Once its class is known, the
+  // badge and class are in the class's colour (#424), toned down when
+  // inferred; the card stays dashed and unfilled, so it still reads as unknown.
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
   import type { UnknownNode } from "./flow";
-  import { ghostBadge, ghostLine, type Shown } from "./unknown";
+  import { ghostBadge, ghostColour, ghostLine, type Shown } from "./unknown";
 
   let { data, selected }: NodeProps<UnknownNode> = $props();
   const unknown = $derived(data.unknown);
   const badge = $derived(ghostBadge(unknown));
   const line = $derived(ghostLine(unknown));
+  const colour = $derived(ghostColour(unknown));
 </script>
 
 {#snippet shown(value: Shown)}
@@ -18,12 +21,14 @@
 {/snippet}
 
 <Handle type="target" position={Position.Left} />
-<div class="ghost" class:selected>
+<!-- The class chip is a bare .class-tag, not ClassTag, so an inferred class
+     keeps its inferred style inside it; it takes --class-colour from here. -->
+<div class="ghost" class:classed={colour !== null} class:selected style:--class-colour={colour}>
   <div class="badge">{@render shown(badge)}</div>
   <div class="body">
     <div class="name"><span class="sig">{unknown.sig_id}</span> <em>unknown</em></div>
     <div class="meta">
-      {@render shown(line.type)}{#if line.class}{" → "}{@render shown(line.class)}{/if}
+      {@render shown(line.type)}{#if line.class}{" → "}<span class="class-tag">{@render shown(line.class)}</span>{/if}
     </div>
   </div>
 </div>
@@ -64,6 +69,11 @@
     font-size: 11px;
   }
 
+  .classed .badge {
+    background: var(--class-colour);
+    color: var(--class-text);
+  }
+
   .body {
     flex: 1;
     min-width: 0;
@@ -87,6 +97,10 @@
 
   .meta {
     font-size: 11px;
+  }
+
+  .meta .class-tag {
+    line-height: 13px;
   }
 
   .inferred {

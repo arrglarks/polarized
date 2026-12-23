@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Size, UnknownSystem } from "./bindings";
-import { expiredKeys, ghostBadge, ghostLine, isExpired, rowKnown, sameKeys } from "./unknown";
+import { expiredKeys, ghostBadge, ghostColour, ghostLine, isExpired, rowKnown, sameKeys } from "./unknown";
 import { connectionLabel, lifeState, lineLabel } from "./wormhole";
 
 const H = 60 * 60 * 1000;
@@ -71,6 +71,28 @@ describe("the ghost card", () => {
     const u = unknown({ class: "Pochven", class_inferred: true });
     expect(ghostBadge(u)).toEqual(inferred("Pochven"));
     expect(ghostLine(u)).toEqual({ type: plain("type ?"), class: inferred("Pochven") });
+  });
+});
+
+describe("the ghost card's colour (#424)", () => {
+  test("is its class's colour once the class is known", () => {
+    expect(ghostColour(unknown({ hole_type: "H296", class: "C5" }))).toBe(
+      "var(--class-c5, var(--class-unknown))",
+    );
+    expect(ghostColour(unknown({ class: "HS", class_given: true }))).toBe(
+      "var(--class-hs, var(--class-unknown))",
+    );
+  });
+
+  test("is a toned-down class colour when the class is inferred", () => {
+    expect(ghostColour(unknown({ class: "NS", class_inferred: true }))).toBe(
+      "color-mix(in srgb, var(--class-ns, var(--class-unknown)) var(--class-inferred-strength), var(--class-unknown))",
+    );
+  });
+
+  test("is none without a class, so the card stays muted", () => {
+    expect(ghostColour(unknown())).toBeNull();
+    expect(ghostColour(unknown({ hole_type: "K162" }))).toBeNull();
   });
 });
 

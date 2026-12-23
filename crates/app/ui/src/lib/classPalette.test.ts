@@ -75,6 +75,18 @@ describe.each(["light", "dark"] as const)("the %s theme's class colours", (name)
     }
   });
 
+  test("keep class text AA-readable on an inferred class's toned-down badge (#424)", () => {
+    const text = hexIn(theme, BADGE_TEXT);
+    const unknown = colourOf(theme, null);
+    const strength = theme["--class-inferred-strength"]?.match(/^(\d+(?:\.\d+)?)%$/)?.[1];
+    expect(strength, "--class-inferred-strength is not a percentage").toBeDefined();
+    for (const cls of CLASSES) {
+      const toned = mix(colourOf(theme, cls), unknown, Number(strength) / 100);
+      const ratio = contrast(toned, text);
+      expect(ratio, `inferred ${cls}: ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   test("keep every J-space class and Pochven clear of high-, low- and null-sec", () => {
     for (const cls of jSpace) {
       for (const k of KNOWN_SPACE) {
@@ -116,6 +128,18 @@ const MIN_APART = 12;
 
 function rgb(hex: string): [number, number, number] {
   return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+}
+
+/** `color-mix(in srgb, a share, b)`, as `#rrggbb`. */
+function mix(a: string, b: string, share: number): string {
+  const [x, y] = [rgb(a), rgb(b)];
+  return (
+    "#" +
+    x
+      .map((c, i) => Math.round((c * share + y[i] * (1 - share)) * 255))
+      .map((c) => c.toString(16).padStart(2, "0"))
+      .join("")
+  );
 }
 
 function linear(c: number): number {

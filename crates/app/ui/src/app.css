@@ -43,6 +43,10 @@
      gets a faint one, and a home outline is that much darker. */
   --class-edge: rgb(0 0 0 / 0.18);
   --class-ring-shade: 30%;
+  /* How much of its class's colour an inferred class (#258) keeps on a
+     ghost card (#424); the rest is --class-unknown, so it looks less
+     certain than a known class. The same in both themes. */
+  --class-inferred-strength: 50%;
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
   /* Text size (#265) scales whatever is sized in rem. At 100% a rem is
@@ -86,7 +90,8 @@
 }
 
 /* A class as a chip in its colour (#351), like a system card's badge: a
-   component sets --class-colour from classColour(). The text stays, so the
+   component sets --class-colour from classColour() (or, on a ghost card,
+   from ghostColour(), toned down when inferred). The text stays, so the
    colour is never the only cue. */
 .class-tag {
   display: inline-block;
