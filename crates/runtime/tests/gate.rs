@@ -1255,9 +1255,10 @@ async fn a_slow_lookup_of_a_character_switched_on_mid_session_holds_up_nothing_e
     b.installation.shutdown().await.unwrap();
 }
 
-/// A and B are connected, B with BEE switched on. B switched CEE on and off
-/// again while A's lookup of CEE hangs, and A has taken the `GateForget`
-/// (#451). The lookup is answered once the semaphore gets permits.
+/// A and B are connected, B with BEE and DEE switched on. B switched CEE on
+/// and off again while A's lookup of CEE hangs, then DEE off too, and A has
+/// taken both `GateForget`s (#451). The lookup is answered once the
+/// semaphore gets permits.
 async fn switched_off_during_its_lookup(
     network: &MemoryNetwork,
     dirs: &Dirs,
@@ -1362,6 +1363,57 @@ async fn a_character_switched_off_and_on_again_while_it_is_looked_up_passes() {
         verdicts_of(&map_a, &addr_b),
         [(BEE, Verdict::Passes), (CEE, Verdict::Passes)]
     );
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn as_many_characters_as_allowed_switched_off_and_on_again_while_looked_up_all_pass() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = connected(&network, &dirs, &[BEE, DEE]).await;
+    let addr_b = address(&map_b).await;
+    // With BEE and DEE, as many as can be on at once.
+    let alts: Vec<u64> = (1..=MAX_GATE_CHARACTERS as u64 - 2)
+        .map(|i| 91_000_000 + i)
+        .collect();
+    let switch = async |on: bool| {
+        for &id in &alts {
+            map_b.set_switch(id, on).await.unwrap();
+        }
+    };
+    for &id in &alts {
+        a.esi.set_affiliation(id, CORP, None);
+    }
+
+    let release = a.esi.stall_lookups();
+    switch(true).await;
+    eventually("A to look them up", || async {
+        a.esi.stalled_lookups() == alts.len()
+    })
+    .await;
+    switch(false).await;
+    // Once A has taken DEE's `GateForget`, B has sent theirs too.
+    map_b.set_switch(DEE, false).await.unwrap();
+    eventually("A to stop showing DEE", || async {
+        !checks_of(&map_a, &addr_b).contains_key(&DEE)
+    })
+    .await;
+    switch(true).await;
+    eventually("A to look them up for their new tokens", || async {
+        a.esi.stalled_lookups() == 2 * alts.len()
+    })
+    .await;
+    release.add_permits(1000);
+
+    let all: Vec<(u64, Verdict)> = std::iter::once(BEE)
+        .chain(alts.iter().copied())
+        .map(|id| (id, Verdict::Passes))
+        .collect();
+    eventually("all of them to pass", || async {
+        verdicts_of(&map_a, &addr_b) == all
+    })
+    .await;
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }
