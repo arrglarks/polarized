@@ -68,6 +68,22 @@
 //!   changes are persisted once per message; each peer's sync state is kept
 //!   in `epochs/<seq>-<id>/sync/<onion address>.bin`, so the next session
 //!   carries on where the last one stopped.
+//! - A peer that sends too fast is slowed down, against bugs and overload
+//!   rather than malice (#28). A session reads its next message only once
+//!   the actor has handled the last one, so a peer has at most one in the
+//!   queue it shares with this member's own edits. It also takes at most
+//!   one message per [`MESSAGE_INTERVAL`], of whatever type, after a burst
+//!   of [`MESSAGE_BURST`]. Past either, reading waits, and the transport
+//!   holds the peer back: no message is dropped for it (presence has its
+//!   own, stricter rate) and the session stays open. Writing, and a gated
+//!   map's token checks and lapses, carry on meanwhile.
+//! - A session closes [`IDLE_TIMEOUT`] after the last bytes from its peer,
+//!   without a goodbye, and the peer is redialed as after any lost
+//!   connection. Part of a message counts, since a big one can take minutes
+//!   over Tor; time spent slowing the peer down doesn't count as its
+//!   silence. Heartbeats (see [Presence](#presence)) keep a quiet session
+//!   open. Until then, a peer that comes back may be turned away as a
+//!   duplicate (ADR 0006).
 //! - The status stream reports each peer's [`PeerState`] and
 //!   [`Status::Synced`]; [`Member::peers`] has the current picture. A peer
 //!   on another epoch is only reported as refused.
@@ -188,9 +204,11 @@ use tokio::task::JoinHandle;
 mod affiliation;
 mod dropped;
 mod gate;
+mod idle;
 mod member;
 mod network;
 mod offline;
+mod pace;
 mod peer_characters;
 mod presence;
 mod roles;
@@ -209,9 +227,11 @@ pub use gate::{
     GATE_RENEW_BEFORE, GateLoginsUnreadable, GateServices, GateTokenCheck, OwnToken, RecheckTiming,
     TokenRejected, VerifiedToken,
 };
+pub use idle::IDLE_TIMEOUT;
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
+pub use pace::{MESSAGE_BURST, MESSAGE_INTERVAL};
 pub use polarized_core::{
     AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
     EndFacts, EndNarrowing, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph,

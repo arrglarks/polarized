@@ -10,13 +10,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use polarized_core::{MapId, RoleSnapshots};
 use polarized_net::{
-    Accepted, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper, HANDSHAKE_TIMEOUT,
-    HandshakeError, MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot, Refusal,
-    Transport, write_msg,
+    Accepted, BoxFuture, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper,
+    HANDSHAKE_TIMEOUT, HandshakeError, MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot,
+    Refusal, Transport, write_msg,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -26,7 +27,9 @@ use tokio::time::Instant;
 use crate::affiliation::{Checked, Verdict};
 use crate::dropped::{self, Contact};
 use crate::gate::{MAX_GATE_CHECKS, MapGate, Outgoing, OwnCharacters, PeerGate, Rechecked};
+use crate::idle::IdleReader;
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
+use crate::pace::Pace;
 use crate::peer_characters::{Answer, CheckStarted, Dropped, Gone, PeerCharacters, TokenChecked};
 use crate::presence::{
     Admission, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PresenceBook, send_snapshot,
@@ -791,6 +794,14 @@ async fn changed<T>(watch: &mut Option<watch::Receiver<T>>) -> Result<(), watch:
     }
 }
 
+/// Waits for `future`'s result; never, without one.
+async fn finished<T>(future: &mut Option<BoxFuture<'_, T>>) -> T {
+    match future {
+        Some(future) => future.await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Waits until the map is stopping. Never returns if the map can no longer
 /// be stopped that way.
 async fn until_closing(closing: &mut watch::Receiver<bool>) {
@@ -895,6 +906,11 @@ async fn turn_away(mut stream: BoxedStream, member: Member, reason: GateReason) 
 /// the peer's snapshots in order and at the allowed rate, and drops the
 /// rest.
 ///
+/// Reads the next message only once the actor has handled the last one and
+/// the peer's [`Pace`] allows it, and ends once nothing has arrived for
+/// [`IDLE_TIMEOUT`](crate::IDLE_TIMEOUT). The rest goes on while reading
+/// waits.
+///
 /// In a gated map, `gate` is the peer's gate side from the handshake, held
 /// for the whole session so its token check keeps owners pinned (ADR 0014):
 /// - the peer's `GateToken`s renew its characters' tokens, or add a
@@ -931,7 +947,10 @@ async fn session(
     let owner = member.owner_key();
     let (theirs, mut ours) = gate.map(|g| g.into_session()).unzip();
     let (reader, mut writer) = tokio::io::split(stream);
-    let mut reader = FrameReader::new(reader);
+    let mut reader = FrameReader::new(IdleReader::new(reader));
+    // Set once a write has failed: the peer is gone, so what it sent before
+    // is read without slowing it down.
+    let hung_up = AtomicBool::new(false);
     let read = async {
         let mut admission = Admission::default();
         // The peer's last snapshot, sent again to the network task when
@@ -958,11 +977,59 @@ async fn session(
         // The peer's tokens being checked: lookups run here, off the loop,
         // so sync, presence and lapses carry on meanwhile.
         let mut checking: JoinSet<Option<TokenChecked>> = JoinSet::new();
+        // The actor's work on the last message, if it needs any: nothing
+        // more is read until it is done, so a peer has at most one message
+        // in the actor's queue, which this member's own edits share. `false`
+        // if the actor has stopped.
+        let mut handling: Option<BoxFuture<'_, bool>> = None;
+        let mut pace = Pace::default();
+        // Since when this member has been reading, while it does.
+        let mut reading_since: Option<Instant> = None;
         loop {
+            // Slows a peer down that sends too fast. Only reading waits: the
+            // rest of the session carries on.
+            let wait = pace
+                .wait_until()
+                .filter(|_| !hung_up.load(Ordering::Relaxed));
+            let reading = handling.is_none() && wait.is_none();
+            // Silence counts from the last bytes, or from when reading went
+            // on after a wait: the peer may have sent some meanwhile.
+            reading_since = reading.then(|| reading_since.unwrap_or_else(Instant::now));
+            let idle_at = reading_since.map(|since| reader.get_ref().idle_at(since));
             let characters = theirs.as_ref().map(|theirs| &theirs.characters);
             let lapse = characters.and_then(PeerCharacters::next_lapse);
             let msg = tokio::select! {
-                msg = reader.read() => msg,
+                msg = reader.read(), if reading => {
+                    pace.took_one();
+                    msg
+                }
+                () = sleep_until(wait) => continue,
+                () = sleep_until(idle_at) => {
+                    // Bytes may have arrived in the same instant.
+                    match tokio::time::timeout(Duration::ZERO, reader.read()).await {
+                        Ok(msg) => {
+                            pace.took_one();
+                            msg
+                        }
+                        Err(_) => {
+                            let since = reading_since.expect("only idle while reading");
+                            if reader.get_ref().idle_at(since) > Instant::now() {
+                                // Part of a message has arrived meanwhile.
+                                continue;
+                            }
+                            // No goodbye: a write to a dead connection
+                            // could hang.
+                            return None;
+                        }
+                    }
+                }
+                running = finished(&mut handling) => {
+                    if !running {
+                        return None;
+                    }
+                    handling = None;
+                    continue;
+                }
                 () = retry_due(characters) => {
                     let theirs = theirs.as_ref().expect("only gated sessions retry");
                     for token in theirs.characters.due_retries() {
@@ -986,16 +1053,23 @@ async fn session(
                     // session ends if it hangs up or switches off.)
                     if answer.gone.is_some() && answer.changed {
                         // Nothing more is taken from it while it is told.
-                        return std::future::pending().await;
+                        let (mut unread, _) = reader.into_parts();
+                        let since = reading_since.unwrap_or_else(Instant::now);
+                        // (The last message it took is still seen through.)
+                        let handled = async {
+                            if let Some(handling) = handling {
+                                handling.await;
+                            }
+                        };
+                        tokio::join!(unread.until_silent(since), handled);
+                        return None;
                     }
                     continue;
                 }
             };
             match msg {
                 Ok(PeerMsg::Sync(bytes)) => {
-                    if !member.receive(peer.clone(), id, bytes).await {
-                        return None;
-                    }
+                    handling = Some(Box::pin(member.receive(peer.clone(), id, bytes)));
                 }
                 Ok(PeerMsg::GateDrop(reason)) if gated => {
                     return Some(RefusalReason::OurCharactersRefused(reason));
@@ -1018,10 +1092,10 @@ async fn session(
                     let owner = owner.expect("matched");
                     let entries = entries.iter().map(Vec::as_slice);
                     let theirs = RoleSnapshots::from_entries(member.map_id(), owner, entries);
-                    if member.insert_snapshots(&theirs).await.is_err() {
-                        // The actor stopped.
-                        return None;
-                    }
+                    let member = &member;
+                    handling = Some(Box::pin(async move {
+                        member.insert_snapshots(&theirs).await.is_ok()
+                    }));
                 }
                 Ok(PeerMsg::GateForget { character_id }) if gated => {
                     let answer = characters.expect("gated").switched_off(character_id);
@@ -1172,6 +1246,7 @@ async fn session(
             // drops this member sends the new ACL and its `GateDrop`, then
             // hangs up, and a write meanwhile mustn't lose them (ADR 0018).
             End::HungUp => {
+                hung_up.store(true, Ordering::Relaxed);
                 let refusal = tokio::time::timeout(LAST_WORDS_TIMEOUT, &mut read).await;
                 refusal.ok().flatten()
             }

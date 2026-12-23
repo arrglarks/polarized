@@ -14,14 +14,17 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{Dirs, Kind, add_system, address, converge, eventually, name, systems, wait_for_peer};
+use common::{
+    Dirs, FakePeer, Kind, add_system, address, converge, eventually, name, systems, wait_for_peer,
+};
+use polarized_net::PeerMsg;
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
     CharacterAffiliation, CharacterPresence, CreateMapError, GateLoginsUnreadable, GateReason,
-    GateServices, GateTokenCheck, JoinError, LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS,
-    Member, MemberError, MemoryNetwork, OffReason, OwnToken, PeerState, REDIAL_INTERVAL,
-    ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason, Reported, SignError, Status, SwitchError,
-    TokenRejected, Verdict, VerifiedToken,
+    GateServices, GateTokenCheck, IDLE_TIMEOUT, JoinError, LookedUp, LookupUnreachable,
+    MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OffReason, OwnToken, PeerState,
+    REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason, Reported, SignError,
+    Status, SwitchError, TokenRejected, Verdict, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -2476,6 +2479,18 @@ async fn b_dialed_by_a(
     (a, map_a, b, map_b)
 }
 
+/// How far A's clock is ahead of B's in tests where B's token must lapse
+/// for A before A's does for B, on a connection [`b_dialed_by_a`].
+const A_AHEAD: Duration = Duration::from_secs(5 * 60);
+
+/// Waits until a minute before B's token lapses for A, whose clock is
+/// [`A_AHEAD`]. A only stalls its writes from then on: B closes a session on
+/// which it has heard nothing for [`IDLE_TIMEOUT`].
+async fn a_minute_before_bs_token_lapses() {
+    let _: () = const { assert!(IDLE_TIMEOUT.as_secs() > 2 * 60) };
+    tokio::time::sleep(TOKEN_LIFETIME - A_AHEAD).await;
+}
+
 /// Why peers were dropped, of the statuses waiting on `status`.
 fn drops(status: &mut tokio::sync::broadcast::Receiver<Status>) -> Vec<GateReason> {
     std::iter::from_fn(|| status.try_recv().ok())
@@ -2522,11 +2537,11 @@ async fn a_recheck_says_nothing_of_a_peer_whose_last_token_lapsed_already() {
     let dirs = Dirs::new();
     let every = RecheckTiming::Every(SHORT_RECHECK);
     // A's clock is ahead, so B's token lapses for A before A's does for B.
-    let ahead = Duration::from_secs(5 * 60);
-    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, every, ahead).await;
+    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, every, A_AHEAD).await;
     let mut status_a = map_a.status();
 
     b.esi.stop_tokens(BEE);
+    a_minute_before_bs_token_lapses().await;
     a.transport.stall_writes();
     let lapsed = dropped_within(&mut status_a, TOKEN_LIFETIME).await;
     assert!(matches!(
@@ -2549,15 +2564,15 @@ async fn a_peer_whose_last_token_lapsed_is_refused_at_once_and_nothing_more_is_t
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     // A's clock is ahead, so B's token lapses for A before A's does for B.
-    let ahead = Duration::from_secs(5 * 60);
     let hourly = RecheckTiming::default();
-    let (a, map_a, b, map_b) = b_dialed_by_a(&network, &dirs, hourly, ahead).await;
+    let (a, map_a, b, map_b) = b_dialed_by_a(&network, &dirs, hourly, A_AHEAD).await;
     let addr_b = address(&map_b).await;
     let before = systems(&map_a).await;
     let mut status_a = map_a.status();
 
     // The `GateDrop` doesn't get out, so the session lives on.
     b.esi.stop_tokens(BEE);
+    a_minute_before_bs_token_lapses().await;
     a.transport.stall_writes();
     let lapsed = dropped_within(&mut status_a, TOKEN_LIFETIME).await;
     assert!(lapsed.is_some());
@@ -2568,6 +2583,33 @@ async fn a_peer_whose_last_token_lapsed_is_refused_at_once_and_nothing_more_is_t
     add_system(&map_b, 31000005).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(systems(&map_a).await, before);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_peer_that_has_vanished_does_not_hold_its_session_open() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let hourly = RecheckTiming::default();
+    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, hourly, A_AHEAD).await;
+    let mut status_a = map_a.status();
+
+    // B vanishes without closing the connection, so A can't tell it that
+    // its last token lapsed.
+    b.esi.stop_tokens(BEE);
+    a_minute_before_bs_token_lapses().await;
+    let vanished = tokio::time::Instant::now();
+    a.transport.stall_reads();
+    a.transport.stall_writes();
+    let lapsed = dropped_within(&mut status_a, Duration::from_secs(90)).await;
+    assert!(lapsed.is_some());
+
+    // Once the session has ended, B is redialed.
+    let dials = a.transport.dials();
+    tokio::time::sleep_until(vanished + IDLE_TIMEOUT + REDIAL_INTERVAL).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(a.transport.dials(), dials + 1);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }
@@ -2615,14 +2657,14 @@ async fn a_peer_dropped_for_the_acl_is_not_dropped_again_when_its_token_lapses()
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     // A's clock is ahead, so B's token lapses for A before A's does for B.
-    let ahead = Duration::from_secs(5 * 60);
     let hourly = RecheckTiming::default();
-    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, hourly, ahead).await;
+    let (a, map_a, b, _map_b) = b_dialed_by_a(&network, &dirs, hourly, A_AHEAD).await;
     let mut status_a = map_a.status();
 
+    a_minute_before_bs_token_lapses().await;
     a.transport.stall_writes();
     map_a.sign_acl(true, vec![ARR]).await.unwrap();
-    tokio::time::sleep(TOKEN_LIFETIME).await;
+    tokio::time::sleep(Duration::from_secs(90)).await;
     assert_eq!(drops(&mut status_a), [GateReason::NotAdmitted]);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
@@ -3431,4 +3473,73 @@ async fn in_a_map_without_an_owner_key_a_member_with_no_character_switched_on_ne
     assert_eq!(b.transport.dials(), dials);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
+}
+
+/// A gate token for `character` that expires `lasts` from now by `esi`'s
+/// clock.
+fn token(esi: &FakeEsi, character: u64, lasts: Duration) -> String {
+    let exp = (esi.wall_clock() + lasts)
+        .duration_since(UNIX_EPOCH)
+        .unwrap();
+    format!("gate:{character}:{}", exp.as_secs())
+}
+
+#[tokio::test(start_paused = true)]
+async fn gate_messages_and_signed_snapshots_count_towards_the_message_cap() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let tokens = vec![token(&a.esi, BEE, TOKEN_LIFETIME)];
+    let mut peer = FakePeer::connect_with(&network, &map_a, "fake", tokens).await;
+    wait_for_peer(&map_a, &peer.addr, Kind::Connected).await;
+
+    // Neither changes anything. Either kind alone is within the burst.
+    let started = tokio::time::Instant::now();
+    let nobody = PeerMsg::GateForget { character_id: 1 };
+    let nothing = PeerMsg::Roles { entries: vec![] };
+    for _ in 0..90 {
+        peer.send_msg(&nobody).await;
+        peer.send_msg(&nothing).await;
+    }
+    peer.send_presence(vec![online(BEE)]).await;
+    wait_until_shown(&map_a, &[BEE]).await;
+    // The 81st message after a burst of 100, at 20 a second.
+    let took = started.elapsed().as_millis();
+    assert!((4_000..4_200).contains(&took), "{took} ms");
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_token_lapses_on_time_while_its_peer_is_slowed_down() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let lasts = Duration::from_secs(30);
+    let tokens = vec![token(&a.esi, BEE, lasts)];
+    let shown_at = tokio::time::Instant::now();
+    let mut peer = FakePeer::connect_with(&network, &map_a, "fake", tokens).await;
+    wait_for_peer(&map_a, &peer.addr, Kind::Connected).await;
+    let mut status = map_a.status();
+
+    // More than A takes in that time, all of it there to be read.
+    for _ in 0..4_000 {
+        peer.send_msg(&PeerMsg::GateForget { character_id: 1 })
+            .await;
+    }
+    let dropped = dropped_within(&mut status, Duration::from_secs(120)).await;
+    assert!(matches!(
+        dropped,
+        Some(Status::PeerDropped {
+            reason: GateReason::BadToken,
+            ..
+        })
+    ));
+    let lapsed = shown_at.elapsed();
+    let on_time = lasts + SKEW;
+    // `exp` is in whole seconds.
+    assert!(
+        lapsed + Duration::from_secs(1) >= on_time && lapsed <= on_time + Duration::from_secs(1),
+        "{lapsed:?}"
+    );
+    a.installation.shutdown().await.unwrap();
 }

@@ -331,11 +331,12 @@ enum Command {
         session: SessionStart,
         reply: oneshot::Sender<SessionOutcome>,
     },
-    /// A sync message from a peer's session.
+    /// A sync message from a peer's session, which waits for `done`.
     Receive {
         peer: OnionAddr,
         id: u64,
         bytes: Vec<u8>,
+        done: oneshot::Sender<()>,
     },
     /// A session ended.
     CloseSession {
@@ -1785,12 +1786,18 @@ impl Member {
         rx.await.unwrap_or(SessionOutcome::Stopped)
     }
 
-    /// Hands a sync message from a session to the actor. `false` once the
-    /// actor has stopped.
+    /// Hands a sync message from a session to the actor, and waits until it
+    /// is handled: a session that waits for this never has more than one in
+    /// the actor's queue. `false` once the actor has stopped.
     pub(crate) async fn receive(&self, peer: OnionAddr, id: u64, bytes: Vec<u8>) -> bool {
-        self.send(Command::Receive { peer, id, bytes })
-            .await
-            .is_ok()
+        let (done, rx) = oneshot::channel();
+        let command = Command::Receive {
+            peer,
+            id,
+            bytes,
+            done,
+        };
+        self.send(command).await.is_ok() && rx.await.is_ok()
     }
 
     /// Tells the actor a session ended, and waits until its sync state is
@@ -1978,7 +1985,15 @@ impl Actor {
                     let _ = reply.send(opened);
                     self.send_sync_messages();
                 }
-                Command::Receive { peer, id, bytes } => self.receive(peer, id, bytes).await,
+                Command::Receive {
+                    peer,
+                    id,
+                    bytes,
+                    done,
+                } => {
+                    self.receive(peer, id, bytes).await;
+                    let _ = done.send(());
+                }
                 Command::CloseSession { peer, id, done } => {
                     if self.sessions.get(&peer).is_some_and(|s| s.id == id) {
                         self.save_sync_state(&peer).await;

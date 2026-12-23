@@ -8,12 +8,12 @@ use std::time::Duration;
 
 use common::*;
 use polarized_core::SystemId;
-use polarized_net::{FrameReader, Membership, PeerMsg, PresenceSnapshot, write_msg};
+use polarized_net::{PeerMsg, PresenceSnapshot};
 use polarized_runtime::{
-    BoxedStream, CharacterPresence, Member, MemoryNetwork, OnionAddr, PRESENCE_BURST,
-    PeerCharacter, PresenceShown, Reported, Ship, ShipShown, Status, Transport,
+    CharacterPresence, Member, MemoryNetwork, PRESENCE_BURST, PeerCharacter, PresenceShown,
+    Reported, Ship, ShipShown, Status,
 };
-use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::io::AsyncWriteExt;
 use tokio::time::Instant;
 
 fn pilot(id: u64, name: &str, system: Option<u32>) -> CharacterPresence {
@@ -108,60 +108,6 @@ async fn a_peer_sees_a_members_characters_on_connecting_and_within_a_second_of_a
     b.installation.shutdown().await.unwrap();
 }
 
-/// A peer driven by hand: it passes the handshake with the map's secret,
-/// then reads and writes frames directly.
-struct FakePeer {
-    addr: OnionAddr,
-    reader: FrameReader<ReadHalf<BoxedStream>>,
-    writer: WriteHalf<BoxedStream>,
-    seq: u64,
-}
-
-impl FakePeer {
-    async fn connect(network: &MemoryNetwork, to: &Member, nickname: &str) -> Self {
-        let invite = to.invite().await.unwrap();
-        let target = invite.addresses()[0].clone();
-        let addr = MemoryNetwork::address_of(nickname);
-        let stream = network
-            .transport()
-            .dial(invite.map_id(), &target)
-            .await
-            .unwrap();
-        let me = Membership::new(invite.map_id(), invite.secret(), addr.clone());
-        let accepted = polarized_net::dial(stream, &me, &target, to.epoch())
-            .await
-            .unwrap();
-        let (reader, writer) = tokio::io::split(accepted.stream);
-        Self {
-            addr,
-            reader: FrameReader::new(reader),
-            writer,
-            seq: 0,
-        }
-    }
-
-    /// The next presence snapshot, skipping the rest. `None` once the member closed the
-    /// stream.
-    async fn next_presence(&mut self) -> Option<PresenceSnapshot> {
-        loop {
-            match self.reader.read().await {
-                Ok(PeerMsg::Presence(snapshot)) => return Some(snapshot),
-                Ok(_) => {}
-                Err(_) => return None,
-            }
-        }
-    }
-
-    async fn send(&mut self, characters: Vec<CharacterPresence>) {
-        self.seq += 1;
-        let msg = PeerMsg::Presence(PresenceSnapshot {
-            seq: self.seq,
-            characters,
-        });
-        write_msg(&mut self.writer, &msg).await.unwrap();
-    }
-}
-
 fn pilots(snapshot: &PresenceSnapshot) -> Vec<u64> {
     snapshot.characters.iter().map(|c| c.character_id).collect()
 }
@@ -213,6 +159,8 @@ async fn unchanged_presence_is_sent_again_every_60_seconds_and_no_more_often() {
         assert_eq!(again.characters, first.characters);
         assert!(again.seq > first.seq);
         last = Instant::now();
+        // The peer's own heartbeat, or its session would time out.
+        peer.send_presence(Vec::new()).await;
     }
     a.installation.shutdown().await.unwrap();
 }
@@ -311,13 +259,20 @@ async fn presence_goes_stale_after_150_seconds_of_silence_and_is_removed_at_10_m
     let dirs = Dirs::new();
     let (a, map_a) = lone_member(&network, &dirs).await;
     let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
-    peer.send(vec![pilot(7, "Gamma", Some(31000005))]).await;
+    peer.send_presence(vec![pilot(7, "Gamma", Some(31000005))])
+        .await;
     wait_seen(&map_a, 7, Some(Some(31000005))).await;
     let heard = Instant::now();
     let seen_entry = entry(&map_a, 7).unwrap();
     assert_eq!(seen_entry.peer, peer.addr);
     assert!(!seen_entry.stale);
 
+    // A snapshot that isn't taken, so that the session outlives the
+    // peer's presence.
+    tokio::time::sleep_until(heard + Duration::from_secs(100)).await;
+    peer.seq = 0;
+    peer.send_presence(vec![pilot(7, "Gamma", Some(31000006))])
+        .await;
     tokio::time::sleep_until(heard + Duration::from_secs(149)).await;
     assert!(!entry(&map_a, 7).unwrap().stale, "fresh at 149 s");
     tokio::time::sleep_until(heard + Duration::from_secs(151)).await;
@@ -337,7 +292,8 @@ async fn presence_goes_stale_as_soon_as_the_connection_drops() {
     let dirs = Dirs::new();
     let (a, map_a) = lone_member(&network, &dirs).await;
     let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
-    peer.send(vec![pilot(7, "Gamma", Some(31000005))]).await;
+    peer.send_presence(vec![pilot(7, "Gamma", Some(31000005))])
+        .await;
     wait_seen(&map_a, 7, Some(Some(31000005))).await;
     let heard = Instant::now();
 
@@ -364,14 +320,15 @@ async fn a_character_reported_by_two_peers_appears_once_from_the_newest_snapshot
     let mut one = FakePeer::connect(&network, &map_a, "one").await;
     let mut two = FakePeer::connect(&network, &map_a, "two").await;
 
-    one.send(vec![
+    one.send_presence(vec![
         pilot(7, "Gamma", Some(31000005)),
         pilot(8, "Delta", None),
     ])
     .await;
     wait_seen(&map_a, 7, Some(Some(31000005))).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
-    two.send(vec![pilot(7, "Gamma", Some(31000006))]).await;
+    two.send_presence(vec![pilot(7, "Gamma", Some(31000006))])
+        .await;
     wait_seen(&map_a, 7, Some(Some(31000006))).await;
     let view = map_a.presence().borrow().clone();
     let ids: Vec<u64> = view.iter().map(|p| p.character.character_id).collect();
@@ -380,7 +337,7 @@ async fn a_character_reported_by_two_peers_appears_once_from_the_newest_snapshot
     assert_eq!(view[1].peer, one.addr);
 
     tokio::time::sleep(Duration::from_secs(2)).await;
-    one.send(vec![
+    one.send_presence(vec![
         pilot(7, "Gamma", Some(31000007)),
         pilot(8, "Delta", None),
     ])
@@ -421,7 +378,8 @@ async fn a_flood_of_snapshots_is_dropped_after_a_small_burst() {
 
     let burst = PRESENCE_BURST;
     for i in 0..20 {
-        peer.send(vec![pilot(7, "Gamma", Some(31000100 + i))]).await;
+        peer.send_presence(vec![pilot(7, "Gamma", Some(31000100 + i))])
+            .await;
     }
     // Only the burst got through; the session stays up.
     wait_seen(&map_a, 7, Some(Some(31000100 + burst - 1))).await;
@@ -432,7 +390,8 @@ async fn a_flood_of_snapshots_is_dropped_after_a_small_burst() {
     // At one a second, snapshots are taken again.
     for i in 0..3 {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        peer.send(vec![pilot(7, "Gamma", Some(31000200 + i))]).await;
+        peer.send_presence(vec![pilot(7, "Gamma", Some(31000200 + i))])
+            .await;
         wait_seen(&map_a, 7, Some(Some(31000200 + i))).await;
     }
     a.installation.shutdown().await.unwrap();
@@ -445,11 +404,13 @@ async fn snapshots_that_arrive_out_of_order_are_dropped() {
     let (a, map_a) = lone_member(&network, &dirs).await;
     let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
     peer.seq = 10;
-    peer.send(vec![pilot(7, "Gamma", Some(31000005))]).await;
+    peer.send_presence(vec![pilot(7, "Gamma", Some(31000005))])
+        .await;
     wait_seen(&map_a, 7, Some(Some(31000005))).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     peer.seq = 5;
-    peer.send(vec![pilot(7, "Gamma", Some(31000006))]).await;
+    peer.send_presence(vec![pilot(7, "Gamma", Some(31000006))])
+        .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(seen(&map_a, 7), Some(Some(31000005)));
     a.installation.shutdown().await.unwrap();
