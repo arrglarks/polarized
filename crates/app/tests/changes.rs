@@ -132,6 +132,7 @@ fn same<T: PartialEq + Debug>(pushed: T, got: T) {
 }
 
 /// `installation`, `maps` and `active_map_peers` were pushed as they are.
+#[track_caller]
 fn maps_were_pushed(shell: &Shell<Recorder>) {
     same(last::<Installation>(shell), shell.get_installation());
     same(last::<Maps>(shell), shell.get_maps());
@@ -151,6 +152,7 @@ async fn view_was_pushed(shell: &Shell<Recorder>) {
     );
 }
 
+#[track_caller]
 fn characters_were_pushed(shell: &Shell<Recorder>) {
     same(last::<Characters>(shell), shell.get_characters());
 }
@@ -164,7 +166,8 @@ async fn switch(shell: &Shell<Recorder>, id: u64, map: &UiMapId, on: bool) {
 }
 
 /// The map view was pushed at least once, and at most `most` times.
-/// Each `most` is what the code before #439 pushed.
+/// One push shows most changes; a second combines what follows within the
+/// window, such as a joined map's arrival.
 #[track_caller]
 fn views_at_most(shell: &Shell<Recorder>, most: usize) {
     let views = views(shell);
@@ -292,6 +295,22 @@ async fn renaming_a_map_pushes_the_topics_that_list_it() {
     shell.shutdown().await;
 }
 
+/// Pastes a scan of J123555 that lists the wormhole signatures `sigs`.
+async fn paste(shell: &Shell<Recorder>, map: &UiMapId, sigs: &[&str]) {
+    let scan: Vec<String> = sigs
+        .iter()
+        .map(|sig| format!("{sig}\tCosmic Signature\tWormhole\t\t100.0%\t1.00 AU"))
+        .collect();
+    shell
+        .paste_scan(map.clone(), Some(J123555), scan.join("\n"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        last::<Notice>(shell),
+        Notice::PasteAccepted { .. }
+    ));
+}
+
 /// Changes what this installation shows on `map`, without writing to the
 /// map: the selection, a prompt and a removal preview.
 async fn change_what_is_shown(shell: &Shell<Recorder>, map: &UiMapId) {
@@ -342,6 +361,45 @@ async fn what_is_shown_on_the_active_map_pushes_its_view() {
 }
 
 #[tokio::test]
+async fn an_offer_and_a_prompt_on_the_active_map_push_its_view() {
+    let world = World::new().await;
+    let shell = world.open("a").await;
+    let map = connected_map(&shell, "Chain").await;
+    paste(&shell, &map, &["ABC-123", "DEF-456"]).await;
+    let prompts = shell
+        .get_active_map_view()
+        .await
+        .unwrap()
+        .map
+        .unwrap()
+        .prompts;
+    assert_eq!(prompts.len(), 1, "which one leads to J105443");
+    start_over(&shell).await;
+
+    // The same signature again: only the offer to remove the other is new.
+    paste(&shell, &map, &["ABC-123"]).await;
+    settle(&shell).await;
+
+    view_was_pushed(&shell).await;
+    start_over(&shell).await;
+
+    let dismiss = shell.dismiss_signature_prompt(map, prompts[0].connection.clone(), J123555);
+    dismiss.await.unwrap();
+    settle(&shell).await;
+
+    view_was_pushed(&shell).await;
+    assert!(
+        last::<ActiveMapView>(&shell)
+            .map
+            .unwrap()
+            .prompts
+            .is_empty()
+    );
+    views_at_most(&shell, 1);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_change_to_a_map_that_isnt_active_pushes_no_view() {
     let world = World::new().await;
     let shell = world.open("a").await;
@@ -352,18 +410,7 @@ async fn a_change_to_a_map_that_isnt_active_pushes_no_view() {
     change_what_is_shown(&shell, &map).await;
     shell.cancel_removal(map.clone()).await.unwrap();
     // A paste, its offer and its prompt, and edits to the map itself.
-    shell
-        .paste_scan(
-            map.clone(),
-            Some(J123555),
-            "ABC-123\tCosmic Signature\tWormhole\t\t100.0%\t1.00 AU".into(),
-        )
-        .await
-        .unwrap();
-    assert!(matches!(
-        last::<Notice>(&shell),
-        Notice::PasteAccepted { .. }
-    ));
+    paste(&shell, &map, &["ABC-123"]).await;
     shell
         .add_signature(
             map.clone(),

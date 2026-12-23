@@ -336,7 +336,7 @@ impl Model {
         let roster = if roster_was == state.roster {
             RosterChange::Same
         } else if *was == state {
-            RosterChange::Only
+            RosterChange::NewAlone
         } else {
             RosterChange::New
         };
@@ -583,7 +583,7 @@ impl<S: Sink> Shell<S> {
         let mut model = self.model();
         model.names.insert(id, name.to_string());
         model.set_active(Some(id));
-        self.shared.changed(&model, Change::MapList);
+        self.shared.changed(&model, Change::MapAddedOrLeft);
         id.into()
     }
 

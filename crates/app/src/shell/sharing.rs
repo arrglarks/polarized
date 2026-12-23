@@ -104,7 +104,7 @@ impl<S: Sink> Shell<S> {
             model.names.insert(id, name.clone());
             model.waiting.insert(id);
             model.set_active(Some(id));
-            self.shared.changed(&model, Change::MapList);
+            self.shared.changed(&model, Change::MapAddedOrLeft);
         }
         if gated {
             self.check_gate_characters(&member, &self.character_ids())
@@ -173,7 +173,7 @@ impl<S: Sink> Shell<S> {
             .installation
             .update_settings(move |s| s.active_map = active)
             .await;
-        self.shared.changed(&self.model(), Change::MapList);
+        self.shared.changed(&self.model(), Change::MapAddedOrLeft);
         left.map_err(leave_error)?;
         remembered?;
         Ok(LeaveOutcome::Left)

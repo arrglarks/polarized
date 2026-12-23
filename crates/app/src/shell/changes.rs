@@ -17,8 +17,9 @@
 //! a task of its own, a [`Notify`] in [`Wakes`]) and go through every arm of
 //! [`Shared::changed`], adding it to each change that affects it.
 //!
-//! A topic's push may stay outside this module only where it has a single
-//! source, as Tor's status, EVE-Scout's freshness and names from ESI do.
+//! A change that is noticed in one place and affects one topic may push it
+//! there instead: Tor's status, EVE-Scout's freshness and names arriving
+//! from ESI do.
 
 use super::*;
 
@@ -27,7 +28,7 @@ use super::*;
 pub(super) enum Change {
     /// A map was created, joined or left. The active map changed with it,
     /// or may have.
-    MapList,
+    MapAddedOrLeft,
     /// Another map was made the active map.
     ActiveMap,
     /// A map was renamed here. Its view follows once the map's document
@@ -53,12 +54,12 @@ pub(super) enum Change {
         /// The only map it can matter to; `None` if that is every map.
         map: Option<MapId>,
     },
-    /// What the Characters menu says about a character changed, but not who
-    /// is logged in or switched on: a gate login, a check against a gated
-    /// map's policy, the presence shown, or how far a login has got.
+    /// A character got or lost its gate login, was checked against a gated
+    /// map's policy or had its presence shown set, or a login got further
+    /// or failed. Who is logged in and switched on stays the same.
     CharacterDetails,
-    /// EVE was asked about our characters.
-    Heard {
+    /// Our characters were polled, or their logins checked at start-up.
+    Polled {
         /// A character's status changed, or may have.
         statuses: bool,
         /// A character jumped, or where it is, what it flies or whether it
@@ -85,7 +86,7 @@ pub(super) enum RosterChange {
     /// It is new, and so may the rest of the map be.
     New,
     /// It is new, and the rest of the map is as it was.
-    Only,
+    NewAlone,
 }
 
 /// Wakes the tasks that push `active_map_view` and `presence`. Only
@@ -113,7 +114,7 @@ impl<S: Sink> Shared<S> {
     /// wakes the pushers of the others.
     pub(super) fn changed(&self, model: &Model, change: Change) {
         match change {
-            Change::MapList => {
+            Change::MapAddedOrLeft => {
                 self.push_installation(model);
                 self.push_maps(model);
                 self.push_active_map_peers(model);
@@ -150,7 +151,7 @@ impl<S: Sink> Shared<S> {
                 self.our_presence_changed(model);
             }
             Change::CharacterDetails => self.push_characters(model),
-            Change::Heard { statuses, moved } => {
+            Change::Polled { statuses, moved } => {
                 if statuses {
                     self.push_characters(model);
                 }
@@ -190,7 +191,7 @@ impl<S: Sink> Shared<S> {
         }
         // The view doesn't show the roster, and the UI lays the map out on
         // every push of it.
-        if arrived || roster != RosterChange::Only {
+        if arrived || roster != RosterChange::NewAlone {
             self.wake_view_of(model, map);
         }
     }

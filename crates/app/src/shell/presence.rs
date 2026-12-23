@@ -108,11 +108,11 @@ impl<S: Sink> Shared<S> {
                 }
             }
         }
-        let heard = Change::Heard {
+        let change = Change::Polled {
             statuses: polled.changed,
             moved,
         };
-        self.changed(&model, heard);
+        self.changed(&model, change);
     }
 
     /// Shares each map's switched-on characters with its peers (the member
@@ -138,7 +138,7 @@ impl<S: Sink> Shared<S> {
     }
 
     /// The peers' characters in `member`'s map may have changed: notes which
-    /// are online.
+    /// are online, and has the topic follow.
     pub(super) fn peer_presence_changed(&self, member: &Member) {
         let mut model = self.model();
         for peer in member.presence().borrow().iter() {

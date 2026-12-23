@@ -396,7 +396,7 @@ impl<S: Sink> Shell<S> {
             });
         }
         // A login found expired is no longer shared with peers (#61).
-        let checked = Change::Heard {
+        let checked = Change::Polled {
             statuses: true,
             moved: false,
         };
