@@ -4,6 +4,8 @@
 //! same shared gate services the app uses).
 #![cfg(unix)]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -303,17 +305,7 @@ async fn a_box_with_a_passing_gate_character_carries_a_gated_map_between_members
     assert!(map_b.peers().contains_key(&box_addr), "{:?}", map_b.peers());
     let mut status = map_b.status();
     add_system(&map_b, 31000002).await;
-    tokio::time::timeout(PATIENCE, async {
-        loop {
-            if let Status::Synced { peer, .. } = status.recv().await.unwrap()
-                && peer == box_addr
-            {
-                break;
-            }
-        }
-    })
-    .await
-    .expect("B synced its edit with the box");
+    common::synced_with(&map_b, &mut status, &box_addr).await;
     b.installation.shutdown().await.unwrap();
 
     // A comes back and gets B's system from the box.

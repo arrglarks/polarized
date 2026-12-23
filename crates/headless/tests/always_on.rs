@@ -3,6 +3,8 @@
 //! edits between members who are never online together.
 #![cfg(unix)]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -12,8 +14,7 @@ use polarized_headless::control::{self, Request};
 use polarized_headless::gate::Eve;
 use polarized_releases::fake::FakeGitHub;
 use polarized_runtime::{
-    Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, Status, SystemId,
-    Timestamp,
+    Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, SystemId, Timestamp,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -165,17 +166,7 @@ async fn carries_edits_between_members_never_online_together() {
     .await;
     let mut status = map_b.status();
     add_system(&map_b, 31000002).await;
-    tokio::time::timeout(PATIENCE, async {
-        loop {
-            if let Status::Synced { peer, .. } = status.recv().await.unwrap()
-                && peer == box_addr
-            {
-                break;
-            }
-        }
-    })
-    .await
-    .expect("B synced its edit with the box");
+    common::synced_with(&map_b, &mut status, &box_addr).await;
     b.shutdown().await.unwrap();
 
     // A comes back and gets B's system from the box.
