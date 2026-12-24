@@ -2,6 +2,7 @@
 // systems had any, how many and when the latest was (the `kills` topic); how
 // old that is counts up here, on the 1 s clock. Rust also says which systems
 // give a kill warning (§8).
+import { minutesText } from "./ago";
 import type { KillLine, Kills, KillWarning, MapId, SystemKills } from "./bindings";
 
 /** What a card's strip shows: a system's kills, or a folded group's total. */
@@ -57,11 +58,8 @@ function agoInFull(at: number, now: number): string {
 
 /** How old a listed kill is: "<1 min", "24 min", "1 h 11 min". */
 export function killAge(at: number, now: number): string {
-  const m = minutesSince(at, now);
-  if (m < 1) return "<1 min";
-  if (m < 60) return `${m} min`;
-  const rest = m % 60;
-  return `${Math.floor(m / 60)} h${rest === 0 ? "" : ` ${rest} min`}`;
+  const minutes = minutesSince(at, now);
+  return minutes < 1 ? "<1 min" : minutesText(minutes);
 }
 
 /** An ISK value in short: "640", "407K", "12M", "5.3B". */
@@ -100,7 +98,8 @@ export function newWarnings(before: KillWarning[], now: KillWarning[]): KillWarn
   return now.filter((w) => !known.has(w.system_id));
 }
 
-/** A warning in full, to be read out as its notice appears. */
+/** A warning in full, to be read out as its notice appears. The desktop
+ * notification is worded in Rust, in `alerts.rs`: keep the two alike. */
 export function warningText(warning: KillWarning): string {
   const { count, jumps, character } = warning;
   const kills = count === 1 ? "Kill" : `${count} kills`;
@@ -111,9 +110,6 @@ export function warningText(warning: KillWarning): string {
 function jumpsText(jumps: number): string {
   return `${jumps} ${jumps === 1 ? "jump" : "jumps"}`;
 }
-
-/** The widest warning range, in jumps. Rust refuses a wider one. */
-export const MAX_WARNING_RANGE = 10;
 
 /** The warning range as Settings shows it. */
 export function rangeText(jumps: number): string {

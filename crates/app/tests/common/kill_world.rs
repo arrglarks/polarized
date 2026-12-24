@@ -2,7 +2,8 @@
 //! one fake zKillboard, in a time of the test's own.
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -91,20 +92,46 @@ impl KillWorld {
         spread: Duration,
         login: Login,
     ) -> Shell<Recorder> {
-        let (_, tor) = watch::channel(TorStatus::Ready);
         let options = OpenOptions {
+            zkillboard,
+            kill_spread: Some(spread),
+            ..self.options()
+        };
+        self.open_options(name, login, options).await
+    }
+
+    /// The options of an installation on the network that reads the fake
+    /// zKillboard, for tests that change some.
+    pub fn options(&self) -> OpenOptions {
+        let (_, tor) = watch::channel(TorStatus::Ready);
+        OpenOptions {
             network: Network {
                 transport: Arc::new(self.network.transport()),
                 tor,
             },
-            zkillboard,
-            kill_spread: Some(spread),
+            zkillboard: Some(self.zkillboard.config()),
+            kill_spread: Some(Duration::ZERO),
             combine_window: Duration::from_millis(1),
             ..OpenOptions::default()
-        };
+        }
+    }
+
+    pub async fn open_options(
+        &self,
+        name: &str,
+        login: Login,
+        options: OpenOptions,
+    ) -> Shell<Recorder> {
         Shell::open_with(&self.dir(name), Recorder::default(), login, options)
             .await
             .unwrap()
+    }
+
+    /// Kill `id` in `system` this long ago, uploaded now, to be published.
+    pub fn kill(&self, id: u64, system: u32, ago: Duration) -> FakeKill {
+        let mut kill = FakeKill::new(id, system, self.now());
+        kill.killed_at = self.now() - ago;
+        kill
     }
 
     /// Publishes kill `id` in J150625, uploaded now. It happened a minute
@@ -113,6 +140,18 @@ impl KillWorld {
         let mut kill = FakeKill::new(id, J150625, self.now());
         kill.killed_at = self.started - MINUTE;
         self.zkillboard.publish(kill)
+    }
+
+    /// `shell` reads, a second at a time, until the file after `newest`
+    /// turned out not to be there yet.
+    pub async fn read_past(&self, shell: &Shell<Recorder>, newest: u64) {
+        for _ in 0..120 {
+            if self.step(shell).await == Some(Some(newest + 1)) {
+                return;
+            }
+            self.pass(SECOND);
+        }
+        panic!("gave up reading: {:?}", self.zkillboard.requests());
     }
 
     /// When each of [`publish`](Self::publish)'s kills happened.
@@ -197,4 +236,19 @@ pub async fn feed(shell: &Shell<Recorder>) -> KillFeedState {
     })
     .await;
     feed.state
+}
+
+/// Every file under `dir` but the lock, with what it holds. Windows lets
+/// nobody read the lock file while an installation has it locked.
+pub fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.append(&mut files(&path));
+        } else if path.file_name().is_none_or(|name| name != "LOCK") {
+            found.insert(path.clone(), std::fs::read(path).unwrap());
+        }
+    }
+    found
 }

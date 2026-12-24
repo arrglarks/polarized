@@ -686,15 +686,45 @@ impl Member {
     }
 
     /// Takes in what a peer of this map sent, which goes on to the others.
+    /// The number goes with it only if the map has all the kills up to it.
     pub(crate) fn kills_heard(&self, news: &KillNews, peer_has: &PeerHas) {
+        let now = self.now_for_kills();
         self.net.kills.send_if_modified(|kills| {
-            let changed = kills.hear(news, now());
+            let counts = peer_has.number_counts(news, kills, now);
+            let changed = kills.hear(news, counts, now);
             peer_has.sent_us(news, kills);
             changed
         });
     }
 
-    /// Drops the kills that aren't recent at `at`.
+    /// Drops what a peer of this map sent, as it came too fast.
+    pub(crate) fn drop_kills_heard(&self, news: &KillNews, peer_has: &PeerHas) {
+        let now = self.now_for_kills();
+        self.net.kills.send_if_modified(|kills| {
+            peer_has.dropped(news, kills, now);
+            false
+        });
+    }
+
+    /// This installation found that zKillboard's feed goes no further than
+    /// `number`, as [`Kills::read_to_end`] says.
+    pub(crate) fn feed_ends(&self, number: u64, losses: u64) {
+        self.net.kills.send_if_modified(|kills| {
+            kills.read_to_end(number, losses);
+            false
+        });
+    }
+
+    /// The time now, as this installation's clock has it.
+    fn now_for_kills(&self) -> Timestamp {
+        #[cfg(feature = "fixtures")]
+        return Timestamp(now().0 + lock(&self.net.own_kills).clock_ahead);
+        #[cfg(not(feature = "fixtures"))]
+        now()
+    }
+
+    /// Leaves out the kills that aren't recent at `at`, as
+    /// [`Kills::age_out`] does.
     pub(crate) fn age_out_kills(&self, at: Timestamp) {
         self.net.kills.send_if_modified(|kills| kills.age_out(at));
     }

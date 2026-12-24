@@ -4,78 +4,61 @@
 
 mod common;
 
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use common::{Recorder, eventually, offline_login};
+use common::kill_world::{KillWorld, MINUTE, SECOND, create};
+use common::{Recorder, eventually};
+use polarized_app::Shell;
 use polarized_app::topic::{FeedFailure, KillFeed, KillFeedState, Kills, UiMapId, UtcMillis};
-use polarized_app::{OpenOptions, Shell};
-use polarized_zkillboard::fake::{FakeAnswer, FakeKill, FakeZkillboard};
+use polarized_zkillboard::fake::{FAKE_TIMEOUT, FakeAnswer, FakeKill, FakeZkillboard};
 
-const J150625: u32 = 31_001_827;
 const JITA: u32 = 30_000_142;
 
-const SECOND: Duration = Duration::from_secs(1);
-const MINUTE: Duration = Duration::from_secs(60);
-
-/// One installation, offline, that reads a fake zKillboard.
+/// One installation, on its own, that reads the fake zKillboard.
 struct Setup {
-    zkillboard: FakeZkillboard,
+    world: KillWorld,
     shell: Shell<Recorder>,
-    /// The time the next read is made at.
-    at: SystemTime,
-    _dir: tempfile::TempDir,
 }
 
 impl Setup {
     async fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let zkillboard = FakeZkillboard::start().await;
-        let options = OpenOptions {
-            zkillboard: Some(zkillboard.config()),
-            combine_window: Duration::from_millis(1),
-            ..OpenOptions::default()
-        };
-        let sink = Recorder::default();
-        let shell = Shell::open_with(dir.path(), sink, offline_login(), options)
-            .await
-            .unwrap();
-        // In whole seconds, as zKillboard gives times.
-        let since_epoch = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(since_epoch.unwrap().as_secs());
-        Self {
-            zkillboard,
-            shell,
-            at,
-            _dir: dir,
-        }
+        Self::waiting(FAKE_TIMEOUT).await
+    }
+
+    /// One that waits for an answer for `timeout`.
+    async fn waiting(timeout: Duration) -> Self {
+        let world = KillWorld::new().await;
+        let mut config = world.zkillboard.config();
+        config.timeout = timeout;
+        let shell = world.open("a", Some(config), Duration::ZERO).await;
+        Self { world, shell }
     }
 
     /// The same, with a map: J150625 is on it.
     async fn with_map() -> (Self, UiMapId) {
         let setup = Self::new().await;
-        let map = setup.shell.create_map("Home".into()).await.unwrap();
-        setup.shell.add_home(map.clone(), J150625).await.unwrap();
+        let map = create(&setup.shell, "Home").await;
         (setup, map)
     }
 
     /// Publishes a kill in Jita, which isn't on the map, uploaded this long
     /// ago. Gives when it happened: 3 minutes before.
     fn publish(&self, id: u64, uploaded: Duration) -> UtcMillis {
-        let kill = FakeKill::new(id, JITA, self.at - uploaded);
+        let kill = FakeKill::new(id, JITA, self.world.now() - uploaded);
         let killed_at = kill.killed_at;
-        self.zkillboard.publish(kill);
+        self.world.zkillboard.publish(kill);
         killed_at.into()
     }
 
     /// Reads once.
-    async fn step(&mut self) {
-        self.shell.read_kills_at(self.at).await;
-        self.at += SECOND;
+    async fn step(&self) {
+        self.world.step(&self.shell).await;
+        self.world.pass(SECOND);
     }
 
     /// Reads, a second at a time, until the feed is in a state that `is`
     /// what the test waits for, and gives what was then pushed.
-    async fn read_until(&mut self, what: &str, is: impl Fn(&KillFeedState) -> bool) -> KillFeed {
+    async fn read_until(&self, what: &str, is: impl Fn(&KillFeedState) -> bool) -> KillFeed {
         for _ in 0..120 {
             self.step().await;
             let feed = self.shell.get_kills().feed;
@@ -97,7 +80,7 @@ impl Setup {
 
     /// Whether `then` is `wait` from now, but for the time requests took.
     fn is_in(&self, wait: Duration, then: UtcMillis) -> bool {
-        let expected = UtcMillis::from(self.at + wait).0;
+        let expected = UtcMillis::from(self.world.now() + wait).0;
         (expected - 5_000..=expected + 5_000).contains(&then.0)
     }
 }
@@ -108,7 +91,7 @@ fn reading(state: &KillFeedState) -> bool {
 
 #[tokio::test]
 async fn it_reads_and_says_when_the_latest_kill_anywhere_was() {
-    let (mut setup, _) = Setup::with_map().await;
+    let (setup, _) = Setup::with_map().await;
     let latest = setup.publish(1, SECOND);
 
     let feed = setup.read_until("reading", reading).await;
@@ -119,7 +102,7 @@ async fn it_reads_and_says_when_the_latest_kill_anywhere_was() {
     assert_eq!(setup.shell.get_kills().systems, [], "Jita isn't on the map");
 
     // Every one of them can get too old.
-    setup.shell.age_kills_at(setup.at + 181 * MINUTE);
+    setup.shell.age_kills_at(setup.world.now() + 181 * MINUTE);
     let state = KillFeedState::Reading { latest_at: None };
     let danger = false;
     setup.pushed(KillFeed { state, danger }).await;
@@ -144,8 +127,8 @@ async fn without_a_map_it_says_nothing_is_read() {
     setup.pushed(starting).await;
 
     // Whatever went wrong with a map, without one nothing is wrong.
-    setup.zkillboard.answer(FakeAnswer::Status(503));
-    setup.shell.read_kills_at(setup.at).await;
+    setup.world.zkillboard.answer(FakeAnswer::Status(503));
+    setup.shell.read_kills_at(setup.world.now()).await;
     assert!(setup.shell.get_kills().feed.danger);
     setup.shell.leave_map(map).await.unwrap();
     setup.pushed(no_map).await;
@@ -154,9 +137,9 @@ async fn without_a_map_it_says_nothing_is_read() {
 
 #[tokio::test]
 async fn three_hours_behind_it_says_how_far_it_still_has_to_go() {
-    let (mut setup, _) = Setup::with_map().await;
+    let (setup, _) = Setup::with_map().await;
     // What was uploaded when goes by zKillboard's clock.
-    setup.zkillboard.set_clock(setup.at);
+    setup.world.zkillboard.set_clock(setup.world.now());
     let mut latest = None;
     for (id, uploaded) in (1..).zip([170, 100, 100, 100, 30, 0]) {
         // A few seconds apart: what is left goes up to whole minutes.
@@ -190,7 +173,7 @@ async fn three_hours_behind_it_says_how_far_it_still_has_to_go() {
 
 #[tokio::test]
 async fn unreachable_it_says_why_and_when_it_tries_again_until_it_works() {
-    let (mut setup, _) = Setup::with_map().await;
+    let (setup, _) = Setup::with_map().await;
     let latest_at = Some(setup.publish(1, SECOND));
     setup.read_until("reading", reading).await;
 
@@ -209,7 +192,7 @@ async fn unreachable_it_says_why_and_when_it_tries_again_until_it_works() {
         ),
     ];
     for (answer, why, wait) in failures {
-        setup.zkillboard.answer(answer);
+        setup.world.zkillboard.answer(answer);
         let feed = setup
             .read_until("failing", |state| {
                 matches!(state, KillFeedState::NotReached { failure, .. } if *failure == why)
@@ -228,7 +211,7 @@ async fn unreachable_it_says_why_and_when_it_tries_again_until_it_works() {
         assert!(feed.danger);
     }
 
-    setup.zkillboard.recover();
+    setup.world.zkillboard.recover();
     let feed = setup.read_until("reading again", reading).await;
     assert_eq!(feed.state, KillFeedState::Reading { latest_at });
     assert!(!feed.danger);
@@ -237,9 +220,11 @@ async fn unreachable_it_says_why_and_when_it_tries_again_until_it_works() {
 
 #[tokio::test]
 async fn never_reached_it_has_no_latest_kill() {
-    let (mut setup, _) = Setup::with_map().await;
+    // Windows takes about 2 s to give up on a refused connection.
+    let mut setup = Setup::waiting(10 * SECOND).await;
+    setup.shell.create_map("Home".into()).await.unwrap();
     // Nothing listens there any more.
-    setup.zkillboard = FakeZkillboard::start().await;
+    setup.world.zkillboard = FakeZkillboard::start().await;
 
     let feed = setup
         .read_until("failing", |state| {
@@ -271,11 +256,11 @@ async fn blocked_it_says_how_long_and_whether_zkillboard_asked_for_it() {
         (FakeAnswer::Status(403), hour, false),
     ];
     for (answer, wait, by_zkillboard) in answers {
-        let (mut setup, _) = Setup::with_map().await;
+        let (setup, _) = Setup::with_map().await;
         let latest_at = Some(setup.publish(1, SECOND));
         setup.read_until("reading", reading).await;
 
-        setup.zkillboard.answer(answer.clone());
+        setup.world.zkillboard.answer(answer.clone());
         let feed = setup
             .read_until("blocked", |state| {
                 matches!(state, KillFeedState::Blocked { .. })
@@ -293,8 +278,8 @@ async fn blocked_it_says_how_long_and_whether_zkillboard_asked_for_it() {
         assert!(setup.is_in(wait, until), "{answer:?}");
         assert!(feed.danger);
 
-        setup.zkillboard.recover();
-        setup.at += wait;
+        setup.world.zkillboard.recover();
+        setup.world.pass(wait);
         let feed = setup.read_until("reading again", reading).await;
         assert_eq!(feed.state, KillFeedState::Reading { latest_at });
         assert!(!feed.danger);

@@ -3,6 +3,7 @@
 #![allow(dead_code, unused_imports)]
 
 mod fake_peer;
+mod kills;
 mod scripted_feed;
 mod transport;
 
@@ -17,7 +18,8 @@ use polarized_runtime::{
 use tokio::sync::broadcast;
 
 pub use fake_peer::FakePeer;
-pub use scripted_feed::{ScriptedFeed, timestamp};
+pub use kills::{ids, kill_at, news, next_kills, now};
+pub use scripted_feed::ScriptedFeed;
 pub use transport::TestTransport;
 
 /// One installation on the test network.

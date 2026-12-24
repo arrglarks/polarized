@@ -1,6 +1,6 @@
 //! zKillboard's feed of kills, as the runtime sees it (spec #382 §1.3,
 //! ADR 0020). The runtime decides when an installation reads and what it
-//! keeps ([`KillReader`](crate::KillReader)), but has no HTTP client:
+//! keeps ([`FeedTurns`](crate::FeedTurns)), but has no HTTP client:
 //! `polarized_zkillboard::Feed` implements [`KillFeed`], for the app and the
 //! always-on member alike, and its docs say how the real feed works.
 

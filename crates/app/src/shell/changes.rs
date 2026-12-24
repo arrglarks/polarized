@@ -50,6 +50,9 @@ pub(super) enum Change {
     /// The signed snapshots of the map changed, here or from a peer: its
     /// owner, managers, ACL or homes.
     Roles(MapId),
+    /// The signed snapshots gave the map other homes. Comes besides
+    /// [`Change::Roles`].
+    SignedHomes(MapId),
     /// The recent kills the map holds changed.
     Kills(MapId),
     /// Where the active map's kills come from changed, or how this
@@ -157,7 +160,10 @@ impl<S: Sink> Shared<S> {
             }
             Change::Shown(map) => self.wake_view_of(model, map),
             Change::Document(map, reread) => self.document_changed(model, map, reread),
-            Change::Kills(map) => {
+            // A home is drawn whether or not anything leads to it, so which
+            // systems the view draws may have changed. The view itself
+            // follows `Change::Roles`.
+            Change::Kills(map) | Change::SignedHomes(map) => {
                 if model.active == Some(map) {
                     self.wakes.kills.notify_one();
                 }
@@ -200,7 +206,10 @@ impl<S: Sink> Shared<S> {
                 }
                 if moved {
                     self.wakes.view.notify_one();
-                    // Kill warnings are about where characters are.
+                }
+                if statuses || moved {
+                    // Kill warnings are about where characters are, as long
+                    // as their logins work.
                     self.wakes.kills.notify_one();
                 }
                 self.our_presence_changed(model);

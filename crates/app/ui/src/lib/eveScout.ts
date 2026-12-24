@@ -9,8 +9,8 @@ import {
   type EveScoutFeed,
   type EveScoutImport,
   type EveScoutState,
-  type FeedFailure,
 } from "./bindings";
+import { failureText, opensWebsite } from "./feeds";
 
 /**
  * Whether the app shows EVE-Scout's dog logo (spec #131 §12.1) on hub cards,
@@ -23,18 +23,8 @@ export const SHOW_EVE_SCOUT_LOGO: boolean = false;
 /** EVE-Scout's website, as the links show it. Rust opens its own copy. */
 export const EVE_SCOUT_WEBSITE = "https://eve-scout.com/#/";
 
-/**
- * A click on a link to EVE-Scout's website: opens it in the system's
- * default browser. The webview won't follow the link itself (#283).
- */
-export async function openEveScout(event: MouseEvent, onError: (e: unknown) => void) {
-  event.preventDefault();
-  try {
-    await commands.openEveScout();
-  } catch (e) {
-    onError(e);
-  }
-}
+/** A click on a link to it. */
+export const openEveScout = opensWebsite(() => commands.openEveScout());
 
 /**
  * How fresh the feed is, such as "checked 3 min ago". On a map with the
@@ -88,22 +78,6 @@ export function eveScoutHelp(state: EveScoutState, importOn = true): string {
     case "Checking":
     case "Fresh":
       return "Thera and Turnur connections from EVE-Scout's public feed.";
-  }
-}
-
-/** Why a request to a feed failed, EVE-Scout's or zKillboard's. */
-export function failureText(failure: FeedFailure): string {
-  switch (failure.kind) {
-    case "TimedOut":
-      return "timed out";
-    case "Unreachable":
-      return "couldn't connect";
-    case "Status":
-      return `returned HTTP ${failure.code}`;
-    case "Junk":
-      return "returned junk";
-    case "Empty":
-      return "returned an empty list";
   }
 }
 

@@ -91,7 +91,7 @@ use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
 use polarized_releases::{Releases, ReleasesConfig, Version};
 use polarized_runtime::{
-    Character, ConnectionChoice, EditError, Installation, KillReader, LedTo, MapId, MapName,
+    Character, ConnectionChoice, EditError, FeedTurns, Installation, LedTo, MapId, MapName,
     MapState, Member, MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature,
     SigningPublicKey, Status, SwitchError, SystemId, Timestamp, looks_like_scanner_paste,
 };
@@ -176,7 +176,8 @@ pub struct Shell<S> {
     /// Held while the active map is being changed, so the order settings are
     /// written in is the order the model changes in.
     switching: tokio::sync::Mutex<()>,
-    /// The view, presence and Tor status pushers.
+    /// The view, presence, kill and Tor status pushers, and what else runs
+    /// until shutdown.
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// One status watcher per map, stopped when the map is left.
     watchers: Mutex<BTreeMap<MapId, JoinHandle<()>>>,
@@ -202,8 +203,8 @@ struct Shared<S> {
     peer_fetches: Mutex<eve_scout::PeerFetches>,
     /// The check for new versions.
     releases: Releases,
-    /// Reads zKillboard's feed for all the maps, if there is one to read.
-    kill_reader: Option<KillReader>,
+    /// When zKillboard's feed is read for the maps, if there is one to read.
+    feed_turns: Option<FeedTurns>,
     /// The user has confirmed that characters may be switched on in more
     /// than one map (shared characters).
     sharing_confirmed: AtomicBool,
@@ -214,7 +215,7 @@ struct Shared<S> {
     /// Held while a map is read again for the model, so that an older read
     /// never replaces a newer one. Taken before the model's lock.
     rereading: tokio::sync::Mutex<()>,
-    /// Wakes the view and presence pushers.
+    /// Wakes the view, presence and kill pushers.
     wakes: changes::Wakes,
     /// The clipboard text last read or pasted.
     clipboard_seen: Mutex<Seen>,
@@ -543,11 +544,11 @@ impl<S: Sink> Shell<S> {
             poller,
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
             releases: Releases::new(releases, SystemTime::now()),
-            kill_reader: zkillboard.map(|config| {
-                let reader = KillReader::new(polarized_zkillboard::Feed::new(config));
+            feed_turns: zkillboard.map(|config| {
+                let turns = FeedTurns::new(polarized_zkillboard::Feed::new(config));
                 match kill_spread {
-                    Some(spread) => reader.with_spread(spread),
-                    None => reader,
+                    Some(spread) => turns.with_spread(spread),
+                    None => turns,
                 }
             }),
             retiring: Mutex::default(),
@@ -939,6 +940,24 @@ impl<S: Sink> Shared<S> {
         model.names.insert(id, name);
         self.changed(&model, Change::Document(id, reread));
     }
+
+    /// `member`'s signed snapshots changed, and with them the homes may
+    /// have, which the document needn't say (ADR 0018): keeps them.
+    async fn signed_homes_changed(&self, member: &Member) {
+        let _rereading = self.rereading.lock().await;
+        let Ok(MapState { homes, .. }) = member.state().await else {
+            return;
+        };
+        let id = member.map_id();
+        let mut model = self.model();
+        // Only the homes: what else is new is for `map_changed` to find.
+        if let Some(state) = model.maps.get_mut(&id)
+            && state.homes != homes
+        {
+            state.homes = homes;
+            self.changed(&model, Change::SignedHomes(id));
+        }
+    }
 }
 
 /// Pushes `active_map_view` whenever it may have changed. The first change
@@ -1015,6 +1034,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                     shared.changed(&shared.model(), switched);
                 }
                 Ok(Status::RolesChanged) => {
+                    shared.signed_homes_changed(&member).await;
                     shared.changed(&shared.model(), Change::Roles(id));
                 }
                 Ok(_) => shared.changed(&shared.model(), Change::Peers(id)),

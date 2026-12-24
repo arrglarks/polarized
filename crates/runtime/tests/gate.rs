@@ -15,15 +15,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{
-    Dirs, FakePeer, Kind, ScriptedFeed, add_system, address, converge, eventually, name, systems,
-    timestamp, wait_for_peer,
+    Dirs, FakePeer, Kind, ScriptedFeed, add_system, address, converge, eventually, kill_at, name,
+    systems, wait_for_peer,
 };
-use polarized_core::{Kill, KillmailId, SystemId, Timestamp};
+use polarized_core::{SystemId, Timestamp};
 use polarized_net::PeerMsg;
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
-    CharacterAffiliation, CharacterPresence, CreateMapError, GateLoginsUnreadable, GateReason,
-    GateServices, GateTokenCheck, HomesRefused, IDLE_TIMEOUT, JoinError, KillReader, LookedUp,
+    CharacterAffiliation, CharacterPresence, CreateMapError, FeedTurns, GateLoginsUnreadable,
+    GateReason, GateServices, GateTokenCheck, HomesRefused, IDLE_TIMEOUT, JoinError, LookedUp,
     LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OffReason,
     OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason,
     Reported, SignError, Status, SwitchError, TokenRejected, Verdict, VerifiedToken,
@@ -4103,18 +4103,10 @@ async fn reads_a_kill(node: &Node, id: u64) {
             true => Duration::ZERO,
             false => Duration::from_secs(4 * 3600),
         };
-        let kill = Kill {
-            id: KillmailId(number),
-            system: SystemId(31000001),
-            killed_at: timestamp(now - ago),
-            ship_type: 587,
-            npc_only: false,
-            isk: None,
-        };
-        feed.publish(kill, now);
+        feed.publish(kill_at(number, now - ago), now);
     }
-    let reader = KillReader::new(feed.clone());
-    feed.read_all(&reader, &node.installation, now).await;
+    let turns = FeedTurns::new(feed.clone());
+    feed.read_all(&turns, &node.installation, now).await;
 }
 
 /// The IDs of the kills `member`'s map holds.

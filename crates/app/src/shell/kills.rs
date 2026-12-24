@@ -3,7 +3,7 @@
 //! they get too old. With kills switched off (§9.2) nothing is read or
 //! shown, and only the tick goes on: what this installation hears it still
 //! passes on. What is read when, and what each map holds, is the
-//! runtime's to decide ([`KillReader`]).
+//! runtime's to decide ([`FeedTurns`]).
 //!
 //! Kill warnings (§8) are in the topic too. Which kills warn and which
 //! systems alert is [`KillWarnings`](crate::kill_warnings::KillWarnings)'s
@@ -14,10 +14,9 @@ use crate::kill_warnings::{self, Nearby};
 use crate::topic::{KillFeedState, KillSettings, KillsChoice, UtcMillis};
 
 use polarized_runtime::kill_feed::FeedState;
-use polarized_runtime::{Kill, KillSource, Kills, TargetClass};
-
-/// How often kills are checked for having got too old.
-const AGE_TICK: Duration = Duration::from_secs(1);
+use polarized_runtime::{
+    Kill, KillSource, Kills, MAX_WARNING_RANGE, TargetClass, keep_ageing_kills,
+};
 
 /// How many of a system's kills are listed: the newest.
 const LISTED: usize = 10;
@@ -103,21 +102,26 @@ impl<S: Sink> Shell<S> {
         self.shared.age_kills(at)
     }
 
+    /// Test fixture: has this installation judge the kills it hears by a
+    /// clock that is this many milliseconds ahead, or behind if negative.
+    /// Built only with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub fn set_clock_ahead(&self, millis: i64) {
+        self.shared.installation.set_clock_ahead(millis);
+    }
+
     /// Reads zKillboard's feed, and drops kills as they get too old, until
     /// shutdown. Two tasks, as a request can take a while.
     pub fn start_kills(&self) {
         let shared = self.shared.clone();
         self.tasks().push(tokio::spawn(async move {
-            loop {
-                shared.age_kills(SystemTime::now());
-                tokio::time::sleep(AGE_TICK).await;
-            }
+            keep_ageing_kills(|now| shared.age_kills(now)).await;
         }));
         let shared = self.shared.clone();
         self.tasks().push(tokio::spawn(async move {
-            while let Some(reader) = &shared.kill_reader {
+            while let Some(turns) = &shared.feed_turns {
                 shared.read_kills(SystemTime::now()).await;
-                tokio::time::sleep(reader.wait(SystemTime::now())).await;
+                tokio::time::sleep(turns.wait(SystemTime::now())).await;
             }
         }));
     }
@@ -126,13 +130,13 @@ impl<S: Sink> Shell<S> {
 impl<S: Sink> Shared<S> {
     async fn read_kills(&self, at: SystemTime) {
         self.model().kills_at = Some(timestamp(at));
-        if let Some(reader) = &self.kill_reader {
+        if let Some(turns) = &self.feed_turns {
             // What it reads wakes the pusher through the maps' watchers. Who
             // reads can also change just because time passes.
             if self.kills_off() {
-                reader.rest(&self.installation, at);
+                turns.rest(&self.installation, at);
             } else {
-                reader.step(&self.installation, at).await;
+                turns.step(&self.installation, at).await;
             }
             let model = self.model();
             let feed = self.kill_feed(&model);
@@ -144,7 +148,7 @@ impl<S: Sink> Shared<S> {
 
     fn age_kills(&self, at: SystemTime) {
         self.model().kills_at = Some(timestamp(at));
-        // So does what it drops.
+        // The kills it drops wake the pusher through the maps' watchers.
         self.installation.age_out_kills(at);
         // A warning is over long before its kill is dropped.
         let model = self.model();
@@ -160,6 +164,7 @@ impl<S: Sink> Shared<S> {
         KillSettings {
             choice: settings.kills.unwrap_or_default().into(),
             warning_range: settings.warning_range(),
+            max_warning_range: MAX_WARNING_RANGE,
             sound: !settings.kill_sound_off,
             desktop_notification: !settings.kill_notification_off,
         }
@@ -169,15 +174,23 @@ impl<S: Sink> Shared<S> {
         self.kill_settings().choice == KillsChoice::Off
     }
 
+    fn active_member(&self, model: &Model) -> Option<Member> {
+        self.installation.member(model.active?)
+    }
+
+    /// `model`'s active map as last read; `None` until it has arrived.
+    fn active_map<'m>(&self, model: &'m Model) -> Option<(Member, &'m MapState)> {
+        let state = model.maps.get(&model.active?)?;
+        Some((self.active_member(model)?, state))
+    }
+
     /// The `kills` topic for `model`'s active map.
     pub(super) fn kills_topic(&self, model: &Model) -> topic::Kills {
-        let member = model.active.and_then(|id| self.installation.member(id));
-        let state = model.active.and_then(|id| model.maps.get(&id));
         topic::Kills {
             map_id: model.active.map(UiMapId::from),
             feed: self.kill_feed(model),
-            systems: match (member, state) {
-                (Some(member), Some(state)) if !self.kills_off() => {
+            systems: match self.active_map(model) {
+                Some((member, state)) if !self.kills_off() => {
                     systems_kills(&member.kills().borrow(), state, model.kills_at)
                 }
                 // Left, not arrived yet, or switched off.
@@ -216,9 +229,7 @@ impl<S: Sink> Shared<S> {
     /// warnings.
     fn nearby_kills(&self, model: &Model) -> Vec<Nearby> {
         let settings = self.kill_settings();
-        let member = model.active.and_then(|id| self.installation.member(id));
-        let state = model.active.and_then(|id| model.maps.get(&id));
-        let (Some(member), Some(state), Some(now)) = (member, state, model.kills_at) else {
+        let (Some((member, state)), Some(now)) = (self.active_map(model), model.kills_at) else {
             return Vec::new();
         };
         if settings.choice != KillsChoice::ShowAndWarn {
@@ -227,10 +238,9 @@ impl<S: Sink> Shared<S> {
         // By name, so that of several as near it is always the same one.
         let mut characters = self.characters.list();
         characters.sort_by_cached_key(|c| (c.name.to_lowercase(), c.id));
-        let systems: BTreeMap<u64, SystemId> = presence::our_systems(model, &member).collect();
-        let characters = characters
-            .iter()
-            .filter_map(|c| Some((c.id, *systems.get(&c.id)?)));
+        let characters = presence::current_presence(&characters, model, &member)
+            .filter(|(_, presence)| presence.online)
+            .filter_map(|(c, presence)| Some((c.id, SystemId(presence.solar_system_id?))));
         let mut in_range = kill_warnings::in_range(state, characters, settings.warning_range);
         // The system of a character that isn't on the map isn't either.
         in_range.retain(|system, _| map_view::on_view(state, *system));
@@ -258,8 +268,7 @@ impl<S: Sink> Shared<S> {
 
     /// How `model`'s active map gets its kills.
     fn kill_feed(&self, model: &Model) -> topic::KillFeed {
-        let member = model.active.and_then(|id| self.installation.member(id));
-        let state = match member {
+        let state = match self.active_member(model) {
             None => KillFeedState::NoMap,
             Some(_) if self.kills_off() => KillFeedState::Off,
             Some(member) => self.kill_feed_state(&member, model.kills_at),
@@ -275,10 +284,7 @@ impl<S: Sink> Shared<S> {
         let latest_at = (member.kills().borrow().iter())
             .find(|kill| at.is_none_or(|at| kill.is_recent_at(at)))
             .map(|kill| kill.killed_at.into());
-        let source = self
-            .kill_reader
-            .as_ref()
-            .map(|reader| reader.source(member));
+        let source = self.feed_turns.as_ref().map(|turns| turns.source(member));
         match source.unwrap_or(KillSource::ThisInstallation(FeedState::Stopped)) {
             KillSource::AnotherMember => KillFeedState::FromAnotherMember { latest_at },
             KillSource::NoNews { since, reads_at } => KillFeedState::NoNews {

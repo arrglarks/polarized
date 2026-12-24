@@ -9,7 +9,7 @@
   import { switchAtOnce } from "./atOnce";
   import { commands, type KillsChoice, type KillSettings } from "./bindings";
   import DisclosureMenu from "./DisclosureMenu.svelte";
-  import { MAX_WARNING_RANGE, rangeText } from "./kills";
+  import { rangeText } from "./kills";
   import MenuPanel from "./MenuPanel.svelte";
   import SettingChoice from "./SettingChoice.svelte";
   import {
@@ -99,7 +99,7 @@
   async function stepRange(event: MouseEvent & { currentTarget: HTMLButtonElement }, by: 1 | -1) {
     event.currentTarget.focus();
     const range = kills.warning_range + by;
-    if (range < 0 || range > MAX_WARNING_RANGE) return;
+    if (range < 0 || range > kills.max_warning_range) return;
     try {
       await commands.setWarningRange(range);
     } catch (e) {
@@ -175,15 +175,20 @@
             <output class="range" aria-live="polite">{rangeText(kills.warning_range)}</output>
             <button
               aria-label="Increase warning range"
-              aria-disabled={kills.warning_range === MAX_WARNING_RANGE}
+              aria-disabled={kills.warning_range === kills.max_warning_range}
               onclick={(e) => stepRange(e, 1)}>+</button
             >
           </div>
         </div>
         <div class="warn-with" role="group" aria-label="Warn with">
           <span>Warn with</span>
-          <!-- Always: it shows where the kill was. -->
-          <label class="switch"><input type="checkbox" checked disabled /> Notice on the map</label>
+          <div>
+            <label class="switch">
+              <input type="checkbox" checked disabled aria-describedby="kill-notice-why" />
+              Notice on the map
+            </label>
+            <small id="kill-notice-why">Always on: it shows where the kill was.</small>
+          </div>
           <label class="switch">
             <input
               type="checkbox"
@@ -274,6 +279,10 @@
     display: flex;
     align-items: center;
     gap: 0.4rem;
+  }
+
+  small {
+    color: var(--muted);
   }
 
   .about {

@@ -104,9 +104,11 @@
         onclick: () => onCentre(warning.system_id),
       }}
       <li class:near={jumps <= 1} data-system={warning.system_id}>
-        <button class="jumps" {...centre}
-          ><b>{jumps}</b> <span>{jumps === 1 ? "jump" : "jumps"}</span></button
-        >
+        <div class="jumps">
+          <button class="link" {...centre}
+            ><b>{jumps}</b> <span>{jumps === 1 ? "jump" : "jumps"}</span></button
+          >
+        </div>
         <div class="what">
           <div>
             <button class="link name" {...centre}>{warning.system_name}</button>
@@ -125,7 +127,7 @@
         </div>
         <button
           class="icon"
-          aria-label="Dismiss"
+          aria-label={`Dismiss kills in ${warning.system_name}`}
           onclick={(e) => dismiss(e.currentTarget, warning.system_id)}>×</button
         >
       </li>
@@ -162,24 +164,29 @@
     --distance: var(--danger);
   }
 
+  /* The colour says how near it is, so it is the notice's, not the
+     button's (ADR 0016 rule 26). The link in it, and its focus ring, stand
+     out against it. */
   .jumps {
+    --accent: var(--accent-text);
     display: grid;
     align-self: stretch;
-    align-content: center;
-    justify-items: center;
     width: 3.4rem;
-    padding: 0.4rem 0;
-    border: none;
-    border-radius: 0;
     background: var(--distance);
-    color: var(--accent-text);
-    line-height: 1.05;
   }
 
-  /* The notice would cut off a ring around it, and on its colour the usual
-     one hardly shows. */
-  .jumps:focus-visible {
-    outline-color: var(--accent-text);
+  /* A link as large as the coloured block, which shows it is one thing. */
+  .jumps button {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    padding: 0.4rem 0;
+    line-height: 1.05;
+    text-decoration: none;
+  }
+
+  /* The notice would cut off a ring around it. */
+  .jumps button:focus-visible {
     outline-offset: -4px;
   }
 

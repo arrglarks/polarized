@@ -36,6 +36,7 @@
     openEveScout,
     SHOW_EVE_SCOUT_LOGO,
   } from "./eveScout";
+  import { feedsBadge } from "./feeds";
   import AclSection from "./AclSection.svelte";
   import { kindLabel, policyNameText } from "./gated";
   import MenuPanel from "./MenuPanel.svelte";
@@ -53,7 +54,6 @@
   } from "./sharing";
   import { subscribe } from "./topic";
   import {
-    feedsBadge,
     killFeedHelp,
     killFeedText,
     openZkillboard,

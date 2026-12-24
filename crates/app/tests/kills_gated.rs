@@ -302,3 +302,26 @@ async fn it_warns_of_kills_only_while_a_character_is_switched_on() {
     warnings(1).await;
     a.shutdown().await;
 }
+
+#[tokio::test]
+async fn kills_follow_the_signed_homes_before_the_document_does() {
+    const JITA: u32 = 30_000_142;
+    let gated = Gated::new().await;
+    let world = &gated.world;
+    let a = gated.reader("a", Duration::ZERO, ARR).await;
+    let map = create_gated(&a).await;
+    switch_on(&a, ARR, &map).await;
+    world.publish(1);
+    world.run(20 * SECOND, [&a]).await;
+    shows(&a, 1, world.killed_at()).await;
+
+    // J150625 isn't connected to anything, so it is there only as a home.
+    a.sign_homes_fixture(&map, vec![JITA]).await;
+    eventually("no kills", || async {
+        a.sink().last::<Kills>()?.systems.is_empty().then_some(())
+    })
+    .await;
+    a.sign_homes_fixture(&map, vec![JITA, J150625]).await;
+    shows(&a, 1, world.killed_at()).await;
+    a.shutdown().await;
+}

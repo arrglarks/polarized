@@ -5,30 +5,21 @@
 //! warns about none and logs none.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
-use polarized_runtime::{Installation, KillReader};
+use polarized_runtime::{FeedTurns, Installation, keep_ageing_kills};
 use polarized_zkillboard::{Feed, ZkillboardConfig};
-
-/// How often kills are checked for having got too old.
-const AGE_TICK: Duration = Duration::from_secs(1);
 
 /// Reads the feed at `zkillboard`, if there is one, for `installation`'s
 /// maps, and drops the kills that are too old, until aborted.
 pub(crate) async fn share(installation: Arc<Installation>, zkillboard: Option<ZkillboardConfig>) {
-    let ageing = async {
-        loop {
-            installation.age_out_kills(SystemTime::now());
-            tokio::time::sleep(AGE_TICK).await;
-        }
-    };
-    // Beside it, as a request can take a while.
+    let ageing = keep_ageing_kills(|now| installation.age_out_kills(now));
     let reading = async {
         let Some(config) = zkillboard else { return };
-        let reader = KillReader::new(Feed::new(config));
+        let turns = FeedTurns::new(Feed::new(config));
         loop {
-            reader.step(&installation, SystemTime::now()).await;
-            tokio::time::sleep(reader.wait(SystemTime::now())).await;
+            turns.step(&installation, SystemTime::now()).await;
+            tokio::time::sleep(turns.wait(SystemTime::now())).await;
         }
     };
     tokio::join!(ageing, reading);
@@ -36,6 +27,8 @@ pub(crate) async fn share(installation: Arc<Installation>, zkillboard: Option<Zk
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use polarized_runtime::{MapName, Member, MemoryNetwork};
     use polarized_zkillboard::fake::{FakeKill, FakeZkillboard};
 
@@ -84,10 +77,10 @@ mod tests {
         let number = publish_one_too_old_by_now(&zkillboard);
         let (installation, map) = alone(&dir).await;
         // Any way of getting one that is about to be too old will do.
-        let reader = KillReader::new(Feed::new(zkillboard.config()));
+        let turns = FeedTurns::new(Feed::new(zkillboard.config()));
         let mut at = SystemTime::now();
         for _ in 0..100 {
-            reader.step(&installation, at).await;
+            turns.step(&installation, at).await;
             at += Duration::from_millis(250);
         }
         assert_eq!(map.kills().borrow().number(), Some(number));

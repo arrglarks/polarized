@@ -40,12 +40,23 @@ pub struct Kill {
     pub isk: Option<u64>,
 }
 
+/// The highest killmail ID and ISK value a kill can have: the highest
+/// whole number the UI tells apart from the next one, 2^53 - 1. Real ones
+/// are nowhere near it.
+const MOST: u64 = (1 << 53) - 1;
+
 impl Kill {
+    /// Whether its numbers can be a real kill's. One that another member
+    /// made up may have others, which the UI and zKillboard's links can't
+    /// carry.
+    pub fn is_plausible(&self) -> bool {
+        self.id.0 <= MOST && self.isk.is_none_or(|isk| isk <= MOST)
+    }
+
     /// Whether it is recent at `at`: at most [`RECENT_KILL`] old. One dated
     /// after `at` is too.
     pub fn is_recent_at(&self, at: Timestamp) -> bool {
-        let age = at.0.saturating_sub(self.killed_at.0);
-        u128::try_from(age).unwrap_or(0) <= RECENT_KILL.as_millis()
+        at.since(self.killed_at) <= RECENT_KILL
     }
 }
 

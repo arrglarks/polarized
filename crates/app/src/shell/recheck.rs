@@ -16,6 +16,15 @@ impl<S: Sink> Shell<S> {
         member.sign_acl(enabled, characters).await.expect("signed");
     }
 
+    /// Test fixture: signs `homes` for map `map_id` without changing its
+    /// document. Built only with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub async fn sign_homes_fixture(&self, map_id: &UiMapId, homes: Vec<u32>) {
+        let member = self.member(map_id).expect("a map");
+        let homes = homes.into_iter().map(SystemId).collect();
+        member.sign_homes_alone(homes).await.expect("signed");
+    }
+
     /// Test fixture: hands the shell `status` as if map `map_id`'s runtime
     /// had reported it, such as a re-check's findings. Built only with the
     /// `fixtures` feature.

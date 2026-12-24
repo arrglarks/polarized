@@ -210,11 +210,11 @@
 //! memory only: they never reach the map or the disk. It holds them all,
 //! wherever they happened, so a system added later shows its kills at once.
 //!
-//! - A [`KillReader`] reads the feed for all of an installation's maps, and
-//!   only while one of them has no other member reading it (ADR 0020). The
-//!   app and the always-on member give it zKillboard's feed as a
-//!   [`KillFeed`](kill_feed::KillFeed) and call it as time passes; an
-//!   installation without one reads nothing. A kill that was recent when it
+//! - [`FeedTurns`] reads the feed for all of an installation's maps when it
+//!   is this installation's turn: only while one of them has no other member
+//!   reading it (ADR 0020). The app and the always-on member give it
+//!   zKillboard's feed as a [`KillFeed`](kill_feed::KillFeed) and call it as
+//!   time passes; an installation without it reads nothing. A kill that was recent when it
 //!   was uploaded reaches every map, and maps created or joined later.
 //! - A gated map with no character switched on
 //!   ([`Member::is_disconnected`]) is no reason to read, and gets no kills.
@@ -224,14 +224,17 @@
 //!   other all the map's kills it holds, then each new one, also those it
 //!   got from a third member, and the highest number of the feed known to
 //!   have been read. What is heard in a map stays in that map.
-//! - Kills from peers aren't checked. Those older than three hours or more
-//!   than [`MAX_KILL_AHEAD`] in the future are dropped, and so are messages
-//!   that come faster than one per [`KILLS_INTERVAL`], after a burst of
-//!   [`KILLS_BURST`]. An oversized one closes the session.
+//! - Kills from peers aren't checked. Those that are too old, more than
+//!   [`MAX_KILL_AHEAD`] in the future or impossible are dropped, and so are
+//!   messages that come faster than one per [`KILLS_INTERVAL`], after a
+//!   burst of [`KILLS_BURST`]. While some of a peer's are missing because of
+//!   that, its numbers count for nothing. An oversized message closes the
+//!   session.
 //! - [`Member::kills`] is a watch stream of the map's kills ([`Kills`]), at
 //!   most the [`MAX_KILLS`] newest.
 //! - [`Installation::age_out_kills`] drops the kills that are too old. Call
-//!   it as time passes, whether or not anything is read.
+//!   it as time passes, whether or not anything is read:
+//!   [`keep_ageing_kills`] does.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -247,11 +250,11 @@ use tokio::task::JoinHandle;
 
 mod affiliation;
 mod dropped;
+mod feed_turns;
 mod gate;
 mod homes;
 mod idle;
 pub mod kill_feed;
-mod kill_reader;
 mod kill_sharing;
 mod kills;
 mod member;
@@ -272,16 +275,16 @@ pub use affiliation::{
     CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
 };
 pub use dropped::{DroppedPeer, FORGET_AFTER};
+pub use feed_turns::{FeedTurns, KillSource, NO_NEWS_AFTER, WAIT_SPREAD};
 pub use gate::{
     GATE_RENEW_BEFORE, GateLoginsUnreadable, GateServices, GateTokenCheck, OwnToken, RecheckTiming,
     TokenRejected, VerifiedToken,
 };
 pub use homes::HomesRefused;
 pub use idle::IDLE_TIMEOUT;
-pub use kill_reader::{KillReader, KillSource, NO_NEWS_AFTER, WAIT_SPREAD};
 pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
 use kills::OwnKills;
-pub use kills::{Kills, MAX_KILL_AHEAD, MAX_KILLS};
+pub use kills::{Kills, MAX_KILL_AHEAD, MAX_KILLS, keep_ageing_kills};
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
@@ -494,7 +497,8 @@ impl Installation {
     }
 
     /// Drops the kills that aren't recent any more at `at`, the time now,
-    /// from every map. Nothing else does, so call it as time passes.
+    /// from every map. Nothing else does, so call it as time passes, as
+    /// [`keep_ageing_kills`] does.
     pub fn age_out_kills(&self, at: SystemTime) {
         let at = timestamp(at);
         let state = self.lock();
@@ -502,6 +506,14 @@ impl Installation {
         for running in state.members.values() {
             running.member.age_out_kills(at);
         }
+    }
+
+    /// Test fixture: has this installation judge the kills it hears by a
+    /// clock that is this many milliseconds ahead, or behind if negative.
+    /// Built only with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub fn set_clock_ahead(&self, millis: i64) {
+        self.own_kills().clock_ahead = millis;
     }
 
     fn own_kills(&self) -> MutexGuard<'_, OwnKills> {

@@ -8,7 +8,8 @@
 //!   it. Once it hasn't risen for [`NO_NEWS_AFTER`] and a random part of
 //!   [`WAIT_SPREAD`], the map is this installation's to read for;
 //! - it stays so until a number is heard in it that is higher than the one
-//!   this installation has got to.
+//!   this installation has got to. A map it is ahead in while it reads for
+//!   another is its to read for at once, as that one's reader stops.
 //!
 //! The feed is read as long as any map is this installation's to read for.
 
@@ -43,24 +44,24 @@ const ASLEEP: Duration = Duration::from_secs(60);
 /// [`rest`](Self::rest) instead while the user has kills switched off:
 ///
 /// ```no_run
-/// # async fn demo(reader: polarized_runtime::KillReader, installation: polarized_runtime::Installation) {
+/// # async fn demo(turns: polarized_runtime::FeedTurns, installation: polarized_runtime::Installation) {
 /// use std::time::SystemTime;
 /// loop {
-///     reader.step(&installation, SystemTime::now()).await;
-///     tokio::time::sleep(reader.wait(SystemTime::now())).await;
+///     turns.step(&installation, SystemTime::now()).await;
+///     tokio::time::sleep(turns.wait(SystemTime::now())).await;
 /// }
 /// # }
 /// ```
 ///
 /// An installation without one reads nothing.
-pub struct KillReader {
+pub struct FeedTurns {
     feed: Box<dyn KillFeed>,
     /// The random part of every wait, if it is fixed.
     spread: Option<Duration>,
     state: Mutex<State>,
 }
 
-/// Where a map's kills come from now ([`KillReader::source`]).
+/// Where a map's kills come from now ([`FeedTurns::source`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KillSource {
     /// Another member sends them, and has within [`NO_NEWS_AFTER`].
@@ -132,7 +133,7 @@ struct Reached {
     at: SystemTime,
 }
 
-impl KillReader {
+impl FeedTurns {
     /// It reads nothing until the first [`step`](Self::step).
     pub fn new(feed: impl KillFeed + 'static) -> Self {
         Self {
@@ -157,7 +158,12 @@ impl KillReader {
     /// longer gap than a request can take counts as the computer having
     /// slept.
     pub async fn step(&self, installation: &Installation, at: SystemTime) {
-        self.decide(&members_taking_kills(installation), at);
+        let members = members_taking_kills(installation);
+        self.decide(&members, at);
+        // What is dropped from now on may be in files that come after the
+        // request.
+        let losses = |member: &Member| member.kills().borrow().losses();
+        let losses: Vec<u64> = members.iter().map(losses).collect();
         match self.feed.poll(at).await {
             Polled::Read(read) => {
                 let kill = read.is_recent().then_some(read.kill);
@@ -168,7 +174,10 @@ impl KillReader {
                 let after = self.lock().read(number, at);
                 installation.keep_read(None, number, after);
             }
-            Polled::NoFile => self.nothing_newer(&members_taking_kills(installation), at),
+            Polled::NoFile => {
+                let members: Vec<_> = members.into_iter().zip(losses).collect();
+                self.nothing_newer(&members, at);
+            }
             Polled::Missing { number } => {
                 let members = members_taking_kills(installation);
                 if !self.lock().drop_number(&members, number) {
@@ -286,6 +295,9 @@ impl KillReader {
                 map.ours &= map.heard <= got_to;
             }
             map.ours |= at >= map.since + map.wait || member.known_peers().is_empty();
+            // Reading for another map, it is ahead in this one too, so
+            // whoever read for it stops.
+            map.ours |= got_to.is_some() && kills.number() == got_to && map.heard < got_to;
             if map.ours {
                 let number = kills.number();
                 lowest = Some(lowest.map_or(number, |lowest| lowest.min(number)));
@@ -331,15 +343,20 @@ impl KillReader {
     /// The feed has nothing yet after the number the reading has got to. So
     /// a higher one heard long ago, in a map this installation reads for, is
     /// made up: its members would wait for it for ever.
-    fn nothing_newer(&self, members: &[Member], at: SystemTime) {
+    ///
+    /// `members` are those of the maps, each with its [`Kills::losses`] from
+    /// before the request.
+    fn nothing_newer(&self, members: &[(Member, u64)], at: SystemTime) {
         let mut state = self.lock();
-        if let Some(reached) = &mut state.reached {
-            reached.at = at;
-        }
         let Some(got_to) = state.reading.and_then(|reading| reading.number) else {
             return;
         };
-        for member in members {
+        // Not while it waits for the file after someone else's number.
+        if let Some(reached) = state.reached.as_mut().filter(|own| own.number == got_to) {
+            reached.at = at;
+        }
+        for (member, losses) in members {
+            member.feed_ends(got_to, *losses);
             // As at the start of the step. One heard since may be real:
             // another member can have asked just after this one.
             let heard = (state.maps.get(&member.map_id())).and_then(|map| map.heard);

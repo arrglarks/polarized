@@ -68,7 +68,8 @@ impl DesktopNotification {
 }
 
 /// How far a system is from its nearest character: "2 jumps from Arr", or
-/// "where Arr is".
+/// "where Arr is". The notice is read out with the same words, which are
+/// `warningText`'s in the UI's `kills.ts`: keep the two alike.
 fn distance(warning: &KillWarning) -> String {
     let character = &warning.character;
     match warning.jumps {

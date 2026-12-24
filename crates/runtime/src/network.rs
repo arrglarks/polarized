@@ -1098,6 +1098,8 @@ async fn session(
                     if passes && kills_pace.wait_until().is_none() {
                         kills_pace.count_one();
                         member.kills_heard(&news, &peer_has);
+                    } else {
+                        member.drop_kills_heard(&news, &peer_has);
                     }
                 }
                 Ok(PeerMsg::GateToken { token }) if gated => {

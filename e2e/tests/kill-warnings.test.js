@@ -28,7 +28,7 @@ const JITA = 30000142;
 const HEK = 30002053;
 const LOKI = 29990;
 
-const dismissOf = (system) => `.warnings li[data-system="${system}"] button[aria-label="Dismiss"]`;
+const dismissOf = (system) => `.warnings li[data-system="${system}"] button[aria-label^="Dismiss kills in "]`;
 
 /** The notices about kills, from the top: what each says, and its count's colour. */
 function warnings(browser) {
