@@ -65,7 +65,7 @@
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
-use polarized_core::{RECENT_KILL, Timestamp};
+use polarized_core::{KillmailId, RECENT_KILL, SystemId, Timestamp};
 use polarized_runtime::BoxFuture;
 use polarized_runtime::kill_feed::KillFeed;
 pub use polarized_runtime::kill_feed::{Failure, FeedState, Polled, ReadKill, Start};
@@ -88,6 +88,26 @@ pub const POINTER_PATH: &str = "ephemeral/sequence.json";
 /// The route of `number`'s file, under [`ZkillboardConfig::base_url`].
 pub fn file_path(number: u64) -> String {
     format!("ephemeral/{number}.json")
+}
+
+/// zKillboard's website, which the app's link opens in the system's default
+/// browser.
+pub const WEBSITE: &str = "https://zkillboard.com/";
+
+/// zKillboard's page of the kill `id`. Only for the user's browser: asking
+/// for it names the kill, which reading the feed never does.
+pub fn kill_page(id: KillmailId) -> Url {
+    page(format!("kill/{}/", id.0))
+}
+
+/// zKillboard's page of `system`, with the kills there. As for
+/// [`kill_page`], only for the user's browser.
+pub fn system_page(system: SystemId) -> Url {
+    page(format!("system/{}/", system.0))
+}
+
+fn page(path: String) -> Url {
+    Url::parse(&format!("{WEBSITE}{path}")).expect("a number is valid in a URL")
 }
 
 /// The shortest time between two requests: at most 5 files a second, a
@@ -117,10 +137,6 @@ const LONGEST_BLOCK: Duration = Duration::from_secs(365 * 24 * 3600);
 /// A clock behind the last request by more than this has been set back,
 /// rather than read before a request that took a while.
 const CLOCK_SLACK: Duration = Duration::from_secs(60);
-
-/// zKillboard's website, which the app's link opens in the system's default
-/// browser.
-pub const WEBSITE: &str = "https://zkillboard.com/";
 
 /// How far behind the feed still counts as [`FeedState::Reading`].
 pub const CAUGHT_UP: Duration = Duration::from_secs(120);

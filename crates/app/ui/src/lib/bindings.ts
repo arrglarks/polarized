@@ -121,6 +121,16 @@ export const commands = {
 	getPresence: (options?: InvokeOptions) => __TAURI_INVOKE<Presence>("get_presence", undefined, options),
 	/**  The `kills` topic's current value. */
 	getKills: (options?: InvokeOptions) => __TAURI_INVOKE<Kills>("get_kills", undefined, options),
+	/**
+	 *  Opens zKillboard's page of the kill `killmail_id` in the system's default
+	 *  browser. Only for a click, as the request names the kill (spec #382 §7.5).
+	 */
+	openKill: (killmailId: KillmailId, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_kill", { killmailId }, options),
+	/**
+	 *  Opens zKillboard's page of the system `system` in the system's default
+	 *  browser. Only for a click, as the request names the system.
+	 */
+	openSystemKills: (system: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_system_kills", { system }, options),
 	/**  The `active_map_view` topic's current value. */
 	getActiveMapView: (options?: InvokeOptions) => __TAURI_INVOKE<ActiveMapView>("get_active_map_view", undefined, options),
 	/**  Adds `system_id` to the end of the map's home list. */
@@ -953,6 +963,9 @@ export type InvitePreview = {
 	gate: GatePreview | null,
 };
 
+/**  A value in whole ISK. A `number` in TypeScript, like [`UtcMillis`]. */
+export type Isk = number;
+
 /**
  *  The ends to choose from when neither end of the connection reaches a
  *  home.
@@ -1008,6 +1021,31 @@ minutes_to_go: number | null } |
  *  own choice.
  */
 asked: boolean };
+
+/**
+ *  One kill in a system's list, in the [`Kills`] topic. It names no pilot,
+ *  corporation or alliance (ADR 0019).
+ */
+export type KillLine = {
+	killmail_id: KillmailId,
+	/**
+	 *  What was destroyed, such as `Rifter` or `Astrahus`, `null` if static
+	 *  data doesn't know the type.
+	 */
+	type_name: string | null,
+	/**  Whether only NPCs did it. */
+	npc_only: boolean,
+	/**  zKillboard's value of it, `null` if it gave none. */
+	isk: Isk | null,
+	/**  When it happened, which can be long before it arrived. */
+	killed_at: UtcMillis,
+};
+
+/**
+ *  The game's ID for a kill. A `number` in TypeScript, like
+ *  [`CharacterId`].
+ */
+export type KillmailId = number;
 
 /**
  *  Topic `kills`: zKillboard's recent kills on the active map (ADR 0019).
@@ -2037,6 +2075,8 @@ export type SystemKills = {
 	count: number,
 	/**  When the latest one happened. */
 	latest_at: UtcMillis,
+	/**  The newest ones, at most 10, the latest first. */
+	newest: KillLine[],
 };
 
 /**  Tor's progress, in the [`Installation`] topic. */
