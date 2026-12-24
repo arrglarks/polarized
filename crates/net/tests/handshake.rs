@@ -640,8 +640,8 @@ async fn an_ungated_listener_answers_a_gated_dialer_with_unsupported() {
         matches!(
             dialed,
             Err(HandshakeError::Unsupported {
-                min: 4,
-                max: 4,
+                min: 7,
+                max: 7,
                 peer: PeerVersion::OtherKind
             })
         ),

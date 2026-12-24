@@ -15,14 +15,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{
-    Dirs, FakePeer, Kind, add_system, address, converge, eventually, name, systems, wait_for_peer,
+    Dirs, FakePeer, Kind, ScriptedFeed, add_system, address, converge, eventually, name, systems,
+    timestamp, wait_for_peer,
 };
-use polarized_core::{SystemId, Timestamp};
+use polarized_core::{Kill, KillmailId, SystemId, Timestamp};
 use polarized_net::PeerMsg;
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
     CharacterAffiliation, CharacterPresence, CreateMapError, GateLoginsUnreadable, GateReason,
-    GateServices, GateTokenCheck, HomesRefused, IDLE_TIMEOUT, JoinError, LookedUp,
+    GateServices, GateTokenCheck, HomesRefused, IDLE_TIMEOUT, JoinError, KillReader, LookedUp,
     LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OffReason,
     OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason,
     Reported, SignError, Status, SwitchError, TokenRejected, Verdict, VerifiedToken,
@@ -4086,4 +4087,78 @@ async fn an_inflated_version_blocks_home_edits_only_until_its_manager_is_removed
     assert_eq!(map_a.remove_home(SECOND).await.unwrap(), Ok(()));
     assert_eq!(homes(&map_a).await, [HOME, THIRD]);
     a.installation.shutdown().await.unwrap();
+}
+
+// Kills (ADR 0019)
+
+/// `node` reads kill `id` from zKillboard's feed.
+async fn reads_a_kill(node: &Node, id: u64) {
+    let now = SystemTime::now();
+    let feed = ScriptedFeed::default();
+    feed.publish(
+        Kill {
+            id: KillmailId(id),
+            system: SystemId(31000001),
+            killed_at: timestamp(now),
+            ship_type: 587,
+            npc_only: false,
+            isk: None,
+        },
+        now,
+    );
+    let reader = KillReader::new(feed.clone());
+    feed.read_all(&reader, &node.installation, now).await;
+}
+
+/// The IDs of the kills `member`'s map holds.
+fn kills(member: &Member) -> BTreeSet<u64> {
+    member.kills().borrow().iter().map(|k| k.id.0).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peers_kills_stay_once_it_is_dropped_and_no_more_are_taken_from_it() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let hourly = RecheckTiming::default();
+    let (a, map_a, b, map_b) = b_dialed_by_a(&network, &dirs, hourly, Duration::ZERO).await;
+    reads_a_kill(&b, 1).await;
+    eventually("B's kill", || async { kills(&map_a) == [1].into() }).await;
+
+    // A drops B, but the `GateDrop` doesn't get out, so the session lives on.
+    a.transport.stall_writes();
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+    let addr_b = address(&map_b).await;
+    wait_for_peer(&map_a, &addr_b, Kind::Refused).await;
+    reads_a_kill(&b, 2).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    assert_eq!(kills(&map_a), [1].into());
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn fetching_snapshots_passes_no_kills_on_either_way() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = taken_off_the_acl(&network, &dirs).await;
+    reads_a_kill(&a, 1).await;
+    reads_a_kill(&b, 2).await;
+
+    // B only fetches from A, and learns that it is let back in.
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    tokio::time::sleep(ROLES_FETCH_INTERVAL + REDIAL_INTERVAL).await;
+    assert!(map_b.admits(BEE), "B fetched");
+    assert_eq!((kills(&map_a), kills(&map_b)), ([1].into(), [2].into()));
+
+    // Once both pass the gate, they share them.
+    map_b.set_switch(BEE, true).await.unwrap();
+    eventually("both kills on both", || async {
+        [&map_a, &map_b]
+            .iter()
+            .all(|map| kills(map) == [1, 2].into())
+    })
+    .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
 }

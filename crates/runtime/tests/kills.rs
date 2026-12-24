@@ -5,14 +5,12 @@
 
 mod common;
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::Dirs;
-use polarized_core::{Kill, KillmailId, MapName, SystemId, Timestamp};
-use polarized_runtime::kill_feed::{FeedState, KillFeed, Polled, ReadKill, Start};
-use polarized_runtime::{BoxFuture, Installation, KillReader, MAX_KILLS, Member, Offline};
+use common::{Dirs, ScriptedFeed, timestamp};
+use polarized_core::{Kill, KillmailId, MapName, SystemId};
+use polarized_runtime::kill_feed::{FeedState, KillFeed, Start};
+use polarized_runtime::{Installation, KillReader, MAX_KILLS, Member, Offline};
 
 const J150625: SystemId = SystemId(31_001_827);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -21,76 +19,6 @@ const HOUR: Duration = Duration::from_secs(3600);
 /// 2026-12-24T12:00:00Z.
 fn noon() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_798_113_600)
-}
-
-fn timestamp(at: SystemTime) -> Timestamp {
-    Timestamp(at.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64)
-}
-
-/// A feed that hands out what a test puts in it, one kill a poll.
-#[derive(Clone, Default)]
-struct ScriptedFeed(Arc<Mutex<Script>>);
-
-#[derive(Default)]
-struct Script {
-    reading: bool,
-    starts: Vec<Start>,
-    next: u64,
-    files: VecDeque<ReadKill>,
-}
-
-impl ScriptedFeed {
-    /// Publishes `kill`, uploaded at `uploaded_at`.
-    fn publish(&self, kill: Kill, uploaded_at: SystemTime) {
-        let mut script = self.0.lock().unwrap();
-        script.next += 1;
-        let number = script.next;
-        script.files.push_back(ReadKill {
-            number,
-            kill,
-            uploaded_at: timestamp(uploaded_at),
-        });
-    }
-
-    /// Where it was told to start reading, each time.
-    fn starts(&self) -> Vec<Start> {
-        self.0.lock().unwrap().starts.clone()
-    }
-}
-
-impl KillFeed for ScriptedFeed {
-    fn start(&self, from: Start) {
-        let mut script = self.0.lock().unwrap();
-        script.reading = true;
-        script.starts.push(from);
-    }
-
-    fn stop(&self) {
-        self.0.lock().unwrap().reading = false;
-    }
-
-    fn poll(&self, _: SystemTime) -> BoxFuture<'_, Polled> {
-        let mut script = self.0.lock().unwrap();
-        let polled = match script.reading {
-            true => script
-                .files
-                .pop_front()
-                .map_or(Polled::NoFile, Polled::Read),
-            false => Polled::NotDue,
-        };
-        Box::pin(async { polled })
-    }
-
-    fn due(&self) -> Option<SystemTime> {
-        self.0.lock().unwrap().reading.then_some(UNIX_EPOCH)
-    }
-
-    fn state(&self) -> FeedState {
-        match self.0.lock().unwrap().reading {
-            true => FeedState::Reading,
-            false => FeedState::Stopped,
-        }
-    }
 }
 
 /// Kill `id` in J150625 at `killed_at`.
@@ -133,12 +61,9 @@ impl Reading {
 
     /// Reads everything published, as at `at`.
     async fn read_all(&self, at: SystemTime) {
-        loop {
-            self.reader.step(&self.installation, at).await;
-            if self.feed.0.lock().unwrap().files.is_empty() {
-                break;
-            }
-        }
+        self.feed
+            .read_all(&self.reader, &self.installation, at)
+            .await;
     }
 }
 

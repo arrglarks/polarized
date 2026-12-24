@@ -215,6 +215,14 @@
 //!   and calls it as time passes; an installation without one reads
 //!   nothing. A kill that was recent when it was uploaded reaches every
 //!   map, and maps created or joined later.
+//! - Members pass kills on to each other. On connecting, each sends the
+//!   other all the map's kills it holds, then each new one, also those it
+//!   got from a third member, and the highest number of the feed known to
+//!   have been read. What is heard in a map stays in that map.
+//! - Kills from peers aren't checked. Those older than three hours or more
+//!   than [`MAX_KILL_AHEAD`] in the future are dropped, and so are messages
+//!   that come faster than one per [`KILLS_INTERVAL`], after a burst of
+//!   [`KILLS_BURST`]. An oversized one closes the session.
 //! - [`Member::kills`] is a watch stream of the map's kills ([`Kills`]), at
 //!   most the [`MAX_KILLS`] newest.
 //! - [`Installation::age_out_kills`] drops the kills that are too old. Call
@@ -238,6 +246,7 @@ mod gate;
 mod homes;
 mod idle;
 pub mod kill_feed;
+mod kill_sharing;
 mod kills;
 mod member;
 mod network;
@@ -263,8 +272,9 @@ pub use gate::{
 };
 pub use homes::HomesRefused;
 pub use idle::IDLE_TIMEOUT;
+pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
 use kills::OwnKills;
-pub use kills::{KillReader, Kills, MAX_KILLS};
+pub use kills::{KillReader, Kills, MAX_KILL_AHEAD, MAX_KILLS};
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
@@ -456,14 +466,14 @@ impl Installation {
         self.lock().members.get(&map_id).map(|r| r.member.clone())
     }
 
-    /// Keeps `kill`, which this installation read from zKillboard itself,
-    /// for each of its maps and those to come.
-    pub(crate) fn keep_read(&self, kill: Kill) {
+    /// Keeps what this installation read from zKillboard itself, for each of
+    /// its maps and those to come: `number`'s file, with `kill` if it had a
+    /// recent one.
+    pub(crate) fn keep_read(&self, kill: Option<Kill>, number: u64) {
         let mut state = self.lock();
-        if state.own_kills.put_read(kill) {
-            for running in state.members.values() {
-                running.member.put_read_kill(kill);
-            }
+        state.own_kills.read(kill, number);
+        for running in state.members.values() {
+            running.member.kills_read(kill, number);
         }
     }
 
@@ -727,7 +737,7 @@ impl Installation {
         let shut_down = {
             let mut state = self.lock();
             if state.data_dir.is_some() {
-                member.put_read_kills(&state.own_kills);
+                member.all_kills_read(&state.own_kills);
                 state.members.insert(member.map_id(), running);
                 None
             } else {
