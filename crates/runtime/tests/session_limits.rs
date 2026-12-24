@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use common::*;
 use polarized_core::{
-    ActorId, DocumentId, GateGraph, HoleType, HoleTypeInfo, HoleTypes, MapDocument, PeerSyncState,
-    System, SystemClasses, SystemId, TargetClass, Timestamp,
+    ActorId, DocumentId, GateGraph, HoleType, HoleTypeInfo, HoleTypes, MapDocument, MapId,
+    PeerSyncState, System, SystemClasses, SystemId, TargetClass, Timestamp,
 };
 use polarized_net::PeerMsg;
 use polarized_runtime::{
@@ -33,17 +33,36 @@ impl MapCopy {
             map_id: member.map_id(),
             epoch: member.epoch().unwrap(),
         };
-        let mut copy = Self {
-            doc: MapDocument::empty(id, ActorId(vec![7; 16])),
-            sync: PeerSyncState::new(),
-        };
-        while !(copy.doc.is_initialised() && copy.doc.is_in_sync(&copy.sync)) {
-            if let Some(bytes) = copy.doc.generate_sync_message(&mut copy.sync) {
-                peer.send_msg(&PeerMsg::Sync(bytes)).await;
-            }
+        let mut copy = Self::empty(id);
+        while !copy.is_in_sync() {
+            copy.answer(peer).await;
             copy.receive(peer).await;
         }
         copy
+    }
+
+    /// A copy that holds nothing yet.
+    fn empty(id: DocumentId) -> Self {
+        Self {
+            doc: MapDocument::empty(id, Self::actor()),
+            sync: PeerSyncState::new(),
+        }
+    }
+
+    fn actor() -> ActorId {
+        ActorId(vec![7; 16])
+    }
+
+    /// Whether it holds the member's whole map, as far as it has heard.
+    fn is_in_sync(&mut self) -> bool {
+        self.doc.is_initialised() && self.doc.is_in_sync(&self.sync)
+    }
+
+    /// Sends the next sync message from `peer`, if there is one to send.
+    async fn answer(&mut self, peer: &mut FakePeer) {
+        if let Some(bytes) = self.doc.generate_sync_message(&mut self.sync) {
+            peer.send_msg(&PeerMsg::Sync(bytes)).await;
+        }
     }
 
     /// Takes in every sync message that reaches `peer` within `time`, without
@@ -79,12 +98,66 @@ impl MapCopy {
     }
 
     /// Adds system `id`, and returns the sync message that brings it.
+    ///
+    /// Automerge guesses which changes the other side lacks, and wrongly
+    /// leaves one out about 1% of the time. Real members then ask for it and
+    /// get it, but most peers here don't answer, so it and all that builds
+    /// on it would never arrive (#484). This makes another change instead,
+    /// until one is in its message.
     fn add_system(&mut self, id: u32) -> PeerMsg {
-        let system = System::new(SystemId(id), Timestamp(1));
-        self.doc.put_system(&system).unwrap();
-        let bytes = self.doc.generate_sync_message(&mut self.sync);
-        PeerMsg::Sync(bytes.expect("a message for each change"))
+        let before = self.doc.save();
+        let load = || MapDocument::load(self.doc.id(), Self::actor(), &before).unwrap();
+        for added_at in 1.. {
+            let (mut doc, mut sync) = (load(), self.sync.clone());
+            let system = System::new(SystemId(id), Timestamp(added_at));
+            doc.put_system(&system).unwrap();
+            let bytes = doc
+                .generate_sync_message(&mut sync)
+                .expect("a message for each change");
+            // What a member that lacks only this change makes of it.
+            let mut member = load();
+            member
+                .receive_sync_message(&mut PeerSyncState::new(), &bytes)
+                .unwrap();
+            if member.heads() == doc.heads() {
+                (self.doc, self.sync) = (doc, sync);
+                return PeerMsg::Sync(bytes);
+            }
+        }
+        unreachable!("one of them is in its message")
     }
+}
+
+/// The inputs are fixed, so it does the same on every run. A plain sync
+/// message lacks its change for a few of these members (#484).
+#[test]
+fn a_map_copys_message_always_brings_its_change() {
+    let lost = (0..1000u32).filter(|n| {
+        let actor = ActorId(n.to_be_bytes().to_vec());
+        let mut member = MapDocument::create(MapId([0; 16]), name("Chain"), actor);
+        let system = System::new(SystemId(31000001), Timestamp(1));
+        member.put_system(&system).unwrap();
+        let mut member_sync = PeerSyncState::new();
+        let mut copy = MapCopy::empty(member.id());
+        while !copy.is_in_sync() {
+            if let Some(bytes) = copy.doc.generate_sync_message(&mut copy.sync) {
+                member
+                    .receive_sync_message(&mut member_sync, &bytes)
+                    .unwrap();
+            }
+            if let Some(bytes) = member.generate_sync_message(&mut member_sync) {
+                copy.take_in(PeerMsg::Sync(bytes));
+            }
+        }
+        let PeerMsg::Sync(bytes) = copy.add_system(31000100) else {
+            unreachable!("it is a sync message");
+        };
+        member
+            .receive_sync_message(&mut member_sync, &bytes)
+            .unwrap();
+        member.state().unwrap() != copy.doc.state().unwrap()
+    });
+    assert_eq!(lost.count(), 0);
 }
 
 /// A member with one map, holding system 31000001, and no peers yet.
@@ -111,13 +184,14 @@ async fn an_edit_does_not_wait_behind_a_flood_of_a_peers_sync_messages() {
     let is_change = |s: &Status| matches!(s, Status::Changed { .. });
     next_matching(&mut status, "the flood to arrive", is_change).await;
 
-    add_system(&map_a, 31000002).await;
-    let ahead = std::iter::from_fn(|| status.try_recv().ok())
-        .filter(is_change)
-        .count();
-    // Its own change, the peer's being handled when it was made, and one
-    // that was waiting already.
-    assert!(ahead <= 3, "{ahead} changes by the time it was done");
+    let more = std::iter::from_fn(|| status.try_recv().ok()).filter(is_change);
+    let handled = 1 + more.count();
+    // The systems are read right behind the edit, in the same queue. (By the
+    // time this test runs again, more of the flood may have been handled.)
+    let ((), by_then) = tokio::join!(add_system(&map_a, 31000002), systems(&map_a));
+    // Not counting the map's first system and the edit's own.
+    let ahead = by_then.len() - 2 - handled;
+    assert!(ahead <= 1, "{ahead} of the peer's changes went ahead of it");
 
     peer.send_msg(&copy.add_system(31000200)).await;
     eventually("the whole flood to arrive", || async {
@@ -162,6 +236,8 @@ async fn a_burst_over_the_cap_is_delayed_and_both_members_still_get_the_same_map
         .contains_key(&SystemId(31000002))
     {
         copy.receive(&mut peer).await;
+        // A's message may lack the change, until the peer asks for it.
+        copy.answer(&mut peer).await;
     }
     assert_eq!(copy.doc.state().unwrap(), map_a.state().await.unwrap());
     a.installation.shutdown().await.unwrap();
