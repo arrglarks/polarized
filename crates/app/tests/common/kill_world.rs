@@ -1,0 +1,189 @@
+//! Whole installations that share kills, on an in-memory network and with
+//! one fake zKillboard, in a time of the test's own.
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use polarized_app::topic::{KillFeedState, Kills, PeerLine, UiMapId, UtcMillis};
+use polarized_app::{Network, OpenOptions, Shell, TorStatus};
+use polarized_runtime::MemoryNetwork;
+use polarized_zkillboard::ZkillboardConfig;
+use polarized_zkillboard::fake::{FakeKill, FakeZkillboard};
+use tokio::sync::watch;
+
+use super::{Recorder, eventually, offline_login};
+
+/// J150625, a C4: the home of every map here.
+pub const J150625: u32 = 31_001_827;
+
+pub const SECOND: Duration = Duration::from_secs(1);
+pub const MINUTE: Duration = Duration::from_secs(60);
+
+/// The in-memory network, one fake zKillboard, every installation's data
+/// directory, and the time.
+pub struct KillWorld {
+    pub network: MemoryNetwork,
+    pub zkillboard: FakeZkillboard,
+    pub dir: tempfile::TempDir,
+    /// The time it started at: now, in whole seconds as zKillboard gives
+    /// times.
+    pub started: SystemTime,
+    /// The time the next read is made at.
+    now: Cell<SystemTime>,
+}
+
+impl KillWorld {
+    pub async fn new() -> Self {
+        let since_epoch = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let started = SystemTime::UNIX_EPOCH + Duration::from_secs(since_epoch.unwrap().as_secs());
+        Self {
+            network: MemoryNetwork::new(),
+            zkillboard: FakeZkillboard::start().await,
+            dir: tempfile::tempdir().unwrap(),
+            started,
+            now: Cell::new(started),
+        }
+    }
+
+    pub fn dir(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    pub fn now(&self) -> SystemTime {
+        self.now.get()
+    }
+
+    /// Lets `time` pass in which no installation does anything, as when the
+    /// computer sleeps.
+    pub fn pass(&self, time: Duration) {
+        self.now.set(self.now() + time);
+    }
+
+    /// An installation that reads the fake zKillboard when it is stepped,
+    /// and waits 2 minutes and `spread` for others to.
+    pub async fn reader(&self, name: &str, spread: Duration) -> Shell<Recorder> {
+        self.open(name, Some(self.zkillboard.config()), spread)
+            .await
+    }
+
+    /// An installation that never reads.
+    pub async fn other(&self, name: &str) -> Shell<Recorder> {
+        self.open(name, None, Duration::ZERO).await
+    }
+
+    pub async fn open(
+        &self,
+        name: &str,
+        zkillboard: Option<ZkillboardConfig>,
+        spread: Duration,
+    ) -> Shell<Recorder> {
+        let (_, tor) = watch::channel(TorStatus::Ready);
+        let options = OpenOptions {
+            network: Network {
+                transport: Arc::new(self.network.transport()),
+                tor,
+            },
+            zkillboard,
+            kill_spread: Some(spread),
+            combine_window: Duration::from_millis(1),
+            ..OpenOptions::default()
+        };
+        let login = offline_login();
+        Shell::open_with(&self.dir(name), Recorder::default(), login, options)
+            .await
+            .unwrap()
+    }
+
+    /// Publishes kill `id` in J150625, uploaded now. It happened a minute
+    /// before the test started. Gives its number.
+    pub fn publish(&self, id: u64) -> u64 {
+        let mut kill = FakeKill::new(id, J150625, self.now());
+        kill.killed_at = self.started - MINUTE;
+        self.zkillboard.publish(kill)
+    }
+
+    /// When each of [`publish`](Self::publish)'s kills happened.
+    pub fn killed_at(&self) -> UtcMillis {
+        (self.started - MINUTE).into()
+    }
+
+    /// `shell` makes a request now if one is due. Gives the number asked
+    /// for: `Some(None)` is the pointer.
+    pub async fn step(&self, shell: &Shell<Recorder>) -> Option<Option<u64>> {
+        let before = self.zkillboard.requests().len();
+        shell.read_kills_at(self.now()).await;
+        let requests = self.zkillboard.requests();
+        assert!(requests.len() <= before + 1, "one request at most");
+        requests.get(before).map(|request| request.number())
+    }
+
+    /// Lets `time` pass, in which each of `shells` reads once a second.
+    /// Gives the numbers each asked for, as [`step`](Self::step) does.
+    pub async fn run<const N: usize>(
+        &self,
+        time: Duration,
+        shells: [&Shell<Recorder>; N],
+    ) -> [Vec<Option<u64>>; N] {
+        let mut asked = [const { Vec::new() }; N];
+        for _ in 0..time.as_secs() {
+            for (shell, asked) in shells.iter().zip(&mut asked) {
+                asked.extend(self.step(shell).await);
+            }
+            self.pass(SECOND);
+            // Messages between them travel in real time.
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        asked
+    }
+}
+
+/// `shell` creates a map with home J150625.
+pub async fn create(shell: &Shell<Recorder>, name: &str) -> UiMapId {
+    let map = shell.create_map(name.into()).await.unwrap();
+    shell.add_home(map.clone(), J150625).await.unwrap();
+    map
+}
+
+/// `shell` joins by `invite`, which makes the map its active one, and has
+/// `peers` connected when this returns.
+pub async fn join(shell: &Shell<Recorder>, invite: String, map: &UiMapId, peers: usize) {
+    shell.join_map(invite).await.unwrap();
+    shell.set_active_map(map.clone()).await.unwrap();
+    connected(shell, peers).await;
+}
+
+/// Waits until `shell`'s active map has `count` peers connected.
+pub async fn connected(shell: &Shell<Recorder>, count: usize) {
+    eventually(&format!("{count} peers"), || async {
+        let peers = shell.get_active_map_peers().peers;
+        let connected = peers.iter().filter(|p| p.state == PeerLine::Connected);
+        (connected.count() == count).then_some(())
+    })
+    .await;
+}
+
+/// Waits until `shell` was pushed `count` kills in J150625, and no others,
+/// the latest at `latest_at`.
+pub async fn shows(shell: &Shell<Recorder>, count: u32, latest_at: UtcMillis) {
+    eventually(&format!("{count} kills"), || async {
+        let pushed = shell.sink().last::<Kills>()?;
+        let [system] = pushed.systems.as_slice() else {
+            return None;
+        };
+        let shown = (system.system_id, system.count, system.latest_at);
+        (shown == (J150625, count, latest_at)).then_some(())
+    })
+    .await;
+}
+
+/// Where the active map's kills come from, once that was pushed.
+pub async fn feed(shell: &Shell<Recorder>) -> KillFeedState {
+    let feed = shell.get_kills().feed;
+    eventually(&format!("a push of {feed:?}"), || async {
+        (shell.sink().last::<Kills>()?.feed == feed).then_some(())
+    })
+    .await;
+    feed.state
+}

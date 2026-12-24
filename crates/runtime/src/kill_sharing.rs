@@ -59,7 +59,8 @@ impl PeerHas {
         // Only those held, or a peer could fill the memory with others.
         let kept = news.kills.iter().map(|kill| kill.id);
         has.kills.extend(kept.filter(|id| held.contains(*id)));
-        has.number = has.number.max(news.number);
+        let number = news.number.filter(|number| !held.is_made_up(*number));
+        has.number = has.number.max(number);
     }
 
     fn lock(&self) -> MutexGuard<'_, Has> {
@@ -97,6 +98,10 @@ impl<'a> KillsToSend<'a> {
         }
         if has.kills.len() > 2 * MAX_KILLS {
             has.kills.retain(|id| held.contains(*id));
+        }
+        // Or it would be sent no number until the real ones passed that one.
+        if has.number.is_some_and(|number| held.is_made_up(number)) {
+            has.number = None;
         }
         self.number = held.number();
     }

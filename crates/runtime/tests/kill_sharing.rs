@@ -72,7 +72,8 @@ async fn number_is(member: &Member, number: u64) {
     .await;
 }
 
-/// One installation with a map, and a feed that it reads.
+/// One installation with a map, and a feed that it reads whatever the map's
+/// peers send: it has another map, with no peers.
 struct Reading {
     node: Node,
     map: Member,
@@ -84,6 +85,7 @@ impl Reading {
     async fn new(network: &MemoryNetwork, dirs: &Dirs) -> Self {
         let node = Node::open(network, dirs, "a").await;
         let map = node.installation.create_map(name("Chain")).await.unwrap();
+        node.installation.create_map(name("Alone")).await.unwrap();
         let feed = ScriptedFeed::default();
         let reader = KillReader::new(feed.clone());
         Self {

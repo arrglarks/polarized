@@ -4917,6 +4917,7 @@ dependencies = [
 name = "polarized-zkillboard"
 version = "0.10.0"
 dependencies = [
+ "getrandom 0.4.4",
  "httpdate",
  "humantime",
  "polarized-core",

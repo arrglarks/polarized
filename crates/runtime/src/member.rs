@@ -642,12 +642,19 @@ impl Member {
         self.net.kills.subscribe()
     }
 
-    /// Takes in what this installation read itself: `number`'s file, with
-    /// `kill` if it had a recent one.
-    pub(crate) fn kills_read(&self, kill: Option<Kill>, number: u64) {
+    /// Takes in what this installation read itself, as [`Kills::read`] does.
+    pub(crate) fn kills_read(&self, kill: Option<Kill>, number: u64, after: Option<u64>) {
         self.net
             .kills
-            .send_if_modified(|kills| kills.read(kill, number));
+            .send_if_modified(|kills| kills.read(kill, number, after));
+    }
+
+    /// Drops `number`, heard in this map, as it has no file. Says whether it
+    /// was the highest heard.
+    pub(crate) fn drop_kill_number(&self, number: u64) -> bool {
+        self.net
+            .kills
+            .send_if_modified(|kills| kills.drop_number(number))
     }
 
     /// Takes in `own`, all this installation has read itself.

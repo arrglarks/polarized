@@ -13,6 +13,7 @@ publish.workspace = true
 fake = ["tokio/net", "tokio/io-util", "tokio/rt"]
 
 [dependencies]
+getrandom = "0.4.4"
 httpdate = "1"
 humantime = "2"
 polarized-core = { path = "../core" }

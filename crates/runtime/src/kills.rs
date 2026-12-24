@@ -17,15 +17,11 @@
 //! someone in two maps could then tell that two members are the same
 //! installation (ADR 0003).
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, SystemTime};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::Duration;
 
-use polarized_core::{Kill, KillmailId, RECENT_KILL, Timestamp};
+use polarized_core::{Kill, KillmailId, Timestamp};
 use polarized_net::KillNews;
-
-use crate::Installation;
-use crate::kill_feed::{FeedState, KillFeed, Polled, Start};
 
 /// How many kills a map holds at most: the newest.
 pub const MAX_KILLS: usize = 5000;
@@ -39,10 +35,17 @@ pub const MAX_KILL_AHEAD: Duration = Duration::from_secs(5 * 60);
 pub struct Kills {
     by_time: BTreeMap<(Timestamp, KillmailId), Kill>,
     times: HashMap<KillmailId, Timestamp>,
-    /// The highest number this installation read itself.
+    /// The highest number this installation read itself with none left out
+    /// before it: the recent kills up to it are all here.
     read: Option<u64>,
     /// The highest number heard from another member of the map.
     heard: Option<u64>,
+    /// Numbers heard that turned out to have no file. They count for
+    /// nothing when they are heard again.
+    made_up: BTreeSet<u64>,
+    /// How many messages other members of the map sent with something in
+    /// them.
+    messages: u64,
 }
 
 impl Kills {
@@ -51,9 +54,9 @@ impl Kills {
         self.by_time.values().rev()
     }
 
-    /// The highest number of zKillboard's feed known to have been read, by
-    /// this installation or, as far as this map's other members say, by any
-    /// of them. They can make one up.
+    /// The number of zKillboard's feed up to which the map has every recent
+    /// kill: read by this installation or, as far as the map's other members
+    /// say, by one of them. They can make one up.
     pub fn number(&self) -> Option<u64> {
         self.read.max(self.heard)
     }
@@ -61,6 +64,28 @@ impl Kills {
     /// The highest number another member of this map said has been read.
     pub fn heard_number(&self) -> Option<u64> {
         self.heard
+    }
+
+    /// How many messages with a kill, or a higher number, other members of
+    /// this map have sent.
+    pub(crate) fn messages(&self) -> u64 {
+        self.messages
+    }
+
+    /// Whether `number` was heard and has no file.
+    pub(crate) fn is_made_up(&self, number: u64) -> bool {
+        self.made_up.contains(&number)
+    }
+
+    /// Forgets `number`, the highest one heard, which has no file, and
+    /// ignores it from now on (ADR 0020). Says whether it was that.
+    pub(crate) fn drop_number(&mut self, number: u64) -> bool {
+        let heard = self.heard == Some(number);
+        if heard {
+            self.heard = None;
+            self.made_up.insert(number);
+        }
+        heard
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -79,10 +104,17 @@ impl Kills {
     }
 
     /// Takes in what this installation read itself: `number`'s file, with
-    /// `kill` if it had a recent one. Says whether anything changed.
-    pub(crate) fn read(&mut self, kill: Option<Kill>, number: u64) -> bool {
+    /// `kill` if it had a recent one. It has read every file after the one
+    /// numbered `after`, or every one with a recent kill if that is `None`.
+    /// Says whether anything changed.
+    ///
+    /// If this map's kills don't go up to `after`, some are left out, so
+    /// `number` isn't kept: the other members would take it that they have
+    /// those too, and stop reading.
+    pub(crate) fn read(&mut self, kill: Option<Kill>, number: u64, after: Option<u64>) -> bool {
         let new_kill = kill.is_some_and(|kill| self.put(kill));
-        raise(&mut self.read, Some(number)) || new_kill
+        let complete = after.is_none() || self.number() >= after;
+        (complete && raise(&mut self.read, Some(number))) || new_kill
     }
 
     /// Takes in what another member of the map sent, as at `now`. A kill
@@ -91,13 +123,20 @@ impl Kills {
     pub(crate) fn hear(&mut self, news: &KillNews, now: Timestamp) -> bool {
         let latest = Timestamp(now.0.saturating_add(MAX_KILL_AHEAD.as_millis() as i64));
         let mut changed = false;
+        let mut something = false;
         for kill in &news.kills {
             let possible = kill.is_recent_at(now) && kill.killed_at <= latest;
+            something |= possible;
             if possible && !self.contains(kill.id) {
                 changed |= self.put(*kill);
             }
         }
-        raise(&mut self.heard, news.number) || changed
+        let number = news.number.filter(|number| !self.is_made_up(*number));
+        let higher = raise(&mut self.heard, number);
+        if something || higher {
+            self.messages += 1;
+        }
+        higher || changed
     }
 
     /// Puts in `kill`, in place of any other copy of it. When full, one
@@ -161,121 +200,12 @@ pub(crate) struct OwnKills(Kills);
 
 impl OwnKills {
     /// Takes in what was just read, as [`Kills::read`] does.
-    pub(crate) fn read(&mut self, kill: Option<Kill>, number: u64) {
-        self.0.read(kill, number);
+    pub(crate) fn read(&mut self, kill: Option<Kill>, number: u64, after: Option<u64>) {
+        self.0.read(kill, number, after);
     }
 
     /// Drops the kills that aren't recent at `at`.
     pub(crate) fn age_out(&mut self, at: Timestamp) {
         self.0.age_out(at);
-    }
-}
-
-/// Decides when the installation reads zKillboard's feed (ADR 0020), and
-/// hands its maps what it reads.
-///
-/// The app and the always-on member each have one, and call
-/// [`step`](Self::step) whenever [`wait`](Self::wait) has passed:
-///
-/// ```no_run
-/// # async fn demo(reader: polarized_runtime::KillReader, installation: polarized_runtime::Installation) {
-/// use std::time::SystemTime;
-/// loop {
-///     reader.step(&installation, SystemTime::now()).await;
-///     tokio::time::sleep(reader.wait(SystemTime::now())).await;
-/// }
-/// # }
-/// ```
-///
-/// An installation without one reads nothing.
-pub struct KillReader {
-    feed: Box<dyn KillFeed>,
-    reached: Mutex<Option<Reached>>,
-}
-
-/// How far the installation has read.
-#[derive(Debug, Clone, Copy)]
-struct Reached {
-    /// The highest number read.
-    number: u64,
-    /// When reading was last there.
-    at: SystemTime,
-}
-
-impl KillReader {
-    /// It reads nothing until the first [`step`](Self::step).
-    pub fn new(feed: impl KillFeed + 'static) -> Self {
-        Self {
-            feed: Box::new(feed),
-            reached: Mutex::default(),
-        }
-    }
-
-    /// Starts or stops reading for `installation`'s maps as at `at`, the
-    /// time now, and makes the next request if one is due: one at most.
-    /// With no maps, nothing is read.
-    pub async fn step(&self, installation: &Installation, at: SystemTime) {
-        let wanted = !installation.members().is_empty();
-        let reading = self.feed.due().is_some();
-        if wanted && !reading {
-            self.feed.start(self.resume_from(at));
-        } else if reading && !wanted {
-            self.feed.stop();
-        }
-        match self.feed.poll(at).await {
-            Polled::Read(read) => {
-                let kill = read.is_recent().then_some(read.kill);
-                installation.keep_read(kill, read.number);
-                self.reached(read.number, at);
-            }
-            Polled::Skipped { number } => {
-                installation.keep_read(None, number);
-                self.reached(number, at);
-            }
-            Polled::NoFile => {
-                if let Some(reached) = &mut *self.lock() {
-                    reached.at = at;
-                }
-            }
-            Polled::NotDue | Polled::Searching | Polled::Failed(_) => {}
-        }
-    }
-
-    /// How long after `at` the next [`step`](Self::step) can do something:
-    /// at most a second, since the maps may change meanwhile.
-    pub fn wait(&self, at: SystemTime) -> Duration {
-        const LONGEST: Duration = Duration::from_secs(1);
-        self.feed.due().map_or(LONGEST, |due| {
-            due.duration_since(at).unwrap_or_default().min(LONGEST)
-        })
-    }
-
-    /// How this installation's own reading is going.
-    pub fn state(&self) -> FeedState {
-        self.feed.state()
-    }
-
-    /// Where reading starts at `at`: with the number after the last one
-    /// read, or with the recent kills if that was longer ago than a kill is
-    /// recent. The next number's file may be gone by then.
-    fn resume_from(&self, at: SystemTime) -> Start {
-        match *self.lock() {
-            Some(reached)
-                if at
-                    .duration_since(reached.at)
-                    .is_ok_and(|since| since <= RECENT_KILL) =>
-            {
-                Start::At(reached.number + 1)
-            }
-            _ => Start::Recent,
-        }
-    }
-
-    fn reached(&self, number: u64, at: SystemTime) {
-        *self.lock() = Some(Reached { number, at });
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Option<Reached>> {
-        self.reached.lock().unwrap_or_else(|e| e.into_inner())
     }
 }

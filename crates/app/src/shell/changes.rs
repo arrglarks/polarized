@@ -52,8 +52,8 @@ pub(super) enum Change {
     Roles(MapId),
     /// The recent kills the map holds changed.
     Kills(MapId),
-    /// How this installation's reading of zKillboard's feed is going
-    /// changed.
+    /// Where the active map's kills come from changed, or how this
+    /// installation's reading of zKillboard's feed is going.
     KillFeed,
     /// What peers share about their characters may have changed.
     PeersPresence,
