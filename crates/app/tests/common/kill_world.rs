@@ -2,7 +2,8 @@
 //! one fake zKillboard, in a time of the test's own.
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -197,4 +198,19 @@ pub async fn feed(shell: &Shell<Recorder>) -> KillFeedState {
     })
     .await;
     feed.state
+}
+
+/// Every file under `dir` but the lock, with what it holds. Windows lets
+/// nobody read the lock file while an installation has it locked.
+pub fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.append(&mut files(&path));
+        } else if path.file_name().is_none_or(|name| name != "LOCK") {
+            found.insert(path.clone(), std::fs::read(path).unwrap());
+        }
+    }
+    found
 }

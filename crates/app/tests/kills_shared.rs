@@ -5,11 +5,9 @@
 
 mod common;
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::kill_world::{KillWorld, MINUTE, create, join, shows};
+use common::kill_world::{KillWorld, MINUTE, create, files, join, shows};
 use common::{Recorder, eventually, invite};
 use polarized_app::Shell;
 use polarized_zkillboard::fake::FIRST_NUMBER;
@@ -19,20 +17,6 @@ use polarized_zkillboard::fake::FIRST_NUMBER;
 async fn read_past(world: &KillWorld, shell: &Shell<Recorder>, newest: u64) {
     let [asked] = world.run(3 * MINUTE, [shell]).await;
     assert!(asked.contains(&Some(newest + 1)), "{asked:?}");
-}
-
-/// Every file under `dir`, with what it holds.
-fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut found = BTreeMap::new();
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            found.append(&mut files(&path));
-        } else {
-            found.insert(path.clone(), std::fs::read(path).unwrap());
-        }
-    }
-    found
 }
 
 #[tokio::test]

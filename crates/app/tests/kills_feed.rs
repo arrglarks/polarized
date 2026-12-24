@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 use common::{Recorder, eventually, offline_login};
 use polarized_app::topic::{FeedFailure, KillFeed, KillFeedState, Kills, UiMapId, UtcMillis};
 use polarized_app::{OpenOptions, Shell};
-use polarized_zkillboard::fake::{FakeAnswer, FakeKill, FakeZkillboard};
+use polarized_zkillboard::fake::{FAKE_TIMEOUT, FakeAnswer, FakeKill, FakeZkillboard};
 
 const J150625: u32 = 31_001_827;
 const JITA: u32 = 30_000_142;
@@ -28,10 +28,17 @@ struct Setup {
 
 impl Setup {
     async fn new() -> Self {
+        Self::waiting(FAKE_TIMEOUT).await
+    }
+
+    /// One that waits for an answer for `timeout`.
+    async fn waiting(timeout: Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let zkillboard = FakeZkillboard::start().await;
+        let mut config = zkillboard.config();
+        config.timeout = timeout;
         let options = OpenOptions {
-            zkillboard: Some(zkillboard.config()),
+            zkillboard: Some(config),
             combine_window: Duration::from_millis(1),
             ..OpenOptions::default()
         };
@@ -237,7 +244,9 @@ async fn unreachable_it_says_why_and_when_it_tries_again_until_it_works() {
 
 #[tokio::test]
 async fn never_reached_it_has_no_latest_kill() {
-    let (mut setup, _) = Setup::with_map().await;
+    // Windows takes about 2 s to give up on a refused connection.
+    let mut setup = Setup::waiting(10 * SECOND).await;
+    setup.shell.create_map("Home".into()).await.unwrap();
     // Nothing listens there any more.
     setup.zkillboard = FakeZkillboard::start().await;
 

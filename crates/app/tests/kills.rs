@@ -5,10 +5,9 @@
 
 mod common;
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use common::kill_world::files;
 use common::{Recorder, eventually, offline_login};
 use polarized_app::topic::{
     ActiveMapView, ConnectionPick, Isk, KillFeedState, KillLine, KillmailId, Kills, LeadsTo,
@@ -141,20 +140,6 @@ impl Setup {
 /// The ID of the connection between `a` and `b` with no founding signature.
 fn bare(a: u32, b: u32) -> String {
     format!("{}:{}", a.min(b), a.max(b))
-}
-
-/// Every file under `dir` but the lock, with what it holds.
-fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut found = BTreeMap::new();
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            found.append(&mut files(&path));
-        } else {
-            found.insert(path.clone(), std::fs::read(path).unwrap());
-        }
-    }
-    found
 }
 
 #[tokio::test]
