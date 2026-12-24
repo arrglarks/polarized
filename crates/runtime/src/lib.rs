@@ -212,9 +212,9 @@
 //!
 //! - A [`KillReader`] reads the feed for all of an installation's maps, and
 //!   only while one of them has no other member reading it (ADR 0020). The
-//!   app gives it zKillboard's feed as a [`KillFeed`](kill_feed::KillFeed)
-//!   and calls it as time passes; an installation without one reads
-//!   nothing. A kill that was recent when it was uploaded reaches every
+//!   app and the always-on member give it zKillboard's feed as a
+//!   [`KillFeed`](kill_feed::KillFeed) and call it as time passes; an
+//!   installation without one reads nothing. A kill that was recent when it was uploaded reaches every
 //!   map, and maps created or joined later.
 //! - A gated map with no character switched on
 //!   ([`Member::is_disconnected`]) is no reason to read, and gets no kills.

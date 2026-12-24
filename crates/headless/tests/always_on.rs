@@ -6,7 +6,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use polarized_core::System;
 use polarized_headless::Config;
@@ -14,8 +14,11 @@ use polarized_headless::control::{self, Request};
 use polarized_headless::gate::Eve;
 use polarized_releases::fake::FakeGitHub;
 use polarized_runtime::{
-    Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, SystemId, Timestamp,
+    Installation, KillReader, MapName, Member, MemberError, MemoryNetwork, OnionAddr, SystemId,
+    Timestamp,
 };
+use polarized_zkillboard::Feed;
+use polarized_zkillboard::fake::{FakeKill, FakeZkillboard};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
@@ -65,9 +68,14 @@ struct Headless {
 
 impl Headless {
     async fn start(network: &MemoryNetwork, dir: PathBuf) -> Self {
+        Self::start_with(network, Config::new(dir, Eve::from_env())).await
+    }
+
+    async fn start_with(network: &MemoryNetwork, config: Config) -> Self {
+        let dir = config.data_dir.clone();
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(polarized_headless::run(
-            Config::new(dir.clone(), Eve::from_env()),
+            config,
             network.transport(),
             None,
             async move {
@@ -279,4 +287,160 @@ async fn leave_removes_the_map() {
 
 fn map_dir(data: &Path, member: &Member) -> PathBuf {
     data.join("maps").join(member.map_id().to_string())
+}
+
+/// The kills `member` holds, and the highest number it was told of.
+fn kills(member: &Member) -> (Vec<u64>, Option<u64>) {
+    let kills = member.kills();
+    let kills = kills.borrow();
+    let mut ids: Vec<u64> = kills.iter().map(|kill| kill.id.0).collect();
+    ids.sort();
+    (ids, kills.heard_number())
+}
+
+/// `installation` reads `zkillboard`'s feed as the app would, in a time of
+/// its own that goes faster, until it has read `number` for `map`.
+async fn read_up_to(
+    installation: &Installation,
+    map: &Member,
+    zkillboard: &FakeZkillboard,
+    number: u64,
+) {
+    let reader = KillReader::new(Feed::new(zkillboard.config()));
+    let mut at = SystemTime::now();
+    // 5 minutes: enough for its turn to come, and to read.
+    for _ in 0..300 {
+        reader.step(installation, at).await;
+        at += Duration::from_secs(1);
+        if map.kills().borrow().number() == Some(number) {
+            return;
+        }
+    }
+    panic!("number {number} wasn't read");
+}
+
+/// Waits until `peer` has the kills `member` read, by adding `systems`.
+/// Kills go out after the map's changes, so the first system may get there
+/// before them, but the second can't.
+async fn passed_on(member: &Member, peer: &OnionAddr, systems: [u32; 2]) {
+    for id in systems {
+        let mut status = member.status();
+        add_system(member, id).await;
+        common::synced_with(member, &mut status, peer).await;
+    }
+}
+
+/// With `box_feed`, the box may read that feed; without, it is as with
+/// `--no-kill-feed`.
+async fn carries_kills_between_members_never_online_together(box_feed: Option<&FakeZkillboard>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let network = MemoryNetwork::new();
+    let zkillboard = FakeZkillboard::start().await;
+
+    // A reads a kill, passes it on to the box, and leaves.
+    let a = Installation::open(tmp.path().join("a"), network.transport())
+        .await
+        .unwrap();
+    let map_a = a
+        .create_map(MapName::new("Chain".into()).unwrap())
+        .await
+        .unwrap();
+    let map_id = map_a.map_id();
+    let first = zkillboard.publish(FakeKill::new(1, 31000001, SystemTime::now()));
+    read_up_to(&a, &map_a, &zkillboard, first).await;
+    let mut config = Config::new(tmp.path().join("box"), Eve::from_env());
+    config.zkillboard = box_feed.map(FakeZkillboard::config);
+    let headless = Headless::start_with(&network, config).await;
+    headless.ask(join(&map_a).await).await;
+    eventually("A and the box to sync", || async {
+        map_a.peers().values().any(|p| p.synced_at.is_some())
+    })
+    .await;
+    let box_addr = other_peer(&map_a, None);
+    passed_on(&map_a, &box_addr, [31000001, 31000002]).await;
+    a.shutdown().await.unwrap();
+
+    // B joins from the box's invite and gets it, and the number with it.
+    // It reads the next one, and leaves.
+    let invite = headless.ask(Request::Invite("Chain".into())).await;
+    let b = Installation::open(tmp.path().join("b"), network.transport())
+        .await
+        .unwrap();
+    let map_b = b.join(invite.trim().parse().unwrap()).await.unwrap();
+    eventually("B to get A's kill", || async {
+        kills(&map_b) == (vec![1], Some(first))
+    })
+    .await;
+    eventually("B to get the map", || async {
+        systems(&map_b).await == [31000001, 31000002]
+    })
+    .await;
+    let second = zkillboard.publish(FakeKill::new(2, 31000001, SystemTime::now()));
+    read_up_to(&b, &map_b, &zkillboard, second).await;
+    passed_on(&map_b, &box_addr, [31000003, 31000004]).await;
+    b.shutdown().await.unwrap();
+
+    // A comes back, having forgotten its own, and gets both from the box.
+    let a = Installation::open(tmp.path().join("a"), network.transport())
+        .await
+        .unwrap();
+    let map_a = a.member(map_id).unwrap();
+    eventually("A to get B's kill", || async {
+        kills(&map_a) == (vec![1, 2], Some(second))
+    })
+    .await;
+    a.shutdown().await.unwrap();
+    headless.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_the_feed_it_still_passes_kills_and_numbers_on() {
+    carries_kills_between_members_never_online_together(None).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_passes_kills_on_and_waits_its_turn_to_read_like_any_member() {
+    let its_own = FakeZkillboard::start().await;
+
+    carries_kills_between_members_never_online_together(Some(&its_own)).await;
+
+    // The others sent kills, and that was less than 2 minutes ago.
+    assert_eq!(its_own.requests(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_reads_the_feed_when_it_is_its_turn_for_those_who_come_later() {
+    let tmp = tempfile::tempdir().unwrap();
+    let network = MemoryNetwork::new();
+    let zkillboard = FakeZkillboard::start().await;
+    let number = zkillboard.publish(FakeKill::new(1, 31000001, SystemTime::now()));
+    // The box is alone in a map, so it needn't wait for anyone.
+    let dir = tmp.path().join("box");
+    let installation = Installation::open(&dir, network.transport()).await.unwrap();
+    installation
+        .create_map(MapName::new("Chain".into()).unwrap())
+        .await
+        .unwrap();
+    installation.shutdown().await.unwrap();
+    let mut config = Config::new(dir, Eve::from_env());
+    config.zkillboard = Some(zkillboard.config());
+
+    let headless = Headless::start_with(&network, config).await;
+    eventually("the box to read past the kill", || async {
+        let requests = zkillboard.requests();
+        requests.iter().any(|r| r.number() == Some(number + 1))
+    })
+    .await;
+
+    let invite = headless.ask(Request::Invite("Chain".into())).await;
+    let b = Installation::open(tmp.path().join("b"), network.transport())
+        .await
+        .unwrap();
+    let map_b = b.join(invite.trim().parse().unwrap()).await.unwrap();
+    eventually("B to get the kill", || async {
+        kills(&map_b) == (vec![1], Some(number))
+    })
+    .await;
+    b.shutdown().await.unwrap();
+    headless.stop().await;
 }
