@@ -38,6 +38,7 @@ polarized-net-arti = { path = "../net-arti" }
 polarized-releases = { path = "../releases" }
 polarized-runtime = { path = "../runtime" }
 polarized-sde = { path = "../sde" }
+polarized-zkillboard = { path = "../zkillboard" }
 serde = { version = "1", features = ["derive"] }
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 specta-typescript = "=0.0.15"
@@ -55,5 +56,6 @@ polarized-esi = { path = "../esi", features = ["fake"] }
 polarized-eve-scout = { path = "../eve-scout", features = ["fake"] }
 polarized-net = { path = "../net" }
 polarized-releases = { path = "../releases", features = ["fake"] }
+polarized-zkillboard = { path = "../zkillboard", features = ["fake"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }

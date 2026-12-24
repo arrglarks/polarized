@@ -3,7 +3,9 @@
 //!
 //! # Use
 //!
-//! An installation has one [`Feed`], whatever the number of its maps. It
+//! An installation has one [`Feed`], whatever the number of its maps, and
+//! hands it to the runtime's `KillReader`, which decides when it reads
+//! ([`KillFeed`]). It
 //! reads nothing until [`Feed::start`], which takes a number or
 //! [`Start::Recent`], and stops at [`Feed::stop`]. While it reads, call
 //! [`Feed::poll`] with the time now whenever [`Feed::due`] says, or more
@@ -60,11 +62,13 @@
 //! log names the number and the field. A body that isn't the file asked for
 //! is a failure, as a login page answering for zKillboard would be.
 
-use std::fmt;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
-use polarized_core::{Kill, Timestamp};
+use polarized_core::{RECENT_KILL, Timestamp};
+use polarized_runtime::BoxFuture;
+use polarized_runtime::kill_feed::KillFeed;
+pub use polarized_runtime::kill_feed::{Failure, FeedState, Polled, ReadKill, Start};
 use reqwest::StatusCode;
 use reqwest::header::{DATE, HeaderMap, RETRY_AFTER};
 use url::Url;
@@ -118,7 +122,7 @@ const CLOCK_SLACK: Duration = Duration::from_secs(60);
 pub const CAUGHT_UP: Duration = Duration::from_secs(120);
 
 /// How far back [`Start::Recent`] goes: as long as a kill is recent.
-pub const RECENT: Duration = Duration::from_secs(3 * 3600);
+pub const RECENT: Duration = RECENT_KILL;
 
 /// Reading that is more than this further behind than [`RECENT`], or has
 /// had no answer for that long, skips to the last 3 hours. The slack keeps
@@ -144,17 +148,6 @@ impl ZkillboardConfig {
     }
 }
 
-/// Where [`Feed::start`] starts reading.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Start {
-    /// At this number's file. One that has no file yet is waited for, so
-    /// first [`check`](Feed::check) a number that may be made up or too old.
-    At(u64),
-    /// At the first file uploaded in the last 3 hours ([`RECENT`]), or the
-    /// next one to come if there is none.
-    Recent,
-}
-
 /// What one [`Feed::check`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Checked {
@@ -168,89 +161,6 @@ pub enum Checked {
     Missing,
     /// The request failed, which says nothing about the number.
     Failed(Failure),
-}
-
-/// A kill read from the feed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReadKill {
-    /// The number of its file. The same kill can come again under another.
-    pub number: u64,
-    pub kill: Kill,
-    /// When zKillboard uploaded the file, by its own clock. Judge by this
-    /// whether the kill is recent.
-    pub uploaded_at: Timestamp,
-}
-
-/// Why a request failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Failure {
-    /// No answer in time.
-    TimedOut,
-    /// No answer: the connection failed.
-    Unreachable,
-    /// zKillboard blocks this address, with this status: 429 or 403.
-    Blocked(u16),
-    /// Any other status that isn't an answer.
-    Status(u16),
-    /// The body isn't the file asked for.
-    Junk,
-}
-
-impl fmt::Display for Failure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TimedOut => f.write_str("timed out"),
-            Self::Unreachable => f.write_str("couldn't be reached"),
-            Self::Blocked(code) => write!(f, "blocks this address (HTTP {code})"),
-            Self::Status(code) => write!(f, "returned HTTP {code}"),
-            Self::Junk => f.write_str("returned junk"),
-        }
-    }
-}
-
-/// What one [`Feed::poll`] did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Polled {
-    /// Nothing to report: no request was due, or reading was stopped or
-    /// moved while it ran, which drops its answer.
-    NotDue,
-    /// The next kill.
-    Read(ReadKill),
-    /// The next number's file has no usable kill. Reading goes on after it.
-    Skipped { number: u64 },
-    /// The next number has no file yet.
-    NoFile,
-    /// One step of looking for the first file of the last 3 hours.
-    Searching,
-    /// The request failed. It is tried again when [`Feed::due`] says.
-    Failed(Failure),
-}
-
-/// How the reading is going, for the Network menu.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FeedState {
-    /// It isn't reading.
-    Stopped,
-    /// It has read nothing since it started: zKillboard hasn't answered
-    /// yet, or it is looking for the first file of the last 3 hours.
-    Starting,
-    /// It reads files uploaded a while ago: `to_go` is how far behind the
-    /// last one was.
-    CatchingUp { to_go: Duration },
-    /// It is at most [`CAUGHT_UP`] behind.
-    Reading,
-    /// The last request failed.
-    Failing {
-        failure: Failure,
-        retry_at: SystemTime,
-    },
-    /// zKillboard blocks this address: nothing is asked before `until`.
-    Blocked {
-        until: SystemTime,
-        /// Whether zKillboard asked for this wait. If not, it named none
-        /// and this is Polarized's own choice ([`UNTOLD_BLOCK`]).
-        asked: bool,
-    },
 }
 
 /// The installation's reader of zKillboard's feed: where it is, and what
@@ -667,6 +577,29 @@ impl Feed {
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The feed as the runtime reads it ([`polarized_runtime::KillReader`]).
+impl KillFeed for Feed {
+    fn start(&self, from: Start) {
+        self.start(from)
+    }
+
+    fn stop(&self) {
+        self.stop()
+    }
+
+    fn poll(&self, at: SystemTime) -> BoxFuture<'_, Polled> {
+        Box::pin(self.poll(at))
+    }
+
+    fn due(&self) -> Option<SystemTime> {
+        self.due()
+    }
+
+    fn state(&self) -> FeedState {
+        self.state()
     }
 }
 

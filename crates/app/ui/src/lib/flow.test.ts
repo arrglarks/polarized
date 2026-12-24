@@ -12,6 +12,7 @@ import {
   keepMeasured,
   withCharacters,
   withImports,
+  withKills,
   withOutline,
   withRemoval,
   type ConnectionPath,
@@ -260,9 +261,12 @@ describe("unknown systems", () => {
     expect(edges.find((e) => e.type === "unknown")!.class).toBe("removing");
   });
 
-  test("characters and outlines leave it alone", () => {
+  test("characters, kills and outlines leave it alone", () => {
     const graph = flowGraph(ghostView, null);
-    const placed = withCharacters(graph.nodes, new Map());
+    const placed = withKills(
+      withCharacters(graph.nodes, new Map()),
+      new Map([[NEXT, { system_id: NEXT, count: 1, latest_at: 5 }]]),
+    );
     const outlined = withOutline(placed, graph.edges, {
       connection: `${NEXT}:${HOME}`,
       system: NEXT,
@@ -397,6 +401,35 @@ describe("withRemoval", () => {
     expect(classes(moved.nodes.find((n) => n.id === String(NEXT))!.class)).toEqual([
       "removing",
     ]);
+  });
+});
+
+describe("withKills", () => {
+  const kills = new Map([
+    [HOME, { system_id: HOME, count: 2, latest_at: 50 }],
+    [JITA, { system_id: JITA, count: 3, latest_at: 70 }],
+  ]);
+
+  test("puts each system's kills on its card without moving it", () => {
+    const { nodes } = flowGraph(view, null);
+    const placed = withKills(nodes, kills) as SystemNode[];
+    const on = (id: number) => placed.find((n) => n.id === String(id))!.data.kills;
+
+    expect(on(HOME)).toEqual({ count: 2, latest_at: 50 });
+    expect(on(NEXT)).toBeNull();
+    expect(placed.map((n) => n.position)).toEqual(nodes.map((n) => n.position));
+
+    const cleared = withKills(placed, new Map()) as SystemNode[];
+    expect(cleared.every((n) => n.data.kills === null)).toBe(true);
+  });
+
+  test("a folded group has its systems' total", () => {
+    const group = { hub: NEXT, systems: [HOME, JITA, 1], hs: 1, ls: 0, ns: 0, wh: 2 };
+    const { nodes } = flowGraph(view, null, null, undefined, [group]);
+    const placed = withKills(nodes, kills);
+    const node = placed.find((n) => n.type === "deadEnds") as GroupNode;
+
+    expect(node.data).toEqual({ group, kills: { count: 5, latest_at: 70 } });
   });
 });
 

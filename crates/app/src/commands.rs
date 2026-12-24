@@ -226,6 +226,13 @@ pub fn get_presence(shell: AppShell<'_>) -> topic::Presence {
     shell.get_presence()
 }
 
+/// The `kills` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_kills(shell: AppShell<'_>) -> topic::Kills {
+    shell.get_kills()
+}
+
 /// Logs a character in through EVE SSO in the system browser, and returns it
 /// once its login is saved to the OS keychain. Fails with `Login` if the user
 /// doesn't finish within 5 minutes, declines, or another program holds the

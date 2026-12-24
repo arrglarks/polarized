@@ -10,6 +10,7 @@
   import { classColour } from "./classColour";
   import ClassTag from "./ClassTag.svelte";
   import EveScoutBadge from "./EveScoutBadge.svelte";
+  import KillStrip from "./KillStrip.svelte";
   import { SHOW_EVE_SCOUT_LOGO } from "./eveScout";
 
   let { data, selected, sourcePosition, targetPosition }: NodeProps<SystemNode> = $props();
@@ -68,6 +69,7 @@
       </div>
     {/if}
   </div>
+  {#if data.kills}<KillStrip kills={data.kills} />{/if}
 </div>
 {#if card.hub}
   <!-- An EVE-Scout hub: badged, never dimmed (spec #131 §12.1). -->

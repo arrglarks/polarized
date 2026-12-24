@@ -117,6 +117,8 @@ export const commands = {
 	confirmSharedCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_shared_characters", undefined, options),
 	/**  The `presence` topic's current value. */
 	getPresence: (options?: InvokeOptions) => __TAURI_INVOKE<Presence>("get_presence", undefined, options),
+	/**  The `kills` topic's current value. */
+	getKills: (options?: InvokeOptions) => __TAURI_INVOKE<Kills>("get_kills", undefined, options),
 	/**  The `active_map_view` topic's current value. */
 	getActiveMapView: (options?: InvokeOptions) => __TAURI_INVOKE<ActiveMapView>("get_active_map_view", undefined, options),
 	/**  Adds `system_id` to the end of the map's home list. */
@@ -370,6 +372,7 @@ export const events = {
 	activeMapView: makeEvent<ActiveMapView, ActiveMapView>("active-map-view"),
 	characters: makeEvent<Characters, Characters>("characters"),
 	installation: makeEvent<Installation, Installation>("installation"),
+	kills: makeEvent<Kills, Kills>("kills"),
 	maps: makeEvent<Maps, Maps>("maps"),
 	notice: makeEvent<Notice, Notice>("notice"),
 	presence: makeEvent<Presence, Presence>("presence"),
@@ -960,6 +963,23 @@ export type KeepChoice = {
 	 *  the preview takes nothing.
 	 */
 	kept: number | null,
+};
+
+/**
+ *  Topic `kills`: zKillboard's recent kills on the active map (ADR 0019).
+ *  Apart from [`ActiveMapView`], so that a kill never lays the map out
+ *  again. It gives when kills happened, never how old they are: the UI works
+ *  that out against its own clock. A kill leaves the topic once it isn't
+ *  recent any more. Changes are combined as for [`ActiveMapView`].
+ */
+export type Kills = {
+	/**  The map this is for (the active map), or `null` when there is none. */
+	map_id: MapId | null,
+	/**
+	 *  The systems the map view draws that had recent kills, ordered by ID.
+	 *  Those folded into a group are here too, each by itself.
+	 */
+	systems: SystemKills[],
 };
 
 /**  A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`]. */
@@ -1961,6 +1981,16 @@ export type SystemHit = {
 	name: string,
 	class: string | null,
 	region: string | null,
+};
+
+/**  One system's recent kills, in the [`Kills`] topic. */
+export type SystemKills = {
+	/**  As in [`SystemCard::id`]. */
+	system_id: number,
+	/**  How many: at least 1. */
+	count: number,
+	/**  When the latest one happened. */
+	latest_at: UtcMillis,
 };
 
 /**  Tor's progress, in the [`Installation`] topic. */

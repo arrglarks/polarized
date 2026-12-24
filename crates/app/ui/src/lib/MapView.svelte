@@ -17,6 +17,7 @@
     commands,
     events,
     type EveScoutState,
+    type Kills,
     type MapView,
     type Presence,
   } from "./bindings";
@@ -31,6 +32,7 @@
     keepMeasured,
     withCharacters,
     withImports,
+    withKills,
     withOutline,
     withRemoval,
     type MapEdge,
@@ -44,6 +46,7 @@
   import { centreTarget } from "./follow";
   import GroupCard from "./GroupCard.svelte";
   import GroupPathLine from "./GroupPath.svelte";
+  import { killsBySystem } from "./kills";
   import { unknownKey } from "./layout";
   import { setOpenConnection } from "./openConnection";
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
@@ -199,6 +202,11 @@
     ),
   );
 
+  // zKillboard's recent kills in the systems the map draws.
+  let kills = $state.raw<Kills | null>(null);
+  onMount(() => subscribe(events.kills, commands.getKills, (v) => (kills = v), onError));
+  const systemKills = $derived(killsBySystem(kills, view.map_id));
+
   // The connection and far system a hovered signature row outlines.
   let outline = $state<Outline | null>(null);
   // A row that goes with its panel takes its outline along: a removed
@@ -254,7 +262,8 @@
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
       const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
-      nodes = keepMeasured(withCharacters(marked.nodes, placed.onCards), nodes);
+      const placedNodes = withCharacters(marked.nodes, placed.onCards);
+      nodes = keepMeasured(withKills(placedNodes, systemKills), nodes);
       edges = marked.edges;
       laidDirection = direction;
     });
@@ -275,6 +284,14 @@
     const onCards = placed.onCards;
     untrack(() => {
       nodes = withCharacters(nodes, onCards);
+    });
+  });
+
+  // So do kills.
+  $effect(() => {
+    const bySystem = systemKills;
+    untrack(() => {
+      nodes = withKills(nodes, bySystem);
     });
   });
 
@@ -969,9 +986,13 @@
     opacity: 0.3;
   }
 
-  .canvas :global(.svelte-flow__node.import-only:not(.selected):not(.near-selected)),
-  .canvas :global(.svelte-flow__node-deadEnds:not(.near-selected)) {
+  .canvas :global(.svelte-flow__node.import-only:not(.selected):not(.near-selected)) {
     opacity: 0.45;
+  }
+
+  /* Its card dims itself, all but its kills (spec #382 §7.2). */
+  .canvas :global(.svelte-flow__node-deadEnds:not(.near-selected):not(:hover)) {
+    --dim: 0.45;
   }
 
   .canvas :global(.svelte-flow__edge-deadEnds:not(.near-selected)) {
@@ -981,8 +1002,7 @@
   .canvas :global(.svelte-flow__edge.imported:hover),
   .canvas :global(.svelte-flow__edge.imported:has(.lit)),
   .canvas :global(.connection-label.imported:hover),
-  .canvas :global(.svelte-flow__node.import-only:hover),
-  .canvas :global(.svelte-flow__node-deadEnds:hover) {
+  .canvas :global(.svelte-flow__node.import-only:hover) {
     opacity: 1;
   }
 
