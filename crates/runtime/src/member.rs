@@ -25,7 +25,7 @@ use tokio::time::Instant;
 use crate::affiliation::{AffiliationLookup, Checked};
 use crate::dropped::DroppedPeer;
 use crate::gate::{GateServices, MapGate};
-use crate::kills::Kills;
+use crate::kills::{Kills, OwnKills};
 use crate::pace::{Pace, sleep_until};
 use crate::presence::{PeerCharacter, as_shown, tidy};
 use crate::roles::RolesShared;
@@ -646,8 +646,8 @@ impl Member {
             .send_if_modified(|kills| kills.put_read(kill));
     }
 
-    /// Adds `own`, the installation's own kills.
-    pub(crate) fn put_read_kills(&self, own: &Kills) {
+    /// Adds `own`, all this installation has read itself.
+    pub(crate) fn put_read_kills(&self, own: &OwnKills) {
         self.net
             .kills
             .send_if_modified(|kills| kills.put_all_read(own));

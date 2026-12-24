@@ -1,15 +1,17 @@
 //! Recent kills (spec #382 §3, ADR 0019), in memory only.
 //!
-//! Two kinds of collection, both a [`Kills`]:
+//! There are two kinds of collection:
 //!
-//! - the installation's own: what it read from zKillboard itself. It goes
-//!   to every map, and to maps created or joined later (§12.4);
-//! - each map's ([`Member::kills`](crate::Member::kills)): what the map
-//!   shows, and all its peers may ever be sent.
+//! - the installation's own ([`OwnKills`]): what it read from zKillboard
+//!   itself. It goes to every map, and to maps created or joined later
+//!   (§12.4);
+//! - each map's ([`Kills`], from [`Member::kills`](crate::Member::kills)):
+//!   what the map shows, and all its peers may ever be sent.
 //!
-//! Kills only ever go from the first to the second. A map's kills never
-//! reach another map, or the installation's own, because a member could
-//! then tell that two members are the same installation (ADR 0003).
+//! Kills only ever go from the first to the second, and the types keep it
+//! so. A map's kills never reach another map, or the installation's own:
+//! someone in two maps could then tell that two members are the same
+//! installation (ADR 0003).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, MutexGuard};
@@ -56,11 +58,10 @@ impl Kills {
         oldest != kill.id
     }
 
-    /// Puts in all of `own`, the installation's own kills. Says whether
-    /// anything changed.
-    pub(crate) fn put_all_read(&mut self, own: &Kills) -> bool {
+    /// Puts in all of `own`. Says whether anything changed.
+    pub(crate) fn put_all_read(&mut self, own: &OwnKills) -> bool {
         let mut changed = false;
-        for kill in own.iter() {
+        for kill in own.0.iter() {
             changed |= self.put_read(*kill);
         }
         changed
@@ -77,6 +78,23 @@ impl Kills {
             self.times.remove(&oldest.remove().id);
         }
         self.by_time.len() != before
+    }
+}
+
+/// What the installation read from zKillboard itself, the newest at most
+/// [`MAX_KILLS`]. Nothing heard in a map goes in.
+#[derive(Debug, Default)]
+pub(crate) struct OwnKills(Kills);
+
+impl OwnKills {
+    /// Puts in `kill`, just read. Says whether that is news for the maps.
+    pub(crate) fn put_read(&mut self, kill: Kill) -> bool {
+        self.0.put_read(kill)
+    }
+
+    /// Drops the kills that aren't recent at `at`.
+    pub(crate) fn age_out(&mut self, at: Timestamp) {
+        self.0.age_out(at);
     }
 }
 

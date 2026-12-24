@@ -263,6 +263,7 @@ pub use gate::{
 };
 pub use homes::HomesRefused;
 pub use idle::IDLE_TIMEOUT;
+use kills::OwnKills;
 pub use kills::{KillReader, Kills, MAX_KILLS};
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
@@ -338,8 +339,8 @@ struct State {
     record_at_shutdown: InstallationRecord,
     members: BTreeMap<MapId, Running>,
     /// The kills this installation read itself, for its maps and those to
-    /// come (see [`kills`]). Never those heard from peers.
-    own_kills: Kills,
+    /// come (see [`kills`]).
+    own_kills: OwnKills,
 }
 
 /// A running map: its actor, its network task and its roster task.
@@ -434,7 +435,7 @@ impl Installation {
                 data_dir: Some(dir),
                 record_at_shutdown: InstallationRecord::default(),
                 members,
-                own_kills: Kills::default(),
+                own_kills: OwnKills::default(),
             }),
             transport,
             gate,
