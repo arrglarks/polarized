@@ -176,6 +176,8 @@ t	657	Iteron Mark V
 t	670	Capsule
 t	671	Erebus
 t	672	Caldari Shuttle
+t	1201	Wasp I
+t	1202	Civilian Mining Drone
 t	1233	Polaris Enigma Frigate
 t	1896	Concord Police Frigate
 t	1898	Concord SWAT Frigate
@@ -190,14 +192,38 @@ t	1944	Bestower
 t	2006	Omen
 t	2078	Zephyr
 t	2161	Crucifier
+t	2173	Infiltrator I
+t	2175	Infiltrator II
+t	2183	Hammerhead I
+t	2185	Hammerhead II
+t	2193	Praetor I
+t	2195	Praetor II
+t	2203	Acolyte I
+t	2205	Acolyte II
+t	2233	Customs Office
+t	2436	Wasp II
+t	2444	Ogre I
+t	2446	Ogre II
+t	2454	Hobgoblin I
+t	2456	Hobgoblin II
+t	2464	Hornet I
+t	2466	Hornet II
+t	2476	Berserker I
+t	2478	Berserker II
+t	2486	Warrior I
+t	2488	Warrior II
 t	2834	Utu
 t	2836	Adrestia
 t	2863	Primae
+t	2948	Shadow
 t	2998	Noctis
+t	3218	Harvester Mining Drone
 t	3514	Revenant
 t	3516	Malice
 t	3518	Vangel
+t	3522	Ion Cannon
 t	3532	Echelon
+t	3549	Tutorial Attack Drone
 t	3628	Nation
 t	3751	SOCT 1
 t	3753	SOCT 2
@@ -205,17 +231,28 @@ t	3756	Gnosis
 t	3764	Leviathan
 t	3766	Vigil
 t	3768	Amarr Police Frigate
+t	3962	Customs Office Gantry
+t	3964	Orbital Command Center
 t	4005	Scorpion Ishukone Watch
 t	4302	Oracle
 t	4306	Naga
 t	4308	Talos
 t	4310	Tornado
+t	4318	InterBus Customs Office
+t	4359	QA Jump Bridge
+t	4361	QA Fuel Control Tower
 t	4363	Miasmos Quafe Ultra Edition
+t	4386	Mobile Large Jump Disruptor I
 t	4388	Miasmos Quafe Ultramarine Edition
 t	9854	Polaris Inspector Frigate
 t	9858	Polaris Centurion TEST
 t	9860	Polaris Legatus Frigate
 t	9862	Polaris Centurion Frigate
+t	9871	Repair Drone
+t	10246	Mining Drone I
+t	10248	Mining Drone - Improved
+t	10250	Mining Drone II
+t	10252	Mining Drone - Elite
 t	11011	Guardian-Vexor
 t	11019	Cockroach
 t	11129	Gallente Shuttle
@@ -282,6 +319,15 @@ t	12036	Dagger
 t	12038	Purifier
 t	12042	Ishkur
 t	12044	Enyo
+t	12198	Mobile Small Warp Disruptor I
+t	12199	Mobile Medium Warp Disruptor I
+t	12200	Mobile Large Warp Disruptor I
+t	12235	Amarr Control Tower
+t	12236	Gallente Control Tower
+t	12237	Ship Maintenance Array
+t	12238	Reprocessing Array
+t	12239	Compression Array
+t	12240	Medium Storage Array
 t	12729	Crane
 t	12731	Bustard
 t	12733	Prorator
@@ -291,6 +337,20 @@ t	12745	Occator
 t	12747	Mastodon
 t	12753	Impel
 t	13202	Megathron Federate Issue
+t	13780	Equipment Assembly Array
+t	14343	Silo
+t	15508	Vespa I
+t	15510	Valkyrie I
+t	16206	Hellhound I
+t	16213	Caldari Control Tower
+t	16214	Minmatar Control Tower
+t	16216	Research Laboratory
+t	16217	Small Auxiliary Power Array
+t	16219	Small Storage Array
+t	16220	Rapid Equipment Assembly Array
+t	16221	Moon Harvesting Array
+t	16222	Light Missile Battery
+t	16223	Shield Generation Array
 t	16227	Ferox
 t	16229	Brutix
 t	16231	Cyclone
@@ -299,13 +359,52 @@ t	16236	Coercer
 t	16238	Cormorant
 t	16240	Catalyst
 t	16242	Thrasher
+t	16286	QA Control Tower
+t	16631	Small Artillery Battery
+t	16688	Medium Artillery Battery
+t	16689	Large Artillery Battery
+t	16690	Small Railgun Battery
+t	16691	Medium Railgun Battery
+t	16692	Large Railgun Battery
+t	16694	Large Beam Laser Battery
+t	16695	Heavy Missile Battery
+t	16696	Cruise Missile Battery
+t	16697	Torpedo Battery
+t	16867	Ultra Fast Mobile Laser Sentry
+t	16869	Complex Reactor Array
+t	17167	Small Beam Laser Battery
+t	17168	Medium Beam Laser Battery
+t	17172	Medium Auxiliary Power Array
+t	17173	Large Auxiliary Power Array
+t	17174	Ion Field Projection Battery
+t	17175	Phase Inversion Battery
+t	17176	Spatial Destabilization Battery
+t	17177	White Noise Generation Battery
+t	17178	Stasis Webification Battery
+t	17180	Sensor Dampening Battery
+t	17181	Warp Disruption Battery
+t	17182	Warp Scrambling Battery
+t	17184	Ballistic Deflection Array
+t	17185	Explosion Dampening Array
+t	17186	Heat Dissipation Array
+t	17187	Photon Scattering Array
+t	17188	Force Field Array
 t	17360	Immovable Enigma
+t	17402	Large Blaster Battery
+t	17403	Medium Blaster Battery
+t	17404	Small Blaster Battery
+t	17406	Large Pulse Laser Battery
+t	17407	Medium Pulse Laser Battery
+t	17408	Small Pulse Laser Battery
 t	17476	Covetor
 t	17478	Retriever
 t	17480	Procurer
+t	17565	Unanchoring Drone
 t	17619	Caldari Navy Hookbill
+t	17621	Corporate Hangar Array
 t	17634	Caracal Navy Issue
 t	17636	Raven Navy Issue
+t	17701	Tracking Array
 t	17703	Imperial Navy Slicer
 t	17705	Khanid Navy Frigate
 t	17707	Mordus Frigate
@@ -321,9 +420,15 @@ t	17732	Tempest Fleet Issue
 t	17736	Nightmare
 t	17738	Machariel
 t	17740	Vindicator
+t	17764	Ultra Fast Silo
+t	17770	Large AutoCannon Battery
+t	17771	Medium AutoCannon Battery
+t	17772	Small AutoCannon Battery
+t	17773	XL Torpedo Battery
 t	17812	Republic Fleet Firetail
 t	17841	Federation Navy Comet
 t	17843	Vexor Navy Issue
+t	17899	Stealth Emitter Array
 t	17918	Rattlesnake
 t	17920	Bhaalgorn
 t	17922	Ashimmu
@@ -332,18 +437,33 @@ t	17926	Cruor
 t	17928	Daredevil
 t	17930	Worm
 t	17932	Dramiel
+t	17982	Coupling Array
+t	18586	BH Structure Anchoring Array
+t	19470	Intensive Reprocessing Array
 t	19720	Revelation
 t	19722	Naglfar
 t	19724	Moros
 t	19726	Phoenix
 t	19744	Sigil
+t	20059	Amarr Control Tower Medium
+t	20060	Amarr Control Tower Small
+t	20061	Caldari Control Tower Medium
+t	20062	Caldari Control Tower Small
+t	20063	Gallente Control Tower Medium
+t	20064	Gallente Control Tower Small
+t	20065	Minmatar Control Tower Medium
+t	20066	Minmatar Control Tower Small
 t	20125	Curse
+t	20175	Simple Reactor Array
+t	20176	Academy
 t	20183	Providence
 t	20185	Charon
 t	20187	Obelisk
 t	20189	Fenrir
 t	21097	Goru's Shuttle
 t	21628	Guristas Shuttle
+t	21638	Vespa II
+t	21640	Valkyrie II
 t	22428	Redeemer
 t	22430	Sin
 t	22436	Widow
@@ -363,8 +483,45 @@ t	22474	Damnation
 t	22544	Hulk
 t	22546	Skiff
 t	22548	Mackinaw
+t	22572	Praetor EV-900
+t	22574	Warp Scrambling Drone
+t	22634	Medium Biochemical Reactor Array
+t	22713	10mn webscramblifying Drone
+t	22765	Heavy Shield Maintenance Bot I
+t	22780	Fighter Uno
 t	22852	Hel
+t	23055	Templar I
+t	23057	Dragonfly I
+t	23059	Firbolg I
+t	23061	Einherji I
+t	23473	Wasp EC-900
+t	23506	Ogre SD-900
+t	23510	Praetor TD-900
+t	23512	Berserker TP-900
+t	23523	Heavy Armor Maintenance Bot I
+t	23525	Curator I
+t	23536	Berserker SW-900
+t	23559	Warden I
+t	23561	Garde I
+t	23563	Bouncer I
+t	23659	Acolyte EV-300
+t	23702	Infiltrator EV-600
+t	23705	Vespa EC-600
+t	23707	Hornet EC-300
+t	23709	Medium Armor Maintenance Bot I
+t	23711	Light Armor Maintenance Bot I
+t	23713	Hammerhead SD-600
+t	23715	Hobgoblin SD-300
+t	23717	Medium Shield Maintenance Bot I
+t	23719	Light Shield Maintenance Bot I
+t	23721	Valkyrie TP-600
+t	23723	Warrior TP-300
+t	23725	Infiltrator TD-600
+t	23727	Acolyte TD-300
+t	23729	Valkyrie SW-600
+t	23731	Warrior SW-300
 t	23757	Archon
+t	23759	FA-14 Templar
 t	23773	Ragnarok
 t	23911	Thanatos
 t	23913	Nyx
@@ -372,6 +529,20 @@ t	23915	Chimera
 t	23917	Wyvern
 t	23919	Aeon
 t	24483	Nidhoggur
+t	24567	Experimental Laboratory
+t	24574	Small Ship Assembly Array
+t	24575	Supercapital Ship Assembly Array
+t	24646	X-Large Ship Maintenance Array
+t	24652	Capital Shipyard
+t	24653	Advanced Small Ship Assembly Array
+t	24654	Medium Ship Assembly Array
+t	24655	Advanced Medium Ship Assembly Array
+t	24656	Capital Ship Assembly Array
+t	24657	Advanced Large Ship Assembly Array
+t	24658	Ammunition Assembly Array
+t	24659	Drone Assembly Array
+t	24660	Component Assembly Array
+t	24684	Biochemical Reactor Array
 t	24688	Rokh
 t	24690	Hyperion
 t	24692	Abaddon
@@ -380,23 +551,188 @@ t	24696	Harbinger
 t	24698	Drake
 t	24700	Myrmidon
 t	24702	Hurricane
+t	25270	Biochemical Silo
+t	25271	Catalyst Silo
+t	25280	Hazardous Chemical Silo
+t	25305	Drug Lab
 t	25560	Opux Dragoon Yacht
+t	25821	General Storage
 t	26840	Raven State Issue
 t	26842	Tempest Tribal Issue
+t	26849	Tournament Bubble
+t	26888	Mobile Large Warp Disruptor II
+t	26890	Mobile Medium Warp Disruptor II
+t	26892	Mobile Small Warp Disruptor II
 t	27299	Civilian Amarr Shuttle
 t	27301	Civilian Caldari Shuttle
 t	27303	Civilian Gallente Shuttle
 t	27305	Civilian Minmatar Shuttle
+t	27530	Blood Control Tower
+t	27532	Dark Blood Control Tower
+t	27533	Guristas Control Tower
+t	27535	Dread Guristas Control Tower
+t	27536	Serpentis Control Tower
+t	27538	Shadow Control Tower
+t	27539	Angel Control Tower
+t	27540	Domination Control Tower
+t	27542	Serpentis Large Blaster Battery
+t	27544	Shadow Large Blaster Battery
+t	27545	Serpentis Large Railgun Battery
+t	27547	Shadow Large Railgun Battery
+t	27548	Blood Large Pulse Laser Battery
+t	27550	Dark Blood Large Pulse Laser Battery
+t	27551	Blood Large Beam Laser Battery
+t	27553	Dark Blood Large Beam Laser Battery
+t	27554	Angel Large AutoCannon Battery
+t	27556	Domination Large AutoCannon Battery
+t	27557	Angel Large Artillery Battery
+t	27559	Domination Large Artillery Battery
+t	27560	Guristas XL Torpedo Battery
+t	27562	Dread Guristas XL Torpedo Battery
+t	27563	Serpentis Warp Disruption Battery
+t	27565	Shadow Warp Disruption Battery
+t	27567	Serpentis Warp Scrambling Battery
+t	27569	Shadow Warp Scrambling Battery
+t	27570	Angel Stasis Webification Battery
+t	27573	Domination Stasis Webification Battery
+t	27574	Guristas Ion Field Projection Battery
+t	27576	Dread Guristas Ion Field Projection Battery
+t	27577	Guristas Phase Inversion Battery
+t	27579	Dread Guristas Phase Inversion Battery
+t	27580	Guristas Spatial Destabilization Battery
+t	27582	Dread Guristas Spatial Destabilization Battery
+t	27583	Guristas White Noise Generation Battery
+t	27585	Dread Guristas White Noise Generation Battery
+t	27589	Blood Control Tower Medium
+t	27591	Dark Blood Control Tower Medium
+t	27592	Blood Control Tower Small
+t	27594	Dark Blood Control Tower Small
+t	27595	Guristas Control Tower Medium
+t	27597	Dread Guristas Control Tower Medium
+t	27598	Guristas Control Tower Small
+t	27600	Dread Guristas Control Tower Small
+t	27601	Serpentis Control Tower Medium
+t	27603	Shadow Control Tower Medium
+t	27604	Serpentis Control Tower Small
+t	27606	Shadow Control Tower Small
+t	27607	Angel Control Tower Medium
+t	27609	Domination Control Tower Medium
+t	27610	Angel Control Tower Small
+t	27612	Domination Control Tower Small
+t	27613	Serpentis Medium Blaster Battery
+t	27615	Shadow Medium Blaster Battery
+t	27616	Serpentis Medium Railgun Battery
+t	27618	Shadow Medium Railgun Battery
+t	27619	Serpentis Small Blaster Battery
+t	27621	Shadow Small Blaster Battery
+t	27622	Serpentis Small Railgun Battery
+t	27624	Shadow Small Railgun Battery
+t	27625	Blood Medium Beam Laser Battery
+t	27627	Dark Blood Medium Beam Laser Battery
+t	27628	Blood Medium Pulse Laser Battery
+t	27630	Dark Blood Medium Pulse Laser Battery
+t	27631	Blood Small Beam Laser Battery
+t	27633	Dark Blood Small Beam Laser Battery
+t	27634	Blood Small Pulse Laser Battery
+t	27636	Dark Blood Small Pulse Laser Battery
+t	27638	Guristas Cruise Missile Battery
+t	27640	Dread Guristas Cruise Missile Battery
+t	27641	Guristas Torpedo Battery
+t	27643	Dread Guristas Torpedo Battery
+t	27644	Angel Medium Artillery Battery
+t	27646	Domination Medium Artillery Battery
+t	27647	Angel Medium AutoCannon Battery
+t	27649	Domination Medium AutoCannon Battery
+t	27650	Angel Small Artillery Battery
+t	27652	Domination Small Artillery Battery
+t	27653	Angel Small AutoCannon Battery
+t	27655	Domination Small AutoCannon Battery
+t	27672	Energy Neutralizing Battery
+t	27673	Cynosural Generator Array
+t	27674	Cynosural System Jammer
+t	27675	System Scanning Array
+t	27676	Structure Repair Array
+t	27766	Sansha Large Beam Laser Battery
+t	27767	Sansha Large Pulse Laser Battery
+t	27768	Sansha Medium Beam Laser Battery
+t	27769	Sansha Medium Pulse Laser Battery
+t	27770	Sansha Small Beam Laser Battery
+t	27771	Sansha Small Pulse Laser Battery
+t	27772	True Sansha Large Beam Laser Battery
+t	27773	True Sansha Large Pulse Laser Battery
+t	27774	True Sansha Medium Beam Laser Battery
+t	27775	True Sansha Medium Pulse Laser Battery
+t	27776	True Sansha Small Beam Laser Battery
+t	27777	True Sansha Small Pulse Laser Battery
+t	27778	Serpentis Sensor Dampening Battery
+t	27779	Shadow Sensor Dampening Battery
+t	27780	Sansha Control Tower
+t	27782	Sansha Control Tower Medium
+t	27784	Sansha Control Tower Small
+t	27786	True Sansha Control Tower
+t	27788	True Sansha Control Tower Medium
+t	27790	True Sansha Control Tower Small
+t	27855	Sansha Energy Neutralizing Battery
+t	27856	True Sansha Energy Neutralizing Battery
+t	27857	Blood Energy Neutralizing Battery
+t	27858	Dark Blood Energy Neutralizing Battery
+t	27897	Jump Bridge
+t	28191	Target Painting Battery
+t	28197	Heavy Armor Maintenance Bot II
+t	28199	Heavy Shield Maintenance Bot II
+t	28201	Light Armor Maintenance Bot II
+t	28203	Light Shield Maintenance Bot II
+t	28205	Medium Armor Maintenance Bot II
+t	28207	Medium Shield Maintenance Bot II
+t	28209	Warden II
+t	28211	Garde II
+t	28213	Curator II
+t	28215	Bouncer II
+t	28262	'Integrated' Acolyte
+t	28264	'Augmented' Acolyte
+t	28266	'Integrated' Berserker
+t	28268	'Augmented' Berserker
+t	28270	'Integrated' Hammerhead
+t	28272	'Augmented' Hammerhead
+t	28274	'Integrated' Hobgoblin
+t	28276	'Augmented' Hobgoblin
+t	28278	'Integrated' Hornet
+t	28280	'Augmented' Hornet
+t	28282	'Integrated' Infiltrator
+t	28284	'Augmented' Infiltrator
+t	28286	'Integrated' Ogre
+t	28288	'Augmented' Ogre
+t	28290	'Integrated' Praetor
+t	28292	'Augmented' Praetor
+t	28294	'Integrated' Valkyrie
+t	28296	'Augmented' Valkyrie
+t	28298	'Integrated' Vespa
+t	28300	'Augmented' Vespa
+t	28302	'Integrated' Warrior
+t	28304	'Augmented' Warrior
+t	28306	'Integrated' Wasp
+t	28308	'Augmented' Wasp
+t	28314	Reception Center
+t	28315	Holding Pen
+t	28316	Slave Pen
+t	28317	Freedom Hospital
+t	28318	Trauma Treatment Facility
+t	28319	Vitoc Injection Center
+t	28351	Design Laboratory
 t	28352	Rorqual
 t	28606	Orca
 t	28659	Paladin
 t	28661	Kronos
 t	28665	Vargur
 t	28710	Golem
+t	28770	Syndicate Mobile Large Warp Disruptor
+t	28772	Syndicate Mobile Medium Warp Disruptor
+t	28774	Syndicate Mobile Small Warp Disruptor
 t	28844	Rhea
 t	28846	Nomad
 t	28848	Anshar
 t	28850	Ark
+t	28884	Expanded Silo
 t	29248	Magnate
 t	29266	Apotheosis
 t	29328	Amarr Media Shuttle
@@ -407,17 +743,50 @@ t	29336	Scythe Fleet Issue
 t	29337	Augoror Navy Issue
 t	29340	Osprey Navy Issue
 t	29344	Exequror Navy Issue
+t	29613	Large Ship Assembly Array
 t	29984	Tengu
 t	29986	Legion
 t	29988	Proteus
 t	29990	Loki
+t	30389	Subsystem Assembly Array
+t	30655	Hybrid Polymer Silo
+t	30656	Polymer Reactor Array
 t	30842	InterBus Shuttle
+t	31864	Imperial Navy Acolyte
+t	31866	Imperial Navy Infiltrator
+t	31868	Imperial Navy Curator
+t	31870	Imperial Navy Praetor
+t	31872	Caldari Navy Hornet
+t	31874	Caldari Navy Vespa
+t	31876	Caldari Navy Wasp
+t	31878	Caldari Navy Warden
+t	31880	Federation Navy Hobgoblin
+t	31882	Federation Navy Hammerhead
+t	31884	Federation Navy Ogre
+t	31886	Federation Navy Garde
+t	31888	Republic Fleet Warrior
+t	31890	Republic Fleet Valkyrie
+t	31892	Republic Fleet Berserker
+t	31894	Republic Fleet Bouncer
 t	32207	Freki
 t	32209	Mimir
+t	32226	Defunct Territorial Claim Unit
+t	32245	Hyasyoda Research Laboratory
+t	32250	Sovereignty Blockade Unit
+t	32300	QA Territorial Claim Unit
+t	32302	QA Sovereignty Blockade Unit
 t	32305	Armageddon Navy Issue
 t	32307	Dominix Navy Issue
 t	32309	Scorpion Navy Issue
 t	32311	Typhoon Fleet Issue
+t	32313	QA Infrastructure Hub
+t	32325	Cyclops I
+t	32340	Malleus I
+t	32342	Tyrfing I
+t	32344	Mantis I
+t	32458	Sovereignty Hub
+t	32465	Civilian Hobgoblin
+t	32787	Salvage Drone I
 t	32788	Cambion
 t	32790	Etana
 t	32811	Miasmos Amastris Edition
@@ -439,6 +808,7 @@ t	33079	Hematos
 t	33081	Taipan
 t	33083	Violator
 t	33099	Nefantar Thrasher
+t	33149	Personal Hangar Array
 t	33151	Brutix Navy Issue
 t	33153	Drake Navy Issue
 t	33155	Harbinger Navy Issue
@@ -450,8 +820,25 @@ t	33397	Chremoas
 t	33468	Astero
 t	33470	Stratios
 t	33472	Nestor
+t	33474	Mobile Depot
+t	33475	Mobile Tractor Unit
+t	33476	Mobile Cynosural Inhibitor
+t	33477	Small Mobile Siphon Unit
+t	33478	Medium Mobile Siphon Unit
+t	33479	Large Mobile Siphon Unit
 t	33513	Leopard
+t	33520	'Wetu' Mobile Depot
+t	33522	'Yurt' Mobile Depot
 t	33553	Stratios Emergency Responder
+t	33581	Small Mobile 'Hybrid' Siphon Unit
+t	33583	Small Mobile 'Rote' Siphon Unit
+t	33585	Defunct Amarr Encounter Surveillance System
+t	33587	Mobile Decoy Unit
+t	33589	Mobile Scan Inhibitor
+t	33591	Mobile Micro Jump Unit
+t	33595	Defunct Caldari Encounter Surveillance System
+t	33608	Defunct Gallente Encounter Surveillance System
+t	33610	Defunct Minmatar Encounter Surveillance System
 t	33623	Abaddon Tash-Murkon Edition
 t	33625	Abaddon Kador Edition
 t	33627	Rokh Nugoeihuvi Edition
@@ -476,9 +863,11 @@ t	33663	Rifter Nefantar Edition
 t	33665	Rifter Krusual Edition
 t	33667	Incursus Aliastra Edition
 t	33669	Incursus Inner Zone Shipping Edition
+t	33671	Heavy Hull Maintenance Bot I
 t	33673	Whiptail
 t	33675	Chameleon
 t	33677	Police Pursuit Comet
+t	33681	Gecko
 t	33683	Mackinaw ORE Development Edition
 t	33685	Orca ORE Development Edition
 t	33687	Rorqual ORE Development Edition
@@ -487,9 +876,17 @@ t	33691	Tayra Wiyrkomi Edition
 t	33693	Mammoth Nefantar Edition
 t	33695	Bestower Tash-Murkon Edition
 t	33697	Prospect
+t	33700	'Packrat' Mobile Tractor Unit
+t	33702	'Magpie' Mobile Tractor Unit
+t	33704	Medium Hull Maintenance Bot I
+t	33706	Light Hull Maintenance Bot I
+t	33708	Heavy Hull Maintenance Bot II
+t	33710	Medium Hull Maintenance Bot II
+t	33712	Light Hull Maintenance Bot II
 t	33816	Garmur
 t	33818	Orthrus
 t	33820	Barghest
+t	33867	Thukker Component Assembly Array
 t	33869	Brutix Serpentis Edition
 t	33871	Cyclone Thukker Tribe Edition
 t	33873	Ferox Guristas Edition
@@ -498,7 +895,9 @@ t	33877	Catalyst Serpentis Edition
 t	33879	Coercer Blood Raiders Edition
 t	33881	Cormorant Guristas Edition
 t	33883	Thrasher Thukker Tribe Edition
+t	33990	Tournament Micro Jump Unit
 t	34118	Megathron Quafe Edition
+t	34120	Mobile Competitive Vault
 t	34151	Rattlesnake Victory Edition
 t	34213	Apocalypse Blood Raider Edition
 t	34215	Apocalypse Kador Edition
@@ -551,6 +950,27 @@ t	34828	Jackdaw
 t	35683	Hecate
 t	35779	Imp
 t	35781	Fiend
+t	35825	Raitaru
+t	35826	Azbel
+t	35827	Sotiyo
+t	35828	Medium Laboratory
+t	35829	Large Laboratory
+t	35830	X-Large Laboratory
+t	35832	Astrahus
+t	35833	Fortizar
+t	35834	Keepstar
+t	35835	Athanor
+t	35836	Tatara
+t	35837	Custom gate 1
+t	35838	Medium Observatory Array
+t	35839	Large Observatory Array
+t	35840	Pharolux Cyno Beacon
+t	35841	Ansiblex Jump Bridge
+t	35842	Medium Administration Hub
+t	35843	Large Administration Hub
+t	35844	X-Large Administration Hub
+t	35845	Upwell Monument AM
+t	36523	Tournament Practice Unit
 t	37135	Endurance
 t	37453	Crucifier Navy Issue
 t	37454	Vigil Fleet Issue
@@ -564,10 +984,48 @@ t	37480	Bifrost
 t	37481	Pontifex
 t	37482	Stork
 t	37483	Magus
+t	37533	X-Large Observatory Array
+t	37534	Tenebrex Cyno Jammer
+t	37535	Upwell Simple Advertisement Center
+t	37536	Upwell Advanced Advertisement Center
+t	37599	Cenobite I
 t	37604	Apostle
 t	37605	Minokawa
 t	37606	Lif
 t	37607	Ninazu
+t	40340	Upwell Palatine Keepstar
+t	40345	Scarab I
+t	40346	Siren I
+t	40347	Dromi I
+t	40358	Equite I
+t	40359	Locust I
+t	40360	Satyr I
+t	40361	Gram I
+t	40362	Ametat I
+t	40363	Termite I
+t	40364	Antaeus I
+t	40365	Gungnir I
+t	40552	Equite II
+t	40553	Gram II
+t	40554	Locust II
+t	40555	Satyr II
+t	40556	Templar II
+t	40557	Dragonfly II
+t	40558	Firbolg II
+t	40559	Einherji II
+t	40560	Ametat II
+t	40561	Malleus II
+t	40562	Antaeus II
+t	40563	Cyclops II
+t	40564	Gungnir II
+t	40565	Tyrfing II
+t	40566	Termite II
+t	40567	Mantis II
+t	40568	Cenobite II
+t	40569	Scarab II
+t	40570	Siren II
+t	40571	Dromi II
+t	41030	'Excavator' Mining Drone
 t	42124	Vehement
 t	42125	Vendetta
 t	42126	Vanquisher
@@ -580,24 +1038,93 @@ t	42244	Porpoise
 t	42245	Rabisu
 t	42246	Caedes
 t	42685	Sunesis
+t	43681	'Excavator' Ice Harvesting Drone
+t	43694	'Augmented' Mining Drone
+t	43699	Ice Harvesting Drone I
+t	43700	Ice Harvesting Drone II
+t	43701	'Augmented' Ice Harvesting Drone
+t	44274	QA Salvage Drone
 t	44993	Pacifier
 t	44995	Enforcer
 t	44996	Marshal
+t	45006	♦ Sotiyo
+t	45470	♦ Chemosh
+t	45474	♦ Chemosh
 t	45530	Virtuoso
 t	45531	Victor
 t	45534	Monitor
 t	45645	Loggerhead
 t	45647	Caiman
 t	45649	Komodo
+t	45651	Able_PLACEHOLDER
+t	45669	Baker_PLACEHOLDER
+t	45671	Charlie_PLACEHOLDER
+t	45673	Dog_PLACEHOLDER
+t	45675	Easy_PLACEHOLDER
+t	46363	Guristas Pirates Stronghold
+t	46364	Blood Raiders Stronghold
+t	46653	♦ Caiman
+t	46654	♦ Caiman
+t	47035	Standup Templar I
+t	47036	Standup Gram I
+t	47037	Standup Siren I
+t	47038	Standup Mantis I
+t	47039	Standup Gungnir I
+t	47116	Standup Malleus I
+t	47117	Standup Cyclops I
+t	47118	Standup Tyrfing I
+t	47119	Standup Malleus II
+t	47120	Standup Mantis II
+t	47121	Standup Cyclops II
+t	47122	Standup Tyrfing II
+t	47123	Standup Shadow
+t	47124	Standup Ametat I
+t	47125	Standup Termite I
+t	47126	Standup Antaeus I
+t	47127	Standup Ametat II
+t	47128	Standup Termite II
+t	47129	Standup Antaeus II
+t	47130	Standup Gungnir II
+t	47131	Standup Cenobite I
+t	47132	Standup Scarab I
+t	47133	Standup Dromi I
+t	47134	Standup Cenobite II
+t	47135	Standup Scarab II
+t	47136	Standup Siren II
+t	47137	Standup Dromi II
+t	47138	Standup Dragonfly I
+t	47139	Standup Firbolg I
+t	47140	Standup Einherji I
+t	47141	Standup Templar II
+t	47142	Standup Dragonfly II
+t	47143	Standup Firbolg II
+t	47144	Standup Einherji II
+t	47145	Standup Equite I
+t	47146	Standup Locust I
+t	47147	Standup Satyr I
+t	47148	Standup Equite II
+t	47149	Standup Locust II
+t	47150	Standup Satyr II
+t	47151	Standup Gram II
 t	47269	Damavik
 t	47270	Vedmak
 t	47271	Leshak
 t	47466	Praxis
+t	47512	'Moreau' Fortizar
+t	47513	'Draccous' Fortizar
+t	47514	'Horizon' Fortizar
+t	47515	'Marginis' Fortizar
+t	47516	'Prometheus' Fortizar
 t	47727	GFX Test Vargur 1/2
 t	47728	GFX Test Vargur 2/2
+t	48463	Test Server Infrastructure Hub
 t	48635	Tiamat
 t	48636	Hydra
 t	48648	Citizen Venture
+t	48744	'Subverted' JVN-UC49
+t	48899	Deployable Billboard
+t	49600	Upwell Monument 1M
+t	49601	Upwell Monument 1F
 t	49710	Kikimora
 t	49711	Drekavac
 t	49712	Rodiva
@@ -610,10 +1137,32 @@ t	52907	Zirnitra
 t	54731	Skybreaker
 t	54732	Stormbringer
 t	54733	Thunderchild
+t	55760	Salvage Drone II
+t	55761	'Dunk' Salvage Drone
+t	56701	Mobile Sanguine Harvester
+t	57319	Mobile Cynosural Beacon
 t	58745	AIR Civilian Astero
+t	58904	Mobile Observatory
+t	58906	Highsec Authorized Mobile Cynosural Beacon
+t	59630	Covert Mobile Cynosural Beacon
+t	60244	CONCORD Rogue Analysis Beacon
+t	60478	Light Mutated Drone
+t	60479	Medium Mutated Drone
+t	60480	Heavy Mutated Drone
+t	60481	Sentry Mutated Drone
 t	60764	Laelaps
 t	60765	Raiju
+t	60766	Aralez
+t	60942	Starwight Rakshasa
+t	60943	Moonwight Rakshasa
+t	61292	Darkwight Rakshasa
+t	63154	♦ Forgemaster Caiman
 t	64034	Boobook
+t	64346	♦ Officer Chemosh
+t	71116	Amarr Empire Stronghold
+t	71117	Caldari State Stronghold
+t	71118	Gallente Federation Stronghold
+t	71119	Minmatar Republic Stronghold
 t	72811	Cyclone Fleet Issue
 t	72812	Ferox Navy Issue
 t	72869	Myrmidon Navy Issue
@@ -622,6 +1171,14 @@ t	72903	Probe Fleet Issue
 t	72904	Heron Navy Issue
 t	72907	Magnate Navy Issue
 t	72913	Imicus Navy Issue
+t	73225	Amarr Propaganda Broadcast Structure
+t	73226	Minmatar Propaganda Broadcast Structure
+t	73227	Caldari Propaganda Broadcast Structure
+t	73228	Gallente Propaganda Broadcast Structure
+t	73270	Amarr Listening Outpost
+t	73271	Minmatar Listening Outpost
+t	73272	Caldari Listening Outpost
+t	73273	Gallente Listening Outpost
 t	73787	Naglfar Fleet Issue
 t	73789	Coercer Navy Issue
 t	73790	Revelation Navy Issue
@@ -632,27 +1189,47 @@ t	73795	Cormorant Navy Issue
 t	73796	Catalyst Navy Issue
 t	74141	Geri
 t	74316	Bestla
+t	75677	QA 'Shady' Mobile Observatory
 t	77114	Metamorphosis
 t	77281	Hubris
 t	77283	Bane
 t	77284	Karura
 t	77288	Valravn
 t	77726	Cybele
+t	78260	Angel Cartel FOB
 t	78333	Mekubal
 t	78366	Alligator
 t	78367	Mamba
 t	78369	Khizriel
 t	78414	Shapash
 t	78576	Azariel
+t	79172	Guristas Pirates FOB
 t	81008	Squall
 t	81040	Avalanche
 t	81046	Deluge
 t	81047	Torrent
+t	81080	Orbital Skyhook
+t	81826	Metenox Moon Drill
+t	81951	Consortium Mobile Tractor Unit
+t	83579	Imperial Navy Templar
+t	83582	Caldari Navy Dragonfly
+t	83583	Federation Navy Firbolg
+t	83584	Republic Fleet Einherji
+t	83585	Imperial Navy Equite
+t	83586	Caldari Navy Locust
+t	83587	Federation Navy Satyr
+t	83589	Republic Fleet Gram
+t	83591	Imperial Navy Cenobite
+t	83592	Caldari Navy Scarab
+t	83593	Federation Navy Siren
+t	83594	Republic Fleet Dromi
 t	85062	Sidewinder
 t	85086	Cenotaph
 t	85087	Tholos
 t	85229	Cobra
+t	85230	Mercenary Den
 t	85236	Python
+t	85980	'Seneschal' Mercenary Den
 t	87381	Sarathiel
 t	88001	Babaroga
 t	89240	Pioneer
@@ -662,18 +1239,46 @@ t	89648	Venture Consortium Issue
 t	89649	Outrider
 t	89807	Anhinga
 t	89808	Skua
+t	90037	Mobile Phase Anchor
+t	90161	QA Mobile Phase Anchor
+t	90614	Mutated Mining Drone
+t	90618	Mutated Ice Harvesting Drone
+t	90621	Mutated 'Excavator' Mining Drone
+t	90622	Mutated 'Excavator' Ice Harvesting Drone
 t	91174	Perseverance
 t	91775	Dragoon Navy Issue
 t	91849	Algos Navy Issue
 t	91857	Corax Navy Issue
 t	91858	Talwar Fleet Issue
+t	92033	Orbweaver SW-300-I
+t	92034	Huntsman SW-600-I
+t	92035	Arabellata SW-900-I
+t	92036	Tick EV-300-I
+t	92037	Mosquito EV-600-I
+t	92038	Tabanida EV-900-I
+t	92039	Inshore EC-300-I
+t	92040	Nertic EC-600-I
+t	92041	Humboldt EC-900-I
+t	92183	CONCORD-Carrier Rogue Analysis Beacon
 t	92282	Tenzin YC128 Campaign Bus
 t	92283	Moreau YC128 Campaign Bus
 t	92284	Roden YC128 Campaign Bus
+t	92461	Skimmer TP-300-I
+t	92462	Darter TP-600-I
+t	92463	Meganeura TP-900-I
+t	92464	Stigmella SD-300-I
+t	92465	Luna SD-600-I
+t	92466	Atlas SD-900-I
+t	92467	Stellate TD-300-I
+t	92468	Immaculate TD-600-I
+t	92469	Torafugu TD-900-I
 t	92822	Salvation
 t	92823	Simurgh
 t	92824	Gaia
 t	92825	Ymir
+t	93143	'Pluto' Mining Drone
+t	93145	'Pluto' Ice Harvesting Drone
+t	93963	'Aergia' Hobgoblin SW-300
 t	95629	Oracle Navy Issue
 t	95630	Naga Navy Issue
 t	95631	Talos Navy Issue
@@ -683,6 +1288,11 @@ t	95859	Academy Merlin
 t	95860	Academy Incursus
 t	95861	Academy Probe
 t	95862	Academy Venture
+t	95881	Academy Hobgoblin
+t	96311	Imperial Conquest Engine
+t	96312	State Conquest Engine
+t	96313	Federation Conquest Engine
+t	96314	Republic Conquest Engine
 t	97266	Academy Kestrel
 t	97267	Academy Tristan
 t	97268	Academy Rifter
@@ -692,8 +1302,11 @@ t	97271	Academy Tormentor
 t	97272	Academy Heron
 t	97273	Academy Imicus
 t	97274	Academy Magnate
+t	97324	Academy Warrior
+t	97325	Academy Acolyte
 t	97793	Herald
 t	97904	Penitence
+t	98142	SARO Mobile Observatory
 r	10000001	Derelik
 s	30000001	Tanoo	0.858324	7			30000003 30000005 30000007
 s	30000002	Lashesih	0.751689	7			30000005 30002973
