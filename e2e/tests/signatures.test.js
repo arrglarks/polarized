@@ -495,7 +495,11 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   // Esc in a changed name puts it back and leaves the panel open.
   await (await name("DEF-456")).setValue("Typo");
   await browser.keys("Escape");
-  assert.equal(await (await name("DEF-456")).getValue(), "Forgotten Frontier");
+  // Esc shows the latest pushed name, and the commit's push may come a
+  // moment after it.
+  await browser.waitUntil(async () => (await (await name("DEF-456")).getValue()) === "Forgotten Frontier", {
+    timeoutMsg: "Esc didn't put the committed name back",
+  });
   assert.ok(await (await browser.$(panelSelector)).isDisplayed(), "Esc in a changed name closed the panel");
   await app.shot("edited");
 

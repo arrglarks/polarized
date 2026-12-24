@@ -197,11 +197,16 @@ pub async fn create(shell: &Shell<Recorder>, name: &str) -> UiMapId {
 }
 
 /// `shell` joins by `invite`, which makes the map its active one, and has
-/// `peers` connected when this returns.
+/// `peers` connected and the map's home when this returns.
 pub async fn join(shell: &Shell<Recorder>, invite: String, map: &UiMapId, peers: usize) {
     shell.join_map(invite).await.unwrap();
     shell.set_active_map(map.clone()).await.unwrap();
     connected(shell, peers).await;
+    eventually("the map to arrive", || async {
+        let view = shell.get_active_map_view().await.ok()?.map?;
+        (view.systems.len() == 1).then_some(())
+    })
+    .await;
 }
 
 /// Waits until `shell`'s active map has `count` peers connected.
