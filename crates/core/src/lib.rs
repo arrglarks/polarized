@@ -32,8 +32,9 @@
 compile_error!("the `fixtures` feature is for tests of debug builds only");
 
 pub use acl::{
-    Acl, DifferentFoundingOwner, DifferentMap, Handover, InvalidSnapshot, ManagersList, MapRoles,
-    MemberBinding, Ownership, RoleSnapshots, SigningKey, SigningPublicKey, Snapshot,
+    Acl, CarriedHomes, DifferentFoundingOwner, DifferentMap, Handover, HomeList, InvalidSnapshot,
+    ManagersList, MapRoles, MemberBinding, Ownership, RoleSnapshots, SigningKey, SigningPublicKey,
+    Snapshot,
 };
 pub use actor::ActorId;
 pub use cascade::{
