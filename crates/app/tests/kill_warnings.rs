@@ -14,7 +14,8 @@ use std::time::{Duration, SystemTime};
 
 use common::{Recorder, eventually, sso_login};
 use polarized_app::topic::{
-    CharacterId, Installation, Isk, KillLine, KillWarning, KillmailId, Kills, KillsChoice, UiMapId,
+    CharacterId, Installation, Isk, KillLine, KillWarning, KillmailId, Kills, KillsChoice,
+    RemovalChoice, UiMapId,
 };
 use polarized_app::{Alerter, DesktopNotification, ErrorKind, OpenOptions, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
@@ -29,6 +30,8 @@ const J150625: u32 = 31_001_827;
 const J105443: u32 = 31_000_007;
 const AMARR: u32 = 30_002_187;
 const HEK: u32 = 30_002_053;
+/// A C2 that isn't on the map.
+const J123555: u32 = 31_000_709;
 const JITA: u32 = 30_000_142;
 /// A stargate away from Jita, and not on the map.
 const PERIMETER: u32 = 30_000_144;
@@ -332,26 +335,48 @@ async fn a_new_or_collapsed_connection_changes_what_is_in_range() {
     shell.shutdown().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_jump_through_a_new_hole_keeps_the_notice_up_all_the_way() {
-    let setup = Setup::new().await;
-    let (shell, _) = setup.with_arr().await;
-    setup.kill(&shell, J150625, Duration::ZERO).await;
-    warns(&shell, &[(J150625, 0, "Arr", 1)]).await;
+/// Arr, in J150625 next to a kill there, jumps to `to` through a hole that
+/// isn't on the map: the notice stays up all the way.
+async fn jump_off_the_map(setup: &Setup, shell: &Shell<Recorder>, to: u32) {
+    setup.kill(shell, J150625, Duration::ZERO).await;
+    warns(shell, &[(J150625, 0, "Arr", 1)]).await;
     // A jump is only told from two sightings close together.
     shell.poll_characters_at(setup.now.get()).await;
     shell.sink().clear();
 
     // The jump is mapped as Arr is seen on the other side.
-    setup
-        .sso
-        .update_character(ARR, |c| c.solar_system_id = 31_000_709);
-    setup.pass(&shell, 5 * SECOND);
+    setup.sso.update_character(ARR, |c| c.solar_system_id = to);
+    setup.pass(shell, 5 * SECOND);
     shell.poll_characters_at(setup.now.get()).await;
 
-    warns(&shell, &[(J150625, 1, "Arr", 1)]).await;
+    warns(shell, &[(J150625, 1, "Arr", 1)]).await;
     let pushed = shell.sink().all::<Kills>();
     assert!(pushed.iter().all(|k| k.warnings.len() == 1), "{pushed:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_jump_through_a_new_hole_keeps_the_notice_up_all_the_way() {
+    let setup = Setup::new().await;
+    let (shell, _) = setup.with_arr().await;
+    jump_off_the_map(&setup, &shell, J123555).await;
+    shell.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_jump_through_a_removed_hole_keeps_the_notice_up_all_the_way() {
+    let setup = Setup::new().await;
+    let (shell, map) = setup.with_arr().await;
+    // What it led to goes with it.
+    let hole = format!("{J105443}:{J150625}");
+    shell
+        .preview_connection_removal(map.clone(), hole, None)
+        .await
+        .unwrap();
+    shell
+        .confirm_removal(map, RemovalChoice::Remove)
+        .await
+        .unwrap();
+    jump_off_the_map(&setup, &shell, J105443).await;
     shell.shutdown().await;
 }
 

@@ -2,7 +2,8 @@
   // The map controls' "centre on my character" button (#271): pans so the
   // followed character's card is in the middle, at the current zoom. Only
   // a click moves the view, and it changes nothing else: not the selected
-  // system, nor a hand pick. Rendered inside the flow's <Controls>.
+  // system, nor a hand pick. Rendered inside the flow's <Controls>, so it
+  // also centres on a card for a control outside the flow (`centreOn`).
   import { ControlButton, useSvelteFlow } from "@xyflow/svelte";
   import type { CentreTarget } from "./follow";
 
@@ -14,8 +15,13 @@
   const PAN_MS = 300;
 
   function centre() {
-    if (target.node === null) return;
-    const bounds = flow.getNodesBounds([target.node]);
+    if (target.node !== null) centreOn(target.node);
+  }
+
+  /** Pans so that the card with node ID `node`, one on the canvas, is in
+   * the middle. */
+  export function centreOn(node: string) {
+    const bounds = flow.getNodesBounds([node]);
     void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, {
       zoom: flow.getZoom(),
       duration: PAN_MS,
