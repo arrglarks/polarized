@@ -97,6 +97,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::confirm_shared_characters,
             commands::get_presence,
             commands::get_kills,
+            commands::open_kill,
+            commands::open_system_kills,
             commands::get_active_map_view,
             commands::add_home,
             commands::remove_home,
