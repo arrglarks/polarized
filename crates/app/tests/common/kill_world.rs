@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use polarized_app::topic::{KillFeedState, Kills, PeerLine, UiMapId, UtcMillis};
-use polarized_app::{Network, OpenOptions, Shell, TorStatus};
+use polarized_app::{Login, Network, OpenOptions, Shell, TorStatus};
 use polarized_runtime::MemoryNetwork;
 use polarized_zkillboard::ZkillboardConfig;
 use polarized_zkillboard::fake::{FakeKill, FakeZkillboard};
@@ -79,6 +79,18 @@ impl KillWorld {
         zkillboard: Option<ZkillboardConfig>,
         spread: Duration,
     ) -> Shell<Recorder> {
+        self.open_with(name, zkillboard, spread, offline_login())
+            .await
+    }
+
+    /// [`open`](Self::open) with a login, for gated maps.
+    pub async fn open_with(
+        &self,
+        name: &str,
+        zkillboard: Option<ZkillboardConfig>,
+        spread: Duration,
+        login: Login,
+    ) -> Shell<Recorder> {
         let (_, tor) = watch::channel(TorStatus::Ready);
         let options = OpenOptions {
             network: Network {
@@ -90,7 +102,6 @@ impl KillWorld {
             combine_window: Duration::from_millis(1),
             ..OpenOptions::default()
         };
-        let login = offline_login();
         Shell::open_with(&self.dir(name), Recorder::default(), login, options)
             .await
             .unwrap()
