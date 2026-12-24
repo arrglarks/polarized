@@ -125,3 +125,18 @@ impl ShowsWhileActive {
         unsafe { msg_send![Self::alloc(), init] }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outside_an_app_bundle_it_fails_rather_than_ending_the_process() {
+        let notification = DesktopNotification {
+            title: "Never shown".into(),
+            body: "A test has no bundle.".into(),
+        };
+        let refused = Desktop.notify(&notification).unwrap_err();
+        assert!(refused.contains("bundle"), "{refused}");
+    }
+}

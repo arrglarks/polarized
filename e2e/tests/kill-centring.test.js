@@ -18,6 +18,7 @@ import {
   searchAndPick,
   viewport,
   waitForCard,
+  waitForGhosts,
   waitForNotice,
   waitForPanel,
   waitForText,
@@ -54,7 +55,8 @@ async function centres(browser, id, act) {
   await browser.waitUntil(async () => (await offCentre(browser, id)) < 2, {
     timeoutMsg: `the map never centred on ${id}`,
   });
-  assert.equal((await viewport(browser)).zoom, zoom, "the zoom is kept");
+  // The pan zooms out a little on the way, and is back only on its last frame.
+  await browser.waitUntil(async () => (await viewport(browser)).zoom === zoom, { timeoutMsg: "the zoom isn't kept" });
   assert.ok(await hasClass(await (await card(browser, AMARR)).$(".card"), "selected"), "Amarr isn't selected any more");
   assert.equal(await (await panel(browser)).getAttribute("aria-label"), "System Amarr");
   assert.ok(await (await browser.$(COUNT)).isDisplayed(), "the notice went");
@@ -104,6 +106,10 @@ appTest(
 
     await paste(browser, FULL_SCAN);
     await waitForNotice(browser, "Scan pasted into Amarr: 2 added");
+    // The scan pushes the view twice, 100 ms apart. A push after the stand-in
+    // below would replace it.
+    await waitForGhosts(browser, [`${AMARR}/ABC-123`]);
+    await browser.pause(1000);
 
     assert.deepEqual(app.openedInBrowser(), [], "centring opens nothing");
     await (await browser.$(".warnings").$("button=Rifter")).click();

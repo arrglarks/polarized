@@ -1,10 +1,9 @@
 //! The alerts of the real app: the default audio device and the desktop's
 //! own notifications.
 //!
-//! What sends the notification is made per OS, rather than with Tauri's
-//! notification plugin: that can't make one silent on Linux, never asks for
-//! permission on macOS and goes through an API Apple has deprecated there,
-//! and brings a second D-Bus library.
+//! Each OS's own API sends the notification, not Tauri's notification
+//! plugin. That one can't make it silent on Linux, uses an API on macOS that
+//! Apple has deprecated, and brings in another version of the D-Bus library.
 
 use tauri::Manager;
 
