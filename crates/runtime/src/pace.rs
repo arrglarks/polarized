@@ -1,5 +1,6 @@
 //! How fast a session takes its peer's messages (#28), and how often the
-//! map's actor sends the peer sync messages (#472).
+//! map's actor sends the peer sync messages (#472). Kill messages have a
+//! pace of their own ([`kill_sharing`](crate::kill_sharing)).
 
 use std::time::Duration;
 
@@ -43,7 +44,7 @@ impl Pace {
         Self::new(SYNC_INTERVAL, SYNC_BURST)
     }
 
-    fn new(interval: Duration, burst: u32) -> Self {
+    pub fn new(interval: Duration, burst: u32) -> Self {
         Self {
             interval,
             burst,

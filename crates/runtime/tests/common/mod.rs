@@ -3,6 +3,7 @@
 #![allow(dead_code, unused_imports)]
 
 mod fake_peer;
+mod scripted_feed;
 mod transport;
 
 use std::future::Future;
@@ -16,6 +17,7 @@ use polarized_runtime::{
 use tokio::sync::broadcast;
 
 pub use fake_peer::FakePeer;
+pub use scripted_feed::{ScriptedFeed, timestamp};
 pub use transport::TestTransport;
 
 /// One installation on the test network.

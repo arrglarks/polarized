@@ -6,7 +6,9 @@
 //! Sessions only move bytes. Every sync message goes to the map's actor,
 //! which owns the document and each peer's sync state, the same way edits do.
 //! Presence never goes near the actor: sessions send the member's own
-//! snapshot, and the network task keeps the peers' snapshots.
+//! snapshot, and the network task keeps the peers' snapshots. Nor do kills:
+//! sessions pass them on straight from and to the member's
+//! ([`kill_sharing`](crate::kill_sharing)).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -28,6 +30,7 @@ use crate::affiliation::{Checked, Verdict};
 use crate::dropped::{self, Contact};
 use crate::gate::{MAX_GATE_CHECKS, MapGate, Outgoing, OwnCharacters, PeerGate, Rechecked};
 use crate::idle::IdleReader;
+use crate::kill_sharing::{KillsToSend, PeerHas};
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
 use crate::pace::{Pace, sleep_until};
 use crate::peer_characters::{Answer, CheckStarted, Dropped, Gone, PeerCharacters, TokenChecked};
@@ -35,7 +38,7 @@ use crate::presence::{
     Admission, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PresenceBook, send_snapshot,
 };
 use crate::switching::OffReason;
-use crate::{PeerState, RefusalReason, now};
+use crate::{PeerState, RefusalReason, kill_sharing, now};
 
 /// How long a disconnected known peer waits before it is dialed again, and
 /// how long a failed listen waits before it is tried again.
@@ -899,6 +902,9 @@ async fn turn_away(mut stream: BoxedStream, member: Member, reason: GateReason) 
 /// the peer's snapshots in order and at the allowed rate, and drops the
 /// rest.
 ///
+/// Sends the peer the map's kills it doesn't have, after everything else, and
+/// takes its kills, dropping messages that come too fast (ADR 0019).
+///
 /// Reads the next message only once the actor has handled the last one and
 /// the peer's [`Pace`] allows it, and ends once nothing has arrived for
 /// [`IDLE_TIMEOUT`](crate::IDLE_TIMEOUT). The rest goes on while reading
@@ -944,6 +950,7 @@ async fn session(
     // Set once a write has failed: the peer is gone, so what it sent before
     // is read without slowing it down.
     let hung_up = AtomicBool::new(false);
+    let peer_has = PeerHas::default();
     let read = async {
         let mut admission = Admission::default();
         // The peer's last snapshot, sent again to the network task when
@@ -976,6 +983,7 @@ async fn session(
         // if the actor has stopped.
         let mut handling: Option<BoxFuture<'_, bool>> = None;
         let mut pace = Pace::of_received();
+        let mut kills_pace = kill_sharing::pace_received();
         // Since when this member has been reading, while it does.
         let mut reading_since: Option<Instant> = None;
         loop {
@@ -1075,6 +1083,15 @@ async fn session(
                         tell(News::Heard(snapshot));
                     }
                 }
+                Ok(PeerMsg::Kills(news)) => {
+                    // A gated map takes them only from a peer that passes
+                    // the gate (ADR 0019).
+                    let passes = characters.is_none_or(|theirs| theirs.now().gone.is_none());
+                    if passes && kills_pace.wait_until().is_none() {
+                        kills_pace.count_one();
+                        member.kills_heard(&news, &peer_has);
+                    }
+                }
                 Ok(PeerMsg::GateToken { token }) if gated => {
                     // Any more are left unchecked, until they are renewed.
                     if checking.len() < MAX_GATE_CHECKS {
@@ -1120,6 +1137,7 @@ async fn session(
             Presence,
             Gate(Outgoing),
             Roles,
+            Kills,
             Goodbye,
             Close(Close),
             Done,
@@ -1140,6 +1158,9 @@ async fn session(
         let mut close_open = gated;
         // Characters switched on or off since the handshake are sent first.
         let mut switched = gated;
+        let mut kills = member.kills();
+        let mut kills_to_send = KillsToSend::new(&peer_has);
+        kills_to_send.take_in(&kills.borrow_and_update());
         loop {
             let due = sent_at
                 + if own_changed {
@@ -1184,8 +1205,14 @@ async fn session(
                     own_changed = true;
                     continue;
                 }
+                Ok(()) = kills.changed() => {
+                    kills_to_send.take_in(&kills.borrow_and_update());
+                    continue;
+                }
                 () = tokio::time::sleep_until(due) => Next::Presence,
                 bytes = out.recv() => bytes.map_or(Next::Done, Next::Sync),
+                // Last, so that catching up on kills never delays the map.
+                () = sleep_until(kills_to_send.due()) => Next::Kills,
             };
             let written = match next {
                 Next::Sync(bytes) => write_msg(&mut writer, &PeerMsg::Sync(bytes)).await,
@@ -1201,6 +1228,7 @@ async fn session(
                     let held = roles.as_mut().expect("only maps with an owner key");
                     send_roles(&mut writer, held).await
                 }
+                Next::Kills => kills_to_send.send(&mut writer).await,
                 Next::Close(Close::Drop(reason)) => {
                     // Snapshots not sent yet go first: a new ACL that drops
                     // the peer must reach it, or it never learns why, nor

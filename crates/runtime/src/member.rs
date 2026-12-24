@@ -15,8 +15,8 @@ use polarized_core::{
     parse_scan, should_map_jump, signature_cascade,
 };
 use polarized_net::{
-    CharacterPresence, GateReason, Invite, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES, MapSecret,
-    OnionAddr, PeerVersion, Refusal,
+    CharacterPresence, GateReason, Invite, KillNews, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES,
+    MapSecret, OnionAddr, PeerVersion, Refusal,
 };
 use polarized_store::{GateDrops, MapFiles, MapRecord, PresenceShown, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -25,6 +25,7 @@ use tokio::time::Instant;
 use crate::affiliation::{AffiliationLookup, Checked};
 use crate::dropped::DroppedPeer;
 use crate::gate::{GateServices, MapGate};
+use crate::kill_sharing::PeerHas;
 use crate::kills::{Kills, OwnKills};
 use crate::pace::{Pace, sleep_until};
 use crate::presence::{PeerCharacter, as_shown, tidy};
@@ -633,24 +634,34 @@ impl Member {
     }
 
     /// The map's recent kills, wherever in New Eden they happened: those
-    /// this installation read from zKillboard. In memory only: they never
-    /// reach the map or the disk. Marked changed only when they changed.
+    /// this installation read from zKillboard and those the map's other
+    /// members sent. In memory only: they never reach the map or the disk.
+    /// Marked changed only when they, or the number they were read up to,
+    /// changed.
     pub fn kills(&self) -> watch::Receiver<Kills> {
         self.net.kills.subscribe()
     }
 
-    /// Adds `kill`, which this installation read itself.
-    pub(crate) fn put_read_kill(&self, kill: Kill) {
+    /// Takes in what this installation read itself: `number`'s file, with
+    /// `kill` if it had a recent one.
+    pub(crate) fn kills_read(&self, kill: Option<Kill>, number: u64) {
         self.net
             .kills
-            .send_if_modified(|kills| kills.put_read(kill));
+            .send_if_modified(|kills| kills.read(kill, number));
     }
 
-    /// Adds `own`, all this installation has read itself.
-    pub(crate) fn put_read_kills(&self, own: &OwnKills) {
-        self.net
-            .kills
-            .send_if_modified(|kills| kills.put_all_read(own));
+    /// Takes in `own`, all this installation has read itself.
+    pub(crate) fn all_kills_read(&self, own: &OwnKills) {
+        self.net.kills.send_if_modified(|kills| kills.read_all(own));
+    }
+
+    /// Takes in what a peer of this map sent, which goes on to the others.
+    pub(crate) fn kills_heard(&self, news: &KillNews, peer_has: &PeerHas) {
+        self.net.kills.send_if_modified(|kills| {
+            let changed = kills.hear(news, now());
+            peer_has.sent_us(news, kills);
+            changed
+        });
     }
 
     /// Drops the kills that aren't recent at `at`.

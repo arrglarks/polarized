@@ -6,7 +6,11 @@
 //!   itself. It goes to every map, and to maps created or joined later
 //!   (§12.4);
 //! - each map's ([`Kills`], from [`Member::kills`](crate::Member::kills)):
-//!   what the map shows, and all its peers may ever be sent.
+//!   the installation's own and those heard from the map's other members. It
+//!   is what the map shows, and all its peers may ever be sent.
+//!
+//! Each also knows how far zKillboard's feed has been read, by its numbers
+//! (ADR 0020).
 //!
 //! Kills only ever go from the first to the second, and the types keep it
 //! so. A map's kills never reach another map, or the installation's own:
@@ -18,18 +22,27 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use polarized_core::{Kill, KillmailId, RECENT_KILL, Timestamp};
+use polarized_net::KillNews;
 
 use crate::Installation;
 use crate::kill_feed::{FeedState, KillFeed, Polled, Start};
 
 /// How many kills a map holds at most: the newest.
 pub const MAX_KILLS: usize = 5000;
+/// How far in the future a kill heard from a member may be, as this clock
+/// may be slow. Later ones are made up, and dropped (§12.2).
+pub const MAX_KILL_AHEAD: Duration = Duration::from_secs(5 * 60);
 
-/// Kills, each once, by the killmail ID, the newest at most [`MAX_KILLS`].
+/// Kills, each once, by the killmail ID, the newest at most [`MAX_KILLS`],
+/// and how far the feed they came from has been read.
 #[derive(Debug, Clone, Default)]
 pub struct Kills {
     by_time: BTreeMap<(Timestamp, KillmailId), Kill>,
     times: HashMap<KillmailId, Timestamp>,
+    /// The highest number this installation read itself.
+    read: Option<u64>,
+    /// The highest number heard from another member of the map.
+    heard: Option<u64>,
 }
 
 impl Kills {
@@ -38,9 +51,60 @@ impl Kills {
         self.by_time.values().rev()
     }
 
-    /// Puts in `kill`, which this installation read itself: that beats any
-    /// other copy of it. Says whether anything changed.
-    pub(crate) fn put_read(&mut self, kill: Kill) -> bool {
+    /// The highest number of zKillboard's feed known to have been read, by
+    /// this installation or, as far as this map's other members say, by any
+    /// of them. They can make one up.
+    pub fn number(&self) -> Option<u64> {
+        self.read.max(self.heard)
+    }
+
+    /// The highest number another member of this map said has been read.
+    pub fn heard_number(&self) -> Option<u64> {
+        self.heard
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_time.is_empty()
+    }
+
+    pub(crate) fn contains(&self, id: KillmailId) -> bool {
+        self.times.contains_key(&id)
+    }
+
+    /// Takes out the latest kill.
+    pub(crate) fn pop_latest(&mut self) -> Option<Kill> {
+        let (_, kill) = self.by_time.pop_last()?;
+        self.times.remove(&kill.id);
+        Some(kill)
+    }
+
+    /// Takes in what this installation read itself: `number`'s file, with
+    /// `kill` if it had a recent one. Says whether anything changed.
+    pub(crate) fn read(&mut self, kill: Option<Kill>, number: u64) -> bool {
+        let new_kill = kill.is_some_and(|kill| self.put(kill));
+        raise(&mut self.read, Some(number)) || new_kill
+    }
+
+    /// Takes in what another member of the map sent, as at `now`. A kill
+    /// already held stays as it is, whoever it came from. Says whether
+    /// anything changed.
+    pub(crate) fn hear(&mut self, news: &KillNews, now: Timestamp) -> bool {
+        let latest = Timestamp(now.0.saturating_add(MAX_KILL_AHEAD.as_millis() as i64));
+        let mut changed = false;
+        for kill in &news.kills {
+            let possible = kill.is_recent_at(now) && kill.killed_at <= latest;
+            if possible && !self.contains(kill.id) {
+                changed |= self.put(*kill);
+            }
+        }
+        raise(&mut self.heard, news.number) || changed
+    }
+
+    /// Puts in `kill`, in place of any other copy of it. When full, one
+    /// older than all the others changes nothing: members would pass a kill
+    /// they had dropped around for ever otherwise. Says whether anything
+    /// changed.
+    pub(crate) fn put(&mut self, kill: Kill) -> bool {
         if let Some(held) = self.times.get(&kill.id) {
             let held = (*held, kill.id);
             if self.by_time.get(&held) == Some(&kill) {
@@ -58,11 +122,11 @@ impl Kills {
         oldest != kill.id
     }
 
-    /// Puts in all of `own`. Says whether anything changed.
-    pub(crate) fn put_all_read(&mut self, own: &OwnKills) -> bool {
-        let mut changed = false;
+    /// Takes in all of `own`. Says whether anything changed.
+    pub(crate) fn read_all(&mut self, own: &OwnKills) -> bool {
+        let mut changed = raise(&mut self.read, own.0.read);
         for kill in own.0.iter() {
-            changed |= self.put_read(*kill);
+            changed |= self.put(*kill);
         }
         changed
     }
@@ -81,15 +145,24 @@ impl Kills {
     }
 }
 
+/// Raises `number` to `to` if that is higher, and says whether it is.
+fn raise(number: &mut Option<u64>, to: Option<u64>) -> bool {
+    let higher = to > *number;
+    if higher {
+        *number = to;
+    }
+    higher
+}
+
 /// What the installation read from zKillboard itself, the newest at most
 /// [`MAX_KILLS`]. Nothing heard in a map goes in.
 #[derive(Debug, Default)]
 pub(crate) struct OwnKills(Kills);
 
 impl OwnKills {
-    /// Puts in `kill`, just read. Says whether that is news for the maps.
-    pub(crate) fn put_read(&mut self, kill: Kill) -> bool {
-        self.0.put_read(kill)
+    /// Takes in what was just read, as [`Kills::read`] does.
+    pub(crate) fn read(&mut self, kill: Option<Kill>, number: u64) {
+        self.0.read(kill, number);
     }
 
     /// Drops the kills that aren't recent at `at`.
@@ -151,12 +224,14 @@ impl KillReader {
         }
         match self.feed.poll(at).await {
             Polled::Read(read) => {
-                if read.is_recent() {
-                    installation.keep_read(read.kill);
-                }
+                let kill = read.is_recent().then_some(read.kill);
+                installation.keep_read(kill, read.number);
                 self.reached(read.number, at);
             }
-            Polled::Skipped { number } => self.reached(number, at),
+            Polled::Skipped { number } => {
+                installation.keep_read(None, number);
+                self.reached(number, at);
+            }
             Polled::NoFile => {
                 if let Some(reached) = &mut *self.lock() {
                     reached.at = at;
