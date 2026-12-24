@@ -235,10 +235,9 @@ impl<S: Sink> Shared<S> {
         // By name, so that of several as near it is always the same one.
         let mut characters = self.characters.list();
         characters.sort_by_cached_key(|c| (c.name.to_lowercase(), c.id));
-        let systems: BTreeMap<u64, SystemId> = presence::our_systems(model, &member).collect();
-        let characters = characters
-            .iter()
-            .filter_map(|c| Some((c.id, *systems.get(&c.id)?)));
+        let characters = presence::current_presence(&characters, model, &member)
+            .filter(|(_, presence)| presence.online)
+            .filter_map(|(c, presence)| Some((c.id, SystemId(presence.solar_system_id?))));
         let mut in_range = kill_warnings::in_range(state, characters, settings.warning_range);
         // The system of a character that isn't on the map isn't either.
         in_range.retain(|system, _| map_view::on_view(state, *system));

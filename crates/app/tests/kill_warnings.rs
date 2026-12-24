@@ -320,6 +320,28 @@ async fn characters_offline_switched_off_or_elsewhere_get_no_warnings() {
 }
 
 #[tokio::test]
+async fn a_character_whose_login_expired_gets_no_warnings() {
+    let setup = Setup::new().await;
+    // Each poll refreshes, so a revoked login shows at the next one.
+    setup.sso.set_access_token_lifetime(30);
+    let (shell, _) = setup.with_arr().await;
+    setup.kill(&shell, J150625, Duration::ZERO).await;
+    warns(&shell, &[(J150625, 0, "Arr", 1)]).await;
+
+    // It is never polled again, and may be anywhere by now (#61).
+    setup.sso.revoke(ARR);
+    setup.change(&shell, ARR, |_| {}).await;
+    warns(&shell, &NOTHING).await;
+    setup.pass(&shell, 60 * MINUTE);
+    setup.kill(&shell, J150625, Duration::ZERO).await;
+    warns(&shell, &NOTHING).await;
+
+    setup.log_in(&shell, ARR, "Arr", J150625).await;
+    warns(&shell, &[(J150625, 0, "Arr", 1)]).await;
+    shell.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_new_or_collapsed_connection_changes_what_is_in_range() {
     let setup = Setup::new().await;
     let (shell, map) = setup.with_arr().await;

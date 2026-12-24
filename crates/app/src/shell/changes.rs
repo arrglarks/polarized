@@ -200,7 +200,10 @@ impl<S: Sink> Shared<S> {
                 }
                 if moved {
                     self.wakes.view.notify_one();
-                    // Kill warnings are about where characters are.
+                }
+                if statuses || moved {
+                    // Kill warnings are about where characters are, as long
+                    // as their logins work.
                     self.wakes.kills.notify_one();
                 }
                 self.our_presence_changed(model);

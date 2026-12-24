@@ -126,21 +126,11 @@ impl<S: Sink> Shared<S> {
 
     /// Shares each map's switched-on characters with its peers (the member
     /// sends only changes).
-    ///
-    /// A character whose login has expired isn't shared: it is never polled
-    /// again, so its last location would read as current for good (#61).
-    /// One with an ESI error still is, since it is polled again soon.
     pub(super) fn share_presence(&self, model: &Model) {
         let list = self.characters.list();
         for member in self.installation.members() {
-            let ours = list
-                .iter()
-                .filter(|c| member.is_switched_on(c.id))
-                .filter(|c| c.status != CharacterStatus::TokenExpired)
-                .filter_map(|c| {
-                    let Heard { presence, .. } = model.heard.get(&c.id)?;
-                    Some(shared_presence(c.id, &c.name, presence))
-                })
+            let ours = current_presence(&list, model, &member)
+                .map(|(c, presence)| shared_presence(c.id, &c.name, presence))
                 .collect();
             member.set_presence(ours);
         }
@@ -342,6 +332,23 @@ impl Model {
         offline.sort_by_cached_key(|c| (c.name.to_lowercase(), c.character_id.0));
         offline
     }
+}
+
+/// Those of our characters, `list`, that are switched on for `member`'s map
+/// and whose presence is known and current.
+///
+/// That of a character whose login has expired isn't: it is never polled
+/// again, so its last location would read as current for good (#61). One
+/// with an ESI error is polled again soon.
+pub(super) fn current_presence<'a>(
+    list: &'a [polarized_esi::CharacterState],
+    model: &'a Model,
+    member: &'a Member,
+) -> impl Iterator<Item = (&'a polarized_esi::CharacterState, &'a polarized_esi::Presence)> {
+    list.iter()
+        .filter(|c| member.is_switched_on(c.id))
+        .filter(|c| c.status != CharacterStatus::TokenExpired)
+        .filter_map(|c| Some((c, &model.heard.get(&c.id)?.presence)))
 }
 
 /// Where each of our online characters switched on for `member`'s map
