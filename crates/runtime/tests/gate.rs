@@ -333,6 +333,19 @@ fn map_json(dirs: &Dirs, node: &str) -> String {
     fs::read_to_string(map_dir.join("map.json")).unwrap()
 }
 
+/// Makes every save of the one map's `map.json` in installation `node`'s
+/// data directory fail, until the returned directory is removed. It has the
+/// name of the temp file the store writes first. Unlike a read-only folder,
+/// this stops root too, which the tests run as in `scripts/e2e-linux.sh`.
+#[cfg(unix)]
+fn block_map_json(dirs: &Dirs, node: &str) -> std::path::PathBuf {
+    let maps = dirs.path(node).join("maps");
+    let map_dir = fs::read_dir(maps).unwrap().next().unwrap().unwrap().path();
+    let blocker = map_dir.join("map.json.tmp");
+    fs::create_dir(&blocker).unwrap();
+    blocker
+}
+
 /// A creates a gated map with one system and ARR switched on; B opens.
 async fn gated_map(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member, Node) {
     gated_map_with(network, dirs, FakeEsi::new(), FakeEsi::new()).await
@@ -3145,25 +3158,20 @@ async fn a_character_that_can_not_be_checked_any_more_stays_switched_on() {
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_switch_off_that_can_not_be_saved_is_tried_again_at_the_next_recheck() {
-    use std::os::unix::fs::PermissionsExt;
-
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, _b) = gated_map(&network, &dirs).await;
     map_a.set_switch(CEE, true).await.unwrap();
     let mut status = map_a.status();
-    let maps = dirs.path("a").join("maps");
-    let map_dir = fs::read_dir(maps).unwrap().next().unwrap().unwrap().path();
-    let set_mode = |mode| fs::set_permissions(&map_dir, fs::Permissions::from_mode(mode)).unwrap();
 
-    set_mode(0o500);
+    let blocker = block_map_json(&dirs, "a");
     map_a.sign_acl(true, vec![ARR]).await.unwrap_err();
     common::next_matching(&mut status, "the failure to be reported", |s| {
         matches!(s, Status::CharacterNotSwitchedOff { .. })
     })
     .await;
 
-    set_mode(0o700);
+    fs::remove_dir(&blocker).unwrap();
     wait_one_recheck(&[&a]).await;
     assert_eq!(
         next_switched_off(&mut status).await,
@@ -3176,21 +3184,13 @@ async fn a_switch_off_that_can_not_be_saved_is_tried_again_at_the_next_recheck()
 #[cfg(unix)]
 #[tokio::test]
 async fn a_switch_off_that_can_not_be_saved_is_reported_and_tried_again() {
-    use std::os::unix::fs::PermissionsExt;
-
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, _b) = gated_map(&network, &dirs).await;
     map_a.set_switch(CEE, true).await.unwrap();
     let mut status = map_a.status();
-    let maps = dirs.path("a").join("maps");
-    let map_dir = fs::read_dir(maps).unwrap().next().unwrap().unwrap().path();
-    let writable = |yes: bool| {
-        let mode = if yes { 0o700 } else { 0o500 };
-        fs::set_permissions(&map_dir, fs::Permissions::from_mode(mode)).unwrap();
-    };
 
-    writable(false);
+    let blocker = block_map_json(&dirs, "a");
     // In force, though it can't be saved either.
     map_a.sign_acl(true, vec![ARR]).await.unwrap_err();
     let failed = common::next_matching(&mut status, "the failure to be reported", |s| {
@@ -3210,7 +3210,7 @@ async fn a_switch_off_that_can_not_be_saved_is_reported_and_tried_again() {
     );
     assert_eq!(map_a.switched_on(), [ARR, CEE]);
 
-    writable(true);
+    fs::remove_dir(&blocker).unwrap();
     map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
     assert_eq!(
         next_switched_off(&mut status).await,
