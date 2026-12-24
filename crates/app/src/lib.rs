@@ -22,8 +22,8 @@
 //! `app` depends on `runtime` for everything about maps, never directly on
 //! `store` or `core`'s storage, on `sde` for static data, which it resolves
 //! into the topics (`map_view.rs`) so the UI holds none, on `esi` for
-//! characters, on `eve-scout` for EVE-Scout's feed, and on `releases` for
-//! the check for new versions.
+//! characters, on `eve-scout` for EVE-Scout's feed, on `zkillboard` for
+//! zKillboard's, and on `releases` for the check for new versions.
 //!
 //! # EVE SSO client ID
 //!
@@ -96,6 +96,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::gate_login_character,
             commands::confirm_shared_characters,
             commands::get_presence,
+            commands::get_kills,
             commands::get_active_map_view,
             commands::add_home,
             commands::remove_home,
@@ -156,6 +157,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             topic::Notice,
             topic::ActiveMapView,
             topic::Presence,
+            topic::Kills,
             topic::ActiveMapPeers,
         ])
 }
@@ -181,6 +183,8 @@ struct Setup {
     eve_scout: polarized_eve_scout::EveScoutConfig,
     /// Where to look for new versions.
     releases: polarized_releases::ReleasesConfig,
+    /// Where zKillboard's feed is.
+    zkillboard: polarized_zkillboard::ZkillboardConfig,
 }
 
 /// The OS data directory, the real EVE SSO and ESI, and Tor.
@@ -195,6 +199,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         recheck: polarized_runtime::RecheckTiming::Standard,
         eve_scout: polarized_eve_scout::EveScoutConfig::eve_scout(),
         releases: polarized_releases::ReleasesConfig::github(),
+        zkillboard: polarized_zkillboard::ZkillboardConfig::zkillboard(),
     })
 }
 
@@ -216,6 +221,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         recheck: overrides.recheck(),
         eve_scout: e2e::eve_scout(),
         releases: overrides.releases(),
+        zkillboard: overrides.zkillboard(),
     })
 }
 
@@ -287,12 +293,14 @@ pub fn run() {
                     recheck,
                     eve_scout,
                     releases,
+                    zkillboard,
                 } = setup(os_data_dir).await?;
                 let options = OpenOptions {
                     network,
                     recheck,
                     eve_scout,
                     releases,
+                    zkillboard: Some(zkillboard),
                     ..OpenOptions::default()
                 };
                 let shell = Shell::open_with(data_dir, handle, login, options).await?;
@@ -306,13 +314,14 @@ pub fn run() {
             }
             quit_on_signal(app.handle().clone());
             // Watch the clipboard for scanner pastes, fetch EVE-Scout's
-            // feed and check for new versions. Find out which logins still
+            // and zKillboard's feeds and check for new versions. Find out which logins still
             // work, without holding up the window, then start polling ESI
             // for the characters' locations.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let shell = handle.state::<Shell<tauri::AppHandle>>();
                 shell.start_eve_scout();
+                shell.start_kills();
                 shell.start_update_checks();
                 shell.watch_clipboard(SystemClipboard::default());
                 shell.check_characters().await;

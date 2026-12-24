@@ -4725,6 +4725,7 @@ dependencies = [
  "polarized-releases",
  "polarized-runtime",
  "polarized-sde",
+ "polarized-zkillboard",
  "serde",
  "specta",
  "specta-typescript",

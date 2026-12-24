@@ -1045,6 +1045,31 @@ pub struct Presence {
     pub offline: Vec<OfflineCharacter>,
 }
 
+/// Topic `kills`: zKillboard's recent kills on the active map (ADR 0019).
+/// Apart from [`ActiveMapView`], so that a kill never lays the map out
+/// again. It gives when kills happened, never how old they are: the UI works
+/// that out against its own clock. A kill leaves the topic once it isn't
+/// recent any more. Changes are combined as for [`ActiveMapView`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct Kills {
+    /// The map this is for (the active map), or `null` when there is none.
+    pub map_id: Option<UiMapId>,
+    /// The systems the map view draws that had recent kills, ordered by ID.
+    /// Those folded into a group are here too, each by itself.
+    pub systems: Vec<SystemKills>,
+}
+
+/// One system's recent kills, in the [`Kills`] topic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SystemKills {
+    /// As in [`SystemCard::id`].
+    pub system_id: u32,
+    /// How many: at least 1.
+    pub count: u32,
+    /// When the latest one happened.
+    pub latest_at: UtcMillis,
+}
+
 /// A character of the active map that isn't online.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct OfflineCharacter {

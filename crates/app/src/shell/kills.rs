@@ -1,0 +1,134 @@
+//! zKillboard's kills on the active map (spec #382 §7, §11): the `kills`
+//! topic, reading the feed for every map, and the tick that drops kills as
+//! they get too old. What is read when, and what each map holds, is the
+//! runtime's to decide ([`KillReader`]).
+
+use super::*;
+
+use polarized_runtime::{Kill, Kills};
+
+/// How often kills are checked for having got too old.
+const AGE_TICK: Duration = Duration::from_secs(1);
+
+impl<S: Sink> Shell<S> {
+    /// The `kills` topic's current value.
+    pub fn get_kills(&self) -> topic::Kills {
+        self.shared.kills_topic(&self.model())
+    }
+
+    /// Makes the next request to zKillboard's feed if one is due at `at`:
+    /// one at most. [`start_kills`](Self::start_kills) does this for as
+    /// long as the app runs.
+    pub async fn read_kills_at(&self, at: SystemTime) {
+        self.shared.read_kills(at).await
+    }
+
+    /// Drops the kills that aren't recent any more at `at`.
+    /// [`start_kills`](Self::start_kills) does this every second.
+    pub fn age_kills_at(&self, at: SystemTime) {
+        self.shared.age_kills(at)
+    }
+
+    /// Reads zKillboard's feed, and drops kills as they get too old, until
+    /// shutdown. Two tasks, as a request can take a while.
+    pub fn start_kills(&self) {
+        let shared = self.shared.clone();
+        self.tasks().push(tokio::spawn(async move {
+            loop {
+                shared.age_kills(SystemTime::now());
+                tokio::time::sleep(AGE_TICK).await;
+            }
+        }));
+        let shared = self.shared.clone();
+        self.tasks().push(tokio::spawn(async move {
+            while let Some(reader) = &shared.kill_reader {
+                shared.read_kills(SystemTime::now()).await;
+                tokio::time::sleep(reader.wait(SystemTime::now())).await;
+            }
+        }));
+    }
+}
+
+impl<S: Sink> Shared<S> {
+    async fn read_kills(&self, at: SystemTime) {
+        self.model().kills_at = Some(timestamp(at));
+        if let Some(reader) = &self.kill_reader {
+            // What it reads wakes the pusher through the maps' watchers.
+            reader.step(&self.installation, at).await;
+        }
+    }
+
+    fn age_kills(&self, at: SystemTime) {
+        self.model().kills_at = Some(timestamp(at));
+        // So does what it drops.
+        self.installation.age_out_kills(at);
+    }
+
+    /// The `kills` topic for `model`'s active map.
+    pub(super) fn kills_topic(&self, model: &Model) -> topic::Kills {
+        let member = model.active.and_then(|id| self.installation.member(id));
+        let state = model.active.and_then(|id| model.maps.get(&id));
+        topic::Kills {
+            map_id: model.active.map(UiMapId::from),
+            systems: match (member, state) {
+                (Some(member), Some(state)) => {
+                    systems_kills(&member.kills().borrow(), state, model.kills_at)
+                }
+                // Left, or not arrived yet.
+                _ => Vec::new(),
+            },
+        }
+    }
+}
+
+/// The recent ones at `at` of `kills`, by system, for the systems the view
+/// of `state` draws. With no `at`, nothing has aged yet.
+fn systems_kills(
+    kills: &Kills,
+    state: &MapState,
+    at: Option<Timestamp>,
+) -> Vec<topic::SystemKills> {
+    let mut systems: BTreeMap<SystemId, topic::SystemKills> = BTreeMap::new();
+    let drawn: BTreeSet<SystemId> = (state.systems.keys().copied())
+        .filter(|id| map_view::on_view(state, *id))
+        .collect();
+    // The latest first. A kill can be too old and still held, until the
+    // next tick.
+    let recent = |kill: &Kill| at.is_none_or(|at| kill.is_recent_at(at));
+    for kill in kills.iter().filter(|kill| recent(kill)) {
+        if !drawn.contains(&kill.system) {
+            continue;
+        }
+        let system = systems.entry(kill.system).or_insert(topic::SystemKills {
+            system_id: kill.system.0,
+            count: 0,
+            latest_at: kill.killed_at.into(),
+        });
+        system.count += 1;
+    }
+    systems.into_values().collect()
+}
+
+/// Pushes `kills` whenever it differs from the last push. The first change
+/// is pushed at once; changes in the `window` after a push are combined into
+/// one push at its end.
+pub(super) async fn push_kills<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
+    loop {
+        shared.wakes.kills_changed().await;
+        let pushed = {
+            let mut model = shared.model();
+            let kills = shared.kills_topic(&model);
+            let changed = model.pushed_kills.as_ref() != Some(&kills);
+            if changed {
+                shared.sink.emit(&kills);
+                model.pushed_kills = Some(kills);
+            }
+            changed
+        };
+        if pushed {
+            // A change during the sleep leaves a permit, so the next
+            // `kills_changed()` returns at once.
+            tokio::time::sleep(window).await;
+        }
+    }
+}

@@ -8,7 +8,7 @@
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), gated maps' policy picker and invite preview
 //! (`gate`), names from ESI for the Network menu (`names`), ESI polling and the `presence` topic
-//! (`presence`), EVE-Scout's feed (`eve_scout`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
+//! (`presence`), EVE-Scout's feed (`eve_scout`), zKillboard's kills (`kills`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`), and the check for new versions (`updates`).
 
 mod acl;
@@ -17,6 +17,7 @@ mod characters;
 mod edits;
 mod eve_scout;
 mod gate;
+mod kills;
 mod names;
 mod ownership;
 mod paste;
@@ -50,6 +51,8 @@ pub struct OpenOptions {
     /// only asked once [`Shell::start_update_checks`] runs, or a test
     /// checks.
     pub releases: ReleasesConfig,
+    /// Where zKillboard's feed is. Nowhere unless given: no kills are read.
+    pub zkillboard: Option<ZkillboardConfig>,
 }
 
 impl Default for OpenOptions {
@@ -60,6 +63,7 @@ impl Default for OpenOptions {
             recheck: RecheckTiming::Standard,
             eve_scout: EveScoutConfig::eve_scout(),
             releases: ReleasesConfig::github(),
+            zkillboard: None,
         }
     }
 }
@@ -80,11 +84,12 @@ use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
 use polarized_releases::{Releases, ReleasesConfig, Version};
 use polarized_runtime::{
-    Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
-    MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature, SigningPublicKey, Status,
-    SwitchError, SystemId, Timestamp, looks_like_scanner_paste,
+    Character, ConnectionChoice, EditError, Installation, KillReader, LedTo, MapId, MapName,
+    MapState, Member, MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature,
+    SigningPublicKey, Status, SwitchError, SystemId, Timestamp, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
+use polarized_zkillboard::ZkillboardConfig;
 use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
@@ -189,6 +194,8 @@ struct Shared<S> {
     peer_fetches: Mutex<eve_scout::PeerFetches>,
     /// The check for new versions.
     releases: Releases,
+    /// Reads zKillboard's feed for all the maps, if there is one to read.
+    kill_reader: Option<KillReader>,
     /// The user has confirmed that characters may be switched on in more
     /// than one map (shared characters).
     sharing_confirmed: AtomicBool,
@@ -242,6 +249,10 @@ struct Model {
     last_seen: BTreeMap<(MapId, u64), Timestamp>,
     /// The `presence` topic as last pushed.
     pushed_presence: Option<topic::Presence>,
+    /// The time now, for kills: when they were last aged or read, if ever.
+    kills_at: Option<Timestamp>,
+    /// The `kills` topic as last pushed.
+    pushed_kills: Option<topic::Kills>,
     /// The dead ends of the view last built, to tell when presence changes
     /// which of them have cards of their own (#400).
     folding: Option<Folding>,
@@ -402,6 +413,8 @@ impl Model {
             maps,
             last_seen,
             pushed_presence: _,
+            kills_at: _,
+            pushed_kills: _,
             folding,
             homes_shown,
             offers,
@@ -456,6 +469,7 @@ impl<S: Sink> Shell<S> {
             recheck,
             eve_scout,
             releases,
+            zkillboard,
         } = options;
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
@@ -504,6 +518,8 @@ impl<S: Sink> Shell<S> {
             poller,
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
             releases: Releases::new(releases, SystemTime::now()),
+            kill_reader: zkillboard
+                .map(|config| KillReader::new(polarized_zkillboard::Feed::new(config))),
             retiring: Mutex::default(),
             peer_fetches: Mutex::default(),
             sharing_confirmed,
@@ -517,11 +533,13 @@ impl<S: Sink> Shell<S> {
         {
             let mut model = shared.model();
             model.pushed_presence = Some(shared.presence_topic(&model));
+            model.pushed_kills = Some(shared.kills_topic(&model));
             model.updates = shared.updates_topic(&model);
         }
         let tasks = vec![
             tokio::spawn(push_views(shared.clone(), combine_window)),
             tokio::spawn(presence::push_presence(shared.clone())),
+            tokio::spawn(kills::push_kills(shared.clone(), combine_window)),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
             tokio::spawn(characters::push_login_phase(shared.clone())),
             tokio::spawn(characters::forget_revoked_gate_logins(shared.clone())),
@@ -902,11 +920,12 @@ async fn push_views<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
     }
 }
 
-/// Follows `member`'s status stream until it closes, and its peers'
-/// presence for the `presence` topic.
+/// Follows `member`'s status stream until it closes, its peers' presence
+/// for the `presence` topic and its kills for the `kills` topic.
 fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
     let mut status = member.status();
     let mut presence = member.presence();
+    let mut kills = member.kills();
     let id = member.map_id();
     let switched = Change::Characters { map: Some(id) };
     tokio::spawn(async move {
@@ -919,6 +938,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
             }
         }
         let mut presence_open = true;
+        let mut kills_open = true;
         loop {
             let received = tokio::select! {
                 received = status.recv() => received,
@@ -927,6 +947,13 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                         // The pusher compares with what it last pushed.
                         Ok(()) => shared.peer_presence_changed(&member),
                         Err(_) => presence_open = false,
+                    }
+                    continue;
+                }
+                changed = kills.changed(), if kills_open => {
+                    match changed {
+                        Ok(()) => shared.changed(&shared.model(), Change::Kills(id)),
+                        Err(_) => kills_open = false,
                     }
                     continue;
                 }
