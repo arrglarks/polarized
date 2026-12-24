@@ -10,10 +10,10 @@ use std::sync::Arc;
 use common::{
     Recorder, eventually, invite, log_in_with_gate, open_on_network, sso_login, switch_on,
 };
-use polarized_app::Shell;
 use polarized_app::topic::{
-    ActiveMapPeers, LeaveOutcome, OwnershipControls, PolicyIds, RoleMember, UiMapId,
+    ActiveMapPeers, ActiveMapView, LeaveOutcome, OwnershipControls, PolicyIds, RoleMember, UiMapId,
 };
+use polarized_app::{ErrorKind, Shell};
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
 use polarized_runtime::MemoryNetwork;
 
@@ -287,4 +287,51 @@ async fn a_member_that_is_not_the_owner_leaves_without_being_asked() {
 
     assert_eq!(b.leave_map(map.clone()).await.unwrap(), LeaveOutcome::Left);
     a.shutdown().await;
+}
+
+/// Waits until the view last pushed to `shell`'s UI says whether this member
+/// may edit homes, and has `homes`.
+async fn wait_for_view(shell: &Shell<Recorder>, may_edit: bool, homes: &[u32]) {
+    eventually(&format!("{may_edit} and {homes:?} in the view"), || async {
+        let view = shell.sink().last::<ActiveMapView>()?.map?;
+        (view.may_edit_homes == may_edit && view.homes == homes).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_view_says_live_whether_this_member_may_edit_the_homes() {
+    const JITA: u32 = 30000142;
+    const AMARR: u32 = 30002187;
+    let setup = Setup::new().await;
+    let (a_dir, b_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, map) = setup.owner(&a_dir).await;
+    let b = setup.member(&b_dir, &a, &map).await;
+    wait_for_view(&a, true, &[]).await;
+    wait_for_view(&b, false, &[]).await;
+    a.add_home(map.clone(), JITA).await.unwrap();
+    wait_for_view(&b, false, &[JITA]).await;
+    let refused = b.add_home(map.clone(), AMARR).await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::InvalidArgument);
+    assert_eq!(
+        refused.message,
+        "only the map's owner or a manager can change its homes"
+    );
+
+    let bee = candidate(&a, "Bee Joiner");
+    a.add_manager(map.clone(), bee.key.clone()).await.unwrap();
+    wait_for_view(&b, true, &[JITA]).await;
+    b.add_home(map.clone(), AMARR).await.unwrap();
+    wait_for_view(&a, true, &[JITA, AMARR]).await;
+
+    a.remove_manager(map.clone(), bee.key).await.unwrap();
+    wait_for_view(&b, false, &[JITA, AMARR]).await;
+
+    // In a map without an owner key any member may.
+    let open = b.create_map("Open".into()).await.unwrap();
+    wait_for_view(&b, true, &[]).await;
+    b.add_home(open, JITA).await.unwrap();
+    wait_for_view(&b, true, &[JITA]).await;
+    a.shutdown().await;
+    b.shutdown().await;
 }

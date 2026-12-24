@@ -34,7 +34,8 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Takes the manager with signing key `key` off the gated map `map_id`'s
-    /// managers, as its owner. The ACLs it signed stop counting.
+    /// managers, as its owner. The ACLs it signed stop counting; if it
+    /// signed the homes in force, they stay, signed again by this member.
     pub async fn remove_manager(&self, map_id: UiMapId, key: String) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = parse_key(&key)?;

@@ -25,7 +25,7 @@ A connected set of systems within a map, usually anchored at a home system. A ma
 _Avoid_: Map (when meaning one connected set)
 
 **Home**:
-A system the map's members live in. A map has a list of one or more homes, and chains are anchored at them.
+A system the map's members live in. A map has a list of homes, and chains are anchored at them. In a gated map with an owner key only the owner and the managers add and remove homes; in any other map every member does.
 _Avoid_: Pin, staging
 
 **Pin**:
@@ -203,11 +203,11 @@ The characters a gated map admits, within its access policy. It is optional and 
 _Avoid_: Character list, allow-list, whitelist, roster
 
 **Owner**:
-The one member of a gated map who chooses its managers. It starts as the member who created the map and can be handed to a manager.
+The one member of a gated map who chooses its managers. It can also change the ACL and the homes, as a manager can. It starts as the member who created the map and can be handed to a manager.
 _Avoid_: Admin, creator (when meaning the current owner), leader
 
 **Manager**:
-A member of a gated map whom the owner allows to change its ACL. Being a manager grants nothing else: managers edit the map like any other member.
+A member of a gated map whom the owner allows to change its ACL and its homes. Being a manager grants nothing else: managers edit the rest of the map like any other member.
 _Avoid_: Admin, moderator, officer
 
 **Signing key**:

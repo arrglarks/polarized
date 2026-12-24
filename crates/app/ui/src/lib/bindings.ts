@@ -1074,6 +1074,12 @@ export type MapView = {
 	 */
 	homes: number[],
 	/**
+	 *  Whether this member can add and remove homes. Any member can, except
+	 *  in a map with an owner key: there, only the owner and the managers
+	 *  (ADR 0018).
+	 */
+	may_edit_homes: boolean,
+	/**
 	 *  The systems shown, ordered by ID: every home, every pinned system and
 	 *  every system with a connection. A system that is none of these stays
 	 *  in the map but isn't shown.

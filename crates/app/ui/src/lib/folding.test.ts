@@ -69,6 +69,7 @@ const view: MapView = {
   map_id: "00".repeat(16),
   name: "Home",
   homes: [HOME],
+  may_edit_homes: true,
   systems: [HOME, A, THERA, D, LS, TURNUR, LS2].map(card),
   connections: [
     link(HOME, A),

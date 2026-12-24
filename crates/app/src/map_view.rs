@@ -30,7 +30,8 @@ const SEARCH_LIMIT: usize = 20;
 /// shown), `offers` as the sig IDs offered for removal in each system, and
 /// `present` as the systems with an online character in them (#400). With
 /// it come the view's dead ends, whether grouped or kept out of their
-/// group by a character in `present`.
+/// group by a character in `present`. What isn't in `state`, such as
+/// `may_edit_homes`, is for the caller to set.
 pub(crate) fn build(
     map_id: MapId,
     state: &MapState,
@@ -126,6 +127,7 @@ pub(crate) fn build(
         map_id: map_id.into(),
         name: state.meta.name.to_string(),
         homes: homes.iter().map(|h| h.0).collect(),
+        may_edit_homes: true,
         systems,
         connections,
         unknowns,

@@ -44,9 +44,12 @@ pub(super) enum Change {
     /// A map's roster turned out to be new when its status began to be
     /// watched. Any other edit gets a [`Change::Document`] of its own.
     Roster,
-    /// How the map stands with its peers changed, or its owner, managers or
-    /// ACL.
+    /// How the map stands with its peers changed, or this member just
+    /// changed its owner, managers or ACL.
     Peers(MapId),
+    /// The signed snapshots of the map changed, here or from a peer: its
+    /// owner, managers, ACL or homes.
+    Roles(MapId),
     /// What peers share about their characters may have changed.
     PeersPresence,
     /// A character was logged in or out, or switched on or off for a map.
@@ -139,6 +142,12 @@ impl<S: Sink> Shared<S> {
             Change::Document(map, reread) => self.document_changed(model, map, reread),
             Change::Roster | Change::PeersPresence => self.wakes.presence.notify_one(),
             Change::Peers(map) => self.push_peers_of(model, map),
+            Change::Roles(map) => {
+                self.push_peers_of(model, map);
+                // The view shows the homes, and whether this member may
+                // change them.
+                self.wake_view_of(model, map);
+            }
             Change::Characters { map } => {
                 self.push_characters(model);
                 // A gated map's Network menu shows who this member is shown

@@ -132,7 +132,8 @@ pub const MAX_GATE_FRAME: usize = 16 + MAX_GATE_CHARACTERS * (2 + MAX_GATE_TOKEN
 /// The largest `Roles` frame body: the message tag, the sender's binding
 /// and every entry [`RoleSnapshots`] keeps at most, each entry and list
 /// with a varint length of at most 3 bytes. About 1.2 MB, almost all of it
-/// a full ACL from the owner and each of 100 managers.
+/// a full ACL from the owner and each of 100 managers. Clients from before
+/// signed homes take about 50 KB less, which only a map that full exceeds.
 pub const MAX_ROLES_FRAME: usize = 1
     + 3
     + MemberBinding::BYTES

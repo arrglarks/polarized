@@ -816,6 +816,7 @@ impl<S: Sink> Shared<S> {
             map_view::build(id, &state, selected, followed, &offers, &present);
         model.folding = Some(Folding::new(id, dead_ends, &present));
         view.picks = model.picks;
+        view.may_edit_homes = member.may_edit_homes();
         if let Some(pending) = model.removals.get(&id) {
             match pending.preview(&state) {
                 Ok(preview) => view.removal = Some(preview),
@@ -921,6 +922,9 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     shared.map_changed(&member).await;
                     shared.changed(&shared.model(), switched);
+                }
+                Ok(Status::RolesChanged) => {
+                    shared.changed(&shared.model(), Change::Roles(id));
                 }
                 Ok(_) => shared.changed(&shared.model(), Change::Peers(id)),
                 Err(broadcast::error::RecvError::Closed) => break,

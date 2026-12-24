@@ -56,6 +56,7 @@
   import Notices from "./Notices.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
   import { CANVAS_ID, canvas, FocusFallback, focusOnceShown } from "./focusFallback";
+  import { keepFocusWhenHidden } from "./leavingControl.svelte";
   import { subscribe } from "./topic";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
@@ -220,6 +221,16 @@
     void card;
     panelFallback.settle();
   });
+
+  // "Add a home" goes when this member may no longer edit homes; "Pin a
+  // system" beside it stays.
+  let homeTool = $state<HTMLElement>();
+  let pinTool = $state<HTMLElement>();
+  keepFocusWhenHidden(
+    () => view.may_edit_homes,
+    () => homeTool,
+    () => pinTool?.querySelector("input"),
+  );
 
   const openGhost = $derived(
     showing?.kind === "unknown" ? unknownKey(showing.unknown) : null,
@@ -455,13 +466,15 @@
   style:--panel-width="{panelWidth}px"
 >
   <div class="toolbar">
-    <div class="tool">
-      <SystemSearch
-        label="Add a home"
-        onPick={(hit) => addHome(hit.id)}
-      />
-    </div>
-    <div class="tool">
+    {#if view.may_edit_homes}
+      <div class="tool" bind:this={homeTool}>
+        <SystemSearch
+          label="Add a home"
+          onPick={(hit) => addHome(hit.id)}
+        />
+      </div>
+    {/if}
+    <div class="tool" bind:this={pinTool}>
       <SystemSearch
         label="Pin a system"
         onPick={(hit) => pin(hit.id)}
@@ -510,8 +523,12 @@
     </div>
     {#if view.systems.length === 0}
       <p class="hint">
-        Add a home to start the map, then select a system to connect it to
-        others.
+        {#if view.may_edit_homes}
+          Add a home to start the map, then select a system to connect it to
+          others.
+        {:else}
+          This map has no home yet. Its owner or a manager has to add one.
+        {/if}
       </p>
     {:else}
       {#key laidDirection}
@@ -601,6 +618,7 @@
       <SystemPanel
         mapId={view.map_id}
         {card}
+        mayEditHomes={view.may_edit_homes}
         onClose={() => openPanel.close()}
         {onError}
         onOutline={(o) => (outline = o)}

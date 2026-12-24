@@ -148,8 +148,9 @@ impl Member {
     /// list, as [`add_home`](Self::add_home) does.
     pub async fn set_homes(&self, homes: Homes) -> Result<(), MemberError> {
         if self.roles_shared().is_some() {
-            let replaced = self.sign_home_edit(HomeEdit::Replace(homes), None).await?;
-            return Ok(replaced.expect("only removing a home can leave none"));
+            // Only removing a home can leave none.
+            let _ = self.sign_home_edit(HomeEdit::Replace(homes), None).await?;
+            return Ok(());
         }
         self.edit(move |doc| doc.set_homes(&homes)).await
     }
@@ -164,8 +165,9 @@ impl Member {
     /// [may edit homes](Self::may_edit_homes), or if the list is full.
     pub async fn add_home(&self, system: SystemId, at: Timestamp) -> Result<(), MemberError> {
         if self.roles_shared().is_some() {
-            let added = self.sign_home_edit(HomeEdit::Add(system), Some(at)).await?;
-            return Ok(added.expect("only removing a home can leave none"));
+            // Only removing a home can leave none.
+            let _ = self.sign_home_edit(HomeEdit::Add(system), Some(at)).await?;
+            return Ok(());
         }
         self.edit(move |doc| {
             doc.add_system(system, at)?;
