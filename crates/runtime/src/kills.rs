@@ -16,11 +16,15 @@
 //! so. A map's kills never reach another map, or the installation's own:
 //! someone in two maps could then tell that two members are the same
 //! installation (ADR 0003).
+//!
+//! This machine's clock, which can be wrong, decides only which kills are
+//! shown. One too old by it is still held, to be passed on, until a newer
+//! kill shows that it is old whatever the time ([`Kills::age_out`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
-use polarized_core::{Kill, KillmailId, Timestamp};
+use polarized_core::{Kill, KillmailId, RECENT_KILL, Timestamp};
 use polarized_net::KillNews;
 
 /// How many kills a map holds at most: the newest.
@@ -35,6 +39,8 @@ pub const MAX_KILL_AHEAD: Duration = Duration::from_secs(5 * 60);
 pub struct Kills {
     by_time: BTreeMap<(Timestamp, KillmailId), Kill>,
     times: HashMap<KillmailId, Timestamp>,
+    /// Kills from before this are too old by this machine's clock.
+    recent_from: Option<Timestamp>,
     /// The highest number this installation read itself with none left out
     /// before it: the recent kills up to it are all here.
     read: Option<u64>,
@@ -43,6 +49,10 @@ pub struct Kills {
     /// Numbers heard that turned out to have no file. They count for
     /// nothing when they are heard again.
     made_up: BTreeSet<u64>,
+    /// How often kills of a peer were dropped for coming too fast, and for
+    /// how many of these times the feed has been read to its end since.
+    losses: u64,
+    made_good: u64,
     /// How many messages other members of the map sent with something in
     /// them, since the last of `reconnections`.
     messages: u64,
@@ -51,8 +61,15 @@ pub struct Kills {
 }
 
 impl Kills {
-    /// Every kill, the latest first.
+    /// Every recent kill, the latest first.
     pub fn iter(&self) -> impl Iterator<Item = &Kill> {
+        let recent = (self.recent_from.unwrap_or(EVER), KillmailId(0))..;
+        self.by_time.range(recent).map(|(_, kill)| kill).rev()
+    }
+
+    /// Every kill held, the latest first: also those that are too old only
+    /// by this machine's clock.
+    pub(crate) fn held(&self) -> impl Iterator<Item = &Kill> {
         self.by_time.values().rev()
     }
 
@@ -98,6 +115,55 @@ impl Kills {
         heard
     }
 
+    /// Notes that kills of a peer were dropped which came too fast. Gives a
+    /// number to ask [`is_made_good`](Self::is_made_good) with.
+    pub(crate) fn note_loss(&mut self) -> u64 {
+        self.losses += 1;
+        self.losses
+    }
+
+    pub(crate) fn losses(&self) -> u64 {
+        self.losses
+    }
+
+    /// Whether the map has the kills it lost then, if there are such kills:
+    /// the whole feed has been read since.
+    pub(crate) fn is_made_good(&self, loss: u64) -> bool {
+        loss <= self.made_good
+    }
+
+    /// This installation found that the feed goes no further than `number`,
+    /// having asked when there had been `losses`.
+    pub(crate) fn read_to_end(&mut self, number: u64, losses: u64) {
+        if self.read >= Some(number) {
+            self.made_good = self.made_good.max(losses);
+        }
+    }
+
+    /// Those of `heard` that aren't held and may be real and recent at
+    /// `now`. One too old by this machine's clock may be, unless another of
+    /// them, or of those held, shows that it is.
+    pub(crate) fn missing<'a>(
+        &self,
+        heard: &'a [Kill],
+        now: Timestamp,
+    ) -> impl Iterator<Item = &'a Kill> {
+        let possible = latest_possible(now);
+        let latest = (heard.iter().map(|kill| kill.killed_at))
+            .filter(|at| *at <= possible)
+            .chain(self.latest())
+            .max();
+        let old = latest.map_or(EVER, recent_from);
+        heard.iter().filter(move |kill| {
+            !self.contains(kill.id) && (kill.is_recent_at(now) || kill.killed_at >= old)
+        })
+    }
+
+    /// When the latest kill held happened.
+    fn latest(&self) -> Option<Timestamp> {
+        self.by_time.last_key_value().map(|((at, _), _)| *at)
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.by_time.is_empty()
     }
@@ -123,25 +189,34 @@ impl Kills {
     /// those too, and stop reading.
     pub(crate) fn read(&mut self, kill: Option<Kill>, number: u64, after: Option<u64>) -> bool {
         let new_kill = kill.is_some_and(|kill| self.put(kill));
-        let complete = after.is_none() || self.number() >= after;
-        (complete && raise(&mut self.read, Some(number))) || new_kill
+        self.read_on(number, after) || new_kill
     }
 
-    /// Takes in what another member of the map sent, as at `now`. A kill
-    /// already held stays as it is, whoever it came from. Says whether
-    /// anything changed.
-    pub(crate) fn hear(&mut self, news: &KillNews, now: Timestamp) -> bool {
-        let latest = Timestamp(now.0.saturating_add(MAX_KILL_AHEAD.as_millis() as i64));
+    /// Raises `read` to `number` if this map has every kill up to there with
+    /// those from the files after `after`. Says whether it did.
+    fn read_on(&mut self, number: u64, after: Option<u64>) -> bool {
+        let complete = after.is_none() || self.number() >= after;
+        complete && raise(&mut self.read, Some(number))
+    }
+
+    /// Takes in what another member of the map sent, as at `now`: its
+    /// number only if that `counts`. A kill already held stays as it is,
+    /// whoever it came from. Says whether anything changed.
+    pub(crate) fn hear(&mut self, news: &KillNews, counts: bool, now: Timestamp) -> bool {
+        self.recent_from = self.recent_from.max(Some(recent_from(now)));
+        let latest = latest_possible(now);
+        let possible = |kill: &Kill| kill.killed_at <= latest;
+        let something = (news.kills.iter()).any(|kill| possible(kill) && kill.is_recent_at(now));
+        let missing: Vec<Kill> = self.missing(&news.kills, now).copied().collect();
         let mut changed = false;
-        let mut something = false;
-        for kill in &news.kills {
-            let possible = kill.is_recent_at(now) && kill.killed_at <= latest;
-            something |= possible;
-            if possible && !self.contains(kill.id) {
-                changed |= self.put(*kill);
+        for kill in missing.into_iter().filter(possible) {
+            if !self.contains(kill.id) {
+                changed |= self.put(kill);
             }
         }
-        let number = news.number.filter(|number| !self.is_made_up(*number));
+        let number = news
+            .number
+            .filter(|number| counts && !self.is_made_up(*number));
         let higher = raise(&mut self.heard, number);
         if something || higher {
             self.messages += 1;
@@ -174,12 +249,11 @@ impl Kills {
     /// Takes in all of `own`. Says whether anything changed.
     pub(crate) fn read_all(&mut self, own: &OwnKills) -> bool {
         let mut changed = raise(&mut self.read, own.kills.read);
-        if let Some((after, number)) = own.stretch
-            && self.number() >= after
-        {
-            changed |= raise(&mut self.read, Some(number));
+        if let Some((after, number)) = own.stretch {
+            changed |= self.read_on(number, after);
         }
-        for kill in own.kills.iter() {
+        self.recent_from = self.recent_from.max(own.kills.recent_from);
+        for kill in own.kills.held() {
             changed |= self.put(*kill);
         }
         changed
@@ -193,18 +267,39 @@ impl Kills {
         self.read_all(own)
     }
 
-    /// Drops the kills that aren't recent at `at`. Says whether there were
-    /// any.
+    /// Leaves out the kills that aren't recent at `at`, by this machine's
+    /// clock. They are gone for good only once a newer kill shows that they
+    /// are too old, as for the other members they may not be. Says whether
+    /// the recent ones changed.
     pub(crate) fn age_out(&mut self, at: Timestamp) -> bool {
-        let before = self.by_time.len();
+        let now = recent_from(at);
+        let before = self.recent_from.replace(now).unwrap_or(EVER);
+        let between = (before.min(now), KillmailId(0))..(before.max(now), KillmailId(0));
+        let changed = self.by_time.range(between).next().is_some();
+        let old = self
+            .latest()
+            .map_or(now, |latest| now.min(recent_from(latest)));
         while let Some(oldest) = self.by_time.first_entry() {
-            if oldest.get().is_recent_at(at) {
+            if oldest.get().killed_at >= old {
                 break;
             }
             self.times.remove(&oldest.remove().id);
         }
-        self.by_time.len() != before
+        changed
     }
+}
+
+/// Before every kill.
+const EVER: Timestamp = Timestamp(i64::MIN);
+
+/// How far back a kill is recent at `at`.
+fn recent_from(at: Timestamp) -> Timestamp {
+    Timestamp(at.0.saturating_sub(RECENT_KILL.as_millis() as i64))
+}
+
+/// When a kill heard at `now` may have happened at the latest.
+fn latest_possible(now: Timestamp) -> Timestamp {
+    Timestamp(now.0.saturating_add(MAX_KILL_AHEAD.as_millis() as i64))
 }
 
 /// Raises `number` to `to` if that is higher, and says whether it is.
@@ -226,6 +321,9 @@ pub(crate) struct OwnKills {
     /// second. A map that has the kills up to the first has them up to the
     /// second with these.
     stretch: Option<(Option<u64>, u64)>,
+    /// See [`Installation::set_clock_ahead`](crate::Installation::set_clock_ahead).
+    #[cfg(feature = "fixtures")]
+    pub(crate) clock_ahead: i64,
 }
 
 impl OwnKills {
@@ -235,7 +333,7 @@ impl OwnKills {
         self.stretch = Some((after, number));
     }
 
-    /// Drops the kills that aren't recent at `at`.
+    /// Drops the kills that are too old at `at`, as [`Kills::age_out`] does.
     pub(crate) fn age_out(&mut self, at: Timestamp) {
         self.kills.age_out(at);
     }

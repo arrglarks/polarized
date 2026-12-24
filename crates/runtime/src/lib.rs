@@ -224,10 +224,12 @@
 //!   other all the map's kills it holds, then each new one, also those it
 //!   got from a third member, and the highest number of the feed known to
 //!   have been read. What is heard in a map stays in that map.
-//! - Kills from peers aren't checked. Those older than three hours or more
-//!   than [`MAX_KILL_AHEAD`] in the future are dropped, and so are messages
-//!   that come faster than one per [`KILLS_INTERVAL`], after a burst of
-//!   [`KILLS_BURST`]. An oversized one closes the session.
+//! - Kills from peers aren't checked. Those that are too old, more than
+//!   [`MAX_KILL_AHEAD`] in the future or impossible are dropped, and so are
+//!   messages that come faster than one per [`KILLS_INTERVAL`], after a
+//!   burst of [`KILLS_BURST`]. While some of a peer's are missing because of
+//!   that, its numbers count for nothing. An oversized message closes the
+//!   session.
 //! - [`Member::kills`] is a watch stream of the map's kills ([`Kills`]), at
 //!   most the [`MAX_KILLS`] newest.
 //! - [`Installation::age_out_kills`] drops the kills that are too old. Call
@@ -502,6 +504,14 @@ impl Installation {
         for running in state.members.values() {
             running.member.age_out_kills(at);
         }
+    }
+
+    /// Test fixture: has this installation judge the kills it hears by a
+    /// clock that is this many milliseconds ahead, or behind if negative.
+    /// Built only with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub fn set_clock_ahead(&self, millis: i64) {
+        self.own_kills().clock_ahead = millis;
     }
 
     fn own_kills(&self) -> MutexGuard<'_, OwnKills> {

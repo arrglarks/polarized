@@ -414,6 +414,87 @@ async fn a_peers_messages_that_come_too_fast_are_dropped_whole() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn after_dropped_kills_a_peers_numbers_count_only_once_the_feed_was_read_to_its_end() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Reading::new(&network, &dirs).await;
+    let mut from = FakePeer::connect(&network, &a.map, "from").await;
+    let mut to = FakePeer::connect(&network, &a.map, "to").await;
+    wait_for_peer(&a.map, &to.addr, Kind::Connected).await;
+    let kills: Vec<Kill> = (1..=41).map(|id| kill(id, MINUTE)).collect();
+    for kill in &kills {
+        a.feed.publish(*kill, now());
+    }
+
+    // A connection that stalled brings many at once, and drops the last 15.
+    for kill in &kills[..40] {
+        from.send_msg(&news(&[*kill], Some(kill.id.0))).await;
+    }
+    holds(&a.map, 1..=25).await;
+    tokio::time::sleep(10 * SECOND).await;
+    from.send_msg(&news(&[kills[40]], Some(41))).await;
+
+    holds(&a.map, (1..=25).chain([41])).await;
+    assert_eq!(a.map.kills().borrow().number(), Some(25));
+    let passed_on = received(&mut to, A_WHILE).await;
+    let most = passed_on.iter().filter_map(|(_, news)| news.number).max();
+    assert_eq!(most, Some(25));
+
+    // It has them all once it has read the feed itself.
+    let installation = &a.node.installation;
+    a.feed.read_all(&a.reader, installation, now()).await;
+    a.reader.step(installation, now()).await;
+    holds(&a.map, 1..=41).await;
+    let passed_on = received(&mut to, A_WHILE).await;
+    let most = passed_on.iter().filter_map(|(_, news)| news.number).max();
+    assert_eq!(most, Some(41));
+    from.send_msg(&news(&[], Some(42))).await;
+    number_is(&a.map, 42).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropping_what_is_held_or_no_loss_leaves_a_peers_numbers_as_they_are() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Reading::new(&network, &dirs).await;
+    let mut peer = FakePeer::connect(&network, &a.map, "fake").await;
+    wait_for_peer(&a.map, &peer.addr, Kind::Connected).await;
+
+    let old = kill(2, 3 * HOUR + MINUTE);
+    for number in 1..=40 {
+        // The same one again and again, and one that has just got too old.
+        peer.send_msg(&news(&[kill(1, SECOND), old], Some(number)))
+            .await;
+    }
+    tokio::time::sleep(10 * SECOND).await;
+    peer.send_msg(&news(&[], Some(41))).await;
+
+    number_is(&a.map, 41).await;
+    assert_eq!(held(&a.map), BTreeSet::from([1]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kill_just_past_the_limit_ahead_costs_the_peer_that_passed_it_on_nothing() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Reading::new(&network, &dirs).await;
+    let mut peer = FakePeer::connect(&network, &a.map, "fake").await;
+    // Made up by someone else, and let through by a clock that is ahead of
+    // this one by less than a minute.
+    let ahead = kill_at(1, now() + 5 * MINUTE + 30 * SECOND);
+    peer.send_msg(&news(&[ahead], Some(1))).await;
+    number_is(&a.map, 1).await;
+    assert_eq!(held(&a.map), BTreeSet::new());
+
+    // Further ahead, it is this clock that must be behind.
+    let ahead = kill_at(2, now() + 7 * MINUTE);
+    peer.send_msg(&news(&[ahead], Some(2))).await;
+    peer.send_msg(&news(&[kill(3, MINUTE)], Some(3))).await;
+    holds(&a.map, [3]).await;
+    assert_eq!(a.map.kills().borrow().number(), Some(1));
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_oversized_kill_message_closes_the_session() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();

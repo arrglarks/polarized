@@ -157,7 +157,12 @@ impl KillReader {
     /// longer gap than a request can take counts as the computer having
     /// slept.
     pub async fn step(&self, installation: &Installation, at: SystemTime) {
-        self.decide(&members_taking_kills(installation), at);
+        let members = members_taking_kills(installation);
+        self.decide(&members, at);
+        // What is dropped from now on may be in files that come after the
+        // request.
+        let losses = |member: &Member| member.kills().borrow().losses();
+        let losses: Vec<u64> = members.iter().map(losses).collect();
         match self.feed.poll(at).await {
             Polled::Read(read) => {
                 let kill = read.is_recent().then_some(read.kill);
@@ -168,7 +173,10 @@ impl KillReader {
                 let after = self.lock().read(number, at);
                 installation.keep_read(None, number, after);
             }
-            Polled::NoFile => self.nothing_newer(&members_taking_kills(installation), at),
+            Polled::NoFile => {
+                let members: Vec<_> = members.into_iter().zip(losses).collect();
+                self.nothing_newer(&members, at);
+            }
             Polled::Missing { number } => {
                 let members = members_taking_kills(installation);
                 if !self.lock().drop_number(&members, number) {
@@ -331,7 +339,10 @@ impl KillReader {
     /// The feed has nothing yet after the number the reading has got to. So
     /// a higher one heard long ago, in a map this installation reads for, is
     /// made up: its members would wait for it for ever.
-    fn nothing_newer(&self, members: &[Member], at: SystemTime) {
+    ///
+    /// `members` are those of the maps, each with its [`Kills::losses`] from
+    /// before the request.
+    fn nothing_newer(&self, members: &[(Member, u64)], at: SystemTime) {
         let mut state = self.lock();
         if let Some(reached) = &mut state.reached {
             reached.at = at;
@@ -339,7 +350,8 @@ impl KillReader {
         let Some(got_to) = state.reading.and_then(|reading| reading.number) else {
             return;
         };
-        for member in members {
+        for (member, losses) in members {
+            member.feed_ends(got_to, *losses);
             // As at the start of the step. One heard since may be real:
             // another member can have asked just after this one.
             let heard = (state.maps.get(&member.map_id())).and_then(|map| map.heard);

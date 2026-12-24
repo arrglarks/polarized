@@ -103,6 +103,14 @@ impl<S: Sink> Shell<S> {
         self.shared.age_kills(at)
     }
 
+    /// Test fixture: has this installation judge the kills it hears by a
+    /// clock that is this many milliseconds ahead, or behind if negative.
+    /// Built only with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub fn set_clock_ahead(&self, millis: i64) {
+        self.shared.installation.set_clock_ahead(millis);
+    }
+
     /// Reads zKillboard's feed, and drops kills as they get too old, until
     /// shutdown. Two tasks, as a request can take a while.
     pub fn start_kills(&self) {
