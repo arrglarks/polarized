@@ -116,8 +116,9 @@ docker run --rm --init ${tty[@]+"${tty[@]}"} \
       for run in $(seq "$runs"); do
         # Two CPUs, as a busy CI runner may leave: races show up sooner.
         if taskset -c 0,1 npm --prefix e2e test >/tmp/run.log 2>&1; then
-          if ! grep -qE "^✔ " /tmp/run.log; then
-            echo "No test matches $E2E_TEST" >&2; exit 2
+          # Node also ticks off each file in which no test matched.
+          if ! grep -qP "^✔ (?!.*\.test\.js \([0-9.]+ms\)$)" /tmp/run.log; then
+            echo "No test ran that matches $E2E_TEST" >&2; exit 2
           fi
           echo "run $run: passed"
         else
