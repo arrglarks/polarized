@@ -210,7 +210,7 @@ impl Network {
         // A gated map's member with no character switched on for it is
         // disconnected from it (ADR 0014) until one is switched on: from the
         // start, or once it switches off its last one.
-        let mut disconnected = self.gate.is_some() && self.member.switched_on().is_empty();
+        let mut disconnected = self.member.is_disconnected();
         // While disconnected, a map with an owner key still fetches its
         // known peers' snapshots now and then (ADR 0018): first at once.
         let fetches = keys.is_some();
@@ -234,7 +234,7 @@ impl Network {
                 }
                 Ok(()) = switches.changed(), if self.gate.is_some() => {
                     let was = disconnected;
-                    disconnected = self.member.switched_on().is_empty();
+                    disconnected = self.member.is_disconnected();
                     let now = Instant::now();
                     next_fetch = match (fetches && disconnected, was) {
                         (false, _) => None,
@@ -984,6 +984,8 @@ async fn session(
         let mut handling: Option<BoxFuture<'_, bool>> = None;
         let mut pace = Pace::of_received();
         let mut kills_pace = kill_sharing::pace_received();
+        // Whether the peer sent kills while this member was disconnected.
+        let mut left_out_kills = false;
         // Since when this member has been reading, while it does.
         let mut reading_since: Option<Instant> = None;
         loop {
@@ -1083,6 +1085,12 @@ async fn session(
                         tell(News::Heard(snapshot));
                     }
                 }
+                // Disconnected, it takes none (ADR 0020). The session is about
+                // to end, once its goodbye is written.
+                Ok(PeerMsg::Kills(_)) if member.is_disconnected() => left_out_kills = true,
+                // On again before that. The peer won't send those again in
+                // this session, but in the next one it does.
+                Ok(PeerMsg::Kills(_)) if left_out_kills => return None,
                 Ok(PeerMsg::Kills(news)) => {
                     // A gated map takes them only from a peer that passes
                     // the gate (ADR 0019).

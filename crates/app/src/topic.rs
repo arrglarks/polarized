@@ -1151,6 +1151,7 @@ impl From<KillFeedState> for KillFeed {
         use KillFeedState::*;
         let danger = match state {
             NoMap
+            | Paused
             | FromAnotherMember { .. }
             | NoNews { .. }
             | CatchingUp { .. }
@@ -1169,13 +1170,17 @@ impl From<KillFeedState> for KillFeed {
 pub enum KillFeedState {
     /// There is no map, so nothing is read.
     NoMap,
+    /// The map is gated and no character is switched on for it, so it gets
+    /// no kills.
+    Paused,
     /// Another member of the map reads the feed and sends the kills.
     FromAnotherMember { latest_at: Option<UtcMillis> },
     /// No other member sends any, and this installation waits a little
     /// before it reads the feed itself.
     NoNews {
         /// When another member last sent some, or `null` if none has since
-        /// this installation started.
+        /// this installation started, or since a character was switched on in
+        /// a gated map that had none.
         since: Option<UtcMillis>,
         /// When this installation starts reading, if nobody else does.
         reads_at: UtcMillis,

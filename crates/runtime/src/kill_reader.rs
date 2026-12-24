@@ -69,7 +69,8 @@ pub enum KillSource {
     /// itself.
     NoNews {
         /// When another member last sent some, if any has since this
-        /// installation started.
+        /// installation started, or since a character was switched on in a
+        /// gated map that had none.
         since: Option<SystemTime>,
         /// When this installation starts reading, if nobody else does.
         reads_at: SystemTime,
@@ -81,7 +82,8 @@ pub enum KillSource {
 
 #[derive(Default)]
 struct State {
-    /// The installation's maps, as at the last step.
+    /// The installation's maps, as at the last step. One that is
+    /// disconnected isn't there, so it starts afresh once it is back.
     maps: BTreeMap<MapId, MapFeed>,
     /// When that was.
     stepped: Option<SystemTime>,
@@ -100,6 +102,8 @@ struct MapFeed {
     since: SystemTime,
     /// How long after `since` this installation starts reading.
     wait: Duration,
+    /// [`Kills::reconnections`]: with another one, all this is out of date.
+    reconnections: u64,
     /// How many messages the others had sent, and when the last one came.
     messages: u64,
     sent_at: Option<SystemTime>,
@@ -147,13 +151,13 @@ impl KillReader {
 
     /// Starts or stops reading for `installation`'s maps as at `at`, the
     /// time now, and makes the next request if one is due: one at most.
-    /// With no maps, nothing is read.
+    /// With no maps, or only disconnected gated ones, nothing is read.
     ///
     /// Call it at least once a second, whether or not anything is read: a
     /// longer gap than a request can take counts as the computer having
     /// slept.
     pub async fn step(&self, installation: &Installation, at: SystemTime) {
-        self.decide(&installation.members(), at);
+        self.decide(&members_taking_kills(installation), at);
         match self.feed.poll(at).await {
             Polled::Read(read) => {
                 let kill = read.is_recent().then_some(read.kill);
@@ -164,9 +168,9 @@ impl KillReader {
                 let after = self.lock().read(number, at);
                 installation.keep_read(None, number, after);
             }
-            Polled::NoFile => self.nothing_newer(&installation.members(), at),
+            Polled::NoFile => self.nothing_newer(&members_taking_kills(installation), at),
             Polled::Missing { number } => {
-                let members = installation.members();
+                let members = members_taking_kills(installation);
                 if !self.lock().drop_number(&members, number) {
                     // It isn't the highest one heard: a higher one came
                     // meanwhile, or it was read here over a day ago.
@@ -191,12 +195,15 @@ impl KillReader {
         }
         state.stepped = Some(at);
         let mut maps = BTreeMap::new();
-        for member in installation.members() {
+        for member in members_taking_kills(installation) {
             let id = member.map_id();
-            let mut map =
-                (state.maps.remove(&id)).unwrap_or_else(|| MapFeed::new(at, self.new_wait()));
+            let kills = member.kills();
+            let kills = kills.borrow();
+            let mut map = (state.maps.remove(&id))
+                .filter(|map| map.reconnections == kills.reconnections())
+                .unwrap_or_else(|| MapFeed::new(kills.reconnections(), at, self.new_wait()));
             // Noted all the same, to know afterwards when the last came.
-            map.note(&member.kills().borrow(), at);
+            map.note(&kills, at);
             map.wait_from(at, self.new_wait());
             map.ours = false;
             maps.insert(id, map);
@@ -219,13 +226,20 @@ impl KillReader {
     /// member is sending some.
     pub fn source(&self, member: &Member) -> KillSource {
         let state = self.lock();
-        let feed = self.feed.state();
-        let (Some(map), Some(at)) = (state.maps.get(&member.map_id()), state.stepped) else {
-            return KillSource::ThisInstallation(feed);
+        let kills = member.kills();
+        let kills = kills.borrow();
+        let map = (state.maps.get(&member.map_id()))
+            .filter(|map| map.reconnections == kills.reconnections());
+        let (Some(map), Some(at)) = (map, state.stepped) else {
+            // Whatever the feed does, it isn't for this map yet.
+            return match kills.messages() {
+                0 => KillSource::ThisInstallation(FeedState::Stopped),
+                _ => KillSource::AnotherMember,
+            };
         };
+        let feed = self.feed.state();
         let lately = |sent: SystemTime| at < sent + NO_NEWS_AFTER;
-        let sent =
-            member.kills().borrow().messages() != map.messages || map.sent_at.is_some_and(lately);
+        let sent = kills.messages() != map.messages || map.sent_at.is_some_and(lately);
         let works = !matches!(
             feed,
             FeedState::Stopped | FeedState::Failing { .. } | FeedState::Blocked { .. }
@@ -256,8 +270,12 @@ impl KillReader {
         for member in members {
             let kills = member.kills();
             let kills = kills.borrow();
-            let map = (state.maps.entry(member.map_id()))
-                .or_insert_with(|| MapFeed::new(at, self.new_wait()));
+            let new = || MapFeed::new(kills.reconnections(), at, self.new_wait());
+            let map = state.maps.entry(member.map_id()).or_insert_with(new);
+            if map.reconnections != kills.reconnections() {
+                // Off and on again since the last step.
+                *map = new();
+            }
             if slept && !map.ours {
                 // As after starting up: what was sent meanwhile is still to
                 // come.
@@ -344,6 +362,14 @@ impl KillReader {
     }
 }
 
+/// The members of `installation` to read for: those of all its maps but the
+/// disconnected gated ones.
+fn members_taking_kills(installation: &Installation) -> Vec<Member> {
+    let mut members = installation.members();
+    members.retain(|member| !member.is_disconnected());
+    members
+}
+
 impl State {
     /// `number`'s file was read at `at`. Gives the number after which every
     /// file has been read, or `None` if every one with a recent kill has.
@@ -379,10 +405,11 @@ impl State {
 }
 
 impl MapFeed {
-    /// Of a map first seen at `at`, when the installation started or the map
-    /// was added.
-    fn new(at: SystemTime, wait: Duration) -> Self {
+    /// Of a map first seen at `at`: when the installation started, or the
+    /// map was added or connected again.
+    fn new(reconnections: u64, at: SystemTime, wait: Duration) -> Self {
         Self {
+            reconnections,
             heard: None,
             since: at,
             wait,

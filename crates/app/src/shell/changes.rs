@@ -186,6 +186,8 @@ impl<S: Sink> Shared<S> {
                     None => self.push_active_map_peers(model),
                 }
                 self.wakes.view.notify_one();
+                // A gated map gets no kills without a character.
+                self.wakes.kills.notify_one();
                 self.our_presence_changed(model);
             }
             Change::CharacterDetails => self.push_characters(model),

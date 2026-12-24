@@ -59,6 +59,13 @@ describe("zKillboard in the Network menu", () => {
     );
   });
 
+  it("is paused while no character is switched on for a gated map", () => {
+    expect(killFeedText({ kind: "Paused" }, NOW)).toBe("paused");
+    expect(killFeedHelp({ kind: "Paused" }, NOW)).toBe(
+      "No character is switched on for this map, so it gets no kills.",
+    );
+  });
+
   it("isn't read without a map, which needs no explanation", () => {
     expect(killFeedText({ kind: "NoMap" }, NOW)).toBe("not read without a map");
     expect(killFeedHelp({ kind: "NoMap" }, NOW)).toBeNull();

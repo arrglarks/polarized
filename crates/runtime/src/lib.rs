@@ -216,6 +216,10 @@
 //!   and calls it as time passes; an installation without one reads
 //!   nothing. A kill that was recent when it was uploaded reaches every
 //!   map, and maps created or joined later.
+//! - A gated map with no character switched on
+//!   ([`Member::is_disconnected`]) is no reason to read, and gets no kills.
+//!   Switching one on is like starting up, and the map gets the recent
+//!   kills read for the other maps meanwhile.
 //! - Members pass kills on to each other. On connecting, each sends the
 //!   other all the map's kills it holds, then each new one, also those it
 //!   got from a third member, and the highest number of the feed known to
@@ -334,6 +338,9 @@ pub struct Installation {
     state: Mutex<State>,
     transport: Arc<dyn Transport>,
     gate: Arc<dyn GateServices>,
+    /// The kills this installation read itself, for its maps and those to
+    /// come (see [`kills`]). Its members share it. Locked after `state`.
+    own_kills: Arc<Mutex<OwnKills>>,
 }
 
 impl fmt::Debug for Installation {
@@ -351,9 +358,6 @@ struct State {
     /// `installation.json` as it was at shutdown, once `data_dir` is gone.
     record_at_shutdown: InstallationRecord,
     members: BTreeMap<MapId, Running>,
-    /// The kills this installation read itself, for its maps and those to
-    /// come (see [`kills`]).
-    own_kills: OwnKills,
 }
 
 /// A running map: its actor, its network task and its roster task.
@@ -436,10 +440,11 @@ impl Installation {
         .expect("opening the data directory panicked")?;
 
         let dir = Arc::new(dir);
+        let own_kills = Arc::default();
         let members = maps
             .into_iter()
             .map(|(doc, files)| {
-                let running = start(doc, files, &dir, &transport, &gate);
+                let running = start(doc, files, &dir, &transport, &gate, &own_kills);
                 (running.member.map_id(), running)
             })
             .collect();
@@ -448,10 +453,10 @@ impl Installation {
                 data_dir: Some(dir),
                 record_at_shutdown: InstallationRecord::default(),
                 members,
-                own_kills: OwnKills::default(),
             }),
             transport,
             gate,
+            own_kills,
         })
     }
 
@@ -471,12 +476,18 @@ impl Installation {
 
     /// Keeps what this installation read from zKillboard itself, for each of
     /// its maps and those to come: `number`'s file, with `kill` if it had a
-    /// recent one, and every file since `after` (see [`Kills::read`]).
+    /// recent one, and every file since `after` (see [`Kills::read`]). A
+    /// disconnected gated map gets it once it is connected again.
     pub(crate) fn keep_read(&self, kill: Option<Kill>, number: u64, after: Option<u64>) {
-        let mut state = self.lock();
-        state.own_kills.read(kill, number, after);
+        let state = self.lock();
+        // Held until every map has it, so a map that is connected again
+        // meanwhile either has it with the rest or gets it here.
+        let mut own_kills = self.own_kills();
+        own_kills.read(kill, number, after);
         for running in state.members.values() {
-            running.member.kills_read(kill, number, after);
+            if !running.member.is_disconnected() {
+                running.member.kills_read(kill, number, after);
+            }
         }
     }
 
@@ -484,11 +495,15 @@ impl Installation {
     /// from every map. Nothing else does, so call it as time passes.
     pub fn age_out_kills(&self, at: SystemTime) {
         let at = timestamp(at);
-        let mut state = self.lock();
-        state.own_kills.age_out(at);
+        let state = self.lock();
+        self.own_kills().age_out(at);
         for running in state.members.values() {
             running.member.age_out_kills(at);
         }
+    }
+
+    fn own_kills(&self) -> MutexGuard<'_, OwnKills> {
+        self.own_kills.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The installation's settings (`installation.json`).
@@ -734,13 +749,20 @@ impl Installation {
         files: MapFiles,
         dir: Arc<DataDir>,
     ) -> Option<Member> {
-        let running = start(doc, files, &dir, &self.transport, &self.gate);
+        let running = start(
+            doc,
+            files,
+            &dir,
+            &self.transport,
+            &self.gate,
+            &self.own_kills,
+        );
         drop(dir);
         let member = running.member.clone();
         let shut_down = {
             let mut state = self.lock();
             if state.data_dir.is_some() {
-                member.all_kills_read(&state.own_kills);
+                member.take_own_kills();
                 state.members.insert(member.map_id(), running);
                 None
             } else {
@@ -855,12 +877,13 @@ fn start(
     dir: &Arc<DataDir>,
     transport: &Arc<dyn Transport>,
     gate: &Arc<dyn GateServices>,
+    own_kills: &Arc<Mutex<OwnKills>>,
 ) -> Running {
     let record = files.record();
     let nickname = record.onion_nickname.clone();
     let map_id = record.map_id;
     let secret = polarized_net::MapSecret(record.secret.0);
-    let (member, task) = member::spawn(doc, files, gate);
+    let (member, task) = member::spawn(doc, files, gate, own_kills.clone());
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
     // Not waited for: they hold nothing but the member's handle.
     tokio::spawn(switching::keep_admitted(member.clone(), closing_rx.clone()));
