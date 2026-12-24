@@ -14,7 +14,7 @@ use common::kill_world::{
 use common::{Recorder, eventually, invite, log_in_with_gate, sso_login, switch_on};
 use polarized_app::Shell;
 use polarized_app::topic::{CharacterId, KillFeedState, Kills, KillsChoice, PolicyIds, UiMapId};
-use polarized_esi::fake::{FakeSso, MemoryKeychain};
+use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
 const ARR: u64 = 2112625428;
 const BEE: u64 = 2112000001;
@@ -272,4 +272,33 @@ async fn switching_a_character_on_is_like_starting_up_whatever_was_heard_before(
         shows(&b, 2, world.killed_at()).await;
         b.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn it_warns_of_kills_only_while_a_character_is_switched_on() {
+    let gated = Gated::new().await;
+    let world = &gated.world;
+    let a = gated.reader("a", Duration::ZERO, ARR).await;
+    let map = create_gated(&a).await;
+    let there = FakeCharacter::in_space(J150625);
+    gated.sso.set_character(ARR, there);
+    a.poll_characters_at(world.now()).await;
+    switch_on(&a, ARR, &map).await;
+    world.publish(1);
+    world.run(20 * SECOND, [&a]).await;
+    let warnings = async |count| {
+        eventually(&format!("{count} warnings"), || async {
+            (a.sink().last::<Kills>()?.warnings.len() == count).then_some(())
+        })
+        .await;
+    };
+    warnings(1).await;
+
+    // It still holds the kill, and Arr is still there.
+    switch_off(&a, ARR, &map).await;
+    warnings(0).await;
+    assert_eq!(a.get_kills().systems[0].count, 1);
+    switch_on(&a, ARR, &map).await;
+    warnings(1).await;
+    a.shutdown().await;
 }

@@ -178,6 +178,14 @@ pub async fn set_kills(
     shell.set_kills(choice).await
 }
 
+/// Chooses the warning range: the most jumps away from a character a kill
+/// can be and still give a kill warning, from 0 to 10.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_warning_range(shell: AppShell<'_>, jumps: u32) -> Result<(), CommandError> {
+    shell.set_warning_range(jumps).await
+}
+
 /// Never announces `version` of Polarized, or one before it, again.
 #[tauri::command]
 #[specta::specta]
@@ -249,6 +257,14 @@ pub fn get_presence(shell: AppShell<'_>) -> topic::Presence {
 #[specta::specta]
 pub fn get_kills(shell: AppShell<'_>) -> topic::Kills {
     shell.get_kills()
+}
+
+/// Takes away the kill warning about `system`: its notice stays away until
+/// the system would alert again (spec #382 §8.5).
+#[tauri::command]
+#[specta::specta]
+pub fn dismiss_kill_warning(shell: AppShell<'_>, system: u32) -> Result<(), CommandError> {
+    shell.dismiss_kill_warning(system)
 }
 
 /// Opens zKillboard's page of the kill `killmail_id` in the system's default

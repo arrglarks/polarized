@@ -4,7 +4,7 @@
   // but by a click, as its pages name the system or the kill.
   import { commands, type SystemKills } from "./bindings";
   import { clock } from "./clock.svelte";
-  import { heat, iskText, killAge, moreText, sinceText } from "./kills";
+  import { heat, iskText, killAge, moreText, sinceText, typeText } from "./kills";
   import { canvas, FocusFallback } from "./focusFallback";
 
   let {
@@ -59,7 +59,7 @@
               class="link"
               title="Open on zKillboard"
               onclick={() => run(() => commands.openKill(kill.killmail_id))}
-              >{kill.type_name ?? "Unknown type"}</button
+              >{typeText(kill)}</button
             >
             {#if kill.npc_only}<span class="npc" title="Only NPCs did it">NPC</span>{/if}
           </span>

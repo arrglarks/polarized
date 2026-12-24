@@ -1,7 +1,8 @@
 // zKillboard's recent kills on the map (spec #382 §7). Rust says which
 // systems had any, how many and when the latest was (the `kills` topic); how
-// old that is counts up here, on the 1 s clock.
-import type { Kills, MapId, SystemKills } from "./bindings";
+// old that is counts up here, on the 1 s clock. Rust also says which systems
+// give a kill warning (§8).
+import type { KillLine, Kills, KillWarning, MapId, SystemKills } from "./bindings";
 
 /** What a card's strip shows: a system's kills, or a folded group's total. */
 export type CardKills = Pick<SystemKills, "count" | "latest_at">;
@@ -81,4 +82,40 @@ export function sinceText(count: number): string {
 export function moreText({ count, newest }: { count: number; newest: unknown[] }): string | null {
   const more = count - newest.length;
   return more > 0 ? `${more} more on zKillboard` : null;
+}
+
+/** What a listed kill destroyed. */
+export function typeText({ type_name }: Pick<KillLine, "type_name">): string {
+  return type_name ?? "Unknown type";
+}
+
+/** The kill warnings to show on `mapId`; none while `kills` is another map's. */
+export function warningsOf(kills: Kills | null, mapId: MapId): KillWarning[] {
+  return kills?.map_id === mapId ? kills.warnings : [];
+}
+
+/** The warnings in `now` about systems that had none in `before`. */
+export function newWarnings(before: KillWarning[], now: KillWarning[]): KillWarning[] {
+  const known = new Set(before.map((w) => w.system_id));
+  return now.filter((w) => !known.has(w.system_id));
+}
+
+/** A warning in full, to be read out as its notice appears. */
+export function warningText(warning: KillWarning): string {
+  const { count, jumps, character } = warning;
+  const kills = count === 1 ? "Kill" : `${count} kills`;
+  const where = jumps === 0 ? `where ${character} is` : `${jumpsText(jumps)} from ${character}`;
+  return `${kills} in ${warning.system_name}, ${where}. Latest: ${typeText(warning.latest)}.`;
+}
+
+function jumpsText(jumps: number): string {
+  return `${jumps} ${jumps === 1 ? "jump" : "jumps"}`;
+}
+
+/** The widest warning range, in jumps. Rust refuses a wider one. */
+export const MAX_WARNING_RANGE = 10;
+
+/** The warning range as Settings shows it. */
+export function rangeText(jumps: number): string {
+  return jumps === 0 ? "Own system" : jumpsText(jumps);
 }

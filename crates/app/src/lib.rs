@@ -45,6 +45,7 @@ mod commands;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod error;
+mod kill_warnings;
 mod map_view;
 mod shell;
 pub mod topic;
@@ -83,6 +84,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::open_zkillboard,
             commands::set_update_check,
             commands::set_kills,
+            commands::set_warning_range,
             commands::dismiss_new_version,
             commands::open_release,
             commands::get_about,
@@ -99,6 +101,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::confirm_shared_characters,
             commands::get_presence,
             commands::get_kills,
+            commands::dismiss_kill_warning,
             commands::open_kill,
             commands::open_system_kills,
             commands::get_active_map_view,

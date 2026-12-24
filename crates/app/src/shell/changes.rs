@@ -57,6 +57,8 @@ pub(super) enum Change {
     KillFeed,
     /// The user changed the settings for kills.
     KillSettings,
+    /// A kill warning was dismissed, or is over just because time passed.
+    KillWarnings,
     /// What peers share about their characters may have changed.
     PeersPresence,
     /// A character was logged in or out, or switched on or off for a map.
@@ -160,7 +162,7 @@ impl<S: Sink> Shared<S> {
                     self.wakes.kills.notify_one();
                 }
             }
-            Change::KillFeed => self.wakes.kills.notify_one(),
+            Change::KillFeed | Change::KillWarnings => self.wakes.kills.notify_one(),
             Change::KillSettings => {
                 self.push_installation(model);
                 self.wakes.kills.notify_one();
@@ -186,7 +188,8 @@ impl<S: Sink> Shared<S> {
                     None => self.push_active_map_peers(model),
                 }
                 self.wakes.view.notify_one();
-                // A gated map gets no kills without a character.
+                // A gated map gets no kills without a character, and only
+                // one that is switched on gets kill warnings.
                 self.wakes.kills.notify_one();
                 self.our_presence_changed(model);
             }
@@ -197,6 +200,8 @@ impl<S: Sink> Shared<S> {
                 }
                 if moved {
                     self.wakes.view.notify_one();
+                    // Kill warnings are about where characters are.
+                    self.wakes.kills.notify_one();
                 }
                 self.our_presence_changed(model);
             }

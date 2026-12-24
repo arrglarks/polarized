@@ -292,15 +292,15 @@ pub use polarized_core::{
     HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch, InvalidConnectionId,
     InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kill, KillmailId, LastHome, LedTo,
     Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, Marked, MassState,
-    MissingCascade, Narrowing, Ownership, PairFacts, PasteScope, Possible, Provenance, Removal,
-    Removed, Repoint, Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots,
+    MissingCascade, Narrowing, Ownership, PairFacts, PasteScope, Possible, Provenance, RECENT_KILL,
+    Removal, Removed, Repoint, Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots,
     RosterEntry, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SigningPublicKey, Size,
     Skip, SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, Wormhole,
     cascade_removal, cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by,
     classify, conflict_cascade, conflict_losers, connection_size, end_candidates, entry_of,
     estimate, eve_scout_actor, founded_in, founded_on, hole_type_class, hole_type_matches,
-    import_on, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, listed_as,
-    looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
+    import_on, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, jumps_from,
+    listed_as, looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
     narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade,
     signature_cascade, signature_estimate, signature_expires_at, sparing_signatures,
     unknown_systems,
@@ -311,7 +311,9 @@ pub use polarized_net::{
     MAX_GATE_CHARACTERS, MemoryNetwork, MemoryTransport, OnionAddr, PeerVersion, Reported, Ship,
     Transport,
 };
-pub use polarized_store::{Character, KillsChoice, PresenceShown, Settings, ShipShown, StoreError};
+pub use polarized_store::{
+    Character, KillsChoice, MAX_WARNING_RANGE, PresenceShown, Settings, ShipShown, StoreError,
+};
 pub use presence::{
     MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
     PRESENCE_STALE_AFTER, PeerCharacter,

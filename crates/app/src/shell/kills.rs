@@ -4,12 +4,17 @@
 //! shown, and only the tick goes on: what this installation hears it still
 //! passes on. What is read when, and what each map holds, is the
 //! runtime's to decide ([`KillReader`]).
+//!
+//! Kill warnings (§8) are in the topic too. Which kills warn and which
+//! systems alert is [`KillWarnings`](crate::kill_warnings::KillWarnings)'s
+//! to decide, whenever [`push_kills`] looks at what changed.
 
 use super::*;
+use crate::kill_warnings::{self, Nearby};
 use crate::topic::{KillFeedState, KillSettings, KillsChoice, UtcMillis};
 
 use polarized_runtime::kill_feed::FeedState;
-use polarized_runtime::{Kill, KillSource, Kills};
+use polarized_runtime::{Kill, KillSource, Kills, TargetClass};
 
 /// How often kills are checked for having got too old.
 const AGE_TICK: Duration = Duration::from_secs(1);
@@ -37,15 +42,42 @@ impl<S: Sink> Shell<S> {
             .installation
             .update_settings(move |s| s.kills = Some(choice.into()))
             .await?;
+        self.kill_settings_changed();
+        Ok(())
+    }
+
+    /// Chooses the warning range, in jumps: 0 is only a character's own
+    /// system.
+    pub async fn set_warning_range(&self, jumps: u32) -> Result<(), CommandError> {
+        let jumps = args::warning_range(jumps)?;
+        self.shared
+            .installation
+            .update_settings(move |s| s.kill_warning_range = Some(jumps))
+            .await?;
+        self.kill_settings_changed();
+        Ok(())
+    }
+
+    fn kill_settings_changed(&self) {
         let mut model = self.model();
         // Read with the model locked, so that the last push always says what
         // the settings do.
         model.kill_settings = self.shared.kill_settings();
         self.shared.changed(&model, Change::KillSettings);
+    }
+
+    /// Takes away the notice about kills in `system`, until the system would
+    /// alert again.
+    pub fn dismiss_kill_warning(&self, system: u32) -> Result<(), CommandError> {
+        let system = args::known_system(system)?;
+        let mut model = self.model();
+        model.kill_warnings.dismiss(system);
+        self.shared.changed(&model, Change::KillWarnings);
         Ok(())
     }
 
-    /// Drops the kills that aren't recent any more at `at`.
+    /// Drops the kills that aren't recent any more at `at`, and takes away
+    /// the warnings that are over by then.
     /// [`start_kills`](Self::start_kills) does this every second.
     pub fn age_kills_at(&self, at: SystemTime) {
         self.shared.age_kills(at)
@@ -94,6 +126,12 @@ impl<S: Sink> Shared<S> {
         self.model().kills_at = Some(timestamp(at));
         // So does what it drops.
         self.installation.age_out_kills(at);
+        // A warning is over long before its kill is dropped.
+        let model = self.model();
+        let warnings = self.kill_warnings(&model);
+        if model.pushed_kills.as_ref().map(|kills| &kills.warnings) != Some(&warnings) {
+            self.changed(&model, Change::KillWarnings);
+        }
     }
 
     /// The settings for kills as they are now.
@@ -101,6 +139,7 @@ impl<S: Sink> Shared<S> {
         let settings = self.installation.settings();
         KillSettings {
             choice: settings.kills.unwrap_or_default().into(),
+            warning_range: settings.warning_range(),
         }
     }
 
@@ -122,7 +161,73 @@ impl<S: Sink> Shared<S> {
                 // Left, not arrived yet, or switched off.
                 _ => Vec::new(),
             },
+            warnings: self.kill_warnings(model),
         }
+    }
+
+    /// The kill warnings whose notices show now: all but the dismissed.
+    fn kill_warnings(&self, model: &Model) -> Vec<topic::KillWarning> {
+        let mut nearby = self.nearby_kills(model);
+        nearby.retain(|n| !model.kill_warnings.is_dismissed(n.system));
+        self.name_warnings(&nearby)
+    }
+
+    /// Decides which systems alert now (§8.5), and gives their warnings, the
+    /// nearest first: usually none. This is the only place that does. Each
+    /// is given once, so whoever takes them has to pass them on.
+    fn alert(&self, model: &mut Model) -> Vec<topic::KillWarning> {
+        let Some(now) = model.kills_at else {
+            return Vec::new();
+        };
+        let mut nearby = self.nearby_kills(model);
+        let alerting = model.kill_warnings.update(&nearby, now);
+        nearby.retain(|n| alerting.contains(&n.system));
+        self.name_warnings(&nearby)
+    }
+
+    /// The systems on `model`'s active map with kills that warn now, whether
+    /// dismissed or not, the nearest first. None unless the user wants
+    /// warnings.
+    fn nearby_kills(&self, model: &Model) -> Vec<Nearby> {
+        let settings = self.kill_settings();
+        let member = model.active.and_then(|id| self.installation.member(id));
+        let state = model.active.and_then(|id| model.maps.get(&id));
+        let (Some(member), Some(state), Some(now)) = (member, state, model.kills_at) else {
+            return Vec::new();
+        };
+        if settings.choice != KillsChoice::ShowAndWarn {
+            return Vec::new();
+        }
+        // By name, so that of several as near it is always the same one.
+        let mut characters = self.characters.list();
+        characters.sort_by_cached_key(|c| (c.name.to_lowercase(), c.id));
+        let systems: BTreeMap<u64, SystemId> = presence::our_systems(model, &member).collect();
+        let characters = characters
+            .iter()
+            .filter_map(|c| Some((c.id, *systems.get(&c.id)?)));
+        let mut in_range = kill_warnings::in_range(state, characters, settings.warning_range);
+        // The system of a character that isn't on the map isn't either.
+        in_range.retain(|system, _| map_view::on_view(state, *system));
+        kill_warnings::nearby(&in_range, member.kills().borrow().iter(), now)
+    }
+
+    /// `nearby` as the topic gives it, with everything named.
+    fn name_warnings(&self, nearby: &[Nearby]) -> Vec<topic::KillWarning> {
+        let characters = self.characters.list();
+        let warning = |n: &Nearby| {
+            let character = characters.iter().find(|c| c.id == n.nearest.character)?;
+            let class = Sde::embedded().system(n.system).and_then(|s| s.class);
+            Some(topic::KillWarning {
+                system_id: n.system.0,
+                system_name: map_view::system_name(n.system),
+                class: class.map(TargetClass::short_name),
+                jumps: n.nearest.jumps,
+                character: character.name.clone(),
+                count: n.kills.len().try_into().unwrap_or(u32::MAX),
+                latest: kill_line(n.kills.first()?),
+            })
+        };
+        nearby.iter().filter_map(warning).collect()
     }
 
     /// How `model`'s active map gets its kills.
@@ -236,6 +341,9 @@ pub(super) async fn push_kills<S: Sink>(shared: Arc<Shared<S>>, window: Duration
         shared.wakes.kills_changed().await;
         let pushed = {
             let mut model = shared.model();
+            // Before the topic: an alert brings a dismissed notice back.
+            // The notice is all that comes of it so far.
+            shared.alert(&mut model);
             let kills = shared.kills_topic(&model);
             let changed = model.pushed_kills.as_ref() != Some(&kills);
             if changed {

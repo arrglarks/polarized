@@ -3,12 +3,13 @@
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
   // share is in the Map menu. Text size, and how the main view is arranged
   // (#447), apply and are kept at once. The check for new versions (#474)
-  // and zKillboard's kills (#504) are Rust's settings, in the
+  // and zKillboard's kills (#504, #506) are Rust's settings, in the
   // `installation` topic. The About dialog opens from here too (#367).
   import { notificationCorner, panelSide, treeDirection } from "./arrangement";
   import { switchAtOnce } from "./atOnce";
   import { commands, type KillsChoice, type KillSettings } from "./bindings";
   import DisclosureMenu from "./DisclosureMenu.svelte";
+  import { MAX_WARNING_RANGE, rangeText } from "./kills";
   import MenuPanel from "./MenuPanel.svelte";
   import SettingChoice from "./SettingChoice.svelte";
   import {
@@ -72,6 +73,7 @@
     options: [
       { value: "Off", label: "Off" },
       { value: "Show", label: "Show" },
+      { value: "ShowAndWarn", label: "Show and warn" },
     ],
   } as const;
 
@@ -82,6 +84,19 @@
     if (choice === kills.choice) return;
     try {
       await commands.setKills(choice);
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  /** The warning range's − or + pressed. It keeps focus, as the text
+   * size's do. */
+  async function stepRange(event: MouseEvent & { currentTarget: HTMLButtonElement }, by: 1 | -1) {
+    event.currentTarget.focus();
+    const range = kills.warning_range + by;
+    if (range < 0 || range > MAX_WARNING_RANGE) return;
+    try {
+      await commands.setWarningRange(range);
     } catch (e) {
       onError(e);
     }
@@ -142,6 +157,25 @@
       <SettingChoice choice={notificationCorner} />
       <SettingChoice choice={treeDirection} />
       <SettingChoice choice={{ setting: KILLS, value: kills.choice, pick: pickKills }} />
+      {#if kills.choice === "ShowAndWarn"}
+        <div class="setting" role="group" aria-label="Warning range">
+          <span>Warning range</span>
+          <!-- aria-disabled at the ends, as for the text size. -->
+          <div class="stepper">
+            <button
+              aria-label="Decrease warning range"
+              aria-disabled={kills.warning_range === 0}
+              onclick={(e) => stepRange(e, -1)}>−</button
+            >
+            <output class="range" aria-live="polite">{rangeText(kills.warning_range)}</output>
+            <button
+              aria-label="Increase warning range"
+              aria-disabled={kills.warning_range === MAX_WARNING_RANGE}
+              onclick={(e) => stepRange(e, 1)}>+</button
+            >
+          </div>
+        </div>
+      {/if}
       <label class="switch">
         <input
           type="checkbox"
@@ -189,6 +223,11 @@
     min-width: 3.2rem;
     text-align: center;
     font-variant-numeric: tabular-nums;
+  }
+
+  /* As wide as "Own system", so − and + stay put. */
+  output.range {
+    min-width: 5.5rem;
   }
 
   .reset {
