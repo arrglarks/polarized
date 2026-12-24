@@ -130,7 +130,7 @@
 //! A gated map created from now on has an owner key (ADR 0018): its
 //! creator's signing key, carried in v3 invites and bound into the
 //! handshake key. Each member keeps the signed snapshots of the owner,
-//! managers and ACL in `map.json`, shows them to every peer in the
+//! managers, ACL and homes in `map.json`, shows them to every peer in the
 //! handshake, and sends each change to every connected peer (see
 //! [`Member::insert_snapshots`], [`Member::edit_acl`], [`Member::roles`]).
 //! While the ACL in force is on, the gate also needs a character to be on
@@ -139,6 +139,14 @@
 //! live peers' characters it leaves out at once, and a peer left with none
 //! is dropped and forgotten (not redialed). A gated map from before has no
 //! owner key and keeps speaking v2.
+//!
+//! The homes of a map with an owner key are signed snapshots too: only the
+//! owner and the managers change them ([`Member::add_home`],
+//! [`Member::remove_home`], [`Member::may_edit_homes`]), and what every read
+//! and edit of the map uses is the signed list in force, whatever the
+//! document says. A signer copies its list into the document for clients
+//! from before this. In a map without an owner key the homes are in the
+//! document and any member edits them.
 //!
 //! One module, `peer_characters`, decides which of a peer's characters
 //! pass, what is shown for each ([`Member::peer_gate_characters`]) and when
@@ -202,13 +210,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_core::{ActorId, DocumentId, LoadError, MapDocument, ReadError, SigningKey};
+use polarized_core::{
+    ActorId, DocumentId, LoadError, MapDocument, ReadError, SigningKey, Snapshot,
+};
 use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecret};
 use tokio::task::JoinHandle;
 
 mod affiliation;
 mod dropped;
 mod gate;
+mod homes;
 mod idle;
 mod member;
 mod network;
@@ -232,6 +243,7 @@ pub use gate::{
     GATE_RENEW_BEFORE, GateLoginsUnreadable, GateServices, GateTokenCheck, OwnToken, RecheckTiming,
     TokenRejected, VerifiedToken,
 };
+pub use homes::HomesRefused;
 pub use idle::IDLE_TIMEOUT;
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
@@ -542,7 +554,13 @@ impl Installation {
         // A gated map's creator is its founding owner (ADR 0018).
         let roles = policy.as_ref().map(|_| {
             let key = SigningKey::generate();
-            roles::RolesShared::record(key.public(), &key)
+            let mut record = roles::RolesShared::record(key.public(), &key);
+            // Its homes are a signed list from the start, with none yet.
+            let homes = MapRoles::new(key.public())
+                .sign_homes(&key, Vec::new())
+                .expect("an empty home list is valid");
+            record.snapshots = vec![Snapshot::Homes(homes).to_bytes()];
+            record
         });
         let record = MapRecord {
             map_id,
@@ -784,8 +802,9 @@ fn start(
     let secret = polarized_net::MapSecret(record.secret.0);
     let (member, task) = member::spawn(doc, files, gate);
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
-    // Not waited for: it holds nothing but the member's handle.
+    // Not waited for: they hold nothing but the member's handle.
     tokio::spawn(switching::keep_admitted(member.clone(), closing_rx.clone()));
+    tokio::spawn(homes::keep_homes_signed(member.clone(), closing_rx.clone()));
     let roster = roster::keep_roster(member.clone(), Arc::downgrade(dir), closing_rx.clone());
     let roster = tokio::spawn(roster);
     let network = network::Network {
@@ -999,6 +1018,9 @@ pub enum MemberError {
     /// The change couldn't be written to disk. It is in memory and is saved
     /// with the next successful write or compaction.
     Store(StoreError),
+    /// In a map with an owner key, this member can't change the homes.
+    /// Nothing was written.
+    Homes(HomesRefused),
 }
 
 fn too_many_characters(f: &mut fmt::Formatter<'_>, max: usize) -> fmt::Result {
@@ -1015,6 +1037,7 @@ impl fmt::Display for MemberError {
             Self::Edit(e) => e.fmt(f),
             Self::Read(e) => e.fmt(f),
             Self::Store(e) => write!(f, "the change couldn't be saved: {e}"),
+            Self::Homes(e) => e.fmt(f),
         }
     }
 }
@@ -1025,6 +1048,7 @@ impl std::error::Error for MemberError {
             Self::Edit(e) => Some(e),
             Self::Read(e) => Some(e),
             Self::Store(e) => Some(e),
+            Self::Homes(e) => Some(e),
             Self::Stopped => None,
         }
     }

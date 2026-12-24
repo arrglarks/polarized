@@ -1,9 +1,11 @@
 //! A gated map's owner, managers and ACL as this member keeps them
 //! (ADR 0018): its own signing key for the map, and the signed snapshots it
-//! holds, in its local map record and shared with its sessions.
+//! holds, in its local map record and shared with its sessions. The homes
+//! are signed too: see [`homes`](crate::homes).
 //!
 //! Snapshots come in three ways: signed here ([`Member::edit_acl`],
-//! [`Member::sign_managers`], [`Member::hand_over`]), shown by a peer in the
+//! [`Member::sign_managers`], [`Member::hand_over`], [`Member::add_home`]
+//! and [`Member::remove_home`]), shown by a peer in the
 //! handshake, or sent by a peer during a session. Each way ends in
 //! [`Member::insert_snapshots`]: what changes is saved in `map.json`, sent
 //! to every connected peer (each session watches
@@ -21,17 +23,18 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use polarized_core::{
     Acl, Handover, InvalidSnapshot, ManagersList, MapRoles, MemberBinding, RoleSnapshots,
-    SigningKey, SigningPublicKey, Snapshot,
+    SigningKey, SigningPublicKey, Snapshot, SystemId,
 };
 use polarized_net::OnionAddr;
 use polarized_store::{MapRecord, RolesRecord};
 use tokio::sync::watch;
 
 use crate::MemberError;
+use crate::homes::HomeEdit;
 use crate::member::{Member, Status};
 
 /// What a member shares with its sessions about a map with an owner key.
@@ -40,21 +43,60 @@ pub(crate) struct RolesShared {
     key: SigningKey,
     snapshots: watch::Sender<RoleSnapshots>,
     /// This member's latest ACL edits, until they are built on.
-    pending: Mutex<Option<PendingEdits>>,
+    pending: Mutex<Option<PendingEdits<AclEdit>>>,
+    /// The same for its latest home edits.
+    pending_homes: Mutex<Option<PendingEdits<HomeEdit>>>,
 }
 
-/// The edits behind the latest ACL this member signed, kept so they can be
-/// signed again if another manager's ACL at the same version wins the
-/// tie-break. Cleared once an ACL at a higher version is in force: whoever
+/// The edits behind the latest ACL or home list this member signed, kept so
+/// they can be signed again if another signer's at the same version wins the
+/// tie-break. Cleared once one at a higher version is in force: whoever
 /// signed that built on what they saw, so this member's edits weren't
 /// lost, or were undone on purpose. Kept in memory only: an edit that
 /// loses after a restart stays lost.
 #[derive(Debug)]
-struct PendingEdits {
-    /// The version this member's latest ACL was signed at.
-    version: u64,
+pub(crate) struct PendingEdits<E> {
+    /// The version this member's latest one was signed at.
+    pub version: u64,
     /// In the order made, each on top of the one before.
-    edits: Vec<AclEdit>,
+    pub edits: Vec<E>,
+}
+
+impl<E> PendingEdits<E> {
+    /// Notes `edit`, which `me` made to the one `in_force` (its version and
+    /// signer) and signed at `version`. Earlier edits still count if it was
+    /// built on them.
+    pub fn add(
+        pending: &mut Option<Self>,
+        edit: E,
+        version: u64,
+        in_force: Option<(u64, SigningPublicKey)>,
+        me: SigningPublicKey,
+    ) {
+        let mut edits = match pending.take() {
+            Some(p) if in_force == Some((p.version, me)) => p.edits,
+            _ => Vec::new(),
+        };
+        edits.push(edit);
+        *pending = Some(Self { version, edits });
+    }
+
+    /// Whether another signer's at the same version is the one `in_force`,
+    /// so `me`'s edits lost. Clears them if one at a higher version is.
+    pub fn lost(
+        pending: &mut Option<Self>,
+        in_force: Option<(u64, SigningPublicKey)>,
+        me: SigningPublicKey,
+    ) -> bool {
+        let (Some(p), Some((version, signer))) = (pending.as_ref(), in_force) else {
+            return false;
+        };
+        if version > p.version {
+            *pending = None;
+            return false;
+        }
+        version == p.version && signer != me
+    }
 }
 
 /// One change to a gated map's ACL, made on top of the ACL in force
@@ -131,6 +173,7 @@ impl RolesShared {
                 entries,
             )),
             pending: Mutex::new(None),
+            pending_homes: Mutex::new(None),
         })
     }
 
@@ -141,6 +184,65 @@ impl RolesShared {
 
     fn founding_owner(&self) -> SigningPublicKey {
         self.snapshots.borrow().roles().founding_owner()
+    }
+
+    /// Whether this member may sign ACLs and home lists.
+    pub fn may_sign(&self) -> bool {
+        let held = self.snapshots.borrow();
+        held.roles().may_sign_acl(self.key.public())
+    }
+
+    /// The homes of the signed list in force; `None` if none counts.
+    pub fn signed_homes(&self) -> Option<Vec<SystemId>> {
+        let held = self.snapshots.borrow();
+        Some(held.roles().homes()?.homes().to_vec())
+    }
+
+    /// Whether this member should sign the homes in force now (see
+    /// [`MapRoles::owes_homes`]).
+    pub fn owes_homes(&self) -> bool {
+        self.snapshots
+            .borrow()
+            .roles()
+            .owes_homes(self.key.public())
+    }
+
+    /// This member's latest home edits. Locked only while the snapshots
+    /// are, never the other way round.
+    pub fn pending_homes(&self) -> MutexGuard<'_, Option<PendingEdits<HomeEdit>>> {
+        self.pending_homes.lock().expect("pending home edits lock")
+    }
+
+    /// Whether this member's latest home edits lost the tie-break.
+    pub fn lost_home_edits(&self) -> bool {
+        let held = self.snapshots.borrow();
+        let in_force = held.roles().homes().map(|l| (l.version(), l.signer()));
+        PendingEdits::lost(&mut self.pending_homes(), in_force, self.key.public())
+    }
+
+    /// Signs with `make`, given what is held, and keeps the result, which
+    /// goes to every connected peer. Returns whether what is held changed:
+    /// it is then for the caller to save it.
+    pub fn sign(
+        &self,
+        make: impl FnOnce(&MapRoles, &SigningKey) -> Result<Vec<Snapshot>, SignError>,
+    ) -> Result<bool, SignError> {
+        let mut outcome = Ok(());
+        let changed = self.snapshots.send_if_modified(|held| {
+            let signed = match make(held.roles(), &self.key) {
+                Ok(signed) => signed,
+                Err(e) => {
+                    outcome = Err(e);
+                    return false;
+                }
+            };
+            let mut changed = false;
+            for snapshot in signed {
+                changed |= held.insert(snapshot);
+            }
+            changed
+        });
+        outcome.map(|()| changed)
     }
 
     /// A new map's record part, with `key` as this member's signing key.
@@ -238,7 +340,8 @@ impl Member {
         Some(self.roles_shared()?.snapshots.borrow().clone())
     }
 
-    /// The owner, managers and ACL in force. `None` without an owner key.
+    /// The owner, managers, ACL and signed homes in force. `None` without an
+    /// owner key.
     pub fn roles(&self) -> Option<MapRoles> {
         Some(self.roles_shared()?.snapshots.borrow().roles().clone())
     }
@@ -275,6 +378,7 @@ impl Member {
         if changed {
             self.saved_snapshots().await?;
             self.reapply_lost_edits().await?;
+            self.reapply_lost_home_edits().await?;
         }
         Ok(changed)
     }
@@ -314,17 +418,8 @@ impl Member {
             let version = next(roles.acls().map(Acl::version));
             let signed = Acl::sign(key, version, enabled, ids.into_iter().collect())?;
             let mut pending = shared.pending.lock().expect("pending edits lock");
-            let mut edits = match pending.take() {
-                // Built on this member's own latest: its edits still count.
-                Some(p)
-                    if in_force.is_some_and(|a| a.signer() == me && a.version() == p.version) =>
-                {
-                    p.edits
-                }
-                _ => Vec::new(),
-            };
-            edits.push(edit);
-            *pending = Some(PendingEdits { version, edits });
+            let in_force = in_force.map(|a| (a.version(), a.signer()));
+            PendingEdits::add(&mut pending, edit, version, in_force, me);
             Ok(vec![Snapshot::Acl(signed)])
         })
         .await
@@ -339,15 +434,9 @@ impl Member {
             return Ok(());
         };
         let me = shared.key.public();
-        let lost = |roles: &MapRoles, pending: &mut Option<PendingEdits>| {
-            let (Some(p), Some(in_force)) = (pending.as_ref(), roles.acl()) else {
-                return false;
-            };
-            if in_force.version() > p.version {
-                *pending = None;
-                return false;
-            }
-            in_force.version() == p.version && in_force.signer() != me
+        let lost = |roles: &MapRoles, pending: &mut Option<PendingEdits<AclEdit>>| {
+            let in_force = roles.acl().map(|a| (a.version(), a.signer()));
+            PendingEdits::lost(pending, in_force, me)
         };
         {
             let held = shared.snapshots.borrow();
@@ -433,16 +522,25 @@ impl Member {
     }
 
     /// Signs the list of managers, as the owner, one version above every
-    /// list held.
+    /// list held. If it leaves out the manager who signed the homes in
+    /// force, signs those homes again with it, so that they don't go back to
+    /// an older list.
     pub async fn sign_managers(&self, managers: Vec<SigningPublicKey>) -> Result<(), SignError> {
-        self.sign(|roles, key| {
-            if !roles.is_owner(key.public()) {
+        self.sign_with_homes(move |roles, key, homes| {
+            let me = key.public();
+            if !roles.is_owner(me) {
                 return Err(SignError::NotPermitted);
             }
             let version = next_managers_version(roles);
-            Ok(vec![Snapshot::Managers(ManagersList::sign(
-                key, version, managers,
-            )?)])
+            let list = ManagersList::sign(key, version, managers)?;
+            let voids_homes = roles
+                .homes()
+                .is_some_and(|l| l.signer() != me && !list.contains(l.signer()));
+            let mut signed = vec![Snapshot::Managers(list)];
+            if voids_homes && let Some(homes) = homes {
+                signed.push(Snapshot::Homes(roles.sign_homes(key, homes)?));
+            }
+            Ok(signed)
         })
         .await
     }
@@ -451,9 +549,11 @@ impl Member {
     /// the owner: signs the next link of the ownership chain. It carries
     /// this member's own managers list, signed first from the managers in
     /// force if it has none of its own, and the ACL in force, which stays in
-    /// force after the handover until a newer one supersedes it.
+    /// force after the handover until a newer one supersedes it. The homes
+    /// in force go with it in a snapshot of their own, and stay in force
+    /// until the new owner has signed them.
     pub async fn hand_over(&self, to: SigningPublicKey) -> Result<(), SignError> {
-        self.sign(|roles, key| {
+        self.sign_with_homes(move |roles, key, homes| {
             let me = key.public();
             if !roles.is_owner(me) {
                 return Err(SignError::NotPermitted);
@@ -471,9 +571,12 @@ impl Member {
             };
             let acl = roles.acl().cloned();
             let version = next(roles.handovers().map(Handover::version));
-            signed.push(Snapshot::Handover(Handover::sign(
-                key, version, to, list, acl,
-            )?));
+            let link = Handover::sign(key, version, to, list, acl)?;
+            let carried = homes.map(|homes| roles.sign_carried_homes(key, &link, homes));
+            signed.push(Snapshot::Handover(link));
+            if let Some(carried) = carried {
+                signed.push(Snapshot::CarriedHomes(carried?));
+            }
             Ok(signed)
         })
         .await
@@ -513,23 +616,7 @@ impl Member {
         make: impl FnOnce(&MapRoles, &SigningKey) -> Result<Vec<Snapshot>, SignError>,
     ) -> Result<(), SignError> {
         let shared = self.roles_shared().ok_or(SignError::NoOwnerKey)?;
-        let mut outcome = Ok(());
-        let changed = shared.snapshots.send_if_modified(|held| {
-            let signed = match make(held.roles(), &shared.key) {
-                Ok(signed) => signed,
-                Err(e) => {
-                    outcome = Err(e);
-                    return false;
-                }
-            };
-            let mut changed = false;
-            for snapshot in signed {
-                changed |= held.insert(snapshot);
-            }
-            changed
-        });
-        outcome?;
-        if !changed {
+        if !shared.sign(make)? {
             return Ok(());
         }
         self.saved_snapshots().await.map_err(SignError::Member)
@@ -561,7 +648,7 @@ impl Member {
     /// The snapshots changed: saves the latest in `map.json` and reports
     /// it. Each save takes what is held then, so a failed one is put right
     /// by the next.
-    async fn saved_snapshots(&self) -> Result<(), MemberError> {
+    pub(crate) async fn saved_snapshots(&self) -> Result<(), MemberError> {
         self.report(Status::RolesChanged);
         let member = self.clone();
         self.with_files(move |files| {

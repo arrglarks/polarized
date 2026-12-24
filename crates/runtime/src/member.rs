@@ -7,9 +7,9 @@ use std::time::SystemTime;
 
 use polarized_core::{
     AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
-    EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, Homes, ImportPlan, LastHome, LedTo,
-    Listings, MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope,
-    PeerSyncState, Removal, Removed, Repoint, ReportWritten, Retirement, RosterEntry, ScanGroup,
+    EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, ImportPlan, LedTo, Listings,
+    MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope, PeerSyncState,
+    Removal, Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup,
     SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses,
     SystemId, TargetClass, Timestamp, Unpinned, cascade_removal, merge, missing_cascade,
     parse_scan, should_map_jump, signature_cascade,
@@ -913,10 +913,6 @@ impl Member {
         self.edit(move |doc| doc.rename(name)).await
     }
 
-    pub async fn set_homes(&self, homes: Homes) -> Result<(), MemberError> {
-        self.edit(move |doc| doc.set_homes(&homes)).await
-    }
-
     /// Adds a system, or updates its label, notes and pin.
     pub async fn put_system(&self, system: System) -> Result<(), MemberError> {
         self.edit(move |doc| doc.put_system(&system)).await
@@ -985,39 +981,6 @@ impl Member {
         self.edit(move |doc| doc.map_jump(from, to, at, data))
             .await
             .map(Some)
-    }
-
-    /// Adds `system` to the end of the home list, first adding it to the map
-    /// if it isn't there (or restoring it if removed). Does nothing if it
-    /// is already a home.
-    pub async fn add_home(&self, system: SystemId, at: Timestamp) -> Result<(), MemberError> {
-        self.edit(move |doc| {
-            doc.add_system(system, at)?;
-            let homes = match read(doc)?.homes {
-                Some(mut homes) => {
-                    homes.add(system);
-                    homes
-                }
-                None => Homes::new(system),
-            };
-            doc.set_homes(&homes)
-        })
-        .await
-    }
-
-    /// Takes `system` off the home list. The system stays on the map. Does
-    /// nothing if it isn't a home, and refuses to remove the only home.
-    pub async fn remove_home(&self, system: SystemId) -> Result<Result<(), LastHome>, MemberError> {
-        self.edit(move |doc| {
-            let Some(mut homes) = read(doc)?.homes else {
-                return Ok(Ok(()));
-            };
-            if let Err(last) = homes.remove(system) {
-                return Ok(Err(last));
-            }
-            doc.set_homes(&homes).map(Ok)
-        })
-        .await
     }
 
     /// Pins `system`, first adding it to the map if it isn't there
@@ -1558,7 +1521,7 @@ impl Member {
         .await
     }
 
-    async fn edit<T: Send + 'static>(
+    pub(crate) async fn edit<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut MapDocument) -> Result<T, EditError> + Send + 'static,
     ) -> Result<T, MemberError> {
@@ -1921,14 +1884,16 @@ pub(crate) fn spawn(
         switches: Arc::new(Mutex::new(Switches::of(record))),
         net: net.clone(),
     };
-    let actor = Actor {
+    let mut actor = Actor {
         doc,
         files: Some(files),
         status,
         unsaved: false,
+        roles: net.roles.as_ref().map(RolesShared::subscribe),
         net,
         sessions: HashMap::new(),
     };
+    actor.take_signed_homes();
     (member, tokio::spawn(actor.run(rx)))
 }
 
@@ -1940,6 +1905,8 @@ struct Actor {
     /// A change failed to reach disk, so only a full snapshot will do.
     unsaved: bool,
     net: Arc<NetShared>,
+    /// In a map with an owner key, the signed snapshots, for the homes.
+    roles: Option<watch::Receiver<RoleSnapshots>>,
     sessions: HashMap<OnionAddr, Session>,
 }
 
@@ -1975,6 +1942,7 @@ impl Actor {
                 }
             };
             let Some(command) = command else { break };
+            self.follow_signed_homes();
             match command {
                 Command::Edit(job) => {
                     let before = self.doc.heads();
@@ -2037,6 +2005,24 @@ impl Actor {
 
     fn epoch(&self) -> Option<Epoch> {
         *self.net.epoch.borrow()
+    }
+
+    /// Before each command, so every read and edit uses the homes in force
+    /// then (ADR 0018).
+    fn follow_signed_homes(&mut self) {
+        let changed = self.roles.as_ref().map(|roles| roles.has_changed());
+        if let Some(Ok(true)) = changed {
+            self.take_signed_homes();
+        }
+    }
+
+    /// Gives the document the signed homes in force.
+    fn take_signed_homes(&mut self) {
+        if let Some(roles) = &mut self.roles {
+            let held = roles.borrow_and_update();
+            let homes = held.roles().homes().map(|list| list.homes().to_vec());
+            self.doc.set_signed_homes(homes);
+        }
     }
 
     async fn open_session(&mut self, start: SessionStart) -> SessionOutcome {
@@ -2115,6 +2101,7 @@ impl Actor {
             .await?;
         let _ = doc.save_incremental();
         self.doc = doc;
+        self.take_signed_homes();
         self.net.epoch.send_replace(Some(epoch));
         Ok(())
     }
