@@ -174,15 +174,23 @@ impl<S: Sink> Shared<S> {
         self.kill_settings().choice == KillsChoice::Off
     }
 
+    fn active_member(&self, model: &Model) -> Option<Member> {
+        self.installation.member(model.active?)
+    }
+
+    /// `model`'s active map as last read; `None` until it has arrived.
+    fn active_map<'m>(&self, model: &'m Model) -> Option<(Member, &'m MapState)> {
+        let state = model.maps.get(&model.active?)?;
+        Some((self.active_member(model)?, state))
+    }
+
     /// The `kills` topic for `model`'s active map.
     pub(super) fn kills_topic(&self, model: &Model) -> topic::Kills {
-        let member = model.active.and_then(|id| self.installation.member(id));
-        let state = model.active.and_then(|id| model.maps.get(&id));
         topic::Kills {
             map_id: model.active.map(UiMapId::from),
             feed: self.kill_feed(model),
-            systems: match (member, state) {
-                (Some(member), Some(state)) if !self.kills_off() => {
+            systems: match self.active_map(model) {
+                Some((member, state)) if !self.kills_off() => {
                     systems_kills(&member.kills().borrow(), state, model.kills_at)
                 }
                 // Left, not arrived yet, or switched off.
@@ -221,9 +229,7 @@ impl<S: Sink> Shared<S> {
     /// warnings.
     fn nearby_kills(&self, model: &Model) -> Vec<Nearby> {
         let settings = self.kill_settings();
-        let member = model.active.and_then(|id| self.installation.member(id));
-        let state = model.active.and_then(|id| model.maps.get(&id));
-        let (Some(member), Some(state), Some(now)) = (member, state, model.kills_at) else {
+        let (Some((member, state)), Some(now)) = (self.active_map(model), model.kills_at) else {
             return Vec::new();
         };
         if settings.choice != KillsChoice::ShowAndWarn {
@@ -262,8 +268,7 @@ impl<S: Sink> Shared<S> {
 
     /// How `model`'s active map gets its kills.
     fn kill_feed(&self, model: &Model) -> topic::KillFeed {
-        let member = model.active.and_then(|id| self.installation.member(id));
-        let state = match member {
+        let state = match self.active_member(model) {
             None => KillFeedState::NoMap,
             Some(_) if self.kills_off() => KillFeedState::Off,
             Some(member) => self.kill_feed_state(&member, model.kills_at),
