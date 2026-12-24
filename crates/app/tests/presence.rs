@@ -3,16 +3,15 @@
 
 mod common;
 
-use std::any::Any;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::sso_login;
+use common::{Recorder, sso_login};
+use polarized_app::Shell;
 use polarized_app::topic::{
     self, CharacterId, FollowedCharacter, Notice, PresenceEntry, UiMapId, UtcMillis,
 };
-use polarized_app::{Shell, Sink, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 
 const ARR: u64 = 2112625428;
@@ -22,42 +21,6 @@ const J123555: u32 = 31000709;
 const J105443: u32 = 31000007;
 
 const SCAN: &str = "ABC-123\tCosmic Signature\tWormhole\tUnstable Wormhole\t100.0%\t4.21 AU\n";
-
-/// A push: when it arrived, its event name and the event.
-type Push = (Instant, &'static str, Box<dyn Any + Send>);
-
-/// Records every push, in order, with when it arrived.
-#[derive(Default)]
-struct Recorder(Mutex<Vec<Push>>);
-
-impl Sink for Recorder {
-    fn emit<E: UiEvent>(&self, event: &E) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((Instant::now(), E::NAME, Box::new(event.clone())));
-    }
-}
-
-impl Recorder {
-    fn timed<E: UiEvent>(&self) -> Vec<(Instant, E)> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, name, _)| *name == E::NAME)
-            .map(|(at, _, value)| (*at, value.downcast_ref::<E>().unwrap().clone()))
-            .collect()
-    }
-
-    fn all<E: UiEvent>(&self) -> Vec<E> {
-        self.timed().into_iter().map(|(_, e)| e).collect()
-    }
-
-    fn last<E: UiEvent>(&self) -> Option<E> {
-        self.all::<E>().pop()
-    }
-}
 
 struct Setup {
     sso: FakeSso,

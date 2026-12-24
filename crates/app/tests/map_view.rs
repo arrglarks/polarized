@@ -380,7 +380,7 @@ async fn an_edit_is_pushed_at_once() {
 }
 
 #[tokio::test]
-async fn a_burst_of_edits_is_combined_into_at_most_two_pushes() {
+async fn a_burst_of_edits_is_combined_into_pushes_a_window_apart() {
     let tmp = tempfile::tempdir().unwrap();
     let shell = Shell::open_with(
         tmp.path(),
@@ -413,11 +413,16 @@ async fn a_burst_of_edits_is_combined_into_at_most_two_pushes() {
     .await;
     tokio::time::sleep(Duration::from_millis(1100)).await;
 
-    let pushes = shell.sink().all::<ActiveMapView>();
-    assert!(pushes.len() <= 2, "{} pushes", pushes.len());
+    // Not how many: a slow machine takes longer over the burst, and may
+    // then push more often.
+    let pushes = shell.sink().timed::<ActiveMapView>();
+    for pair in pushes.windows(2) {
+        let gap = pair[1].0 - pair[0].0;
+        assert!(gap >= Duration::from_millis(950), "pushed {gap:?} apart");
+    }
     assert_eq!(
-        pushes.last().unwrap(),
-        &shell.get_active_map_view().await.unwrap()
+        pushes.last().unwrap().1,
+        shell.get_active_map_view().await.unwrap()
     );
     shell.shutdown().await;
 }
