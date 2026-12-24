@@ -4,6 +4,7 @@
 // member. Unfolding is this viewer's own, like pan and zoom: it lives here,
 // per map, for as long as the window is open, and nothing is written.
 import type { DeadEnds, MapId, MapView } from "./bindings";
+import { groupNodeId } from "./flow";
 
 /** What the map shows with every hub's dead ends folded but those of `unfolded`. */
 export interface Folded {
@@ -30,6 +31,16 @@ export function folded(view: MapView, unfolded: ReadonlySet<number>): Folded {
     groups,
     unfolded: open,
   };
+}
+
+/**
+ * The Svelte Flow node ID of the card `system` is on: its own, or the one
+ * its hub's dead ends are folded into. `null` if it isn't on the map.
+ */
+export function cardOf({ view, groups }: Folded, system: number): string | null {
+  if (view.systems.some((s) => s.id === system)) return String(system);
+  const group = groups.find((g) => g.systems.includes(system));
+  return group ? groupNodeId(group.hub) : null;
 }
 
 /** A group's count per class, `2 HS · 1 NS`, leaving out classes it has none of. */

@@ -2,8 +2,9 @@
   // The kill warnings of the active map (spec #382 §8.4), in the map area's
   // stack of notifications: one notice per system, the nearest first. Rust
   // says which there are and keeps them current; how old a kill is counts up
-  // here. × dismisses a system until it would alert again, which is Rust's
-  // to decide too.
+  // here. The jump count and the system's name centre the map on it. ×
+  // dismisses a system until it would alert again, which is Rust's to decide
+  // too.
   import { untrack } from "svelte";
   import { commands, type KillWarning } from "./bindings";
   import ClassTag from "./ClassTag.svelte";
@@ -13,9 +14,12 @@
 
   let {
     warnings,
+    onCentre,
     onError,
   }: {
     warnings: KillWarning[];
+    /** Centres the map on a system, without selecting it. */
+    onCentre: (system: number) => void;
     onError: (e: unknown) => void;
   } = $props();
 
@@ -95,11 +99,17 @@
   <ul class="warnings" aria-label="Kills nearby" bind:this={list}>
     {#each warnings as warning (warning.system_id)}
       {@const { jumps, latest, count } = warning}
+      {@const centre = {
+        title: `Centre on ${warning.system_name}`,
+        onclick: () => onCentre(warning.system_id),
+      }}
       <li class:near={jumps <= 1} data-system={warning.system_id}>
-        <span class="jumps"><b>{jumps}</b> <span>{jumps === 1 ? "jump" : "jumps"}</span></span>
+        <button class="jumps" {...centre}
+          ><b>{jumps}</b> <span>{jumps === 1 ? "jump" : "jumps"}</span></button
+        >
         <div class="what">
           <div>
-            <b class="name">{warning.system_name}</b>
+            <button class="link name" {...centre}>{warning.system_name}</button>
             <ClassTag cls={warning.class} />
             <span class="muted">from {warning.character}</span>
           </div>
@@ -158,10 +168,19 @@
     align-content: center;
     justify-items: center;
     width: 3.4rem;
-    padding-block: 0.4rem;
+    padding: 0.4rem 0;
+    border: none;
+    border-radius: 0;
     background: var(--distance);
     color: var(--accent-text);
     line-height: 1.05;
+  }
+
+  /* The notice would cut off a ring around it, and on its colour the usual
+     one hardly shows. */
+  .jumps:focus-visible {
+    outline-color: var(--accent-text);
+    outline-offset: -4px;
   }
 
   .jumps b {
@@ -170,6 +189,10 @@
 
   .jumps span {
     font-size: 0.7rem;
+  }
+
+  .name {
+    font-weight: 700;
   }
 
   .what {

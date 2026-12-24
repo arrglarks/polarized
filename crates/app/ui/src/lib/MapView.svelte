@@ -42,7 +42,7 @@
     type UnknownNode,
     unknownNodeId,
   } from "./flow";
-  import { folded, unfoldedHubs } from "./folding";
+  import { cardOf, folded, unfoldedHubs } from "./folding";
   import { centreTarget } from "./follow";
   import GroupCard from "./GroupCard.svelte";
   import GroupPathLine from "./GroupPath.svelte";
@@ -139,6 +139,27 @@
   function cardElement(id: string): HTMLElement | null {
     return document.querySelector<HTMLElement>(
       `#${CANVAS_ID} .svelte-flow__node[data-id="${CSS.escape(id)}"]`,
+    );
+  }
+
+  let centreButton = $state<CentreButton>();
+
+  /**
+   * Centres the map on `system`'s card, or the one it is folded into, and
+   * rings that. The selected system stays, as pastes go to it (spec #382
+   * §8.4).
+   */
+  function centreOnSystem(system: number) {
+    const id = cardOf(fold, system);
+    if (id === null) return;
+    centreButton?.centreOn(id);
+    cardElement(id)?.animate(
+      [
+        { boxShadow: "0 0 0 3px var(--danger)", borderRadius: "8px" },
+        { boxShadow: "0 0 0 14px transparent", borderRadius: "14px" },
+      ],
+      // Once the pan is nearly there.
+      { duration: 900, iterations: 2, delay: 250 },
     );
   }
 
@@ -526,7 +547,7 @@
     >
       <div class="stack">
         <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
-        <KillWarnings warnings={killWarnings} {onError} />
+        <KillWarnings warnings={killWarnings} onCentre={centreOnSystem} {onError} />
         <Notices />
         <UndoToast mapId={view.map_id} {onError} />
       </div>
@@ -576,7 +597,10 @@
         >
           <Background gap={24} />
           <Controls showLock={false} fitViewOptions={FIT_VIEW} position={controlsCorner}>
-            <CentreButton target={centreTarget(view.followed, nodes)} />
+            <CentreButton
+              target={centreTarget(view.followed, nodes)}
+              bind:this={centreButton}
+            />
           </Controls>
         </SvelteFlow>
       {/key}

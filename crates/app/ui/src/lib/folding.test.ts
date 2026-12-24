@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ConnectionLine, DeadEnds, MapView, SystemCard } from "./bindings";
-import { countsText, folded, Unfolded } from "./folding";
+import { cardOf, countsText, folded, Unfolded } from "./folding";
 
 const HOME = 31000709;
 const A = 31000007;
@@ -129,6 +129,22 @@ describe("folded", () => {
   test("a map without dead ends is left as it is", () => {
     const plain = { ...view, dead_ends: [] };
     expect(folded(plain, new Set()).view).toBe(plain);
+  });
+});
+
+describe("cardOf", () => {
+  test("a system has its own card", () => {
+    expect(cardOf(folded(view, new Set()), A)).toBe(String(A));
+  });
+
+  test("a folded dead end is on its hub's folded card, until it is unfolded", () => {
+    expect(cardOf(folded(view, new Set()), LS2)).toBe(`group:${TURNUR}`);
+    expect(cardOf(folded(view, new Set([THERA])), LS)).toBe(String(LS));
+    expect(cardOf(folded(view, new Set([THERA])), LS2)).toBe(`group:${TURNUR}`);
+  });
+
+  test("a system that isn't on the map has none", () => {
+    expect(cardOf(folded(view, new Set()), 30000142)).toBeNull();
   });
 });
 
