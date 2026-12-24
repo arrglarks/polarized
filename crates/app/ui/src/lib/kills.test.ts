@@ -12,6 +12,7 @@ const HEK = 30002053;
 
 const topic: Kills = {
   map_id: "a",
+  feed: { state: { kind: "Reading", latest_at: NOW }, danger: false },
   systems: [
     { system_id: JITA, count: 3, latest_at: NOW - 40 * MINUTE },
     { system_id: AMARR, count: 2, latest_at: NOW - 5 * MINUTE },

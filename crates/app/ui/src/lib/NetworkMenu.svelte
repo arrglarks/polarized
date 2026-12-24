@@ -1,8 +1,9 @@
 <script lang="ts">
-  // The top bar's Network menu (#265): Tor, the active map's peers and
-  // EVE-Scout's feed, as status only, but for the link to EVE-Scout. Its
-  // button shows the one that matters most (`networkStatus`), with a badge
-  // while the feed the map imports isn't reached. A gated map's peers also
+  // The top bar's Network menu (#265): Tor, the active map's peers,
+  // EVE-Scout's feed and zKillboard's (#500), as status only, but for the
+  // links to both. Its button shows the one that matters most
+  // (`networkStatus`), with a badge while a feed the map takes isn't
+  // reached (`feedsBadge`). A gated map's peers also
   // show its access policy, who this member is shown as, and each peer's
   // gate characters as this member last checked them (ADR 0014), and, for a
   // map with an owner key, its owner, managers and ACL, which the owner and
@@ -20,6 +21,7 @@
     type ActiveMapPeers,
     type EveScoutFeed,
     type EveScoutImport,
+    type Kills,
     type MapEntry,
     type TorState,
   } from "./bindings";
@@ -50,6 +52,13 @@
     torText,
   } from "./sharing";
   import { subscribe } from "./topic";
+  import {
+    feedsBadge,
+    killFeedHelp,
+    killFeedText,
+    openZkillboard,
+    ZKILLBOARD_WEBSITE,
+  } from "./zkillboard";
 
   let {
     tor,
@@ -68,14 +77,16 @@
   } = $props();
 
   let peers = $state.raw<ActiveMapPeers | null>(null);
+  let kills = $state.raw<Kills | null>(null);
 
   const current = $derived(map && peers?.map_id === map.map_id ? peers : null);
   const list = $derived(current?.peers ?? []);
   const gate = $derived(current?.gate ?? null);
   const ownership = $derived(current?.ownership ?? null);
   const status = $derived(networkStatus(tor, map));
-  // Only a map known to import the feed is worth a badge for it.
-  const badge = $derived(eveScoutDanger(feed, eveScoutImport?.on ?? false));
+  const killFeed = $derived(kills?.feed ?? null);
+  // Only a map known to import EVE-Scout's feed is worth a badge for it.
+  const badge = $derived(feedsBadge(eveScoutDanger(feed, eveScoutImport?.on ?? false), killFeed));
   const importOn = $derived(eveScoutImport?.on ?? true);
 
   onMount(() => {
@@ -85,9 +96,11 @@
       (v) => (peers = v),
       onError,
     );
+    const stopKills = subscribe(events.kills, commands.getKills, (v) => (kills = v), onError);
     const stopClock = useClock();
     return () => {
       stop();
+      stopKills();
       stopClock();
     };
   });
@@ -95,10 +108,10 @@
 
 <DisclosureMenu>
   {#snippet toggle(attrs)}
-    <button {...attrs} class="network" class:trouble={status.trouble} title="Tor, peers and EVE-Scout">
+    <button {...attrs} class="network" class:trouble={status.trouble} title="Tor, peers, EVE-Scout and zKillboard">
       <span class="visually-hidden">Network:</span>
       {#if status.gated}<span role="img" aria-label="Gated map" title="Gated map">🔒</span>{/if}
-      {status.text}{#if badge}<span class="badge" role="img" aria-label="EVE-Scout not reached">!</span>{/if}
+      {status.text}{#if badge}<span class="badge" role="img" aria-label={badge}>!</span>{/if}
     </button>
   {/snippet}
   {#snippet children()}
@@ -188,6 +201,17 @@
           <a href={EVE_SCOUT_WEBSITE} onclick={(e) => openEveScout(e, onError)}>Open eve-scout.com</a>
         </p>
       </section>
+      {#if killFeed}
+        {@const help = killFeedHelp(killFeed.state, clock.now)}
+        <section class="zkillboard" data-kind={killFeed.state.kind} aria-label="zKillboard">
+          <h2>zKillboard</h2>
+          <p class:trouble={killFeed.danger}>{killFeedText(killFeed.state, clock.now)}</p>
+          {#if help}<p class="muted">{help}</p>{/if}
+          <p>
+            <a href={ZKILLBOARD_WEBSITE} onclick={(e) => openZkillboard(e, onError)}>Open zkillboard.com</a>
+          </p>
+        </section>
+      {/if}
     </MenuPanel>
   {/snippet}
 </DisclosureMenu>

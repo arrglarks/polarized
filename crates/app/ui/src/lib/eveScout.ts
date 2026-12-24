@@ -91,7 +91,8 @@ export function eveScoutHelp(state: EveScoutState, importOn = true): string {
   }
 }
 
-function failureText(failure: FeedFailure): string {
+/** Why a request to a feed failed, EVE-Scout's or zKillboard's. */
+export function failureText(failure: FeedFailure): string {
   switch (failure.kind) {
     case "TimedOut":
       return "timed out";
