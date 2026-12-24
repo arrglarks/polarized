@@ -82,8 +82,10 @@ pub enum KillsChoice {
     /// It never contacts zKillboard and shows none. It still passes on what
     /// other members send.
     Off,
-    /// It shows them on the map.
+    /// It shows them on the map, and never warns.
     Show,
+    /// It shows them, and warns of a kill near a character.
+    ShowAndWarn,
 }
 
 /// What it is until the user chooses, which the settings decide.
@@ -99,6 +101,7 @@ impl From<polarized_runtime::KillsChoice> for KillsChoice {
         match choice {
             Runtime::Off => Self::Off,
             Runtime::Show => Self::Show,
+            Runtime::ShowAndWarn => Self::ShowAndWarn,
         }
     }
 }
@@ -108,6 +111,7 @@ impl From<KillsChoice> for polarized_runtime::KillsChoice {
         match choice {
             KillsChoice::Off => Self::Off,
             KillsChoice::Show => Self::Show,
+            KillsChoice::ShowAndWarn => Self::ShowAndWarn,
         }
     }
 }
