@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { remote } from "webdriverio";
 import { FakeGitHub } from "./github.js";
+import { FakeZkillboard } from "./zkillboard.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../..");
@@ -216,9 +217,11 @@ export class Harness {
    * `recheckAfter` (seconds) makes gated maps re-check that often instead
    * of hourly. `release` publishes a release with that tag on a fake GitHub,
    * `harness.github`, which the app then checks for new versions as it
-   * starts; without it the check reaches nothing.
+   * starts; without it the check reaches nothing. `zkillboard`, a
+   * `FakeZkillboard` that apps can share, is where the app reads kills;
+   * without it the feed isn't reached. The caller stops it.
    */
-  static async start(name, network = null, { recheckAfter = null, release = null } = {}) {
+  static async start(name, network = null, { recheckAfter = null, release = null, zkillboard = null } = {}) {
     const dataDir = mkdtempSync(join(tmpdir(), "polarized-e2e-"));
     const ownNetwork = network === null;
     network ??= mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
@@ -244,6 +247,7 @@ export class Harness {
     }
     const harness = new Harness(name, dataDir, eve, driver, port, network, ownNetwork, recheckAfter);
     if (release !== null) harness.github = await FakeGitHub.start(release);
+    harness.zkillboard = zkillboard;
     harness.opened = opened;
     harness.recorder = recorder;
     return harness;
@@ -262,6 +266,7 @@ export class Harness {
     this.shots = 0;
     this.clipboard = null;
     this.github = null;
+    this.zkillboard = null;
   }
 
   /** Starts the app and waits for its first screen. */
@@ -284,6 +289,7 @@ export class Harness {
             this.network,
             ...(this.recheckAfter === null ? [] : ["--e2e-recheck-after", String(this.recheckAfter)]),
             ...(this.github === null ? [] : ["--e2e-github", this.github.url]),
+            ...(this.zkillboard === null ? [] : ["--e2e-zkillboard", this.zkillboard.url]),
           ],
         },
       },
@@ -401,21 +407,34 @@ export class Harness {
 }
 
 /**
+ * A test's `options` as `Harness.start` takes them: `kills: true` starts a
+ * fake zKillboard, one for all the test's apps, as `harness.zkillboard`.
+ */
+async function withFakes({ kills = false, ...options }) {
+  return kills ? { ...options, zkillboard: await FakeZkillboard.start() } : options;
+}
+
+/**
  * A test against its own fresh app: `body` gets the opened harness.
  * Everything is stopped afterwards; a failure leaves a screenshot.
- * `options` are `Harness.start`'s.
+ * `options` are `Harness.start`'s, or `kills: true` for a fake zKillboard.
  */
 export function appTest(title, name, body, options = {}) {
   test(title, async () => {
-    const harness = await Harness.start(name, null, options);
+    const startOptions = await withFakes(options);
     try {
-      await harness.open();
-      await body(harness, harness.browser);
-    } catch (e) {
-      await harness.shot("failed").catch(() => {});
-      throw e;
+      const harness = await Harness.start(name, null, startOptions);
+      try {
+        await harness.open();
+        await body(harness, harness.browser);
+      } catch (e) {
+        await harness.shot("failed").catch(() => {});
+        throw e;
+      } finally {
+        await harness.stop();
+      }
     } finally {
-      await harness.stop();
+      startOptions.zkillboard?.stop();
     }
   });
 }
@@ -423,7 +442,8 @@ export function appTest(title, name, body, options = {}) {
 /**
  * A test with two fresh apps, A and B, on one test network: `body` gets both
  * opened harnesses. Everything is stopped afterwards; a failure leaves a
- * screenshot of each. `options` are `Harness.start`'s, for both apps.
+ * screenshot of each. `options` are as for `appTest`, for both apps, which
+ * share the fake zKillboard.
  */
 export function sharedTest(title, name, body, options = {}) {
   appsTest(["a", "b"], title, name, body, options);
@@ -438,16 +458,20 @@ export function sharedTest3(title, name, body, options = {}) {
 function appsTest(apps, title, name, body, options) {
   test(title, async () => {
     const network = mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
-    const started = [];
+    const startOptions = await withFakes(options);
+    const harnesses = [];
     try {
-      for (const app of apps) started.push(await Harness.start(`${name}-${app}`, network, options));
-      for (const harness of started) await harness.open();
-      await body(...started);
+      for (const app of apps) {
+        harnesses.push(await Harness.start(`${name}-${app}`, network, startOptions));
+      }
+      for (const harness of harnesses) await harness.open();
+      await body(...harnesses);
     } catch (e) {
-      for (const harness of started) await harness.shot("failed").catch(() => {});
+      for (const harness of harnesses) await harness.shot("failed").catch(() => {});
       throw e;
     } finally {
-      for (const harness of started) await harness.stop();
+      for (const harness of harnesses) await harness.stop();
+      startOptions.zkillboard?.stop();
       rmSync(network, { recursive: true, force: true });
     }
   });
