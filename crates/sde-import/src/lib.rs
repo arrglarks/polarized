@@ -57,8 +57,22 @@ pub struct Wanderer<'a> {
 const WORMHOLE_GROUP: u32 = 988;
 /// The SDE's group of system effect beacons.
 const EFFECT_BEACON_GROUP: u32 = 920;
-/// The SDE's ship category: every group in it is a kind of ship.
-const SHIP_CATEGORY: u32 = 6;
+/// The SDE's categories whose types can be a kill's victim, as found in EVE
+/// Ref's archived killmails from 2012 to 2026. Infantry (DUST 514) is left
+/// out: that game closed in 2016. A category is taken whole, unpublished
+/// types too, since customs offices are unpublished.
+const KILLABLE_CATEGORIES: [u32; 8] = [
+    6,  // Ship, capsules included
+    18, // Drone: Excavators
+    22, // Deployable
+    23, // Starbase: control towers and their modules
+    40, // Sovereignty Structures
+    46, // Orbitals: customs offices and skyhooks
+    65, // Structure
+    87, // Fighter
+];
+/// The one group of NPCs that leaves killmails: `♦ Dreadnought`.
+const NPC_DREADNOUGHT_GROUP: u32 = 1880;
 const ATTR_TARGET_CLASS: u32 = 1381;
 const ATTR_LIFETIME_MINUTES: u32 = 1382;
 const ATTR_MAX_MASS: u32 = 1383;
@@ -115,22 +129,22 @@ pub fn generate(sde_dir: &Path, wanderer: &Wanderer) -> Result<Generated, Error>
         .next()
         .ok_or_else(|| Error("_sde.jsonl is empty".into()))?;
 
-    let ship_groups: BTreeSet<u32> = read_table::<GroupRow>(sde_dir, "groups")?
+    let killable_groups: BTreeSet<u32> = read_table::<GroupRow>(sde_dir, "groups")?
         .into_iter()
-        .filter(|g| g.category == SHIP_CATEGORY)
+        .filter(|g| KILLABLE_CATEGORIES.contains(&g.category) || g.id == NPC_DREADNOUGHT_GROUP)
         .map(|g| g.id)
         .collect();
-    // Only wormholes, effect beacons and ships are needed from the big types
-    // table.
+    // Only wormholes, effect beacons and what can die are needed from the big
+    // types table.
     let mut types = Vec::new();
-    let mut ships = BTreeMap::new();
+    let mut killable = BTreeMap::new();
     for_each_row::<TypeRow>(sde_dir, "types", |row| {
         if row.group == Some(WORMHOLE_GROUP) || row.group == Some(EFFECT_BEACON_GROUP) {
             types.push(row);
         } else if let (Some(group), Some(name)) = (row.group, &row.name)
-            && ship_groups.contains(&group)
+            && killable_groups.contains(&group)
         {
-            ships.insert(row.id, clean(&name.en)?.to_owned());
+            killable.insert(row.id, clean(&name.en)?.to_owned());
         }
         Ok(())
     })?;
@@ -210,7 +224,7 @@ pub fn generate(sde_dir: &Path, wanderer: &Wanderer) -> Result<Generated, Error>
         .unwrap();
     }
 
-    for (id, name) in &ships {
+    for (id, name) in &killable {
         writeln!(out, "t\t{id}\t{name}").unwrap();
     }
 

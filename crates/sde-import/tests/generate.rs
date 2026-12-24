@@ -214,13 +214,39 @@ fn tripwire_disagreements_are_listed() {
 }
 
 #[test]
-fn ship_types_are_every_type_in_the_ship_category() {
+fn types_in_every_category_that_can_die_have_names() {
     let sde = generated();
-    assert_eq!(sde.ship_type_name(587), Some("Rifter"));
-    assert_eq!(sde.ship_type_name(670), Some("Capsule"));
-    // Not ships: a character type and a mineral.
-    assert_eq!(sde.ship_type_name(3532), None);
-    assert_eq!(sde.ship_type_name(34), None);
+    for (id, name) in [
+        (587, "Rifter"),
+        (670, "Capsule"),
+        (41030, "'Excavator' Mining Drone"),
+        (33475, "Mobile Tractor Unit"),
+        (16213, "Caldari Control Tower"),
+        (32458, "Sovereignty Hub"),
+        // Unpublished, but it dies all the same.
+        (2233, "Customs Office"),
+        (35832, "Astrahus"),
+        (23055, "Templar I"),
+    ] {
+        assert_eq!(sde.type_name(id), Some(name));
+    }
+}
+
+#[test]
+fn of_the_npc_ships_only_dreadnoughts_have_names() {
+    let sde = generated();
+    assert_eq!(sde.type_name(45470), Some("♦ Chemosh"));
+    // An NPC battleship leaves no killmail.
+    assert_eq!(sde.type_name(43561), None);
+}
+
+#[test]
+fn types_that_cannot_die_have_no_names() {
+    let sde = generated();
+    // A character type, a mineral, a structure's module and an unknown ID.
+    for id in [3532, 34, 35894, 999_999] {
+        assert_eq!(sde.type_name(id), None, "{id}");
+    }
 }
 
 #[test]
