@@ -8,10 +8,11 @@
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), gated maps' policy picker and invite preview
 //! (`gate`), names from ESI for the Network menu (`names`), ESI polling and the `presence` topic
-//! (`presence`), EVE-Scout's feed (`eve_scout`), zKillboard's kills (`kills`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
+//! (`presence`), EVE-Scout's feed (`eve_scout`), zKillboard's kills (`kills`), the alerts for kill warnings (`alerts`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`), and the check for new versions (`updates`).
 
 mod acl;
+mod alerts;
 mod changes;
 mod characters;
 mod edits;
@@ -29,6 +30,7 @@ mod sharing;
 mod undo;
 mod updates;
 
+pub use alerts::ALERT_WINDOW;
 pub use sharing::{INVITE_TIMEOUT, Network};
 
 /// What [`Shell::open_with`] can change from [`Shell::open`].
@@ -220,6 +222,8 @@ struct Shared<S> {
     esi_names: Mutex<names::EsiNames>,
     /// Wakes the name resolver: a topic is waiting for names.
     names_wanted: Notify,
+    /// Wakes what raises alerts: a system alerted.
+    alerts_wanted: Notify,
 }
 
 #[derive(Debug, Default)]
@@ -266,6 +270,9 @@ struct Model {
     pushed_kills: Option<topic::Kills>,
     /// Which kills have warned and which systems alerted, on any map.
     kill_warnings: KillWarnings,
+    /// The systems that alerted since the last sound and desktop
+    /// notification, by ID (see [`alerts`]).
+    alerting: BTreeMap<u32, topic::KillWarning>,
     /// The dead ends of the view last built, to tell when presence changes
     /// which of them have cards of their own (#400).
     folding: Option<Folding>,
@@ -431,6 +438,7 @@ impl Model {
             kills_at: _,
             pushed_kills: _,
             kill_warnings: _,
+            alerting: _,
             folding,
             homes_shown,
             offers,
@@ -552,6 +560,7 @@ impl<S: Sink> Shell<S> {
             clipboard_seen: Mutex::default(),
             esi_names: Mutex::default(),
             names_wanted: Notify::new(),
+            alerts_wanted: Notify::new(),
         });
         {
             let mut model = shared.model();

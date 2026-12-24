@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 use tauri::{Manager, RunEvent, WindowEvent};
 
 mod about;
+mod alerts;
 mod args;
 mod clipboard;
 mod commands;
@@ -50,13 +51,14 @@ mod map_view;
 mod shell;
 pub mod topic;
 
+pub use alerts::{Alerter, DesktopNotification};
 pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
 pub use polarized_gate::EsiAffiliations;
 pub use polarized_net_arti::TorStatus;
 pub use shell::{
-    COMBINE_WINDOW, INVITE_TIMEOUT, Login, Network, OpenOptions, POLL_TICK, PRESENCE_INTERVAL,
-    Shell, Sink, UiEvent,
+    ALERT_WINDOW, COMBINE_WINDOW, INVITE_TIMEOUT, Login, Network, OpenOptions, POLL_TICK,
+    PRESENCE_INTERVAL, Shell, Sink, UiEvent,
 };
 
 /// Every command and event the UI can use.
@@ -85,6 +87,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_update_check,
             commands::set_kills,
             commands::set_warning_range,
+            commands::set_kill_sound,
+            commands::set_kill_notification,
             commands::dismiss_new_version,
             commands::open_release,
             commands::get_about,

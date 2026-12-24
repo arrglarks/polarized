@@ -104,6 +104,8 @@ fn settings_with_the_removed_eol_threshold_still_open_and_ignore_it() {
             dismissed_version: None,
             kills: None,
             kill_warning_range: None,
+            kill_sound_off: false,
+            kill_notification_off: false,
         }
     );
 }

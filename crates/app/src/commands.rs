@@ -186,6 +186,20 @@ pub async fn set_warning_range(shell: AppShell<'_>, jumps: u32) -> Result<(), Co
     shell.set_warning_range(jumps).await
 }
 
+/// Switches the sound of a kill warning on or off.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_kill_sound(shell: AppShell<'_>, on: bool) -> Result<(), CommandError> {
+    shell.set_kill_sound(on).await
+}
+
+/// Switches the desktop notification for a kill warning on or off.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_kill_notification(shell: AppShell<'_>, on: bool) -> Result<(), CommandError> {
+    shell.set_kill_notification(on).await
+}
+
 /// Never announces `version` of Polarized, or one before it, again.
 #[tauri::command]
 #[specta::specta]

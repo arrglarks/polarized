@@ -2,19 +2,21 @@
 //! characters on the active map, in the `kills` topic. Whole shells against
 //! a fake zKillboard and a fake EVE, in a time of the test's own. The rules
 //! for alerting are tested one by one in `kill_warnings.rs`; here only
-//! dismissing shows them.
+//! dismissing shows them, and the sounds and desktop notifications (#508),
+//! which a recorder takes.
 
 mod common;
 
 use std::cell::Cell;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use common::{Recorder, eventually, sso_login};
 use polarized_app::topic::{
     CharacterId, Installation, Isk, KillLine, KillWarning, KillmailId, Kills, KillsChoice, UiMapId,
 };
-use polarized_app::{ErrorKind, OpenOptions, Shell};
+use polarized_app::{Alerter, DesktopNotification, ErrorKind, OpenOptions, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_zkillboard::fake::{FIRST_NUMBER, FakeKill, FakeZkillboard};
 
@@ -498,5 +500,243 @@ async fn warnings_and_their_range_are_settings_that_survive_a_restart() {
     let settings = shell.get_installation().kills;
     assert_eq!(settings.choice, KillsChoice::Show);
     assert_eq!(settings.warning_range, 1);
+    shell.shutdown().await;
+}
+
+/// Records what would have been played and sent, and says whether the
+/// window has focus.
+#[derive(Clone, Default)]
+struct FakeAlerter(Arc<Alerts>);
+
+#[derive(Default)]
+struct Alerts {
+    focused: AtomicBool,
+    /// What is wrong with the sound and with the notifications.
+    faults: Mutex<(Fault, Fault)>,
+    sounds: Mutex<u32>,
+    notifications: Mutex<Vec<(String, String)>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Fault {
+    #[default]
+    None,
+    Fails,
+    Hangs,
+}
+
+impl Fault {
+    fn strike(self) -> Result<(), String> {
+        match self {
+            Fault::None => Ok(()),
+            Fault::Fails => Err("it failed, as the test asked".into()),
+            Fault::Hangs => loop {
+                std::thread::park();
+            },
+        }
+    }
+}
+
+impl Alerter for FakeAlerter {
+    fn window_has_focus(&self) -> bool {
+        self.0.focused.load(Ordering::SeqCst)
+    }
+
+    fn play_sound(&self) -> Result<(), String> {
+        *self.0.sounds.lock().unwrap() += 1;
+        let (fault, _) = *self.0.faults.lock().unwrap();
+        fault.strike()
+    }
+
+    fn notify(&self, notification: &DesktopNotification) -> Result<(), String> {
+        let DesktopNotification { title, body } = notification.clone();
+        self.0.notifications.lock().unwrap().push((title, body));
+        let (_, fault) = *self.0.faults.lock().unwrap();
+        fault.strike()
+    }
+}
+
+impl FakeAlerter {
+    /// The window gains or loses focus.
+    fn focus(&self, focused: bool) {
+        self.0.focused.store(focused, Ordering::SeqCst);
+    }
+
+    /// Waits until `sounds` have been played and exactly `notifications`
+    /// were sent, since the start.
+    async fn raised(&self, sounds: u32, notifications: &[(&str, &str)]) {
+        let expected: Vec<(String, String)> = notifications
+            .iter()
+            .map(|(title, body)| (title.to_string(), body.to_string()))
+            .collect();
+        eventually(&format!("{sounds} sounds and {expected:?}"), || async {
+            let played = *self.0.sounds.lock().unwrap();
+            let sent = self.0.notifications.lock().unwrap();
+            (played == sounds && *sent == expected).then_some(())
+        })
+        .await;
+    }
+}
+
+/// How long the tests combine alerts for, where that isn't the point.
+const AT_ONCE: Duration = Duration::from_millis(1);
+
+#[tokio::test]
+async fn a_system_that_alerts_gives_one_sound_and_one_notification() {
+    let setup = Setup::new().await;
+    let (shell, _) = setup.with_arr().await;
+    let alerter = FakeAlerter::default();
+    shell.start_alerts_combining(alerter.clone(), AT_ONCE);
+    setup.kill(&shell, AMARR, 4 * MINUTE).await;
+    let first = (
+        "1 kill in Amarr",
+        "2 jumps from Arr. Latest: Rifter, 4 min ago.",
+    );
+    alerter.raised(1, &[first]).await;
+
+    // Only the notice says so, until one is closer.
+    setup.kill(&shell, AMARR, Duration::ZERO).await;
+    warns(&shell, &[(AMARR, 2, "Arr", 2)]).await;
+    setup.fly(&shell, ARR, AMARR).await;
+    warns(&shell, &[(AMARR, 0, "Arr", 2)]).await;
+    setup.kill(&shell, AMARR, Duration::ZERO).await;
+    let closer = (
+        "3 kills in Amarr",
+        "Where Arr is. Latest: Rifter, less than a minute ago.",
+    );
+    alerter.raised(2, &[first, closer]).await;
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn no_notification_is_sent_while_the_window_has_focus() {
+    let setup = Setup::new().await;
+    let (shell, _) = setup.with_arr().await;
+    let alerter = FakeAlerter::default();
+    alerter.focus(true);
+    shell.start_alerts_combining(alerter.clone(), AT_ONCE);
+    setup.kill(&shell, J105443, Duration::ZERO).await;
+    alerter.raised(1, &[]).await;
+
+    alerter.focus(false);
+    setup.kill(&shell, AMARR, Duration::ZERO).await;
+    let second = (
+        "1 kill in Amarr",
+        "2 jumps from Arr. Latest: Rifter, less than a minute ago.",
+    );
+    alerter.raised(2, &[second]).await;
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn systems_that_alert_together_share_one_sound_and_one_notification() {
+    let setup = Setup::new().await;
+    let (shell, _) = setup.with_arr().await;
+    let alerter = FakeAlerter::default();
+    // Longer than reading the kills one by one takes.
+    shell.start_alerts_combining(alerter.clone(), 2 * SECOND);
+    setup.kill(&shell, HEK, Duration::ZERO).await;
+    // The notice is there before the alert.
+    warns(&shell, &[(HEK, 3, "Arr", 1)]).await;
+    alerter.raised(0, &[]).await;
+    setup.kill(&shell, J105443, Duration::ZERO).await;
+    setup.kill(&shell, AMARR, Duration::ZERO).await;
+    let one_by_one = (
+        "Kills in 3 systems nearby",
+        "Nearest: J105443, 1 jump from Arr. Also Amarr and Hek.",
+    );
+    alerter.raised(1, &[one_by_one]).await;
+
+    // A kill in one that already alerted counts, but doesn't alert.
+    setup.kill(&shell, J150625, Duration::ZERO).await;
+    setup.kill(&shell, J150625, Duration::ZERO).await;
+    setup.kill(&shell, AMARR, Duration::ZERO).await;
+    let one = (
+        "2 kills in J150625",
+        "Where Arr is. Latest: Rifter, less than a minute ago.",
+    );
+    alerter.raised(2, &[one_by_one, one]).await;
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_sound_or_notification_that_fails_or_hangs_disturbs_nothing_else() {
+    for (sound, notification) in [
+        (Fault::Fails, Fault::Fails),
+        (Fault::Hangs, Fault::None),
+        (Fault::None, Fault::Hangs),
+    ] {
+        let setup = Setup::new().await;
+        let (shell, _) = setup.with_arr().await;
+        let alerter = &FakeAlerter::default();
+        *alerter.0.faults.lock().unwrap() = (sound, notification);
+        shell.start_alerts_combining(alerter.clone(), AT_ONCE);
+
+        let raised = |sounds, notifications| {
+            eventually("the alert", move || async move {
+                let played = *alerter.0.sounds.lock().unwrap();
+                let sent = alerter.0.notifications.lock().unwrap().len();
+                ((played, sent) == (sounds, notifications)).then_some(())
+            })
+        };
+        setup.kill(&shell, HEK, Duration::ZERO).await;
+        raised(1, 1).await;
+        setup.kill(&shell, AMARR, Duration::ZERO).await;
+        warns(&shell, &[(AMARR, 2, "Arr", 1), (HEK, 3, "Arr", 1)]).await;
+        raised(
+            if sound == Fault::Hangs { 1 } else { 2 },
+            if notification == Fault::Hangs { 1 } else { 2 },
+        )
+        .await;
+        shell.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn the_sound_and_the_notification_are_switched_off_one_by_one() {
+    let setup = Setup::new().await;
+    let (shell, _) = setup.with_arr().await;
+    let alerter = FakeAlerter::default();
+    shell.start_alerts_combining(alerter.clone(), AT_ONCE);
+    let settings = shell.get_installation().kills;
+    assert!(
+        settings.sound && settings.desktop_notification,
+        "by default"
+    );
+
+    shell.set_kill_sound(false).await.unwrap();
+    let pushed = shell.sink().last::<Installation>().unwrap().kills;
+    assert!(!pushed.sound && pushed.desktop_notification);
+    setup.kill(&shell, HEK, Duration::ZERO).await;
+    let hek = (
+        "1 kill in Hek",
+        "3 jumps from Arr. Latest: Rifter, less than a minute ago.",
+    );
+    alerter.raised(0, &[hek]).await;
+
+    shell.set_kill_sound(true).await.unwrap();
+    shell.set_kill_notification(false).await.unwrap();
+    let pushed = shell.sink().last::<Installation>().unwrap().kills;
+    assert!(pushed.sound && !pushed.desktop_notification);
+    setup.kill(&shell, J105443, Duration::ZERO).await;
+    alerter.raised(1, &[hek]).await;
+
+    // The one before was let go, not kept for later.
+    shell.set_kill_notification(true).await.unwrap();
+    shell.set_kill_sound(false).await.unwrap();
+    setup.kill(&shell, AMARR, Duration::ZERO).await;
+    let amarr = (
+        "1 kill in Amarr",
+        "2 jumps from Arr. Latest: Rifter, less than a minute ago.",
+    );
+    alerter.raised(1, &[hek, amarr]).await;
+
+    shell.set_kill_notification(false).await.unwrap();
+    shell.shutdown().await;
+    drop(shell);
+
+    let shell = setup.open().await;
+    let settings = shell.get_installation().kills;
+    assert!(!settings.sound && !settings.desktop_notification, "kept");
     shell.shutdown().await;
 }
