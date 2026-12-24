@@ -220,12 +220,11 @@ impl Kills {
     /// number only if that `counts`. A kill already held stays as it is,
     /// whoever it came from. Says whether anything changed.
     pub(crate) fn hear(&mut self, news: &KillNews, counts: bool, now: Timestamp) -> bool {
-        self.recent_from = self.recent_from.max(Some(recent_from(now)));
+        let mut changed = self.show_from(self.recent_from.max(Some(recent_from(now))));
         let latest = latest_possible(now);
         let possible = |kill: &Kill| kill.is_plausible() && kill.killed_at <= latest;
         let something = (news.kills.iter()).any(|kill| possible(kill) && kill.is_recent_at(now));
         let missing: Vec<Kill> = self.missing(&news.kills, now).copied().collect();
-        let mut changed = false;
         for kill in missing.into_iter().filter(possible) {
             if !self.contains(kill.id) {
                 changed |= self.put(kill);
@@ -269,7 +268,7 @@ impl Kills {
         if let Some((after, number)) = own.stretch {
             changed |= self.read_on(number, after);
         }
-        self.recent_from = self.recent_from.max(own.kills.recent_from);
+        changed |= self.show_from(self.recent_from.max(own.kills.recent_from));
         for kill in own.kills.held() {
             changed |= self.put(*kill);
         }
@@ -290,9 +289,7 @@ impl Kills {
     /// the recent ones changed.
     pub(crate) fn age_out(&mut self, at: Timestamp) -> bool {
         let now = recent_from(at);
-        let before = self.recent_from.replace(now).unwrap_or(EVER);
-        let between = (before.min(now), KillmailId(0))..(before.max(now), KillmailId(0));
-        let changed = self.by_time.range(between).next().is_some();
+        let changed = self.show_from(Some(now));
         let old = self
             .latest()
             .map_or(now, |latest| now.min(recent_from(latest)));
@@ -303,6 +300,15 @@ impl Kills {
             self.times.remove(&oldest.remove().id);
         }
         changed
+    }
+
+    /// Shows the kills from `from` on only. Says whether that changes which
+    /// are shown.
+    fn show_from(&mut self, from: Option<Timestamp>) -> bool {
+        let before = std::mem::replace(&mut self.recent_from, from).unwrap_or(EVER);
+        let from = from.unwrap_or(EVER);
+        let between = (before.min(from), KillmailId(0))..(before.max(from), KillmailId(0));
+        self.by_time.range(between).next().is_some()
     }
 }
 

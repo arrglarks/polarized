@@ -488,6 +488,26 @@ async fn after_a_kill_dropped_as_from_the_future_a_peers_numbers_count_for_nothi
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_message_that_shows_a_kill_got_too_old_says_that_the_kills_changed() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Reading::new(&network, &dirs).await;
+    let mut peer = FakePeer::connect(&network, &a.map, "fake").await;
+    let old = kill(1, HOUR);
+    peer.send_msg(&news(&[old], Some(1))).await;
+    holds(&a.map, [1]).await;
+    let mut kills = a.map.kills();
+    kills.mark_unchanged();
+
+    // Over 2 hours pass, and nothing new comes with the message.
+    let millis = (2 * HOUR + MINUTE).as_millis() as i64;
+    a.node.installation.set_clock_ahead(millis);
+    peer.send_msg(&news(&[old], None)).await;
+    holds(&a.map, []).await;
+    assert!(kills.has_changed().unwrap());
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_oversized_kill_message_closes_the_session() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
