@@ -389,6 +389,12 @@ async fn carries_kills_between_members_never_online_together(box_feed: Option<&F
         kills(&map_a) == (vec![1, 2], Some(second))
     })
     .await;
+    if let Some(its_own) = box_feed {
+        // It decides once a second whether to read. The others sent kills
+        // less than 2 minutes ago, so it isn't its turn.
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!(its_own.requests(), []);
+    }
     a.shutdown().await.unwrap();
     headless.stop().await;
 }
@@ -401,11 +407,7 @@ async fn without_the_feed_it_still_passes_kills_and_numbers_on() {
 #[tokio::test(flavor = "multi_thread")]
 async fn it_passes_kills_on_and_waits_its_turn_to_read_like_any_member() {
     let its_own = FakeZkillboard::start().await;
-
     carries_kills_between_members_never_online_together(Some(&its_own)).await;
-
-    // The others sent kills, and that was less than 2 minutes ago.
-    assert_eq!(its_own.requests(), []);
 }
 
 #[tokio::test(flavor = "multi_thread")]
