@@ -232,6 +232,8 @@ struct Model {
     newer: Option<Version>,
     /// The check for new versions, as last pushed.
     updates: topic::Updates,
+    /// The settings for kills, as last pushed.
+    kill_settings: topic::KillSettings,
     /// Each map's selected system, where it was picked by hand: where
     /// scanner pastes go. A map that isn't here follows its characters (see
     /// [`Shared::followed`]). A UI idea, not part of the map, so it
@@ -364,6 +366,7 @@ impl Model {
             tor: self.tor,
             eve_scout: self.eve_scout.clone(),
             updates: self.updates.clone(),
+            kills: self.kill_settings,
         }
     }
 
@@ -410,6 +413,7 @@ impl Model {
             eve_scout: _,
             newer: _,
             updates: _,
+            kill_settings: _,
             selected,
             picks: _,
             heard: _,
@@ -546,6 +550,7 @@ impl<S: Sink> Shell<S> {
             model.pushed_presence = Some(shared.presence_topic(&model));
             model.pushed_kills = Some(shared.kills_topic(&model));
             model.updates = shared.updates_topic(&model);
+            model.kill_settings = shared.kill_settings();
         }
         let tasks = vec![
             tokio::spawn(push_views(shared.clone(), combine_window)),

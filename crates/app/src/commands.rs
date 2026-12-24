@@ -168,6 +168,16 @@ pub async fn set_update_check(shell: AppShell<'_>, on: bool) -> Result<(), Comma
     shell.set_update_check(on).await
 }
 
+/// Chooses what this installation does with zKillboard's kills.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_kills(
+    shell: AppShell<'_>,
+    choice: topic::KillsChoice,
+) -> Result<(), CommandError> {
+    shell.set_kills(choice).await
+}
+
 /// Never announces `version` of Polarized, or one before it, again.
 #[tauri::command]
 #[specta::specta]

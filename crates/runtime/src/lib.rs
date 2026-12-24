@@ -311,7 +311,7 @@ pub use polarized_net::{
     MAX_GATE_CHARACTERS, MemoryNetwork, MemoryTransport, OnionAddr, PeerVersion, Reported, Ship,
     Transport,
 };
-pub use polarized_store::{Character, PresenceShown, Settings, ShipShown, StoreError};
+pub use polarized_store::{Character, KillsChoice, PresenceShown, Settings, ShipShown, StoreError};
 pub use presence::{
     MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
     PRESENCE_STALE_AFTER, PeerCharacter,

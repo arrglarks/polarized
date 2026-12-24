@@ -13,7 +13,7 @@ use common::kill_world::{
 };
 use common::{Recorder, eventually, invite, log_in_with_gate, sso_login, switch_on};
 use polarized_app::Shell;
-use polarized_app::topic::{CharacterId, KillFeedState, Kills, PolicyIds, UiMapId};
+use polarized_app::topic::{CharacterId, KillFeedState, Kills, KillsChoice, PolicyIds, UiMapId};
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
 
 const ARR: u64 = 2112625428;
@@ -114,6 +114,12 @@ async fn a_gated_map_with_no_character_on_asks_zkillboard_for_nothing_and_says_s
     assert_eq!(by_a, NOBODY_ASKED);
     assert_eq!(feed(&a).await, KillFeedState::Paused);
     assert!(!a.get_kills().feed.danger);
+
+    // With kills off, that is what matters.
+    a.set_kills(KillsChoice::Off).await.unwrap();
+    assert_eq!(feed(&a).await, KillFeedState::Off);
+    a.set_kills(KillsChoice::Show).await.unwrap();
+    assert_eq!(feed(&a).await, KillFeedState::Paused);
 
     // Alone on it, it reads as soon as a character is on.
     switch_on(&a, ARR, &map).await;

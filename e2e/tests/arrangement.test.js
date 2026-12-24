@@ -41,15 +41,21 @@ const J214534 = 31000100;
 const EDGE = "[role='separator'][aria-label='Resize panel']";
 const CORNERS = ["Top left", "Top right", "Bottom left", "Bottom right"];
 
-/** What each setting reads in the open Settings panel. */
+const ARRANGEMENT = ["Side panel", "Notifications", "Tree direction"];
+
+/** What each of these settings reads in the open Settings panel. */
 function picked(browser) {
-  return browser.execute(() =>
-    Object.fromEntries(
-      [...document.querySelectorAll(".settings-panel [role=radiogroup]")].map((group) => [
-        group.getAttribute("aria-label"),
-        group.querySelector("[aria-checked=true]").textContent.trim(),
-      ]),
-    ),
+  return browser.execute(
+    (labels) =>
+      Object.fromEntries(
+        [...document.querySelectorAll(".settings-panel [role=radiogroup]")]
+          .map((group) => [
+            group.getAttribute("aria-label"),
+            group.querySelector("[aria-checked=true]").textContent.trim(),
+          ])
+          .filter(([label]) => labels.includes(label)),
+      ),
+    ARRANGEMENT,
   );
 }
 

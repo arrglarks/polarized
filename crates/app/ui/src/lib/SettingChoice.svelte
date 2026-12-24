@@ -1,9 +1,18 @@
 <script lang="ts" generics="T extends string">
   // One setting with a few options in the Settings panel (#447), as chips
   // (ADR 0016 rule 31). A pick applies at once.
-  import type { Choice } from "./choice.svelte";
+  import type { ChoiceSetting } from "./choice.svelte";
 
-  let { choice }: { choice: Choice<T> } = $props();
+  let {
+    choice,
+  }: {
+    /** A `Choice` of the UI's own, or one that Rust keeps. */
+    choice: {
+      readonly setting: Pick<ChoiceSetting<T>, "label" | "options">;
+      readonly value: T;
+      pick(value: T): void;
+    };
+  } = $props();
 
   /** A chip pressed. It keeps focus, which a click doesn't give a button in
    * WebKit on macOS, so Esc still closes the panel. */

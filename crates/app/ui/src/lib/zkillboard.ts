@@ -50,6 +50,8 @@ export function killFeedText(state: KillFeedState, now: number): string {
       return withLatest("not reached", state.latest_at, now);
     case "Blocked":
       return withLatest("blocked", state.latest_at, now);
+    case "Off":
+      return "off";
   }
 }
 
@@ -81,6 +83,8 @@ export function killFeedHelp(state: KillFeedState, now: number): string | null {
         : "zKillboard refuses this computer's requests and doesn't say for how long.";
       return `${why} ${againText(state.until, now)} ${NOBODY_ELSE}`;
     }
+    case "Off":
+      return "Kills are off on this computer. Turn them on in Settings. Kills other members send are still passed on.";
   }
 }
 

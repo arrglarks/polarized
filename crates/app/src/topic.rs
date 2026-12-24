@@ -63,6 +63,53 @@ pub struct Installation {
     pub eve_scout: EveScoutFeed,
     /// The check for new versions of Polarized (#474).
     pub updates: Updates,
+    /// What this installation does with zKillboard's kills. The kills
+    /// themselves are in the [`Kills`] topic.
+    pub kills: KillSettings,
+}
+
+/// The settings for zKillboard's kills, in the [`Installation`] topic
+/// (spec #382 §9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Type)]
+pub struct KillSettings {
+    /// What the user chose, or the default until they do.
+    pub choice: KillsChoice,
+}
+
+/// What this installation does with zKillboard's kills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum KillsChoice {
+    /// It never contacts zKillboard and shows none. It still passes on what
+    /// other members send.
+    Off,
+    /// It shows them on the map.
+    Show,
+}
+
+/// What it is until the user chooses, which the settings decide.
+impl Default for KillsChoice {
+    fn default() -> Self {
+        polarized_runtime::KillsChoice::default().into()
+    }
+}
+
+impl From<polarized_runtime::KillsChoice> for KillsChoice {
+    fn from(choice: polarized_runtime::KillsChoice) -> Self {
+        use polarized_runtime::KillsChoice as Runtime;
+        match choice {
+            Runtime::Off => Self::Off,
+            Runtime::Show => Self::Show,
+        }
+    }
+}
+
+impl From<KillsChoice> for polarized_runtime::KillsChoice {
+    fn from(choice: KillsChoice) -> Self {
+        match choice {
+            KillsChoice::Off => Self::Off,
+            KillsChoice::Show => Self::Show,
+        }
+    }
 }
 
 /// The check for new versions of Polarized, in the [`Installation`] topic.
@@ -1108,7 +1155,8 @@ impl From<KillFeedState> for KillFeed {
             | FromAnotherMember { .. }
             | NoNews { .. }
             | CatchingUp { .. }
-            | Reading { .. } => false,
+            | Reading { .. }
+            | Off => false,
             NotReached { .. } | Blocked { .. } => true,
         };
         Self { state, danger }
@@ -1162,6 +1210,9 @@ pub enum KillFeedState {
         /// own choice.
         asked: bool,
     },
+    /// Kills are switched off on this installation
+    /// ([`KillsChoice::Off`]).
+    Off,
 }
 
 /// One system's recent kills, in the [`Kills`] topic.
