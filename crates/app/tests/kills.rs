@@ -11,8 +11,8 @@ use std::time::{Duration, SystemTime};
 
 use common::{Recorder, eventually, offline_login};
 use polarized_app::topic::{
-    ActiveMapView, ConnectionPick, Kills, LeadsTo, RemovalChoice, ScanGroup, SignatureGroup,
-    SystemKills, UiMapId, UtcMillis,
+    ActiveMapView, ConnectionPick, Isk, KillLine, KillmailId, Kills, LeadsTo, RemovalChoice,
+    ScanGroup, SignatureGroup, SystemKills, UiMapId, UtcMillis,
 };
 use polarized_app::{OpenOptions, Shell};
 use polarized_eve_scout::fake::{FakeEntry, FakeEveScout};
@@ -112,20 +112,29 @@ impl Setup {
     /// `expected`: each system with its number of kills and the latest one's
     /// time.
     async fn shows(&self, expected: &[(u32, u32, UtcMillis)]) {
-        let expected: Vec<SystemKills> = expected
-            .iter()
-            .map(|&(system_id, count, latest_at)| SystemKills {
-                system_id,
-                count,
-                latest_at,
-            })
-            .collect();
+        let brief = |kills: Kills| -> Vec<(u32, u32, UtcMillis)> {
+            let systems = kills.systems.iter();
+            systems
+                .map(|s| (s.system_id, s.count, s.latest_at))
+                .collect()
+        };
         eventually(&format!("{expected:?}"), || async {
             let pushed = self.shell.sink().last::<Kills>()?;
-            (pushed.systems == expected).then_some(())
+            (brief(pushed) == expected).then_some(())
         })
         .await;
-        assert_eq!(self.shell.get_kills().systems, expected);
+        assert_eq!(brief(self.shell.get_kills()), expected);
+    }
+
+    /// Reads what was published, up to `newest`, and gives the kills listed
+    /// for `system`, the only one on the map.
+    async fn listed(&mut self, system: u32, newest: u64) -> SystemKills {
+        self.read_past(newest).await;
+        let mut kills = self.shell.get_kills();
+        assert_eq!(kills.systems.len(), 1, "{kills:?}");
+        let found = kills.systems.remove(0);
+        assert_eq!(found.system_id, system);
+        found
     }
 }
 
@@ -364,5 +373,107 @@ async fn the_topic_is_pushed_only_when_it_changes_and_a_burst_is_combined() {
     .await;
     assert!(pushes.len() < 10, "{pushes:?}");
     assert_eq!(pushes[0].systems.len(), 1);
+    setup.shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_systems_newest_ten_kills_are_listed_the_latest_first() {
+    let mut setup = Setup::new().await;
+    setup.map("Home", J150625).await;
+    // Published in another order than they happened: 14 kills, 10 minutes
+    // apart, the odd ones first.
+    for id in (1..=14).step_by(2).chain((2..=14).step_by(2)) {
+        setup.publish(id, J150625, id as u32 * 10 * MINUTE);
+    }
+
+    let found = setup.listed(J150625, FIRST_NUMBER + 14).await;
+
+    assert_eq!(found.count, 14);
+    let ids: Vec<u64> = found.newest.iter().map(|k| k.killmail_id.0).collect();
+    assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    setup.shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_listed_kill_says_what_died_what_it_was_worth_and_when() {
+    let mut setup = Setup::new().await;
+    setup.map("Home", J150625).await;
+    let (at, minutes) = (setup.at, |n: u32| n * MINUTE);
+    // It arrived two hours late.
+    let mut rifter = FakeKill::new(130_000_001, J150625, at);
+    rifter.killed_at = at - minutes(120);
+    rifter.total_value = Some(406_987.95);
+    let mut astrahus = FakeKill::new(130_000_002, J150625, at);
+    astrahus.killed_at = at - minutes(30);
+    astrahus.ship_type = 35832;
+    // More than 32 bits hold.
+    astrahus.total_value = Some(5_250_000_000.0);
+    let mut tractor = FakeKill::new(130_000_003, J150625, at);
+    tractor.killed_at = at - minutes(20);
+    tractor.ship_type = 33475;
+    tractor.npc = Some(true);
+    tractor.total_value = None;
+    // Tritanium, which nothing names as something that can die.
+    let mut unknown = FakeKill::new(130_000_004, J150625, at);
+    unknown.killed_at = at - minutes(10);
+    unknown.ship_type = 34;
+    for kill in [&rifter, &astrahus, &tractor, &unknown] {
+        setup.zkillboard.publish(kill.clone());
+    }
+
+    let found = setup.listed(J150625, FIRST_NUMBER + 4).await;
+
+    let line = |id, name: Option<&str>, npc_only, isk: Option<u64>, ago| KillLine {
+        killmail_id: KillmailId(id),
+        type_name: name.map(str::to_owned),
+        npc_only,
+        isk: isk.map(Isk),
+        killed_at: UtcMillis::from(at - ago),
+    };
+    let expected = [
+        line(130_000_004, None, false, Some(406_988), minutes(10)),
+        line(
+            130_000_003,
+            Some("Mobile Tractor Unit"),
+            true,
+            None,
+            minutes(20),
+        ),
+        line(
+            130_000_002,
+            Some("Astrahus"),
+            false,
+            Some(5_250_000_000),
+            minutes(30),
+        ),
+        line(
+            130_000_001,
+            Some("Rifter"),
+            false,
+            Some(406_988),
+            minutes(120),
+        ),
+    ];
+    assert_eq!(found.newest, expected);
+    setup.shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_kill_that_gets_too_old_leaves_the_list_too() {
+    let mut setup = Setup::new().await;
+    setup.map("Home", J150625).await;
+    let start = setup.at;
+    setup.publish(1, J150625, 2 * HOUR);
+    setup.publish(2, J150625, HOUR);
+    let found = setup.listed(J150625, FIRST_NUMBER + 2).await;
+    assert_eq!(found.newest.len(), 2);
+
+    setup.shell.age_kills_at(start + HOUR + MINUTE);
+
+    let kills = setup.shell.get_kills();
+    let ids: Vec<u64> = (kills.systems[0].newest.iter())
+        .map(|k| k.killmail_id.0)
+        .collect();
+    assert_eq!(ids, [2]);
     setup.shell.shutdown().await;
 }

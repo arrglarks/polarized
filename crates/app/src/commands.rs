@@ -11,7 +11,8 @@ use crate::args;
 use crate::error::{CommandError, ErrorKind};
 use crate::shell::Shell;
 use crate::topic::{
-    self, CharacterEntry, CharacterId, ConnectionPick, LeadsTo, MapEntry, Size, SystemHit, UiMapId,
+    self, CharacterEntry, CharacterId, ConnectionPick, KillmailId, LeadsTo, MapEntry, Size,
+    SystemHit, UiMapId,
 };
 
 type AppShell<'a> = State<'a, Shell<AppHandle>>;
@@ -231,6 +232,24 @@ pub fn get_presence(shell: AppShell<'_>) -> topic::Presence {
 #[specta::specta]
 pub fn get_kills(shell: AppShell<'_>) -> topic::Kills {
     shell.get_kills()
+}
+
+/// Opens zKillboard's page of the kill `killmail_id` in the system's default
+/// browser. Only for a click, as the request names the kill (spec #382 §7.5).
+#[tauri::command]
+#[specta::specta]
+pub fn open_kill(killmail_id: KillmailId) -> Result<(), CommandError> {
+    let page = polarized_zkillboard::kill_page(polarized_runtime::KillmailId(killmail_id.0));
+    open_in_browser(&page, "The kill")
+}
+
+/// Opens zKillboard's page of the system `system` in the system's default
+/// browser. Only for a click, as the request names the system.
+#[tauri::command]
+#[specta::specta]
+pub fn open_system_kills(system: u32) -> Result<(), CommandError> {
+    let page = polarized_zkillboard::system_page(args::known_system(system)?);
+    open_in_browser(&page, "The system's kills")
 }
 
 /// Logs a character in through EVE SSO in the system browser, and returns it

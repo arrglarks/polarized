@@ -10,6 +10,9 @@ use polarized_runtime::{Kill, Kills};
 /// How often kills are checked for having got too old.
 const AGE_TICK: Duration = Duration::from_secs(1);
 
+/// How many of a system's kills are listed: the newest.
+const LISTED: usize = 10;
+
 impl<S: Sink> Shell<S> {
     /// The `kills` topic's current value.
     pub fn get_kills(&self) -> topic::Kills {
@@ -103,10 +106,25 @@ fn systems_kills(
             system_id: kill.system.0,
             count: 0,
             latest_at: kill.killed_at.into(),
+            newest: Vec::new(),
         });
         system.count += 1;
+        if system.newest.len() < LISTED {
+            system.newest.push(kill_line(kill));
+        }
     }
     systems.into_values().collect()
+}
+
+fn kill_line(kill: &Kill) -> topic::KillLine {
+    let type_name = Sde::embedded().type_name(kill.ship_type);
+    topic::KillLine {
+        killmail_id: topic::KillmailId(kill.id.0),
+        type_name: type_name.map(str::to_owned),
+        npc_only: kill.npc_only,
+        isk: kill.isk.map(topic::Isk),
+        killed_at: kill.killed_at.into(),
+    }
 }
 
 /// Pushes `kills` whenever it differs from the last push. The first change
