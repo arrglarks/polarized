@@ -54,10 +54,15 @@ impl<S: Sink> Shared<S> {
                 {
                     // Only this installation, the jumper's, asks.
                     Ok(Some(mapped)) => {
-                        // Before the character is seen to have moved: it
-                        // would be off the map for a moment, and its kill
-                        // warnings would come and go.
-                        self.map_changed(&member).await;
+                        // A new hole, before the character is seen to have
+                        // moved: it would be off the map for a moment, and
+                        // its kill warnings would come and go. Through one
+                        // already on the map, collapsed or not, nothing was
+                        // written, and reading it again would push the view
+                        // twice.
+                        if !mapped.was_connected {
+                            self.map_changed(&member).await;
+                        }
                         self.ask_after_jump(&member, from, to, timestamp(at), mapped)
                             .await
                     }
