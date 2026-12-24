@@ -51,9 +51,34 @@ export function stripTitle({ count, latest_at }: CardKills, now: number): string
 }
 
 function agoInFull(at: number, now: number): string {
+  return minutesSince(at, now) < 1 ? "less than a minute ago" : `${killAge(at, now)} ago`;
+}
+
+/** How old a listed kill is: "<1 min", "24 min", "1 h 11 min". */
+export function killAge(at: number, now: number): string {
   const m = minutesSince(at, now);
-  if (m < 1) return "less than a minute ago";
-  if (m < 60) return `${m} min ago`;
+  if (m < 1) return "<1 min";
+  if (m < 60) return `${m} min`;
   const rest = m % 60;
-  return `${Math.floor(m / 60)} h${rest === 0 ? "" : ` ${rest} min`} ago`;
+  return `${Math.floor(m / 60)} h${rest === 0 ? "" : ` ${rest} min`}`;
+}
+
+/** An ISK value in short: "640", "407K", "12M", "5.3B". */
+export function iskText(isk: number): string {
+  // The limits are where the smaller unit would round up to 1000.
+  if (isk >= 999_500_000) return `${(isk / 1e9).toFixed(1)}B`;
+  if (isk >= 999_500) return `${Math.round(isk / 1e6)}M`;
+  if (isk >= 1000) return `${Math.round(isk / 1e3)}K`;
+  return String(isk);
+}
+
+/** After the panel's "Recent kills": how many in all, and who says so. */
+export function sinceText(count: number): string {
+  return `${count} in 3 h, from zKillboard`;
+}
+
+/** The link under the list for the kills it leaves out, or `null` if it has them all. */
+export function moreText({ count, newest }: { count: number; newest: unknown[] }): string | null {
+  const more = count - newest.length;
+  return more > 0 ? `${more} more on zKillboard` : null;
 }

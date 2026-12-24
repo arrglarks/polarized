@@ -886,6 +886,21 @@ impl From<std::time::SystemTime> for UtcMillis {
 #[specta(transparent = false, type = u32)]
 pub struct Kilograms(pub u64);
 
+/// The game's ID for a kill. A `number` in TypeScript, like
+/// [`CharacterId`].
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(transparent)]
+#[specta(transparent = false, type = u32)]
+pub struct KillmailId(pub u64);
+
+/// A value in whole ISK. A `number` in TypeScript, like [`UtcMillis`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Type)]
+#[serde(transparent)]
+#[specta(transparent = false, type = u32)]
+pub struct Isk(pub u64);
+
 /// Topic `characters`: every character logged in on this installation,
 /// ordered by name (ignoring case), with its switch for each map.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
@@ -1068,6 +1083,24 @@ pub struct SystemKills {
     pub count: u32,
     /// When the latest one happened.
     pub latest_at: UtcMillis,
+    /// The newest ones, at most 10, the latest first.
+    pub newest: Vec<KillLine>,
+}
+
+/// One kill in a system's list, in the [`Kills`] topic. It names no pilot,
+/// corporation or alliance (ADR 0019).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KillLine {
+    pub killmail_id: KillmailId,
+    /// What was destroyed, such as `Rifter` or `Astrahus`, `null` if static
+    /// data doesn't know the type.
+    pub type_name: Option<String>,
+    /// Whether only NPCs did it.
+    pub npc_only: bool,
+    /// zKillboard's value of it, `null` if it gave none.
+    pub isk: Option<Isk>,
+    /// When it happened, which can be long before it arrived.
+    pub killed_at: UtcMillis,
 }
 
 /// A character of the active map that isn't online.
