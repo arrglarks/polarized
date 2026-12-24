@@ -21,6 +21,8 @@
     stepTextSize,
   } from "./textSize";
 
+  import SettingsKills from "../prototype-kills/SettingsKills.svelte"; // PROTOTYPE (#390)
+
   let {
     updateCheck,
     onError,
@@ -118,6 +120,7 @@
       <SettingChoice choice={panelSide} />
       <SettingChoice choice={notificationCorner} />
       <SettingChoice choice={treeDirection} />
+      <SettingsKills />
       <label class="switch">
         <input
           type="checkbox"

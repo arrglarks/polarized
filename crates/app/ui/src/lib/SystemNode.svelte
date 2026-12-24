@@ -12,6 +12,8 @@
   import EveScoutBadge from "./EveScoutBadge.svelte";
   import { SHOW_EVE_SCOUT_LOGO } from "./eveScout";
 
+  import CardKills from "../prototype-kills/CardKills.svelte"; // PROTOTYPE (#390)
+
   let { data, selected, sourcePosition, targetPosition }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
   const characters = $derived(data.characters ?? []);
@@ -42,6 +44,7 @@
   <div class="badge">{card.class ?? "?"}</div>
   <div class="body">
     <div class="name">
+      <CardKills systems={[card.id]} spot="name" />
       {#if card.home}<span class="mark" title="Home">⌂</span>{/if}
       {#if card.pinned}<span class="mark" title="Pinned">◆</span>{/if}
       {card.name}
@@ -68,7 +71,9 @@
       </div>
     {/if}
   </div>
+  <CardKills systems={[card.id]} spot="strip" />
 </div>
+<CardKills systems={[card.id]} spot="edge" />
 {#if card.hub}
   <!-- An EVE-Scout hub: badged, never dimmed (spec #131 §12.1). -->
   {#if SHOW_EVE_SCOUT_LOGO}

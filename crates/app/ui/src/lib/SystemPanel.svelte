@@ -9,6 +9,8 @@
   import SystemSearch from "./SystemSearch.svelte";
   import ClassTag from "./ClassTag.svelte";
 
+  import PanelKills from "../prototype-kills/PanelKills.svelte"; // PROTOTYPE (#390)
+
   let {
     mapId,
     card,
@@ -93,6 +95,8 @@
     {/if}
   </p>
 
+  <PanelKills system={card.id} spot="top" />
+
   <!-- One button per toggle, labelled with what pressing it will do, so
        focus stays on it across the change (spec #316 §15.2). -->
   <div class="actions">
@@ -131,6 +135,8 @@
     commitPanel={commit}
     bind:editing={signaturesEditing}
   />
+
+  <PanelKills system={card.id} spot="below" />
 
   <div class="fields">
     <EditableField

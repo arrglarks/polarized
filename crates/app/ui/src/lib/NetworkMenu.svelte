@@ -51,6 +51,9 @@
   } from "./sharing";
   import { subscribe } from "./topic";
 
+  import NetworkKills from "../prototype-kills/NetworkKills.svelte"; // PROTOTYPE (#390)
+  import { feedText, proto } from "../prototype-kills/kills.svelte"; // PROTOTYPE (#390)
+
   let {
     tor,
     map,
@@ -98,7 +101,7 @@
     <button {...attrs} class="network" class:trouble={status.trouble} title="Tor, peers and EVE-Scout">
       <span class="visually-hidden">Network:</span>
       {#if status.gated}<span role="img" aria-label="Gated map" title="Gated map">🔒</span>{/if}
-      {status.text}{#if badge}<span class="badge" role="img" aria-label="EVE-Scout not reached">!</span>{/if}
+      {status.text}{#if badge || feedText().danger}<span class="badge" role="img" aria-label="A feed is not reached">!</span>{/if}
     </button>
   {/snippet}
   {#snippet children()}
@@ -171,6 +174,7 @@
           {/if}
         </section>
       {/if}
+      {#if proto.looks.network !== "B"}
       <section class="eve-scout" data-kind={importOn ? feed.state.kind : "Off"} aria-label="EVE-Scout">
         <h2>
           {#if SHOW_EVE_SCOUT_LOGO}
@@ -188,6 +192,8 @@
           <a href={EVE_SCOUT_WEBSITE} onclick={(e) => openEveScout(e, onError)}>Open eve-scout.com</a>
         </p>
       </section>
+      {/if}
+      <NetworkKills scout={eveScoutText(feed.state, clock.now, map && importOn)} />
     </MenuPanel>
   {/snippet}
 </DisclosureMenu>

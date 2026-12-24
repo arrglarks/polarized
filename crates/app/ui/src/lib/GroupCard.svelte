@@ -11,6 +11,8 @@
   import { countsText } from "./folding";
   import type { GroupNode } from "./flow";
 
+  import CardKills from "../prototype-kills/CardKills.svelte"; // PROTOTYPE (#390)
+
   let { data, sourcePosition, targetPosition }: NodeProps<GroupNode> = $props();
   const group = $derived(data.group);
 </script>
@@ -25,10 +27,12 @@
     {/if}
   </div>
   <div class="body">
-    <div class="name">{group.systems.length} more from EVE-Scout</div>
+    <div class="name"><CardKills systems={group.systems} spot="name" />{group.systems.length} more from EVE-Scout</div>
     <div class="meta">{countsText(group)}</div>
   </div>
+  <CardKills systems={group.systems} spot="strip" />
 </div>
+<CardKills systems={group.systems} spot="edge" />
 <Handle type="source" position={sourcePosition ?? Position.Right} />
 
 <style>

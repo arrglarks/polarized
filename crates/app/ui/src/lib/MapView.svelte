@@ -76,6 +76,9 @@
     widthTo,
   } from "./panelWidth";
 
+  import Warnings from "../prototype-kills/Warnings.svelte"; // PROTOTYPE (#390)
+  import ShowOnMap from "../prototype-kills/ShowOnMap.svelte"; // PROTOTYPE (#390)
+
   let {
     view,
     eveScout,
@@ -507,6 +510,7 @@
     >
       <div class="stack">
         <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
+        <Warnings />
         <Notices />
         <UndoToast mapId={view.map_id} {onError} />
       </div>
@@ -554,6 +558,7 @@
             if (edge.type === "connection") openPanel.openConnection(edge.id);
           }}
         >
+          <ShowOnMap has={(id) => nodes.some((n) => n.id === id)} />
           <Background gap={24} />
           <Controls showLock={false} fitViewOptions={FIT_VIEW} position={controlsCorner}>
             <CentreButton target={centreTarget(view.followed, nodes)} />
