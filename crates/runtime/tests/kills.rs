@@ -7,30 +7,17 @@ mod common;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{Dirs, ScriptedFeed, timestamp};
-use polarized_core::{Kill, KillmailId, MapName, SystemId};
+use common::{Dirs, ScriptedFeed, kill_at};
+use polarized_core::{Kill, MapName};
 use polarized_runtime::kill_feed::{FeedState, KillFeed, Start};
 use polarized_runtime::{FeedTurns, Installation, MAX_KILLS, Member, Offline};
 
-const J150625: SystemId = SystemId(31_001_827);
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3600);
 
 /// 2026-12-24T12:00:00Z.
 fn noon() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_798_113_600)
-}
-
-/// Kill `id` in J150625 at `killed_at`.
-fn kill(id: u64, killed_at: SystemTime) -> Kill {
-    Kill {
-        id: KillmailId(id),
-        system: J150625,
-        killed_at: timestamp(killed_at),
-        ship_type: 587,
-        npc_only: false,
-        isk: None,
-    }
 }
 
 /// One offline installation with a reader of a scripted feed.
@@ -77,8 +64,10 @@ async fn a_kill_read_reaches_every_map_of_the_installation_and_those_to_come() {
     let reading = Reading::new().await;
     let first = reading.map("First").await;
     let second = reading.map("Second").await;
-    reading.feed.publish(kill(1, noon() - 5 * MINUTE), noon());
-    reading.feed.publish(kill(2, noon() - MINUTE), noon());
+    reading
+        .feed
+        .publish(kill_at(1, noon() - 5 * MINUTE), noon());
+    reading.feed.publish(kill_at(2, noon() - MINUTE), noon());
 
     reading.read_all(noon()).await;
 
@@ -93,15 +82,15 @@ async fn a_kill_read_reaches_every_map_of_the_installation_and_those_to_come() {
 async fn whether_a_kill_is_recent_goes_by_its_upload_time_not_the_clock_here() {
     let reading = Reading::new().await;
     let map = reading.map("Home").await;
-    reading.feed.publish(kill(1, noon() - 3 * HOUR), noon());
+    reading.feed.publish(kill_at(1, noon() - 3 * HOUR), noon());
     let too_old = noon() - 3 * HOUR - Duration::from_secs(1);
-    reading.feed.publish(kill(2, too_old), noon());
+    reading.feed.publish(kill_at(2, too_old), noon());
 
     // The clock here is a day behind, then a day ahead.
     reading.read_all(noon() - 24 * HOUR).await;
     assert_eq!(held(&map), [1]);
 
-    reading.feed.publish(kill(3, noon() - HOUR), noon());
+    reading.feed.publish(kill_at(3, noon() - HOUR), noon());
     reading.read_all(noon() + 24 * HOUR).await;
     assert_eq!(held(&map), [3, 1]);
 }
@@ -110,7 +99,7 @@ async fn whether_a_kill_is_recent_goes_by_its_upload_time_not_the_clock_here() {
 async fn a_kill_published_again_counts_once_as_it_was_published_last() {
     let reading = Reading::new().await;
     let map = reading.map("Home").await;
-    let first = kill(1, noon() - HOUR);
+    let first = kill_at(1, noon() - HOUR);
     let corrected = Kill {
         isk: Some(1_000_000),
         ..first
@@ -132,8 +121,8 @@ async fn a_kill_goes_from_every_map_three_hours_after_its_own_time() {
     let reading = Reading::new().await;
     let map = reading.map("Home").await;
     // The first arrived two hours late.
-    reading.feed.publish(kill(1, noon() - 2 * HOUR), noon());
-    reading.feed.publish(kill(2, noon()), noon());
+    reading.feed.publish(kill_at(1, noon() - 2 * HOUR), noon());
+    reading.feed.publish(kill_at(2, noon()), noon());
     reading.read_all(noon()).await;
 
     reading.installation.age_out_kills(noon() + HOUR);
@@ -154,12 +143,12 @@ async fn a_map_holds_the_5000_newest_kills() {
     let most = MAX_KILLS as u64;
     for id in 1..=most + 2 {
         let killed_at = noon() - Duration::from_secs(id);
-        reading.feed.publish(kill(id, killed_at), noon());
+        reading.feed.publish(kill_at(id, killed_at), noon());
     }
     reading.read_all(noon()).await;
     assert_eq!(held(&map), (1..=most).collect::<Vec<_>>());
 
-    reading.feed.publish(kill(0, noon()), noon());
+    reading.feed.publish(kill_at(0, noon()), noon());
     reading.read_all(noon()).await;
 
     assert_eq!(held(&map), (0..most).collect::<Vec<_>>());
@@ -169,7 +158,7 @@ async fn a_map_holds_the_5000_newest_kills() {
 #[tokio::test]
 async fn nothing_is_read_without_a_map_and_reading_goes_on_where_it_was() {
     let reading = Reading::new().await;
-    reading.feed.publish(kill(1, noon()), noon());
+    reading.feed.publish(kill_at(1, noon()), noon());
     reading.turns.step(&reading.installation, noon()).await;
     assert_eq!(reading.feed.starts(), []);
 
@@ -186,7 +175,7 @@ async fn nothing_is_read_without_a_map_and_reading_goes_on_where_it_was() {
     // Within 3 hours it goes on with the next number.
     let map = reading.map("Next").await;
     let soon = noon() + 2 * HOUR;
-    reading.feed.publish(kill(2, soon), soon);
+    reading.feed.publish(kill_at(2, soon), soon);
     reading.read_all(soon).await;
     assert_eq!(reading.feed.starts(), [Start::Recent, Start::At(2)]);
     assert_eq!(held(&map), [2, 1]);

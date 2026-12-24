@@ -12,21 +12,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use common::kill_world::{J150625, KillWorld, MINUTE, SECOND};
 use common::{Recorder, eventually, sso_login};
 use polarized_app::topic::{
     CharacterId, Installation, Isk, KillLine, KillWarning, KillmailId, Kills, KillsChoice,
     RemovalChoice, UiMapId,
 };
-use polarized_app::{Alerter, DesktopNotification, ErrorKind, OpenOptions, Shell};
+use polarized_app::{Alerter, DesktopNotification, ErrorKind, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
-use polarized_zkillboard::fake::{FIRST_NUMBER, FakeKill, FakeZkillboard};
+use polarized_zkillboard::fake::{FIRST_NUMBER, FakeKill};
 
 const ARR: u64 = 2112625428;
 const BEE: u64 = 2112625429;
 
-/// A C4, the home, then a chain of a C1, Amarr and Hek. Jita is a second
-/// home that nothing leads to.
-const J150625: u32 = 31_001_827;
+/// The home, J150625, leads to a chain of a C1, Amarr and Hek. Jita is a
+/// second home that nothing leads to.
 const J105443: u32 = 31_000_007;
 const AMARR: u32 = 30_002_187;
 const HEK: u32 = 30_002_053;
@@ -36,45 +36,30 @@ const JITA: u32 = 30_000_142;
 /// A stargate away from Jita, and not on the map.
 const PERIMETER: u32 = 30_000_144;
 
-const SECOND: Duration = Duration::from_secs(1);
-const MINUTE: Duration = Duration::from_secs(60);
-
-/// One installation, offline, that reads a fake zKillboard.
+/// One installation, on its own, that reads the fake zKillboard.
 struct Setup {
-    zkillboard: FakeZkillboard,
+    world: KillWorld,
     sso: FakeSso,
     keychain: Arc<MemoryKeychain>,
-    dir: tempfile::TempDir,
-    now: Cell<SystemTime>,
     published: Cell<u64>,
 }
 
 impl Setup {
     async fn new() -> Self {
-        let since_epoch = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
         Self {
-            zkillboard: FakeZkillboard::start().await,
+            world: KillWorld::new().await,
             sso: FakeSso::start().await,
             keychain: Arc::new(MemoryKeychain::default()),
-            dir: tempfile::tempdir().unwrap(),
-            // In whole seconds, as zKillboard gives times.
-            now: Cell::new(
-                SystemTime::UNIX_EPOCH + Duration::from_secs(since_epoch.unwrap().as_secs()),
-            ),
             published: Cell::new(0),
         }
     }
 
     async fn open(&self) -> Shell<Recorder> {
-        let options = OpenOptions {
-            zkillboard: Some(self.zkillboard.config()),
-            combine_window: Duration::from_millis(1),
-            ..OpenOptions::default()
-        };
+        let zkillboard = Some(self.world.zkillboard.config());
         let login = sso_login(&self.sso, self.keychain.clone());
-        Shell::open_with(self.dir.path(), Recorder::default(), login, options)
+        (self.world)
+            .open_with("a", zkillboard, Duration::ZERO, login)
             .await
-            .unwrap()
     }
 
     /// An installation whose map is the chain, with Arr in J150625.
@@ -90,7 +75,7 @@ impl Setup {
         self.sso.set_character(id, FakeCharacter::in_space(system));
         self.sso.will_log_in(id, name);
         shell.login_character().await.unwrap();
-        shell.poll_characters_at(self.now.get()).await;
+        shell.poll_characters_at(self.world.now()).await;
     }
 
     /// Something about character `id` changes in the game, and is noticed
@@ -103,7 +88,7 @@ impl Setup {
     ) {
         self.sso.update_character(id, change);
         self.pass(shell, MINUTE);
-        shell.poll_characters_at(self.now.get()).await;
+        shell.poll_characters_at(self.world.now()).await;
     }
 
     async fn fly(&self, shell: &Shell<Recorder>, id: u64, system: u32) {
@@ -112,13 +97,13 @@ impl Setup {
 
     /// `time` passes.
     fn pass(&self, shell: &Shell<Recorder>, time: Duration) {
-        self.pass_to(shell, self.now.get() + time);
+        self.world.pass(time);
+        shell.age_kills_at(self.world.now());
     }
 
     /// Time passes until it is `at`.
     fn pass_to(&self, shell: &Shell<Recorder>, at: SystemTime) {
-        self.now.set(at);
-        shell.age_kills_at(at);
+        self.pass(shell, at.duration_since(self.world.now()).unwrap());
     }
 
     /// Players killed a Rifter in `system` this long ago, and it is read
@@ -136,20 +121,12 @@ impl Setup {
     ) -> u64 {
         let id = self.published.get() + 1;
         self.published.set(id);
-        let mut kill = FakeKill::new(id, system, self.now.get());
-        kill.killed_at = self.now.get() - ago;
+        let mut kill = self.world.kill(id, system, ago);
         change(&mut kill);
-        let number = self.zkillboard.publish(kill);
+        let number = self.world.zkillboard.publish(kill);
         assert_eq!(number, FIRST_NUMBER + id);
-        for _ in 0..120 {
-            shell.read_kills_at(self.now.get()).await;
-            let requests = self.zkillboard.requests();
-            if requests.last().and_then(|r| r.number()) == Some(number + 1) {
-                return id;
-            }
-            self.now.set(self.now.get() + SECOND);
-        }
-        panic!("gave up reading kill {id}");
+        self.world.read_past(shell, number).await;
+        id
     }
 }
 
@@ -363,13 +340,13 @@ async fn jump_off_the_map(setup: &Setup, shell: &Shell<Recorder>, to: u32) {
     setup.kill(shell, J150625, Duration::ZERO).await;
     warns(shell, &[(J150625, 0, "Arr", 1)]).await;
     // A jump is only told from two sightings close together.
-    shell.poll_characters_at(setup.now.get()).await;
+    shell.poll_characters_at(setup.world.now()).await;
     shell.sink().clear();
 
     // The jump is mapped as Arr is seen on the other side.
     setup.sso.update_character(ARR, |c| c.solar_system_id = to);
     setup.pass(shell, 5 * SECOND);
-    shell.poll_characters_at(setup.now.get()).await;
+    shell.poll_characters_at(setup.world.now()).await;
 
     warns(shell, &[(J150625, 1, "Arr", 1)]).await;
     let pushed = shell.sink().all::<Kills>();
@@ -430,9 +407,9 @@ async fn only_the_active_map_warns() {
 async fn a_notice_goes_when_its_newest_kill_is_over_15_minutes_old() {
     let setup = Setup::new().await;
     let (shell, _) = setup.with_arr().await;
-    let first_ends = setup.now.get() + 5 * MINUTE;
+    let first_ends = setup.world.now() + 5 * MINUTE;
     setup.kill(&shell, J105443, 10 * MINUTE).await;
-    let second_ends = setup.now.get() + 15 * MINUTE;
+    let second_ends = setup.world.now() + 15 * MINUTE;
     setup.kill(&shell, J105443, Duration::ZERO).await;
     warns(&shell, &[(J105443, 1, "Arr", 2)]).await;
     setup.pass_to(&shell, first_ends + SECOND);
@@ -537,7 +514,7 @@ async fn warnings_and_their_range_are_settings_that_survive_a_restart() {
     // A restart may warn of a kill again.
     let shell = setup.open().await;
     assert_eq!(shell.get_installation().kills.warning_range, 1);
-    shell.poll_characters_at(setup.now.get()).await;
+    shell.poll_characters_at(setup.world.now()).await;
     setup.kill(&shell, J150625, Duration::ZERO).await;
     warns(&shell, &[(J150625, 0, "Arr", 2), near]).await;
 

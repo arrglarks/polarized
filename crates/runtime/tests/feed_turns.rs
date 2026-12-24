@@ -9,10 +9,10 @@ use std::cell::Cell;
 use std::time::{Duration, SystemTime};
 
 use common::{
-    Dirs, FakePeer, Kind, Node, ScriptedFeed, eventually, name, timestamp, wait_for_peer,
+    Dirs, FakePeer, Kind, Node, ScriptedFeed, eventually, ids, kill_at, name, news, now,
+    wait_for_peer,
 };
-use polarized_core::{Kill, KillmailId, SystemId};
-use polarized_net::{KillNews, PeerMsg};
+use polarized_core::Kill;
 use polarized_runtime::kill_feed::{FeedState, KillFeed, Start};
 use polarized_runtime::{FeedTurns, KillSource, Member, MemoryNetwork, NO_NEWS_AFTER, WAIT_SPREAD};
 
@@ -25,33 +25,13 @@ fn kill(id: u64) -> Kill {
 }
 
 fn kill_from(id: u64, ago: Duration) -> Kill {
-    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(since.unwrap().as_secs());
-    Kill {
-        id: KillmailId(id),
-        system: SystemId(31_001_827),
-        killed_at: timestamp(now - ago),
-        ship_type: 587,
-        npc_only: false,
-        isk: None,
-    }
-}
-
-fn news(kills: &[Kill], number: Option<u64>) -> PeerMsg {
-    PeerMsg::Kills(KillNews {
-        kills: kills.to_vec(),
-        number,
-    })
+    kill_at(id, now() - ago)
 }
 
 /// The next kill message to `peer`: the kills' IDs and the number.
 async fn next_kills(peer: &mut FakePeer) -> (Vec<u64>, Option<u64>) {
-    loop {
-        if let PeerMsg::Kills(news) = peer.reader.read().await.unwrap() {
-            let ids = news.kills.iter().map(|k| k.id.0).collect();
-            return (ids, news.number);
-        }
-    }
+    let news = common::next_kills(peer).await;
+    (ids(&news), news.number)
 }
 
 /// One installation that reads a scripted feed, at a time of the test's own.

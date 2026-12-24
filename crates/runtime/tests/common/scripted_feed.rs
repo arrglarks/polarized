@@ -3,14 +3,10 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use polarized_core::{Kill, Timestamp};
+use polarized_core::Kill;
 use polarized_runtime::kill_feed::{Failure, FeedState, KillFeed, Polled, ReadKill, Start};
 use polarized_runtime::{BoxFuture, FeedTurns, Installation};
 use tokio::sync::oneshot;
-
-pub fn timestamp(at: SystemTime) -> Timestamp {
-    Timestamp(at.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64)
-}
 
 /// A feed that hands out what a test puts in it, one kill a poll. Its
 /// numbers start at 1, and it takes every file for a recent one.
@@ -70,7 +66,7 @@ impl ScriptedFeed {
         script.files.push(ReadKill {
             number,
             kill,
-            uploaded_at: timestamp(uploaded_at),
+            uploaded_at: uploaded_at.into(),
         });
     }
 

@@ -8,9 +8,10 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use common::{
-    Dirs, FakePeer, Kind, Node, ScriptedFeed, eventually, name, timestamp, wait_for_peer,
+    Dirs, FakePeer, Kind, Node, ScriptedFeed, eventually, ids, kill_at, name, news, next_kills,
+    now, wait_for_peer,
 };
-use polarized_core::{Kill, KillmailId, SystemId};
+use polarized_core::Kill;
 use polarized_net::{KillNews, MAX_KILLS_FRAME, PeerMsg};
 use polarized_runtime::{FeedTurns, MAX_KILLS, Member, MemoryNetwork};
 use tokio::io::AsyncWriteExt;
@@ -24,35 +25,9 @@ const HOUR: Duration = Duration::from_secs(3600);
 /// that a peer which says nothing meanwhile isn't given up on.
 const A_WHILE: Duration = Duration::from_secs(40);
 
-/// The time now, in whole seconds as kills are sent.
-fn now() -> SystemTime {
-    let since = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap();
-    SystemTime::UNIX_EPOCH + Duration::from_secs(since.as_secs())
-}
-
 /// Kill `id`, this long ago.
 fn kill(id: u64, ago: Duration) -> Kill {
     kill_at(id, now() - ago)
-}
-
-fn kill_at(id: u64, killed_at: SystemTime) -> Kill {
-    Kill {
-        id: KillmailId(id),
-        system: SystemId(31_001_827),
-        killed_at: timestamp(killed_at),
-        ship_type: 587,
-        npc_only: false,
-        isk: Some(1_000_000),
-    }
-}
-
-fn news(kills: &[Kill], number: Option<u64>) -> PeerMsg {
-    PeerMsg::Kills(KillNews {
-        kills: kills.to_vec(),
-        number,
-    })
 }
 
 /// The kills `member`'s map holds, by ID.
@@ -116,19 +91,6 @@ async fn received(peer: &mut FakePeer, time: Duration) -> Vec<(Duration, KillNew
         }
     }
     received
-}
-
-/// The next kill message to `peer`.
-async fn next_kills(peer: &mut FakePeer) -> KillNews {
-    loop {
-        if let PeerMsg::Kills(news) = peer.reader.read().await.unwrap() {
-            return news;
-        }
-    }
-}
-
-fn ids(news: &KillNews) -> Vec<u64> {
-    news.kills.iter().map(|k| k.id.0).collect()
 }
 
 #[tokio::test(start_paused = true)]
