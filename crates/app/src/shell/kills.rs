@@ -58,6 +58,26 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Switches the sound of a kill warning on or off.
+    pub async fn set_kill_sound(&self, on: bool) -> Result<(), CommandError> {
+        self.shared
+            .installation
+            .update_settings(move |s| s.kill_sound_off = !on)
+            .await?;
+        self.kill_settings_changed();
+        Ok(())
+    }
+
+    /// Switches the desktop notification for a kill warning on or off.
+    pub async fn set_kill_notification(&self, on: bool) -> Result<(), CommandError> {
+        self.shared
+            .installation
+            .update_settings(move |s| s.kill_notification_off = !on)
+            .await?;
+        self.kill_settings_changed();
+        Ok(())
+    }
+
     fn kill_settings_changed(&self) {
         let mut model = self.model();
         // Read with the model locked, so that the last push always says what
@@ -140,6 +160,8 @@ impl<S: Sink> Shared<S> {
         KillSettings {
             choice: settings.kills.unwrap_or_default().into(),
             warning_range: settings.warning_range(),
+            sound: !settings.kill_sound_off,
+            desktop_notification: !settings.kill_notification_off,
         }
     }
 
@@ -166,23 +188,27 @@ impl<S: Sink> Shared<S> {
     }
 
     /// The kill warnings whose notices show now: all but the dismissed.
-    fn kill_warnings(&self, model: &Model) -> Vec<topic::KillWarning> {
+    pub(super) fn kill_warnings(&self, model: &Model) -> Vec<topic::KillWarning> {
         let mut nearby = self.nearby_kills(model);
         nearby.retain(|n| !model.kill_warnings.is_dismissed(n.system));
         self.name_warnings(&nearby)
     }
 
-    /// Decides which systems alert now (§8.5), and gives their warnings, the
-    /// nearest first: usually none. This is the only place that does. Each
-    /// is given once, so whoever takes them has to pass them on.
-    fn alert(&self, model: &mut Model) -> Vec<topic::KillWarning> {
+    /// Decides which systems alert now (§8.5): usually none. This is the
+    /// only place that does. Their warnings are left in `model` for
+    /// [`alerts`](super::alerts) to raise.
+    fn alert(&self, model: &mut Model) {
         let Some(now) = model.kills_at else {
-            return Vec::new();
+            return;
         };
         let mut nearby = self.nearby_kills(model);
         let alerting = model.kill_warnings.update(&nearby, now);
         nearby.retain(|n| alerting.contains(&n.system));
-        self.name_warnings(&nearby)
+        if !nearby.is_empty() {
+            let warnings = self.name_warnings(&nearby).into_iter();
+            model.alerting.extend(warnings.map(|w| (w.system_id, w)));
+            self.alerts_wanted.notify_one();
+        }
     }
 
     /// The systems on `model`'s active map with kills that warn now, whether
@@ -342,7 +368,6 @@ pub(super) async fn push_kills<S: Sink>(shared: Arc<Shared<S>>, window: Duration
         let pushed = {
             let mut model = shared.model();
             // Before the topic: an alert brings a dismissed notice back.
-            // The notice is all that comes of it so far.
             shared.alert(&mut model);
             let kills = shared.kills_topic(&model);
             let changed = model.pushed_kills.as_ref() != Some(&kills);

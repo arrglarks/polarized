@@ -20,6 +20,9 @@
 //!   instead of on GitHub. Without it the check goes to a closed local port.
 //! - `--e2e-zkillboard <url>`: read kills there instead of from zKillboard.
 //!   Without it the feed is at a closed local port.
+//! - `--e2e-alerts`: play the sound of a kill warning and send its desktop
+//!   notification, to check them by hand with the fakes. Without it there
+//!   is only the notice, so that the tests disturb nobody.
 //!
 //! EVE-Scout's feed is never fetched from the live API: it points at a
 //! closed local port, so the Network menu says it wasn't reached.
@@ -74,6 +77,7 @@ pub struct Overrides {
     pub recheck_after: Option<Duration>,
     pub github: Option<url::Url>,
     pub zkillboard: Option<url::Url>,
+    pub alerts: bool,
 }
 
 impl Overrides {
@@ -91,6 +95,7 @@ impl Overrides {
                 "--e2e-zkillboard" => {
                     overrides.zkillboard = Some(url_after(&arg, args.next()));
                 }
+                "--e2e-alerts" => overrides.alerts = true,
                 "--e2e-recheck-after" => {
                     let value = args.next().unwrap_or_default();
                     let secs: u64 =

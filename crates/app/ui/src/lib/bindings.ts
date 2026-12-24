@@ -67,6 +67,10 @@ export const commands = {
 	 *  can be and still give a kill warning, from 0 to 10.
 	 */
 	setWarningRange: (jumps: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_warning_range", { jumps }, options),
+	/**  Switches the sound of a kill warning on or off. */
+	setKillSound: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_sound", { on }, options),
+	/**  Switches the desktop notification for a kill warning on or off. */
+	setKillNotification: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_notification", { on }, options),
 	/**  Never announces `version` of Polarized, or one before it, again. */
 	dismissNewVersion: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_new_version", { version }, options),
 	/**  Opens the page of `version`'s release in the system's default browser. */
@@ -1099,6 +1103,16 @@ export type KillSettings = {
 	 *  chosen, or the default, also while `choice` never warns.
 	 */
 	warning_range: number,
+	/**
+	 *  Whether a kill warning that alerts plays a sound, if `choice` warns
+	 *  at all.
+	 */
+	sound: boolean,
+	/**
+	 *  Whether one also sends a desktop notification while Polarized's
+	 *  window isn't focused.
+	 */
+	desktop_notification: boolean,
 };
 
 /**

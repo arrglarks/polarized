@@ -3,7 +3,7 @@
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
   // share is in the Map menu. Text size, and how the main view is arranged
   // (#447), apply and are kept at once. The check for new versions (#474)
-  // and zKillboard's kills (#504, #506) are Rust's settings, in the
+  // and zKillboard's kills (#504, #506, #508) are Rust's settings, in the
   // `installation` topic. The About dialog opens from here too (#367).
   import { notificationCorner, panelSide, treeDirection } from "./arrangement";
   import { switchAtOnce } from "./atOnce";
@@ -61,11 +61,16 @@
     setSize(DEFAULT_TEXT_SIZE);
   }
 
-  /** The checkbox changed. It keeps focus, as − and + do. */
-  function switchUpdateCheck(checkbox: HTMLInputElement) {
+  /** A checkbox changed: `write` tells Rust, whose push then says what is
+   * `pushed`. The checkbox keeps focus, as − and + do. */
+  function switchTo(
+    checkbox: HTMLInputElement,
+    pushed: () => boolean,
+    write: (on: boolean) => Promise<unknown>,
+  ) {
     checkbox.focus();
     const on = checkbox.checked;
-    void switchAtOnce(checkbox, () => updateCheck, () => commands.setUpdateCheck(on), onError);
+    void switchAtOnce(checkbox, pushed, () => write(on), onError);
   }
 
   const KILLS = {
@@ -175,12 +180,38 @@
             >
           </div>
         </div>
+        <div class="warn-with" role="group" aria-label="Warn with">
+          <span>Warn with</span>
+          <!-- Always: it shows where the kill was. -->
+          <label class="switch"><input type="checkbox" checked disabled /> Notice on the map</label>
+          <label class="switch">
+            <input
+              type="checkbox"
+              checked={kills.sound}
+              onchange={(e) => switchTo(e.currentTarget, () => kills.sound, commands.setKillSound)}
+            />
+            Sound
+          </label>
+          <label class="switch">
+            <input
+              type="checkbox"
+              checked={kills.desktop_notification}
+              onchange={(e) =>
+                switchTo(
+                  e.currentTarget,
+                  () => kills.desktop_notification,
+                  commands.setKillNotification,
+                )}
+            />
+            Desktop notification
+          </label>
+        </div>
       {/if}
       <label class="switch">
         <input
           type="checkbox"
           checked={updateCheck}
-          onchange={(e) => switchUpdateCheck(e.currentTarget)}
+          onchange={(e) => switchTo(e.currentTarget, () => updateCheck, commands.setUpdateCheck)}
         />
         Check for new versions
       </label>
@@ -232,6 +263,11 @@
 
   .reset {
     margin-left: auto;
+  }
+
+  .warn-with {
+    display: grid;
+    gap: 0.3rem;
   }
 
   .switch {

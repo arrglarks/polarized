@@ -139,6 +139,12 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub kill_warning_range: Option<u32>,
+    /// The user switched off the sound of a kill warning (spec #382 §9.3).
+    #[serde(default)]
+    pub kill_sound_off: bool,
+    /// The user switched off the desktop notification for a kill warning.
+    #[serde(default)]
+    pub kill_notification_off: bool,
 }
 
 /// The widest warning range there is, in jumps.

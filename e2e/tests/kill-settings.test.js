@@ -1,6 +1,7 @@
 // #504: the setting that switches zKillboard's kills off. The app then asks
 // zKillboard for nothing and shows no kills, until it is switched on again.
 // #506: its third choice, to warn of kills too, and the warning range.
+// #508: what it warns with besides the notice. No test plays or sends it.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -176,6 +177,56 @@ appTest(
     await pickSetting(browser, SETTING, "Show and warn");
     await openSettings(browser);
     await waitForRange(browser, "7 jumps");
+  },
+  { kills: true },
+);
+
+appTest(
+  "a kill warning's sound and desktop notification are switched off one by one, and stay off",
+  "kill-warn-with",
+  async (app, browser) => {
+    const group = () => browser.$("[role=group][aria-label='Warn with']");
+    const box = async (label) => (await group()).$(`//label[contains(., '${label}')]/input`);
+    /** Each box: "on" or "off", and whether it is locked. */
+    const boxes = () =>
+      browser.execute(() =>
+        [...document.querySelectorAll("[role=group][aria-label='Warn with'] input")].map(
+          (input) => (input.checked ? "on" : "off") + (input.disabled ? ", locked" : ""),
+        ),
+      );
+    /** Which of the two `installation.json` says are off. */
+    const saved = () => {
+      const { settings } = JSON.parse(readFileSync(join(app.dataDir, "installation.json"), "utf8"));
+      return [settings.kill_sound_off, settings.kill_notification_off];
+    };
+    const waitForSaved = (expected) =>
+      browser.waitUntil(() => String(saved()) === String(expected), { timeoutMsg: `never saved ${expected}` });
+
+    await pressesLikeMacWebKit(browser);
+    await openSettings(browser);
+    assert.deepEqual(await boxes(), ["on, locked", "on", "on"], "both by default");
+    assert.deepEqual(await cutOff(browser), []);
+    await app.shot("default");
+
+    const sound = await box("Sound");
+    await sound.click();
+    await waitForSaved([true, false]);
+    assert.deepEqual(await boxes(), ["on, locked", "off", "on"]);
+    assert.ok(await sound.isFocused(), "focus stays on the checkbox");
+    await sound.click();
+    await (await box("Desktop notification")).click();
+    await waitForSaved([false, true]);
+    assert.deepEqual(await boxes(), ["on, locked", "on", "off"]);
+
+    // Only Show and warn has them, and they are kept meanwhile.
+    await pickSetting(browser, SETTING, "Show");
+    await openSettings(browser);
+    assert.equal(await (await group()).isExisting(), false);
+    browser = await app.restart();
+    await pickSetting(browser, SETTING, "Show and warn");
+    await openSettings(browser);
+    await (await group()).waitForExist();
+    assert.deepEqual(await boxes(), ["on, locked", "on", "off"]);
   },
   { kills: true },
 );

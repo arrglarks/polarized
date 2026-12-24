@@ -39,11 +39,11 @@ Download `Polarized_<version>_x64-setup.exe` from the latest release and run it.
 
 - [Rust](https://rustup.rs/) 1.92 or newer.
 - [Node.js](https://nodejs.org/) with npm (CI uses Node 24).
-- Tauri's system dependencies for your platform ([details](https://v2.tauri.app/start/prerequisites/)):
+- Tauri's system dependencies for your platform ([details](https://v2.tauri.app/start/prerequisites/)), and on Linux ALSA's (`libasound2-dev`):
   - **Linux (Debian/Ubuntu):**
     ```sh
     sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev
     ```
   - **macOS:** the Xcode Command Line Tools (`xcode-select --install`).
   - **Windows:** the Microsoft C++ Build Tools ("Desktop development with C++") and WebView2, which Windows 10 (1803 and later) and Windows 11 already include.
@@ -67,6 +67,7 @@ The build creates installers for your platform under `target/release/bundle/`: `
 - On Linux, logins are kept in the Secret Service, so a provider such as GNOME Keyring, KWallet, or KeePassXC (with Secret Service integration enabled) has to be running and unlocked. Desktops like GNOME and KDE start one; tiling window managers such as Hyprland, Sway and i3 usually don't. To check for one, run `busctl --user list | grep org.freedesktop.secrets`. If nothing is listed, logging in fails and the character isn't logged in. Start a provider, then log in again; you don't need to restart Polarized.
 - Polarized asks GitHub shortly after it starts, and then once a day, whether a new version is out, and shows a message with a link to it. It doesn't download anything. The request goes straight to GitHub, not over Tor, so GitHub sees your IP address and the version you run, and nothing about your maps or characters. To switch it off, untick **Check for new versions** in Settings.
 - While you are in at least one map, Polarized reads [zKillboard](https://zkillboard.com)'s public feed of kills, to show the recent ones on your maps' systems. It starts with the last 3 hours and holds the kills in memory only. The requests go straight to zKillboard, not over Tor, so zKillboard sees your IP address and the version you run. They are the same whatever is on your maps, so they say nothing about your maps or characters. To switch it off, set **Kills from zKillboard** to **Off** in Settings: Polarized then never contacts zKillboard and shows no kills, but still passes on the ones other members send.
+- A kill near one of your online characters gives a warning: a notice on the map, a short sound and, while you are in another window, a desktop notification. macOS asks whether Polarized may send notifications when it has the first one; if you refuse, the notice and the sound still work. To switch off the sound or the notification, untick it under **Warn with** in Settings. On Linux the sound goes through ALSA, so with PipeWire or PulseAudio their ALSA plugin has to be installed (`pipewire-alsa` or `libasound2-plugins` on Debian and Ubuntu), as it is on most desktops.
 - To use your own EVE developer application instead of Polarized's registered one, set `POLARIZED_SSO_CLIENT_ID` when you build or run the app. The application needs the callback URL above and the location scopes.
 
 ## Running an always-on member
@@ -188,7 +189,7 @@ To regenerate `crates/sde/data/static.tsv`, run `cargo run --release -p polarize
 
 ## Development
 
-On Linux, install [Tauri's system libraries](https://v2.tauri.app/start/prerequisites/#linux) first (`libwebkit2gtk-4.1-dev` and friends). The UI needs Node and npm.
+On Linux, install [Tauri's system libraries](https://v2.tauri.app/start/prerequisites/#linux) first (`libwebkit2gtk-4.1-dev` and friends) and `libasound2-dev`. The UI needs Node and npm.
 
 ```sh
 npm ci --prefix crates/app/ui
