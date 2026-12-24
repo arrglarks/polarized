@@ -95,9 +95,9 @@ impl Search {
     /// is nothing to go by, or the last guess overshot the files there are.
     fn guess(&self) -> Option<u64> {
         let (since, since_at) = (self.since.0, self.since.1?);
-        let past_mark = (since_at.0 - self.mark.0) as f64;
+        let past_mark = millis(self.mark, since_at);
         if let (before, Some(before_at)) = self.before {
-            let to_mark = (self.mark.0 - before_at.0) as f64 * self.weights.0;
+            let to_mark = millis(before_at, self.mark) * self.weights.0;
             let past_mark = past_mark * self.weights.1;
             let share = to_mark / (to_mark + past_mark);
             return Some(before + ((since - before) as f64 * share).round() as u64);
@@ -110,8 +110,13 @@ impl Search {
         }
         // A little further than it takes at the pace so far, to land before
         // the mark.
-        let took = (self.newest.1?.0 - since_at.0).max(1) as f64;
+        let took = millis(since_at, self.newest.1?).max(1.0);
         let pace = (self.newest.0 - since) as f64 / took;
         Some(since.saturating_sub((1.2 * past_mark * pace) as u64))
     }
+}
+
+/// The milliseconds from `from` to `to`.
+fn millis(from: Timestamp, to: Timestamp) -> f64 {
+    to.0 as f64 - from.0 as f64
 }

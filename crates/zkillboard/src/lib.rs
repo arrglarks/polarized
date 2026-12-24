@@ -151,8 +151,7 @@ pub enum Start {
     /// first [`check`](Feed::check) a number that may be made up or too old.
     At(u64),
     /// At the first file uploaded in the last 3 hours ([`RECENT`]), or the
-    /// next one to come if there is none. The only start that reads the
-    /// pointer.
+    /// next one to come if there is none.
     Recent,
 }
 
