@@ -238,6 +238,14 @@ _Avoid_: Login, authentication (when meaning this exchange specifically)
 Which character is where, in which ship, and whether online. It is short-lived and never part of the map. Presence from a member that hasn't been heard from recently is stale: still shown, marked with its age, until it is dropped.
 _Avoid_: Location (when meaning the shared, live state)
 
+**Kill**:
+The destruction of a ship, capsule, structure or deployable in a system, as zKillboard published it. Every kill counts, including one done only by NPCs and a capsule lost right after its ship.
+_Avoid_: Killmail (that is the game's own record of it), loss, death
+
+**Recent kill**:
+A kill whose own time is at most three hours ago, however late it arrived. Only recent kills are shown on a map and shared between members.
+_Avoid_: New kill, live kill
+
 **Kill reader**:
 The member currently reading zKillboard's feed for a map, whose kills reach the other members. Any member can be the kill reader, and it changes by itself when that member stops.
 _Avoid_: Leader, fetcher, host
