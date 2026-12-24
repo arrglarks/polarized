@@ -22,7 +22,7 @@
 //! kill shows that it is old whatever the time ([`Kills::age_out`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use polarized_core::{Kill, KillmailId, RECENT_KILL, Timestamp};
 use polarized_net::KillNews;
@@ -301,6 +301,20 @@ impl Kills {
             self.times.remove(&oldest.remove().id);
         }
         changed
+    }
+}
+
+/// How often [`keep_ageing_kills`] calls.
+const AGE_TICK: Duration = Duration::from_secs(1);
+
+/// Calls `age_out` with the time now and every second after, until dropped:
+/// it is to call [`Installation::age_out_kills`](crate::Installation::age_out_kills).
+/// Run it beside [`FeedTurns`](crate::FeedTurns), not in turn with it, as a
+/// request can take a while.
+pub async fn keep_ageing_kills(mut age_out: impl FnMut(SystemTime)) {
+    loop {
+        age_out(SystemTime::now());
+        tokio::time::sleep(AGE_TICK).await;
     }
 }
 

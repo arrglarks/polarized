@@ -233,7 +233,8 @@
 //! - [`Member::kills`] is a watch stream of the map's kills ([`Kills`]), at
 //!   most the [`MAX_KILLS`] newest.
 //! - [`Installation::age_out_kills`] drops the kills that are too old. Call
-//!   it as time passes, whether or not anything is read.
+//!   it as time passes, whether or not anything is read:
+//!   [`keep_ageing_kills`] does.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -283,7 +284,7 @@ pub use homes::HomesRefused;
 pub use idle::IDLE_TIMEOUT;
 pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
 use kills::OwnKills;
-pub use kills::{Kills, MAX_KILL_AHEAD, MAX_KILLS};
+pub use kills::{Kills, MAX_KILL_AHEAD, MAX_KILLS, keep_ageing_kills};
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
@@ -496,7 +497,8 @@ impl Installation {
     }
 
     /// Drops the kills that aren't recent any more at `at`, the time now,
-    /// from every map. Nothing else does, so call it as time passes.
+    /// from every map. Nothing else does, so call it as time passes, as
+    /// [`keep_ageing_kills`] does.
     pub fn age_out_kills(&self, at: SystemTime) {
         let at = timestamp(at);
         let state = self.lock();

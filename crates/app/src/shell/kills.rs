@@ -14,10 +14,9 @@ use crate::kill_warnings::{self, Nearby};
 use crate::topic::{KillFeedState, KillSettings, KillsChoice, UtcMillis};
 
 use polarized_runtime::kill_feed::FeedState;
-use polarized_runtime::{Kill, KillSource, Kills, MAX_WARNING_RANGE, TargetClass};
-
-/// How often kills are checked for having got too old.
-const AGE_TICK: Duration = Duration::from_secs(1);
+use polarized_runtime::{
+    Kill, KillSource, Kills, MAX_WARNING_RANGE, TargetClass, keep_ageing_kills,
+};
 
 /// How many of a system's kills are listed: the newest.
 const LISTED: usize = 10;
@@ -116,10 +115,7 @@ impl<S: Sink> Shell<S> {
     pub fn start_kills(&self) {
         let shared = self.shared.clone();
         self.tasks().push(tokio::spawn(async move {
-            loop {
-                shared.age_kills(SystemTime::now());
-                tokio::time::sleep(AGE_TICK).await;
-            }
+            keep_ageing_kills(|now| shared.age_kills(now)).await;
         }));
         let shared = self.shared.clone();
         self.tasks().push(tokio::spawn(async move {
