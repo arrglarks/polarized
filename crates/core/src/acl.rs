@@ -1,21 +1,26 @@
-//! A gated map's ACL, owner and managers (ADR 0018), as signed snapshots.
+//! A gated map's ACL, homes, owner and managers (ADR 0018), as signed
+//! snapshots.
 //!
-//! Each member has a [`SigningKey`] for each gated map. Three kinds of signed
-//! snapshot carry the roles and the ACL, each with its whole list and a
-//! version number:
+//! Each member has a [`SigningKey`] for each gated map. Five kinds of signed
+//! snapshot carry the roles and what they control, each with its whole list
+//! and a version number:
 //!
 //! - a [`Handover`] is one link of the ownership chain, which starts at the
 //!   founding owner's public key;
 //! - a [`ManagersList`] is the managers, signed by the owner;
 //! - an [`Acl`] is the characters the map admits, signed by the owner or a
-//!   manager.
+//!   manager;
+//! - a [`HomeList`] is the map's homes, signed by the owner or a manager;
+//! - [`CarriedHomes`] are the homes in force at a handover, signed by the
+//!   owner handing over, for the link that does.
 //!
 //! Each has one canonical byte form ([`Acl::to_bytes`] and the like): its
 //! body, then the signature over a tag for its kind and that body. Reading
 //! one back checks the signature, so a snapshot in hand is always signed by
 //! its [`signer`](Acl::signer). [`MapRoles`] keeps the snapshots a member
 //! knows, merges a peer's into them, and resolves the current owner, the
-//! managers and the ACL in force. None of this is in the shared document.
+//! managers, and the ACL and homes in force. None of this is in the shared
+//! document, though a signer also copies the homes there for old clients.
 //!
 //! A [`MemberBinding`] ties a member's key to its onion address, so the app
 //! can name a key by that member's characters. [`RoleSnapshots`] is what a
@@ -28,6 +33,11 @@ use std::fmt;
 use ed25519_dalek::{Signature, Signer, SigningKey as Ed25519Key, VerifyingKey};
 
 use crate::map::MapId;
+
+mod home_list;
+
+pub use home_list::{CarriedHomes, HomeList};
+use home_list::{LinkId, link_id};
 
 /// A member's signing key for one gated map: a new keypair, made once per
 /// member per map and never used for another map (ADR 0003).
@@ -128,8 +138,8 @@ fn message(tag: &[u8], body: &[u8]) -> Vec<u8> {
 pub enum InvalidSnapshot {
     /// A list longer than its kind allows (this many).
     TooMany(usize),
-    /// Read bytes with a list unsorted or holding a duplicate, or a flag
-    /// that is neither 0 nor 1.
+    /// A list of homes holding a duplicate, or read bytes with a list
+    /// unsorted or holding one, or a flag that is neither 0 nor 1.
     NotCanonical,
     /// Read bytes that end too early.
     Truncated,
@@ -140,6 +150,10 @@ pub enum InvalidSnapshot {
     /// A handover to a key that isn't on the managers list it carries, or
     /// carrying a list someone other than its signer signed.
     NotAManager,
+    /// A home list to sign on top of one whose version a manager inflated,
+    /// leaving no room for later ones. Nothing newer can be signed until
+    /// the owner removes that manager.
+    NoLaterVersion,
 }
 
 impl fmt::Display for InvalidSnapshot {
@@ -151,6 +165,9 @@ impl fmt::Display for InvalidSnapshot {
             Self::TrailingBytes => f.write_str("unexpected data after the snapshot"),
             Self::BadSignature => f.write_str("the snapshot's signature doesn't match its signer"),
             Self::NotAManager => f.write_str("ownership can only be handed to a manager"),
+            Self::NoLaterVersion => f.write_str(
+                "the list in force has a version number that leaves no room for a later one",
+            ),
         }
     }
 }
@@ -623,13 +640,13 @@ impl fmt::Display for DifferentFoundingOwner {
 impl std::error::Error for DifferentFoundingOwner {}
 
 /// The signed snapshots one member holds for a gated map, and the owner,
-/// managers and ACL they resolve to.
+/// managers, ACL and homes they resolve to.
 ///
-/// It keeps every handover, and each signer's latest managers list and
-/// latest ACL: the highest version, ties broken by the greater canonical
-/// bytes. So what it holds, and what it resolves to, depend only on the
-/// snapshots put in and never on their order, and putting in an older
-/// snapshot changes nothing.
+/// It keeps every handover, and each signer's latest managers list, ACL,
+/// home list and homes carried by each link: the highest version, ties
+/// broken by the greater canonical bytes. So what it holds, and what it
+/// resolves to, depend only on the snapshots put in and never on their
+/// order, and putting in an older snapshot changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapRoles {
     founding_owner: SigningPublicKey,
@@ -637,6 +654,10 @@ pub struct MapRoles {
     handovers: BTreeMap<Vec<u8>, Handover>,
     managers: BTreeMap<SigningPublicKey, ManagersList>,
     acls: BTreeMap<SigningPublicKey, Acl>,
+    homes: BTreeMap<SigningPublicKey, HomeList>,
+    /// Keyed by the link that carried them and their signer, who may not be
+    /// the link's.
+    carried_homes: BTreeMap<(LinkId, SigningPublicKey), CarriedHomes>,
 }
 
 /// Which of two snapshots of one kind wins: the higher version, then the
@@ -657,6 +678,8 @@ impl MapRoles {
             handovers: BTreeMap::new(),
             managers: BTreeMap::new(),
             acls: BTreeMap::new(),
+            homes: BTreeMap::new(),
+            carried_homes: BTreeMap::new(),
         }
     }
 
@@ -698,6 +721,41 @@ impl MapRoles {
         true
     }
 
+    /// Keeps a home list if it is its signer's latest. Returns whether it
+    /// was kept.
+    pub fn insert_homes(&mut self, list: HomeList) -> bool {
+        if let Some(held) = self.homes.get(&list.signer())
+            && !later(
+                list.version(),
+                list.to_bytes(),
+                held.version(),
+                held.to_bytes(),
+            )
+        {
+            return false;
+        }
+        self.homes.insert(list.signer(), list);
+        true
+    }
+
+    /// Keeps the homes a link carried if they are the latest its signer
+    /// signed for that link. Returns whether they were kept.
+    pub fn insert_carried_homes(&mut self, carried: CarriedHomes) -> bool {
+        let key = (carried.link(), carried.signer());
+        if let Some(held) = self.carried_homes.get(&key)
+            && !later(
+                carried.list().version(),
+                carried.to_bytes(),
+                held.list().version(),
+                held.to_bytes(),
+            )
+        {
+            return false;
+        }
+        self.carried_homes.insert(key, carried);
+        true
+    }
+
     /// Puts in every snapshot `other` holds. Returns whether any was kept.
     pub fn merge(&mut self, other: &MapRoles) -> Result<bool, DifferentFoundingOwner> {
         if other.founding_owner != self.founding_owner {
@@ -712,6 +770,12 @@ impl MapRoles {
         }
         for acl in other.acls.values() {
             changed |= self.insert_acl(acl.clone());
+        }
+        for list in other.homes.values() {
+            changed |= self.insert_homes(list.clone());
+        }
+        for carried in other.carried_homes.values() {
+            changed |= self.insert_carried_homes(carried.clone());
         }
         Ok(changed)
     }
@@ -780,15 +844,14 @@ impl MapRoles {
         self.owner() == Some(key)
     }
 
-    /// Whether ACLs `key` signs count: it is the current owner, the key the
-    /// chain forked at, or a current manager.
+    /// Whether ACLs and home lists `key` signs count: it is the current
+    /// owner, the key the chain forked at, or a current manager.
     pub fn may_sign_acl(&self, key: SigningPublicKey) -> bool {
         self.may_sign_acl_in(&self.chain(), key)
     }
 
     fn may_sign_acl_in(&self, chain: &Chain<'_>, key: SigningPublicKey) -> bool {
-        let (Ownership::Owned(last) | Ownership::Forked(last)) = chain.ownership;
-        key == last || self.managers_in(chain).is_some_and(|m| m.contains(key))
+        key == chain.last_owner() || self.managers_in(chain).is_some_and(|m| m.contains(key))
     }
 
     /// The managers list in force: the current owner's latest, or if it has
@@ -840,11 +903,91 @@ impl MapRoles {
         (signed.chain(carried)).max_by_key(|acl| (acl.version, acl.to_bytes()))
     }
 
-    /// Drops every snapshot that doesn't count: links off the chain, every
-    /// managers list but the current owner's (none while forked), and ACLs
-    /// whose signer [may not sign](Self::may_sign_acl) one.
-    fn prune(&mut self) {
+    /// The signed home list in force: the highest-version one, ties broken
+    /// by the greater canonical bytes, among those signed by a key that
+    /// [may sign](Self::may_sign_acl) one, and the homes carried by the
+    /// link that made the current owner (or the key the chain forked at)
+    /// the owner. `None` if none counts: the homes are then those in the
+    /// shared document.
+    ///
+    /// Carried homes count only until that owner has signed a list of its
+    /// own as the owner. From then on nothing more the previous owner signs
+    /// for the link has any effect, whatever its version.
+    pub fn homes(&self) -> Option<&HomeList> {
         let chain = self.chain();
+        let carried = self.carried_homes_in(&chain).map(CarriedHomes::list);
+        (self.signers_homes_in(&chain).chain(carried))
+            .max_by_key(|list| (list.version(), list.to_bytes()))
+    }
+
+    /// The home lists held, those a link carried included, whose signer
+    /// [may sign](Self::may_sign_acl) one.
+    fn signers_homes_in(&self, chain: &Chain<'_>) -> impl Iterator<Item = &HomeList> {
+        let carried = self.carried_homes.values().map(CarriedHomes::list);
+        (self.homes.values().chain(carried))
+            .filter(|list| self.may_sign_acl_in(chain, list.signer()))
+    }
+
+    /// The homes carried to the current owner, while they count.
+    fn carried_homes_in(&self, chain: &Chain<'_>) -> Option<&CarriedHomes> {
+        let link = chain.owner_link()?;
+        if self.has_signed_homes_as_owner(chain) {
+            return None;
+        }
+        self.carried_homes.get(&(link_id(link), link.signer))
+    }
+
+    /// Whether the last owner on `chain` has signed a home list since it
+    /// became the owner.
+    fn has_signed_homes_as_owner(&self, chain: &Chain<'_>) -> bool {
+        self.homes
+            .get(&chain.last_owner())
+            .is_some_and(|list| list.handovers() >= chain.handovers())
+    }
+
+    /// Whether `key`'s member should sign the homes in force now, without
+    /// being asked: it may sign them, and either no signed list counts yet,
+    /// or ownership was handed to it and it hasn't signed them as the owner.
+    pub fn owes_homes(&self, key: SigningPublicKey) -> bool {
+        let chain = self.chain();
+        let new_owner = key == chain.last_owner()
+            && chain.owner_link().is_some()
+            && !self.has_signed_homes_as_owner(&chain);
+        new_owner || (self.may_sign_acl_in(&chain, key) && self.homes().is_none())
+    }
+
+    /// Whether ownership was handed to `key`, which has signed no homes as
+    /// the owner yet, without the homes the handover carried: a client from
+    /// before signed homes passes on the one and not the other.
+    pub fn lacks_carried_homes(&self, key: SigningPublicKey) -> bool {
+        let chain = self.chain();
+        key == chain.last_owner()
+            && chain.owner_link().is_some()
+            && !self.has_signed_homes_as_owner(&chain)
+            && self.carried_homes_in(&chain).is_none()
+    }
+
+    /// Drops every snapshot that doesn't count: links off the chain, every
+    /// managers list but the current owner's (none while forked), ACLs and
+    /// home lists whose signer [may not sign](Self::may_sign_acl) one, and
+    /// carried homes but those of the current owner's link while they count.
+    fn prune(&mut self) {
+        // A link's signer may sign again, once a fork takes the link back
+        // or it is made a manager. The list it carried is then one of its
+        // own like any other.
+        let carried: Vec<HomeList> = (self.carried_homes.values())
+            .map(|carried| carried.list().clone())
+            .collect();
+        for list in carried {
+            self.insert_homes(list);
+        }
+        let chain = self.chain();
+        let carried = self
+            .carried_homes_in(&chain)
+            .map(|carried| (carried.link(), carried.signer()));
+        let void_homes: Vec<SigningPublicKey> = (self.homes.keys().copied())
+            .filter(|signer| !self.may_sign_acl_in(&chain, *signer))
+            .collect();
         let links: BTreeSet<Vec<u8>> = chain.links.iter().map(|l| l.to_bytes()).collect();
         let ownership = chain.ownership;
         let void: Vec<SigningPublicKey> = (self.acls.keys().copied())
@@ -858,6 +1001,10 @@ impl MapRoles {
         for signer in void {
             self.acls.remove(&signer);
         }
+        for signer in void_homes {
+            self.homes.remove(&signer);
+        }
+        self.carried_homes.retain(|key, _| Some(*key) == carried);
     }
 }
 
@@ -866,6 +1013,29 @@ impl MapRoles {
 struct Chain<'a> {
     ownership: Ownership,
     links: Vec<&'a Handover>,
+}
+
+impl<'a> Chain<'a> {
+    /// The current owner, or the key the chain forked at.
+    fn last_owner(&self) -> SigningPublicKey {
+        let (Ownership::Owned(last) | Ownership::Forked(last)) = self.ownership;
+        last
+    }
+
+    /// How many links it took to get to [`last_owner`](Self::last_owner):
+    /// the forking ones don't count.
+    fn handovers(&self) -> usize {
+        match self.ownership {
+            Ownership::Owned(_) => self.links.len(),
+            Ownership::Forked(_) => self.links.len() - 2,
+        }
+    }
+
+    /// The link that made [`last_owner`](Self::last_owner) the owner.
+    /// `None` if it founded the map.
+    fn owner_link(&self) -> Option<&'a Handover> {
+        self.links[..self.handovers()].last().copied()
+    }
 }
 
 /// A member's signing key for a gated map bound to its onion address there,
@@ -961,12 +1131,17 @@ pub enum Snapshot {
     Managers(ManagersList),
     Acl(Acl),
     Binding(MemberBinding),
+    Homes(HomeList),
+    CarriedHomes(CarriedHomes),
 }
 
 const KIND_HANDOVER: u8 = 0;
 const KIND_MANAGERS: u8 = 1;
 const KIND_ACL: u8 = 2;
 const KIND_BINDING: u8 = 3;
+// Clients from before signed homes skip these two.
+const KIND_HOMES: u8 = 4;
+const KIND_CARRIED_HOMES: u8 = 5;
 
 /// The longest canonical form of each kind.
 const MAX_ACL_BYTES: usize = 32 + 8 + 1 + 2 + 8 * Acl::MAX_CHARACTERS + 64;
@@ -979,13 +1154,16 @@ const fn max(a: usize, b: usize) -> usize {
 
 impl Snapshot {
     /// One byte for its kind (0 handover, 1 managers list, 2 ACL,
-    /// 3 binding), then its canonical byte form.
+    /// 3 binding, 4 home list, 5 carried homes), then its canonical byte
+    /// form.
     pub fn to_bytes(&self) -> Vec<u8> {
         let (kind, bytes) = match self {
             Snapshot::Handover(s) => (KIND_HANDOVER, s.to_bytes()),
             Snapshot::Managers(s) => (KIND_MANAGERS, s.to_bytes()),
             Snapshot::Acl(s) => (KIND_ACL, s.to_bytes()),
             Snapshot::Binding(s) => (KIND_BINDING, s.to_bytes()),
+            Snapshot::Homes(s) => (KIND_HOMES, s.to_bytes()),
+            Snapshot::CarriedHomes(s) => (KIND_CARRIED_HOMES, s.to_bytes()),
         };
         let mut out = Vec::with_capacity(1 + bytes.len());
         out.push(kind);
@@ -1002,6 +1180,8 @@ impl Snapshot {
             KIND_MANAGERS => Snapshot::Managers(ManagersList::from_bytes(rest)?),
             KIND_ACL => Snapshot::Acl(Acl::from_bytes(rest)?),
             KIND_BINDING => Snapshot::Binding(MemberBinding::from_bytes(rest)?),
+            KIND_HOMES => Snapshot::Homes(HomeList::from_bytes(rest)?),
+            KIND_CARRIED_HOMES => Snapshot::CarriedHomes(CarriedHomes::from_bytes(rest)?),
             _ => return Err(InvalidSnapshot::NotCanonical),
         })
     }
@@ -1022,7 +1202,10 @@ impl Snapshot {
 ///   [may sign](MapRoles::may_sign_acl) one: the current owner (or the key
 ///   the chain forked at) and each current manager (a
 ///   manager's is kept, though an older one than another's, so that it is
-///   in force again if the other is removed);
+///   in force again if the other is removed), and the latest home list of
+///   each of them;
+/// - the homes carried to the current owner, until it signs its own
+///   ([`MapRoles::homes`]);
 /// - one binding per key, at most [`MAX_BINDINGS`](Self::MAX_BINDINGS),
 ///   those keys first, then by key.
 ///
@@ -1057,22 +1240,26 @@ impl RoleSnapshots {
     /// The most bindings kept.
     pub const MAX_BINDINGS: usize = 1000;
     /// The most entries [`to_entries`](Self::to_entries) gives: the chain
-    /// and a fork link, one managers list, an ACL from the owner and each
-    /// manager, and the bindings.
+    /// and a fork link, one managers list, an ACL and a home list from the
+    /// owner and each manager, one set of carried homes, and the bindings.
     pub const MAX_ENTRIES: usize =
-        Self::MAX_HANDOVERS + 1 + 1 + ManagersList::MAX_MANAGERS + 1 + Self::MAX_BINDINGS;
+        Self::MAX_HANDOVERS + 1 + 1 + 2 * (ManagersList::MAX_MANAGERS + 1) + 1 + Self::MAX_BINDINGS;
     /// The longest entry.
     pub const MAX_ENTRY_BYTES: usize = 1 + max(
         MAX_ACL_BYTES,
         max(
             MAX_HANDOVER_BYTES,
-            max(MAX_MANAGERS_BYTES, MemberBinding::BYTES),
+            max(
+                max(MAX_MANAGERS_BYTES, MemberBinding::BYTES),
+                CarriedHomes::MAX_BYTES,
+            ),
         ),
     );
     /// The most bytes all entries take together (about 1.2 MB).
     pub const MAX_ENTRIES_BYTES: usize = (Self::MAX_HANDOVERS + 1) * (1 + MAX_HANDOVER_BYTES)
         + (1 + MAX_MANAGERS_BYTES)
-        + (ManagersList::MAX_MANAGERS + 1) * (1 + MAX_ACL_BYTES)
+        + (ManagersList::MAX_MANAGERS + 1) * (1 + MAX_ACL_BYTES + 1 + HomeList::MAX_BYTES)
+        + (1 + CarriedHomes::MAX_BYTES)
         + Self::MAX_BINDINGS * (1 + MemberBinding::BYTES);
 
     /// Nothing yet for map `map_id`, founded by `founding_owner`.
@@ -1106,7 +1293,7 @@ impl RoleSnapshots {
         self.map_id
     }
 
-    /// The owner, managers and ACL these resolve to.
+    /// The owner, managers, ACL and homes these resolve to.
     pub fn roles(&self) -> &MapRoles {
         &self.roles
     }
@@ -1171,6 +1358,11 @@ impl RoleSnapshots {
                     .values()
                     .map(|s| Snapshot::Binding(s.clone()).to_bytes()),
             )
+            .chain((roles.homes.values()).map(|s| Snapshot::Homes(s.clone()).to_bytes()))
+            .chain(
+                (roles.carried_homes.values())
+                    .map(|s| Snapshot::CarriedHomes(s.clone()).to_bytes()),
+            )
             .collect()
     }
 
@@ -1196,6 +1388,12 @@ impl RoleSnapshots {
                 }
             }
             Snapshot::Binding(_) => {}
+            Snapshot::Homes(s) => {
+                self.roles.insert_homes(s);
+            }
+            Snapshot::CarriedHomes(s) => {
+                self.roles.insert_carried_homes(s);
+            }
         }
     }
 

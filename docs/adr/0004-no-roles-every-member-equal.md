@@ -18,3 +18,7 @@ Every member of a map can read and edit all of it. There are no read-only member
 ## Amendment: gated maps have an owner and managers who sign the ACL (ADR 0018)
 
 A gated map now has an **owner** and **managers**, each holding a signing key for the map, and only they can change its ACL ([#393](https://github.com/arrglarks/polarized/issues/393)). These are the "admin-signed control actions" deferred above, brought forward for the ACL alone. Everything else here still holds: every member can read and edit the whole map, edits are unsigned, and there is no read-only role. See ADR 0018.
+
+## Amendment: a gated map's homes are signed too (ADR 0018)
+
+In a gated map with an owner key, only the owner and the managers can add or remove homes ([#465](https://github.com/arrglarks/polarized/issues/465)). The homes are the one exception to "every member can edit the whole map" and to unsigned edits. No change to the document is rejected, for the reason given at the top: the homes are a signed list kept outside it, and updated peers ignore the document's own homes once such a list counts. Every other edit stays open to every member and unsigned. In maps without an owner key, any member still edits the homes.

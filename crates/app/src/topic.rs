@@ -1112,6 +1112,10 @@ pub struct MapView {
     /// Home system IDs in the map's home-list order: chains are stacked in
     /// this order.
     pub homes: Vec<u32>,
+    /// Whether this member can add and remove homes. Any member can, except
+    /// in a map with an owner key: there, only the owner and the managers
+    /// (ADR 0018).
+    pub may_edit_homes: bool,
     /// The systems shown, ordered by ID: every home, every pinned system and
     /// every system with a connection. A system that is none of these stays
     /// in the map but isn't shown.

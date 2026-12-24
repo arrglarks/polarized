@@ -19,7 +19,9 @@
 //! roster/<member>/<character>/name       Str  the roster (ADR 0017): keys
 //! roster/<member>/<character>/joined_at  Int  of the root itself, written
 //!                                    once each by the member they name
-//! homes        List<Int>  replaced whole by set_homes
+//! homes        List<Int>  replaced whole by set_homes; in a map with a
+//!                         signed home list only a copy for old clients
+//!                         (ADR 0018)
 //! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool,
 //!                         "/removed_at" Int, "/restored" Counter
 //! connections  Map        "<id>/first_seen" Int, <id> as in ConnectionId:
@@ -126,7 +128,8 @@ const SAVE_HEADER_LEN: usize = SAVE_MAGIC.len() + 1 + 16 + 4 + 16;
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapState {
     pub meta: MapMeta,
-    /// `None` until a member sets the homes.
+    /// The homes in force ([`MapDocument::set_signed_homes`]). `None` until
+    /// a member sets the homes.
     pub homes: Option<Homes>,
     pub systems: BTreeMap<SystemId, System>,
     pub connections: BTreeMap<ConnectionId, Connection>,
@@ -480,6 +483,8 @@ impl PeerSyncState {
 pub struct MapDocument {
     id: DocumentId,
     doc: AutoCommit,
+    /// See [`MapDocument::set_signed_homes`].
+    signed_homes: Option<Vec<SystemId>>,
 }
 
 /// What an Unpin wrote, for its undo (ADR 0016 rule 13).
@@ -523,7 +528,11 @@ impl MapDocument {
     /// arrives. Until then every edit fails with [`EditError::NotInitialised`].
     pub fn empty(id: DocumentId, actor: ActorId) -> Self {
         let doc = AutoCommit::new().with_actor(automerge::ActorId::from(actor.0));
-        Self { id, doc }
+        Self {
+            id,
+            doc,
+            signed_homes: None,
+        }
     }
 
     /// Loads bytes from [`MapDocument::save`], refusing them unless they hold
@@ -539,7 +548,11 @@ impl MapDocument {
         let doc = AutoCommit::load(body)
             .map_err(|e| LoadError::Corrupt(e.to_string()))?
             .with_actor(automerge::ActorId::from(actor.0));
-        Ok(Self { id, doc })
+        Ok(Self {
+            id,
+            doc,
+            signed_homes: None,
+        })
     }
 
     /// Applies bytes from [`MapDocument::save_incremental`].
@@ -646,18 +659,46 @@ impl MapDocument {
         Ok(())
     }
 
-    /// Replaces the map's homes.
+    /// Replaces the homes in the document. They are the map's homes only
+    /// while no signed list counts ([`MapDocument::set_signed_homes`]).
     pub fn set_homes(&mut self, homes: &Homes) -> Result<(), EditError> {
-        self.require_initialised()?;
-        let current = self.reader().homes();
-        if current.as_ref() == Some(homes) {
+        self.write_homes(homes.as_slice())
+    }
+
+    /// Takes `homes` as the homes in force, from the signed list that counts
+    /// (ADR 0018), or `None` if none does. From then on [`state`](Self::state),
+    /// and every edit that reads the map's homes, uses them in place of the
+    /// document's, which any member can change.
+    ///
+    /// They aren't part of the document: they are neither saved nor synced
+    /// with it, and [`state_at`](Self::state_at) gives the document's.
+    pub fn set_signed_homes(&mut self, homes: Option<Vec<SystemId>>) {
+        self.signed_homes = homes;
+    }
+
+    /// The homes in the document itself, whatever the signed ones: none if
+    /// it has no usable list. `None` until the map has arrived.
+    pub fn document_homes(&self) -> Option<Vec<SystemId>> {
+        self.is_initialised().then(|| {
+            self.reader()
+                .homes()
+                .map_or_else(Vec::new, Vec::<SystemId>::from)
+        })
+    }
+
+    /// Writes `homes` as the document's own: an edit in a map without an
+    /// owner key, or a copy of the signed list for clients from before
+    /// signed homes. An empty list leaves the document with no homes.
+    pub fn write_homes(&mut self, homes: &[SystemId]) -> Result<(), EditError> {
+        let current = self.document_homes().ok_or(EditError::NotInitialised)?;
+        if current == homes {
             return Ok(());
         }
         let list = self
             .doc
             .put_object(ROOT, HOMES, ObjType::List)
             .expect("writing to the root can't fail");
-        for (i, home) in homes.as_slice().iter().enumerate() {
+        for (i, home) in homes.iter().enumerate() {
             self.doc
                 .insert(&list, i, i64::from(home.0))
                 .expect("appending to a new list can't fail");
@@ -2606,17 +2647,17 @@ impl MapDocument {
 
     // ----- Reads -----
 
-    /// The map's current state.
+    /// The map's current state, with the homes in force.
     pub fn state(&self) -> Result<MapState, ReadError> {
-        Reader {
-            doc: &self.doc,
-            heads: None,
+        let mut state = self.reader().state(self.id.map_id)?;
+        if let Some(signed) = &self.signed_homes {
+            state.homes = Homes::try_from(signed.clone()).ok();
         }
-        .state(self.id.map_id)
+        Ok(state)
     }
 
     /// The map as it was at `heads`, from an earlier call to
-    /// [`MapDocument::heads`].
+    /// [`MapDocument::heads`]. Its homes are the document's at that point.
     pub fn state_at(&self, heads: &Heads) -> Result<MapState, ReadError> {
         let heads = heads.hashes();
         if heads

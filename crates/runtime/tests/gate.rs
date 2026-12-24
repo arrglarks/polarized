@@ -17,14 +17,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use common::{
     Dirs, FakePeer, Kind, add_system, address, converge, eventually, name, systems, wait_for_peer,
 };
+use polarized_core::{SystemId, Timestamp};
 use polarized_net::PeerMsg;
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
     CharacterAffiliation, CharacterPresence, CreateMapError, GateLoginsUnreadable, GateReason,
-    GateServices, GateTokenCheck, IDLE_TIMEOUT, JoinError, LookedUp, LookupUnreachable,
-    MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OffReason, OwnToken, PeerState,
-    REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason, Reported, SignError,
-    Status, SwitchError, TokenRejected, Verdict, VerifiedToken,
+    GateServices, GateTokenCheck, HomesRefused, IDLE_TIMEOUT, JoinError, LookedUp,
+    LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OffReason,
+    OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason,
+    Reported, SignError, Status, SwitchError, TokenRejected, Verdict, VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -3541,5 +3542,548 @@ async fn a_token_lapses_on_time_while_its_peer_is_slowed_down() {
         lapsed + Duration::from_secs(1) >= on_time && lapsed <= on_time + Duration::from_secs(1),
         "{lapsed:?}"
     );
+    a.installation.shutdown().await.unwrap();
+}
+
+// --- Only the owner and the managers change the homes (ADR 0018, #465) ---
+
+const HOME: SystemId = SystemId(31000001);
+const SECOND: SystemId = SystemId(31000002);
+const THIRD: SystemId = SystemId(31000003);
+
+/// The homes in force in `member`'s map.
+async fn homes(member: &Member) -> Vec<SystemId> {
+    let homes = member.state().await.unwrap().homes;
+    homes.map(Vec::from).unwrap_or_default()
+}
+
+/// Waits until every member's homes are `expected`, in that order.
+async fn wait_for_homes(members: &[&Member], expected: &[SystemId]) {
+    eventually(&format!("the homes to be {expected:?}"), || async {
+        for member in members {
+            if homes(member).await != expected {
+                return false;
+            }
+        }
+        true
+    })
+    .await;
+}
+
+/// Who signed the homes in force in `member`'s map.
+fn homes_signer(member: &Member) -> Option<polarized_core::SigningPublicKey> {
+    Some(member.roles()?.homes()?.signer())
+}
+
+/// Makes `managers` the map's managers and waits until each knows.
+async fn make_managers(owner: &Member, managers: &[&Member]) {
+    let keys: Vec<_> = managers
+        .iter()
+        .map(|m| m.own_signing_key().unwrap())
+        .collect();
+    owner.sign_managers(keys).await.unwrap();
+    for manager in managers {
+        eventually("a member to become a manager", || async {
+            manager.may_edit_homes()
+        })
+        .await;
+    }
+}
+
+fn is_not_permitted<T>(result: Result<T, MemberError>) -> bool {
+    matches!(result, Err(MemberError::Homes(HomesRefused::NotPermitted)))
+}
+
+#[tokio::test]
+async fn the_owner_and_a_manager_change_the_homes_and_every_member_sees_it() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    assert_eq!(map_a.roles().unwrap().homes().unwrap().homes(), []);
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    assert_eq!(homes(&map_b).await, [HOME]);
+
+    make_managers(&map_a, &[&map_b]).await;
+    // Not on the map yet: adding a home still adds its system.
+    map_b.add_home(SECOND, Timestamp(2)).await.unwrap();
+    wait_for_homes(&[&map_a, &map_b], &[HOME, SECOND]).await;
+    converge(&[&map_a, &map_b]).await;
+    assert!(map_a.state().await.unwrap().systems.contains_key(&SECOND));
+
+    assert_eq!(map_b.remove_home(HOME).await.unwrap(), Ok(()));
+    wait_for_homes(&[&map_a, &map_b], &[SECOND]).await;
+    assert!(
+        map_a.remove_home(SECOND).await.unwrap().is_err(),
+        "the only home stays"
+    );
+    assert_eq!(homes(&map_a).await, [SECOND]);
+    // Each change reaches the document too, for old clients.
+    eventually("the document to have the homes", || async {
+        map_a.document_homes().await.unwrap() == [SECOND]
+            && map_b.document_homes().await.unwrap() == [SECOND]
+    })
+    .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn any_other_member_is_refused_and_nothing_is_written() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    wait_for_homes(&[&map_b], &[HOME]).await;
+    assert!(map_a.may_edit_homes());
+    assert!(!map_b.may_edit_homes());
+
+    let before = (
+        map_b.state().await.unwrap(),
+        map_b.role_snapshots().unwrap(),
+    );
+    assert!(is_not_permitted(map_b.add_home(SECOND, Timestamp(2)).await));
+    assert!(is_not_permitted(map_b.remove_home(HOME).await));
+    assert!(is_not_permitted(
+        map_b.set_homes(polarized_core::Homes::new(SECOND)).await
+    ));
+    let after = (
+        map_b.state().await.unwrap(),
+        map_b.role_snapshots().unwrap(),
+    );
+    assert!(before == after, "SECOND isn't even added to the map");
+    assert_eq!(map_b.document_homes().await.unwrap(), [HOME]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn homes_written_straight_into_the_document_change_nothing_for_updated_members() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    // HOME - SECOND - THIRD: only from HOME does the last hop lose THIRD.
+    map_a.connect(HOME, SECOND, Timestamp(1)).await.unwrap();
+    let last = map_a.connect(SECOND, THIRD, Timestamp(1)).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    wait_for_homes(&[&map_b], &[HOME]).await;
+
+    map_b
+        .set_document_homes(polarized_core::Homes::new(THIRD))
+        .await
+        .unwrap();
+    eventually("the write to reach A", || async {
+        map_a.document_homes().await.unwrap() == [THIRD]
+    })
+    .await;
+    assert_eq!(homes(&map_a).await, [HOME]);
+    assert_eq!(homes(&map_b).await, [HOME]);
+
+    // The removal walks from HOME, and nothing fights the old client.
+    map_a
+        .remove_connection(last, None, Timestamp(2))
+        .await
+        .unwrap()
+        .unwrap();
+    let state = map_a.state().await.unwrap();
+    assert!(state.systems[&THIRD].removed_at.is_some());
+    assert!(state.systems[&SECOND].removed_at.is_none());
+    assert_eq!(map_a.document_homes().await.unwrap(), [THIRD]);
+
+    // The next signed change writes the whole list over it.
+    map_a.add_home(SECOND, Timestamp(3)).await.unwrap();
+    assert_eq!(map_a.document_homes().await.unwrap(), [HOME, SECOND]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_map_holds_at_most_100_homes() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let hundred: Vec<_> = (0..100).map(|i| SystemId(31000100 + i)).collect();
+    map_a
+        .set_homes(polarized_core::Homes::try_from(hundred.clone()).unwrap())
+        .await
+        .unwrap();
+    assert!(matches!(
+        map_a.add_home(HOME, Timestamp(1)).await,
+        Err(MemberError::Homes(HomesRefused::TooMany))
+    ));
+    assert_eq!(homes(&map_a).await, hundred);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn signed_homes_survive_a_restart() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.add_home(SECOND, Timestamp(1)).await.unwrap();
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    let id = map_a.map_id();
+    map_a
+        .set_document_homes(polarized_core::Homes::new(THIRD))
+        .await
+        .unwrap();
+    a.installation.shutdown().await.unwrap();
+
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a.installation.member(id).unwrap();
+    assert_eq!(homes(&map_a).await, [SECOND, HOME]);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_home_edit_that_loses_the_tie_break_is_made_again_on_top_of_the_winner() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    let manager = outside_manager(&map_a, true).await;
+    let base = map_a.roles().unwrap();
+    map_a.add_home(SECOND, Timestamp(1)).await.unwrap();
+
+    // The manager added THIRD to the same list while A added SECOND.
+    let theirs = base.sign_homes(&manager, vec![HOME, THIRD]).unwrap();
+    let mut held = map_a.role_snapshots().unwrap();
+    assert_eq!(theirs.version(), held.roles().homes().unwrap().version());
+    held.insert(polarized_core::Snapshot::Homes(theirs));
+    assert!(map_a.insert_snapshots(&held).await.unwrap());
+
+    assert_eq!(homes(&map_a).await, [HOME, THIRD, SECOND]);
+    assert_eq!(homes_signer(&map_a), map_a.own_signing_key());
+    assert_eq!(map_a.document_homes().await.unwrap(), [HOME, THIRD, SECOND]);
+
+    // A later list that takes SECOND off again is a deliberate edit.
+    let later = map_a
+        .roles()
+        .unwrap()
+        .sign_homes(&manager, vec![HOME])
+        .unwrap();
+    let mut held = map_a.role_snapshots().unwrap();
+    held.insert(polarized_core::Snapshot::Homes(later));
+    map_a.insert_snapshots(&held).await.unwrap();
+    assert_eq!(homes(&map_a).await, [HOME]);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn two_members_adding_a_home_at_once_both_end_up_in_the_list() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    make_managers(&map_a, &[&map_b]).await;
+    wait_for_homes(&[&map_b], &[HOME]).await;
+
+    let (by_a, by_b) = tokio::join!(
+        map_a.add_home(SECOND, Timestamp(2)),
+        map_b.add_home(THIRD, Timestamp(2)),
+    );
+    by_a.unwrap();
+    by_b.unwrap();
+
+    eventually("both homes to be in both members' lists", || async {
+        let (x, y) = (homes(&map_a).await, homes(&map_b).await);
+        x == y && x.len() == 3 && x.contains(&SECOND) && x.contains(&THIRD)
+    })
+    .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_handover_leaves_the_homes_unchanged_even_before_the_new_owner_signs() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = join(&c, &map_a, &[CEE]).await;
+    converge(&[&map_a, &map_b, &map_c]).await;
+    make_managers(&map_a, &[&map_b]).await;
+    // B, the heir, has a list from its time as a manager.
+    map_b.add_home(THIRD, Timestamp(1)).await.unwrap();
+    wait_for_homes(&[&map_a, &map_c], &[THIRD]).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    assert_eq!(map_a.remove_home(THIRD).await.unwrap(), Ok(()));
+    wait_for_homes(&[&map_b, &map_c], &[HOME]).await;
+    let heir = map_b.own_signing_key().unwrap();
+    let esi_b = b.esi.clone();
+    b.installation.shutdown().await.unwrap();
+
+    map_a.hand_over(heir).await.unwrap();
+    eventually("C to see B own the map", || async {
+        map_c.roles().unwrap().owner() == Some(heir)
+    })
+    .await;
+    assert_eq!(homes(&map_a).await, [HOME]);
+    assert_eq!(homes(&map_c).await, [HOME]);
+    assert!(is_not_permitted(map_a.add_home(SECOND, Timestamp(2)).await));
+
+    // Back online, the new owner's app signs the same homes itself.
+    let b = Node::open_with(&network, &dirs, "b", esi_b).await;
+    let map_b = b.installation.member(map_a.map_id()).unwrap();
+    eventually("the new owner's own list to be in force", || async {
+        [&map_a, &map_b, &map_c]
+            .iter()
+            .all(|m| homes_signer(m) == Some(heir))
+    })
+    .await;
+    wait_for_homes(&[&map_a, &map_b, &map_c], &[HOME]).await;
+    map_b.add_home(SECOND, Timestamp(3)).await.unwrap();
+    wait_for_homes(&[&map_a, &map_b, &map_c], &[HOME, SECOND]).await;
+    for node in [a, b, c] {
+        node.installation.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn removing_the_manager_who_signed_the_homes_leaves_them_unchanged() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    make_managers(&map_a, &[&map_b]).await;
+    map_b.add_home(SECOND, Timestamp(2)).await.unwrap();
+    wait_for_homes(&[&map_a], &[HOME, SECOND]).await;
+    assert_eq!(homes_signer(&map_a), map_b.own_signing_key());
+
+    map_a.sign_managers(vec![]).await.unwrap();
+
+    assert_eq!(homes(&map_a).await, [HOME, SECOND]);
+    assert_eq!(homes_signer(&map_a), map_a.own_signing_key());
+    eventually("B to stop being a manager", || async {
+        !map_b.may_edit_homes()
+    })
+    .await;
+    assert_eq!(homes(&map_b).await, [HOME, SECOND]);
+    assert!(is_not_permitted(map_b.remove_home(HOME).await));
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn while_ownership_is_forked_the_managers_and_the_fork_point_key_edit_homes() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = join(&c, &map_a, &[CEE]).await;
+    converge(&[&map_a, &map_b, &map_c]).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    make_managers(&map_a, &[&map_b]).await;
+    map_a
+        .fork_ownership(map_b.own_signing_key().unwrap())
+        .await
+        .unwrap();
+    eventually("B and C to see the fork", || async {
+        [&map_b, &map_c].iter().all(|m| {
+            matches!(
+                m.roles().unwrap().ownership(),
+                polarized_core::Ownership::Forked(_)
+            )
+        })
+    })
+    .await;
+
+    wait_for_homes(&[&map_a, &map_b, &map_c], &[HOME]).await;
+    map_b.add_home(SECOND, Timestamp(2)).await.unwrap();
+    wait_for_homes(&[&map_a, &map_b, &map_c], &[HOME, SECOND]).await;
+    map_a.add_home(THIRD, Timestamp(3)).await.unwrap();
+    wait_for_homes(&[&map_a, &map_b, &map_c], &[HOME, SECOND, THIRD]).await;
+    assert!(is_not_permitted(map_c.remove_home(HOME).await));
+    for node in [a, b, c] {
+        node.installation.shutdown().await.unwrap();
+    }
+}
+
+/// Writes, in installation `node`, a gated map with an owner key from before
+/// signed homes, whose document has `homes`. The installation owns it, or
+/// with `founder`, is the one manager that key named.
+fn unsigned_homes_map(
+    dirs: &Dirs,
+    node: &str,
+    homes: Vec<SystemId>,
+    founder: Option<&polarized_core::SigningKey>,
+) -> polarized_core::MapId {
+    use polarized_core::{ActorId, Homes, MapDocument, MapId};
+    use polarized_store::{DataDir, MapRecord, MapSecret, RolesRecord, SigningSecret};
+
+    let map_id = MapId([43; 16]);
+    let dir = DataDir::open(dirs.path(node)).unwrap();
+    let actor = ActorId(vec![1; 16]);
+    let mut doc = MapDocument::create(map_id, name("Old"), actor.clone());
+    doc.set_homes(&Homes::try_from(homes).unwrap()).unwrap();
+    let key = polarized_core::SigningKey::from_bytes([7; 32]);
+    let managers = founder.map(|founder| {
+        let list = polarized_core::ManagersList::sign(founder, 1, vec![key.public()]).unwrap();
+        polarized_core::Snapshot::Managers(list).to_bytes()
+    });
+    let record = MapRecord {
+        map_id,
+        epoch: Some(doc.id().epoch),
+        onion_nickname: "pz-unsigned-homes".to_owned(),
+        actor_id: actor,
+        secret: MapSecret([5; 32]),
+        switches: [(ARR, true)].into(),
+        switch_default: false,
+        known_peers: Vec::new(),
+        policy: Some(policy()),
+        gate_drops: Default::default(),
+        roles: Some(RolesRecord {
+            founding_owner: founder.unwrap_or(&key).public().to_bytes(),
+            signing_key: SigningSecret(key.to_bytes()),
+            snapshots: managers.into_iter().collect(),
+        }),
+        presence_shown: Default::default(),
+    };
+    dir.create_map(&record, &doc.save()).unwrap();
+    map_id
+}
+
+#[tokio::test]
+async fn a_map_from_before_signed_homes_gets_them_signed_the_same_and_in_order() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let map_id = unsigned_homes_map(&dirs, "a", vec![THIRD, HOME, SECOND], None);
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a.installation.member(map_id).unwrap();
+    eventually("the owner's app to sign the homes", || async {
+        homes_signer(&map_a).is_some()
+    })
+    .await;
+    assert_eq!(homes(&map_a).await, [THIRD, HOME, SECOND]);
+    assert_eq!(map_a.roles().unwrap().homes().unwrap().version(), 1);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_map_with_more_than_100_unsigned_homes_gets_its_first_100_signed() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let many: Vec<_> = (0..130).map(|i| SystemId(31000100 + i)).collect();
+    let map_id = unsigned_homes_map(&dirs, "a", many.clone(), None);
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a.installation.member(map_id).unwrap();
+    wait_for_homes(&[&map_a], &many[..100]).await;
+    assert!(homes_signer(&map_a).is_some());
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn in_a_gated_map_without_an_owner_key_any_member_edits_the_homes() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = old_gated_map(&network, &dirs).await;
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    assert!(map_a.may_edit_homes() && map_b.may_edit_homes());
+    map_b.add_home(HOME, Timestamp(1)).await.unwrap();
+    map_b.add_home(SECOND, Timestamp(1)).await.unwrap();
+    wait_for_homes(&[&map_a], &[HOME, SECOND]).await;
+    assert_eq!(map_a.remove_home(HOME).await.unwrap(), Ok(()));
+    wait_for_homes(&[&map_a, &map_b], &[SECOND]).await;
+    assert!(map_a.role_snapshots().is_none());
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_managers_app_signs_the_unsigned_homes_too() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let founder = polarized_core::SigningKey::from_bytes([8; 32]);
+    let map_id = unsigned_homes_map(&dirs, "a", vec![SECOND, HOME], Some(&founder));
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a.installation.member(map_id).unwrap();
+    eventually("the manager's app to sign the homes", || async {
+        homes_signer(&map_a) == map_a.own_signing_key()
+    })
+    .await;
+    assert_eq!(homes(&map_a).await, [SECOND, HOME]);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_new_owner_that_gets_the_handover_without_its_homes_keeps_the_ones_it_had() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let founder = polarized_core::SigningKey::from_bytes([8; 32]);
+    let map_id = unsigned_homes_map(&dirs, "a", vec![THIRD], Some(&founder));
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a.installation.member(map_id).unwrap();
+    eventually("the homes to be signed", || async {
+        homes_signer(&map_a).is_some()
+    })
+    .await;
+    let me = map_a.own_signing_key().unwrap();
+    let insert = async |snapshot| {
+        let mut held = map_a.role_snapshots().unwrap();
+        held.insert(snapshot);
+        map_a.insert_snapshots(&held).await.unwrap()
+    };
+    let by_founder = map_a
+        .roles()
+        .unwrap()
+        .sign_homes(&founder, vec![HOME, SECOND])
+        .unwrap();
+    assert!(insert(polarized_core::Snapshot::Homes(by_founder)).await);
+    assert_eq!(homes(&map_a).await, [HOME, SECOND]);
+
+    // An old client passes on the link alone. A's own list, THIRD, is from
+    // its time as a manager, and so is the document's.
+    let managers = polarized_core::ManagersList::sign(&founder, 1, vec![me]).unwrap();
+    let link = polarized_core::Handover::sign(&founder, 1, me, managers, None).unwrap();
+    // As received: what the sender holds, without the homes.
+    let theirs = polarized_core::RoleSnapshots::from_entries(
+        map_id,
+        founder.public(),
+        [polarized_core::Snapshot::Handover(link)
+            .to_bytes()
+            .as_slice()],
+    );
+    assert!(map_a.insert_snapshots(&theirs).await.unwrap());
+    assert_eq!(map_a.roles().unwrap().owner(), Some(me));
+    assert_eq!(homes(&map_a).await, [HOME, SECOND]);
+    assert_eq!(homes_signer(&map_a), Some(me));
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_inflated_version_blocks_home_edits_only_until_its_manager_is_removed() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    let manager = outside_manager(&map_a, true).await;
+    let inflated =
+        polarized_core::HomeList::sign(&manager, u64::MAX, 0, vec![HOME, SECOND, THIRD]).unwrap();
+    let mut held = map_a.role_snapshots().unwrap();
+    held.insert(polarized_core::Snapshot::Homes(inflated));
+    map_a.insert_snapshots(&held).await.unwrap();
+    assert!(matches!(
+        map_a.remove_home(SECOND).await,
+        Err(MemberError::Homes(HomesRefused::NoLaterVersion))
+    ));
+
+    map_a.sign_managers(vec![]).await.unwrap();
+    assert_eq!(homes(&map_a).await, [HOME, SECOND, THIRD]);
+    assert_eq!(map_a.roles().unwrap().homes().unwrap().version(), 3);
+    assert_eq!(map_a.remove_home(SECOND).await.unwrap(), Ok(()));
+    assert_eq!(homes(&map_a).await, [HOME, THIRD]);
     a.installation.shutdown().await.unwrap();
 }

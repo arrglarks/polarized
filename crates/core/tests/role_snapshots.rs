@@ -3,8 +3,8 @@
 //! binding of its signing key to its onion address.
 
 use polarized_core::{
-    Acl, Handover, InvalidSnapshot, ManagersList, MapId, MemberBinding, RoleSnapshots, SigningKey,
-    Snapshot,
+    Acl, Handover, HomeList, InvalidSnapshot, ManagersList, MapId, MemberBinding, RoleSnapshots,
+    SigningKey, Snapshot, SystemId,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -233,6 +233,12 @@ fn a_full_set_fits_the_documented_size() {
     for signer in all.iter().chain([&owner]) {
         held.insert(Snapshot::Acl(
             Acl::sign(signer, u64::MAX, true, full.clone()).unwrap(),
+        ));
+    }
+    let homes: Vec<SystemId> = (0..HomeList::MAX_HOMES as u32).map(SystemId).collect();
+    for signer in all.iter().chain([&owner]) {
+        held.insert(Snapshot::Homes(
+            HomeList::sign(signer, u64::MAX, 0, homes.clone()).unwrap(),
         ));
     }
     let entries = held.to_entries();

@@ -4,6 +4,7 @@
   import type { Outline } from "./flow";
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
   import { canvas, type FocusFallback } from "./focusFallback";
+  import { keepFocusWhenHidden } from "./leavingControl.svelte";
   import SignaturePanel from "./SignaturePanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
   import ClassTag from "./ClassTag.svelte";
@@ -11,6 +12,7 @@
   let {
     mapId,
     card,
+    mayEditHomes,
     onClose,
     onError,
     onOutline,
@@ -19,6 +21,9 @@
   }: {
     mapId: MapId;
     card: SystemCard;
+    /** Whether this member can add and remove homes (ADR 0018); if not, the
+     * home toggle isn't shown. */
+    mayEditHomes: boolean;
     onClose: () => void;
     onError: (e: unknown) => void;
     onOutline: (outline: Outline | null) => void;
@@ -30,6 +35,13 @@
   } = $props();
 
   let panel: HTMLElement;
+  let homeToggle = $state<HTMLButtonElement>();
+  let pinToggle = $state<HTMLButtonElement>();
+  keepFocusWhenHidden(
+    () => mayEditHomes,
+    () => homeToggle,
+    () => pinToggle,
+  );
 
   let labelEditing = $state(false);
   let notesEditing = $state(false);
@@ -84,17 +96,21 @@
   <!-- One button per toggle, labelled with what pressing it will do, so
        focus stays on it across the change (spec #316 §15.2). -->
   <div class="actions">
+    {#if mayEditHomes}
+      <button
+        bind:this={homeToggle}
+        onclick={() =>
+          toggle(() =>
+            card.home
+              ? commands.removeHome(mapId, card.id)
+              : commands.addHome(mapId, card.id),
+          )}
+      >
+        {card.home ? "Remove home" : "Make home"}
+      </button>
+    {/if}
     <button
-      onclick={() =>
-        toggle(() =>
-          card.home
-            ? commands.removeHome(mapId, card.id)
-            : commands.addHome(mapId, card.id),
-        )}
-    >
-      {card.home ? "Remove home" : "Make home"}
-    </button>
-    <button
+      bind:this={pinToggle}
       onclick={() =>
         toggle(() =>
           card.pinned

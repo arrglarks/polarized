@@ -57,3 +57,7 @@ A change to the roster alone pushes `presence` and not `active_map_view`, becaus
 ## Amendment: presence shown (#401)
 
 A character can hide its system, its ship, or its ship's name from a map's other members ([#401](https://github.com/arrglarks/polarized/issues/401)). The UI sets it with the `set_presence_shown` command. The `characters` topic carries each switch's `presence_shown`, which is kept while the switch is off. A peer's entry in `presence` has `location_hidden` and `ship_hidden`, so the UI can say "hidden" rather than showing the value as not known yet. Hidden fields come with `null` values, so a character with a hidden location is on no card. A peer refused for its version (`UnsupportedVersion`) says whether it runs an older or a newer app, or another kind of map (ADR 0006).
+
+## Amendment: the view says whether this member may edit homes (#465)
+
+In a map with an owner key only the owner and the managers change the homes ([ADR 0018](0018-gated-maps-admit-characters-through-an-acl-signed-by-the-owner-and-managers.md)). So `active_map_view` carries `may_edit_homes`, and the UI shows the home controls only if it is true. A change to the map's signed snapshots pushes the view only if that or the homes changed, not for an edit of the ACL.

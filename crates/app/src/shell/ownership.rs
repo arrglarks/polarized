@@ -34,7 +34,8 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Takes the manager with signing key `key` off the gated map `map_id`'s
-    /// managers, as its owner. The ACLs it signed stop counting.
+    /// managers, as its owner. The ACLs it signed stop counting; if it
+    /// signed the homes in force, they stay, signed again by this member.
     pub async fn remove_manager(&self, map_id: UiMapId, key: String) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = parse_key(&key)?;
@@ -63,7 +64,7 @@ impl<S: Sink> Shell<S> {
         }
         member.hand_over(key).await.map_err(sign_error)?;
         self.shared
-            .changed(&self.model(), Change::Peers(member.map_id()));
+            .changed(&self.model(), Change::Roles(member.map_id()));
         Ok(())
     }
 
@@ -88,7 +89,7 @@ impl<S: Sink> Shell<S> {
             .await
             .unwrap();
         self.shared
-            .changed(&self.model(), Change::Peers(member.map_id()));
+            .changed(&self.model(), Change::Roles(member.map_id()));
     }
 
     /// Signs `managers` as `roles`' owner's list, never with the owner on
@@ -104,7 +105,7 @@ impl<S: Sink> Shell<S> {
         managers.dedup();
         member.sign_managers(managers).await.map_err(sign_error)?;
         self.shared
-            .changed(&self.model(), Change::Peers(member.map_id()));
+            .changed(&self.model(), Change::Roles(member.map_id()));
         Ok(())
     }
 }

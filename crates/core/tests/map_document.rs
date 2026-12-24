@@ -2441,3 +2441,71 @@ fn a_merged_hole_ranks_its_entries_eol_reports_as_concurrent_ones_are() {
         assert_eq!(merged_connection(a, b).eol, Some(eol1h(t(5_000), actor(2))));
     }
 }
+
+#[test]
+fn signed_homes_are_the_maps_homes_whatever_the_document_says() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    let far = SystemId(31000200);
+    for system in [HOME, OUT, THIRD, far] {
+        doc.add_system(system, t(1)).unwrap();
+    }
+    doc.add_connection(HOME, THIRD, t(1)).unwrap();
+    let link = doc.add_connection(THIRD, far, t(1)).unwrap();
+    doc.set_homes(&Homes::new(far)).unwrap();
+    let homes = |doc: &MapDocument| doc.state().unwrap().homes.map(Vec::from);
+    assert_eq!(homes(&doc), Some(vec![far]));
+
+    doc.set_signed_homes(Some(vec![OUT, HOME]));
+    assert_eq!(homes(&doc), Some(vec![OUT, HOME]));
+    assert_eq!(doc.document_homes(), Some(vec![far]));
+    // An old client writes the document's homes.
+    doc.set_homes(&Homes::new(THIRD)).unwrap();
+    assert_eq!(homes(&doc), Some(vec![OUT, HOME]));
+    // What an edit takes away is worked out from the signed ones.
+    let taken = polarized_core::cascade_removal(&doc.state().unwrap(), link, None).unwrap();
+    assert_eq!(taken.systems, [far].into());
+
+    // An empty signed list is no homes; no signed list, the document's.
+    doc.set_signed_homes(Some(vec![]));
+    assert_eq!(homes(&doc), None);
+    doc.set_signed_homes(None);
+    assert_eq!(homes(&doc), Some(vec![THIRD]));
+}
+
+#[test]
+fn a_signed_home_the_document_lacks_causes_no_error_and_shows_once_it_arrives() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    doc.add_system(HOME, t(1)).unwrap();
+    doc.add_system(OUT, t(1)).unwrap();
+    let link = doc.add_connection(HOME, OUT, t(1)).unwrap();
+    doc.set_signed_homes(Some(vec![THIRD, HOME]));
+    let state = doc.state().unwrap();
+    assert!(!state.systems.contains_key(&THIRD));
+    let taken = polarized_core::cascade_removal(&state, link, None).unwrap();
+    assert_eq!(taken.systems, [OUT].into());
+    doc.import_eve_scout(&[], t(2)).unwrap();
+    doc.add_system(THIRD, t(3)).unwrap();
+    let state = doc.state().unwrap();
+    assert!(state.homes.unwrap().contains(THIRD) && state.systems.contains_key(&THIRD));
+}
+
+#[test]
+fn copying_homes_into_the_document_can_empty_them_and_writes_only_a_change() {
+    let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
+    let start = doc.heads();
+    doc.write_homes(&[]).unwrap();
+    assert_eq!(doc.heads(), start, "it had none");
+    doc.write_homes(&[OUT, HOME]).unwrap();
+    assert_eq!(doc.document_homes(), Some(vec![OUT, HOME]));
+    let written = doc.heads();
+    doc.write_homes(&[OUT, HOME]).unwrap();
+    assert_eq!(doc.heads(), written);
+    doc.write_homes(&[]).unwrap();
+    assert_eq!(doc.document_homes(), Some(vec![]));
+    assert_eq!(doc.state().unwrap().homes, None);
+
+    let id = doc.id();
+    let mut joiner = MapDocument::empty(id, actor(2));
+    assert_eq!(joiner.document_homes(), None, "not arrived yet");
+    assert_eq!(joiner.write_homes(&[HOME]), Err(EditError::NotInitialised));
+}
