@@ -76,7 +76,8 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Ends the warnings that are over at `at`, and drops the kills that aren't recent any more at `at`.
+    /// Drops the kills that aren't recent any more at `at`, and takes away
+    /// the warnings that are over by then.
     /// [`start_kills`](Self::start_kills) does this every second.
     pub fn age_kills_at(&self, at: SystemTime) {
         self.shared.age_kills(at)
