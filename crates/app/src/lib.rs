@@ -82,6 +82,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::open_eve_scout,
             commands::open_zkillboard,
             commands::set_update_check,
+            commands::set_kills,
             commands::dismiss_new_version,
             commands::open_release,
             commands::get_about,

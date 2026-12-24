@@ -60,6 +60,8 @@ export const commands = {
 	openZkillboard: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_zkillboard", undefined, options),
 	/**  Switches this installation's check for new versions on or off (#474). */
 	setUpdateCheck: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_update_check", { on }, options),
+	/**  Chooses what this installation does with zKillboard's kills. */
+	setKills: (choice: KillsChoice, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kills", { choice }, options),
 	/**  Never announces `version` of Polarized, or one before it, again. */
 	dismissNewVersion: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_new_version", { version }, options),
 	/**  Opens the page of `version`'s release in the system's default browser. */
@@ -950,6 +952,11 @@ export type Installation = {
 	eve_scout: EveScoutFeed,
 	/**  The check for new versions of Polarized (#474). */
 	updates: Updates,
+	/**
+	 *  What this installation does with zKillboard's kills. The kills
+	 *  themselves are in the [`Kills`] topic.
+	 */
+	kills: KillSettings,
 };
 
 /**  What a pasted invite is for, shown in the join dialog before joining. */
@@ -1037,7 +1044,12 @@ minutes_to_go: number | null } |
  *  Whether zKillboard asked for this wait. If not, it is Polarized's
  *  own choice.
  */
-asked: boolean };
+asked: boolean } | 
+/**
+ *  Kills are switched off on this installation
+ *  ([`KillsChoice::Off`]).
+ */
+{ kind: "Off" };
 
 /**
  *  One kill in a system's list, in the [`Kills`] topic. It names no pilot,
@@ -1056,6 +1068,15 @@ export type KillLine = {
 	isk: Isk | null,
 	/**  When it happened, which can be long before it arrived. */
 	killed_at: UtcMillis,
+};
+
+/**
+ *  The settings for zKillboard's kills, in the [`Installation`] topic
+ *  (spec #382 §9).
+ */
+export type KillSettings = {
+	/**  What the user chose, or the default until they do. */
+	choice: KillsChoice,
 };
 
 /**
@@ -1082,6 +1103,16 @@ export type Kills = {
 	 */
 	systems: SystemKills[],
 };
+
+/**  What this installation does with zKillboard's kills. */
+export type KillsChoice = 
+/**
+ *  It never contacts zKillboard and shows none. It still passes on what
+ *  other members send.
+ */
+"Off" | 
+/**  It shows them on the map. */
+"Show";
 
 /**  A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`]. */
 export type Kilograms = number;

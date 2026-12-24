@@ -39,7 +39,8 @@ const ASLEEP: Duration = Duration::from_secs(60);
 /// hands its maps what it reads.
 ///
 /// The app and the always-on member each have one, and call
-/// [`step`](Self::step) whenever [`wait`](Self::wait) has passed:
+/// [`step`](Self::step) whenever [`wait`](Self::wait) has passed, or
+/// [`rest`](Self::rest) instead while the user has kills switched off:
 ///
 /// ```no_run
 /// # async fn demo(reader: polarized_runtime::KillReader, installation: polarized_runtime::Installation) {
@@ -177,6 +178,32 @@ impl KillReader {
         }
     }
 
+    /// In place of a [`step`](Self::step) while the user has kills switched
+    /// off, as often: makes no request, and stops reading. The members
+    /// still pass on what they hear.
+    ///
+    /// The next step after it goes as when the installation starts: it
+    /// waits for the other members again, except in a map without any.
+    pub fn rest(&self, installation: &Installation, at: SystemTime) {
+        let mut state = self.lock();
+        if state.reading.take().is_some() {
+            self.feed.stop();
+        }
+        state.stepped = Some(at);
+        let mut maps = BTreeMap::new();
+        for member in installation.members() {
+            let id = member.map_id();
+            let mut map =
+                (state.maps.remove(&id)).unwrap_or_else(|| MapFeed::new(at, self.new_wait()));
+            // Noted all the same, to know afterwards when the last came.
+            map.note(&member.kills().borrow(), at);
+            map.wait_from(at, self.new_wait());
+            map.ours = false;
+            maps.insert(id, map);
+        }
+        state.maps = maps;
+    }
+
     /// How long after `at` the next [`step`](Self::step) can do something:
     /// at most a second, since the maps may change meanwhile.
     pub fn wait(&self, at: SystemTime) -> Duration {
@@ -205,7 +232,7 @@ impl KillReader {
         );
         if sent && !(map.ours && works) {
             KillSource::AnotherMember
-        } else if feed == FeedState::Stopped {
+        } else if feed == FeedState::Stopped && !member.known_peers().is_empty() {
             KillSource::NoNews {
                 since: map.sent_at,
                 reads_at: map.since + map.wait,

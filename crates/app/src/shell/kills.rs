@@ -1,10 +1,12 @@
 //! zKillboard's kills on the active map (spec #382 §7, §11): the `kills`
 //! topic, reading the feed for every map, and the tick that drops kills as
-//! they get too old. What is read when, and what each map holds, is the
+//! they get too old. With kills switched off (§9.2) nothing is read or
+//! shown, and only the tick goes on: what this installation hears it still
+//! passes on. What is read when, and what each map holds, is the
 //! runtime's to decide ([`KillReader`]).
 
 use super::*;
-use crate::topic::{KillFeedState, UtcMillis};
+use crate::topic::{KillFeedState, KillSettings, KillsChoice, UtcMillis};
 
 use polarized_runtime::kill_feed::FeedState;
 use polarized_runtime::{Kill, KillSource, Kills};
@@ -26,6 +28,21 @@ impl<S: Sink> Shell<S> {
     /// long as the app runs.
     pub async fn read_kills_at(&self, at: SystemTime) {
         self.shared.read_kills(at).await
+    }
+
+    /// Chooses what this installation does with zKillboard's kills. Reading
+    /// stops or starts with the next [`read_kills_at`](Self::read_kills_at).
+    pub async fn set_kills(&self, choice: KillsChoice) -> Result<(), CommandError> {
+        self.shared
+            .installation
+            .update_settings(move |s| s.kills = Some(choice.into()))
+            .await?;
+        let mut model = self.model();
+        // Read with the model locked, so that the last push always says what
+        // the settings do.
+        model.kill_settings = self.shared.kill_settings();
+        self.shared.changed(&model, Change::KillSettings);
+        Ok(())
     }
 
     /// Drops the kills that aren't recent any more at `at`.
@@ -60,7 +77,11 @@ impl<S: Sink> Shared<S> {
         if let Some(reader) = &self.kill_reader {
             // What it reads wakes the pusher through the maps' watchers. Who
             // reads can also change just because time passes.
-            reader.step(&self.installation, at).await;
+            if self.kills_off() {
+                reader.rest(&self.installation, at);
+            } else {
+                reader.step(&self.installation, at).await;
+            }
             let model = self.model();
             let feed = self.kill_feed(&model);
             if model.pushed_kills.as_ref().map(|kills| &kills.feed) != Some(&feed) {
@@ -75,6 +96,18 @@ impl<S: Sink> Shared<S> {
         self.installation.age_out_kills(at);
     }
 
+    /// The settings for kills as they are now.
+    pub(super) fn kill_settings(&self) -> KillSettings {
+        let settings = self.installation.settings();
+        KillSettings {
+            choice: settings.kills.unwrap_or_default().into(),
+        }
+    }
+
+    fn kills_off(&self) -> bool {
+        self.kill_settings().choice == KillsChoice::Off
+    }
+
     /// The `kills` topic for `model`'s active map.
     pub(super) fn kills_topic(&self, model: &Model) -> topic::Kills {
         let member = model.active.and_then(|id| self.installation.member(id));
@@ -83,10 +116,10 @@ impl<S: Sink> Shared<S> {
             map_id: model.active.map(UiMapId::from),
             feed: self.kill_feed(model),
             systems: match (member, state) {
-                (Some(member), Some(state)) => {
+                (Some(member), Some(state)) if !self.kills_off() => {
                     systems_kills(&member.kills().borrow(), state, model.kills_at)
                 }
-                // Left, or not arrived yet.
+                // Left, not arrived yet, or switched off.
                 _ => Vec::new(),
             },
         }
@@ -95,9 +128,11 @@ impl<S: Sink> Shared<S> {
     /// How `model`'s active map gets its kills.
     fn kill_feed(&self, model: &Model) -> topic::KillFeed {
         let member = model.active.and_then(|id| self.installation.member(id));
-        let state = member.map_or(KillFeedState::NoMap, |member| {
-            self.kill_feed_state(&member, model.kills_at)
-        });
+        let state = match member {
+            None => KillFeedState::NoMap,
+            Some(_) if self.kills_off() => KillFeedState::Off,
+            Some(member) => self.kill_feed_state(&member, model.kills_at),
+        };
         state.into()
     }
 

@@ -121,6 +121,7 @@ fn settings_from_before_the_update_check_open_with_it_on() {
     let settings = DataDir::open(tmp.path()).unwrap().installation().settings;
     assert!(!settings.update_check_off);
     assert_eq!(settings.dismissed_version, None);
+    assert_eq!(settings.kills, None);
 }
 
 #[test]

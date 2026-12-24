@@ -63,6 +63,13 @@ describe("zKillboard in the Network menu", () => {
     expect(killFeedText({ kind: "NoMap" }, NOW)).toBe("not read without a map");
     expect(killFeedHelp({ kind: "NoMap" }, NOW)).toBeNull();
   });
+
+  it("is off, and says where to turn it on and what still goes on", () => {
+    expect(killFeedText({ kind: "Off" }, NOW)).toBe("off");
+    expect(killFeedHelp({ kind: "Off" }, NOW)).toBe(
+      "Kills are off on this computer. Turn them on in Settings. Kills other members send are still passed on.",
+    );
+  });
 });
 
 describe("zKillboard not reached", () => {

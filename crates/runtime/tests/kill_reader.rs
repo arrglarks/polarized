@@ -94,6 +94,14 @@ impl Reading {
             self.now.set(self.now.get() + SECOND);
         }
     }
+
+    /// Lets `time` pass with kills switched off.
+    fn rest(&self, time: Duration) {
+        for _ in 0..time.as_secs() {
+            self.reader.rest(&self.node.installation, self.now.get());
+            self.now.set(self.now.get() + SECOND);
+        }
+    }
 }
 
 /// A peer driven by hand, connected to `map`.
@@ -416,4 +424,58 @@ async fn the_random_part_of_the_wait_is_at_most_a_minute_and_not_always_the_same
     assert!(waits.len() > 25, "{waits:?}");
     assert!(*waits.first().unwrap() >= NO_NEWS_AFTER);
     assert!(*waits.last().unwrap() <= NO_NEWS_AFTER + WAIT_SPREAD);
+}
+
+#[tokio::test(start_paused = true)]
+async fn at_rest_it_reads_nothing_and_alone_it_reads_on_at_once_after_it() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Reading::new(&network, &dirs).await;
+    let map = a.map("Chain").await;
+    a.publish(1..=2);
+    a.run(10 * SECOND).await;
+    assert_eq!(held(&map), [1, 2]);
+
+    a.publish(3..=4);
+    a.rest(5 * MINUTE);
+
+    assert_eq!(a.feed.state(), FeedState::Stopped);
+    assert_eq!(held(&map), [1, 2]);
+    // Nobody else could be sending any, so it doesn't say it waits for them.
+    let stopped = KillSource::ThisInstallation(FeedState::Stopped);
+    assert_eq!(a.reader.source(&map), stopped);
+    a.run(SECOND).await;
+    assert_eq!(a.feed.state(), FeedState::Reading);
+    a.run(5 * SECOND).await;
+    assert_eq!(held(&map), [1, 2, 3, 4]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_a_rest_it_waits_for_the_others_as_when_it_starts_up() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Reading::new(&network, &dirs).await;
+    let map = a.map("Chain").await;
+    a.publish(1..=9);
+    a.run(10 * SECOND).await;
+    let mut peer = connect(&network, &map, "peer").await;
+
+    a.rest(MINUTE);
+    peer.send_msg(&news(&[kill(10)], Some(10))).await;
+    hears(&map, 10).await;
+    let heard_at = a.now.get();
+    a.rest(5 * MINUTE);
+
+    // The last message is long ago, and it says so.
+    let switched_on = a.now.get();
+    a.run(NO_NEWS_AFTER - SECOND).await;
+    let KillSource::NoNews { since, reads_at } = a.reader.source(&map) else {
+        panic!("{:?}", a.reader.source(&map));
+    };
+    assert_eq!(since, Some(heard_at));
+    let waited = reads_at.duration_since(switched_on).unwrap();
+    assert!(waited.abs_diff(NO_NEWS_AFTER) <= SECOND, "{waited:?}");
+    assert_eq!(a.feed.state(), FeedState::Stopped);
+    a.run(3 * SECOND).await;
+    assert_ne!(a.feed.state(), FeedState::Stopped);
 }

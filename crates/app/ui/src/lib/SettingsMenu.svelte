@@ -3,11 +3,11 @@
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
   // share is in the Map menu. Text size, and how the main view is arranged
   // (#447), apply and are kept at once. The check for new versions (#474)
-  // is Rust's setting, in the `installation` topic. The About dialog opens
-  // from here too (#367).
+  // and zKillboard's kills (#504) are Rust's settings, in the
+  // `installation` topic. The About dialog opens from here too (#367).
   import { notificationCorner, panelSide, treeDirection } from "./arrangement";
   import { switchAtOnce } from "./atOnce";
-  import { commands } from "./bindings";
+  import { commands, type KillsChoice, type KillSettings } from "./bindings";
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import MenuPanel from "./MenuPanel.svelte";
   import SettingChoice from "./SettingChoice.svelte";
@@ -23,11 +23,14 @@
 
   let {
     updateCheck,
+    kills,
     onError,
     onOpenAbout,
   }: {
     /** Whether the check for new versions is on, as last pushed. */
     updateCheck: boolean;
+    /** The settings for zKillboard's kills, as last pushed. */
+    kills: KillSettings;
     onError: (e: unknown) => void;
     /** Opens the About dialog; focus goes back to `opener` after it. */
     onOpenAbout: (opener: HTMLElement) => void;
@@ -62,6 +65,26 @@
     checkbox.focus();
     const on = checkbox.checked;
     void switchAtOnce(checkbox, () => updateCheck, () => commands.setUpdateCheck(on), onError);
+  }
+
+  const KILLS = {
+    label: "Kills from zKillboard",
+    options: [
+      { value: "Off", label: "Off" },
+      { value: "Show", label: "Show" },
+    ],
+  } as const;
+
+  /** A chip for kills pressed. Rust's push then says what is picked, so a
+   * refused choice shows the one before. Pressing the picked one changes
+   * nothing: Rust would keep the default as if the user had chosen it. */
+  async function pickKills(choice: KillsChoice) {
+    if (choice === kills.choice) return;
+    try {
+      await commands.setKills(choice);
+    } catch (e) {
+      onError(e);
+    }
   }
 
   /** Closes the panel, then opens the dialog. */
@@ -118,6 +141,7 @@
       <SettingChoice choice={panelSide} />
       <SettingChoice choice={notificationCorner} />
       <SettingChoice choice={treeDirection} />
+      <SettingChoice choice={{ setting: KILLS, value: kills.choice, pick: pickKills }} />
       <label class="switch">
         <input
           type="checkbox"
