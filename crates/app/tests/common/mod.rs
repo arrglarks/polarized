@@ -8,7 +8,7 @@ use std::any::Any;
 use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use polarized_app::topic::{CharacterId, SwitchOutcome, UiMapId};
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
@@ -17,29 +17,37 @@ use polarized_esi::{EsiConfig, Keychain, SsoConfig};
 use polarized_runtime::MemoryNetwork;
 use tokio::sync::watch;
 
-/// Records every push, in order, as its event name and the event.
+/// A push: when it arrived, its event name and the event.
+pub type Push = (Instant, &'static str, Box<dyn Any + Send>);
+
+/// Records every push, in order, with when it arrived.
 #[derive(Default)]
-pub struct Recorder(pub Mutex<Vec<(&'static str, Box<dyn Any + Send>)>>);
+pub struct Recorder(pub Mutex<Vec<Push>>);
 
 impl Sink for Recorder {
     fn emit<E: UiEvent>(&self, event: &E) {
         self.0
             .lock()
             .unwrap()
-            .push((E::NAME, Box::new(event.clone())));
+            .push((Instant::now(), E::NAME, Box::new(event.clone())));
     }
 }
 
 impl Recorder {
-    /// Every push of `E` so far.
-    pub fn all<E: UiEvent>(&self) -> Vec<E> {
+    /// Every push of `E` so far, with when it arrived.
+    pub fn timed<E: UiEvent>(&self) -> Vec<(Instant, E)> {
         self.0
             .lock()
             .unwrap()
             .iter()
-            .filter(|(name, _)| *name == E::NAME)
-            .map(|(_, value)| value.downcast_ref::<E>().unwrap().clone())
+            .filter(|(_, name, _)| *name == E::NAME)
+            .map(|(at, _, value)| (*at, value.downcast_ref::<E>().unwrap().clone()))
             .collect()
+    }
+
+    /// Every push of `E` so far.
+    pub fn all<E: UiEvent>(&self) -> Vec<E> {
+        self.timed().into_iter().map(|(_, e)| e).collect()
     }
 
     /// The last push of `E`, if any.
