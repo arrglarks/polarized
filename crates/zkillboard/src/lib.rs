@@ -4,17 +4,16 @@
 //! # Use
 //!
 //! An installation has one [`Feed`], whatever the number of its maps, and
-//! hands it to the runtime's `FeedTurns`, which decides when it reads
-//! ([`KillFeed`]). It
-//! reads nothing until [`Feed::start`], which says where from ([`Start`]),
-//! and stops at [`Feed::stop`]. While it reads, call
-//! [`Feed::poll`] with the time now whenever [`Feed::due`] says, or more
-//! often: each call makes at most one request, and none before one is due.
-//! Then:
+//! hands it to the runtime's `FeedTurns`, which decides when it reads, as a
+//! [`KillFeed`]. It reads nothing until [`start`](KillFeed::start), which
+//! says where from ([`Start`]), and stops at [`stop`](KillFeed::stop).
+//! While it reads, call [`poll`](KillFeed::poll) with the time now whenever
+//! [`due`](KillFeed::due) says, or more often: each call makes at most one
+//! request, and none before one is due. Then:
 //!
 //! - [`Polled::Read`] is the next kill, with its number. The feed keeps no
 //!   kills.
-//! - [`Feed::state`] says how the reading is going, for the Network menu.
+//! - [`state`](KillFeed::state) says how the reading is going, for the Network menu.
 //! - [`Polled::Missing`] is for a start from a number another member sent
 //!   ([`Start::After`]): it has no file (ADR 0020).
 //!
@@ -45,7 +44,7 @@
 //!   says, or [`UNTOLD_BLOCK`] if it says nothing usable.
 //!
 //! These waits count from the answer, so the time a request took is added
-//! to the time passed to [`Feed::poll`].
+//! to the time passed to [`poll`](KillFeed::poll).
 //!
 //! # Whose clock
 //!
@@ -67,8 +66,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use polarized_core::{KillmailId, RECENT_KILL, SystemId, Timestamp};
 use polarized_runtime::BoxFuture;
-use polarized_runtime::kill_feed::KillFeed;
-pub use polarized_runtime::kill_feed::{Failure, FeedState, Polled, ReadKill, Start};
+pub use polarized_runtime::kill_feed::{Failure, FeedState, KillFeed, Polled, ReadKill, Start};
 use reqwest::StatusCode;
 use reqwest::header::{DATE, HeaderMap, RETRY_AFTER};
 use url::Url;
@@ -146,10 +144,7 @@ const CLOCK_SLACK: Duration = Duration::from_secs(60);
 /// How far behind the feed still counts as [`FeedState::Reading`].
 pub const CAUGHT_UP: Duration = Duration::from_secs(120);
 
-/// How far back [`Start::Recent`] goes: as long as a kill is recent.
-pub const RECENT: Duration = RECENT_KILL;
-
-/// Reading that is more than this further behind than [`RECENT`], or has
+/// Reading that is more than this further behind than [`RECENT_KILL`], or has
 /// had no answer for that long, skips to the last 3 hours. The slack keeps
 /// a slow start at the 3-hour mark from starting over.
 const SKIP_SLACK: Duration = Duration::from_secs(600);
@@ -289,7 +284,9 @@ impl State {
             self.behind = Some(Timestamp::from(now).since(uploaded_at));
         }
         self.position = Some(match self.behind {
-            Some(behind) if behind > RECENT + SKIP_SLACK => Position::Pointer { floor: number },
+            Some(behind) if behind > RECENT_KILL + SKIP_SLACK => {
+                Position::Pointer { floor: number }
+            }
             _ => Position::after_file(number),
         });
         match (file.kill, file.uploaded_at.ok_or("uploaded_at")) {
@@ -333,143 +330,13 @@ impl From<Failure> for Refusal {
 }
 
 impl Feed {
-    /// It reads nothing until [`start`](Self::start).
+    /// It reads nothing until [`start`](KillFeed::start).
     pub fn new(config: ZkillboardConfig) -> Self {
         Self {
             http: polarized_esi::http_client(config.timeout),
             config,
             asking: tokio::sync::Mutex::new(()),
             state: Mutex::new(State::default()),
-        }
-    }
-
-    /// Reads from `from` on, wherever it was reading before. A wait
-    /// zKillboard is owed goes on.
-    pub fn start(&self, from: Start) {
-        self.lock().move_to(Some(match from {
-            Start::At(number) => Position::At(number),
-            Start::After(number) => Position::Checking(number),
-            Start::Recent => Position::Pointer { floor: 0 },
-        }));
-    }
-
-    /// Stops reading.
-    pub fn stop(&self) {
-        self.lock().move_to(None);
-    }
-
-    /// When the next request may be made, or `None` when not reading.
-    /// Polling earlier does nothing.
-    pub fn due(&self) -> Option<SystemTime> {
-        let state = self.lock();
-        state.position.as_ref().map(|_| state.due())
-    }
-
-    /// How the reading is going.
-    pub fn state(&self) -> FeedState {
-        let state = self.lock();
-        if state.position.is_none() {
-            return FeedState::Stopped;
-        }
-        // Not while it looks for where to read.
-        let reading = matches!(state.position, Some(Position::At(_)));
-        match (&state.failure, state.behind.filter(|_| reading)) {
-            (Some(Failure::Blocked(_)), _) => FeedState::Blocked {
-                until: state.due(),
-                asked: state.asked,
-            },
-            (Some(failure), _) => FeedState::Failing {
-                failure: failure.clone(),
-                retry_at: state.due(),
-            },
-            (None, None) => FeedState::Starting,
-            (None, Some(to_go)) if to_go > CAUGHT_UP => FeedState::CatchingUp { to_go },
-            (None, Some(_)) => FeedState::Reading,
-        }
-    }
-
-    /// Makes the next request if one is due at `at`, the time now.
-    pub async fn poll(&self, at: SystemTime) -> Polled {
-        let _asking = self.asking.lock().await;
-        let (position, moves) = {
-            let mut state = self.lock();
-            if !state.ready(at) {
-                return Polled::NotDue;
-            }
-            let answered = *state.answered.get_or_insert(at);
-            match state.position.clone() {
-                None => return Polled::NotDue,
-                // Asleep or cut off for hours: its file may be gone.
-                Some(Position::At(number)) if at > answered + RECENT + SKIP_SLACK => {
-                    let floor = number.saturating_sub(1);
-                    (Position::Pointer { floor }, state.moves)
-                }
-                Some(position) => (position, state.moves),
-            }
-        };
-        match position {
-            Position::Pointer { floor } => {
-                let mut answer = self.ask(POINTER_PATH, at).await;
-                if let Ok(None) = answer.body {
-                    // Unlike a file, it is always there.
-                    answer.body = Err(Failure::Status(404).into());
-                }
-                let newest = self.settle(answer, file::parse_pointer);
-                self.go_on(at, moves, newest, |state, newest| {
-                    state.position = Some(match newest {
-                        Some(number) if number > floor => Position::Newest { number, floor },
-                        _ => Position::after_file(floor),
-                    });
-                    Polled::Searching
-                })
-            }
-            Position::Newest { number, floor } => {
-                let (file, now) = self.fetch(number, at).await;
-                self.go_on(at, moves, file, |state, file| {
-                    // With no file yet, it is asked for again.
-                    if let Some(file) = file {
-                        let mark = Timestamp::from(now - RECENT);
-                        state.position = Some(match file.uploaded_at {
-                            Some(uploaded_at) if uploaded_at < mark => Position::after_file(number),
-                            uploaded_at => {
-                                Position::after(Search::new(mark, (number, uploaded_at), floor))
-                            }
-                        });
-                    }
-                    Polled::Searching
-                })
-            }
-            Position::Searching { mut search, number } => {
-                let (file, _) = self.fetch(number, at).await;
-                self.go_on(at, moves, file, |state, file| {
-                    match file {
-                        Some(file) => search.uploaded(number, file.uploaded_at),
-                        None => search.missing(number),
-                    }
-                    state.position = Some(Position::after(search));
-                    Polled::Searching
-                })
-            }
-            Position::Checking(number) => {
-                let (file, now) = self.fetch(number, at).await;
-                self.go_on(at, moves, file, |state, file| {
-                    let Some(file) = file else {
-                        state.move_to(None);
-                        return Polled::Missing { number };
-                    };
-                    let recent = (file.uploaded_at)
-                        .is_none_or(|at| Timestamp::from(now).since(at) <= RECENT);
-                    state.position = Some(match recent {
-                        true => Position::after_file(number),
-                        false => Position::Pointer { floor: number },
-                    });
-                    Polled::Searching
-                })
-            }
-            Position::At(number) => {
-                let (file, now) = self.fetch(number, at).await;
-                self.go_on(at, moves, file, |state, file| state.read(number, file, now))
-            }
         }
     }
 
@@ -603,24 +470,133 @@ impl Feed {
 
 /// The feed as the runtime reads it ([`polarized_runtime::FeedTurns`]).
 impl KillFeed for Feed {
+    /// A wait zKillboard is owed goes on.
     fn start(&self, from: Start) {
-        self.start(from)
+        self.lock().move_to(Some(match from {
+            Start::At(number) => Position::At(number),
+            Start::After(number) => Position::Checking(number),
+            Start::Recent => Position::Pointer { floor: 0 },
+        }));
     }
 
     fn stop(&self) {
-        self.stop()
+        self.lock().move_to(None);
     }
 
-    fn poll(&self, at: SystemTime) -> BoxFuture<'_, Polled> {
-        Box::pin(self.poll(at))
-    }
-
+    /// Polling earlier does nothing.
     fn due(&self) -> Option<SystemTime> {
-        self.due()
+        let state = self.lock();
+        state.position.as_ref().map(|_| state.due())
     }
 
     fn state(&self) -> FeedState {
-        self.state()
+        let state = self.lock();
+        if state.position.is_none() {
+            return FeedState::Stopped;
+        }
+        // Not while it looks for where to read.
+        let reading = matches!(state.position, Some(Position::At(_)));
+        match (&state.failure, state.behind.filter(|_| reading)) {
+            (Some(Failure::Blocked(_)), _) => FeedState::Blocked {
+                until: state.due(),
+                asked: state.asked,
+            },
+            (Some(failure), _) => FeedState::Failing {
+                failure: failure.clone(),
+                retry_at: state.due(),
+            },
+            (None, None) => FeedState::Starting,
+            (None, Some(to_go)) if to_go > CAUGHT_UP => FeedState::CatchingUp { to_go },
+            (None, Some(_)) => FeedState::Reading,
+        }
+    }
+
+    fn poll(&self, at: SystemTime) -> BoxFuture<'_, Polled> {
+        Box::pin(async move {
+            let _asking = self.asking.lock().await;
+            let (position, moves) = {
+                let mut state = self.lock();
+                if !state.ready(at) {
+                    return Polled::NotDue;
+                }
+                let answered = *state.answered.get_or_insert(at);
+                match state.position.clone() {
+                    None => return Polled::NotDue,
+                    // Asleep or cut off for hours: its file may be gone.
+                    Some(Position::At(number)) if at > answered + RECENT_KILL + SKIP_SLACK => {
+                        let floor = number.saturating_sub(1);
+                        (Position::Pointer { floor }, state.moves)
+                    }
+                    Some(position) => (position, state.moves),
+                }
+            };
+            match position {
+                Position::Pointer { floor } => {
+                    let mut answer = self.ask(POINTER_PATH, at).await;
+                    if let Ok(None) = answer.body {
+                        // Unlike a file, it is always there.
+                        answer.body = Err(Failure::Status(404).into());
+                    }
+                    let newest = self.settle(answer, file::parse_pointer);
+                    self.go_on(at, moves, newest, |state, newest| {
+                        state.position = Some(match newest {
+                            Some(number) if number > floor => Position::Newest { number, floor },
+                            _ => Position::after_file(floor),
+                        });
+                        Polled::Searching
+                    })
+                }
+                Position::Newest { number, floor } => {
+                    let (file, now) = self.fetch(number, at).await;
+                    self.go_on(at, moves, file, |state, file| {
+                        // With no file yet, it is asked for again.
+                        if let Some(file) = file {
+                            let mark = Timestamp::from(now - RECENT_KILL);
+                            state.position = Some(match file.uploaded_at {
+                                Some(uploaded_at) if uploaded_at < mark => {
+                                    Position::after_file(number)
+                                }
+                                uploaded_at => {
+                                    Position::after(Search::new(mark, (number, uploaded_at), floor))
+                                }
+                            });
+                        }
+                        Polled::Searching
+                    })
+                }
+                Position::Searching { mut search, number } => {
+                    let (file, _) = self.fetch(number, at).await;
+                    self.go_on(at, moves, file, |state, file| {
+                        match file {
+                            Some(file) => search.uploaded(number, file.uploaded_at),
+                            None => search.missing(number),
+                        }
+                        state.position = Some(Position::after(search));
+                        Polled::Searching
+                    })
+                }
+                Position::Checking(number) => {
+                    let (file, now) = self.fetch(number, at).await;
+                    self.go_on(at, moves, file, |state, file| {
+                        let Some(file) = file else {
+                            state.move_to(None);
+                            return Polled::Missing { number };
+                        };
+                        let recent = (file.uploaded_at)
+                            .is_none_or(|at| Timestamp::from(now).since(at) <= RECENT_KILL);
+                        state.position = Some(match recent {
+                            true => Position::after_file(number),
+                            false => Position::Pointer { floor: number },
+                        });
+                        Polled::Searching
+                    })
+                }
+                Position::At(number) => {
+                    let (file, now) = self.fetch(number, at).await;
+                    self.go_on(at, moves, file, |state, file| state.read(number, file, now))
+                }
+            }
+        })
     }
 }
 

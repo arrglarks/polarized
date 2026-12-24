@@ -8,7 +8,9 @@ use polarized_esi::USER_AGENT;
 use polarized_zkillboard::fake::{
     ALLIANCE, CORPORATION, FakeAnswer, FakeKill, FakeZkillboard, PILOT,
 };
-use polarized_zkillboard::{Failure, Feed, FeedState, Polled, ReadKill, Start, ZkillboardConfig};
+use polarized_zkillboard::{
+    Failure, Feed, FeedState, KillFeed, Polled, ReadKill, Start, ZkillboardConfig,
+};
 use serde_json::json;
 
 /// J150625, a C4.
