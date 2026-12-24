@@ -93,24 +93,17 @@ impl Kills {
         let mut changed = false;
         for kill in &news.kills {
             let possible = kill.is_recent_at(now) && kill.killed_at <= latest;
-            if possible && !self.contains(kill.id) && !self.is_older_than_all(kill) {
+            if possible && !self.contains(kill.id) {
                 changed |= self.put(*kill);
             }
         }
         raise(&mut self.heard, news.number) || changed
     }
 
-    /// Whether `kill` is older than everything here and there is no room for
-    /// it. If it were still put in when heard, members could pass a kill
-    /// that each has dropped for newer ones around for ever.
-    fn is_older_than_all(&self, kill: &Kill) -> bool {
-        self.by_time.len() >= MAX_KILLS
-            && (self.by_time.first_key_value())
-                .is_some_and(|(oldest, _)| (kill.killed_at, kill.id) < *oldest)
-    }
-
-    /// Puts in `kill`, in place of any other copy of it. Says whether
-    /// anything changed.
+    /// Puts in `kill`, in place of any other copy of it. When full, one
+    /// older than all the others changes nothing: members would pass a kill
+    /// they had dropped around for ever otherwise. Says whether anything
+    /// changed.
     pub(crate) fn put(&mut self, kill: Kill) -> bool {
         if let Some(held) = self.times.get(&kill.id) {
             let held = (*held, kill.id);
