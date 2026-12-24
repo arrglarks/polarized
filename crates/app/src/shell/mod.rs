@@ -103,6 +103,7 @@ use self::changes::{Change, Reread, RosterChange};
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
+use crate::kill_warnings::KillWarnings;
 use crate::map_view;
 use crate::topic::{
     self, CharacterEntry, CharacterId, HoleTypeEnd, MapEntry, MapSwitch, Notice, OfflineCharacter,
@@ -208,6 +209,9 @@ struct Shared<S> {
     /// What the topics are built from. Pushes happen while it is locked, so
     /// they reach the sink in the order the model changed.
     model: Mutex<Model>,
+    /// Held while a map is read again for the model, so that an older read
+    /// never replaces a newer one. Taken before the model's lock.
+    rereading: tokio::sync::Mutex<()>,
     /// Wakes the view and presence pushers.
     wakes: changes::Wakes,
     /// The clipboard text last read or pasted.
@@ -260,6 +264,8 @@ struct Model {
     kills_at: Option<Timestamp>,
     /// The `kills` topic as last pushed.
     pushed_kills: Option<topic::Kills>,
+    /// Which kills have warned and which systems alerted, on any map.
+    kill_warnings: KillWarnings,
     /// The dead ends of the view last built, to tell when presence changes
     /// which of them have cards of their own (#400).
     folding: Option<Folding>,
@@ -424,6 +430,7 @@ impl Model {
             pushed_presence: _,
             kills_at: _,
             pushed_kills: _,
+            kill_warnings: _,
             folding,
             homes_shown,
             offers,
@@ -540,6 +547,7 @@ impl<S: Sink> Shell<S> {
             sharing_confirmed,
             sink,
             model: Mutex::new(model),
+            rereading: tokio::sync::Mutex::new(()),
             wakes: changes::Wakes::default(),
             clipboard_seen: Mutex::default(),
             esi_names: Mutex::default(),
@@ -907,6 +915,7 @@ impl<S: Sink> Shared<S> {
 
     /// Map `member`'s document changed: reads it again.
     async fn map_changed(&self, member: &Member) {
+        let _rereading = self.rereading.lock().await;
         let Ok(state) = member.state().await else {
             return;
         };
@@ -947,12 +956,14 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
     tokio::spawn(async move {
         // The member adds its own characters to the roster as soon as it runs,
         // perhaps before its status was watched.
+        let rereading = shared.rereading.lock().await;
         if let Ok(state) = member.state().await {
             let mut model = shared.model();
             if model.keep_map(id, state) != RosterChange::Same {
                 shared.changed(&model, Change::Roster);
             }
         }
+        drop(rereading);
         let mut presence_open = true;
         let mut kills_open = true;
         loop {

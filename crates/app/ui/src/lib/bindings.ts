@@ -62,6 +62,11 @@ export const commands = {
 	setUpdateCheck: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_update_check", { on }, options),
 	/**  Chooses what this installation does with zKillboard's kills. */
 	setKills: (choice: KillsChoice, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kills", { choice }, options),
+	/**
+	 *  Chooses the warning range: the most jumps away from a character a kill
+	 *  can be and still give a kill warning, from 0 to 10.
+	 */
+	setWarningRange: (jumps: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_warning_range", { jumps }, options),
 	/**  Never announces `version` of Polarized, or one before it, again. */
 	dismissNewVersion: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_new_version", { version }, options),
 	/**  Opens the page of `version`'s release in the system's default browser. */
@@ -123,6 +128,11 @@ export const commands = {
 	getPresence: (options?: InvokeOptions) => __TAURI_INVOKE<Presence>("get_presence", undefined, options),
 	/**  The `kills` topic's current value. */
 	getKills: (options?: InvokeOptions) => __TAURI_INVOKE<Kills>("get_kills", undefined, options),
+	/**
+	 *  Takes away the kill warning about `system`: its notice stays away until
+	 *  the system would alert again (spec #382 §8.5).
+	 */
+	dismissKillWarning: (system: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_kill_warning", { system }, options),
 	/**
 	 *  Opens zKillboard's page of the kill `killmail_id` in the system's default
 	 *  browser. Only for a click, as the request names the kill (spec #382 §7.5).
@@ -1083,6 +1093,33 @@ export type KillLine = {
 export type KillSettings = {
 	/**  What the user chose, or the default until they do. */
 	choice: KillsChoice,
+	/**
+	 *  The warning range: the most jumps away from a character a kill can
+	 *  be and still give a kill warning, from 0, its own system, to 10. As
+	 *  chosen, or the default, also while `choice` never warns.
+	 */
+	warning_range: number,
+};
+
+/**
+ *  One system's kill warning, in the [`Kills`] topic: kills near an online
+ *  character of this installation, at most 15 minutes old and not only by
+ *  NPCs (spec #382 §8).
+ */
+export type KillWarning = {
+	/**  As in [`SystemCard::id`]. */
+	system_id: number,
+	system_name: string,
+	/**  As in [`SystemCard::class`]. */
+	class: string | null,
+	/**  How far the nearest character is: 0 in the system itself. */
+	jumps: number,
+	/**  The nearest character's name. */
+	character: string,
+	/**  How many kills warn: at least 1. */
+	count: number,
+	/**  The latest of them. */
+	latest: KillLine,
 };
 
 /**
@@ -1108,6 +1145,13 @@ export type Kills = {
 	 *  Those folded into a group are here too, each by itself.
 	 */
 	systems: SystemKills[],
+	/**
+	 *  The kill warnings whose notices show now, the nearest first: at most
+	 *  one per system. State rather than a [`Notice`], as it changes while
+	 *  characters move and kills come in. A kill never warned of before may
+	 *  have made a system alert; that is Rust's to decide and to say.
+	 */
+	warnings: KillWarning[],
 };
 
 /**  What this installation does with zKillboard's kills. */
@@ -1117,8 +1161,10 @@ export type KillsChoice =
  *  other members send.
  */
 "Off" | 
-/**  It shows them on the map. */
-"Show";
+/**  It shows them on the map, and never warns. */
+"Show" | 
+/**  It shows them, and warns of a kill near a character. */
+"ShowAndWarn";
 
 /**  A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`]. */
 export type Kilograms = number;

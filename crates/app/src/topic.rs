@@ -74,6 +74,10 @@ pub struct Installation {
 pub struct KillSettings {
     /// What the user chose, or the default until they do.
     pub choice: KillsChoice,
+    /// The warning range: the most jumps away from a character a kill can
+    /// be and still give a kill warning, from 0, its own system, to 10. As
+    /// chosen, or the default, also while `choice` never warns.
+    pub warning_range: u32,
 }
 
 /// What this installation does with zKillboard's kills.
@@ -1137,6 +1141,31 @@ pub struct Kills {
     /// The systems the map view draws that had recent kills, ordered by ID.
     /// Those folded into a group are here too, each by itself.
     pub systems: Vec<SystemKills>,
+    /// The kill warnings whose notices show now, the nearest first: at most
+    /// one per system. State rather than a [`Notice`], as it changes while
+    /// characters move and kills come in. A kill never warned of before may
+    /// have made a system alert; that is Rust's to decide and to say.
+    pub warnings: Vec<KillWarning>,
+}
+
+/// One system's kill warning, in the [`Kills`] topic: kills near an online
+/// character of this installation, at most 15 minutes old and not only by
+/// NPCs (spec #382 §8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KillWarning {
+    /// As in [`SystemCard::id`].
+    pub system_id: u32,
+    pub system_name: String,
+    /// As in [`SystemCard::class`].
+    pub class: Option<String>,
+    /// How far the nearest character is: 0 in the system itself.
+    pub jumps: u32,
+    /// The nearest character's name.
+    pub character: String,
+    /// How many kills warn: at least 1.
+    pub count: u32,
+    /// The latest of them.
+    pub latest: KillLine,
 }
 
 /// How the active map gets its kills from zKillboard's feed, in the

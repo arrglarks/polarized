@@ -54,6 +54,10 @@ impl<S: Sink> Shared<S> {
                 {
                     // Only this installation, the jumper's, asks.
                     Ok(Some(mapped)) => {
+                        // Before the character is seen to have moved: it
+                        // would be off the map for a moment, and its kill
+                        // warnings would come and go.
+                        self.map_changed(&member).await;
                         self.ask_after_jump(&member, from, to, timestamp(at), mapped)
                             .await
                     }
@@ -337,7 +341,7 @@ impl Model {
 
 /// Where each of our online characters switched on for `member`'s map
 /// is, by character ID: the ones whose system is known.
-fn our_systems<'a>(
+pub(super) fn our_systems<'a>(
     model: &'a Model,
     member: &'a Member,
 ) -> impl Iterator<Item = (u64, SystemId)> + 'a {

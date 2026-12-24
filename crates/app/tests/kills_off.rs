@@ -19,7 +19,7 @@ const NOBODY_ASKED: [Option<u64>; 0] = [];
 async fn switched_off_it_asks_for_nothing_and_shows_nothing_also_after_a_restart() {
     let world = KillWorld::new().await;
     let a = world.reader("a", Duration::ZERO).await;
-    assert_eq!(a.get_installation().kills.choice, KillsChoice::Show);
+    assert_eq!(a.get_installation().kills.choice, KillsChoice::ShowAndWarn);
     create(&a, "Chain").await;
     world.publish(1);
     world.run(20 * SECOND, [&a]).await;

@@ -302,6 +302,7 @@ async fn with_no_maps_nothing_is_read() {
         map_id: None,
         feed: KillFeedState::NoMap.into(),
         systems: Vec::new(),
+        warnings: vec![],
     };
     assert_eq!(setup.shell.get_kills(), nothing);
 

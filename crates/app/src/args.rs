@@ -5,7 +5,9 @@
 use std::collections::BTreeSet;
 
 use polarized_releases::Version;
-use polarized_runtime::{ConnectionId, HoleType, SigId, SignatureKey, SystemId, TargetClass};
+use polarized_runtime::{
+    ConnectionId, HoleType, MAX_WARNING_RANGE, SigId, SignatureKey, SystemId, TargetClass,
+};
 use polarized_sde::Sde;
 
 use crate::error::{CommandError, ErrorKind};
@@ -20,6 +22,17 @@ pub(crate) fn known_system(id: u32) -> Result<SystemId, CommandError> {
             format!("there is no solar system with ID {id}"),
         )),
     }
+}
+
+/// `jumps` as a warning range, if it isn't too wide for one.
+pub(crate) fn warning_range(jumps: u32) -> Result<u32, CommandError> {
+    if jumps <= MAX_WARNING_RANGE {
+        return Ok(jumps);
+    }
+    Err(CommandError::new(
+        ErrorKind::InvalidArgument,
+        format!("the warning range is at most {MAX_WARNING_RANGE} jumps, not {jumps}"),
+    ))
 }
 
 /// `text` as a hole type static data knows, such as `H296` or `K162`.

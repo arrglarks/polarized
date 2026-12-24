@@ -46,7 +46,8 @@
   import { centreTarget } from "./follow";
   import GroupCard from "./GroupCard.svelte";
   import GroupPathLine from "./GroupPath.svelte";
-  import { killsBySystem } from "./kills";
+  import { killsBySystem, warningsOf } from "./kills";
+  import KillWarnings from "./KillWarnings.svelte";
   import { unknownKey } from "./layout";
   import { setOpenConnection } from "./openConnection";
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
@@ -206,6 +207,7 @@
   let kills = $state.raw<Kills | null>(null);
   onMount(() => subscribe(events.kills, commands.getKills, (v) => (kills = v), onError));
   const systemKills = $derived(killsBySystem(kills, view.map_id));
+  const killWarnings = $derived(warningsOf(kills, view.map_id));
 
   // The connection and far system a hovered signature row outlines.
   let outline = $state<Outline | null>(null);
@@ -514,8 +516,8 @@
   >
     <!-- Over the map area, beside the panel and never over it, with nothing
          over anything else. The stack is one column in the corner picked in
-         Settings (#447): the signature prompts, the notices, then the undo
-         toast nearest the corner (spec #316 §1.8, §14.4), so in a top corner
+         Settings (#447): the signature prompts, the kill warnings, the
+         notices, then the undo toast nearest the corner (spec #316 §1.8, §14.4), so in a top corner
          it runs upwards. -->
     <div
       class="over-map {corner} controls-{controlsCorner}"
@@ -524,6 +526,7 @@
     >
       <div class="stack">
         <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
+        <KillWarnings warnings={killWarnings} {onError} />
         <Notices />
         <UndoToast mapId={view.map_id} {onError} />
       </div>
@@ -884,10 +887,10 @@
     pointer-events: auto;
   }
 
-  /* The same gap between whichever of them show. Two children are always
+  /* The same gap between whichever of them show. Three children are always
      there: the notices' list, kept while empty so its live region is
-     ready, takes no gap then; the undo toast's live region is absolutely
-     positioned, so it takes none either. */
+     ready, takes no gap then; the live regions of the kill warnings and
+     the undo toast are absolutely positioned, so they take none either. */
   .stack > :global(*:not(:first-child):not(:empty)) {
     margin-top: 0.5rem;
   }

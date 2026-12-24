@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
-import type { Kills } from "./bindings";
+import type { KillWarning, Kills } from "./bindings";
 import {
   heat,
   iskText,
   killAge,
   killsBySystem,
   moreText,
+  newWarnings,
+  rangeText,
   sinceText,
   stripAge,
   stripTitle,
   totalKills,
+  warningsOf,
+  warningText,
 } from "./kills";
 
 const NOW = 1_800_000_000_000;
@@ -20,6 +24,24 @@ const JITA = 30000142;
 const AMARR = 30002187;
 const HEK = 30002053;
 
+function warning(system: number, jumps: number, count = 1): KillWarning {
+  return {
+    system_id: system,
+    system_name: "J123456",
+    class: "C5",
+    jumps,
+    character: "Arr",
+    count,
+    latest: {
+      killmail_id: 1,
+      type_name: "Loki",
+      npc_only: false,
+      isk: null,
+      killed_at: NOW - 4 * MINUTE,
+    },
+  };
+}
+
 const topic: Kills = {
   map_id: "a",
   feed: { state: { kind: "Reading", latest_at: NOW }, danger: false },
@@ -27,6 +49,7 @@ const topic: Kills = {
     { system_id: JITA, count: 3, latest_at: NOW - 40 * MINUTE, newest: [] },
     { system_id: AMARR, count: 2, latest_at: NOW - 5 * MINUTE, newest: [] },
   ],
+  warnings: [warning(AMARR, 2)],
 };
 
 describe("killsBySystem", () => {
@@ -135,5 +158,45 @@ describe("the list's words", () => {
     expect(moreText({ count: 14, newest: Array(10).fill(null) })).toBe("4 more on zKillboard");
     expect(moreText({ count: 10, newest: Array(10).fill(null) })).toBeNull();
     expect(moreText({ count: 1, newest: Array(1).fill(null) })).toBeNull();
+  });
+});
+
+describe("warningsOf", () => {
+  it("has the warnings of the map that is shown, and no other's", () => {
+    expect(warningsOf(topic, "a")).toEqual(topic.warnings);
+    expect(warningsOf(topic, "b")).toEqual([]);
+    expect(warningsOf(null, "a")).toEqual([]);
+  });
+});
+
+describe("newWarnings", () => {
+  it("has the systems that weren't warned of just before, however they changed", () => {
+    const before = [warning(AMARR, 2), warning(HEK, 3)];
+    const now = [warning(JITA, 1), warning(AMARR, 1, 5)];
+    expect(newWarnings(before, now)).toEqual([now[0]]);
+    expect(newWarnings(now, now)).toEqual([]);
+  });
+});
+
+describe("warningText", () => {
+  it("says where, how far from whom, and what was lost", () => {
+    expect(warningText(warning(JITA, 2))).toBe(
+      "Kill in J123456, 2 jumps from Arr. Latest: Loki.",
+    );
+    expect(warningText(warning(JITA, 1, 3))).toBe(
+      "3 kills in J123456, 1 jump from Arr. Latest: Loki.",
+    );
+  });
+
+  it("says when it is where the character is, and when the type isn't known", () => {
+    const here = warning(JITA, 0);
+    here.latest.type_name = null;
+    expect(warningText(here)).toBe("Kill in J123456, where Arr is. Latest: Unknown type.");
+  });
+});
+
+describe("rangeText", () => {
+  it("is in jumps, but for the character's own system", () => {
+    expect([0, 1, 2, 10].map(rangeText)).toEqual(["Own system", "1 jump", "2 jumps", "10 jumps"]);
   });
 });
