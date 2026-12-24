@@ -4,6 +4,10 @@
 # of CI's end-to-end job.
 #
 #   scripts/e2e-linux.sh               build the app with the e2e feature, run the tests
+#   scripts/e2e-linux.sh --repeat N PATTERN
+#                                      run the tests whose names match PATTERN (a
+#                                      regular expression) N times on two CPUs,
+#                                      to find flaky ones
 #   scripts/e2e-linux.sh --ci [ARGS]   run scripts/ci.sh instead, with ARGS (e.g. --no-e2e)
 #   scripts/e2e-linux.sh --clean       delete this checkout's build volume, and those
 #                                      of checkouts that no longer exist
@@ -18,12 +22,17 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 mode=e2e
 case "${1:-}" in
   --ci) mode=ci; shift ;;
+  --repeat)
+    mode=repeat; shift
+    if [ $# -ne 2 ] || ! [[ "$1" =~ ^[1-9][0-9]*$ ]] || [ -z "$2" ]; then
+      echo "e2e-linux.sh: --repeat needs a count and a pattern (try --help)" >&2; exit 2
+    fi ;;
   --clean) mode=clean; shift ;;
-  -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   "") ;;
   *) echo "e2e-linux.sh: unknown option $1 (try --help)" >&2; exit 2 ;;
 esac
-if [ "$mode" != ci ] && [ $# -gt 0 ]; then
+if [ "$mode" != ci ] && [ "$mode" != repeat ] && [ $# -gt 0 ]; then
   echo "e2e-linux.sh: unexpected argument $1 (try --help)" >&2; exit 2
 fi
 
@@ -101,5 +110,24 @@ docker run --rm --init ${tty[@]+"${tty[@]}"} \
     npm ci --prefix crates/app/ui
     npm ci --prefix e2e
     npm --prefix e2e run build
+    if [ "$0" = repeat ]; then
+      runs=$1 failed=0
+      export E2E_TEST=$2
+      for run in $(seq "$runs"); do
+        # Two CPUs, as a busy CI runner may leave: races show up sooner.
+        if taskset -c 0,1 npm --prefix e2e test >/tmp/run.log 2>&1; then
+          # Node also ticks off each file in which no test matched.
+          if ! grep -qP "^✔ (?!.*\.test\.js \([0-9.]+ms\)$)" /tmp/run.log; then
+            echo "No test ran that matches $E2E_TEST" >&2; exit 2
+          fi
+          echo "run $run: passed"
+        else
+          failed=$((failed + 1))
+          echo "run $run: FAILED"; cat /tmp/run.log
+        fi
+      done
+      echo "$failed of $runs runs failed"
+      [ "$failed" = 0 ]; exit
+    fi
     exec npm --prefix e2e test
   ' "$mode" "$@"

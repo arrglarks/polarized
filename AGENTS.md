@@ -14,6 +14,10 @@ Uses the five default triage labels (`needs-triage`, `needs-info`, `ready-for-ag
 
 Single-context: one root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain.md`.
 
+## Tests
+
+Read `docs/agents/testing.md` before writing or changing a test that waits (async Rust, end-to-end), and when CI fails on a test your change doesn't touch.
+
 ## Worktrees
 
 Each agent works in its own git worktree on its own branch; the main checkout stays on `main`. Start one with `claude -w <name>`, the EnterWorktree tool, or the Agent tool's `isolation: "worktree"`. They live in `.claude/worktrees/`.
