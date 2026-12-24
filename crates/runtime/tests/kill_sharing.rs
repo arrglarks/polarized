@@ -12,7 +12,7 @@ use common::{
 };
 use polarized_core::{Kill, KillmailId, SystemId};
 use polarized_net::{KillNews, MAX_KILLS_FRAME, PeerMsg};
-use polarized_runtime::{KillReader, MAX_KILLS, Member, MemoryNetwork};
+use polarized_runtime::{FeedTurns, MAX_KILLS, Member, MemoryNetwork};
 use tokio::io::AsyncWriteExt;
 use tokio::time::Instant;
 
@@ -78,7 +78,7 @@ struct Reading {
     node: Node,
     map: Member,
     feed: ScriptedFeed,
-    reader: KillReader,
+    turns: FeedTurns,
 }
 
 impl Reading {
@@ -87,12 +87,12 @@ impl Reading {
         let map = node.installation.create_map(name("Chain")).await.unwrap();
         node.installation.create_map(name("Alone")).await.unwrap();
         let feed = ScriptedFeed::default();
-        let reader = KillReader::new(feed.clone());
+        let turns = FeedTurns::new(feed.clone());
         Self {
             node,
             map,
             feed,
-            reader,
+            turns,
         }
     }
 
@@ -102,7 +102,7 @@ impl Reading {
             self.feed.publish(*kill, now());
         }
         let installation = &self.node.installation;
-        self.feed.read_all(&self.reader, installation, now()).await;
+        self.feed.read_all(&self.turns, installation, now()).await;
     }
 }
 
@@ -475,8 +475,8 @@ async fn after_dropped_kills_a_peers_numbers_count_only_once_the_feed_was_read_t
 
     // It has them all once it has read the feed itself.
     let installation = &a.node.installation;
-    a.feed.read_all(&a.reader, installation, now()).await;
-    a.reader.step(installation, now()).await;
+    a.feed.read_all(&a.turns, installation, now()).await;
+    a.turns.step(installation, now()).await;
     holds(&a.map, 1..=41).await;
     let passed_on = received(&mut to, A_WHILE).await;
     let most = passed_on.iter().filter_map(|(_, news)| news.number).max();

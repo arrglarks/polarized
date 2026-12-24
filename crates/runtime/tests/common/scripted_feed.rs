@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use polarized_core::{Kill, Timestamp};
 use polarized_runtime::kill_feed::{Failure, FeedState, KillFeed, Polled, ReadKill, Start};
-use polarized_runtime::{BoxFuture, Installation, KillReader};
+use polarized_runtime::{BoxFuture, FeedTurns, Installation};
 use tokio::sync::oneshot;
 
 pub fn timestamp(at: SystemTime) -> Timestamp {
@@ -74,13 +74,13 @@ impl ScriptedFeed {
         });
     }
 
-    /// Has `reader` read everything published for `installation`, as at `at`.
+    /// Has `turns` read everything published for `installation`, as at `at`.
     /// It must have a map to read for.
-    pub async fn read_all(&self, reader: &KillReader, installation: &Installation, at: SystemTime) {
+    pub async fn read_all(&self, turns: &FeedTurns, installation: &Installation, at: SystemTime) {
         let newest = self.lock().files.len() as u64;
         // Some to find where to start, and one for each file.
         for _ in 0..newest + 5 {
-            reader.step(installation, at).await;
+            turns.step(installation, at).await;
             if matches!(self.lock().reading, Some(Next::Read(number)) if number > newest) {
                 return;
             }

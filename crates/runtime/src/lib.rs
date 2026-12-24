@@ -210,11 +210,11 @@
 //! memory only: they never reach the map or the disk. It holds them all,
 //! wherever they happened, so a system added later shows its kills at once.
 //!
-//! - A [`KillReader`] reads the feed for all of an installation's maps, and
-//!   only while one of them has no other member reading it (ADR 0020). The
-//!   app and the always-on member give it zKillboard's feed as a
-//!   [`KillFeed`](kill_feed::KillFeed) and call it as time passes; an
-//!   installation without one reads nothing. A kill that was recent when it
+//! - [`FeedTurns`] reads the feed for all of an installation's maps when it
+//!   is this installation's turn: only while one of them has no other member
+//!   reading it (ADR 0020). The app and the always-on member give it
+//!   zKillboard's feed as a [`KillFeed`](kill_feed::KillFeed) and call it as
+//!   time passes; an installation without it reads nothing. A kill that was recent when it
 //!   was uploaded reaches every map, and maps created or joined later.
 //! - A gated map with no character switched on
 //!   ([`Member::is_disconnected`]) is no reason to read, and gets no kills.
@@ -249,11 +249,11 @@ use tokio::task::JoinHandle;
 
 mod affiliation;
 mod dropped;
+mod feed_turns;
 mod gate;
 mod homes;
 mod idle;
 pub mod kill_feed;
-mod kill_reader;
 mod kill_sharing;
 mod kills;
 mod member;
@@ -274,13 +274,13 @@ pub use affiliation::{
     CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
 };
 pub use dropped::{DroppedPeer, FORGET_AFTER};
+pub use feed_turns::{FeedTurns, KillSource, NO_NEWS_AFTER, WAIT_SPREAD};
 pub use gate::{
     GATE_RENEW_BEFORE, GateLoginsUnreadable, GateServices, GateTokenCheck, OwnToken, RecheckTiming,
     TokenRejected, VerifiedToken,
 };
 pub use homes::HomesRefused;
 pub use idle::IDLE_TIMEOUT;
-pub use kill_reader::{KillReader, KillSource, NO_NEWS_AFTER, WAIT_SPREAD};
 pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
 use kills::OwnKills;
 pub use kills::{Kills, MAX_KILL_AHEAD, MAX_KILLS};

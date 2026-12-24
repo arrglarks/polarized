@@ -3,7 +3,7 @@
 //! they get too old. With kills switched off (§9.2) nothing is read or
 //! shown, and only the tick goes on: what this installation hears it still
 //! passes on. What is read when, and what each map holds, is the
-//! runtime's to decide ([`KillReader`]).
+//! runtime's to decide ([`FeedTurns`]).
 //!
 //! Kill warnings (§8) are in the topic too. Which kills warn and which
 //! systems alert is [`KillWarnings`](crate::kill_warnings::KillWarnings)'s
@@ -123,9 +123,9 @@ impl<S: Sink> Shell<S> {
         }));
         let shared = self.shared.clone();
         self.tasks().push(tokio::spawn(async move {
-            while let Some(reader) = &shared.kill_reader {
+            while let Some(turns) = &shared.feed_turns {
                 shared.read_kills(SystemTime::now()).await;
-                tokio::time::sleep(reader.wait(SystemTime::now())).await;
+                tokio::time::sleep(turns.wait(SystemTime::now())).await;
             }
         }));
     }
@@ -134,13 +134,13 @@ impl<S: Sink> Shell<S> {
 impl<S: Sink> Shared<S> {
     async fn read_kills(&self, at: SystemTime) {
         self.model().kills_at = Some(timestamp(at));
-        if let Some(reader) = &self.kill_reader {
+        if let Some(turns) = &self.feed_turns {
             // What it reads wakes the pusher through the maps' watchers. Who
             // reads can also change just because time passes.
             if self.kills_off() {
-                reader.rest(&self.installation, at);
+                turns.rest(&self.installation, at);
             } else {
-                reader.step(&self.installation, at).await;
+                turns.step(&self.installation, at).await;
             }
             let model = self.model();
             let feed = self.kill_feed(&model);
@@ -283,10 +283,7 @@ impl<S: Sink> Shared<S> {
         let latest_at = (member.kills().borrow().iter())
             .find(|kill| at.is_none_or(|at| kill.is_recent_at(at)))
             .map(|kill| kill.killed_at.into());
-        let source = self
-            .kill_reader
-            .as_ref()
-            .map(|reader| reader.source(member));
+        let source = self.feed_turns.as_ref().map(|turns| turns.source(member));
         match source.unwrap_or(KillSource::ThisInstallation(FeedState::Stopped)) {
             KillSource::AnotherMember => KillFeedState::FromAnotherMember { latest_at },
             KillSource::NoNews { since, reads_at } => KillFeedState::NoNews {

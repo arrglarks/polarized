@@ -44,24 +44,24 @@ const ASLEEP: Duration = Duration::from_secs(60);
 /// [`rest`](Self::rest) instead while the user has kills switched off:
 ///
 /// ```no_run
-/// # async fn demo(reader: polarized_runtime::KillReader, installation: polarized_runtime::Installation) {
+/// # async fn demo(turns: polarized_runtime::FeedTurns, installation: polarized_runtime::Installation) {
 /// use std::time::SystemTime;
 /// loop {
-///     reader.step(&installation, SystemTime::now()).await;
-///     tokio::time::sleep(reader.wait(SystemTime::now())).await;
+///     turns.step(&installation, SystemTime::now()).await;
+///     tokio::time::sleep(turns.wait(SystemTime::now())).await;
 /// }
 /// # }
 /// ```
 ///
 /// An installation without one reads nothing.
-pub struct KillReader {
+pub struct FeedTurns {
     feed: Box<dyn KillFeed>,
     /// The random part of every wait, if it is fixed.
     spread: Option<Duration>,
     state: Mutex<State>,
 }
 
-/// Where a map's kills come from now ([`KillReader::source`]).
+/// Where a map's kills come from now ([`FeedTurns::source`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KillSource {
     /// Another member sends them, and has within [`NO_NEWS_AFTER`].
@@ -133,7 +133,7 @@ struct Reached {
     at: SystemTime,
 }
 
-impl KillReader {
+impl FeedTurns {
     /// It reads nothing until the first [`step`](Self::step).
     pub fn new(feed: impl KillFeed + 'static) -> Self {
         Self {

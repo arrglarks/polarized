@@ -14,9 +14,7 @@ use common::{
 use polarized_core::{Kill, KillmailId, SystemId};
 use polarized_net::{KillNews, PeerMsg};
 use polarized_runtime::kill_feed::{FeedState, KillFeed, Start};
-use polarized_runtime::{
-    KillReader, KillSource, Member, MemoryNetwork, NO_NEWS_AFTER, WAIT_SPREAD,
-};
+use polarized_runtime::{FeedTurns, KillSource, Member, MemoryNetwork, NO_NEWS_AFTER, WAIT_SPREAD};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -60,7 +58,7 @@ async fn next_kills(peer: &mut FakePeer) -> (Vec<u64>, Option<u64>) {
 struct Reading {
     node: Node,
     feed: ScriptedFeed,
-    reader: KillReader,
+    turns: FeedTurns,
     now: Cell<SystemTime>,
 }
 
@@ -69,7 +67,7 @@ impl Reading {
         let feed = ScriptedFeed::default();
         Self {
             node: Node::open(network, dirs, "a").await,
-            reader: KillReader::new(feed.clone()).with_spread(Duration::ZERO),
+            turns: FeedTurns::new(feed.clone()).with_spread(Duration::ZERO),
             feed,
             now: Cell::new(SystemTime::now()),
         }
@@ -88,7 +86,7 @@ impl Reading {
     /// Lets `time` pass, a step a second.
     async fn run(&self, time: Duration) {
         for _ in 0..time.as_secs() {
-            self.reader
+            self.turns
                 .step(&self.node.installation, self.now.get())
                 .await;
             self.now.set(self.now.get() + SECOND);
@@ -98,7 +96,7 @@ impl Reading {
     /// Lets `time` pass with kills switched off.
     fn rest(&self, time: Duration) {
         for _ in 0..time.as_secs() {
-            self.reader.rest(&self.node.installation, self.now.get());
+            self.turns.rest(&self.node.installation, self.now.get());
             self.now.set(self.now.get() + SECOND);
         }
     }
@@ -145,7 +143,7 @@ async fn only_a_higher_number_than_its_own_stops_a_reader() {
     a.run(SECOND).await;
 
     assert_eq!(a.feed.state(), FeedState::Stopped);
-    assert_eq!(a.reader.source(&map), KillSource::AnotherMember);
+    assert_eq!(a.turns.source(&map), KillSource::AnotherMember);
 }
 
 #[tokio::test(start_paused = true)]
@@ -168,7 +166,7 @@ async fn the_wait_counts_from_the_last_rise_and_kills_alone_dont_put_it_off() {
     }
     a.run(20 * SECOND).await;
     assert_eq!(a.feed.starts(), []);
-    assert_eq!(a.reader.source(&map), KillSource::AnotherMember);
+    assert_eq!(a.turns.source(&map), KillSource::AnotherMember);
     a.run(SECOND).await;
     assert_eq!(a.feed.starts(), [Start::After(7)]);
 
@@ -193,17 +191,17 @@ async fn it_never_says_nobody_sends_kills_while_someone_does() {
             KillSource::ThisInstallation(FeedState::Failing { .. })
         )
     };
-    assert!(not_reached(&a.reader.source(&map)));
+    assert!(not_reached(&a.turns.source(&map)));
 
     // From one that catches up, behind this installation: no number says so.
     peer.send_msg(&news(&[kill(30)], None)).await;
     eventually("the kill", || async { held(&map).contains(&30) }).await;
     // At once, before the next step.
-    assert_eq!(a.reader.source(&map), KillSource::AnotherMember);
+    assert_eq!(a.turns.source(&map), KillSource::AnotherMember);
     a.run(NO_NEWS_AFTER).await;
-    assert_eq!(a.reader.source(&map), KillSource::AnotherMember);
+    assert_eq!(a.turns.source(&map), KillSource::AnotherMember);
     a.run(SECOND).await;
-    assert!(not_reached(&a.reader.source(&map)));
+    assert!(not_reached(&a.turns.source(&map)));
 
     // An impossible kill is as good as none.
     peer.send_msg(&news(&[kill_from(31, 9 * 60 * MINUTE)], None))
@@ -214,7 +212,7 @@ async fn it_never_says_nobody_sends_kills_while_someone_does() {
     peer.send_msg(&news(&[kill_from(32, 9 * 60 * MINUTE)], None))
         .await;
     tokio::time::sleep(SECOND).await;
-    assert!(not_reached(&a.reader.source(&map)));
+    assert!(not_reached(&a.turns.source(&map)));
 
     // Reading again, it does so itself, whatever else comes.
     a.feed.fail(false);
@@ -222,7 +220,7 @@ async fn it_never_says_nobody_sends_kills_while_someone_does() {
     peer.send_msg(&news(&[kill(33)], None)).await;
     eventually("the kill", || async { held(&map).contains(&33) }).await;
     let reading = KillSource::ThisInstallation(FeedState::Reading);
-    assert_eq!(a.reader.source(&map), reading);
+    assert_eq!(a.turns.source(&map), reading);
 }
 
 #[tokio::test(start_paused = true)]
@@ -493,10 +491,10 @@ async fn the_random_part_of_the_wait_is_at_most_a_minute_and_not_always_the_same
 
     let mut waits = std::collections::BTreeSet::new();
     for _ in 0..50 {
-        let reader = KillReader::new(ScriptedFeed::default());
-        reader.step(&a.node.installation, start).await;
-        let KillSource::NoNews { since, reads_at } = reader.source(&map) else {
-            panic!("{:?}", reader.source(&map));
+        let turns = FeedTurns::new(ScriptedFeed::default());
+        turns.step(&a.node.installation, start).await;
+        let KillSource::NoNews { since, reads_at } = turns.source(&map) else {
+            panic!("{:?}", turns.source(&map));
         };
         assert_eq!(since, None);
         waits.insert(reads_at.duration_since(start).unwrap());
@@ -524,7 +522,7 @@ async fn at_rest_it_reads_nothing_and_alone_it_reads_on_at_once_after_it() {
     assert_eq!(held(&map), [1, 2]);
     // Nobody else could be sending any, so it doesn't say it waits for them.
     let stopped = KillSource::ThisInstallation(FeedState::Stopped);
-    assert_eq!(a.reader.source(&map), stopped);
+    assert_eq!(a.turns.source(&map), stopped);
     a.run(SECOND).await;
     assert_eq!(a.feed.state(), FeedState::Reading);
     a.run(5 * SECOND).await;
@@ -550,8 +548,8 @@ async fn after_a_rest_it_waits_for_the_others_as_when_it_starts_up() {
     // The last message is long ago, and it says so.
     let switched_on = a.now.get();
     a.run(NO_NEWS_AFTER - SECOND).await;
-    let KillSource::NoNews { since, reads_at } = a.reader.source(&map) else {
-        panic!("{:?}", a.reader.source(&map));
+    let KillSource::NoNews { since, reads_at } = a.turns.source(&map) else {
+        panic!("{:?}", a.turns.source(&map));
     };
     assert_eq!(since, Some(heard_at));
     let waited = reads_at.duration_since(switched_on).unwrap();

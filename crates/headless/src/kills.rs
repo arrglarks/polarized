@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use polarized_runtime::{Installation, KillReader};
+use polarized_runtime::{FeedTurns, Installation};
 use polarized_zkillboard::{Feed, ZkillboardConfig};
 
 /// How often kills are checked for having got too old.
@@ -25,10 +25,10 @@ pub(crate) async fn share(installation: Arc<Installation>, zkillboard: Option<Zk
     // Beside it, as a request can take a while.
     let reading = async {
         let Some(config) = zkillboard else { return };
-        let reader = KillReader::new(Feed::new(config));
+        let turns = FeedTurns::new(Feed::new(config));
         loop {
-            reader.step(&installation, SystemTime::now()).await;
-            tokio::time::sleep(reader.wait(SystemTime::now())).await;
+            turns.step(&installation, SystemTime::now()).await;
+            tokio::time::sleep(turns.wait(SystemTime::now())).await;
         }
     };
     tokio::join!(ageing, reading);
@@ -84,10 +84,10 @@ mod tests {
         let number = publish_one_too_old_by_now(&zkillboard);
         let (installation, map) = alone(&dir).await;
         // Any way of getting one that is about to be too old will do.
-        let reader = KillReader::new(Feed::new(zkillboard.config()));
+        let turns = FeedTurns::new(Feed::new(zkillboard.config()));
         let mut at = SystemTime::now();
         for _ in 0..100 {
-            reader.step(&installation, at).await;
+            turns.step(&installation, at).await;
             at += Duration::from_millis(250);
         }
         assert_eq!(map.kills().borrow().number(), Some(number));

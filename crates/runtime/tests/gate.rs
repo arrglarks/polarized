@@ -22,8 +22,8 @@ use polarized_core::{Kill, KillmailId, SystemId, Timestamp};
 use polarized_net::PeerMsg;
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
-    CharacterAffiliation, CharacterPresence, CreateMapError, GateLoginsUnreadable, GateReason,
-    GateServices, GateTokenCheck, HomesRefused, IDLE_TIMEOUT, JoinError, KillReader, LookedUp,
+    CharacterAffiliation, CharacterPresence, CreateMapError, FeedTurns, GateLoginsUnreadable,
+    GateReason, GateServices, GateTokenCheck, HomesRefused, IDLE_TIMEOUT, JoinError, LookedUp,
     LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OffReason,
     OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason,
     Reported, SignError, Status, SwitchError, TokenRejected, Verdict, VerifiedToken,
@@ -4113,8 +4113,8 @@ async fn reads_a_kill(node: &Node, id: u64) {
         };
         feed.publish(kill, now);
     }
-    let reader = KillReader::new(feed.clone());
-    feed.read_all(&reader, &node.installation, now).await;
+    let turns = FeedTurns::new(feed.clone());
+    feed.read_all(&turns, &node.installation, now).await;
 }
 
 /// The IDs of the kills `member`'s map holds.

@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use common::{Dirs, ScriptedFeed, timestamp};
 use polarized_core::{Kill, KillmailId, MapName, SystemId};
 use polarized_runtime::kill_feed::{FeedState, KillFeed, Start};
-use polarized_runtime::{Installation, KillReader, MAX_KILLS, Member, Offline};
+use polarized_runtime::{FeedTurns, Installation, MAX_KILLS, Member, Offline};
 
 const J150625: SystemId = SystemId(31_001_827);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -37,7 +37,7 @@ fn kill(id: u64, killed_at: SystemTime) -> Kill {
 struct Reading {
     installation: Installation,
     feed: ScriptedFeed,
-    reader: KillReader,
+    turns: FeedTurns,
     _dirs: Dirs,
 }
 
@@ -48,7 +48,7 @@ impl Reading {
         let feed = ScriptedFeed::default();
         Self {
             installation,
-            reader: KillReader::new(feed.clone()),
+            turns: FeedTurns::new(feed.clone()),
             feed,
             _dirs: dirs,
         }
@@ -62,7 +62,7 @@ impl Reading {
     /// Reads everything published, as at `at`.
     async fn read_all(&self, at: SystemTime) {
         self.feed
-            .read_all(&self.reader, &self.installation, at)
+            .read_all(&self.turns, &self.installation, at)
             .await;
     }
 }
@@ -170,7 +170,7 @@ async fn a_map_holds_the_5000_newest_kills() {
 async fn nothing_is_read_without_a_map_and_reading_goes_on_where_it_was() {
     let reading = Reading::new().await;
     reading.feed.publish(kill(1, noon()), noon());
-    reading.reader.step(&reading.installation, noon()).await;
+    reading.turns.step(&reading.installation, noon()).await;
     assert_eq!(reading.feed.starts(), []);
 
     let map = reading.map("Home").await;
@@ -180,7 +180,7 @@ async fn nothing_is_read_without_a_map_and_reading_goes_on_where_it_was() {
 
     // Its only map is left.
     reading.installation.leave(map.map_id()).await.unwrap();
-    reading.reader.step(&reading.installation, noon()).await;
+    reading.turns.step(&reading.installation, noon()).await;
     assert_eq!(reading.feed.state(), FeedState::Stopped);
 
     // Within 3 hours it goes on with the next number.
@@ -194,9 +194,9 @@ async fn nothing_is_read_without_a_map_and_reading_goes_on_where_it_was() {
     // After more than that, only the last 3 hours matter, and the next
     // number's file may be gone.
     reading.installation.leave(map.map_id()).await.unwrap();
-    reading.reader.step(&reading.installation, soon).await;
+    reading.turns.step(&reading.installation, soon).await;
     reading.map("Last").await;
     let much_later = soon + 3 * HOUR + Duration::from_secs(1);
-    reading.reader.step(&reading.installation, much_later).await;
+    reading.turns.step(&reading.installation, much_later).await;
     assert_eq!(reading.feed.starts().last(), Some(&Start::Recent));
 }

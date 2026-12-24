@@ -4,7 +4,7 @@
 //! # Use
 //!
 //! An installation has one [`Feed`], whatever the number of its maps, and
-//! hands it to the runtime's `KillReader`, which decides when it reads
+//! hands it to the runtime's `FeedTurns`, which decides when it reads
 //! ([`KillFeed`]). It
 //! reads nothing until [`Feed::start`], which says where from ([`Start`]),
 //! and stops at [`Feed::stop`]. While it reads, call
@@ -600,7 +600,7 @@ impl Feed {
     }
 }
 
-/// The feed as the runtime reads it ([`polarized_runtime::KillReader`]).
+/// The feed as the runtime reads it ([`polarized_runtime::FeedTurns`]).
 impl KillFeed for Feed {
     fn start(&self, from: Start) {
         self.start(from)

@@ -91,7 +91,7 @@ use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
 use polarized_releases::{Releases, ReleasesConfig, Version};
 use polarized_runtime::{
-    Character, ConnectionChoice, EditError, Installation, KillReader, LedTo, MapId, MapName,
+    Character, ConnectionChoice, EditError, FeedTurns, Installation, LedTo, MapId, MapName,
     MapState, Member, MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature,
     SigningPublicKey, Status, SwitchError, SystemId, Timestamp, looks_like_scanner_paste,
 };
@@ -202,8 +202,8 @@ struct Shared<S> {
     peer_fetches: Mutex<eve_scout::PeerFetches>,
     /// The check for new versions.
     releases: Releases,
-    /// Reads zKillboard's feed for all the maps, if there is one to read.
-    kill_reader: Option<KillReader>,
+    /// When zKillboard's feed is read for the maps, if there is one to read.
+    feed_turns: Option<FeedTurns>,
     /// The user has confirmed that characters may be switched on in more
     /// than one map (shared characters).
     sharing_confirmed: AtomicBool,
@@ -543,11 +543,11 @@ impl<S: Sink> Shell<S> {
             poller,
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
             releases: Releases::new(releases, SystemTime::now()),
-            kill_reader: zkillboard.map(|config| {
-                let reader = KillReader::new(polarized_zkillboard::Feed::new(config));
+            feed_turns: zkillboard.map(|config| {
+                let turns = FeedTurns::new(polarized_zkillboard::Feed::new(config));
                 match kill_spread {
-                    Some(spread) => reader.with_spread(spread),
-                    None => reader,
+                    Some(spread) => turns.with_spread(spread),
+                    None => turns,
                 }
             }),
             retiring: Mutex::default(),

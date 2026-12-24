@@ -14,7 +14,7 @@ use polarized_headless::control::{self, Request};
 use polarized_headless::gate::Eve;
 use polarized_releases::fake::FakeGitHub;
 use polarized_runtime::{
-    Installation, KillReader, MapName, Member, MemberError, MemoryNetwork, OnionAddr, SystemId,
+    FeedTurns, Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, SystemId,
     Timestamp,
 };
 use polarized_zkillboard::Feed;
@@ -306,11 +306,11 @@ async fn read_up_to(
     zkillboard: &FakeZkillboard,
     number: u64,
 ) {
-    let reader = KillReader::new(Feed::new(zkillboard.config()));
+    let turns = FeedTurns::new(Feed::new(zkillboard.config()));
     let mut at = SystemTime::now();
     // 5 minutes: enough for its turn to come, and to read.
     for _ in 0..300 {
-        reader.step(installation, at).await;
+        turns.step(installation, at).await;
         at += Duration::from_secs(1);
         if map.kills().borrow().number() == Some(number) {
             return;
