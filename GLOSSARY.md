@@ -238,6 +238,10 @@ _Avoid_: Login, authentication (when meaning this exchange specifically)
 Which character is where, in which ship, and whether online. It is short-lived and never part of the map. Presence from a member that hasn't been heard from recently is stale: still shown, marked with its age, until it is dropped.
 _Avoid_: Location (when meaning the shared, live state)
 
+**Kill reader**:
+The member currently reading zKillboard's feed for a map, whose kills reach the other members. Any member can be the kill reader, and it changes by itself when that member stops.
+_Avoid_: Leader, fetcher, host
+
 **Presence shown**:
 A setting, chosen for each character in each map, of which parts of that character's presence the map's other members see: its system, and its ship with or without the ship's name. Whether it is online is always shown, and its jumps still go into the map whatever is hidden.
 _Avoid_: Visibility, privacy, sharing (a **shared character** is something else)
