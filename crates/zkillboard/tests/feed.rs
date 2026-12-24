@@ -8,7 +8,7 @@ use polarized_esi::USER_AGENT;
 use polarized_zkillboard::fake::{
     ALLIANCE, CORPORATION, FakeAnswer, FakeKill, FakeZkillboard, PILOT,
 };
-use polarized_zkillboard::{Checked, Failure, Feed, FeedState, Polled, ReadKill, Start};
+use polarized_zkillboard::{Failure, Feed, FeedState, Polled, ReadKill, Start};
 use serde_json::json;
 
 /// J150625, a C4.
@@ -699,45 +699,86 @@ async fn a_long_quiet_spell_is_no_reason_to_read_the_pointer_again() {
 }
 
 #[tokio::test]
-async fn one_number_can_be_checked_by_asking_for_its_file_once() {
+async fn starting_after_a_number_checks_its_file_once_and_reads_on_from_there() {
     let (fake, feed) = feed().await;
     let at = noon();
-    let old = fake.publish(FakeKill::new(1, J150625, at - 4 * HOUR));
-    let recent = fake.publish(FakeKill::new(2, J150625, at - HOUR));
+    let heard = fake.publish(FakeKill::new(1, J150625, at - HOUR));
+    let next = fake.publish(FakeKill::new(2, J150625, at - MINUTE));
 
-    // It needs no start.
-    let checked = feed.check(recent, at).await;
-    assert_eq!(checked, Checked::Found { recent: true });
-    let checked = feed.check(old, at + SECOND).await;
-    assert_eq!(checked, Checked::Found { recent: false });
-    let checked = feed.check(5_000_000, at + 2 * SECOND).await;
-    assert_eq!(checked, Checked::Missing);
+    feed.start(Start::After(heard));
+    assert_eq!(feed.poll(at).await, Polled::Searching);
+    let Polled::Read(read) = feed.poll(at + SECOND).await else {
+        panic!("{:?}", feed.state());
+    };
 
-    assert_eq!(numbers(&fake), [recent, old, 5_000_000]);
+    assert_eq!(read.number, next);
+    assert_eq!(numbers(&fake), [heard, next]);
     assert_eq!(pointer_reads(&fake), 0);
-    assert_eq!(feed.state(), FeedState::Stopped);
 }
 
 #[tokio::test]
-async fn a_check_keeps_to_the_same_limits_as_reading() {
+async fn starting_after_a_number_from_over_3_hours_ago_skips_to_the_last_3_hours() {
     let (fake, feed) = feed().await;
     let at = noon();
-    feed.check(5_000_000, at).await;
-    let Checked::NotDue { until } = feed.check(1000, at + 5 * SECOND).await else {
-        panic!("asked too soon after a 404");
-    };
-    feed.start(Start::At(1001));
-    assert_eq!(feed.poll(at + 5 * SECOND).await, Polled::NotDue);
-    assert_eq!(numbers(&fake), [5_000_000]);
+    let old = fake.publish(FakeKill::new(1, J150625, at - 5 * HOUR));
+    fake.publish(FakeKill::new(2, J150625, at - 4 * HOUR));
+    let recent = fake.publish(FakeKill::new(3, J150625, at - HOUR));
 
+    feed.start(Start::After(old));
+    let (_, polled) = found(&feed, at).await;
+
+    assert!(matches!(polled, Polled::Read(read) if read.number == recent));
+    assert_eq!(pointer_reads(&fake), 1);
+}
+
+#[tokio::test]
+async fn a_number_with_no_file_is_reported_and_nothing_is_read_after_it() {
+    for number in [5_000_000, u64::MAX] {
+        let (fake, feed) = feed().await;
+        let at = noon();
+
+        feed.start(Start::After(number));
+        assert_eq!(feed.poll(at).await, Polled::Missing { number });
+
+        assert_eq!(feed.state(), FeedState::Stopped);
+        assert_eq!(feed.poll(at + MINUTE).await, Polled::NotDue);
+        assert_eq!(numbers(&fake), [number]);
+        // It is a 404 like any other.
+        feed.start(Start::At(1001));
+        assert_eq!(feed.poll(at + 5 * SECOND).await, Polled::NotDue);
+    }
+}
+
+#[tokio::test]
+async fn a_failure_says_nothing_about_a_number_so_it_is_checked_again() {
+    let (fake, feed) = feed().await;
+    let at = noon();
+    let heard = fake.publish(FakeKill::new(1, J150625, at));
     fake.answer(FakeAnswer::Blocked {
         status: 429,
         retry_after: "600".into(),
     });
-    assert_eq!(
-        feed.check(1000, until).await,
-        Checked::Failed(Failure::Blocked(429))
-    );
+
+    feed.start(Start::After(heard));
+    assert_eq!(feed.poll(at).await, Polled::Failed(Failure::Blocked(429)));
     assert!(matches!(feed.state(), FeedState::Blocked { .. }));
-    assert_eq!(feed.poll(until + 9 * MINUTE).await, Polled::NotDue);
+    assert_eq!(feed.poll(at + 9 * MINUTE).await, Polled::NotDue);
+
+    fake.recover();
+    let later = at + 11 * MINUTE;
+    assert_eq!(feed.poll(later).await, Polled::Searching);
+    assert_eq!(numbers(&fake), [heard, heard]);
+}
+
+#[tokio::test]
+async fn the_highest_number_there_can_be_is_no_trouble_if_it_has_a_file() {
+    let (fake, feed) = feed().await;
+    let at = noon();
+    fake.publish_as(u64::MAX, FakeKill::new(1, J150625, at));
+
+    feed.start(Start::After(u64::MAX));
+    assert_eq!(feed.poll(at).await, Polled::Searching);
+    let polled = feed.poll(at + SECOND).await;
+
+    assert!(matches!(polled, Polled::Read(read) if read.number == u64::MAX));
 }

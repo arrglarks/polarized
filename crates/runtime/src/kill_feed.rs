@@ -35,8 +35,14 @@ pub trait KillFeed: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Start {
     /// At this number's file. One that has no file yet is waited for, so
-    /// first check a number that may be made up or too old.
+    /// use [`After`](Self::After) for a number that may be made up or too
+    /// old.
     At(u64),
+    /// At the number after this one, which another member may have made up:
+    /// its file is asked for first, once. If there is none, it reads nothing
+    /// ([`Polled::Missing`]). If it was uploaded over 3 hours ago, reading
+    /// starts as for [`Recent`](Self::Recent).
+    After(u64),
     /// At the first file uploaded in the last 3 hours ([`RECENT_KILL`](polarized_core::RECENT_KILL)), or the
     /// next one to come if there is none.
     Recent,
@@ -101,8 +107,12 @@ pub enum Polled {
     Skipped { number: u64 },
     /// The next number has no file yet.
     NoFile,
-    /// One step of looking for the first file of the last 3 hours.
+    /// One step of finding where to start: a look for the first file of the
+    /// last 3 hours, or a number of [`Start::After`] that has its file.
     Searching,
+    /// The number of [`Start::After`] has no file: it is made up, or more
+    /// than a day old. Reading has stopped.
+    Missing { number: u64 },
     /// The request failed. It is tried again when [`KillFeed::due`] says.
     Failed(Failure),
 }

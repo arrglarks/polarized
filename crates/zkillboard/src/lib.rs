@@ -6,8 +6,8 @@
 //! An installation has one [`Feed`], whatever the number of its maps, and
 //! hands it to the runtime's `KillReader`, which decides when it reads
 //! ([`KillFeed`]). It
-//! reads nothing until [`Feed::start`], which takes a number or
-//! [`Start::Recent`], and stops at [`Feed::stop`]. While it reads, call
+//! reads nothing until [`Feed::start`], which says where from ([`Start`]),
+//! and stops at [`Feed::stop`]. While it reads, call
 //! [`Feed::poll`] with the time now whenever [`Feed::due`] says, or more
 //! often: each call makes at most one request, and none before one is due.
 //! Then:
@@ -15,8 +15,8 @@
 //! - [`Polled::Read`] is the next kill, with its number. The feed keeps no
 //!   kills.
 //! - [`Feed::state`] says how the reading is going, for the Network menu.
-//! - [`Feed::check`] looks up whether one number has a file, reading or not,
-//!   before starting from a number another member sent (ADR 0020).
+//! - [`Polled::Missing`] is for a start from a number another member sent
+//!   ([`Start::After`]): it has no file (ADR 0020).
 //!
 //! # The requests
 //!
@@ -33,8 +33,7 @@
 //!
 //! # zKillboard's limits
 //!
-//! They count per address, so they outlast a stop, and a check keeps to
-//! them too:
+//! They count per address, so they outlast a stop:
 //!
 //! - requests start at least [`PACE`] apart, one at a time;
 //! - after a 404, nothing is asked for [`NO_FILE_WAIT`], and then the same
@@ -168,21 +167,6 @@ impl ZkillboardConfig {
     }
 }
 
-/// What one [`Feed::check`] found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Checked {
-    /// Nothing may be asked before `until`: check again then.
-    NotDue { until: SystemTime },
-    /// The number has a file. `recent` is whether it was uploaded in the
-    /// last 3 hours ([`RECENT`]); if not, [`Start::Recent`] is the start to
-    /// use.
-    Found { recent: bool },
-    /// It has none: the number is made up, or more than a day old.
-    Missing,
-    /// The request failed, which says nothing about the number.
-    Failed(Failure),
-}
-
 /// The installation's reader of zKillboard's feed: where it is, and what
 /// zKillboard's limits allow next.
 pub struct Feed {
@@ -198,6 +182,9 @@ pub struct Feed {
 enum Position {
     /// This number's file is next.
     At(u64),
+    /// This number's file is next, only to see whether there is one: reading
+    /// starts after it.
+    Checking(u64),
     /// The pointer is next, to find the first recent file above `floor`.
     Pointer { floor: u64 },
     /// The newest file is next, for the same.
@@ -207,6 +194,12 @@ enum Position {
 }
 
 impl Position {
+    /// Reading goes on after `number`'s file. There is none after the
+    /// highest number there can be: a member may have made that one up.
+    fn after_file(number: u64) -> Self {
+        Self::At(number.saturating_add(1))
+    }
+
     /// Where `search` goes on, or reading starts if it is over.
     fn after(search: Search) -> Self {
         match search.next() {
@@ -287,7 +280,7 @@ impl State {
         }
         self.position = Some(match self.behind {
             Some(behind) if behind > RECENT + SKIP_SLACK => Position::Pointer { floor: number },
-            _ => Position::At(number + 1),
+            _ => Position::after_file(number),
         });
         match (file.kill, file.uploaded_at.ok_or("uploaded_at")) {
             (Ok(kill), Ok(uploaded_at)) => Polled::Read(ReadKill {
@@ -345,6 +338,7 @@ impl Feed {
     pub fn start(&self, from: Start) {
         self.lock().move_to(Some(match from {
             Start::At(number) => Position::At(number),
+            Start::After(number) => Position::Checking(number),
             Start::Recent => Position::Pointer { floor: 0 },
         }));
     }
@@ -414,7 +408,7 @@ impl Feed {
                 self.go_on(at, moves, newest, |state, newest| {
                     state.position = Some(match newest {
                         Some(number) if number > floor => Position::Newest { number, floor },
-                        _ => Position::At(floor + 1),
+                        _ => Position::after_file(floor),
                     });
                     Polled::Searching
                 })
@@ -426,7 +420,7 @@ impl Feed {
                     if let Some(file) = file {
                         let mark = file::timestamp(now - RECENT);
                         state.position = Some(match file.uploaded_at {
-                            Some(uploaded_at) if uploaded_at < mark => Position::At(number + 1),
+                            Some(uploaded_at) if uploaded_at < mark => Position::after_file(number),
                             uploaded_at => {
                                 Position::after(Search::new(mark, (number, uploaded_at), floor))
                             }
@@ -446,30 +440,25 @@ impl Feed {
                     Polled::Searching
                 })
             }
+            Position::Checking(number) => {
+                let (file, now) = self.fetch(number, at).await;
+                self.go_on(at, moves, file, |state, file| {
+                    let Some(file) = file else {
+                        state.move_to(None);
+                        return Polled::Missing { number };
+                    };
+                    let recent = (file.uploaded_at).is_none_or(|at| since(at, now) <= RECENT);
+                    state.position = Some(match recent {
+                        true => Position::after_file(number),
+                        false => Position::Pointer { floor: number },
+                    });
+                    Polled::Searching
+                })
+            }
             Position::At(number) => {
                 let (file, now) = self.fetch(number, at).await;
                 self.go_on(at, moves, file, |state, file| state.read(number, file, now))
             }
-        }
-    }
-
-    /// Fetches `number`'s file once, at `at`, whether reading or not: to
-    /// check a number heard from another member before starting from it.
-    /// It counts towards the same limits as reading.
-    pub async fn check(&self, number: u64, at: SystemTime) -> Checked {
-        let _asking = self.asking.lock().await;
-        {
-            let mut state = self.lock();
-            if !state.ready(at) {
-                return Checked::NotDue { until: state.due() };
-            }
-        }
-        match self.fetch(number, at).await {
-            (Ok(Some(file)), now) => Checked::Found {
-                recent: file.uploaded_at.is_none_or(|at| since(at, now) <= RECENT),
-            },
-            (Ok(None), _) => Checked::Missing,
-            (Err(failure), _) => Checked::Failed(failure),
         }
     }
 

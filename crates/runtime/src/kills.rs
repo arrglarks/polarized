@@ -237,7 +237,7 @@ impl KillReader {
                     reached.at = at;
                 }
             }
-            Polled::NotDue | Polled::Searching | Polled::Failed(_) => {}
+            Polled::NotDue | Polled::Searching | Polled::Missing { .. } | Polled::Failed(_) => {}
         }
     }
 
