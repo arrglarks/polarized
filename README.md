@@ -156,7 +156,7 @@ Use a character in a corporation or alliance the map allows, and ask a manager t
 
 ## Crate layout
 
-The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-scout`, `releases`, `app` and `headless` exist so far.
+The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-scout`, `zkillboard`, `releases`, `app` and `headless` exist so far.
 
 | Crate | Milestone | Owns | Depends on |
 |---|---|---|---|
@@ -170,6 +170,7 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `releases`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
 | `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `releases`, `esi` |
+| `zkillboard` | M3 | Reading the kills in zKillboard's feed, within its limits. | `core`, `esi` |
 | `releases` | M3 | The check for new versions on GitHub, shared by `app` and `headless`. | `esi` |
 
 ## License

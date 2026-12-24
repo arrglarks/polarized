@@ -61,6 +61,7 @@ pub use hole::{
     founded_in, is_listed, listed_as, merged_connection, merged_twin, open_connections,
     same_connection, with_merged_twin, with_merged_twins,
 };
+pub use kill::{Kill, KillmailId};
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use narrowing::{
     EndFacts, EndNarrowing, Narrowing, PairFacts, Possible, Provenance, Resolved,
@@ -92,6 +93,7 @@ pub mod document;
 pub mod eve_scout;
 pub mod hex;
 pub mod hole;
+pub mod kill;
 pub mod map;
 pub mod narrowing;
 pub mod policy;
