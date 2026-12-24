@@ -265,7 +265,7 @@ describe("unknown systems", () => {
     const graph = flowGraph(ghostView, null);
     const placed = withKills(
       withCharacters(graph.nodes, new Map()),
-      new Map([[NEXT, { system_id: NEXT, count: 1, latest_at: 5 }]]),
+      new Map([[NEXT, { system_id: NEXT, count: 1, latest_at: 5, newest: [] }]]),
     );
     const outlined = withOutline(placed, graph.edges, {
       connection: `${NEXT}:${HOME}`,
@@ -406,8 +406,8 @@ describe("withRemoval", () => {
 
 describe("withKills", () => {
   const kills = new Map([
-    [HOME, { system_id: HOME, count: 2, latest_at: 50 }],
-    [JITA, { system_id: JITA, count: 3, latest_at: 70 }],
+    [HOME, { system_id: HOME, count: 2, latest_at: 50, newest: [] }],
+    [JITA, { system_id: JITA, count: 3, latest_at: 70, newest: [] }],
   ]);
 
   test("puts each system's kills on its card without moving it", () => {

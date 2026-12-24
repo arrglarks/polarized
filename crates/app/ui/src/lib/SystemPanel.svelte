@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { commands, type MapId, type SystemCard } from "./bindings";
+  import { commands, type MapId, type SystemCard, type SystemKills } from "./bindings";
   import EditableField from "./EditableField.svelte";
   import type { Outline } from "./flow";
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
   import { canvas, type FocusFallback } from "./focusFallback";
   import { keepFocusWhenHidden } from "./leavingControl.svelte";
+  import RecentKills from "./RecentKills.svelte";
   import SignaturePanel from "./SignaturePanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
   import ClassTag from "./ClassTag.svelte";
@@ -12,6 +13,7 @@
   let {
     mapId,
     card,
+    kills,
     mayEditHomes,
     onClose,
     onError,
@@ -21,6 +23,8 @@
   }: {
     mapId: MapId;
     card: SystemCard;
+    /** Its recent kills, if it had any. */
+    kills: SystemKills | undefined;
     /** Whether this member can add and remove homes (ADR 0018); if not, the
      * home toggle isn't shown. */
     mayEditHomes: boolean;
@@ -131,6 +135,8 @@
     commitPanel={commit}
     bind:editing={signaturesEditing}
   />
+
+  <RecentKills system={card.id} {kills} {run} />
 
   <div class="fields">
     <EditableField
