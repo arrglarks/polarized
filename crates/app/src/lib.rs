@@ -51,7 +51,7 @@ mod map_view;
 mod shell;
 pub mod topic;
 
-pub use alerts::{Alerter, DesktopNotification};
+pub use alerts::{Alerter, DesktopNotification, SystemAlerter};
 pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
 pub use polarized_gate::EsiAffiliations;
@@ -196,6 +196,8 @@ struct Setup {
     releases: polarized_releases::ReleasesConfig,
     /// Where zKillboard's feed is.
     zkillboard: polarized_zkillboard::ZkillboardConfig,
+    /// Whether kill warnings make a sound and send desktop notifications.
+    alerts: bool,
 }
 
 /// The OS data directory, the real EVE SSO and ESI, and Tor.
@@ -211,6 +213,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         eve_scout: polarized_eve_scout::EveScoutConfig::eve_scout(),
         releases: polarized_releases::ReleasesConfig::github(),
         zkillboard: polarized_zkillboard::ZkillboardConfig::zkillboard(),
+        alerts: true,
     })
 }
 
@@ -233,6 +236,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         eve_scout: e2e::eve_scout(),
         releases: overrides.releases(),
         zkillboard: overrides.zkillboard(),
+        alerts: overrides.alerts,
     })
 }
 
@@ -295,7 +299,7 @@ pub fn run() {
             builder.mount_events(app);
             let os_data_dir = app.path().app_data_dir()?;
             let handle = app.handle().clone();
-            let (shell, tor) = tauri::async_runtime::block_on(async move {
+            let (shell, tor, alerts) = tauri::async_runtime::block_on(async move {
                 let Setup {
                     data_dir,
                     login,
@@ -305,6 +309,7 @@ pub fn run() {
                     eve_scout,
                     releases,
                     zkillboard,
+                    alerts,
                 } = setup(os_data_dir).await?;
                 let options = OpenOptions {
                     network,
@@ -315,7 +320,7 @@ pub fn run() {
                     ..OpenOptions::default()
                 };
                 let shell = Shell::open_with(data_dir, handle, login, options).await?;
-                Ok::<_, Box<dyn std::error::Error>>((shell, tor))
+                Ok::<_, Box<dyn std::error::Error>>((shell, tor, alerts))
             })?;
             app.manage(shell);
             // Every map works offline at once; Tor connects in the
@@ -325,13 +330,17 @@ pub fn run() {
             }
             quit_on_signal(app.handle().clone());
             // Watch the clipboard for scanner pastes, fetch EVE-Scout's
-            // and zKillboard's feeds and check for new versions. Find out which logins still
-            // work, without holding up the window, then start polling ESI
-            // for the characters' locations.
+            // and zKillboard's feeds, alert the user to kill warnings and
+            // check for new versions. Find out which logins still work,
+            // without holding up the window, then start polling ESI for the
+            // characters' locations.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let shell = handle.state::<Shell<tauri::AppHandle>>();
                 shell.start_eve_scout();
+                if alerts {
+                    shell.start_alerts(SystemAlerter::new(handle.clone()));
+                }
                 shell.start_kills();
                 shell.start_update_checks();
                 shell.watch_clipboard(SystemClipboard::default());

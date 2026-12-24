@@ -6,9 +6,14 @@
 //! [`Alerter`], on threads of their own: a slow audio device or notification
 //! daemon holds up nothing else.
 
+mod sound;
+mod system;
+
 use polarized_runtime::Timestamp;
 
 use crate::topic::KillWarning;
+
+pub use system::SystemAlerter;
 
 /// What makes the user notice an alert: the OS in the app, a recorder in
 /// tests. Its methods may block. Each is called on one thread, but they are

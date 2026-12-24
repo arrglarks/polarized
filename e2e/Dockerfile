@@ -21,7 +21,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # in CI: xvfb-run needs xauth, which xvfb only recommends.
 RUN echo "refresh: $REFRESH" && apt-get update && apt-get install -y \
       libwebkit2gtk-4.1-dev build-essential curl wget file \
-      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev \
       xvfb webkitgtk-webdriver dbus \
       ca-certificates rsync \
     && rm -rf /var/lib/apt/lists/*
