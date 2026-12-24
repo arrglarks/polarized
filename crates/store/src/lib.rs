@@ -49,7 +49,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use polarized_core::MapId;
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 mod affiliations;
 mod fsutil;
@@ -121,6 +122,37 @@ pub struct Settings {
     /// `0.11.0`: neither it nor an earlier one is announced again.
     #[serde(default)]
     pub dismissed_version: Option<String>,
+    /// What the user chose for zKillboard's kills, or `None` if they never
+    /// did. A default can then change with a version, so none is ever
+    /// written here: [`KillsChoice::default`] is what `None` stands for.
+    #[serde(
+        default,
+        deserialize_with = "known_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kills: Option<KillsChoice>,
+}
+
+/// What this installation does with zKillboard's kills (spec #382 §9).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KillsChoice {
+    /// It never contacts zKillboard and shows none.
+    Off,
+    /// It shows them.
+    #[default]
+    Show,
+}
+
+/// Reads a choice between a few values. One this version doesn't know, from
+/// a later version, counts as none made, so that the rest still opens.
+fn known_choice<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 /// An open data directory. Holds its `LOCK` while it, or any [`MapFiles`]

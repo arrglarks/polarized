@@ -1,6 +1,8 @@
 use std::fs;
 
-use polarized_store::{DataDir, FORMAT_VERSION, InstallationRecord, OpenError, Settings};
+use polarized_store::{
+    DataDir, FORMAT_VERSION, InstallationRecord, KillsChoice, OpenError, Settings,
+};
 
 #[test]
 fn a_second_open_of_the_same_data_directory_is_refused_while_the_first_is_open() {
@@ -100,6 +102,7 @@ fn settings_with_the_removed_eol_threshold_still_open_and_ignore_it() {
             shared_characters_confirmed: true,
             update_check_off: false,
             dismissed_version: None,
+            kills: None,
         }
     );
 }
@@ -118,4 +121,45 @@ fn settings_from_before_the_update_check_open_with_it_on() {
     let settings = DataDir::open(tmp.path()).unwrap().installation().settings;
     assert!(!settings.update_check_off);
     assert_eq!(settings.dismissed_version, None);
+}
+
+#[test]
+fn what_is_chosen_for_kills_is_kept_and_nothing_is_written_before_that() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = || fs::read_to_string(tmp.path().join("installation.json")).unwrap();
+    let dir = DataDir::open(tmp.path()).unwrap();
+    // Another setting is written, not the default for this one.
+    dir.update_installation(|record| record.settings.update_check_off = true)
+        .unwrap();
+    assert_eq!(dir.installation().settings.kills, None);
+    assert!(!file().contains("kills"), "{}", file());
+
+    for (choice, written) in [(KillsChoice::Off, "off"), (KillsChoice::Show, "show")] {
+        dir.update_installation(|record| record.settings.kills = Some(choice))
+            .unwrap();
+        assert!(file().contains(&format!(r#""kills": "{written}""#)));
+    }
+    drop(dir);
+    let settings = DataDir::open(tmp.path()).unwrap().installation().settings;
+    assert_eq!(settings.kills, Some(KillsChoice::Show));
+}
+
+#[test]
+fn a_choice_for_kills_from_a_later_version_opens_as_none_made() {
+    for later in [r#""show_and_warn""#, r#"{ "show": true }"#, "null"] {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(
+            tmp.path().join("installation.json"),
+            format!(
+                r#"{{ "format_version": 1, "characters": [],
+                     "settings": {{ "update_check_off": true, "kills": {later},
+                                    "kill_warning_range": 5 }} }}"#
+            ),
+        )
+        .unwrap();
+
+        let settings = DataDir::open(tmp.path()).unwrap().installation().settings;
+        assert_eq!(settings.kills, None, "{later}");
+        assert!(settings.update_check_off, "the rest is read");
+    }
 }
