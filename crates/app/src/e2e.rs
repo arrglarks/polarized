@@ -143,6 +143,7 @@ impl Overrides {
         ZkillboardConfig {
             base_url: self.zkillboard.clone().unwrap_or_else(nowhere),
             timeout: Duration::from_secs(5),
+            no_file_spread: None,
         }
     }
 

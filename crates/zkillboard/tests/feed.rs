@@ -8,7 +8,7 @@ use polarized_esi::USER_AGENT;
 use polarized_zkillboard::fake::{
     ALLIANCE, CORPORATION, FakeAnswer, FakeKill, FakeZkillboard, PILOT,
 };
-use polarized_zkillboard::{Failure, Feed, FeedState, Polled, ReadKill, Start};
+use polarized_zkillboard::{Failure, Feed, FeedState, Polled, ReadKill, Start, ZkillboardConfig};
 use serde_json::json;
 
 /// J150625, a C4.
@@ -222,6 +222,32 @@ async fn a_number_with_no_file_yet_is_asked_for_again_after_6_seconds() {
     assert!(matches!(polled, Polled::Read(_)), "{polled:?}");
     assert_eq!(numbers(&fake), [1001, 1001, 1001]);
     assert_eq!(feed.state(), FeedState::Reading);
+}
+
+#[tokio::test]
+async fn up_to_2_seconds_are_added_to_the_wait_after_a_404_anew_each_time() {
+    let fake = FakeZkillboard::start().await;
+    let feed = Feed::new(ZkillboardConfig {
+        no_file_spread: None,
+        ..fake.config()
+    });
+    feed.start(Start::At(1001));
+
+    let mut at = noon();
+    let mut waits = Vec::new();
+    for _ in 0..40 {
+        assert_eq!(feed.poll(at).await, Polled::NoFile);
+        let due = feed.due().unwrap();
+        waits.push(due.duration_since(at).unwrap());
+        at = due;
+    }
+
+    waits.sort();
+    let (shortest, longest) = (waits[0], waits[39]);
+    assert!(shortest >= 6 * SECOND, "{waits:?}");
+    // And however long the request itself took.
+    assert!(longest <= 8 * SECOND + fake.config().timeout, "{waits:?}");
+    assert!(longest - shortest > SECOND, "{waits:?}");
 }
 
 /// Polls once with the fake set up by `set_up`, and checks that it failed

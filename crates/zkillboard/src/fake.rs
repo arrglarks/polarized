@@ -223,11 +223,13 @@ impl FakeZkillboard {
         self.url.clone()
     }
 
-    /// A config for it, timing out after [`FAKE_TIMEOUT`].
+    /// A config for it, timing out after [`FAKE_TIMEOUT`], with nothing
+    /// added to the wait after a 404.
     pub fn config(&self) -> ZkillboardConfig {
         ZkillboardConfig {
             base_url: self.url(),
             timeout: FAKE_TIMEOUT,
+            no_file_spread: Some(Duration::ZERO),
         }
     }
 

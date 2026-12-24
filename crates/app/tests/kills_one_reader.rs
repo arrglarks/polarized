@@ -13,6 +13,7 @@ use common::kill_world::{
 use common::{Recorder, invite};
 use polarized_app::Shell;
 use polarized_app::topic::{FeedFailure, KillFeedState};
+use polarized_zkillboard::ZkillboardConfig;
 use polarized_zkillboard::fake::{FakeAnswer, FakeKill, FakeZkillboard};
 
 const NOBODY_ASKED: [Option<u64>; 0] = [];
@@ -218,6 +219,47 @@ async fn two_that_start_at_once_end_up_as_one_reader() {
         assert!(by_a.is_empty() != by_b.is_empty(), "{by_a:?}, {by_b:?}");
         shut_down([a, b]).await;
     }
+}
+
+#[tokio::test]
+async fn two_that_read_in_step_end_up_as_one_and_no_kill_is_lost() {
+    let world = KillWorld::new().await;
+    let a = world.other("a").await;
+    let map = create(&a, "Chain").await;
+    let b = world.other("b").await;
+    join(&b, invite(&a, &map).await, &map, 1).await;
+    shut_down([a, b]).await;
+    let mut newest = 0;
+    for id in 1..=5 {
+        newest = world.publish(id);
+    }
+
+    // They start in the same second. B's random part of the wait after a 404
+    // is a second longer than A's.
+    let a = world.reader("a", Duration::ZERO).await;
+    let config = ZkillboardConfig {
+        no_file_spread: Some(SECOND),
+        ..world.zkillboard.config()
+    };
+    let b = world.open("b", Some(config), Duration::ZERO).await;
+    connected(&a, 1).await;
+    let [by_a, by_b] = world.run(140 * SECOND, [&a, &b]).await;
+    let until_404 = |asked: &[Option<u64>]| {
+        let end = asked.iter().position(|n| *n == Some(newest + 1));
+        asked[..=end.expect("it caught up")].to_vec()
+    };
+    assert_eq!(until_404(&by_a), until_404(&by_b), "in step");
+
+    for id in 6..=11 {
+        world.publish(id);
+        world.run(20 * SECOND, [&a, &b]).await;
+        for shell in [&a, &b] {
+            shows(shell, id as u32, world.killed_at()).await;
+        }
+    }
+    let [by_a, by_b] = world.run(MINUTE, [&a, &b]).await;
+    assert!(by_a.is_empty() != by_b.is_empty(), "{by_a:?}, {by_b:?}");
+    shut_down([a, b]).await;
 }
 
 #[tokio::test]

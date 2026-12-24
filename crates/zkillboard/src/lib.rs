@@ -36,7 +36,8 @@
 //! They count per address, so they outlast a stop:
 //!
 //! - requests start at least [`PACE`] apart, one at a time;
-//! - after a 404, nothing is asked for [`NO_FILE_WAIT`], and then the same
+//! - after a 404, nothing is asked for [`NO_FILE_WAIT`] and a random part
+//!   of [`NO_FILE_SPREAD`], and then the same
 //!   number again;
 //! - after a failure ([`Failure`]) the same request is made again,
 //!   [`MIN_BACKOFF`] later and up to [`MAX_BACKOFF`] after more in a row;
@@ -118,6 +119,11 @@ pub const PACE: Duration = Duration::from_millis(200);
 /// zKillboard's own rule.
 pub const NO_FILE_WAIT: Duration = Duration::from_secs(6);
 
+/// The most that is added to [`NO_FILE_WAIT`], at random each time. Two
+/// members that ask at the same moments never hear from each other of a file
+/// they haven't read themselves, so both would go on reading (ADR 0020).
+pub const NO_FILE_SPREAD: Duration = Duration::from_secs(2);
+
 /// How long to wait after a first failure. It doubles with each one in a
 /// row, up to [`MAX_BACKOFF`].
 pub const MIN_BACKOFF: Duration = Duration::from_secs(6);
@@ -155,6 +161,9 @@ pub struct ZkillboardConfig {
     pub base_url: Url,
     /// How long a request may take before it fails as timed out.
     pub timeout: Duration,
+    /// What is added to every [`NO_FILE_WAIT`], instead of a random part of
+    /// [`NO_FILE_SPREAD`]. For tests.
+    pub no_file_spread: Option<Duration>,
 }
 
 impl ZkillboardConfig {
@@ -163,6 +172,7 @@ impl ZkillboardConfig {
         Self {
             base_url: Url::parse("https://r2z2.zkillboard.com/").expect("a valid built-in URL"),
             timeout: Duration::from_secs(30),
+            no_file_spread: None,
         }
     }
 }
@@ -552,7 +562,8 @@ impl Feed {
                 if parsed.is_none() {
                     state.wait = Some(Wait {
                         since: answer.at,
-                        length: NO_FILE_WAIT,
+                        length: NO_FILE_WAIT
+                            + self.config.no_file_spread.unwrap_or_else(random_spread),
                     });
                 }
                 state.failures = 0;
@@ -638,6 +649,12 @@ fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
             Some(until.duration_since(now).unwrap_or_default())
         }
     }
+}
+
+/// A random part of [`NO_FILE_SPREAD`].
+fn random_spread() -> Duration {
+    let random = getrandom::u64().expect("the OS random number source failed");
+    Duration::from_millis(random % (NO_FILE_SPREAD.as_millis() as u64 + 1))
 }
 
 /// How long before `now` something was uploaded.
