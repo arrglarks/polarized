@@ -366,13 +366,27 @@ impl Member {
     /// saved in `map.json`, sent to every connected peer and reported as
     /// [`Status::RolesChanged`]. Returns whether it changed. Snapshots of
     /// another map, or a map without an owner key, change nothing.
+    ///
+    /// If they hand this member the map without the homes the handover
+    /// carried, which clients from before signed homes don't pass on, it
+    /// signs the homes that were in force here until now in the same step.
     pub async fn insert_snapshots(&self, theirs: &RoleSnapshots) -> Result<bool, MemberError> {
         let Some(shared) = self.roles_shared() else {
             return Ok(false);
         };
         let mut changed = false;
         shared.snapshots.send_if_modified(|held| {
+            let me = shared.key.public();
+            let lacked = held.roles().lacks_carried_homes(me);
+            let before = held.roles().homes().map(|list| list.homes().to_vec());
             changed = held.merge(theirs).unwrap_or(false);
+            if !lacked
+                && held.roles().lacks_carried_homes(me)
+                && let Some(homes) = before
+                && let Ok(list) = held.roles().sign_homes(&shared.key, homes)
+            {
+                held.insert(Snapshot::Homes(list));
+            }
             changed
         });
         if changed {
@@ -536,9 +550,18 @@ impl Member {
             let voids_homes = roles
                 .homes()
                 .is_some_and(|l| l.signer() != me && !list.contains(l.signer()));
+            // The version comes from the lists that still count then, not
+            // from the removed manager's, who may have inflated it.
+            let mut after = roles.clone();
+            after.insert_managers(list.clone());
             let mut signed = vec![Snapshot::Managers(list)];
-            if voids_homes && let Some(homes) = homes {
-                signed.push(Snapshot::Homes(roles.sign_homes(key, homes)?));
+            // Fails only if another manager inflated a version too. That
+            // must not keep the owner from removing this one.
+            if voids_homes
+                && let Some(homes) = homes
+                && let Ok(homes) = after.sign_homes(key, homes)
+            {
+                signed.push(Snapshot::Homes(homes));
             }
             Ok(signed)
         })
@@ -574,8 +597,12 @@ impl Member {
             let link = Handover::sign(key, version, to, list, acl)?;
             let carried = homes.map(|homes| roles.sign_carried_homes(key, &link, homes));
             signed.push(Snapshot::Handover(link));
-            if let Some(carried) = carried {
-                signed.push(Snapshot::CarriedHomes(carried?));
+            match carried {
+                Some(Ok(carried)) => signed.push(Snapshot::CarriedHomes(carried)),
+                // The homes in force are a manager's, who stays one: they
+                // stay in force by themselves.
+                Some(Err(InvalidSnapshot::NoLaterVersion)) | None => {}
+                Some(Err(e)) => return Err(e.into()),
             }
             Ok(signed)
         })

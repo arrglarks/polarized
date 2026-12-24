@@ -119,7 +119,7 @@ impl<S: Sink> Shell<S> {
             },
         };
         self.shared
-            .changed(&self.model(), Change::Peers(member.map_id()));
+            .changed(&self.model(), Change::Roles(member.map_id()));
         Ok(outcome)
     }
 }

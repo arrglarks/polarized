@@ -150,6 +150,10 @@ pub enum InvalidSnapshot {
     /// A handover to a key that isn't on the managers list it carries, or
     /// carrying a list someone other than its signer signed.
     NotAManager,
+    /// A home list to sign on top of one whose version a manager inflated,
+    /// leaving no room for later ones. Nothing newer can be signed until
+    /// the owner removes that manager.
+    NoLaterVersion,
 }
 
 impl fmt::Display for InvalidSnapshot {
@@ -161,6 +165,9 @@ impl fmt::Display for InvalidSnapshot {
             Self::TrailingBytes => f.write_str("unexpected data after the snapshot"),
             Self::BadSignature => f.write_str("the snapshot's signature doesn't match its signer"),
             Self::NotAManager => f.write_str("ownership can only be handed to a manager"),
+            Self::NoLaterVersion => f.write_str(
+                "the list in force has a version number that leaves no room for a later one",
+            ),
         }
     }
 }
@@ -637,9 +644,9 @@ impl std::error::Error for DifferentFoundingOwner {}
 ///
 /// It keeps every handover, and each signer's latest managers list, ACL,
 /// home list and homes carried by each link: the highest version, ties
-/// broken by the greater canonical bytes. So what it holds, and what it resolves to, depend only on the
-/// snapshots put in and never on their order, and putting in an older
-/// snapshot changes nothing.
+/// broken by the greater canonical bytes. So what it holds, and what it
+/// resolves to, depend only on the snapshots put in and never on their
+/// order, and putting in an older snapshot changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapRoles {
     founding_owner: SigningPublicKey,
@@ -788,12 +795,6 @@ impl MapRoles {
         self.acls.values()
     }
 
-    /// Every home list held, those a link carried included.
-    fn home_lists(&self) -> impl Iterator<Item = &HomeList> {
-        let carried = self.carried_homes.values().map(CarriedHomes::list);
-        self.homes.values().chain(carried)
-    }
-
     /// Follows the chain from the founding owner: link `n` counts if its
     /// signer owns the map after link `n - 1`, up to
     /// [`MAX_HANDOVERS`](Self::MAX_HANDOVERS) links. Stops at a fork: two
@@ -914,11 +915,17 @@ impl MapRoles {
     /// for the link has any effect, whatever its version.
     pub fn homes(&self) -> Option<&HomeList> {
         let chain = self.chain();
-        let signed = self
-            .home_lists()
-            .filter(|list| self.may_sign_acl_in(&chain, list.signer()));
         let carried = self.carried_homes_in(&chain).map(CarriedHomes::list);
-        (signed.chain(carried)).max_by_key(|list| (list.version(), list.to_bytes()))
+        (self.signers_homes_in(&chain).chain(carried))
+            .max_by_key(|list| (list.version(), list.to_bytes()))
+    }
+
+    /// The home lists held, those a link carried included, whose signer
+    /// [may sign](Self::may_sign_acl) one.
+    fn signers_homes_in(&self, chain: &Chain<'_>) -> impl Iterator<Item = &HomeList> {
+        let carried = self.carried_homes.values().map(CarriedHomes::list);
+        (self.homes.values().chain(carried))
+            .filter(|list| self.may_sign_acl_in(chain, list.signer()))
     }
 
     /// The homes carried to the current owner, while they count.
@@ -947,6 +954,17 @@ impl MapRoles {
             && chain.owner_link().is_some()
             && !self.has_signed_homes_as_owner(&chain);
         new_owner || (self.may_sign_acl_in(&chain, key) && self.homes().is_none())
+    }
+
+    /// Whether ownership was handed to `key`, which has signed no homes as
+    /// the owner yet, without the homes the handover carried: a client from
+    /// before signed homes passes on the one and not the other.
+    pub fn lacks_carried_homes(&self, key: SigningPublicKey) -> bool {
+        let chain = self.chain();
+        key == chain.last_owner()
+            && chain.owner_link().is_some()
+            && !self.has_signed_homes_as_owner(&chain)
+            && self.carried_homes_in(&chain).is_none()
     }
 
     /// Drops every snapshot that doesn't count: links off the chain, every

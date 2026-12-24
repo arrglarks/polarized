@@ -662,7 +662,7 @@ impl MapDocument {
     /// Replaces the homes in the document. They are the map's homes only
     /// while no signed list counts ([`MapDocument::set_signed_homes`]).
     pub fn set_homes(&mut self, homes: &Homes) -> Result<(), EditError> {
-        self.copy_homes(homes.as_slice())
+        self.write_homes(homes.as_slice())
     }
 
     /// Takes `homes` as the homes in force, from the signed list that counts
@@ -686,9 +686,10 @@ impl MapDocument {
         })
     }
 
-    /// Copies a signed home list into the document, for clients from before
+    /// Writes `homes` as the document's own: an edit in a map without an
+    /// owner key, or a copy of the signed list for clients from before
     /// signed homes. An empty list leaves the document with no homes.
-    pub fn copy_homes(&mut self, homes: &[SystemId]) -> Result<(), EditError> {
+    pub fn write_homes(&mut self, homes: &[SystemId]) -> Result<(), EditError> {
         let current = self.document_homes().ok_or(EditError::NotInitialised)?;
         if current == homes {
             return Ok(());

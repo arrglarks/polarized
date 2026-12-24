@@ -81,8 +81,8 @@ use polarized_gate::EsiGate;
 use polarized_releases::{Releases, ReleasesConfig, Version};
 use polarized_runtime::{
     Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
-    MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature, Status, SwitchError,
-    SystemId, Timestamp, looks_like_scanner_paste,
+    MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature, SigningPublicKey, Status,
+    SwitchError, SystemId, Timestamp, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
 use serde::Serialize;
@@ -245,6 +245,9 @@ struct Model {
     /// The dead ends of the view last built, to tell when presence changes
     /// which of them have cards of their own (#400).
     folding: Option<Folding>,
+    /// What the view last built took from its map's signed snapshots, to
+    /// tell when a change to them changes the view.
+    homes_shown: Option<(MapId, HomesShown)>,
     /// Signatures a paste didn't contain, offered for removal, by map and
     /// system.
     offers: BTreeMap<(MapId, SystemId), Offer>,
@@ -264,6 +267,26 @@ struct Model {
     gate_checks: BTreeMap<(MapId, u64), topic::CheckVerdict>,
     /// The characters known to hold a gate login.
     gate_logins: BTreeSet<u64>,
+}
+
+/// What a map view takes from the map's signed snapshots (ADR 0018).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HomesShown {
+    may_edit: bool,
+    /// The version and signer of the home list in force; `None` if the
+    /// homes are the document's.
+    list: Option<(u64, SigningPublicKey)>,
+}
+
+impl HomesShown {
+    fn of(member: &Member) -> Self {
+        let roles = member.roles();
+        let list = roles.as_ref().and_then(|roles| roles.homes());
+        Self {
+            may_edit: member.may_edit_homes(),
+            list: list.map(|list| (list.version(), list.signer())),
+        }
+    }
 }
 
 /// A map view's dead ends (spec #131 §12.3), as it was built.
@@ -380,6 +403,7 @@ impl Model {
             last_seen,
             pushed_presence: _,
             folding,
+            homes_shown,
             offers,
             removals,
             prompts,
@@ -394,6 +418,7 @@ impl Model {
         maps.remove(&id);
         last_seen.retain(|(map, _), _| *map != id);
         folding.take_if(|folding| folding.map == id);
+        homes_shown.take_if(|(map, _)| *map == id);
         offers.retain(|(map, _), _| *map != id);
         removals.remove(&id);
         prompts.remove(&id);
@@ -797,6 +822,8 @@ impl<S: Sink> Shared<S> {
             return Ok(topic::ActiveMapView { map: None });
         }
         let id = member.map_id();
+        // Before the map: a change in between then wakes the view again.
+        let homes_shown = HomesShown::of(&member);
         let state = member.state().await?;
         let mut model = self.model();
         // An offer lasts until its system's signatures change.
@@ -816,7 +843,8 @@ impl<S: Sink> Shared<S> {
             map_view::build(id, &state, selected, followed, &offers, &present);
         model.folding = Some(Folding::new(id, dead_ends, &present));
         view.picks = model.picks;
-        view.may_edit_homes = member.may_edit_homes();
+        view.may_edit_homes = homes_shown.may_edit;
+        model.homes_shown = Some((id, homes_shown));
         if let Some(pending) = model.removals.get(&id) {
             match pending.preview(&state) {
                 Ok(preview) => view.removal = Some(preview),

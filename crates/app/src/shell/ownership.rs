@@ -64,7 +64,7 @@ impl<S: Sink> Shell<S> {
         }
         member.hand_over(key).await.map_err(sign_error)?;
         self.shared
-            .changed(&self.model(), Change::Peers(member.map_id()));
+            .changed(&self.model(), Change::Roles(member.map_id()));
         Ok(())
     }
 
@@ -89,7 +89,7 @@ impl<S: Sink> Shell<S> {
             .await
             .unwrap();
         self.shared
-            .changed(&self.model(), Change::Peers(member.map_id()));
+            .changed(&self.model(), Change::Roles(member.map_id()));
     }
 
     /// Signs `managers` as `roles`' owner's list, never with the owner on
@@ -105,7 +105,7 @@ impl<S: Sink> Shell<S> {
         managers.dedup();
         member.sign_managers(managers).await.map_err(sign_error)?;
         self.shared
-            .changed(&self.model(), Change::Peers(member.map_id()));
+            .changed(&self.model(), Change::Roles(member.map_id()));
         Ok(())
     }
 }

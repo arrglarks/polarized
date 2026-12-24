@@ -33,6 +33,12 @@ impl HomeList {
 
     const TAG: &[u8] = b"polarized homes v1\0";
 
+    /// Versions go up by one per edit, so one above this was inflated.
+    /// Nobody signs on top of a manager's list at such a version: that
+    /// would take the inflated number over into a list that still counts
+    /// once the manager is removed.
+    const HIGHEST_HONEST_VERSION: u64 = 1 << 62;
+
     /// Signs a home list with `key`, keeping the order of `homes`. Refuses
     /// duplicates and more than [`MAX_HOMES`](Self::MAX_HOMES).
     ///
@@ -238,37 +244,60 @@ impl CarriedHomes {
 
 impl MapRoles {
     /// Signs `homes` with `key` as the map's next home list: one version
-    /// above every one held. The caller checks that `key`
-    /// [may sign](Self::may_sign_acl) one.
+    /// above every one that counts. The caller checks that `key`
+    /// [may sign](Self::may_sign_acl) one. Refused with
+    /// [`InvalidSnapshot::NoLaterVersion`] on top of a manager's list whose
+    /// version was inflated.
     pub fn sign_homes(
         &self,
         key: &SigningKey,
         homes: Vec<SystemId>,
     ) -> Result<HomeList, InvalidSnapshot> {
-        let (version, handovers) = self.next_homes();
+        let (version, handovers) = self.next_homes(key.public())?;
         HomeList::sign(key, version, handovers, homes)
     }
 
     /// Signs `homes`, the homes in force, with `key` as carried by `link`,
-    /// which hands `key`'s ownership over: one version above every home
-    /// list held.
+    /// which hands `key`'s ownership over. The version is chosen, or
+    /// refused, as [`sign_homes`](Self::sign_homes) does.
     pub fn sign_carried_homes(
         &self,
         key: &SigningKey,
         link: &Handover,
         homes: Vec<SystemId>,
     ) -> Result<CarriedHomes, InvalidSnapshot> {
-        let (version, handovers) = self.next_homes();
+        let (version, handovers) = self.next_homes(key.public())?;
         CarriedHomes::sign(key, link, version, handovers, homes)
     }
 
-    /// The next home list's version, and the handovers it has seen.
-    fn next_homes(&self) -> (u64, u8) {
-        let held = self.home_lists().map(HomeList::version).max();
-        let handovers = self.chain().handovers();
-        (
-            held.unwrap_or(0).saturating_add(1),
-            u8::try_from(handovers).expect("at most MAX_HANDOVERS links count"),
-        )
+    /// The version of the next home list, which `key` signs, and the
+    /// handovers it has seen.
+    fn next_homes(&self, key: SigningPublicKey) -> Result<(u64, u8), InvalidSnapshot> {
+        let chain = self.chain();
+        let owner = chain.last_owner();
+        let inflated = |list: &HomeList| {
+            list.version() > HomeList::HIGHEST_HONEST_VERSION
+                && list.signer() != key
+                && list.signer() != owner
+        };
+        let mut highest = 0;
+        for list in self.signers_homes_in(&chain) {
+            if inflated(list) {
+                return Err(InvalidSnapshot::NoLaterVersion);
+            }
+            highest = highest.max(list.version());
+        }
+        if let Some(carried) = self.carried_homes_in(&chain) {
+            let list = carried.list();
+            if !inflated(list) {
+                highest = highest.max(list.version());
+            } else if key != owner {
+                return Err(InvalidSnapshot::NoLaterVersion);
+            }
+            // The new owner's first list ends them, whatever their version.
+        }
+        let version = (highest.checked_add(1)).ok_or(InvalidSnapshot::NoLaterVersion)?;
+        let handovers = u8::try_from(chain.handovers()).expect("at most MAX_HANDOVERS links count");
+        Ok((version, handovers))
     }
 }

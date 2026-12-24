@@ -361,3 +361,51 @@ fn a_new_list_is_signed_one_version_above_every_one_held() {
     };
     assert_eq!(carried.list().version(), 7);
 }
+
+#[test]
+fn homes_carried_at_an_inflated_version_do_not_bind_the_new_owner() {
+    let (founder, heir) = (key(1), key(2));
+    let managers = list(&founder, 1, &[&heir]);
+    let link = Handover::sign(&founder, 1, heir.public(), managers, None).unwrap();
+    let carried = CarriedHomes::sign(&founder, &link, u64::MAX, 0, vec![A]).unwrap();
+    let mut held = held(
+        &founder,
+        &[Snapshot::Handover(link), Snapshot::CarriedHomes(carried)],
+    );
+    assert_eq!(in_force(&held), Some(vec![A]));
+    for homes in [vec![A], vec![A, B], vec![B]] {
+        let next = held.roles().sign_homes(&heir, homes.clone()).unwrap();
+        assert!(next.version() < 10);
+        held.insert(Snapshot::Homes(next));
+        assert_eq!(in_force(&held), Some(homes));
+    }
+}
+
+#[test]
+fn peers_that_get_the_snapshots_one_at_a_time_agree_once_they_swap_them() {
+    let (founder, parts) = busy_map();
+    let all = held(&founder, &parts);
+    for turn in 0..parts.len() {
+        let mut order = parts.clone();
+        order.rotate_left(turn);
+        // What doesn't count yet is dropped at each step.
+        let mut x = held(&founder, &[]);
+        let mut y = held(&founder, &[]);
+        for part in &order {
+            x.insert(part.clone());
+        }
+        for part in order.iter().rev() {
+            y.insert(part.clone());
+        }
+        let mut complete = all.clone();
+        for _ in 0..2 {
+            x.merge(&y).unwrap();
+            y.merge(&x).unwrap();
+        }
+        assert_eq!(x, y);
+        x.merge(&all).unwrap();
+        complete.merge(&y).unwrap();
+        assert_eq!(x, complete);
+        assert_eq!(in_force(&x), in_force(&all));
+    }
+}

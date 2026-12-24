@@ -13,7 +13,8 @@
 //!
 //! - by a member that [owes](polarized_core::MapRoles::owes_homes) one, as
 //!   soon as it does ([`keep_homes_signed`]): no signed list counts yet, or
-//!   it has just been handed the map;
+//!   it has just been handed the map (at once, if the homes the handover
+//!   carried didn't come with it: [`Member::insert_snapshots`]);
 //! - with a handover, to carry the homes to the new owner
 //!   ([`Member::hand_over`]);
 //! - with a managers list that removes the manager who signed the homes in
@@ -24,8 +25,8 @@
 use std::fmt;
 
 use polarized_core::{
-    EditError, HomeList, Homes, LastHome, MapDocument, MapRoles, SigningKey, Snapshot, SystemId,
-    Timestamp,
+    EditError, HomeList, Homes, InvalidSnapshot, LastHome, MapDocument, MapRoles, SigningKey,
+    Snapshot, SystemId, Timestamp,
 };
 use tokio::sync::{broadcast, watch};
 
@@ -41,6 +42,9 @@ pub enum HomesRefused {
     NotPermitted,
     /// There would be more than [`HomeList::MAX_HOMES`].
     TooMany,
+    /// The manager who signed the homes in force inflated the list's
+    /// version, so that no later one can follow it.
+    NoLaterVersion,
 }
 
 impl fmt::Display for HomesRefused {
@@ -54,6 +58,10 @@ impl fmt::Display for HomesRefused {
                 "a map can have at most {} homes; remove one first",
                 HomeList::MAX_HOMES
             ),
+            Self::NoLaterVersion => f.write_str(
+                "the homes were signed with a version number that leaves no room for changes; \
+                 the map's owner has to remove the manager who signed them",
+            ),
         }
     }
 }
@@ -65,6 +73,9 @@ impl std::error::Error for HomesRefused {}
 fn refused(e: SignError) -> MemberError {
     match e {
         SignError::Member(e) => e,
+        SignError::Invalid(InvalidSnapshot::NoLaterVersion) => {
+            MemberError::Homes(HomesRefused::NoLaterVersion)
+        }
         SignError::Invalid(_) => MemberError::Homes(HomesRefused::TooMany),
         SignError::NotPermitted | SignError::NoOwnerKey | SignError::LocksYouOut => {
             MemberError::Homes(HomesRefused::NotPermitted)
@@ -130,7 +141,7 @@ fn sign_on(
     })?;
     if signed_homes && let Some(homes) = shared.signed_homes() {
         // Fails only if the map hasn't arrived: there is nothing to copy to.
-        let _ = doc.copy_homes(&homes);
+        let _ = doc.write_homes(&homes);
     }
     Ok(changed)
 }
@@ -171,11 +182,8 @@ impl Member {
         }
         self.edit(move |doc| {
             doc.add_system(system, at)?;
-            let mut homes = document_homes(doc)?;
-            if !homes.contains(&system) {
-                homes.push(system);
-            }
-            doc.copy_homes(&homes)
+            let homes = HomeEdit::Add(system).on(&document_homes(doc)?);
+            doc.write_homes(&homes.expect("only removing a home can leave none"))
         })
         .await
     }
@@ -191,7 +199,7 @@ impl Member {
             return self.sign_home_edit(edit, None).await;
         }
         self.edit(move |doc| match edit.on(&document_homes(doc)?) {
-            Ok(homes) => doc.copy_homes(&homes).map(Ok),
+            Ok(homes) => doc.write_homes(&homes).map(Ok),
             Err(last) => Ok(Err(last)),
         })
         .await
@@ -361,8 +369,8 @@ impl Member {
             .await;
         match signed {
             Err(SignError::Member(e)) => Err(e),
-            // The two signers' homes don't fit in one list: the winner's
-            // stay.
+            // The two signers' homes don't fit in one list, or no later
+            // version can follow the winner's: the winner's stay.
             Ok(()) | Err(_) => Ok(()),
         }
     }

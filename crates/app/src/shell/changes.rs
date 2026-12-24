@@ -44,8 +44,7 @@ pub(super) enum Change {
     /// A map's roster turned out to be new when its status began to be
     /// watched. Any other edit gets a [`Change::Document`] of its own.
     Roster,
-    /// How the map stands with its peers changed, or this member just
-    /// changed its owner, managers or ACL.
+    /// How the map stands with its peers changed.
     Peers(MapId),
     /// The signed snapshots of the map changed, here or from a peer: its
     /// owner, managers, ACL or homes.
@@ -144,9 +143,13 @@ impl<S: Sink> Shared<S> {
             Change::Peers(map) => self.push_peers_of(model, map),
             Change::Roles(map) => {
                 self.push_peers_of(model, map);
-                // The view shows the homes, and whether this member may
-                // change them.
-                self.wake_view_of(model, map);
+                // Of these, the view shows only the homes and whether this
+                // member may change them.
+                let shown = model.homes_shown.filter(|(id, _)| *id == map);
+                let now = (self.installation.member(map)).map(|m| HomesShown::of(&m));
+                if shown.map(|(_, shown)| shown) != now {
+                    self.wake_view_of(model, map);
+                }
             }
             Change::Characters { map } => {
                 self.push_characters(model);

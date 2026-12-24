@@ -144,7 +144,7 @@
 //! owner and the managers change them ([`Member::add_home`],
 //! [`Member::remove_home`], [`Member::may_edit_homes`]), and what every read
 //! and edit of the map uses is the signed list in force, whatever the
-//! document says. A signer copies its list into the document for clients
+//! document says; the document's homes count only until there is one. A signer copies its list into the document for clients
 //! from before this. In a map without an owner key the homes are in the
 //! document and any member edits them.
 //!

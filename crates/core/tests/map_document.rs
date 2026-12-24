@@ -2493,19 +2493,19 @@ fn a_signed_home_the_document_lacks_causes_no_error_and_shows_once_it_arrives() 
 fn copying_homes_into_the_document_can_empty_them_and_writes_only_a_change() {
     let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
     let start = doc.heads();
-    doc.copy_homes(&[]).unwrap();
+    doc.write_homes(&[]).unwrap();
     assert_eq!(doc.heads(), start, "it had none");
-    doc.copy_homes(&[OUT, HOME]).unwrap();
+    doc.write_homes(&[OUT, HOME]).unwrap();
     assert_eq!(doc.document_homes(), Some(vec![OUT, HOME]));
     let written = doc.heads();
-    doc.copy_homes(&[OUT, HOME]).unwrap();
+    doc.write_homes(&[OUT, HOME]).unwrap();
     assert_eq!(doc.heads(), written);
-    doc.copy_homes(&[]).unwrap();
+    doc.write_homes(&[]).unwrap();
     assert_eq!(doc.document_homes(), Some(vec![]));
     assert_eq!(doc.state().unwrap().homes, None);
 
     let id = doc.id();
     let mut joiner = MapDocument::empty(id, actor(2));
     assert_eq!(joiner.document_homes(), None, "not arrived yet");
-    assert_eq!(joiner.copy_homes(&[HOME]), Err(EditError::NotInitialised));
+    assert_eq!(joiner.write_homes(&[HOME]), Err(EditError::NotInitialised));
 }

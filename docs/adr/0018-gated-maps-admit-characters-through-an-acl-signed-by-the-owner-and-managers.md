@@ -58,7 +58,8 @@ Every chain is laid out from a home, and a cascade removal takes whatever no hom
 - **The first list.** A new map starts with a signed empty list. In a map from before this, the app of the first member who may sign signs the document's homes as they are (the first 100, if there are more).
 - **A handover carries the homes in a snapshot of its own**, signed by the old owner and naming that exact link by its hash. It isn't a field of the handover, since old clients would refuse such a link and disagree about who the owner is. The carried homes count only for the link that made the current owner (or the key the chain forked at) the owner, only from that link's signer, and only until the new owner has signed a home list as the owner, which its app does as soon as it sees the handover. After that, nothing more the old owner signs has any effect.
 - **Each home list says how many handovers its signer had seen.** The new owner was a manager, and may have been the owner before, so it may have signed lists already. Without the count, such an old list would look like the new owner's own and end the carried homes at once.
-- **Removing the manager who signed the homes in force** doesn't change them: the owner's app signs them again in the same step.
+- **Removing the manager who signed the homes in force** doesn't change them: the owner's app signs them again in the same step, one version above the lists that still count then.
+- **An inflated version can't be taken over.** Versions go up by one per edit, so one above 2^62 was made up. Nobody signs on top of a manager's list at such a version, since the number would then outlive the manager. Edits are refused, saying so, until the owner removes that manager.
 - **A signer also copies its list into the document's homes**, for old clients. It does so only when it signs, so it never fights an old client's later change.
 
 Old clients skip the two new kinds of snapshot, and the byte forms of the others haven't changed. So the invite and `proto_version` stay as they are, and old and updated members keep syncing.
@@ -67,6 +68,8 @@ We accept these limits:
 
 - **Old clients keep using the document's homes**, so any member can still change what they show.
 - **Old clients don't pass the new snapshots on.** A change of homes reaches an updated peer once it connects to another updated peer that has it.
+- **A handover passed on by an old client arrives without its homes.** The new owner's app then signs the homes it had until then. If those weren't the latest, the later change is lost.
+- **Concurrent edits can still be lost** if the other signer is two or more versions ahead when the lists meet, as with the ACL: only a tie is made again.
 - **An owner on an old client carries nothing.** If it hands ownership over, or removes the manager who signed the homes, and no signed list then counts, the document's homes are used until an updated member who may sign does.
 - **If the owner's key is lost and there are no managers**, the homes can't be changed without moving to a new map, like the managers.
 - **A full set of snapshots is about 50 KB larger** than an old client takes in one message. Only a map with close to 100 managers, each with a signed ACL of close to 1,000 characters, gets there.
