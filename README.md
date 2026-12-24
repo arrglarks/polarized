@@ -66,6 +66,7 @@ The build creates installers for your platform under `target/release/bundle/`: `
 - Logging in a character opens EVE SSO in your default browser, which then redirects to `http://localhost:52746/callback`. No other program can be using port 52746 during a login.
 - On Linux, logins are kept in the Secret Service, so a provider such as GNOME Keyring, KWallet, or KeePassXC (with Secret Service integration enabled) has to be running and unlocked. Desktops like GNOME and KDE start one; tiling window managers such as Hyprland, Sway and i3 usually don't. To check for one, run `busctl --user list | grep org.freedesktop.secrets`. If nothing is listed, logging in fails and the character isn't logged in. Start a provider, then log in again; you don't need to restart Polarized.
 - Polarized asks GitHub shortly after it starts, and then once a day, whether a new version is out, and shows a message with a link to it. It doesn't download anything. The request goes straight to GitHub, not over Tor, so GitHub sees your IP address and the version you run, and nothing about your maps or characters. To switch it off, untick **Check for new versions** in Settings.
+- While you are in at least one map, Polarized reads [zKillboard](https://zkillboard.com)'s public feed of kills, to show the recent ones on your maps' systems. It starts with the last 3 hours and holds the kills in memory only. The requests go straight to zKillboard, not over Tor, so zKillboard sees your IP address and the version you run. They are the same whatever is on your maps, so they say nothing about your maps or characters.
 - To use your own EVE developer application instead of Polarized's registered one, set `POLARIZED_SSO_CLIENT_ID` when you build or run the app. The application needs the callback URL above and the location scopes.
 
 ## Running an always-on member
@@ -167,10 +168,10 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `runtime` | M1 | An `Installation` with one `Member` actor per map (ADR 0007). | `core`, `store`, `net` |
 | `esi` | M1 | SSO, tokens, location polling. | — |
 | `gate` | M3 | The runtime's gate services over ESI and EVE SSO (ADR 0014), shared by `app` and `headless`. | `runtime`, `esi` |
-| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `releases`, `sde` |
+| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `zkillboard`, `releases`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
 | `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `releases`, `esi` |
-| `zkillboard` | M3 | Reading the kills in zKillboard's feed, within its limits. | `core`, `esi` |
+| `zkillboard` | M3 | Reading the kills in zKillboard's feed, within its limits. | `core`, `esi`, `runtime` |
 | `releases` | M3 | The check for new versions on GitHub, shared by `app` and `headless`. | `esi` |
 
 ## License
