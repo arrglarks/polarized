@@ -108,6 +108,9 @@ appTest(
     await (await list.$("button=3 more on zKillboard")).click();
     await waitForOpened(app, [kill, `https://zkillboard.com/system/${JITA}/`]);
 
+    // The panel covers part of Amarr's card.
+    await (await (await panel(browser)).$('button[aria-label="Close"]')).click();
+    await waitForPanel(browser, null);
     await (await card(browser, AMARR)).click();
     await waitForPanel(browser, "System Amarr");
     assert.equal(await killList(browser), null, "Amarr had none");
