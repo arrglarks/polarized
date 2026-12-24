@@ -344,7 +344,12 @@ pub(super) fn current_presence<'a>(
     list: &'a [polarized_esi::CharacterState],
     model: &'a Model,
     member: &'a Member,
-) -> impl Iterator<Item = (&'a polarized_esi::CharacterState, &'a polarized_esi::Presence)> {
+) -> impl Iterator<
+    Item = (
+        &'a polarized_esi::CharacterState,
+        &'a polarized_esi::Presence,
+    ),
+> {
     list.iter()
         .filter(|c| member.is_switched_on(c.id))
         .filter(|c| c.status != CharacterStatus::TokenExpired)

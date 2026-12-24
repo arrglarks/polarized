@@ -638,7 +638,7 @@ impl Member {
     }
 
     /// Signs with `make`, given what is held, and keeps the result.
-    async fn sign(
+    pub(crate) async fn sign(
         &self,
         make: impl FnOnce(&MapRoles, &SigningKey) -> Result<Vec<Snapshot>, SignError>,
     ) -> Result<(), SignError> {

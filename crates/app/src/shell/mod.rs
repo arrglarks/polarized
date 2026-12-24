@@ -939,6 +939,24 @@ impl<S: Sink> Shared<S> {
         model.names.insert(id, name);
         self.changed(&model, Change::Document(id, reread));
     }
+
+    /// `member`'s signed snapshots changed, and with them the homes may
+    /// have, which the document needn't say (ADR 0018): keeps them.
+    async fn signed_homes_changed(&self, member: &Member) {
+        let _rereading = self.rereading.lock().await;
+        let Ok(MapState { homes, .. }) = member.state().await else {
+            return;
+        };
+        let id = member.map_id();
+        let mut model = self.model();
+        // Only the homes: what else is new is for `map_changed` to find.
+        if let Some(state) = model.maps.get_mut(&id)
+            && state.homes != homes
+        {
+            state.homes = homes;
+            self.changed(&model, Change::SignedHomes(id));
+        }
+    }
 }
 
 /// Pushes `active_map_view` whenever it may have changed. The first change
@@ -1015,6 +1033,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                     shared.changed(&shared.model(), switched);
                 }
                 Ok(Status::RolesChanged) => {
+                    shared.signed_homes_changed(&member).await;
                     shared.changed(&shared.model(), Change::Roles(id));
                 }
                 Ok(_) => shared.changed(&shared.model(), Change::Peers(id)),
