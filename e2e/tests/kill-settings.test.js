@@ -1,6 +1,8 @@
 // #504: the setting that switches zKillboard's kills off. The app then asks
 // zKillboard for nothing and shows no kills, until it is switched on again.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { appTest } from "../lib/harness.js";
 import {
   addHome,
@@ -64,9 +66,15 @@ appTest(
     await pressesLikeMacWebKit(browser);
     const settings = await openSettings(browser);
     assert.deepEqual(await options(browser), ["Off", "[Show]"], "on by default");
+    // Pressing the default doesn't make it a choice, so nothing is stored.
+    const saved = () => JSON.parse(readFileSync(join(app.dataDir, "installation.json"), "utf8")).settings.kills;
+    await (await settings.$(`[role=radiogroup][aria-label="${SETTING}"]`).$("button=Show")).click();
+    await browser.pause(500);
+    assert.equal(saved(), undefined);
     const off = await settings.$(`[role=radiogroup][aria-label="${SETTING}"]`).$("button=Off");
     await off.click();
     await waitForOptions(browser, ["[Off]", "Show"]);
+    assert.equal(saved(), "off");
     assert.ok(await off.isFocused(), "focus stays on the chip");
     await app.shot("off");
     await browser.keys("Escape");
