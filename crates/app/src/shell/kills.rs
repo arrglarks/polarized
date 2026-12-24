@@ -4,7 +4,9 @@
 //! runtime's to decide ([`KillReader`]).
 
 use super::*;
+use crate::topic::{KillFeedState, UtcMillis};
 
+use polarized_runtime::kill_feed::FeedState;
 use polarized_runtime::{Kill, Kills};
 
 /// How often kills are checked for having got too old.
@@ -53,8 +55,12 @@ impl<S: Sink> Shared<S> {
     async fn read_kills(&self, at: SystemTime) {
         self.model().kills_at = Some(timestamp(at));
         if let Some(reader) = &self.kill_reader {
+            let before = reading_state(&reader.state(), None);
             // What it reads wakes the pusher through the maps' watchers.
             reader.step(&self.installation, at).await;
+            if reading_state(&reader.state(), None) != before {
+                self.changed(&self.model(), Change::KillFeed);
+            }
         }
     }
 
@@ -70,6 +76,7 @@ impl<S: Sink> Shared<S> {
         let state = model.active.and_then(|id| model.maps.get(&id));
         topic::Kills {
             map_id: model.active.map(UiMapId::from),
+            feed: self.kill_feed_state(member.as_ref(), model.kills_at).into(),
             systems: match (member, state) {
                 (Some(member), Some(state)) => {
                     systems_kills(&member.kills().borrow(), state, model.kills_at)
@@ -78,6 +85,44 @@ impl<S: Sink> Shared<S> {
                 _ => Vec::new(),
             },
         }
+    }
+
+    /// How the active map, `member`'s, gets its kills.
+    fn kill_feed_state(&self, member: Option<&Member>, at: Option<Timestamp>) -> KillFeedState {
+        let Some(member) = member else {
+            return KillFeedState::NoMap;
+        };
+        let latest_at = (member.kills().borrow().iter())
+            .find(|kill| at.is_none_or(|at| kill.is_recent_at(at)))
+            .map(|kill| kill.killed_at.into());
+        let state = (self.kill_reader.as_ref()).map_or(FeedState::Stopped, KillReader::state);
+        reading_state(&state, latest_at)
+    }
+}
+
+/// What the Network menu says of this installation's own reading, `state`,
+/// on a map whose latest recent kill was at `latest_at`.
+fn reading_state(state: &FeedState, latest_at: Option<UtcMillis>) -> KillFeedState {
+    match state {
+        // Stopped: it starts within a second of there being a map.
+        FeedState::Stopped | FeedState::Starting => KillFeedState::CatchingUp {
+            minutes_to_go: None,
+        },
+        // In minutes, or it would change with every file read.
+        FeedState::CatchingUp { to_go } => KillFeedState::CatchingUp {
+            minutes_to_go: Some(to_go.as_secs().div_ceil(60).try_into().unwrap_or(u32::MAX)),
+        },
+        FeedState::Reading => KillFeedState::Reading { latest_at },
+        FeedState::Failing { failure, retry_at } => KillFeedState::NotReached {
+            latest_at,
+            failure: failure.clone().into(),
+            retry_at: (*retry_at).into(),
+        },
+        FeedState::Blocked { until, asked } => KillFeedState::Blocked {
+            latest_at,
+            until: (*until).into(),
+            asked: *asked,
+        },
     }
 }
 

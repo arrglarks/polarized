@@ -11,8 +11,8 @@ use std::time::{Duration, SystemTime};
 
 use common::{Recorder, eventually, offline_login};
 use polarized_app::topic::{
-    ActiveMapView, ConnectionPick, Kills, LeadsTo, RemovalChoice, ScanGroup, SignatureGroup,
-    SystemKills, UiMapId, UtcMillis,
+    ActiveMapView, ConnectionPick, KillFeedState, Kills, LeadsTo, RemovalChoice, ScanGroup,
+    SignatureGroup, SystemKills, UiMapId, UtcMillis,
 };
 use polarized_app::{OpenOptions, Shell};
 use polarized_eve_scout::fake::{FakeEntry, FakeEveScout};
@@ -291,6 +291,7 @@ async fn with_no_maps_nothing_is_read() {
     assert_eq!(setup.zkillboard.requests(), []);
     let nothing = Kills {
         map_id: None,
+        feed: KillFeedState::NoMap.into(),
         systems: Vec::new(),
     };
     assert_eq!(setup.shell.get_kills(), nothing);
@@ -336,17 +337,22 @@ async fn kills_change_nothing_on_disk_and_never_push_the_map_view() {
 async fn the_topic_is_pushed_only_when_it_changes_and_a_burst_is_combined() {
     let mut setup = Setup::new().await;
     let map = setup.map("Home", J150625).await;
-    eventually("the map's first push", || async {
+    // The latest kill of all, elsewhere, which the Network menu shows.
+    let latest_at = Some(setup.publish(1, JITA, Duration::ZERO));
+    setup.read_past(FIRST_NUMBER + 1).await;
+    eventually("the map's first pushes", || async {
         let kills = setup.shell.sink().last::<Kills>()?;
-        (kills.map_id == Some(map.clone())).then_some(())
+        let reading = KillFeedState::Reading { latest_at }.into();
+        (kills.map_id == Some(map.clone()) && kills.feed == reading).then_some(())
     })
     .await;
     setup.shell.sink().clear();
 
-    // Kills elsewhere aren't news.
-    for id in 1..=5 {
+    // Older kills elsewhere aren't news.
+    for id in 2..=5 {
         setup.publish(id, JITA, MINUTE);
     }
+    setup.at += Duration::from_secs(10);
     setup.read_past(FIRST_NUMBER + 5).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(setup.shell.sink().all::<Kills>(), []);

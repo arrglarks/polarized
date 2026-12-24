@@ -118,6 +118,10 @@ const LONGEST_BLOCK: Duration = Duration::from_secs(365 * 24 * 3600);
 /// rather than read before a request that took a while.
 const CLOCK_SLACK: Duration = Duration::from_secs(60);
 
+/// zKillboard's website, which the app's link opens in the system's default
+/// browser.
+pub const WEBSITE: &str = "https://zkillboard.com/";
+
 /// How far behind the feed still counts as [`FeedState::Reading`].
 pub const CAUGHT_UP: Duration = Duration::from_secs(120);
 

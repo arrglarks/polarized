@@ -52,6 +52,9 @@ pub(super) enum Change {
     Roles(MapId),
     /// The recent kills the map holds changed.
     Kills(MapId),
+    /// How this installation's reading of zKillboard's feed is going
+    /// changed.
+    KillFeed,
     /// What peers share about their characters may have changed.
     PeersPresence,
     /// A character was logged in or out, or switched on or off for a map.
@@ -155,6 +158,7 @@ impl<S: Sink> Shared<S> {
                     self.wakes.kills.notify_one();
                 }
             }
+            Change::KillFeed => self.wakes.kills.notify_one(),
             Change::Roster | Change::PeersPresence => self.wakes.presence.notify_one(),
             Change::Peers(map) => self.push_peers_of(model, map),
             Change::Roles(map) => {
