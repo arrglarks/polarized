@@ -235,6 +235,9 @@ struct NetShared {
     peer_presence: watch::Sender<Vec<PeerCharacter>>,
     /// The map's recent kills (see [`crate::kills`]).
     kills: watch::Sender<Kills>,
+    /// What the installation read itself. Locked before `switches` and
+    /// `kills`.
+    own_kills: Arc<Mutex<OwnKills>>,
     /// Ticks each time a switch is written, for the network task.
     switched: watch::Sender<()>,
     /// In a gated map, the known peers dropped or refused `NotAllowed` on
@@ -657,9 +660,29 @@ impl Member {
             .send_if_modified(|kills| kills.drop_number(number))
     }
 
-    /// Takes in `own`, all this installation has read itself.
-    pub(crate) fn all_kills_read(&self, own: &OwnKills) {
-        self.net.kills.send_if_modified(|kills| kills.read_all(own));
+    /// Takes in all this installation has read itself, unless this member is
+    /// disconnected. For a map just created or joined.
+    pub(crate) fn take_own_kills(&self) {
+        let own = lock(&self.net.own_kills);
+        if !self.is_disconnected() {
+            self.net
+                .kills
+                .send_if_modified(|kills| kills.read_all(&own));
+        }
+    }
+
+    /// Puts `switches`, as just written, in place. With a character on
+    /// again, the map gets the kills this installation has read itself, and
+    /// all it reads from then on.
+    fn put_switches(&self, switches: Switches) {
+        let own = lock(&self.net.own_kills);
+        let disconnected = self.is_disconnected();
+        *self.lock_switches() = switches;
+        if disconnected && !self.is_disconnected() {
+            self.net
+                .kills
+                .send_if_modified(|kills| kills.reconnect(&own));
+        }
     }
 
     /// Takes in what a peer of this map sent, which goes on to the others.
@@ -699,6 +722,14 @@ impl Member {
             .filter(|(_, on)| **on)
             .map(|(id, _)| *id)
             .collect()
+    }
+
+    /// Whether this is a gated map with no character switched on for it, so
+    /// that this member is disconnected from its peers (ADR 0014) and takes
+    /// no kills (ADR 0020). Only the switches count: whether a character
+    /// still passes isn't checked here.
+    pub fn is_disconnected(&self) -> bool {
+        self.net.gate.is_some() && self.switched_on().is_empty()
     }
 
     /// Switches `character_id` on or off for this map. The switch is in
@@ -808,11 +839,11 @@ impl Member {
         T: Send + 'static,
         E: From<MemberError> + Send + 'static,
     {
-        let switches = self.switches.clone();
+        let member = self.clone();
         let written = self
             .with_files(move |files| {
                 let written = write(files)?;
-                *switches.lock().unwrap_or_else(|e| e.into_inner()) = Switches::of(files.record());
+                member.put_switches(Switches::of(files.record()));
                 Ok::<_, E>(written)
             })
             .await??;
@@ -1891,6 +1922,7 @@ pub(crate) fn spawn(
     doc: MapDocument,
     files: MapFiles,
     services: &Arc<dyn GateServices>,
+    own_kills: Arc<Mutex<OwnKills>>,
 ) -> (Member, tokio::task::JoinHandle<Result<(), StoreError>>) {
     let (commands, rx) = mpsc::channel(COMMAND_QUEUE);
     let (status, _) = broadcast::channel(STATUS_QUEUE);
@@ -1917,6 +1949,7 @@ pub(crate) fn spawn(
         own_presence: watch::Sender::new(Vec::new()),
         peer_presence: watch::Sender::new(Vec::new()),
         kills: watch::Sender::new(Kills::default()),
+        own_kills,
         switched: watch::Sender::new(()),
         gate_drops: Mutex::new(record.gate_drops.clone()),
         gate_characters: Mutex::default(),

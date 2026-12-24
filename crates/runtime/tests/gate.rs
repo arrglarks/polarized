@@ -4092,22 +4092,27 @@ async fn an_inflated_version_blocks_home_edits_only_until_its_manager_is_removed
 // Kills (ADR 0019)
 
 /// `node` reads kill `id` from zKillboard's feed, at once: it has a map
-/// with no peers.
+/// with no peers. That is also the kill's number, so a later one must be
+/// higher; those below it have kills from long ago.
 async fn reads_a_kill(node: &Node, id: u64) {
     node.installation.create_map(name("Alone")).await.unwrap();
     let now = SystemTime::now();
     let feed = ScriptedFeed::default();
-    feed.publish(
-        Kill {
-            id: KillmailId(id),
+    for number in 1..=id {
+        let ago = match number == id {
+            true => Duration::ZERO,
+            false => Duration::from_secs(4 * 3600),
+        };
+        let kill = Kill {
+            id: KillmailId(number),
             system: SystemId(31000001),
-            killed_at: timestamp(now),
+            killed_at: timestamp(now - ago),
             ship_type: 587,
             npc_only: false,
             isk: None,
-        },
-        now,
-    );
+        };
+        feed.publish(kill, now);
+    }
     let reader = KillReader::new(feed.clone());
     feed.read_all(&reader, &node.installation, now).await;
 }
@@ -4140,18 +4145,47 @@ async fn a_peers_kills_stay_once_it_is_dropped_and_no_more_are_taken_from_it() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn with_no_character_on_no_kills_are_taken_and_the_next_session_brings_them() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let hourly = RecheckTiming::default();
+    let (a, map_a, b, map_b) = b_dialed_by_a(&network, &dirs, hourly, Duration::ZERO).await;
+    let addr_b = address(&map_b).await;
+    reads_a_kill(&b, 1).await;
+    eventually("B's kill", || async { kills(&map_a) == [1].into() }).await;
+
+    // A's goodbye doesn't get out, so the session lives on.
+    a.transport.stall_writes();
+    map_a.set_switch(ARR, false).await.unwrap();
+    reads_a_kill(&b, 2).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(common::peer_is(&map_a, &addr_b, Kind::Connected));
+    assert_eq!(kills(&map_a), [1].into());
+
+    // On again, A would never be sent kill 2 in this session. B can dial A.
+    b.transport.set_blocked(false);
+    map_a.set_switch(ARR, true).await.unwrap();
+    reads_a_kill(&b, 3).await;
+    tokio::time::sleep(REDIAL_INTERVAL * 2).await;
+    assert_eq!(kills(&map_a), [1, 2, 3].into());
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn fetching_snapshots_passes_no_kills_on_either_way() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, b, map_b) = taken_off_the_acl(&network, &dirs).await;
     reads_a_kill(&a, 1).await;
+    // B takes none while no character of its own is on.
     reads_a_kill(&b, 2).await;
 
     // B only fetches from A, and learns that it is let back in.
     map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
     tokio::time::sleep(ROLES_FETCH_INTERVAL + REDIAL_INTERVAL).await;
     assert!(map_b.admits(BEE), "B fetched");
-    assert_eq!((kills(&map_a), kills(&map_b)), ([1].into(), [2].into()));
+    assert_eq!((kills(&map_a), kills(&map_b)), ([1].into(), [].into()));
 
     // Once both pass the gate, they share them.
     map_b.set_switch(BEE, true).await.unwrap();

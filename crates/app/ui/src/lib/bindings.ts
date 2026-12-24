@@ -997,6 +997,11 @@ export type KillFeed = {
 export type KillFeedState = 
 /**  There is no map, so nothing is read. */
 { kind: "NoMap" } | 
+/**
+ *  The map is gated and no character is switched on for it, so it gets
+ *  no kills.
+ */
+{ kind: "Paused" } | 
 /**  Another member of the map reads the feed and sends the kills. */
 { kind: "FromAnotherMember"; latest_at: UtcMillis | null } | 
 /**
@@ -1006,7 +1011,8 @@ export type KillFeedState =
 { kind: "NoNews"; 
 /**
  *  When another member last sent some, or `null` if none has since
- *  this installation started.
+ *  this installation started, or since a character was switched on in
+ *  a gated map that had none.
  */
 since: UtcMillis | null; 
 /**  When this installation starts reading, if nobody else does. */

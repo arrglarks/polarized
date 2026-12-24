@@ -30,6 +30,8 @@ export function killFeedText(state: KillFeedState, now: number): string {
   switch (state.kind) {
     case "NoMap":
       return "not read without a map";
+    case "Paused":
+      return "paused";
     case "FromAnotherMember":
       return withLatest("from another member", state.latest_at, now);
     case "NoNews":
@@ -56,6 +58,8 @@ export function killFeedHelp(state: KillFeedState, now: number): string | null {
   switch (state.kind) {
     case "NoMap":
       return null;
+    case "Paused":
+      return "No character is switched on for this map, so it gets no kills.";
     case "FromAnotherMember":
       return "Another member reads zKillboard's feed and passes the kills on.";
     case "NoNews": {

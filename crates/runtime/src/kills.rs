@@ -3,8 +3,8 @@
 //! There are two kinds of collection:
 //!
 //! - the installation's own ([`OwnKills`]): what it read from zKillboard
-//!   itself. It goes to every map, and to maps created or joined later
-//!   (§12.4);
+//!   itself. It goes to every map, to maps created or joined later, and to
+//!   a disconnected gated map once it is connected again (§12.4);
 //! - each map's ([`Kills`], from [`Member::kills`](crate::Member::kills)):
 //!   the installation's own and those heard from the map's other members. It
 //!   is what the map shows, and all its peers may ever be sent.
@@ -44,8 +44,10 @@ pub struct Kills {
     /// nothing when they are heard again.
     made_up: BTreeSet<u64>,
     /// How many messages other members of the map sent with something in
-    /// them.
+    /// them, since the last of `reconnections`.
     messages: u64,
+    /// How often a character was switched on in a gated map that had none.
+    reconnections: u64,
 }
 
 impl Kills {
@@ -67,9 +69,17 @@ impl Kills {
     }
 
     /// How many messages with a kill, or a higher number, other members of
-    /// this map have sent.
+    /// this map have sent, since the last of
+    /// [`reconnections`](Self::reconnections) if there was one.
     pub(crate) fn messages(&self) -> u64 {
         self.messages
+    }
+
+    /// How often the map was connected again after it was disconnected, by
+    /// switching a character on. What was heard before says nothing about
+    /// whether anyone sends kills now.
+    pub(crate) fn reconnections(&self) -> u64 {
+        self.reconnections
     }
 
     /// Whether `number` was heard and has no file.
@@ -163,11 +173,24 @@ impl Kills {
 
     /// Takes in all of `own`. Says whether anything changed.
     pub(crate) fn read_all(&mut self, own: &OwnKills) -> bool {
-        let mut changed = raise(&mut self.read, own.0.read);
-        for kill in own.0.iter() {
+        let mut changed = raise(&mut self.read, own.kills.read);
+        if let Some((after, number)) = own.stretch
+            && self.number() >= after
+        {
+            changed |= raise(&mut self.read, Some(number));
+        }
+        for kill in own.kills.iter() {
             changed |= self.put(*kill);
         }
         changed
+    }
+
+    /// The map is connected again: takes in all of `own`, as it got none of
+    /// it meanwhile. Says whether that changed anything.
+    pub(crate) fn reconnect(&mut self, own: &OwnKills) -> bool {
+        self.messages = 0;
+        self.reconnections += 1;
+        self.read_all(own)
     }
 
     /// Drops the kills that aren't recent at `at`. Says whether there were
@@ -196,16 +219,24 @@ fn raise(number: &mut Option<u64>, to: Option<u64>) -> bool {
 /// What the installation read from zKillboard itself, the newest at most
 /// [`MAX_KILLS`]. Nothing heard in a map goes in.
 #[derive(Debug, Default)]
-pub(crate) struct OwnKills(Kills);
+pub(crate) struct OwnKills {
+    kills: Kills,
+    /// The files read last, with none left out: those after the first
+    /// number, or every one with a recent kill if that is `None`, up to the
+    /// second. A map that has the kills up to the first has them up to the
+    /// second with these.
+    stretch: Option<(Option<u64>, u64)>,
+}
 
 impl OwnKills {
     /// Takes in what was just read, as [`Kills::read`] does.
     pub(crate) fn read(&mut self, kill: Option<Kill>, number: u64, after: Option<u64>) {
-        self.0.read(kill, number, after);
+        self.kills.read(kill, number, after);
+        self.stretch = Some((after, number));
     }
 
     /// Drops the kills that aren't recent at `at`.
     pub(crate) fn age_out(&mut self, at: Timestamp) {
-        self.0.age_out(at);
+        self.kills.age_out(at);
     }
 }

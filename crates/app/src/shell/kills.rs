@@ -103,6 +103,9 @@ impl<S: Sink> Shared<S> {
 
     /// How `member`'s map gets its kills.
     fn kill_feed_state(&self, member: &Member, at: Option<Timestamp>) -> KillFeedState {
+        if member.is_disconnected() {
+            return KillFeedState::Paused;
+        }
         let latest_at = (member.kills().borrow().iter())
             .find(|kill| at.is_none_or(|at| kill.is_recent_at(at)))
             .map(|kill| kill.killed_at.into());
