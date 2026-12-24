@@ -78,6 +78,8 @@ pub struct KillSettings {
     /// be and still give a kill warning, from 0, its own system, to 10. As
     /// chosen, or the default, also while `choice` never warns.
     pub warning_range: u32,
+    /// The widest warning range there can be.
+    pub max_warning_range: u32,
     /// Whether a kill warning that alerts plays a sound, if `choice` warns
     /// at all.
     pub sound: bool,

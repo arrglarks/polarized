@@ -512,6 +512,7 @@ async fn warnings_and_their_range_are_settings_that_survive_a_restart() {
     let settings = shell.get_installation().kills;
     assert_eq!(settings.choice, KillsChoice::ShowAndWarn);
     assert_eq!(settings.warning_range, 3);
+    assert_eq!(settings.max_warning_range, 10);
     setup.kill(&shell, J150625, Duration::ZERO).await;
     setup.kill(&shell, J105443, Duration::ZERO).await;
     setup.kill(&shell, HEK, Duration::ZERO).await;

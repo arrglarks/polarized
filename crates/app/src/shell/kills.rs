@@ -14,7 +14,7 @@ use crate::kill_warnings::{self, Nearby};
 use crate::topic::{KillFeedState, KillSettings, KillsChoice, UtcMillis};
 
 use polarized_runtime::kill_feed::FeedState;
-use polarized_runtime::{Kill, KillSource, Kills, TargetClass};
+use polarized_runtime::{Kill, KillSource, Kills, MAX_WARNING_RANGE, TargetClass};
 
 /// How often kills are checked for having got too old.
 const AGE_TICK: Duration = Duration::from_secs(1);
@@ -168,6 +168,7 @@ impl<S: Sink> Shared<S> {
         KillSettings {
             choice: settings.kills.unwrap_or_default().into(),
             warning_range: settings.warning_range(),
+            max_warning_range: MAX_WARNING_RANGE,
             sound: !settings.kill_sound_off,
             desktop_notification: !settings.kill_notification_off,
         }

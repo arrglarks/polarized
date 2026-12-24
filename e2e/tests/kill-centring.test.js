@@ -29,7 +29,7 @@ const AMARR = 30002187;
 const JITA = 30000142;
 const HEK = 30002053;
 
-const COUNT = `.warnings li[data-system="${HEK}"] .jumps`;
+const COUNT = `.warnings li[data-system="${HEK}"] .jumps button`;
 const NAME = `.warnings li[data-system="${HEK}"] .name`;
 /** The Svelte Flow node ID of Jita's folded dead ends. */
 const GROUP = `group:${JITA}`;

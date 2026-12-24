@@ -100,7 +100,8 @@ export function newWarnings(before: KillWarning[], now: KillWarning[]): KillWarn
   return now.filter((w) => !known.has(w.system_id));
 }
 
-/** A warning in full, to be read out as its notice appears. */
+/** A warning in full, to be read out as its notice appears. The desktop
+ * notification is worded in Rust, in `alerts.rs`: keep the two alike. */
 export function warningText(warning: KillWarning): string {
   const { count, jumps, character } = warning;
   const kills = count === 1 ? "Kill" : `${count} kills`;
@@ -111,9 +112,6 @@ export function warningText(warning: KillWarning): string {
 function jumpsText(jumps: number): string {
   return `${jumps} ${jumps === 1 ? "jump" : "jumps"}`;
 }
-
-/** The widest warning range, in jumps. Rust refuses a wider one. */
-export const MAX_WARNING_RANGE = 10;
 
 /** The warning range as Settings shows it. */
 export function rangeText(jumps: number): string {

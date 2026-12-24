@@ -1103,6 +1103,8 @@ export type KillSettings = {
 	 *  chosen, or the default, also while `choice` never warns.
 	 */
 	warning_range: number,
+	/**  The widest warning range there can be. */
+	max_warning_range: number,
 	/**
 	 *  Whether a kill warning that alerts plays a sound, if `choice` warns
 	 *  at all.
