@@ -203,6 +203,22 @@
 //! - Snapshots from a peer that come faster than one per
 //!   [`PRESENCE_INTERVAL`], after a burst of [`PRESENCE_BURST`], or out of
 //!   order are dropped. An oversized one closes the session.
+//!
+//! # Kills
+//!
+//! Each map holds New Eden's recent kills from zKillboard (ADR 0019), in
+//! memory only: they never reach the map or the disk. It holds them all,
+//! wherever they happened, so a system added later shows its kills at once.
+//!
+//! - A [`KillReader`] reads the feed for all of an installation's maps. The
+//!   app gives it zKillboard's feed as a [`KillFeed`](kill_feed::KillFeed)
+//!   and calls it as time passes; an installation without one reads
+//!   nothing. A kill that was recent when it was uploaded reaches every
+//!   map, and maps created or joined later.
+//! - [`Member::kills`] is a watch stream of the map's kills ([`Kills`]), at
+//!   most the [`MAX_KILLS`] newest.
+//! - [`Installation::age_out_kills`] drops the kills that are too old. Call
+//!   it as time passes, whether or not anything is read.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -221,6 +237,8 @@ mod dropped;
 mod gate;
 mod homes;
 mod idle;
+pub mod kill_feed;
+mod kills;
 mod member;
 mod network;
 mod offline;
@@ -245,6 +263,7 @@ pub use gate::{
 };
 pub use homes::HomesRefused;
 pub use idle::IDLE_TIMEOUT;
+pub use kills::{KillReader, Kills, MAX_KILLS};
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
@@ -253,16 +272,16 @@ pub use polarized_core::{
     AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
     EndFacts, EndNarrowing, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph,
     HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch, InvalidConnectionId,
-    InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, Listings, MapId,
-    MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade,
-    Narrowing, Ownership, PairFacts, PasteScope, Possible, Provenance, Removal, Removed, Repoint,
-    Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry, ScanGroup,
-    SigId, Signature, SignatureGroup, SignatureKey, SigningPublicKey, Size, Skip, SkippedLine,
-    Space, SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, Wormhole, cascade_removal,
-    cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by, classify,
-    conflict_cascade, conflict_losers, connection_size, end_candidates, entry_of, estimate,
-    eve_scout_actor, founded_in, founded_on, hole_type_class, hole_type_matches, import_on,
-    is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, listed_as,
+    InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kill, KillmailId, LastHome, LedTo,
+    Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, Marked, MassState,
+    MissingCascade, Narrowing, Ownership, PairFacts, PasteScope, Possible, Provenance, Removal,
+    Removed, Repoint, Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots,
+    RosterEntry, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SigningPublicKey, Size,
+    Skip, SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, Wormhole,
+    cascade_removal, cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by,
+    classify, conflict_cascade, conflict_losers, connection_size, end_candidates, entry_of,
+    estimate, eve_scout_actor, founded_in, founded_on, hole_type_class, hole_type_matches,
+    import_on, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, listed_as,
     looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
     narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade,
     signature_cascade, signature_estimate, signature_expires_at, sparing_signatures,
@@ -318,6 +337,9 @@ struct State {
     /// `installation.json` as it was at shutdown, once `data_dir` is gone.
     record_at_shutdown: InstallationRecord,
     members: BTreeMap<MapId, Running>,
+    /// The kills this installation read itself, for its maps and those to
+    /// come (see [`kills`]). Never those heard from peers.
+    own_kills: Kills,
 }
 
 /// A running map: its actor, its network task and its roster task.
@@ -412,6 +434,7 @@ impl Installation {
                 data_dir: Some(dir),
                 record_at_shutdown: InstallationRecord::default(),
                 members,
+                own_kills: Kills::default(),
             }),
             transport,
             gate,
@@ -430,6 +453,28 @@ impl Installation {
     /// The member for `map_id`, if this installation is in that map.
     pub fn member(&self, map_id: MapId) -> Option<Member> {
         self.lock().members.get(&map_id).map(|r| r.member.clone())
+    }
+
+    /// Keeps `kill`, which this installation read from zKillboard itself,
+    /// for each of its maps and those to come.
+    pub(crate) fn keep_read(&self, kill: Kill) {
+        let mut state = self.lock();
+        if state.own_kills.put_read(kill) {
+            for running in state.members.values() {
+                running.member.put_read_kill(kill);
+            }
+        }
+    }
+
+    /// Drops the kills that aren't recent any more at `at`, the time now,
+    /// from every map. Nothing else does, so call it as time passes.
+    pub fn age_out_kills(&self, at: SystemTime) {
+        let at = timestamp(at);
+        let mut state = self.lock();
+        state.own_kills.age_out(at);
+        for running in state.members.values() {
+            running.member.age_out_kills(at);
+        }
     }
 
     /// The installation's settings (`installation.json`).
@@ -681,6 +726,7 @@ impl Installation {
         let shut_down = {
             let mut state = self.lock();
             if state.data_dir.is_some() {
+                member.put_read_kills(&state.own_kills);
                 state.members.insert(member.map_id(), running);
                 None
             } else {
@@ -854,9 +900,12 @@ fn load_document(files: &MapFiles) -> Result<MapDocument, OpenError> {
 
 /// The current time, as the map stores it.
 pub(crate) fn now() -> Timestamp {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
+    timestamp(SystemTime::now())
+}
+
+/// `at`, as the map stores it.
+fn timestamp(at: SystemTime) -> Timestamp {
+    let millis = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
     Timestamp(i64::try_from(millis).unwrap_or(i64::MAX))
 }
 

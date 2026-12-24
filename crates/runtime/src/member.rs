@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use polarized_core::{
     AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
-    EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, ImportPlan, LedTo, Listings,
+    EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, ImportPlan, Kill, LedTo, Listings,
     MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope, PeerSyncState,
     Removal, Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup,
     SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses,
@@ -25,6 +25,7 @@ use tokio::time::Instant;
 use crate::affiliation::{AffiliationLookup, Checked};
 use crate::dropped::DroppedPeer;
 use crate::gate::{GateServices, MapGate};
+use crate::kills::Kills;
 use crate::pace::{Pace, sleep_until};
 use crate::presence::{PeerCharacter, as_shown, tidy};
 use crate::roles::RolesShared;
@@ -231,6 +232,8 @@ struct NetShared {
     own_presence: watch::Sender<Vec<CharacterPresence>>,
     /// The peers' presence, kept by the network task.
     peer_presence: watch::Sender<Vec<PeerCharacter>>,
+    /// The map's recent kills (see [`crate::kills`]).
+    kills: watch::Sender<Kills>,
     /// Ticks each time a switch is written, for the network task.
     switched: watch::Sender<()>,
     /// In a gated map, the known peers dropped or refused `NotAllowed` on
@@ -627,6 +630,32 @@ impl Member {
     /// from the status stream; never written anywhere.
     pub fn presence(&self) -> watch::Receiver<Vec<PeerCharacter>> {
         self.net.peer_presence.subscribe()
+    }
+
+    /// The map's recent kills, wherever in New Eden they happened: those
+    /// this installation read from zKillboard. In memory only: they never
+    /// reach the map or the disk. Marked changed only when they changed.
+    pub fn kills(&self) -> watch::Receiver<Kills> {
+        self.net.kills.subscribe()
+    }
+
+    /// Adds `kill`, which this installation read itself.
+    pub(crate) fn put_read_kill(&self, kill: Kill) {
+        self.net
+            .kills
+            .send_if_modified(|kills| kills.put_read(kill));
+    }
+
+    /// Adds `own`, the installation's own kills.
+    pub(crate) fn put_read_kills(&self, own: &Kills) {
+        self.net
+            .kills
+            .send_if_modified(|kills| kills.put_all_read(own));
+    }
+
+    /// Drops the kills that aren't recent at `at`.
+    pub(crate) fn age_out_kills(&self, at: Timestamp) {
+        self.net.kills.send_if_modified(|kills| kills.age_out(at));
     }
 
     /// Whether `character_id`'s jumps are auto-mapped into this map (and, in
@@ -1869,6 +1898,7 @@ pub(crate) fn spawn(
         own_presence_in_full: Mutex::default(),
         own_presence: watch::Sender::new(Vec::new()),
         peer_presence: watch::Sender::new(Vec::new()),
+        kills: watch::Sender::new(Kills::default()),
         switched: watch::Sender::new(()),
         gate_drops: Mutex::new(record.gate_drops.clone()),
         gate_characters: Mutex::default(),

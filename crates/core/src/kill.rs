@@ -3,7 +3,13 @@
 //! Kills are held in memory and passed between members, and are never part
 //! of the map document (ADR 0019).
 
+use std::time::Duration;
+
 use crate::{SystemId, Timestamp};
+
+/// How long a kill is **recent**, from its own time and however late it
+/// arrives: the same for every member.
+pub const RECENT_KILL: Duration = Duration::from_secs(3 * 3600);
 
 /// The game's own ID for a kill, the same on every killboard. Repeats of a
 /// kill are recognised by it.
@@ -25,4 +31,13 @@ pub struct Kill {
     pub npc_only: bool,
     /// zKillboard's value of it in whole ISK, if it gave one.
     pub isk: Option<u64>,
+}
+
+impl Kill {
+    /// Whether it is recent at `at`: at most [`RECENT_KILL`] old. One dated
+    /// after `at` is too.
+    pub fn is_recent_at(&self, at: Timestamp) -> bool {
+        let age = at.0.saturating_sub(self.killed_at.0);
+        u128::try_from(age).unwrap_or(0) <= RECENT_KILL.as_millis()
+    }
 }
