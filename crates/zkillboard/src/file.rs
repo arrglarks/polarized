@@ -2,8 +2,6 @@
 //! corporations and alliances are in the file too: they are never parsed,
 //! so they can't be kept or logged.
 
-use std::time::SystemTime;
-
 use polarized_core::{Kill, KillmailId, SystemId, Timestamp};
 use serde::Deserialize;
 use serde_json::Value;
@@ -93,7 +91,7 @@ fn kill(raw: &RawFile) -> Result<Kill, &'static str> {
     Ok(Kill {
         id: KillmailId(raw.killmail_id.as_u64().ok_or("killmail_id")?),
         system: SystemId(id(&killmail.solar_system_id).ok_or("esi.solar_system_id")?),
-        killed_at: timestamp(killed_at),
+        killed_at: killed_at.into(),
         ship_type: id(&victim.ship_type_id).ok_or("esi.victim.ship_type_id")?,
         npc_only: marks.is_some_and(|marks| marks.npc == Value::Bool(true)),
         isk: marks
@@ -105,12 +103,4 @@ fn kill(raw: &RawFile) -> Result<Kill, &'static str> {
 
 fn id(value: &Value) -> Option<u32> {
     value.as_u64()?.try_into().ok()
-}
-
-pub(crate) fn timestamp(at: SystemTime) -> Timestamp {
-    let millis = match at.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => d.as_millis() as i64,
-        Err(e) => -(e.duration().as_millis() as i64),
-    };
-    Timestamp(millis)
 }

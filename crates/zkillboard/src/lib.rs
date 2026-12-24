@@ -286,7 +286,7 @@ impl State {
             return Polled::NoFile;
         };
         if let Some(uploaded_at) = file.uploaded_at {
-            self.behind = Some(since(uploaded_at, now));
+            self.behind = Some(Timestamp::from(now).since(uploaded_at));
         }
         self.position = Some(match self.behind {
             Some(behind) if behind > RECENT + SKIP_SLACK => Position::Pointer { floor: number },
@@ -428,7 +428,7 @@ impl Feed {
                 self.go_on(at, moves, file, |state, file| {
                     // With no file yet, it is asked for again.
                     if let Some(file) = file {
-                        let mark = file::timestamp(now - RECENT);
+                        let mark = Timestamp::from(now - RECENT);
                         state.position = Some(match file.uploaded_at {
                             Some(uploaded_at) if uploaded_at < mark => Position::after_file(number),
                             uploaded_at => {
@@ -457,7 +457,8 @@ impl Feed {
                         state.move_to(None);
                         return Polled::Missing { number };
                     };
-                    let recent = (file.uploaded_at).is_none_or(|at| since(at, now) <= RECENT);
+                    let recent = (file.uploaded_at)
+                        .is_none_or(|at| Timestamp::from(now).since(at) <= RECENT);
                     state.position = Some(match recent {
                         true => Position::after_file(number),
                         false => Position::Pointer { floor: number },
@@ -655,10 +656,4 @@ fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
 fn random_spread() -> Duration {
     let random = getrandom::u64().expect("the OS random number source failed");
     Duration::from_millis(random % (NO_FILE_SPREAD.as_millis() as u64 + 1))
-}
-
-/// How long before `now` something was uploaded.
-fn since(uploaded_at: Timestamp, now: SystemTime) -> Duration {
-    let millis = file::timestamp(now).0.saturating_sub(uploaded_at.0);
-    Duration::from_millis(millis.max(0) as u64)
 }

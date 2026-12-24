@@ -68,7 +68,7 @@ pub(crate) fn nearby<'a>(
         let Some(&nearest) = in_range.get(&kill.system) else {
             continue;
         };
-        if kill.npc_only || since(kill.killed_at, now) > WARNS_FOR {
+        if kill.npc_only || now.since(kill.killed_at) > WARNS_FOR {
             continue;
         }
         let nearby = systems.entry(kill.system).or_insert(Nearby {
@@ -114,9 +114,9 @@ impl KillWarnings {
     pub(crate) fn update(&mut self, nearby: &[Nearby], now: Timestamp) -> Vec<SystemId> {
         // A kill is long gone by then, and a system would alert anyway.
         self.warned
-            .retain(|_, warned_at| since(*warned_at, now) <= RECENT_KILL);
+            .retain(|_, warned_at| now.since(*warned_at) <= RECENT_KILL);
         self.systems
-            .retain(|_, system| since(system.warned_at, now) <= RECENT_KILL);
+            .retain(|_, system| now.since(system.warned_at) <= RECENT_KILL);
         let mut alerting = Vec::new();
         for Nearby {
             system,
@@ -132,7 +132,7 @@ impl KillWarnings {
                 continue;
             }
             let quietly = self.systems.get_mut(system).filter(|before| {
-                since(before.warned_at, now) < QUIET && nearest.jumps >= before.jumps
+                now.since(before.warned_at) < QUIET && nearest.jumps >= before.jumps
             });
             if let Some(before) = quietly {
                 before.warned_at = now;
@@ -161,12 +161,6 @@ impl KillWarnings {
     pub(crate) fn is_dismissed(&self, system: SystemId) -> bool {
         self.systems.get(&system).is_some_and(|s| s.dismissed)
     }
-}
-
-/// How long ago `at` was at `now`: nothing if it is still to come.
-fn since(at: Timestamp, now: Timestamp) -> Duration {
-    let millis = now.0.saturating_sub(at.0);
-    Duration::from_millis(u64::try_from(millis).unwrap_or(0))
 }
 
 #[cfg(test)]

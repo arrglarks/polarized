@@ -56,8 +56,7 @@ impl Kill {
     /// Whether it is recent at `at`: at most [`RECENT_KILL`] old. One dated
     /// after `at` is too.
     pub fn is_recent_at(&self, at: Timestamp) -> bool {
-        let age = at.0.saturating_sub(self.killed_at.0);
-        u128::try_from(age).unwrap_or(0) <= RECENT_KILL.as_millis()
+        at.since(self.killed_at) <= RECENT_KILL
     }
 }
 
