@@ -108,6 +108,8 @@ The log shows Tor's bootstrap progress, each peer's state changes, syncs, and pe
 
 It also asks GitHub once a day whether a new version is out, and logs a warning with a link when there is one. As in the app, the request doesn't go over Tor, so GitHub sees the box's IP address and the version it runs. To switch it off, add `--no-update-check` to `run` in the unit's `ExecStart=`.
 
+It shares kills like any other member. When no other member of one of its maps is reading [zKillboard](https://zkillboard.com)'s public feed of kills, it reads the feed itself, starting with the last 3 hours. It holds the recent kills in memory only and passes them on, so members who come online later get them at once. It never warns about a kill. The requests go straight to zKillboard, not over Tor, so zKillboard sees the box's IP address and the version it runs. They are the same whatever is on the maps, so they say nothing about the maps or characters. To switch it off, add `--no-kill-feed` to `run` in the unit's `ExecStart=`: the box then never contacts zKillboard, but still passes on the kills other members send.
+
 ### Join maps and make invites
 
 Every subcommand takes `--data-dir <path>`. Without it the data directory is `$STATE_DIRECTORY` (set by the unit's `StateDirectory=`), else `$XDG_DATA_HOME/polarized-headless`, else `~/.local/share/polarized-headless`. That is never the desktop app's directory, so one machine can run both, as two separate members. For the unit above, run the subcommands as its user:
@@ -170,8 +172,8 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `gate` | M3 | The runtime's gate services over ESI and EVE SSO (ADR 0014), shared by `app` and `headless`. | `runtime`, `esi` |
 | `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `zkillboard`, `releases`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
-| `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `releases`, `esi` |
-| `zkillboard` | M3 | Reading the kills in zKillboard's feed, within its limits. | `core`, `esi`, `runtime` |
+| `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `zkillboard`, `releases`, `esi` |
+| `zkillboard` | M3 | Reading the kills in zKillboard's feed, within its limits, shared by `app` and `headless`. | `core`, `esi`, `runtime` |
 | `releases` | M3 | The check for new versions on GitHub, shared by `app` and `headless`. | `esi` |
 
 ## License

@@ -25,6 +25,7 @@ mod unix {
     use polarized_net_arti::ArtiTransport;
     use polarized_releases::ReleasesConfig;
     use polarized_runtime::Offline;
+    use polarized_zkillboard::ZkillboardConfig;
     use tokio::signal::unix::{SignalKind, signal};
 
     /// Exit code for a command line that doesn't parse.
@@ -51,11 +52,13 @@ mod unix {
                 data_dir,
                 offline,
                 update_check,
+                kill_feed,
             } => (
                 data_dir,
                 Work::Run {
                     offline,
                     update_check,
+                    kill_feed,
                 },
             ),
             Cli::Login { data_dir } => (data_dir, Work::Login),
@@ -77,8 +80,10 @@ mod unix {
                 Work::Run {
                     offline,
                     update_check,
+                    kill_feed,
                 } => {
                     config.releases = update_check.then(ReleasesConfig::github);
+                    config.zkillboard = kill_feed.then(ZkillboardConfig::zkillboard);
                     return run(config, offline).await;
                 }
                 Work::Request(request) => client::request(&config, &request).await,
@@ -104,7 +109,11 @@ mod unix {
     }
 
     enum Work {
-        Run { offline: bool, update_check: bool },
+        Run {
+            offline: bool,
+            update_check: bool,
+            kill_feed: bool,
+        },
         Login,
         Request(Request),
     }

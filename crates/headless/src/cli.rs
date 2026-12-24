@@ -31,6 +31,8 @@ Options (with any subcommand, unless they say otherwise):
                       else ~/.local/share/polarized-headless
   --no-update-check   With run: don't ask GitHub, once a day, whether a new
                       version of Polarized is out
+  --no-kill-feed      With run: never contact zKillboard; still pass on the
+                      kills other members send
   -h, --help          Show this help
   -V, --version       Show the version
 ";
@@ -47,6 +49,9 @@ pub enum Cli {
         /// Ask GitHub for new versions (#474): unless `--no-update-check`
         /// or `--offline` is given.
         update_check: bool,
+        /// Read zKillboard's feed when it is this member's turn (#505):
+        /// unless `--no-kill-feed` or `--offline` is given.
+        kill_feed: bool,
     },
     /// Log in a gate character.
     Login {
@@ -64,6 +69,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let mut data_dir = None;
     let mut offline = false;
     let mut no_update_check = false;
+    let mut no_kill_feed = false;
     let mut character = None;
     let mut words = Vec::new();
     let mut args = args.into_iter();
@@ -77,6 +83,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             }
             "--offline" => offline = true,
             "--no-update-check" => no_update_check = true,
+            "--no-kill-feed" => no_kill_feed = true,
             "--character" => {
                 character = Some(args.next().ok_or("--character needs a name or ID")?);
             }
@@ -132,6 +139,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     if no_update_check && command != "run" {
         return Err("--no-update-check only goes with run".to_owned());
     }
+    if no_kill_feed && command != "run" {
+        return Err("--no-kill-feed only goes with run".to_owned());
+    }
     if character.is_some() {
         return Err("--character only goes with join".to_owned());
     }
@@ -141,6 +151,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             data_dir,
             offline,
             update_check: !(offline || no_update_check),
+            kill_feed: !(offline || no_kill_feed),
         },
         Some(request) => Cli::Request { data_dir, request },
     })
@@ -178,6 +189,7 @@ mod tests {
                 data_dir: None,
                 offline: false,
                 update_check: true,
+                kill_feed: true,
             })
         );
     }
@@ -193,6 +205,20 @@ mod tests {
         assert!(!checks(&["--no-update-check", "run"]));
         assert!(!checks(&["run", "--offline"]));
         assert!(parse(&["list", "--no-update-check"]).is_err());
+    }
+
+    #[test]
+    fn run_reads_zkillboards_feed_unless_told_not_to_or_offline() {
+        let reads = |args: &[&str]| match parse(args) {
+            Ok(Cli::Run { kill_feed, .. }) => kill_feed,
+            other => panic!("{other:?}"),
+        };
+        assert!(reads(&["run"]));
+        assert!(reads(&["run", "--no-update-check"]));
+        assert!(!reads(&["run", "--no-kill-feed"]));
+        assert!(!reads(&["--no-kill-feed", "run"]));
+        assert!(!reads(&["run", "--offline"]));
+        assert!(parse(&["list", "--no-kill-feed"]).is_err());
     }
 
     #[test]
