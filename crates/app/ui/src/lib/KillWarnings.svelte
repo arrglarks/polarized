@@ -109,7 +109,8 @@
               title="Open on zKillboard"
               onclick={() => openKill(latest.killmail_id)}>{typeText(latest)}</button
             >
-            {killAge(latest.killed_at, clock.now)} ago{count > 1 ? `, +${count - 1} more` : ""}
+            {killAge(latest.killed_at, clock.now)} ago{#if count > 1},
+              <span class="more">+{count - 1} more</span>{/if}
           </div>
         </div>
         <button
@@ -128,7 +129,7 @@
   .warnings {
     display: grid;
     gap: 0.5rem;
-    width: min(20rem, 100%);
+    width: min(22rem, 100%);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -177,6 +178,10 @@
     padding-block: 0.45rem;
     font-size: 0.9rem;
     overflow-wrap: anywhere;
+  }
+
+  .more {
+    white-space: nowrap;
   }
 
   .muted {

@@ -1148,8 +1148,7 @@ export type Kills = {
 	/**
 	 *  The kill warnings whose notices show now, the nearest first: at most
 	 *  one per system. State rather than a [`Notice`], as it changes while
-	 *  characters move and kills come in. A kill never warned of before may
-	 *  have made a system alert; that is Rust's to decide and to say.
+	 *  characters move and kills come in.
 	 */
 	warnings: KillWarning[],
 };
