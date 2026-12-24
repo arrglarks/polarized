@@ -77,14 +77,20 @@ pub struct KillSettings {
 }
 
 /// What this installation does with zKillboard's kills.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub enum KillsChoice {
     /// It never contacts zKillboard and shows none. It still passes on what
     /// other members send.
     Off,
     /// It shows them on the map.
-    #[default]
     Show,
+}
+
+/// What it is until the user chooses, which the settings decide.
+impl Default for KillsChoice {
+    fn default() -> Self {
+        polarized_runtime::KillsChoice::default().into()
+    }
 }
 
 impl From<polarized_runtime::KillsChoice> for KillsChoice {
