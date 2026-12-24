@@ -154,6 +154,13 @@ pub fn open_eve_scout() -> Result<(), CommandError> {
     open_in_browser(&built_in(polarized_eve_scout::WEBSITE), "EVE-Scout")
 }
 
+/// Opens zKillboard's website in the system's default browser.
+#[tauri::command]
+#[specta::specta]
+pub fn open_zkillboard() -> Result<(), CommandError> {
+    open_in_browser(&built_in(polarized_zkillboard::WEBSITE), "zKillboard")
+}
+
 /// Switches this installation's check for new versions on or off (#474).
 #[tauri::command]
 #[specta::specta]

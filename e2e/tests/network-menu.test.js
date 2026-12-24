@@ -1,7 +1,7 @@
-// #265: the Network menu holds Tor, the active map's peers and EVE-Scout's
-// feed, and its button the status that matters most. #283: the link to
-// eve-scout.com opens in the system's default browser, and the app's window
-// stays where it is.
+// #265: the Network menu holds Tor, the active map's peers, EVE-Scout's
+// feed and zKillboard's (#500), and its button the status that matters most.
+// #283: the link to eve-scout.com opens in the system's default browser, and
+// the app's window stays where it is. So does zkillboard.com's.
 
 import { appTest } from "../lib/harness.js";
 import {
@@ -23,6 +23,17 @@ function headerControls(browser) {
       el.matches("select") ? "switcher" : (el.getAttribute("aria-label") ?? el.textContent.trim().split(/[\s(:]/)[0]),
     ),
   );
+}
+
+/** The menu's section named `name`, such as "zKillboard". */
+const section = (menu, name) => menu.$(`section[aria-label="${name}"]`);
+
+/** Switches the active map's EVE-Scout import off, whose feed the tests can't
+ * reach. */
+async function switchEveScoutOff(browser) {
+  const map = await openMapMenu(browser);
+  await (await map.$("input[type=checkbox]")).click();
+  await (await map.$("button=Switch off for everyone")).click();
 }
 
 appTest("the Network menu shows Tor, peers and EVE-Scout", "network-menu", async (app, browser) => {
@@ -70,14 +81,76 @@ appTest("the Network menu shows Tor, peers and EVE-Scout", "network-menu", async
   assert.ok(await button.isFocused(), "Esc gave focus back to the button");
 
   // With the import off, EVE-Scout is "off" and the badge goes.
-  const map = await openMapMenu(browser);
-  await (await map.$("input[type=checkbox]")).click();
-  await (await map.$("button=Switch off for everyone")).click();
+  await switchEveScoutOff(browser);
   await badge.waitForExist({ reverse: true });
   menu = await openNetwork(browser);
   const eveScout = await menu.$("section[aria-label=EVE-Scout]");
   assert.match(await eveScout.getText(), /off\s+The EVE-Scout import is off for this map\. Turn it on in the Map menu\./);
   await app.shot("import-off");
+}, { kills: true });
+
+appTest("the Network menu shows how zKillboard's feed is read", "network-zkillboard", async (app, browser) => {
+  await waitForTor(browser);
+  let menu = await openNetwork(browser);
+  await waitForText(browser, await section(menu, "zKillboard"), /not read without a map/);
+  await closeNetwork(browser);
+
+  app.zkillboard.publish({ system: 30000142, minutesAgo: 3 });
+  await createMap(browser, "Home chain");
+  await switchEveScoutOff(browser);
+  menu = await openNetwork(browser);
+  const kills = await section(menu, "zKillboard");
+  await waitForText(browser, kills, /reading, latest kill [34] min ago/, 30000);
+  assert.match(await kills.getText(), /This computer reads zKillboard's feed for the map's other members\./);
+  const button = await networkButton(browser);
+  const badge = await button.$(".badge");
+  await badge.waitForExist({ reverse: true });
+  await app.shot("reading");
+
+  // Only a click opens zKillboard, in the default browser.
+  const before = await browser.getUrl();
+  assert.deepEqual(app.openedInBrowser(), []);
+  await (await kills.$("a")).click();
+  await browser
+    .waitUntil(() => app.openedInBrowser().length > 0, { timeout: 5000 })
+    .catch(() => {});
+  assert.deepEqual(app.openedInBrowser(), ["https://zkillboard.com/"]);
+  assert.equal(await browser.getUrl(), before, "the window navigated away");
+
+  // Blocked, with a wait zKillboard asks for.
+  app.zkillboard.refuse(429, 12);
+  await waitForText(browser, kills, /blocked, latest kill [34] min ago/, 30000);
+  assert.match(
+    await kills.getText(),
+    /zKillboard asked this computer to wait\. Trying again (in \d+ s|now)\. No other member is sending kills either\./,
+  );
+  assert.equal(await badge.getAttribute("aria-label"), "zKillboard blocks this computer");
+  await app.shot("blocked");
+
+  // It goes back by itself, first through a failure that isn't a block.
+  app.zkillboard.refuse(503);
+  await waitForText(browser, kills, /not reached, latest kill [345] min ago/, 30000);
+  assert.match(await kills.getText(), /zKillboard not reached: returned HTTP 503\./);
+  assert.equal(await badge.getAttribute("aria-label"), "zKillboard not reached");
+  await app.shot("not-reached");
+  app.zkillboard.recover();
+  await waitForText(browser, kills, /reading, latest kill [345] min ago/, 30000);
+  await badge.waitForExist({ reverse: true });
+}, { kills: true });
+
+appTest("the badge names every feed that isn't reached", "network-badge", async (app, browser) => {
+  await waitForTor(browser);
+  await createMap(browser, "Home chain");
+  // Both feeds' ports are closed.
+  const both = "EVE-Scout not reached, zKillboard not reached";
+  const badge = await (await networkButton(browser)).$(".badge");
+  await browser.waitUntil(
+    async () => (await badge.isExisting()) && (await badge.getAttribute("aria-label")) === both,
+    { timeout: 30000, timeoutMsg: `the badge never read "${both}"` },
+  );
+  const kills = await section(await openNetwork(browser), "zKillboard");
+  assert.match(await kills.getText(), /not reached\s+zKillboard not reached: couldn't connect\./);
+  await app.shot("both");
 });
 
 appTest("with no maps, a character logs in from the bar", "no-maps-login", async (app, browser) => {

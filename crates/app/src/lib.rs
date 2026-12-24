@@ -80,6 +80,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::rename_map,
             commands::set_eve_scout_import,
             commands::open_eve_scout,
+            commands::open_zkillboard,
             commands::set_update_check,
             commands::dismiss_new_version,
             commands::open_release,

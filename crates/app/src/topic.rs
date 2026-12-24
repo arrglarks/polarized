@@ -128,7 +128,7 @@ pub enum EveScoutState {
     },
 }
 
-/// Why a fetch of EVE-Scout's feed failed.
+/// Why a request to EVE-Scout or zKillboard failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum FeedFailure {
@@ -154,6 +154,18 @@ impl From<polarized_eve_scout::PollFailure> for FeedFailure {
             PollFailure::Status(code) => Self::Status { code },
             PollFailure::Junk => Self::Junk,
             PollFailure::Empty => Self::Empty,
+        }
+    }
+}
+
+impl From<polarized_zkillboard::Failure> for FeedFailure {
+    fn from(failure: polarized_zkillboard::Failure) -> Self {
+        use polarized_zkillboard::Failure;
+        match failure {
+            Failure::TimedOut => Self::TimedOut,
+            Failure::Unreachable => Self::Unreachable,
+            Failure::Blocked(code) | Failure::Status(code) => Self::Status { code },
+            Failure::Junk => Self::Junk,
         }
     }
 }
@@ -1069,9 +1081,66 @@ pub struct Presence {
 pub struct Kills {
     /// The map this is for (the active map), or `null` when there is none.
     pub map_id: Option<UiMapId>,
+    /// Where the map's kills come from, for the Network menu.
+    pub feed: KillFeed,
     /// The systems the map view draws that had recent kills, ordered by ID.
     /// Those folded into a group are here too, each by itself.
     pub systems: Vec<SystemKills>,
+}
+
+/// How the active map gets its kills from zKillboard's feed, in the
+/// [`Kills`] topic, and whether the Network menu shows that as a danger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KillFeed {
+    pub state: KillFeedState,
+    /// No kills are coming in, and it takes more than waiting a moment.
+    pub danger: bool,
+}
+
+/// To add a state: say here whether it is a danger, and give it its words in
+/// `ui/src/lib/zkillboard.ts`.
+impl From<KillFeedState> for KillFeed {
+    fn from(state: KillFeedState) -> Self {
+        use KillFeedState::*;
+        let danger = match state {
+            NoMap | CatchingUp { .. } | Reading { .. } => false,
+            NotReached { .. } | Blocked { .. } => true,
+        };
+        Self { state, danger }
+    }
+}
+
+/// The state in [`KillFeed`]. `latest_at` is when the latest recent kill the
+/// map holds happened, on the map or not, or `null` if it holds none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum KillFeedState {
+    /// There is no map, so nothing is read.
+    NoMap,
+    /// This installation reads files from a while ago. The latest kill isn't
+    /// given: with every file read there is a later one.
+    CatchingUp {
+        /// How far behind it is, in minutes, or `null` while it doesn't know
+        /// yet.
+        minutes_to_go: Option<u32>,
+    },
+    /// This installation reads the feed as kills come in.
+    Reading { latest_at: Option<UtcMillis> },
+    /// This installation's last request failed.
+    NotReached {
+        latest_at: Option<UtcMillis>,
+        failure: FeedFailure,
+        retry_at: UtcMillis,
+    },
+    /// zKillboard refuses this installation's requests: it makes none before
+    /// `until`.
+    Blocked {
+        latest_at: Option<UtcMillis>,
+        until: UtcMillis,
+        /// Whether zKillboard asked for this wait. If not, it is Polarized's
+        /// own choice.
+        asked: bool,
+    },
 }
 
 /// One system's recent kills, in the [`Kills`] topic.
