@@ -1,0 +1,31 @@
+# Testing
+
+A test passes or fails by what the code does, on a machine of any speed. Each rule below comes from tests that turned CI red without a fault in the app; the issues have the details.
+
+## Writing a test that waits
+
+- **Wait for the state you assert.** The UI shows one state before the next push brings another, so retry the check itself: `browser.waitUntil`, or a `waitFor…` helper from `e2e/lib/ui.js`; `eventually` in Rust. A plain `assert.equal(await …)` is for what an earlier wait has already settled (#292).
+- **Wait for something only your action can cause.** A status or element from before the action can satisfy the wait too. After an edit, wait for the `Status::Changed` with its heads and then `Synced`, or for the peer to hold the edit (#470). After switching maps, wait for a card that only the new map has (#469).
+- **Look up elements that are being redrawn from inside the page**, with `browser.execute`, as `waitForConnection` and `waitForPanel` do. WebKitWebDriver's own lookup can fail with a stale element.
+- **Check order and spacing, which hold at any speed.** For "at most once a second", check that pushes are a window apart; how many there are depends on the machine (#483).
+- **Use simulated time where the test allows it:** `#[tokio::test(start_paused = true)]`. Tests with real sockets, threads or HTTP fakes need real time. Under simulated time, let messages arrive before time moves on (#513).
+- **Cause failures in a way that works everywhere.** Root ignores folder permissions (#488), Windows takes about 2 s to refuse a connection (#293), and Windows locks files that are open.
+
+`PATIENCE` and other timeouts only bound a failure. When a wait times out, find what it was waiting for before raising the limit.
+
+## Before you open the PR
+
+Run each waiting test you added or changed 20 times:
+
+- Rust: `scripts/repeat-test.sh -p <crate> --test <file> <test name>`
+- End-to-end: `scripts/e2e-linux.sh --repeat 20 '<test name>'`
+
+Done when all 20 pass. Say so in the PR.
+
+## When CI fails on a test your change doesn't touch
+
+It is a flake, or a bug in the app that shows up now and then (#371 was one). A rerun may unblock your PR, but the failure still gets handled:
+
+1. Search the issues for the test's name. `scripts/flaky-tests.mjs` shows how often it failed, on which branches, and its issue.
+2. No open issue: create one, titled `Flaky on CI: <test name>`, with the run's link, the error and the label `needs-triage`. A closed one that covers it: reopen it with the new run.
+3. Fix the test or the app within a day of the first failure. Otherwise quarantine the test, linking the open issue: `#[ignore = "flaky: #123"]` in Rust, `{ skip: "flaky: #123" }` as the last argument of `appTest` or `sharedTest`. The issue stays open until the test runs again.

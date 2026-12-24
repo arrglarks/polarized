@@ -418,9 +418,11 @@ async function withFakes({ kills = false, ...options }) {
  * A test against its own fresh app: `body` gets the opened harness.
  * Everything is stopped afterwards; a failure leaves a screenshot.
  * `options` are `Harness.start`'s, or `kills: true` for a fake zKillboard.
+ * `skip`, the reason as a string, quarantines the test
+ * (docs/agents/testing.md).
  */
-export function appTest(title, name, body, options = {}) {
-  test(title, async () => {
+export function appTest(title, name, body, { skip = false, ...options } = {}) {
+  test(title, { skip }, async () => {
     const startOptions = await withFakes(options);
     try {
       const harness = await Harness.start(name, null, startOptions);
@@ -455,8 +457,8 @@ export function sharedTest3(title, name, body, options = {}) {
 }
 
 /** A test with one fresh app per letter in `apps`, on one test network. */
-function appsTest(apps, title, name, body, options) {
-  test(title, async () => {
+function appsTest(apps, title, name, body, { skip = false, ...options }) {
+  test(title, { skip }, async () => {
     const network = mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
     const startOptions = await withFakes(options);
     const harnesses = [];

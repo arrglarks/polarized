@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the Linux jobs of .github/workflows/ci.yml on this machine, in the
-# same order: the `check` job, then the `end-to-end` job.
+# same order: the `check` job, then the `end-to-end` jobs' tests in one go.
 #
 #   scripts/ci.sh            both jobs
 #   scripts/ci.sh --no-e2e   the check job only
@@ -45,6 +45,7 @@ start=$SECONDS
 step "npm ci (ui)";            npm ci --prefix crates/app/ui
 step "svelte-check";           npm --prefix crates/app/ui run check
 step "UI tests";               npm --prefix crates/app/ui test
+step "Script tests";           node --test scripts/flaky-tests.test.mjs
 step "cargo fmt";              cargo fmt --all --check
 step "cargo clippy";           cargo clippy --workspace --all-targets -- -D warnings
 # Includes polarized-app's `bindings` test, which fails when the committed
