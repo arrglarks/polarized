@@ -71,6 +71,7 @@ pub async fn open(
         eve,
         recheck,
         releases: _,
+        zkillboard: _,
     } = config;
     let poller = Arc::new(Poller::new(eve.esi.clone()));
     let (services, slot) = EsiGate::new(&eve.sso, poller, *recheck);

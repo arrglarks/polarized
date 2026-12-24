@@ -17,6 +17,7 @@
     commands,
     events,
     type EveScoutState,
+    type Kills,
     type MapView,
     type Presence,
   } from "./bindings";
@@ -31,6 +32,7 @@
     keepMeasured,
     withCharacters,
     withImports,
+    withKills,
     withOutline,
     withRemoval,
     type MapEdge,
@@ -40,10 +42,12 @@
     type UnknownNode,
     unknownNodeId,
   } from "./flow";
-  import { folded, unfoldedHubs } from "./folding";
+  import { cardOf, folded, unfoldedHubs } from "./folding";
   import { centreTarget } from "./follow";
   import GroupCard from "./GroupCard.svelte";
   import GroupPathLine from "./GroupPath.svelte";
+  import { killsBySystem, warningsOf } from "./kills";
+  import KillWarnings from "./KillWarnings.svelte";
   import { unknownKey } from "./layout";
   import { setOpenConnection } from "./openConnection";
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
@@ -138,6 +142,27 @@
     );
   }
 
+  let centreButton = $state<CentreButton>();
+
+  /**
+   * Centres the map on `system`'s card, or the one it is folded into, and
+   * rings that. The selected system stays, as pastes go to it (spec #382
+   * §8.4).
+   */
+  function centreOnSystem(system: number) {
+    const id = cardOf(fold, system);
+    if (id === null) return;
+    centreButton?.centreOn(id);
+    cardElement(id)?.animate(
+      [
+        { boxShadow: "0 0 0 3px var(--danger)", borderRadius: "8px" },
+        { boxShadow: "0 0 0 14px transparent", borderRadius: "14px" },
+      ],
+      // Once the pan is nearly there.
+      { duration: 900, iterations: 2, delay: 250 },
+    );
+  }
+
   // One local 1 s tick drives every countdown on the map.
   onMount(useClock);
 
@@ -199,6 +224,12 @@
     ),
   );
 
+  // zKillboard's recent kills in the systems the map draws.
+  let kills = $state.raw<Kills | null>(null);
+  onMount(() => subscribe(events.kills, commands.getKills, (v) => (kills = v), onError));
+  const systemKills = $derived(killsBySystem(kills, view.map_id));
+  const killWarnings = $derived(warningsOf(kills, view.map_id));
+
   // The connection and far system a hovered signature row outlines.
   let outline = $state<Outline | null>(null);
   // A row that goes with its panel takes its outline along: a removed
@@ -254,7 +285,8 @@
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
       const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
-      nodes = keepMeasured(withCharacters(marked.nodes, placed.onCards), nodes);
+      const placedNodes = withCharacters(marked.nodes, placed.onCards);
+      nodes = keepMeasured(withKills(placedNodes, systemKills), nodes);
       edges = marked.edges;
       laidDirection = direction;
     });
@@ -275,6 +307,14 @@
     const onCards = placed.onCards;
     untrack(() => {
       nodes = withCharacters(nodes, onCards);
+    });
+  });
+
+  // So do kills.
+  $effect(() => {
+    const bySystem = systemKills;
+    untrack(() => {
+      nodes = withKills(nodes, bySystem);
     });
   });
 
@@ -497,8 +537,8 @@
   >
     <!-- Over the map area, beside the panel and never over it, with nothing
          over anything else. The stack is one column in the corner picked in
-         Settings (#447): the signature prompts, the notices, then the undo
-         toast nearest the corner (spec #316 §1.8, §14.4), so in a top corner
+         Settings (#447): the signature prompts, the kill warnings, the
+         notices, then the undo toast nearest the corner (spec #316 §1.8, §14.4), so in a top corner
          it runs upwards. -->
     <div
       class="over-map {corner} controls-{controlsCorner}"
@@ -507,6 +547,7 @@
     >
       <div class="stack">
         <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
+        <KillWarnings warnings={killWarnings} onCentre={centreOnSystem} {onError} />
         <Notices />
         <UndoToast mapId={view.map_id} {onError} />
       </div>
@@ -556,7 +597,10 @@
         >
           <Background gap={24} />
           <Controls showLock={false} fitViewOptions={FIT_VIEW} position={controlsCorner}>
-            <CentreButton target={centreTarget(view.followed, nodes)} />
+            <CentreButton
+              target={centreTarget(view.followed, nodes)}
+              bind:this={centreButton}
+            />
           </Controls>
         </SvelteFlow>
       {/key}
@@ -618,6 +662,7 @@
       <SystemPanel
         mapId={view.map_id}
         {card}
+        kills={systemKills.get(card.id)}
         mayEditHomes={view.may_edit_homes}
         onClose={() => openPanel.close()}
         {onError}
@@ -866,10 +911,10 @@
     pointer-events: auto;
   }
 
-  /* The same gap between whichever of them show. Two children are always
+  /* The same gap between whichever of them show. Three children are always
      there: the notices' list, kept while empty so its live region is
-     ready, takes no gap then; the undo toast's live region is absolutely
-     positioned, so it takes none either. */
+     ready, takes no gap then; the live regions of the kill warnings and
+     the undo toast are absolutely positioned, so they take none either. */
   .stack > :global(*:not(:first-child):not(:empty)) {
     margin-top: 0.5rem;
   }
@@ -969,9 +1014,13 @@
     opacity: 0.3;
   }
 
-  .canvas :global(.svelte-flow__node.import-only:not(.selected):not(.near-selected)),
-  .canvas :global(.svelte-flow__node-deadEnds:not(.near-selected)) {
+  .canvas :global(.svelte-flow__node.import-only:not(.selected):not(.near-selected)) {
     opacity: 0.45;
+  }
+
+  /* Its card dims itself, all but its kills (spec #382 §7.2). */
+  .canvas :global(.svelte-flow__node-deadEnds:not(.near-selected):not(:hover)) {
+    --dim: 0.45;
   }
 
   .canvas :global(.svelte-flow__edge-deadEnds:not(.near-selected)) {
@@ -981,8 +1030,7 @@
   .canvas :global(.svelte-flow__edge.imported:hover),
   .canvas :global(.svelte-flow__edge.imported:has(.lit)),
   .canvas :global(.connection-label.imported:hover),
-  .canvas :global(.svelte-flow__node.import-only:hover),
-  .canvas :global(.svelte-flow__node-deadEnds:hover) {
+  .canvas :global(.svelte-flow__node.import-only:hover) {
     opacity: 1;
   }
 

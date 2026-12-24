@@ -159,6 +159,7 @@
       <div class="settings">
         <SettingsMenu
           updateCheck={installation.updates.check}
+          kills={installation.kills}
           onError={failed}
           onOpenAbout={(from) => openDialog("about", from)}
         />

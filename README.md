@@ -39,11 +39,11 @@ Download `Polarized_<version>_x64-setup.exe` from the latest release and run it.
 
 - [Rust](https://rustup.rs/) 1.92 or newer.
 - [Node.js](https://nodejs.org/) with npm (CI uses Node 24).
-- Tauri's system dependencies for your platform ([details](https://v2.tauri.app/start/prerequisites/)):
+- Tauri's system dependencies for your platform ([details](https://v2.tauri.app/start/prerequisites/)), and on Linux ALSA's (`libasound2-dev`):
   - **Linux (Debian/Ubuntu):**
     ```sh
     sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev
     ```
   - **macOS:** the Xcode Command Line Tools (`xcode-select --install`).
   - **Windows:** the Microsoft C++ Build Tools ("Desktop development with C++") and WebView2, which Windows 10 (1803 and later) and Windows 11 already include.
@@ -66,6 +66,8 @@ The build creates installers for your platform under `target/release/bundle/`: `
 - Logging in a character opens EVE SSO in your default browser, which then redirects to `http://localhost:52746/callback`. No other program can be using port 52746 during a login.
 - On Linux, logins are kept in the Secret Service, so a provider such as GNOME Keyring, KWallet, or KeePassXC (with Secret Service integration enabled) has to be running and unlocked. Desktops like GNOME and KDE start one; tiling window managers such as Hyprland, Sway and i3 usually don't. To check for one, run `busctl --user list | grep org.freedesktop.secrets`. If nothing is listed, logging in fails and the character isn't logged in. Start a provider, then log in again; you don't need to restart Polarized.
 - Polarized asks GitHub shortly after it starts, and then once a day, whether a new version is out, and shows a message with a link to it. It doesn't download anything. The request goes straight to GitHub, not over Tor, so GitHub sees your IP address and the version you run, and nothing about your maps or characters. To switch it off, untick **Check for new versions** in Settings.
+- Polarized shows the recent kills on your maps' systems, from [zKillboard](https://zkillboard.com). Members of a map pass them on to each other. When no other member of one of your maps is reading zKillboard's public feed of kills, Polarized reads the feed itself, starting with the last 3 hours. It doesn't for a gated map while you have no character switched on for it. It holds the kills in memory only. The requests go straight to zKillboard, not over Tor, so zKillboard sees your IP address and the version you run. They are the same whatever is on your maps, so they say nothing about your maps or characters. To switch it off, set **Kills from zKillboard** to **Off** in Settings: Polarized then never contacts zKillboard and shows no kills, but still passes on the ones other members send.
+- A kill near one of your online characters gives a warning: a notice on the map, a short sound and, while you are in another window, a desktop notification. macOS asks whether Polarized may send notifications when it has the first one; if you refuse, the notice and the sound still work. To switch off the sound or the notification, untick it under **Warn with** in Settings. On Linux the sound goes through ALSA, so with PipeWire or PulseAudio their ALSA plugin has to be installed (`pipewire-alsa` or `libasound2-plugins` on Debian and Ubuntu), as it is on most desktops.
 - To use your own EVE developer application instead of Polarized's registered one, set `POLARIZED_SSO_CLIENT_ID` when you build or run the app. The application needs the callback URL above and the location scopes.
 
 ## Running an always-on member
@@ -106,6 +108,8 @@ journalctl -u polarized-headless -f
 The log shows Tor's bootstrap progress, each peer's state changes, syncs, and peers that refuse to sync, with the reason. On gated maps it also shows each gate token sent to peers, peers refused or dropped with why, and the box's own character switched off when a new ACL, or a re-check of the access policy, takes it off a map. On SIGTERM (`systemctl stop`) it compacts every map and says goodbye to its peers within about 5 seconds.
 
 It also asks GitHub once a day whether a new version is out, and logs a warning with a link when there is one. As in the app, the request doesn't go over Tor, so GitHub sees the box's IP address and the version it runs. To switch it off, add `--no-update-check` to `run` in the unit's `ExecStart=`.
+
+It shares kills like any other member. When no other member of one of its maps is reading [zKillboard](https://zkillboard.com)'s public feed of kills, it reads the feed itself, starting with the last 3 hours. It holds the recent kills in memory only and passes them on, so members who come online later get them at once. It never warns about a kill. The requests go straight to zKillboard, not over Tor, so zKillboard sees the box's IP address and the version it runs. They are the same whatever is on the maps, so they say nothing about the maps or characters. To switch it off, add `--no-kill-feed` to `run` in the unit's `ExecStart=`: the box then never contacts zKillboard, but still passes on the kills other members send.
 
 ### Join maps and make invites
 
@@ -156,7 +160,7 @@ Use a character in a corporation or alliance the map allows, and ask a manager t
 
 ## Crate layout
 
-The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-scout`, `releases`, `app` and `headless` exist so far.
+The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-scout`, `zkillboard`, `releases`, `app` and `headless` exist so far.
 
 | Crate | Milestone | Owns | Depends on |
 |---|---|---|---|
@@ -167,9 +171,10 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `runtime` | M1 | An `Installation` with one `Member` actor per map (ADR 0007). | `core`, `store`, `net` |
 | `esi` | M1 | SSO, tokens, location polling. | — |
 | `gate` | M3 | The runtime's gate services over ESI and EVE SSO (ADR 0014), shared by `app` and `headless`. | `runtime`, `esi` |
-| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `releases`, `sde` |
+| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `zkillboard`, `releases`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
-| `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `releases`, `esi` |
+| `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `zkillboard`, `releases`, `esi` |
+| `zkillboard` | M3 | Reading the kills in zKillboard's feed, within its limits, shared by `app` and `headless`. | `core`, `esi`, `runtime` |
 | `releases` | M3 | The check for new versions on GitHub, shared by `app` and `headless`. | `esi` |
 
 ## License
@@ -184,7 +189,7 @@ To regenerate `crates/sde/data/static.tsv`, run `cargo run --release -p polarize
 
 ## Development
 
-On Linux, install [Tauri's system libraries](https://v2.tauri.app/start/prerequisites/#linux) first (`libwebkit2gtk-4.1-dev` and friends). The UI needs Node and npm.
+On Linux, install [Tauri's system libraries](https://v2.tauri.app/start/prerequisites/#linux) first (`libwebkit2gtk-4.1-dev` and friends) and `libasound2-dev`. The UI needs Node and npm.
 
 ```sh
 npm ci --prefix crates/app/ui

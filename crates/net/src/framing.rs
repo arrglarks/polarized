@@ -1,4 +1,4 @@
-//! Framing of peer messages after `Accept` (`proto_version` 4 to 6).
+//! Framing of peer messages after `Accept` (`proto_version` 7 to 9).
 //!
 //! Each frame is a big-endian `u32` body length, then the body: a postcard
 //! encoded [`PeerMsg`]. Every incoming frame is untrusted (security invariant
@@ -10,7 +10,7 @@
 use std::fmt;
 use std::io;
 
-use polarized_core::SystemId;
+use polarized_core::{Kill, SystemId};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -34,6 +34,11 @@ const MAX_GATE_FORGET_FRAME: usize = 1 + 10;
 
 /// The largest frame body carrying a [`PeerMsg::GateDrop`].
 const MAX_GATE_DROP_FRAME: usize = 16;
+/// The largest frame body carrying a [`PeerMsg::Kills`]. A kill takes 23
+/// bytes or so and 37 at most, so [`MAX_KILLS_PER_MESSAGE`] always fit.
+pub const MAX_KILLS_FRAME: usize = 8 * 1024;
+/// How many kills a [`PeerMsg::Kills`] holds at most.
+pub const MAX_KILLS_PER_MESSAGE: usize = 200;
 
 const TAG_SYNC: u8 = 0;
 const TAG_PRESENCE: u8 = 1;
@@ -41,6 +46,7 @@ const TAG_GATE_DROP: u8 = 2;
 const TAG_GATE_TOKEN: u8 = 3;
 const TAG_GATE_FORGET: u8 = 4;
 const TAG_ROLES: u8 = 5;
+const TAG_KILLS: u8 = 6;
 
 /// A message between two members after the handshake.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,6 +70,22 @@ pub enum PeerMsg {
     /// bytes, sent when they change. At most
     /// [`MAX_ROLES_FRAME`](crate::MAX_ROLES_FRAME) encoded.
     Roles { entries: Vec<Vec<u8>> },
+    /// Kills from zKillboard, and how far its feed has been read (ADR 0019,
+    /// ADR 0020). At most [`MAX_KILLS_PER_MESSAGE`] and [`MAX_KILLS_FRAME`]
+    /// encoded. Rate limiting is the caller's job.
+    Kills(KillNews),
+}
+
+/// What one member passes on to another of zKillboard's feed (ADR 0019).
+/// None of it is checked: any member can make it up.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KillNews {
+    /// Kills the sender hasn't sent or got from the receiver yet. Empty when
+    /// only the number is news.
+    pub kills: Vec<Kill>,
+    /// The highest number of the feed the sender knows has been read, if it
+    /// is news. The kills read up to it are in this message or came before.
+    pub number: Option<u64>,
 }
 
 /// All the characters a member has switched on for the map (Decide:
@@ -129,7 +151,8 @@ pub enum FrameError {
     TooLarge { len: usize, max: usize },
     /// A message type this version doesn't know.
     UnknownType,
-    /// The body doesn't decode to exactly one message.
+    /// The body doesn't decode to exactly one message, or has more kills
+    /// than [`MAX_KILLS_PER_MESSAGE`].
     Malformed,
 }
 
@@ -170,7 +193,22 @@ fn max_for(tag: u8) -> Option<usize> {
         TAG_GATE_TOKEN => Some(MAX_GATE_TOKEN_FRAME),
         TAG_GATE_FORGET => Some(MAX_GATE_FORGET_FRAME),
         TAG_ROLES => Some(MAX_ROLES_FRAME),
+        TAG_KILLS => Some(MAX_KILLS_FRAME),
         _ => None,
+    }
+}
+
+/// Checks what `msg`'s frame size alone doesn't.
+fn check(msg: &PeerMsg) -> Result<(), FrameError> {
+    match msg {
+        PeerMsg::Sync(bytes) if bytes.len() > MAX_SYNC_BYTES => Err(FrameError::TooLarge {
+            len: bytes.len(),
+            max: MAX_SYNC_BYTES,
+        }),
+        PeerMsg::Kills(news) if news.kills.len() > MAX_KILLS_PER_MESSAGE => {
+            Err(FrameError::Malformed)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -181,14 +219,7 @@ pub async fn write_msg<W>(w: &mut W, msg: &PeerMsg) -> Result<(), FrameError>
 where
     W: AsyncWrite + Unpin + ?Sized,
 {
-    if let PeerMsg::Sync(bytes) = msg
-        && bytes.len() > MAX_SYNC_BYTES
-    {
-        return Err(FrameError::TooLarge {
-            len: bytes.len(),
-            max: MAX_SYNC_BYTES,
-        });
-    }
+    check(msg)?;
     let body = postcard::to_allocvec(msg).map_err(|_| FrameError::Malformed)?;
     let max = max_for(body[0]).expect("own message types are known");
     if body.len() > max {
@@ -243,14 +274,7 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
                 let msg = decode_exact::<PeerMsg>(&self.buf[4..4 + len]);
                 self.buf.drain(..4 + len);
                 let msg = msg?;
-                if let PeerMsg::Sync(bytes) = &msg
-                    && bytes.len() > MAX_SYNC_BYTES
-                {
-                    return Err(FrameError::TooLarge {
-                        len: bytes.len(),
-                        max: MAX_SYNC_BYTES,
-                    });
-                }
+                check(&msg)?;
                 return Ok(msg);
             }
             self.buf.reserve(8 * 1024);

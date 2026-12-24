@@ -63,6 +63,69 @@ pub struct Installation {
     pub eve_scout: EveScoutFeed,
     /// The check for new versions of Polarized (#474).
     pub updates: Updates,
+    /// What this installation does with zKillboard's kills. The kills
+    /// themselves are in the [`Kills`] topic.
+    pub kills: KillSettings,
+}
+
+/// The settings for zKillboard's kills, in the [`Installation`] topic
+/// (spec #382 §9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Type)]
+pub struct KillSettings {
+    /// What the user chose, or the default until they do.
+    pub choice: KillsChoice,
+    /// The warning range: the most jumps away from a character a kill can
+    /// be and still give a kill warning, from 0, its own system, to 10. As
+    /// chosen, or the default, also while `choice` never warns.
+    pub warning_range: u32,
+    /// The widest warning range there can be.
+    pub max_warning_range: u32,
+    /// Whether a kill warning that alerts plays a sound, if `choice` warns
+    /// at all.
+    pub sound: bool,
+    /// Whether one also sends a desktop notification while Polarized's
+    /// window isn't focused.
+    pub desktop_notification: bool,
+}
+
+/// What this installation does with zKillboard's kills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum KillsChoice {
+    /// It never contacts zKillboard and shows none. It still passes on what
+    /// other members send.
+    Off,
+    /// It shows them on the map, and never warns.
+    Show,
+    /// It shows them, and warns of a kill near a character.
+    ShowAndWarn,
+}
+
+/// What it is until the user chooses, which the settings decide.
+impl Default for KillsChoice {
+    fn default() -> Self {
+        polarized_runtime::KillsChoice::default().into()
+    }
+}
+
+impl From<polarized_runtime::KillsChoice> for KillsChoice {
+    fn from(choice: polarized_runtime::KillsChoice) -> Self {
+        use polarized_runtime::KillsChoice as Runtime;
+        match choice {
+            Runtime::Off => Self::Off,
+            Runtime::Show => Self::Show,
+            Runtime::ShowAndWarn => Self::ShowAndWarn,
+        }
+    }
+}
+
+impl From<KillsChoice> for polarized_runtime::KillsChoice {
+    fn from(choice: KillsChoice) -> Self {
+        match choice {
+            KillsChoice::Off => Self::Off,
+            KillsChoice::Show => Self::Show,
+            KillsChoice::ShowAndWarn => Self::ShowAndWarn,
+        }
+    }
 }
 
 /// The check for new versions of Polarized, in the [`Installation`] topic.
@@ -128,7 +191,7 @@ pub enum EveScoutState {
     },
 }
 
-/// Why a fetch of EVE-Scout's feed failed.
+/// Why a request to EVE-Scout or zKillboard failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum FeedFailure {
@@ -154,6 +217,18 @@ impl From<polarized_eve_scout::PollFailure> for FeedFailure {
             PollFailure::Status(code) => Self::Status { code },
             PollFailure::Junk => Self::Junk,
             PollFailure::Empty => Self::Empty,
+        }
+    }
+}
+
+impl From<polarized_zkillboard::Failure> for FeedFailure {
+    fn from(failure: polarized_zkillboard::Failure) -> Self {
+        use polarized_zkillboard::Failure;
+        match failure {
+            Failure::TimedOut => Self::TimedOut,
+            Failure::Unreachable => Self::Unreachable,
+            Failure::Blocked(code) | Failure::Status(code) => Self::Status { code },
+            Failure::Junk => Self::Junk,
         }
     }
 }
@@ -886,6 +961,21 @@ impl From<std::time::SystemTime> for UtcMillis {
 #[specta(transparent = false, type = u32)]
 pub struct Kilograms(pub u64);
 
+/// The game's ID for a kill. A `number` in TypeScript, like
+/// [`CharacterId`].
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(transparent)]
+#[specta(transparent = false, type = u32)]
+pub struct KillmailId(pub u64);
+
+/// A value in whole ISK. A `number` in TypeScript, like [`UtcMillis`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Type)]
+#[serde(transparent)]
+#[specta(transparent = false, type = u32)]
+pub struct Isk(pub u64);
+
 /// Topic `characters`: every character logged in on this installation,
 /// ordered by name (ignoring case), with its switch for each map.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
@@ -1043,6 +1133,155 @@ pub struct Presence {
     /// peer's that runs an older version). Each once, ordered by name,
     /// ignoring case.
     pub offline: Vec<OfflineCharacter>,
+}
+
+/// Topic `kills`: zKillboard's recent kills on the active map (ADR 0019).
+/// Apart from [`ActiveMapView`], so that a kill never lays the map out
+/// again. It gives when kills happened, never how old they are: the UI works
+/// that out against its own clock. A kill leaves the topic once it isn't
+/// recent any more. Changes are combined as for [`ActiveMapView`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct Kills {
+    /// The map this is for (the active map), or `null` when there is none.
+    pub map_id: Option<UiMapId>,
+    /// Where the map's kills come from, for the Network menu.
+    pub feed: KillFeed,
+    /// The systems the map view draws that had recent kills, ordered by ID.
+    /// Those folded into a group are here too, each by itself.
+    pub systems: Vec<SystemKills>,
+    /// The kill warnings whose notices show now, the nearest first: at most
+    /// one per system. State rather than a [`Notice`], as it changes while
+    /// characters move and kills come in.
+    pub warnings: Vec<KillWarning>,
+}
+
+/// One system's kill warning, in the [`Kills`] topic: kills near an online
+/// character of this installation, at most 15 minutes old and not only by
+/// NPCs (spec #382 §8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KillWarning {
+    /// As in [`SystemCard::id`].
+    pub system_id: u32,
+    pub system_name: String,
+    /// As in [`SystemCard::class`].
+    pub class: Option<String>,
+    /// How far the nearest character is: 0 in the system itself.
+    pub jumps: u32,
+    /// The nearest character's name.
+    pub character: String,
+    /// How many kills warn: at least 1.
+    pub count: u32,
+    /// The latest of them.
+    pub latest: KillLine,
+}
+
+/// How the active map gets its kills from zKillboard's feed, in the
+/// [`Kills`] topic, and whether the Network menu shows that as a danger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KillFeed {
+    pub state: KillFeedState,
+    /// No kills are coming in, and it takes more than waiting a moment.
+    pub danger: bool,
+}
+
+/// To add a state: say here whether it is a danger, and give it its words in
+/// `ui/src/lib/zkillboard.ts`.
+impl From<KillFeedState> for KillFeed {
+    fn from(state: KillFeedState) -> Self {
+        use KillFeedState::*;
+        let danger = match state {
+            NoMap
+            | Paused
+            | FromAnotherMember { .. }
+            | NoNews { .. }
+            | CatchingUp { .. }
+            | Reading { .. }
+            | Off => false,
+            NotReached { .. } | Blocked { .. } => true,
+        };
+        Self { state, danger }
+    }
+}
+
+/// The state in [`KillFeed`]. `latest_at` is when the latest recent kill the
+/// map holds happened, on the map or not, or `null` if it holds none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum KillFeedState {
+    /// There is no map, so nothing is read.
+    NoMap,
+    /// The map is gated and no character is switched on for it, so it gets
+    /// no kills.
+    Paused,
+    /// Another member of the map reads the feed and sends the kills.
+    FromAnotherMember { latest_at: Option<UtcMillis> },
+    /// No other member sends any, and this installation waits a little
+    /// before it reads the feed itself.
+    NoNews {
+        /// When another member last sent some, or `null` if none has since
+        /// this installation started, or since a character was switched on in
+        /// a gated map that had none.
+        since: Option<UtcMillis>,
+        /// When this installation starts reading, if nobody else does.
+        reads_at: UtcMillis,
+    },
+    /// This installation reads files from a while ago. The latest kill isn't
+    /// given: with every file read there is a later one.
+    CatchingUp {
+        /// How far behind it is, in minutes, or `null` while it doesn't know
+        /// yet.
+        minutes_to_go: Option<u32>,
+    },
+    /// This installation reads the feed as kills come in.
+    Reading { latest_at: Option<UtcMillis> },
+    /// This installation's last request failed, and no other member sends
+    /// kills.
+    NotReached {
+        latest_at: Option<UtcMillis>,
+        failure: FeedFailure,
+        retry_at: UtcMillis,
+    },
+    /// zKillboard refuses this installation's requests: it makes none before
+    /// `until`. No other member sends kills either.
+    Blocked {
+        latest_at: Option<UtcMillis>,
+        until: UtcMillis,
+        /// Whether zKillboard asked for this wait. If not, it is Polarized's
+        /// own choice.
+        asked: bool,
+    },
+    /// Kills are switched off on this installation
+    /// ([`KillsChoice::Off`]).
+    Off,
+}
+
+/// One system's recent kills, in the [`Kills`] topic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SystemKills {
+    /// As in [`SystemCard::id`].
+    pub system_id: u32,
+    /// How many: at least 1.
+    pub count: u32,
+    /// When the latest one happened.
+    pub latest_at: UtcMillis,
+    /// The newest ones, at most 10, the latest first.
+    pub newest: Vec<KillLine>,
+}
+
+/// One kill in a system's list, in the [`Kills`] topic. It names no pilot,
+/// corporation or alliance (ADR 0019).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KillLine {
+    pub killmail_id: KillmailId,
+    /// What was destroyed, such as `Rifter` or `Astrahus`, `null` if static
+    /// data doesn't know the type.
+    pub type_name: Option<String>,
+    /// Whether only NPCs did it.
+    pub npc_only: bool,
+    /// zKillboard's value of it, `null` if it gave none.
+    pub isk: Option<Isk>,
+    /// When it happened, which can be long before it arrived.
+    pub killed_at: UtcMillis,
 }
 
 /// A character of the active map that isn't online.

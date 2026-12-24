@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use polarized_core::{
     AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
-    EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, ImportPlan, LedTo, Listings,
+    EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, ImportPlan, Kill, LedTo, Listings,
     MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope, PeerSyncState,
     Removal, Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup,
     SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses,
@@ -15,8 +15,8 @@ use polarized_core::{
     parse_scan, should_map_jump, signature_cascade,
 };
 use polarized_net::{
-    CharacterPresence, GateReason, Invite, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES, MapSecret,
-    OnionAddr, PeerVersion, Refusal,
+    CharacterPresence, GateReason, Invite, KillNews, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES,
+    MapSecret, OnionAddr, PeerVersion, Refusal,
 };
 use polarized_store::{GateDrops, MapFiles, MapRecord, PresenceShown, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -25,6 +25,8 @@ use tokio::time::Instant;
 use crate::affiliation::{AffiliationLookup, Checked};
 use crate::dropped::DroppedPeer;
 use crate::gate::{GateServices, MapGate};
+use crate::kill_sharing::PeerHas;
+use crate::kills::{Kills, OwnKills};
 use crate::pace::{Pace, sleep_until};
 use crate::presence::{PeerCharacter, as_shown, tidy};
 use crate::roles::RolesShared;
@@ -231,6 +233,11 @@ struct NetShared {
     own_presence: watch::Sender<Vec<CharacterPresence>>,
     /// The peers' presence, kept by the network task.
     peer_presence: watch::Sender<Vec<PeerCharacter>>,
+    /// The map's recent kills (see [`crate::kills`]).
+    kills: watch::Sender<Kills>,
+    /// What the installation read itself. Locked before `switches` and
+    /// `kills`.
+    own_kills: Arc<Mutex<OwnKills>>,
     /// Ticks each time a switch is written, for the network task.
     switched: watch::Sender<()>,
     /// In a gated map, the known peers dropped or refused `NotAllowed` on
@@ -629,6 +636,99 @@ impl Member {
         self.net.peer_presence.subscribe()
     }
 
+    /// The map's recent kills, wherever in New Eden they happened: those
+    /// this installation read from zKillboard and those the map's other
+    /// members sent. In memory only: they never reach the map or the disk.
+    /// Marked changed only when they, or the number they were read up to,
+    /// changed.
+    pub fn kills(&self) -> watch::Receiver<Kills> {
+        self.net.kills.subscribe()
+    }
+
+    /// Takes in what this installation read itself, as [`Kills::read`] does.
+    pub(crate) fn kills_read(&self, kill: Option<Kill>, number: u64, after: Option<u64>) {
+        self.net
+            .kills
+            .send_if_modified(|kills| kills.read(kill, number, after));
+    }
+
+    /// Drops `number`, heard in this map, as it has no file. Says whether it
+    /// was the highest heard.
+    pub(crate) fn drop_kill_number(&self, number: u64) -> bool {
+        self.net
+            .kills
+            .send_if_modified(|kills| kills.drop_number(number))
+    }
+
+    /// Takes in all this installation has read itself, unless this member is
+    /// disconnected. For a map just created or joined.
+    pub(crate) fn take_own_kills(&self) {
+        let own = lock(&self.net.own_kills);
+        if !self.is_disconnected() {
+            self.net
+                .kills
+                .send_if_modified(|kills| kills.read_all(&own));
+        }
+    }
+
+    /// Puts `switches`, as just written, in place. With a character on
+    /// again, the map gets the kills this installation has read itself, and
+    /// all it reads from then on.
+    fn put_switches(&self, switches: Switches) {
+        let own = lock(&self.net.own_kills);
+        let disconnected = self.is_disconnected();
+        *self.lock_switches() = switches;
+        if disconnected && !self.is_disconnected() {
+            self.net
+                .kills
+                .send_if_modified(|kills| kills.reconnect(&own));
+        }
+    }
+
+    /// Takes in what a peer of this map sent, which goes on to the others.
+    /// The number goes with it only if the map has all the kills up to it.
+    pub(crate) fn kills_heard(&self, news: &KillNews, peer_has: &PeerHas) {
+        let now = self.now_for_kills();
+        self.net.kills.send_if_modified(|kills| {
+            let counts = peer_has.number_counts(news, kills, now);
+            let changed = kills.hear(news, counts, now);
+            peer_has.sent_us(news, kills);
+            changed
+        });
+    }
+
+    /// Drops what a peer of this map sent, as it came too fast.
+    pub(crate) fn drop_kills_heard(&self, news: &KillNews, peer_has: &PeerHas) {
+        let now = self.now_for_kills();
+        self.net.kills.send_if_modified(|kills| {
+            peer_has.dropped(news, kills, now);
+            false
+        });
+    }
+
+    /// This installation found that zKillboard's feed goes no further than
+    /// `number`, as [`Kills::read_to_end`] says.
+    pub(crate) fn feed_ends(&self, number: u64, losses: u64) {
+        self.net.kills.send_if_modified(|kills| {
+            kills.read_to_end(number, losses);
+            false
+        });
+    }
+
+    /// The time now, as this installation's clock has it.
+    fn now_for_kills(&self) -> Timestamp {
+        #[cfg(feature = "fixtures")]
+        return Timestamp(now().0 + lock(&self.net.own_kills).clock_ahead);
+        #[cfg(not(feature = "fixtures"))]
+        now()
+    }
+
+    /// Leaves out the kills that aren't recent at `at`, as
+    /// [`Kills::age_out`] does.
+    pub(crate) fn age_out_kills(&self, at: Timestamp) {
+        self.net.kills.send_if_modified(|kills| kills.age_out(at));
+    }
+
     /// Whether `character_id`'s jumps are auto-mapped into this map (and, in
     /// M2, its presence shared with the map's peers). A character is on
     /// only where it was switched on (or, for maps created before switches
@@ -652,6 +752,14 @@ impl Member {
             .filter(|(_, on)| **on)
             .map(|(id, _)| *id)
             .collect()
+    }
+
+    /// Whether this is a gated map with no character switched on for it, so
+    /// that this member is disconnected from its peers (ADR 0014) and takes
+    /// no kills (ADR 0020). Only the switches count: whether a character
+    /// still passes isn't checked here.
+    pub fn is_disconnected(&self) -> bool {
+        self.net.gate.is_some() && self.switched_on().is_empty()
     }
 
     /// Switches `character_id` on or off for this map. The switch is in
@@ -761,11 +869,11 @@ impl Member {
         T: Send + 'static,
         E: From<MemberError> + Send + 'static,
     {
-        let switches = self.switches.clone();
+        let member = self.clone();
         let written = self
             .with_files(move |files| {
                 let written = write(files)?;
-                *switches.lock().unwrap_or_else(|e| e.into_inner()) = Switches::of(files.record());
+                member.put_switches(Switches::of(files.record()));
                 Ok::<_, E>(written)
             })
             .await??;
@@ -1844,6 +1952,7 @@ pub(crate) fn spawn(
     doc: MapDocument,
     files: MapFiles,
     services: &Arc<dyn GateServices>,
+    own_kills: Arc<Mutex<OwnKills>>,
 ) -> (Member, tokio::task::JoinHandle<Result<(), StoreError>>) {
     let (commands, rx) = mpsc::channel(COMMAND_QUEUE);
     let (status, _) = broadcast::channel(STATUS_QUEUE);
@@ -1869,6 +1978,8 @@ pub(crate) fn spawn(
         own_presence_in_full: Mutex::default(),
         own_presence: watch::Sender::new(Vec::new()),
         peer_presence: watch::Sender::new(Vec::new()),
+        kills: watch::Sender::new(Kills::default()),
+        own_kills,
         switched: watch::Sender::new(()),
         gate_drops: Mutex::new(record.gate_drops.clone()),
         gate_characters: Mutex::default(),

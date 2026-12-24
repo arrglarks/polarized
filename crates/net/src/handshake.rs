@@ -79,14 +79,14 @@ use crate::{BoxFuture, FrameError, MAX_GATE_TOKEN_BYTES, MapSecret, OnionAddr};
 /// moves all three on by [`KINDS_OF_MAP`]: `(version - 1) % 3` is the kind
 /// of map (ungated, gated, gated with an owner key) and `(version - 1) / 3`
 /// the generation. Generation 0 (versions 1 to 3) had no presence shown
-/// (#401). Members of different generations refuse each other, and
+/// (#401), and generation 1 (4 to 6) no kill messages (#501). Members of different generations refuse each other, and
 /// [`PeerVersion`] tells which side is older.
-pub const PROTO_VERSION: u32 = 4;
+pub const PROTO_VERSION: u32 = 7;
 /// The protocol version of gated maps (ADR 0014), which go with invite v2.
-pub const GATED_PROTO_VERSION: u32 = 5;
+pub const GATED_PROTO_VERSION: u32 = 8;
 /// The protocol version of gated maps with an owner key (ADR 0018), which
 /// go with invite v3.
-pub const ACL_PROTO_VERSION: u32 = 6;
+pub const ACL_PROTO_VERSION: u32 = 9;
 /// How many kinds of map there are, each with its own protocol version.
 const KINDS_OF_MAP: u32 = 3;
 

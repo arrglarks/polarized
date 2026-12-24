@@ -54,6 +54,15 @@ impl<S: Sink> Shared<S> {
                 {
                     // Only this installation, the jumper's, asks.
                     Ok(Some(mapped)) => {
+                        // A new hole, before the character is seen to have
+                        // moved: it would be off the map for a moment, and
+                        // its kill warnings would come and go. Through one
+                        // already on the map, collapsed or not, nothing was
+                        // written, and reading it again would push the view
+                        // twice.
+                        if !mapped.was_connected {
+                            self.map_changed(&member).await;
+                        }
                         self.ask_after_jump(&member, from, to, timestamp(at), mapped)
                             .await
                     }
@@ -117,21 +126,11 @@ impl<S: Sink> Shared<S> {
 
     /// Shares each map's switched-on characters with its peers (the member
     /// sends only changes).
-    ///
-    /// A character whose login has expired isn't shared: it is never polled
-    /// again, so its last location would read as current for good (#61).
-    /// One with an ESI error still is, since it is polled again soon.
     pub(super) fn share_presence(&self, model: &Model) {
         let list = self.characters.list();
         for member in self.installation.members() {
-            let ours = list
-                .iter()
-                .filter(|c| member.is_switched_on(c.id))
-                .filter(|c| c.status != CharacterStatus::TokenExpired)
-                .filter_map(|c| {
-                    let Heard { presence, .. } = model.heard.get(&c.id)?;
-                    Some(shared_presence(c.id, &c.name, presence))
-                })
+            let ours = current_presence(&list, model, &member)
+                .map(|(c, presence)| shared_presence(c.id, &c.name, presence))
                 .collect();
             member.set_presence(ours);
         }
@@ -190,7 +189,7 @@ impl<S: Sink> Shared<S> {
                         .map(|s| map_view::system_name(SystemId(s))),
                     ship_type_name: presence
                         .ship_type_id
-                        .and_then(|t| Sde::embedded().ship_type_name(t))
+                        .and_then(|t| Sde::embedded().type_name(t))
                         .map(str::to_owned),
                     ship_name: presence.ship_name.clone(),
                     location_hidden: false,
@@ -220,7 +219,7 @@ impl<S: Sink> Shared<S> {
                 system_id: system.map(|s| s.0),
                 system_name: system.map(|s| map_view::system_name(*s)),
                 ship_type_name: ship
-                    .and_then(|s| Sde::embedded().ship_type_name(s.type_id))
+                    .and_then(|s| Sde::embedded().type_name(s.type_id))
                     .map(str::to_owned),
                 ship_name: ship.and_then(|s| s.name.clone()).filter(|n| !n.is_empty()),
                 location_hidden: c.online && c.system == Reported::Hidden,
@@ -335,9 +334,31 @@ impl Model {
     }
 }
 
+/// Those of our characters, `list`, that are switched on for `member`'s map
+/// and whose presence is known and current.
+///
+/// That of a character whose login has expired isn't: it is never polled
+/// again, so its last location would read as current for good (#61). One
+/// with an ESI error is polled again soon.
+pub(super) fn current_presence<'a>(
+    list: &'a [polarized_esi::CharacterState],
+    model: &'a Model,
+    member: &'a Member,
+) -> impl Iterator<
+    Item = (
+        &'a polarized_esi::CharacterState,
+        &'a polarized_esi::Presence,
+    ),
+> {
+    list.iter()
+        .filter(|c| member.is_switched_on(c.id))
+        .filter(|c| c.status != CharacterStatus::TokenExpired)
+        .filter_map(|c| Some((c, &model.heard.get(&c.id)?.presence)))
+}
+
 /// Where each of our online characters switched on for `member`'s map
 /// is, by character ID: the ones whose system is known.
-fn our_systems<'a>(
+pub(super) fn our_systems<'a>(
     model: &'a Model,
     member: &'a Member,
 ) -> impl Iterator<Item = (u64, SystemId)> + 'a {

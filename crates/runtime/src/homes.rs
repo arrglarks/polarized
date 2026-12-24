@@ -213,6 +213,15 @@ impl Member {
         self.edit(move |doc| doc.set_homes(&homes)).await
     }
 
+    /// Test fixture: signs `homes` without copying them into the document, so
+    /// that the snapshots are all that brings them, as when a peer's come
+    /// before its document. Built only with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub async fn sign_homes_alone(&self, homes: Vec<SystemId>) -> Result<(), SignError> {
+        self.sign(|roles, key| Ok(vec![Snapshot::Homes(roles.sign_homes(key, homes)?)]))
+            .await
+    }
+
     /// Test fixture: the homes in the document itself, as a client from
     /// before signed homes sees them. Built only with the `fixtures`
     /// feature.

@@ -9,6 +9,7 @@ import {
   createMap,
   fitView,
   hasClass,
+  offCentre,
   openCharacters,
   searchAndPick,
   switchTo,
@@ -90,16 +91,3 @@ appTest("the centre button pans to the followed character", "centre-on-character
   await browser.pause(500);
   assert.deepEqual(await viewport(browser), centred, "a jump doesn't pan");
 });
-
-/** How far, in px, `systemId`'s card's centre is from the canvas's. */
-function offCentre(browser, systemId) {
-  return browser.execute((id) => {
-    const centre = (el) => {
-      const r = el.getBoundingClientRect();
-      return [r.left + r.width / 2, r.top + r.height / 2];
-    };
-    const [px, py] = centre(document.querySelector(".svelte-flow"));
-    const [nx, ny] = centre(document.querySelector(`.svelte-flow__node[data-id="${id}"]`));
-    return Math.hypot(nx - px, ny - py);
-  }, systemId);
-}

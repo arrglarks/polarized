@@ -38,6 +38,10 @@ polarized-net-arti = { path = "../net-arti" }
 polarized-releases = { path = "../releases" }
 polarized-runtime = { path = "../runtime" }
 polarized-sde = { path = "../sde" }
+polarized-zkillboard = { path = "../zkillboard" }
+# Plays the sound of a kill warning (#508). No decoders: it is a WAV file of
+# our own.
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
 serde = { version = "1", features = ["derive"] }
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 specta-typescript = "=0.0.15"
@@ -48,6 +52,29 @@ tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 tokio = { version = "1", features = ["macros", "rt", "signal", "sync", "time"] }
 url = "2.5"
 
+# Desktop notifications (#508), with each OS's own API: see
+# `src/alerts/system.rs`. These are the versions other dependencies use.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSObject", "NSString", "NSUUID"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+    "std",
+    "bitflags",
+    "block2",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+] }
+
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8"
+
 [dev-dependencies]
 polarized-app = { path = ".", features = ["fixtures"] }
 polarized-core = { path = "../core", features = ["fixtures"] }
@@ -55,5 +82,6 @@ polarized-esi = { path = "../esi", features = ["fake"] }
 polarized-eve-scout = { path = "../eve-scout", features = ["fake"] }
 polarized-net = { path = "../net" }
 polarized-releases = { path = "../releases", features = ["fake"] }
+polarized-zkillboard = { path = "../zkillboard", features = ["fake"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }

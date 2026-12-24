@@ -11,8 +11,10 @@ import type {
   PresenceEntry,
   RemovalPreview,
   SystemCard,
+  SystemKills,
   UnknownSystem,
 } from "./bindings";
+import { totalKills, type CardKills } from "./kills";
 import {
   clearSpot,
   labelBox,
@@ -25,12 +27,15 @@ import {
 import { CARD, layout, unknownKey, type TreeDirection } from "./layout";
 import { isExpired } from "./unknown";
 
-/** A system card, with the characters in it (see `withCharacters`). */
-export type SystemNode = Node<{ card: SystemCard; characters?: PresenceEntry[] }, "system">;
+/** A system card, with the characters in it (see `withCharacters`) and its kills (`withKills`). */
+export type SystemNode = Node<
+  { card: SystemCard; characters?: PresenceEntry[]; kills?: CardKills | null },
+  "system"
+>;
 /** An unknown system's ghost card (#102). */
 export type UnknownNode = Node<{ unknown: UnknownSystem }, "unknown">;
-/** One hub's dead ends folded into a card (spec #131 §12.3). */
-export type GroupNode = Node<{ group: DeadEnds }, "deadEnds">;
+/** One hub's dead ends folded into a card (spec #131 §12.3), with all their kills. */
+export type GroupNode = Node<{ group: DeadEnds; kills?: CardKills | null }, "deadEnds">;
 export type MapNode = SystemNode | UnknownNode | GroupNode;
 
 /**
@@ -438,6 +443,21 @@ export function withCharacters(
       ? { ...n, data: { ...n.data, characters: onCards.get(n.data.card.id) ?? [] } }
       : n,
   );
+}
+
+/**
+ * `nodes` with each system's recent kills on its card, and on a group card
+ * those of all its dead ends. Leaves the layout and ghost cards alone.
+ */
+export function withKills(
+  nodes: MapNode[],
+  bySystem: ReadonlyMap<number, SystemKills>,
+): MapNode[] {
+  return nodes.map((n) => {
+    if (n.type === "unknown") return n;
+    const kills = totalKills(bySystem, systemsOf(n));
+    return { ...n, data: { ...n.data, kills } } as SystemNode | GroupNode;
+  });
 }
 
 /**

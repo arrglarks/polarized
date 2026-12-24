@@ -11,7 +11,8 @@ use crate::args;
 use crate::error::{CommandError, ErrorKind};
 use crate::shell::Shell;
 use crate::topic::{
-    self, CharacterEntry, CharacterId, ConnectionPick, LeadsTo, MapEntry, Size, SystemHit, UiMapId,
+    self, CharacterEntry, CharacterId, ConnectionPick, KillmailId, LeadsTo, MapEntry, Size,
+    SystemHit, UiMapId,
 };
 
 type AppShell<'a> = State<'a, Shell<AppHandle>>;
@@ -153,11 +154,50 @@ pub fn open_eve_scout() -> Result<(), CommandError> {
     open_in_browser(&built_in(polarized_eve_scout::WEBSITE), "EVE-Scout")
 }
 
+/// Opens zKillboard's website in the system's default browser.
+#[tauri::command]
+#[specta::specta]
+pub fn open_zkillboard() -> Result<(), CommandError> {
+    open_in_browser(&built_in(polarized_zkillboard::WEBSITE), "zKillboard")
+}
+
 /// Switches this installation's check for new versions on or off (#474).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_update_check(shell: AppShell<'_>, on: bool) -> Result<(), CommandError> {
     shell.set_update_check(on).await
+}
+
+/// Chooses what this installation does with zKillboard's kills.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_kills(
+    shell: AppShell<'_>,
+    choice: topic::KillsChoice,
+) -> Result<(), CommandError> {
+    shell.set_kills(choice).await
+}
+
+/// Chooses the warning range: the most jumps away from a character a kill
+/// can be and still give a kill warning, from 0 to 10.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_warning_range(shell: AppShell<'_>, jumps: u32) -> Result<(), CommandError> {
+    shell.set_warning_range(jumps).await
+}
+
+/// Switches the sound of a kill warning on or off.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_kill_sound(shell: AppShell<'_>, on: bool) -> Result<(), CommandError> {
+    shell.set_kill_sound(on).await
+}
+
+/// Switches the desktop notification for a kill warning on or off.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_kill_notification(shell: AppShell<'_>, on: bool) -> Result<(), CommandError> {
+    shell.set_kill_notification(on).await
 }
 
 /// Never announces `version` of Polarized, or one before it, again.
@@ -224,6 +264,39 @@ pub fn get_characters(shell: AppShell<'_>) -> topic::Characters {
 #[specta::specta]
 pub fn get_presence(shell: AppShell<'_>) -> topic::Presence {
     shell.get_presence()
+}
+
+/// The `kills` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_kills(shell: AppShell<'_>) -> topic::Kills {
+    shell.get_kills()
+}
+
+/// Takes away the kill warning about `system`: its notice stays away until
+/// the system would alert again (spec #382 §8.5).
+#[tauri::command]
+#[specta::specta]
+pub fn dismiss_kill_warning(shell: AppShell<'_>, system: u32) -> Result<(), CommandError> {
+    shell.dismiss_kill_warning(system)
+}
+
+/// Opens zKillboard's page of the kill `killmail_id` in the system's default
+/// browser. Only for a click, as the request names the kill (spec #382 §7.5).
+#[tauri::command]
+#[specta::specta]
+pub fn open_kill(killmail_id: KillmailId) -> Result<(), CommandError> {
+    let page = polarized_zkillboard::kill_page(polarized_runtime::KillmailId(killmail_id.0));
+    open_in_browser(&page, "The kill")
+}
+
+/// Opens zKillboard's page of the system `system` in the system's default
+/// browser. Only for a click, as the request names the system.
+#[tauri::command]
+#[specta::specta]
+pub fn open_system_kills(system: u32) -> Result<(), CommandError> {
+    let page = polarized_zkillboard::system_page(args::known_system(system)?);
+    open_in_browser(&page, "The system's kills")
 }
 
 /// Logs a character in through EVE SSO in the system browser, and returns it

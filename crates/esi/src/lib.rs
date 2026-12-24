@@ -109,7 +109,8 @@ pub const SCOPES: [&str; 3] = [
 
 /// An HTTP client with Polarized's [`USER_AGENT`] that gives up on a request
 /// after `timeout`: the setup every request to CCP uses, and EVE-Scout's
-/// feed too (`polarized-eve-scout`).
+/// and zKillboard's feeds too (`polarized-eve-scout`,
+/// `polarized-zkillboard`).
 pub fn http_client(timeout: std::time::Duration) -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)

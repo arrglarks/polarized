@@ -22,8 +22,8 @@
 //! `app` depends on `runtime` for everything about maps, never directly on
 //! `store` or `core`'s storage, on `sde` for static data, which it resolves
 //! into the topics (`map_view.rs`) so the UI holds none, on `esi` for
-//! characters, on `eve-scout` for EVE-Scout's feed, and on `releases` for
-//! the check for new versions.
+//! characters, on `eve-scout` for EVE-Scout's feed, on `zkillboard` for
+//! zKillboard's, and on `releases` for the check for new versions.
 //!
 //! # EVE SSO client ID
 //!
@@ -39,23 +39,26 @@ use std::path::{Path, PathBuf};
 use tauri::{Manager, RunEvent, WindowEvent};
 
 mod about;
+mod alerts;
 mod args;
 mod clipboard;
 mod commands;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod error;
+mod kill_warnings;
 mod map_view;
 mod shell;
 pub mod topic;
 
+pub use alerts::{Alerter, DesktopNotification, SystemAlerter};
 pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
 pub use polarized_gate::EsiAffiliations;
 pub use polarized_net_arti::TorStatus;
 pub use shell::{
-    COMBINE_WINDOW, INVITE_TIMEOUT, Login, Network, OpenOptions, POLL_TICK, PRESENCE_INTERVAL,
-    Shell, Sink, UiEvent,
+    ALERT_WINDOW, COMBINE_WINDOW, INVITE_TIMEOUT, Login, Network, OpenOptions, POLL_TICK,
+    PRESENCE_INTERVAL, Shell, Sink, UiEvent,
 };
 
 /// Every command and event the UI can use.
@@ -80,7 +83,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::rename_map,
             commands::set_eve_scout_import,
             commands::open_eve_scout,
+            commands::open_zkillboard,
             commands::set_update_check,
+            commands::set_kills,
+            commands::set_warning_range,
+            commands::set_kill_sound,
+            commands::set_kill_notification,
             commands::dismiss_new_version,
             commands::open_release,
             commands::get_about,
@@ -96,6 +104,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::gate_login_character,
             commands::confirm_shared_characters,
             commands::get_presence,
+            commands::get_kills,
+            commands::dismiss_kill_warning,
+            commands::open_kill,
+            commands::open_system_kills,
             commands::get_active_map_view,
             commands::add_home,
             commands::remove_home,
@@ -156,6 +168,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             topic::Notice,
             topic::ActiveMapView,
             topic::Presence,
+            topic::Kills,
             topic::ActiveMapPeers,
         ])
 }
@@ -181,6 +194,10 @@ struct Setup {
     eve_scout: polarized_eve_scout::EveScoutConfig,
     /// Where to look for new versions.
     releases: polarized_releases::ReleasesConfig,
+    /// Where zKillboard's feed is.
+    zkillboard: polarized_zkillboard::ZkillboardConfig,
+    /// Whether kill warnings make a sound and send desktop notifications.
+    alerts: bool,
 }
 
 /// The OS data directory, the real EVE SSO and ESI, and Tor.
@@ -195,6 +212,8 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         recheck: polarized_runtime::RecheckTiming::Standard,
         eve_scout: polarized_eve_scout::EveScoutConfig::eve_scout(),
         releases: polarized_releases::ReleasesConfig::github(),
+        zkillboard: polarized_zkillboard::ZkillboardConfig::zkillboard(),
+        alerts: true,
     })
 }
 
@@ -216,6 +235,8 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         recheck: overrides.recheck(),
         eve_scout: e2e::eve_scout(),
         releases: overrides.releases(),
+        zkillboard: overrides.zkillboard(),
+        alerts: overrides.alerts,
     })
 }
 
@@ -278,7 +299,7 @@ pub fn run() {
             builder.mount_events(app);
             let os_data_dir = app.path().app_data_dir()?;
             let handle = app.handle().clone();
-            let (shell, tor) = tauri::async_runtime::block_on(async move {
+            let (shell, tor, alerts) = tauri::async_runtime::block_on(async move {
                 let Setup {
                     data_dir,
                     login,
@@ -287,16 +308,19 @@ pub fn run() {
                     recheck,
                     eve_scout,
                     releases,
+                    zkillboard,
+                    alerts,
                 } = setup(os_data_dir).await?;
                 let options = OpenOptions {
                     network,
                     recheck,
                     eve_scout,
                     releases,
+                    zkillboard: Some(zkillboard),
                     ..OpenOptions::default()
                 };
                 let shell = Shell::open_with(data_dir, handle, login, options).await?;
-                Ok::<_, Box<dyn std::error::Error>>((shell, tor))
+                Ok::<_, Box<dyn std::error::Error>>((shell, tor, alerts))
             })?;
             app.manage(shell);
             // Every map works offline at once; Tor connects in the
@@ -306,13 +330,18 @@ pub fn run() {
             }
             quit_on_signal(app.handle().clone());
             // Watch the clipboard for scanner pastes, fetch EVE-Scout's
-            // feed and check for new versions. Find out which logins still
-            // work, without holding up the window, then start polling ESI
-            // for the characters' locations.
+            // and zKillboard's feeds, alert the user to kill warnings and
+            // check for new versions. Find out which logins still work,
+            // without holding up the window, then start polling ESI for the
+            // characters' locations.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let shell = handle.state::<Shell<tauri::AppHandle>>();
                 shell.start_eve_scout();
+                if alerts {
+                    shell.start_alerts(SystemAlerter::new(handle.clone()));
+                }
+                shell.start_kills();
                 shell.start_update_checks();
                 shell.watch_clipboard(SystemClipboard::default());
                 shell.check_characters().await;

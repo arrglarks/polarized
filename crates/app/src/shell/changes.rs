@@ -3,10 +3,11 @@
 //! Whoever changes something says what happened, as a [`Change`], and
 //! [`Shared::changed`] does all the pushing for it. It takes the locked
 //! model, so what it pushes at once reaches the sink in the order the model
-//! changed, and it never takes that lock itself. `active_map_view` and
-//! `presence` aren't pushed at once: their pushers ([`push_views`] and
-//! [`push_presence`](presence::push_presence)) are woken, combine changes
-//! and read the model later (ADR 0008).
+//! changed, and it never takes that lock itself. `active_map_view`,
+//! `presence` and `kills` aren't pushed at once: their pushers
+//! ([`push_views`], [`push_presence`](presence::push_presence) and
+//! [`push_kills`](kills::push_kills)) are woken, combine changes and read the
+//! model later (ADR 0008).
 //!
 //! To add a change: give [`Change`] a variant that says what happened, not
 //! what to push, give it an arm in [`Shared::changed`], and name it where
@@ -49,6 +50,18 @@ pub(super) enum Change {
     /// The signed snapshots of the map changed, here or from a peer: its
     /// owner, managers, ACL or homes.
     Roles(MapId),
+    /// The signed snapshots gave the map other homes. Comes besides
+    /// [`Change::Roles`].
+    SignedHomes(MapId),
+    /// The recent kills the map holds changed.
+    Kills(MapId),
+    /// Where the active map's kills come from changed, or how this
+    /// installation's reading of zKillboard's feed is going.
+    KillFeed,
+    /// The user changed the settings for kills.
+    KillSettings,
+    /// A kill warning was dismissed, or is over just because time passed.
+    KillWarnings,
     /// What peers share about their characters may have changed.
     PeersPresence,
     /// A character was logged in or out, or switched on or off for a map.
@@ -91,12 +104,13 @@ pub(super) enum RosterChange {
     NewAlone,
 }
 
-/// Wakes the tasks that push `active_map_view` and `presence`. Only
+/// Wakes the tasks that push `active_map_view`, `presence` and `kills`. Only
 /// [`Shared::changed`] does; the tasks wait here.
 #[derive(Default)]
 pub(super) struct Wakes {
     view: Notify,
     presence: Notify,
+    kills: Notify,
 }
 
 impl Wakes {
@@ -108,6 +122,11 @@ impl Wakes {
     /// Waits until the `presence` topic may have changed.
     pub(super) async fn presence_changed(&self) {
         self.presence.notified().await;
+    }
+
+    /// Waits until the `kills` topic may have changed.
+    pub(super) async fn kills_changed(&self) {
+        self.kills.notified().await;
     }
 }
 
@@ -122,6 +141,7 @@ impl<S: Sink> Shared<S> {
                 self.push_active_map_peers(model);
                 self.push_characters(model);
                 self.wakes.view.notify_one();
+                self.wakes.kills.notify_one();
                 self.our_presence_changed(model);
             }
             Change::ActiveMap => {
@@ -132,6 +152,7 @@ impl<S: Sink> Shared<S> {
                 // What is shared with peers doesn't change, only what is
                 // shown.
                 self.wakes.presence.notify_one();
+                self.wakes.kills.notify_one();
             }
             Change::Renamed => {
                 self.push_maps(model);
@@ -139,6 +160,19 @@ impl<S: Sink> Shared<S> {
             }
             Change::Shown(map) => self.wake_view_of(model, map),
             Change::Document(map, reread) => self.document_changed(model, map, reread),
+            // A home is drawn whether or not anything leads to it, so which
+            // systems the view draws may have changed. The view itself
+            // follows `Change::Roles`.
+            Change::Kills(map) | Change::SignedHomes(map) => {
+                if model.active == Some(map) {
+                    self.wakes.kills.notify_one();
+                }
+            }
+            Change::KillFeed | Change::KillWarnings => self.wakes.kills.notify_one(),
+            Change::KillSettings => {
+                self.push_installation(model);
+                self.wakes.kills.notify_one();
+            }
             Change::Roster | Change::PeersPresence => self.wakes.presence.notify_one(),
             Change::Peers(map) => self.push_peers_of(model, map),
             Change::Roles(map) => {
@@ -160,6 +194,9 @@ impl<S: Sink> Shared<S> {
                     None => self.push_active_map_peers(model),
                 }
                 self.wakes.view.notify_one();
+                // A gated map gets no kills without a character, and only
+                // one that is switched on gets kill warnings.
+                self.wakes.kills.notify_one();
                 self.our_presence_changed(model);
             }
             Change::CharacterDetails => self.push_characters(model),
@@ -169,6 +206,11 @@ impl<S: Sink> Shared<S> {
                 }
                 if moved {
                     self.wakes.view.notify_one();
+                }
+                if statuses || moved {
+                    // Kill warnings are about where characters are, as long
+                    // as their logins work.
+                    self.wakes.kills.notify_one();
                 }
                 self.our_presence_changed(model);
             }
@@ -205,6 +247,10 @@ impl<S: Sink> Shared<S> {
         // every push of it.
         if arrived || roster != RosterChange::NewAlone {
             self.wake_view_of(model, map);
+            // Which systems the view draws may have changed.
+            if model.active == Some(map) {
+                self.wakes.kills.notify_one();
+            }
         }
     }
 

@@ -482,3 +482,36 @@ async fn switching_a_character_pushes_every_topic_it_is_in() {
     }
     shell.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_jump_through_a_hole_on_the_map_pushes_the_view_once() {
+    let world = World::new().await;
+    let shell = world.open("a").await;
+    let map = connected_map(&shell, "Chain").await;
+    let start = SystemTime::now();
+    world.log_in(&shell, ARR, "Arr Glarks").await;
+    // A collapsed hole is still on the map, whichever way it is jumped.
+    let hole = format!("{J105443}:{J123555}");
+    for (to, collapsed, after) in [(J105443, false, 60), (J123555, true, 120)] {
+        if collapsed {
+            let mark = shell.mark_collapsed(map.clone(), hole.clone());
+            mark.await.unwrap();
+        }
+        // A jump is only told from two sightings close together.
+        let seen = start + Duration::from_secs(after);
+        shell.poll_characters_at(seen).await;
+        start_over(&shell).await;
+
+        world.sso.update_character(ARR, |c| c.solar_system_id = to);
+        shell
+            .poll_characters_at(seen + Duration::from_secs(5))
+            .await;
+        settle(&shell).await;
+
+        map_was_pushed(&shell).await;
+        let view = last::<ActiveMapView>(&shell).map.unwrap();
+        assert_eq!(view.selected, Some(to), "the selection follows the jump");
+        views_at_most(&shell, 1);
+    }
+    shell.shutdown().await;
+}

@@ -8,15 +8,17 @@
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), gated maps' policy picker and invite preview
 //! (`gate`), names from ESI for the Network menu (`names`), ESI polling and the `presence` topic
-//! (`presence`), EVE-Scout's feed (`eve_scout`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
+//! (`presence`), EVE-Scout's feed (`eve_scout`), zKillboard's kills (`kills`), the alerts for kill warnings (`alerts`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`), and the check for new versions (`updates`).
 
 mod acl;
+mod alerts;
 mod changes;
 mod characters;
 mod edits;
 mod eve_scout;
 mod gate;
+mod kills;
 mod names;
 mod ownership;
 mod paste;
@@ -28,6 +30,7 @@ mod sharing;
 mod undo;
 mod updates;
 
+pub use alerts::ALERT_WINDOW;
 pub use sharing::{INVITE_TIMEOUT, Network};
 
 /// What [`Shell::open_with`] can change from [`Shell::open`].
@@ -50,6 +53,12 @@ pub struct OpenOptions {
     /// only asked once [`Shell::start_update_checks`] runs, or a test
     /// checks.
     pub releases: ReleasesConfig,
+    /// Where zKillboard's feed is. Nowhere unless given: no kills are read.
+    pub zkillboard: Option<ZkillboardConfig>,
+    /// How much longer than [`NO_NEWS_AFTER`](polarized_runtime::NO_NEWS_AFTER)
+    /// the maps wait for another member's kills before this installation
+    /// reads them. At random unless given; tests fix it.
+    pub kill_spread: Option<Duration>,
 }
 
 impl Default for OpenOptions {
@@ -60,6 +69,8 @@ impl Default for OpenOptions {
             recheck: RecheckTiming::Standard,
             eve_scout: EveScoutConfig::eve_scout(),
             releases: ReleasesConfig::github(),
+            zkillboard: None,
+            kill_spread: None,
         }
     }
 }
@@ -80,11 +91,12 @@ use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
 use polarized_releases::{Releases, ReleasesConfig, Version};
 use polarized_runtime::{
-    Character, ConnectionChoice, EditError, Installation, LedTo, MapId, MapName, MapState, Member,
-    MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature, SigningPublicKey, Status,
-    SwitchError, SystemId, Timestamp, looks_like_scanner_paste,
+    Character, ConnectionChoice, EditError, FeedTurns, Installation, LedTo, MapId, MapName,
+    MapState, Member, MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature,
+    SigningPublicKey, Status, SwitchError, SystemId, Timestamp, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
+use polarized_zkillboard::ZkillboardConfig;
 use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
@@ -93,6 +105,7 @@ use self::changes::{Change, Reread, RosterChange};
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
+use crate::kill_warnings::KillWarnings;
 use crate::map_view;
 use crate::topic::{
     self, CharacterEntry, CharacterId, HoleTypeEnd, MapEntry, MapSwitch, Notice, OfflineCharacter,
@@ -163,7 +176,8 @@ pub struct Shell<S> {
     /// Held while the active map is being changed, so the order settings are
     /// written in is the order the model changes in.
     switching: tokio::sync::Mutex<()>,
-    /// The view, presence and Tor status pushers.
+    /// The view, presence, kill and Tor status pushers, and what else runs
+    /// until shutdown.
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// One status watcher per map, stopped when the map is left.
     watchers: Mutex<BTreeMap<MapId, JoinHandle<()>>>,
@@ -189,6 +203,8 @@ struct Shared<S> {
     peer_fetches: Mutex<eve_scout::PeerFetches>,
     /// The check for new versions.
     releases: Releases,
+    /// When zKillboard's feed is read for the maps, if there is one to read.
+    feed_turns: Option<FeedTurns>,
     /// The user has confirmed that characters may be switched on in more
     /// than one map (shared characters).
     sharing_confirmed: AtomicBool,
@@ -196,7 +212,10 @@ struct Shared<S> {
     /// What the topics are built from. Pushes happen while it is locked, so
     /// they reach the sink in the order the model changed.
     model: Mutex<Model>,
-    /// Wakes the view and presence pushers.
+    /// Held while a map is read again for the model, so that an older read
+    /// never replaces a newer one. Taken before the model's lock.
+    rereading: tokio::sync::Mutex<()>,
+    /// Wakes the view, presence and kill pushers.
     wakes: changes::Wakes,
     /// The clipboard text last read or pasted.
     clipboard_seen: Mutex<Seen>,
@@ -204,6 +223,8 @@ struct Shared<S> {
     esi_names: Mutex<names::EsiNames>,
     /// Wakes the name resolver: a topic is waiting for names.
     names_wanted: Notify,
+    /// Wakes what raises alerts: a system alerted.
+    alerts_wanted: Notify,
 }
 
 #[derive(Debug, Default)]
@@ -220,6 +241,8 @@ struct Model {
     newer: Option<Version>,
     /// The check for new versions, as last pushed.
     updates: topic::Updates,
+    /// The settings for kills, as last pushed.
+    kill_settings: topic::KillSettings,
     /// Each map's selected system, where it was picked by hand: where
     /// scanner pastes go. A map that isn't here follows its characters (see
     /// [`Shared::followed`]). A UI idea, not part of the map, so it
@@ -242,6 +265,15 @@ struct Model {
     last_seen: BTreeMap<(MapId, u64), Timestamp>,
     /// The `presence` topic as last pushed.
     pushed_presence: Option<topic::Presence>,
+    /// The time now, for kills: when they were last aged or read, if ever.
+    kills_at: Option<Timestamp>,
+    /// The `kills` topic as last pushed.
+    pushed_kills: Option<topic::Kills>,
+    /// Which kills have warned and which systems alerted, on any map.
+    kill_warnings: KillWarnings,
+    /// The systems that alerted since the last sound and desktop
+    /// notification, by ID (see [`alerts`]).
+    alerting: BTreeMap<u32, topic::KillWarning>,
     /// The dead ends of the view last built, to tell when presence changes
     /// which of them have cards of their own (#400).
     folding: Option<Folding>,
@@ -348,6 +380,7 @@ impl Model {
             tor: self.tor,
             eve_scout: self.eve_scout.clone(),
             updates: self.updates.clone(),
+            kills: self.kill_settings,
         }
     }
 
@@ -394,6 +427,7 @@ impl Model {
             eve_scout: _,
             newer: _,
             updates: _,
+            kill_settings: _,
             selected,
             picks: _,
             heard: _,
@@ -402,6 +436,10 @@ impl Model {
             maps,
             last_seen,
             pushed_presence: _,
+            kills_at: _,
+            pushed_kills: _,
+            kill_warnings: _,
+            alerting: _,
             folding,
             homes_shown,
             offers,
@@ -456,6 +494,8 @@ impl<S: Sink> Shell<S> {
             recheck,
             eve_scout,
             releases,
+            zkillboard,
+            kill_spread,
         } = options;
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
@@ -504,24 +544,36 @@ impl<S: Sink> Shell<S> {
             poller,
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
             releases: Releases::new(releases, SystemTime::now()),
+            feed_turns: zkillboard.map(|config| {
+                let turns = FeedTurns::new(polarized_zkillboard::Feed::new(config));
+                match kill_spread {
+                    Some(spread) => turns.with_spread(spread),
+                    None => turns,
+                }
+            }),
             retiring: Mutex::default(),
             peer_fetches: Mutex::default(),
             sharing_confirmed,
             sink,
             model: Mutex::new(model),
+            rereading: tokio::sync::Mutex::new(()),
             wakes: changes::Wakes::default(),
             clipboard_seen: Mutex::default(),
             esi_names: Mutex::default(),
             names_wanted: Notify::new(),
+            alerts_wanted: Notify::new(),
         });
         {
             let mut model = shared.model();
             model.pushed_presence = Some(shared.presence_topic(&model));
+            model.pushed_kills = Some(shared.kills_topic(&model));
             model.updates = shared.updates_topic(&model);
+            model.kill_settings = shared.kill_settings();
         }
         let tasks = vec![
             tokio::spawn(push_views(shared.clone(), combine_window)),
             tokio::spawn(presence::push_presence(shared.clone())),
+            tokio::spawn(kills::push_kills(shared.clone(), combine_window)),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
             tokio::spawn(characters::push_login_phase(shared.clone())),
             tokio::spawn(characters::forget_revoked_gate_logins(shared.clone())),
@@ -873,6 +925,7 @@ impl<S: Sink> Shared<S> {
 
     /// Map `member`'s document changed: reads it again.
     async fn map_changed(&self, member: &Member) {
+        let _rereading = self.rereading.lock().await;
         let Ok(state) = member.state().await else {
             return;
         };
@@ -886,6 +939,24 @@ impl<S: Sink> Shared<S> {
         };
         model.names.insert(id, name);
         self.changed(&model, Change::Document(id, reread));
+    }
+
+    /// `member`'s signed snapshots changed, and with them the homes may
+    /// have, which the document needn't say (ADR 0018): keeps them.
+    async fn signed_homes_changed(&self, member: &Member) {
+        let _rereading = self.rereading.lock().await;
+        let Ok(MapState { homes, .. }) = member.state().await else {
+            return;
+        };
+        let id = member.map_id();
+        let mut model = self.model();
+        // Only the homes: what else is new is for `map_changed` to find.
+        if let Some(state) = model.maps.get_mut(&id)
+            && state.homes != homes
+        {
+            state.homes = homes;
+            self.changed(&model, Change::SignedHomes(id));
+        }
     }
 }
 
@@ -902,23 +973,27 @@ async fn push_views<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
     }
 }
 
-/// Follows `member`'s status stream until it closes, and its peers'
-/// presence for the `presence` topic.
+/// Follows `member`'s status stream until it closes, its peers' presence
+/// for the `presence` topic and its kills for the `kills` topic.
 fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
     let mut status = member.status();
     let mut presence = member.presence();
+    let mut kills = member.kills();
     let id = member.map_id();
     let switched = Change::Characters { map: Some(id) };
     tokio::spawn(async move {
         // The member adds its own characters to the roster as soon as it runs,
         // perhaps before its status was watched.
+        let rereading = shared.rereading.lock().await;
         if let Ok(state) = member.state().await {
             let mut model = shared.model();
             if model.keep_map(id, state) != RosterChange::Same {
                 shared.changed(&model, Change::Roster);
             }
         }
+        drop(rereading);
         let mut presence_open = true;
+        let mut kills_open = true;
         loop {
             let received = tokio::select! {
                 received = status.recv() => received,
@@ -927,6 +1002,13 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                         // The pusher compares with what it last pushed.
                         Ok(()) => shared.peer_presence_changed(&member),
                         Err(_) => presence_open = false,
+                    }
+                    continue;
+                }
+                changed = kills.changed(), if kills_open => {
+                    match changed {
+                        Ok(()) => shared.changed(&shared.model(), Change::Kills(id)),
+                        Err(_) => kills_open = false,
                     }
                     continue;
                 }
@@ -952,6 +1034,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                     shared.changed(&shared.model(), switched);
                 }
                 Ok(Status::RolesChanged) => {
+                    shared.signed_homes_changed(&member).await;
                     shared.changed(&shared.model(), Change::Roles(id));
                 }
                 Ok(_) => shared.changed(&shared.model(), Change::Peers(id)),

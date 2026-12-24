@@ -56,8 +56,21 @@ export const commands = {
 	 *  app's webview, which ignores `target="_blank"` links (#283).
 	 */
 	openEveScout: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_eve_scout", undefined, options),
+	/**  Opens zKillboard's website in the system's default browser. */
+	openZkillboard: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_zkillboard", undefined, options),
 	/**  Switches this installation's check for new versions on or off (#474). */
 	setUpdateCheck: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_update_check", { on }, options),
+	/**  Chooses what this installation does with zKillboard's kills. */
+	setKills: (choice: KillsChoice, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kills", { choice }, options),
+	/**
+	 *  Chooses the warning range: the most jumps away from a character a kill
+	 *  can be and still give a kill warning, from 0 to 10.
+	 */
+	setWarningRange: (jumps: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_warning_range", { jumps }, options),
+	/**  Switches the sound of a kill warning on or off. */
+	setKillSound: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_sound", { on }, options),
+	/**  Switches the desktop notification for a kill warning on or off. */
+	setKillNotification: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_notification", { on }, options),
 	/**  Never announces `version` of Polarized, or one before it, again. */
 	dismissNewVersion: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_new_version", { version }, options),
 	/**  Opens the page of `version`'s release in the system's default browser. */
@@ -117,6 +130,23 @@ export const commands = {
 	confirmSharedCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_shared_characters", undefined, options),
 	/**  The `presence` topic's current value. */
 	getPresence: (options?: InvokeOptions) => __TAURI_INVOKE<Presence>("get_presence", undefined, options),
+	/**  The `kills` topic's current value. */
+	getKills: (options?: InvokeOptions) => __TAURI_INVOKE<Kills>("get_kills", undefined, options),
+	/**
+	 *  Takes away the kill warning about `system`: its notice stays away until
+	 *  the system would alert again (spec #382 §8.5).
+	 */
+	dismissKillWarning: (system: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_kill_warning", { system }, options),
+	/**
+	 *  Opens zKillboard's page of the kill `killmail_id` in the system's default
+	 *  browser. Only for a click, as the request names the kill (spec #382 §7.5).
+	 */
+	openKill: (killmailId: KillmailId, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_kill", { killmailId }, options),
+	/**
+	 *  Opens zKillboard's page of the system `system` in the system's default
+	 *  browser. Only for a click, as the request names the system.
+	 */
+	openSystemKills: (system: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_system_kills", { system }, options),
 	/**  The `active_map_view` topic's current value. */
 	getActiveMapView: (options?: InvokeOptions) => __TAURI_INVOKE<ActiveMapView>("get_active_map_view", undefined, options),
 	/**  Adds `system_id` to the end of the map's home list. */
@@ -370,6 +400,7 @@ export const events = {
 	activeMapView: makeEvent<ActiveMapView, ActiveMapView>("active-map-view"),
 	characters: makeEvent<Characters, Characters>("characters"),
 	installation: makeEvent<Installation, Installation>("installation"),
+	kills: makeEvent<Kills, Kills>("kills"),
 	maps: makeEvent<Maps, Maps>("maps"),
 	notice: makeEvent<Notice, Notice>("notice"),
 	presence: makeEvent<Presence, Presence>("presence"),
@@ -804,7 +835,7 @@ export type FarSystem = {
 	home: boolean,
 };
 
-/**  Why a fetch of EVE-Scout's feed failed. */
+/**  Why a request to EVE-Scout or zKillboard failed. */
 export type FeedFailure = { kind: "TimedOut" } | 
 /**  The connection failed. */
 { kind: "Unreachable" } | 
@@ -935,6 +966,11 @@ export type Installation = {
 	eve_scout: EveScoutFeed,
 	/**  The check for new versions of Polarized (#474). */
 	updates: Updates,
+	/**
+	 *  What this installation does with zKillboard's kills. The kills
+	 *  themselves are in the [`Kills`] topic.
+	 */
+	kills: KillSettings,
 };
 
 /**  What a pasted invite is for, shown in the join dialog before joining. */
@@ -947,6 +983,9 @@ export type InvitePreview = {
 	 */
 	gate: GatePreview | null,
 };
+
+/**  A value in whole ISK. A `number` in TypeScript, like [`UtcMillis`]. */
+export type Isk = number;
 
 /**
  *  The ends to choose from when neither end of the connection reaches a
@@ -961,6 +1000,186 @@ export type KeepChoice = {
 	 */
 	kept: number | null,
 };
+
+/**
+ *  How the active map gets its kills from zKillboard's feed, in the
+ *  [`Kills`] topic, and whether the Network menu shows that as a danger.
+ */
+export type KillFeed = {
+	state: KillFeedState,
+	/**  No kills are coming in, and it takes more than waiting a moment. */
+	danger: boolean,
+};
+
+/**
+ *  The state in [`KillFeed`]. `latest_at` is when the latest recent kill the
+ *  map holds happened, on the map or not, or `null` if it holds none.
+ */
+export type KillFeedState = 
+/**  There is no map, so nothing is read. */
+{ kind: "NoMap" } | 
+/**
+ *  The map is gated and no character is switched on for it, so it gets
+ *  no kills.
+ */
+{ kind: "Paused" } | 
+/**  Another member of the map reads the feed and sends the kills. */
+{ kind: "FromAnotherMember"; latest_at: UtcMillis | null } | 
+/**
+ *  No other member sends any, and this installation waits a little
+ *  before it reads the feed itself.
+ */
+{ kind: "NoNews"; 
+/**
+ *  When another member last sent some, or `null` if none has since
+ *  this installation started, or since a character was switched on in
+ *  a gated map that had none.
+ */
+since: UtcMillis | null; 
+/**  When this installation starts reading, if nobody else does. */
+reads_at: UtcMillis } | 
+/**
+ *  This installation reads files from a while ago. The latest kill isn't
+ *  given: with every file read there is a later one.
+ */
+{ kind: "CatchingUp"; 
+/**
+ *  How far behind it is, in minutes, or `null` while it doesn't know
+ *  yet.
+ */
+minutes_to_go: number | null } | 
+/**  This installation reads the feed as kills come in. */
+{ kind: "Reading"; latest_at: UtcMillis | null } | 
+/**
+ *  This installation's last request failed, and no other member sends
+ *  kills.
+ */
+{ kind: "NotReached"; latest_at: UtcMillis | null; failure: FeedFailure; retry_at: UtcMillis } | 
+/**
+ *  zKillboard refuses this installation's requests: it makes none before
+ *  `until`. No other member sends kills either.
+ */
+{ kind: "Blocked"; latest_at: UtcMillis | null; until: UtcMillis; 
+/**
+ *  Whether zKillboard asked for this wait. If not, it is Polarized's
+ *  own choice.
+ */
+asked: boolean } | 
+/**
+ *  Kills are switched off on this installation
+ *  ([`KillsChoice::Off`]).
+ */
+{ kind: "Off" };
+
+/**
+ *  One kill in a system's list, in the [`Kills`] topic. It names no pilot,
+ *  corporation or alliance (ADR 0019).
+ */
+export type KillLine = {
+	killmail_id: KillmailId,
+	/**
+	 *  What was destroyed, such as `Rifter` or `Astrahus`, `null` if static
+	 *  data doesn't know the type.
+	 */
+	type_name: string | null,
+	/**  Whether only NPCs did it. */
+	npc_only: boolean,
+	/**  zKillboard's value of it, `null` if it gave none. */
+	isk: Isk | null,
+	/**  When it happened, which can be long before it arrived. */
+	killed_at: UtcMillis,
+};
+
+/**
+ *  The settings for zKillboard's kills, in the [`Installation`] topic
+ *  (spec #382 §9).
+ */
+export type KillSettings = {
+	/**  What the user chose, or the default until they do. */
+	choice: KillsChoice,
+	/**
+	 *  The warning range: the most jumps away from a character a kill can
+	 *  be and still give a kill warning, from 0, its own system, to 10. As
+	 *  chosen, or the default, also while `choice` never warns.
+	 */
+	warning_range: number,
+	/**  The widest warning range there can be. */
+	max_warning_range: number,
+	/**
+	 *  Whether a kill warning that alerts plays a sound, if `choice` warns
+	 *  at all.
+	 */
+	sound: boolean,
+	/**
+	 *  Whether one also sends a desktop notification while Polarized's
+	 *  window isn't focused.
+	 */
+	desktop_notification: boolean,
+};
+
+/**
+ *  One system's kill warning, in the [`Kills`] topic: kills near an online
+ *  character of this installation, at most 15 minutes old and not only by
+ *  NPCs (spec #382 §8).
+ */
+export type KillWarning = {
+	/**  As in [`SystemCard::id`]. */
+	system_id: number,
+	system_name: string,
+	/**  As in [`SystemCard::class`]. */
+	class: string | null,
+	/**  How far the nearest character is: 0 in the system itself. */
+	jumps: number,
+	/**  The nearest character's name. */
+	character: string,
+	/**  How many kills warn: at least 1. */
+	count: number,
+	/**  The latest of them. */
+	latest: KillLine,
+};
+
+/**
+ *  The game's ID for a kill. A `number` in TypeScript, like
+ *  [`CharacterId`].
+ */
+export type KillmailId = number;
+
+/**
+ *  Topic `kills`: zKillboard's recent kills on the active map (ADR 0019).
+ *  Apart from [`ActiveMapView`], so that a kill never lays the map out
+ *  again. It gives when kills happened, never how old they are: the UI works
+ *  that out against its own clock. A kill leaves the topic once it isn't
+ *  recent any more. Changes are combined as for [`ActiveMapView`].
+ */
+export type Kills = {
+	/**  The map this is for (the active map), or `null` when there is none. */
+	map_id: MapId | null,
+	/**  Where the map's kills come from, for the Network menu. */
+	feed: KillFeed,
+	/**
+	 *  The systems the map view draws that had recent kills, ordered by ID.
+	 *  Those folded into a group are here too, each by itself.
+	 */
+	systems: SystemKills[],
+	/**
+	 *  The kill warnings whose notices show now, the nearest first: at most
+	 *  one per system. State rather than a [`Notice`], as it changes while
+	 *  characters move and kills come in.
+	 */
+	warnings: KillWarning[],
+};
+
+/**  What this installation does with zKillboard's kills. */
+export type KillsChoice = 
+/**
+ *  It never contacts zKillboard and shows none. It still passes on what
+ *  other members send.
+ */
+"Off" | 
+/**  It shows them on the map, and never warns. */
+"Show" | 
+/**  It shows them, and warns of a kill near a character. */
+"ShowAndWarn";
 
 /**  A mass in kilograms. A `number` in TypeScript, like [`UtcMillis`]. */
 export type Kilograms = number;
@@ -1961,6 +2180,18 @@ export type SystemHit = {
 	name: string,
 	class: string | null,
 	region: string | null,
+};
+
+/**  One system's recent kills, in the [`Kills`] topic. */
+export type SystemKills = {
+	/**  As in [`SystemCard::id`]. */
+	system_id: number,
+	/**  How many: at least 1. */
+	count: number,
+	/**  When the latest one happened. */
+	latest_at: UtcMillis,
+	/**  The newest ones, at most 10, the latest first. */
+	newest: KillLine[],
 };
 
 /**  Tor's progress, in the [`Installation`] topic. */

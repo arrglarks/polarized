@@ -10,12 +10,14 @@
 //!   [`gate`] opens the installation with the shared gate services.
 //! - [`data_dir`] picks the data directory.
 //! - `updates` checks for new versions while it runs, and logs them.
+//! - `kills` reads zKillboard's feed when it is this member's turn, and
+//!   drops the kills that are too old. The runtime passes kills on.
 //!
 //! On a gated map it runs a gate character with a gate login (no scopes);
 //! on an ungated map it switches no character on. It never tracks,
 //! records jumps, applies scans, imports from EVE-Scout, creates maps,
-//! signs ACLs or managers lists, or starts a re-base. It follows epochs
-//! like any member.
+//! signs ACLs or managers lists, or starts a re-base. It never warns about
+//! kills. It follows epochs like any member.
 #![cfg(unix)]
 
 pub mod cli;
@@ -27,6 +29,7 @@ mod daemon;
 pub mod data_dir;
 mod error;
 pub mod gate;
+mod kills;
 pub mod login;
 #[macro_use]
 pub mod log;

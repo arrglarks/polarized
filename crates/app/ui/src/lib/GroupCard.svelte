@@ -7,6 +7,7 @@
   // and 64px stays sharp enough when the map is zoomed in.
   import dog from "../assets/eve-scout-dog-64.png";
   import EveScoutBadge from "./EveScoutBadge.svelte";
+  import KillStrip from "./KillStrip.svelte";
   import { SHOW_EVE_SCOUT_LOGO } from "./eveScout";
   import { countsText } from "./folding";
   import type { GroupNode } from "./flow";
@@ -28,6 +29,7 @@
     <div class="name">{group.systems.length} more from EVE-Scout</div>
     <div class="meta">{countsText(group)}</div>
   </div>
+  {#if data.kills}<KillStrip kills={data.kills} />{/if}
 </div>
 <Handle type="source" position={sourcePosition ?? Position.Right} />
 
@@ -39,16 +41,24 @@
     cursor: pointer;
   }
 
+  /* The map dims this card (`--dim`) without its kills, so not the whole
+     card at once: an opacity on it would take the strip along. */
   .card {
+    --shown: calc(var(--dim, 1) * 100%);
     display: flex;
     width: 168px;
     height: 64px;
-    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) var(--shown), transparent);
     color: var(--text);
-    border: 1px dashed var(--es);
+    border: 1px dashed color-mix(in srgb, var(--es) var(--shown), transparent);
     border-radius: 6px;
     overflow: hidden;
     font-size: 12px;
+  }
+
+  .badge,
+  .body {
+    opacity: var(--dim, 1);
   }
 
   .badge {

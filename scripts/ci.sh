@@ -29,8 +29,10 @@ need() {
 
 need cargo "Install Rust: https://rustup.rs"
 need npm "Install Node 24 with npm."
-pkg-config --exists webkit2gtk-4.1 2>/dev/null ||
-  { echo "ci.sh: webkit2gtk-4.1 not found. Install Tauri's system libraries (see README)." >&2; exit 1; }
+for lib in webkit2gtk-4.1 alsa; do
+  pkg-config --exists "$lib" 2>/dev/null ||
+    { echo "ci.sh: $lib not found. Install the system libraries (see README)." >&2; exit 1; }
+done
 if [ "$e2e" = 1 ]; then
   need xvfb-run "Install xvfb, or run with --no-e2e."
   need WebKitWebDriver "Install webkitgtk-webdriver, or run with --no-e2e."

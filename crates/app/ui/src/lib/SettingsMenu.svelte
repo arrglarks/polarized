@@ -3,12 +3,13 @@
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
   // share is in the Map menu. Text size, and how the main view is arranged
   // (#447), apply and are kept at once. The check for new versions (#474)
-  // is Rust's setting, in the `installation` topic. The About dialog opens
-  // from here too (#367).
+  // and zKillboard's kills (#504, #506, #508) are Rust's settings, in the
+  // `installation` topic. The About dialog opens from here too (#367).
   import { notificationCorner, panelSide, treeDirection } from "./arrangement";
   import { switchAtOnce } from "./atOnce";
-  import { commands } from "./bindings";
+  import { commands, type KillsChoice, type KillSettings } from "./bindings";
   import DisclosureMenu from "./DisclosureMenu.svelte";
+  import { rangeText } from "./kills";
   import MenuPanel from "./MenuPanel.svelte";
   import SettingChoice from "./SettingChoice.svelte";
   import {
@@ -23,11 +24,14 @@
 
   let {
     updateCheck,
+    kills,
     onError,
     onOpenAbout,
   }: {
     /** Whether the check for new versions is on, as last pushed. */
     updateCheck: boolean;
+    /** The settings for zKillboard's kills, as last pushed. */
+    kills: KillSettings;
     onError: (e: unknown) => void;
     /** Opens the About dialog; focus goes back to `opener` after it. */
     onOpenAbout: (opener: HTMLElement) => void;
@@ -57,11 +61,50 @@
     setSize(DEFAULT_TEXT_SIZE);
   }
 
-  /** The checkbox changed. It keeps focus, as − and + do. */
-  function switchUpdateCheck(checkbox: HTMLInputElement) {
+  /** A checkbox changed: `write` tells Rust, whose push then says what is
+   * `pushed`. The checkbox keeps focus, as − and + do. */
+  function switchTo(
+    checkbox: HTMLInputElement,
+    pushed: () => boolean,
+    write: (on: boolean) => Promise<unknown>,
+  ) {
     checkbox.focus();
     const on = checkbox.checked;
-    void switchAtOnce(checkbox, () => updateCheck, () => commands.setUpdateCheck(on), onError);
+    void switchAtOnce(checkbox, pushed, () => write(on), onError);
+  }
+
+  const KILLS = {
+    label: "Kills from zKillboard",
+    options: [
+      { value: "Off", label: "Off" },
+      { value: "Show", label: "Show" },
+      { value: "ShowAndWarn", label: "Show and warn" },
+    ],
+  } as const;
+
+  /** A chip for kills pressed. Rust's push then says what is picked, so a
+   * refused choice shows the one before. Pressing the picked one changes
+   * nothing: Rust would keep the default as if the user had chosen it. */
+  async function pickKills(choice: KillsChoice) {
+    if (choice === kills.choice) return;
+    try {
+      await commands.setKills(choice);
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  /** The warning range's − or + pressed. It keeps focus, as the text
+   * size's do. */
+  async function stepRange(event: MouseEvent & { currentTarget: HTMLButtonElement }, by: 1 | -1) {
+    event.currentTarget.focus();
+    const range = kills.warning_range + by;
+    if (range < 0 || range > kills.max_warning_range) return;
+    try {
+      await commands.setWarningRange(range);
+    } catch (e) {
+      onError(e);
+    }
   }
 
   /** Closes the panel, then opens the dialog. */
@@ -118,11 +161,62 @@
       <SettingChoice choice={panelSide} />
       <SettingChoice choice={notificationCorner} />
       <SettingChoice choice={treeDirection} />
+      <SettingChoice choice={{ setting: KILLS, value: kills.choice, pick: pickKills }} />
+      {#if kills.choice === "ShowAndWarn"}
+        <div class="setting" role="group" aria-label="Warning range">
+          <span>Warning range</span>
+          <!-- aria-disabled at the ends, as for the text size. -->
+          <div class="stepper">
+            <button
+              aria-label="Decrease warning range"
+              aria-disabled={kills.warning_range === 0}
+              onclick={(e) => stepRange(e, -1)}>−</button
+            >
+            <output class="range" aria-live="polite">{rangeText(kills.warning_range)}</output>
+            <button
+              aria-label="Increase warning range"
+              aria-disabled={kills.warning_range === kills.max_warning_range}
+              onclick={(e) => stepRange(e, 1)}>+</button
+            >
+          </div>
+        </div>
+        <div class="warn-with" role="group" aria-label="Warn with">
+          <span>Warn with</span>
+          <div>
+            <label class="switch">
+              <input type="checkbox" checked disabled aria-describedby="kill-notice-why" />
+              Notice on the map
+            </label>
+            <small id="kill-notice-why">Always on: it shows where the kill was.</small>
+          </div>
+          <label class="switch">
+            <input
+              type="checkbox"
+              checked={kills.sound}
+              onchange={(e) => switchTo(e.currentTarget, () => kills.sound, commands.setKillSound)}
+            />
+            Sound
+          </label>
+          <label class="switch">
+            <input
+              type="checkbox"
+              checked={kills.desktop_notification}
+              onchange={(e) =>
+                switchTo(
+                  e.currentTarget,
+                  () => kills.desktop_notification,
+                  commands.setKillNotification,
+                )}
+            />
+            Desktop notification
+          </label>
+        </div>
+      {/if}
       <label class="switch">
         <input
           type="checkbox"
           checked={updateCheck}
-          onchange={(e) => switchUpdateCheck(e.currentTarget)}
+          onchange={(e) => switchTo(e.currentTarget, () => updateCheck, commands.setUpdateCheck)}
         />
         Check for new versions
       </label>
@@ -167,14 +261,28 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* As wide as "Own system", so − and + stay put. */
+  output.range {
+    min-width: 5.5rem;
+  }
+
   .reset {
     margin-left: auto;
+  }
+
+  .warn-with {
+    display: grid;
+    gap: 0.3rem;
   }
 
   .switch {
     display: flex;
     align-items: center;
     gap: 0.4rem;
+  }
+
+  small {
+    color: var(--muted);
   }
 
   .about {

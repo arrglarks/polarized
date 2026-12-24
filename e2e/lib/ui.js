@@ -149,6 +149,19 @@ export async function viewport(browser) {
   return { x: Number(x), y: Number(y), zoom: Number(zoom) };
 }
 
+/** How far, in px, the centre of node `id`'s card is from the canvas's. */
+export function offCentre(browser, id) {
+  return browser.execute((id) => {
+    const centre = (el) => {
+      const r = el.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    };
+    const [px, py] = centre(document.querySelector(".svelte-flow"));
+    const [nx, ny] = centre(document.querySelector(`.svelte-flow__node[data-id="${id}"]`));
+    return Math.hypot(nx - px, ny - py);
+  }, id);
+}
+
 /** The bounding box of the first element matching each selector, in order. */
 export function boxes(browser, ...selectors) {
   return browser.execute(

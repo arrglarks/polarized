@@ -334,7 +334,7 @@ impl Feed {
         let listed = raw.iter().map(listed).collect();
         let entries = raw
             .into_iter()
-            .filter_map(|value| match check(value, self.sde, timestamp(at)) {
+            .filter_map(|value| match check(value, self.sde, at.into()) {
                 Ok(entry) => Some(entry),
                 Err(skipped) => {
                     eprintln!("skipping an EVE-Scout entry: {skipped}");
@@ -343,7 +343,7 @@ impl Feed {
             })
             .collect();
         Ok(FeedCopy {
-            generated_at: timestamp(generated_at),
+            generated_at: generated_at.into(),
             entries,
             listed,
         })
@@ -474,7 +474,7 @@ fn check(value: serde_json::Value, sde: &Sde, now: Timestamp) -> Result<Entry, S
         .map_err(|_| skip(format!("{:?} isn't a sig ID", raw.in_signature)))?;
     let time = |text: &str| {
         humantime::parse_rfc3339(text)
-            .map(timestamp)
+            .map(Timestamp::from)
             .map_err(|_| skip(format!("{text:?} isn't a time")))
     };
     let created_at = time(&raw.created_at)?;
@@ -505,12 +505,4 @@ fn check(value: serde_json::Value, sde: &Sde, now: Timestamp) -> Result<Entry, S
 fn known_system(id: u32, sde: &Sde) -> Option<SystemId> {
     let id = SystemId(id);
     (sde.system(id).is_some() && classify(id) != Space::Abyssal).then_some(id)
-}
-
-fn timestamp(at: SystemTime) -> Timestamp {
-    let millis = match at.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => d.as_millis() as i64,
-        Err(e) => -(e.duration().as_millis() as i64),
-    };
-    Timestamp(millis)
 }

@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use polarized_core::SystemId;
+use polarized_core::{Kill, KillmailId, SystemId, Timestamp};
 use polarized_net::{
-    CharacterPresence, FrameError, FrameReader, GateReason, MAX_GATE_TOKEN_BYTES,
-    MAX_PRESENCE_FRAME, MAX_ROLES_FRAME, MAX_SYNC_BYTES, PeerMsg, PresenceSnapshot, Reported, Ship,
-    write_msg,
+    CharacterPresence, FrameError, FrameReader, GateReason, KillNews, MAX_GATE_TOKEN_BYTES,
+    MAX_KILLS_FRAME, MAX_KILLS_PER_MESSAGE, MAX_PRESENCE_FRAME, MAX_ROLES_FRAME, MAX_SYNC_BYTES,
+    PeerMsg, PresenceSnapshot, Reported, Ship, write_msg,
 };
 use tokio::io::{AsyncWriteExt, duplex};
 
@@ -52,6 +52,30 @@ fn presence() -> PresenceSnapshot {
     }
 }
 
+/// An ordinary kill: a Rifter in J150625, at 2026-12-24T12:00:00Z.
+fn kill() -> Kill {
+    Kill {
+        id: KillmailId(140_000_001),
+        system: SystemId(31_001_827),
+        killed_at: Timestamp(1_798_113_600_000),
+        ship_type: 587,
+        npc_only: true,
+        isk: Some(12_345_678),
+    }
+}
+
+/// The kill that takes the most bytes, which only a hostile member makes.
+fn largest_kill() -> Kill {
+    Kill {
+        id: KillmailId(u64::MAX),
+        system: SystemId(u32::MAX),
+        killed_at: Timestamp(i64::from(u32::MAX) * 1000),
+        ship_type: u32::MAX,
+        npc_only: false,
+        isk: Some(u64::MAX),
+    }
+}
+
 async fn read_raw(bytes: Vec<u8>) -> Result<PeerMsg, FrameError> {
     let (mut tx, rx) = duplex(1 << 16);
     tokio::spawn(async move {
@@ -85,6 +109,14 @@ async fn messages_round_trip() {
         PeerMsg::Roles {
             entries: vec![vec![2, 1, 2], vec![3]],
         },
+        PeerMsg::Kills(KillNews {
+            kills: vec![kill(), largest_kill()],
+            number: Some(100_000_001),
+        }),
+        PeerMsg::Kills(KillNews {
+            kills: Vec::new(),
+            number: Some(u64::MAX),
+        }),
     ];
     let sent = msgs.clone();
     tokio::spawn(async move {
@@ -194,7 +226,7 @@ async fn gate_tokens_of_a_few_kib_go_through_and_bigger_ones_are_refused() {
 
 #[tokio::test]
 async fn an_unknown_message_type_is_refused() {
-    for tag in [6u8, 9, 0x7f, 0x80] {
+    for tag in [7u8, 9, 0x7f, 0x80] {
         assert!(
             matches!(
                 read_raw(frame(&[tag, 0, 0])).await,
@@ -296,6 +328,111 @@ async fn roles_of_up_to_their_cap_go_through_and_bigger_ones_are_refused() {
 
     let mut bytes = ((MAX_ROLES_FRAME + 1) as u32).to_be_bytes().to_vec();
     bytes.push(5); // Roles tag, then nothing more
+    assert!(matches!(
+        read_raw(bytes).await,
+        Err(FrameError::TooLarge { .. })
+    ));
+}
+
+/// The bytes are the protocol: a change here takes new protocol versions
+/// for all three kinds of map (ADR 0019).
+#[tokio::test]
+async fn a_kill_message_is_these_bytes() {
+    let without_value = Kill {
+        id: KillmailId(1),
+        npc_only: false,
+        isk: None,
+        ..kill()
+    };
+    let msg = PeerMsg::Kills(KillNews {
+        kills: vec![kill(), without_value],
+        number: Some(100_000_001),
+    });
+    #[rustfmt::skip]
+    let body = [
+        6, // The type
+        2, // Kills
+        0x81, 0xf6, 0xe0, 0x42, // Killmail ID 140,000,001
+        0xe3, 0x99, 0xe4, 0x0e, // System 31,001,827
+        0xc0, 0x92, 0xb4, 0xd9, 0x06, // 1,798,113,600 s after 1970
+        0xcb, 0x04, // Type 587
+        1, // Only NPCs did it
+        1, 0xce, 0xc2, 0xf1, 0x05, // 12,345,678 ISK
+        1, // Killmail ID 1
+        0xe3, 0x99, 0xe4, 0x0e,
+        0xc0, 0x92, 0xb4, 0xd9, 0x06,
+        0xcb, 0x04,
+        0,
+        0, // No value
+        1, 0x81, 0xc2, 0xd7, 0x2f, // Feed number 100,000,001
+    ];
+
+    let mut written = Vec::new();
+    write_msg(&mut written, &msg).await.unwrap();
+
+    assert_eq!(written, frame(&body));
+    assert_eq!(read_raw(written).await.unwrap(), msg);
+}
+
+#[tokio::test]
+async fn a_kills_time_is_sent_in_whole_seconds_that_fit() {
+    for (killed_at, arrives) in [
+        (1_798_113_600_999, 1_798_113_600_000),
+        // Before 1970, and after 2106.
+        (-1, 0),
+        (i64::MAX, i64::from(u32::MAX) * 1000),
+    ] {
+        let sent = Kill {
+            killed_at: Timestamp(killed_at),
+            ..kill()
+        };
+        let news = KillNews {
+            kills: vec![sent],
+            number: None,
+        };
+        let mut written = Vec::new();
+        write_msg(&mut written, &PeerMsg::Kills(news))
+            .await
+            .unwrap();
+        let PeerMsg::Kills(news) = read_raw(written).await.unwrap() else {
+            panic!("it is a kill message");
+        };
+        assert_eq!(news.kills[0].killed_at, Timestamp(arrives));
+    }
+}
+
+#[tokio::test]
+async fn at_most_200_kills_go_through_and_they_always_fit() {
+    assert_eq!((MAX_KILLS_PER_MESSAGE, MAX_KILLS_FRAME), (200, 8 * 1024));
+    let full = PeerMsg::Kills(KillNews {
+        kills: vec![largest_kill(); 200],
+        number: Some(u64::MAX),
+    });
+    let mut written = Vec::new();
+    write_msg(&mut written, &full).await.unwrap();
+    assert_eq!(read_raw(written).await.unwrap(), full);
+
+    let news = KillNews {
+        kills: vec![kill(); 201],
+        number: None,
+    };
+    let mut body = vec![6u8]; // Kills tag
+    body.extend_from_slice(&postcard::to_allocvec(&news).unwrap());
+    assert!(body.len() < MAX_KILLS_FRAME, "too many, not too big");
+    assert!(matches!(
+        read_raw(frame(&body)).await,
+        Err(FrameError::Malformed)
+    ));
+    assert!(matches!(
+        write_msg(&mut Vec::new(), &PeerMsg::Kills(news)).await,
+        Err(FrameError::Malformed)
+    ));
+}
+
+#[tokio::test]
+async fn a_kill_message_over_8_kib_is_refused_from_its_header() {
+    let mut bytes = ((MAX_KILLS_FRAME + 1) as u32).to_be_bytes().to_vec();
+    bytes.push(6); // Kills tag, then nothing more
     assert!(matches!(
         read_raw(bytes).await,
         Err(FrameError::TooLarge { .. })

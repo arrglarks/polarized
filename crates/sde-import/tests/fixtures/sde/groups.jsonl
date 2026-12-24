@@ -4,3 +4,13 @@
 {"_key": 29, "categoryID": 6, "name": {"en": "Capsule"}, "published": true}
 {"_key": 920, "categoryID": 2, "name": {"en": "Effect Beacon"}, "published": false}
 {"_key": 988, "categoryID": 2, "name": {"en": "Wormhole"}, "published": false}
+{"_key": 101, "categoryID": 18, "name": {"en": "Mining Drone"}, "published": true}
+{"_key": 365, "categoryID": 23, "name": {"en": "Control Tower"}, "published": true}
+{"_key": 1012, "categoryID": 40, "name": {"en": "Sovereignty Hub"}, "published": true}
+{"_key": 1025, "categoryID": 46, "name": {"en": "Orbital Infrastructure"}, "published": true}
+{"_key": 1250, "categoryID": 22, "name": {"en": "Mobile Tractor Unit"}, "published": true}
+{"_key": 1321, "categoryID": 66, "name": {"en": "Structure Citadel Service Module"}, "published": true}
+{"_key": 1652, "categoryID": 87, "name": {"en": "Light Fighter"}, "published": true}
+{"_key": 1657, "categoryID": 65, "name": {"en": "Citadel"}, "published": true}
+{"_key": 1814, "categoryID": 11, "name": {"en": "♦ Battleship"}, "published": false}
+{"_key": 1880, "categoryID": 11, "name": {"en": "♦ Dreadnought"}, "published": false}

@@ -255,8 +255,12 @@ fn name_search_finds_a_system_from_a_short_prefix() {
 }
 
 #[test]
-fn ship_types_have_their_names() {
-    assert_eq!(sde().ship_type_name(587), Some("Rifter"));
-    assert_eq!(sde().ship_type_name(670), Some("Capsule"));
-    assert_eq!(sde().ship_type_name(34), None);
+fn types_that_can_die_have_their_names() {
+    assert_eq!(sde().type_name(587), Some("Rifter"));
+    assert_eq!(sde().type_name(670), Some("Capsule"));
+    assert_eq!(sde().type_name(35832), Some("Astrahus"));
+    assert_eq!(sde().type_name(33475), Some("Mobile Tractor Unit"));
+    // A mineral, and an ID nothing has.
+    assert_eq!(sde().type_name(34), None);
+    assert_eq!(sde().type_name(u32::MAX), None);
 }

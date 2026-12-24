@@ -203,6 +203,38 @@
 //! - Snapshots from a peer that come faster than one per
 //!   [`PRESENCE_INTERVAL`], after a burst of [`PRESENCE_BURST`], or out of
 //!   order are dropped. An oversized one closes the session.
+//!
+//! # Kills
+//!
+//! Each map holds New Eden's recent kills from zKillboard (ADR 0019), in
+//! memory only: they never reach the map or the disk. It holds them all,
+//! wherever they happened, so a system added later shows its kills at once.
+//!
+//! - [`FeedTurns`] reads the feed for all of an installation's maps when it
+//!   is this installation's turn: only while one of them has no other member
+//!   reading it (ADR 0020). The app and the always-on member give it
+//!   zKillboard's feed as a [`KillFeed`](kill_feed::KillFeed) and call it as
+//!   time passes; an installation without it reads nothing. A kill that was recent when it
+//!   was uploaded reaches every map, and maps created or joined later.
+//! - A gated map with no character switched on
+//!   ([`Member::is_disconnected`]) is no reason to read, and gets no kills.
+//!   Switching one on is like starting up, and the map gets the recent
+//!   kills read for the other maps meanwhile.
+//! - Members pass kills on to each other. On connecting, each sends the
+//!   other all the map's kills it holds, then each new one, also those it
+//!   got from a third member, and the highest number of the feed known to
+//!   have been read. What is heard in a map stays in that map.
+//! - Kills from peers aren't checked. Those that are too old, more than
+//!   [`MAX_KILL_AHEAD`] in the future or impossible are dropped, and so are
+//!   messages that come faster than one per [`KILLS_INTERVAL`], after a
+//!   burst of [`KILLS_BURST`]. While some of a peer's are missing because of
+//!   that, its numbers count for nothing. An oversized message closes the
+//!   session.
+//! - [`Member::kills`] is a watch stream of the map's kills ([`Kills`]), at
+//!   most the [`MAX_KILLS`] newest.
+//! - [`Installation::age_out_kills`] drops the kills that are too old. Call
+//!   it as time passes, whether or not anything is read:
+//!   [`keep_ageing_kills`] does.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -218,9 +250,13 @@ use tokio::task::JoinHandle;
 
 mod affiliation;
 mod dropped;
+mod feed_turns;
 mod gate;
 mod homes;
 mod idle;
+pub mod kill_feed;
+mod kill_sharing;
+mod kills;
 mod member;
 mod network;
 mod offline;
@@ -239,12 +275,16 @@ pub use affiliation::{
     CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
 };
 pub use dropped::{DroppedPeer, FORGET_AFTER};
+pub use feed_turns::{FeedTurns, KillSource, NO_NEWS_AFTER, WAIT_SPREAD};
 pub use gate::{
     GATE_RENEW_BEFORE, GateLoginsUnreadable, GateServices, GateTokenCheck, OwnToken, RecheckTiming,
     TokenRejected, VerifiedToken,
 };
 pub use homes::HomesRefused;
 pub use idle::IDLE_TIMEOUT;
+pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
+use kills::OwnKills;
+pub use kills::{Kills, MAX_KILL_AHEAD, MAX_KILLS, keep_ageing_kills};
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
@@ -253,17 +293,17 @@ pub use polarized_core::{
     AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
     EndFacts, EndNarrowing, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph,
     HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch, InvalidConnectionId,
-    InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, LastHome, LedTo, Listings, MapId,
-    MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, Marked, MassState, MissingCascade,
-    Narrowing, Ownership, PairFacts, PasteScope, Possible, Provenance, Removal, Removed, Repoint,
-    Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry, ScanGroup,
-    SigId, Signature, SignatureGroup, SignatureKey, SigningPublicKey, Size, Skip, SkippedLine,
-    Space, SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, Wormhole, cascade_removal,
-    cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by, classify,
-    conflict_cascade, conflict_losers, connection_size, end_candidates, entry_of, estimate,
-    eve_scout_actor, founded_in, founded_on, hole_type_class, hole_type_matches, import_on,
-    is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, listed_as,
-    looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
+    InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kill, KillmailId, LastHome, LedTo,
+    Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, Marked, MassState,
+    MissingCascade, Narrowing, Ownership, PairFacts, PasteScope, Possible, Provenance, RECENT_KILL,
+    Removal, Removed, Repoint, Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots,
+    RosterEntry, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SigningPublicKey, Size,
+    Skip, SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, Wormhole,
+    cascade_removal, cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by,
+    classify, conflict_cascade, conflict_losers, connection_size, end_candidates, entry_of,
+    estimate, eve_scout_actor, founded_in, founded_on, hole_type_class, hole_type_matches,
+    import_on, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, jumps_from,
+    listed_as, looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
     narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade,
     signature_cascade, signature_estimate, signature_expires_at, sparing_signatures,
     unknown_systems,
@@ -274,7 +314,9 @@ pub use polarized_net::{
     MAX_GATE_CHARACTERS, MemoryNetwork, MemoryTransport, OnionAddr, PeerVersion, Reported, Ship,
     Transport,
 };
-pub use polarized_store::{Character, PresenceShown, Settings, ShipShown, StoreError};
+pub use polarized_store::{
+    Character, KillsChoice, MAX_WARNING_RANGE, PresenceShown, Settings, ShipShown, StoreError,
+};
 pub use presence::{
     MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
     PRESENCE_STALE_AFTER, PeerCharacter,
@@ -301,6 +343,9 @@ pub struct Installation {
     state: Mutex<State>,
     transport: Arc<dyn Transport>,
     gate: Arc<dyn GateServices>,
+    /// The kills this installation read itself, for its maps and those to
+    /// come (see [`kills`]). Its members share it. Locked after `state`.
+    own_kills: Arc<Mutex<OwnKills>>,
 }
 
 impl fmt::Debug for Installation {
@@ -400,10 +445,11 @@ impl Installation {
         .expect("opening the data directory panicked")?;
 
         let dir = Arc::new(dir);
+        let own_kills = Arc::default();
         let members = maps
             .into_iter()
             .map(|(doc, files)| {
-                let running = start(doc, files, &dir, &transport, &gate);
+                let running = start(doc, files, &dir, &transport, &gate, &own_kills);
                 (running.member.map_id(), running)
             })
             .collect();
@@ -415,6 +461,7 @@ impl Installation {
             }),
             transport,
             gate,
+            own_kills,
         })
     }
 
@@ -430,6 +477,47 @@ impl Installation {
     /// The member for `map_id`, if this installation is in that map.
     pub fn member(&self, map_id: MapId) -> Option<Member> {
         self.lock().members.get(&map_id).map(|r| r.member.clone())
+    }
+
+    /// Keeps what this installation read from zKillboard itself, for each of
+    /// its maps and those to come: `number`'s file, with `kill` if it had a
+    /// recent one, and every file since `after` (see [`Kills::read`]). A
+    /// disconnected gated map gets it once it is connected again.
+    pub(crate) fn keep_read(&self, kill: Option<Kill>, number: u64, after: Option<u64>) {
+        let state = self.lock();
+        // Held until every map has it, so a map that is connected again
+        // meanwhile either has it with the rest or gets it here.
+        let mut own_kills = self.own_kills();
+        own_kills.read(kill, number, after);
+        for running in state.members.values() {
+            if !running.member.is_disconnected() {
+                running.member.kills_read(kill, number, after);
+            }
+        }
+    }
+
+    /// Drops the kills that aren't recent any more at `at`, the time now,
+    /// from every map. Nothing else does, so call it as time passes, as
+    /// [`keep_ageing_kills`] does.
+    pub fn age_out_kills(&self, at: SystemTime) {
+        let at = timestamp(at);
+        let state = self.lock();
+        self.own_kills().age_out(at);
+        for running in state.members.values() {
+            running.member.age_out_kills(at);
+        }
+    }
+
+    /// Test fixture: has this installation judge the kills it hears by a
+    /// clock that is this many milliseconds ahead, or behind if negative.
+    /// Built only with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub fn set_clock_ahead(&self, millis: i64) {
+        self.own_kills().clock_ahead = millis;
+    }
+
+    fn own_kills(&self) -> MutexGuard<'_, OwnKills> {
+        self.own_kills.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The installation's settings (`installation.json`).
@@ -675,12 +763,20 @@ impl Installation {
         files: MapFiles,
         dir: Arc<DataDir>,
     ) -> Option<Member> {
-        let running = start(doc, files, &dir, &self.transport, &self.gate);
+        let running = start(
+            doc,
+            files,
+            &dir,
+            &self.transport,
+            &self.gate,
+            &self.own_kills,
+        );
         drop(dir);
         let member = running.member.clone();
         let shut_down = {
             let mut state = self.lock();
             if state.data_dir.is_some() {
+                member.take_own_kills();
                 state.members.insert(member.map_id(), running);
                 None
             } else {
@@ -795,12 +891,13 @@ fn start(
     dir: &Arc<DataDir>,
     transport: &Arc<dyn Transport>,
     gate: &Arc<dyn GateServices>,
+    own_kills: &Arc<Mutex<OwnKills>>,
 ) -> Running {
     let record = files.record();
     let nickname = record.onion_nickname.clone();
     let map_id = record.map_id;
     let secret = polarized_net::MapSecret(record.secret.0);
-    let (member, task) = member::spawn(doc, files, gate);
+    let (member, task) = member::spawn(doc, files, gate, own_kills.clone());
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
     // Not waited for: they hold nothing but the member's handle.
     tokio::spawn(switching::keep_admitted(member.clone(), closing_rx.clone()));
@@ -854,9 +951,12 @@ fn load_document(files: &MapFiles) -> Result<MapDocument, OpenError> {
 
 /// The current time, as the map stores it.
 pub(crate) fn now() -> Timestamp {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
+    timestamp(SystemTime::now())
+}
+
+/// `at`, as the map stores it.
+fn timestamp(at: SystemTime) -> Timestamp {
+    let millis = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
     Timestamp(i64::try_from(millis).unwrap_or(i64::MAX))
 }
 
