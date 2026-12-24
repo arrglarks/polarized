@@ -103,6 +103,7 @@ fn settings_with_the_removed_eol_threshold_still_open_and_ignore_it() {
             update_check_off: false,
             dismissed_version: None,
             kills: None,
+            kill_warning_range: None,
         }
     );
 }
@@ -135,7 +136,11 @@ fn what_is_chosen_for_kills_is_kept_and_nothing_is_written_before_that() {
     assert_eq!(dir.installation().settings.kills, None);
     assert!(!file().contains("kills"), "{}", file());
 
-    for (choice, written) in [(KillsChoice::Off, "off"), (KillsChoice::Show, "show")] {
+    for (choice, written) in [
+        (KillsChoice::Off, "off"),
+        (KillsChoice::ShowAndWarn, "show_and_warn"),
+        (KillsChoice::Show, "show"),
+    ] {
         dir.update_installation(|record| record.settings.kills = Some(choice))
             .unwrap();
         assert!(file().contains(&format!(r#""kills": "{written}""#)));
@@ -147,14 +152,14 @@ fn what_is_chosen_for_kills_is_kept_and_nothing_is_written_before_that() {
 
 #[test]
 fn a_choice_for_kills_from_a_later_version_opens_as_none_made() {
-    for later in [r#""show_and_warn""#, r#"{ "show": true }"#, "null"] {
+    for later in [r#""show_and_hide""#, r#"{ "show": true }"#, "null"] {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(
             tmp.path().join("installation.json"),
             format!(
                 r#"{{ "format_version": 1, "characters": [],
                      "settings": {{ "update_check_off": true, "kills": {later},
-                                    "kill_warning_range": 5 }} }}"#
+                                    "kill_sound": "horn" }} }}"#
             ),
         )
         .unwrap();
@@ -162,5 +167,39 @@ fn a_choice_for_kills_from_a_later_version_opens_as_none_made() {
         let settings = DataDir::open(tmp.path()).unwrap().installation().settings;
         assert_eq!(settings.kills, None, "{later}");
         assert!(settings.update_check_off, "the rest is read");
+    }
+}
+
+#[test]
+fn the_warning_range_is_3_until_another_is_chosen_which_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::open(tmp.path()).unwrap();
+    assert_eq!(dir.installation().settings.warning_range(), 3);
+    let file = fs::read_to_string(tmp.path().join("installation.json")).unwrap();
+    assert!(!file.contains("kill_warning_range"), "{file}");
+
+    dir.update_installation(|record| record.settings.kill_warning_range = Some(0))
+        .unwrap();
+    drop(dir);
+
+    let settings = DataDir::open(tmp.path()).unwrap().installation().settings;
+    assert_eq!(settings.warning_range(), 0);
+}
+
+#[test]
+fn a_warning_range_that_makes_no_sense_here_still_opens() {
+    for (written, range) in [("25", 10), ("-1", 3), (r#""far""#, 3), ("null", 3)] {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(
+            tmp.path().join("installation.json"),
+            format!(
+                r#"{{ "format_version": 1, "characters": [],
+                     "settings": {{ "kill_warning_range": {written} }} }}"#
+            ),
+        )
+        .unwrap();
+
+        let settings = DataDir::open(tmp.path()).unwrap().installation().settings;
+        assert_eq!(settings.warning_range(), range, "{written}");
     }
 }

@@ -131,6 +131,30 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub kills: Option<KillsChoice>,
+    /// The warning range the user chose, in jumps, or `None` if they never
+    /// did, as with `kills`. Read it with [`Settings::warning_range`].
+    #[serde(
+        default,
+        deserialize_with = "known_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kill_warning_range: Option<u32>,
+}
+
+/// The widest warning range there is, in jumps.
+pub const MAX_WARNING_RANGE: u32 = 10;
+
+/// The warning range until the user chooses one, in jumps.
+const DEFAULT_WARNING_RANGE: u32 = 3;
+
+impl Settings {
+    /// The most jumps away from a character a kill can be and still give a
+    /// kill warning, at most [`MAX_WARNING_RANGE`].
+    pub fn warning_range(&self) -> u32 {
+        self.kill_warning_range
+            .unwrap_or(DEFAULT_WARNING_RANGE)
+            .min(MAX_WARNING_RANGE)
+    }
 }
 
 /// What this installation does with zKillboard's kills (spec #382 §9).
@@ -139,9 +163,11 @@ pub struct Settings {
 pub enum KillsChoice {
     /// It never contacts zKillboard and shows none.
     Off,
-    /// It shows them.
-    #[default]
+    /// It shows them, and never warns.
     Show,
+    /// It shows them, and warns of those near a character.
+    #[default]
+    ShowAndWarn,
 }
 
 /// Reads a choice between a few values. One this version doesn't know, from
