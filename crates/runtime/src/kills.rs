@@ -30,7 +30,9 @@ use polarized_net::KillNews;
 /// How many kills a map holds at most: the newest.
 pub const MAX_KILLS: usize = 5000;
 /// How far in the future a kill heard from a member may be, as this clock
-/// may be slow. Later ones are made up, and dropped (§12.2).
+/// may be slow. Later ones are dropped (§12.2): they are made up, or this
+/// clock is slower than that, so the numbers of the member that sent them
+/// don't count any more.
 pub const MAX_KILL_AHEAD: Duration = Duration::from_secs(5 * 60);
 
 /// Kills, each once, by the killmail ID, the newest at most [`MAX_KILLS`],
@@ -327,7 +329,7 @@ fn recent_from(at: Timestamp) -> Timestamp {
 }
 
 /// When a kill heard at `now` may have happened at the latest.
-fn latest_possible(now: Timestamp) -> Timestamp {
+pub(crate) fn latest_possible(now: Timestamp) -> Timestamp {
     Timestamp(now.0.saturating_add(MAX_KILL_AHEAD.as_millis() as i64))
 }
 

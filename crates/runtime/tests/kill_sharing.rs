@@ -469,23 +469,21 @@ async fn dropping_what_is_held_or_no_loss_leaves_a_peers_numbers_as_they_are() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_kill_just_past_the_limit_ahead_costs_the_peer_that_passed_it_on_nothing() {
+async fn after_a_kill_dropped_as_from_the_future_a_peers_numbers_count_for_nothing() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let a = Reading::new(&network, &dirs).await;
     let mut peer = FakePeer::connect(&network, &a.map, "fake").await;
-    // Made up by someone else, and let through by a clock that is ahead of
-    // this one by less than a minute.
-    let ahead = kill_at(1, now() + 5 * MINUTE + 30 * SECOND);
+    // As far ahead as it may be, less what the test takes.
+    let ahead = kill_at(1, now() + 5 * MINUTE - 10 * SECOND);
     peer.send_msg(&news(&[ahead], Some(1))).await;
     number_is(&a.map, 1).await;
-    assert_eq!(held(&a.map), BTreeSet::new());
+    assert_eq!(held(&a.map), BTreeSet::from([1]));
 
-    // Further ahead, it is this clock that must be behind.
-    let ahead = kill_at(2, now() + 7 * MINUTE);
+    let ahead = kill_at(2, now() + 5 * MINUTE + 10 * SECOND);
     peer.send_msg(&news(&[ahead], Some(2))).await;
     peer.send_msg(&news(&[kill(3, MINUTE)], Some(3))).await;
-    holds(&a.map, [3]).await;
+    holds(&a.map, [1, 3]).await;
     assert_eq!(a.map.kills().borrow().number(), Some(1));
 }
 

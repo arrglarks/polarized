@@ -20,7 +20,7 @@ use polarized_net::{FrameError, KillNews, MAX_KILLS_PER_MESSAGE, PeerMsg, write_
 use tokio::io::AsyncWrite;
 use tokio::time::Instant;
 
-use crate::kills::{Kills, MAX_KILL_AHEAD, MAX_KILLS};
+use crate::kills::{Kills, MAX_KILLS, latest_possible};
 use crate::pace::Pace;
 
 /// Past a burst of [`KILLS_BURST`], a peer's kill messages that come faster
@@ -39,12 +39,6 @@ pub const KILLS_SENT_INTERVAL: Duration = Duration::from_secs(2);
 /// How many kill messages a peer is sent back to back before
 /// [`KILLS_SENT_INTERVAL`] applies.
 pub const KILLS_SENT_BURST: u32 = 15;
-
-/// How far past [`MAX_KILL_AHEAD`] a kill has to be dated before it says that
-/// the clock here is behind. A made-up one can be passed on by an honest
-/// member whose clock is ahead of this one by a little, which is no reason
-/// for this member to read the feed too.
-const CLOCKS_DIFFER: Duration = Duration::from_secs(60);
 
 /// The pace at which a session takes its peer's kill messages.
 pub(crate) fn pace_received() -> Pace {
@@ -71,8 +65,8 @@ enum Dropped {
     /// They came too fast: this [loss](Kills::note_loss). Reading the feed
     /// to its end makes up for it.
     TooFast(u64),
-    /// They are from the future by the clock here, which must be behind. So
-    /// more will follow, for as long as the session lasts.
+    /// They are from the future by the clock here. If it is behind, more
+    /// will follow, so this is for as long as the session lasts.
     Ahead,
 }
 
@@ -91,8 +85,8 @@ impl PeerHas {
     /// Whether the map, which has `held`, can take the number of `news`:
     /// whether it has all the kills the peer sent up to it.
     pub fn number_counts(&self, news: &KillNews, held: &Kills, now: Timestamp) -> bool {
-        let latest = now.0.saturating_add(MAX_KILL_AHEAD.as_millis() as i64);
-        let latest = Timestamp(latest.saturating_add(CLOCKS_DIFFER.as_millis() as i64));
+        // As `Kills::hear` has it, so that none is dropped without this.
+        let latest = latest_possible(now);
         let mut has = self.lock();
         let mut ahead = news.kills.iter().filter(|kill| kill.killed_at > latest);
         if ahead.any(|kill| !held.contains(kill.id)) {
