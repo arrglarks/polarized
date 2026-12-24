@@ -4816,6 +4816,7 @@ dependencies = [
  "polarized-net-arti",
  "polarized-releases",
  "polarized-runtime",
+ "polarized-zkillboard",
  "serde",
  "serde_json",
  "tempfile",
