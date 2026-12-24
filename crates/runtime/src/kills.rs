@@ -54,9 +54,9 @@ impl Kills {
         self.by_time.values().rev()
     }
 
-    /// The highest number of zKillboard's feed known to have been read, by
-    /// this installation or, as far as this map's other members say, by any
-    /// of them. They can make one up.
+    /// The number of zKillboard's feed up to which the map has every recent
+    /// kill: read by this installation or, as far as the map's other members
+    /// say, by one of them. They can make one up.
     pub fn number(&self) -> Option<u64> {
         self.read.max(self.heard)
     }
