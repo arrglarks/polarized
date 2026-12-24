@@ -176,7 +176,8 @@ pub struct Shell<S> {
     /// Held while the active map is being changed, so the order settings are
     /// written in is the order the model changes in.
     switching: tokio::sync::Mutex<()>,
-    /// The view, presence and Tor status pushers.
+    /// The view, presence, kill and Tor status pushers, and what else runs
+    /// until shutdown.
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// One status watcher per map, stopped when the map is left.
     watchers: Mutex<BTreeMap<MapId, JoinHandle<()>>>,
@@ -214,7 +215,7 @@ struct Shared<S> {
     /// Held while a map is read again for the model, so that an older read
     /// never replaces a newer one. Taken before the model's lock.
     rereading: tokio::sync::Mutex<()>,
-    /// Wakes the view and presence pushers.
+    /// Wakes the view, presence and kill pushers.
     wakes: changes::Wakes,
     /// The clipboard text last read or pasted.
     clipboard_seen: Mutex<Seen>,

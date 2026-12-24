@@ -148,7 +148,7 @@ impl<S: Sink> Shared<S> {
 
     fn age_kills(&self, at: SystemTime) {
         self.model().kills_at = Some(timestamp(at));
-        // So does what it drops.
+        // The kills it drops wake the pusher through the maps' watchers.
         self.installation.age_out_kills(at);
         // A warning is over long before its kill is dropped.
         let model = self.model();
