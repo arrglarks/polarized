@@ -13,9 +13,17 @@ export class FakeZkillboard {
     zkillboard.files = new Map();
     /** The path of every request so far. */
     zkillboard.requests = [];
+    /** How every request is refused, while it is (`refuse`). */
+    zkillboard.refusal = null;
     zkillboard.started = Date.now();
     zkillboard.server = createServer((request, response) => {
       zkillboard.requests.push(request.url);
+      if (zkillboard.refusal !== null) {
+        const { status, retryAfter } = zkillboard.refusal;
+        response.writeHead(status, retryAfter === null ? {} : { "Retry-After": String(retryAfter) });
+        response.end("{}");
+        return;
+      }
       const file = zkillboard.#serve(request.url);
       response.writeHead(file === null ? 404 : 200, { "Content-Type": "application/json" });
       response.end(JSON.stringify(file ?? {}));
@@ -42,6 +50,19 @@ export class FakeZkillboard {
     const id = 130_000_000 + number;
     this.files.set(number, file(number, id, system, Date.now() - minutesAgo * 60_000, Date.now(), shipType, npc, value));
     return id;
+  }
+
+  /**
+   * Refuses every request from now on with `status`, asking for a wait of
+   * `retryAfter` seconds unless that is null. A 429 or 403 is a block.
+   */
+  refuse(status, retryAfter = null) {
+    this.refusal = { status, retryAfter };
+  }
+
+  /** Serves the feed again. */
+  recover() {
+    this.refusal = null;
   }
 
   #serve(url) {

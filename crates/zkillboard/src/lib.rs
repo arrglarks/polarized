@@ -90,6 +90,10 @@ pub fn file_path(number: u64) -> String {
     format!("ephemeral/{number}.json")
 }
 
+/// zKillboard's website, which the app's link opens in the system's default
+/// browser.
+pub const WEBSITE: &str = "https://zkillboard.com/";
+
 /// zKillboard's page of the kill `id`. Only for the user's browser: asking
 /// for it names the kill, which reading the feed never does.
 pub fn kill_page(id: KillmailId) -> Url {
@@ -103,7 +107,7 @@ pub fn system_page(system: SystemId) -> Url {
 }
 
 fn page(path: String) -> Url {
-    Url::parse(&format!("https://zkillboard.com/{path}")).expect("a number is valid in a URL")
+    Url::parse(&format!("{WEBSITE}{path}")).expect("a number is valid in a URL")
 }
 
 /// The shortest time between two requests: at most 5 files a second, a

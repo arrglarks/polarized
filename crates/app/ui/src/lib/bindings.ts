@@ -56,6 +56,8 @@ export const commands = {
 	 *  app's webview, which ignores `target="_blank"` links (#283).
 	 */
 	openEveScout: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_eve_scout", undefined, options),
+	/**  Opens zKillboard's website in the system's default browser. */
+	openZkillboard: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_zkillboard", undefined, options),
 	/**  Switches this installation's check for new versions on or off (#474). */
 	setUpdateCheck: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_update_check", { on }, options),
 	/**  Never announces `version` of Polarized, or one before it, again. */
@@ -817,7 +819,7 @@ export type FarSystem = {
 	home: boolean,
 };
 
-/**  Why a fetch of EVE-Scout's feed failed. */
+/**  Why a request to EVE-Scout or zKillboard failed. */
 export type FeedFailure = { kind: "TimedOut" } | 
 /**  The connection failed. */
 { kind: "Unreachable" } | 
@@ -979,6 +981,48 @@ export type KeepChoice = {
 };
 
 /**
+ *  How the active map gets its kills from zKillboard's feed, in the
+ *  [`Kills`] topic, and whether the Network menu shows that as a danger.
+ */
+export type KillFeed = {
+	state: KillFeedState,
+	/**  No kills are coming in, and it takes more than waiting a moment. */
+	danger: boolean,
+};
+
+/**
+ *  The state in [`KillFeed`]. `latest_at` is when the latest recent kill the
+ *  map holds happened, on the map or not, or `null` if it holds none.
+ */
+export type KillFeedState = 
+/**  There is no map, so nothing is read. */
+{ kind: "NoMap" } | 
+/**
+ *  This installation reads files from a while ago. The latest kill isn't
+ *  given: with every file read there is a later one.
+ */
+{ kind: "CatchingUp"; 
+/**
+ *  How far behind it is, in minutes, or `null` while it doesn't know
+ *  yet.
+ */
+minutes_to_go: number | null } | 
+/**  This installation reads the feed as kills come in. */
+{ kind: "Reading"; latest_at: UtcMillis | null } | 
+/**  This installation's last request failed. */
+{ kind: "NotReached"; latest_at: UtcMillis | null; failure: FeedFailure; retry_at: UtcMillis } | 
+/**
+ *  zKillboard refuses this installation's requests: it makes none before
+ *  `until`.
+ */
+{ kind: "Blocked"; latest_at: UtcMillis | null; until: UtcMillis; 
+/**
+ *  Whether zKillboard asked for this wait. If not, it is Polarized's
+ *  own choice.
+ */
+asked: boolean };
+
+/**
  *  One kill in a system's list, in the [`Kills`] topic. It names no pilot,
  *  corporation or alliance (ADR 0019).
  */
@@ -1013,6 +1057,8 @@ export type KillmailId = number;
 export type Kills = {
 	/**  The map this is for (the active map), or `null` when there is none. */
 	map_id: MapId | null,
+	/**  Where the map's kills come from, for the Network menu. */
+	feed: KillFeed,
 	/**
 	 *  The systems the map view draws that had recent kills, ordered by ID.
 	 *  Those folded into a group are here too, each by itself.
