@@ -8,7 +8,7 @@ mod common;
 use std::time::Duration;
 
 use common::kill_world::{KillWorld, MINUTE, create, files, join, shows};
-use common::{Recorder, eventually, invite};
+use common::{Recorder, invite};
 use polarized_app::Shell;
 use polarized_zkillboard::fake::FIRST_NUMBER;
 
@@ -44,6 +44,9 @@ async fn members_connected_through_another_and_late_ones_get_the_kills_too() {
 
     // A reader comes back and reads another. It reaches all.
     let a = world.reader("a", Duration::ZERO).await;
+    // It has heard their number before time passes: hearing it only then
+    // would start its wait again.
+    shows(&a, 2, killed_at).await;
     world.publish(3);
     read_past(&world, &a, FIRST_NUMBER + 3).await;
     for shell in [&a, &b, &c] {
@@ -91,11 +94,6 @@ async fn kills_heard_from_a_member_change_nothing_on_disk() {
     let map = create(&a, "Chain").await;
     let b = world.other("b").await;
     join(&b, invite(&a, &map).await, &map, 1).await;
-    eventually("B to hold the map", || async {
-        let view = b.get_active_map_view().await.ok()?.map?;
-        (view.systems.len() == 1).then_some(())
-    })
-    .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let before = files(&world.dir("b"));
 
