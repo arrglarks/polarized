@@ -61,6 +61,7 @@ pub use hole::{
     founded_in, is_listed, listed_as, merged_connection, merged_twin, open_connections,
     same_connection, with_merged_twin, with_merged_twins,
 };
+pub use jumps::jumps_from;
 pub use kill::{Kill, KillmailId, RECENT_KILL};
 pub use map::{DocumentId, Epoch, InvalidMapId, InvalidMapName, MapId, MapMeta, MapName};
 pub use narrowing::{
@@ -93,6 +94,7 @@ pub mod document;
 pub mod eve_scout;
 pub mod hex;
 pub mod hole;
+pub mod jumps;
 pub mod kill;
 pub mod map;
 pub mod narrowing;
