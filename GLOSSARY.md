@@ -36,6 +36,10 @@ _Avoid_: Home
 The link between two systems through a wormhole pair. It joins the two systems regardless of direction, and two systems can be joined by more than one connection, each with its own wormholes. It is marked collapsed rather than deleted when the hole dies.
 _Avoid_: Edge, link, jump
 
+**Jumps away**:
+How far a system is from a character on a map: the fewest open connections between the character's current system and that system, 0 for the system it is in. Stargates don't count. A system that open connections don't reach, or any system while the character is somewhere not on the map, has no distance.
+_Avoid_: Range (that is the setting for how far away a kill still warns), hops, distance in light years
+
 **Imported connection**:
 A connection a map took from an outside source, today EVE-Scout, and that still carries that source. It is removed, with everything beyond it that no home still reaches, once it expires or its source stops listing it. In every other way it is an ordinary connection.
 _Avoid_: EVE-Scout connection, overlay, external connection
