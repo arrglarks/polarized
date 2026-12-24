@@ -3,27 +3,17 @@
  * decides the state, including when it is a danger; ages and waits are
  * worked out here against the 1 s clock.
  */
-import { agoText } from "./ago";
-import { commands, type KillFeed, type KillFeedState } from "./bindings";
-import { failureText } from "./eveScout";
+import { agoText, minutesText } from "./ago";
+import { commands, type KillFeedState } from "./bindings";
+import { failureText, opensWebsite } from "./feeds";
 
 /** zKillboard's website, as the link shows it. Rust opens its own copy. */
 export const ZKILLBOARD_WEBSITE = "https://zkillboard.com/";
 
-const NOBODY_ELSE = "No other member is sending kills either.";
+/** A click on the link to it. */
+export const openZkillboard = opensWebsite(() => commands.openZkillboard());
 
-/**
- * A click on the link to zKillboard's website: opens it in the system's
- * default browser. The webview won't follow the link itself (#283).
- */
-export async function openZkillboard(event: MouseEvent, onError: (e: unknown) => void) {
-  event.preventDefault();
-  try {
-    await commands.openZkillboard();
-  } catch (e) {
-    onError(e);
-  }
-}
+const NOBODY_ELSE = "No other member is sending kills either.";
 
 /** How the map gets its kills, such as "reading, latest kill 1 min ago". */
 export function killFeedText(state: KillFeedState, now: number): string {
@@ -88,20 +78,6 @@ export function killFeedHelp(state: KillFeedState, now: number): string | null {
   }
 }
 
-/**
- * What the Network button's badge stands for, such as "EVE-Scout not
- * reached", or `null` for no badge. `eveScout` is whether EVE-Scout's feed
- * is a danger; `kills` is `null` until its state has arrived.
- */
-export function feedsBadge(eveScout: boolean, kills: KillFeed | null): string | null {
-  const reasons = eveScout ? ["EVE-Scout not reached"] : [];
-  if (kills?.danger) {
-    const blocked = kills.state.kind === "Blocked";
-    reasons.push(blocked ? "zKillboard blocks this computer" : "zKillboard not reached");
-  }
-  return reasons.length === 0 ? null : reasons.join(", ");
-}
-
 function withLatest(state: string, latest_at: number | null, now: number): string {
   return latest_at === null ? state : `${state}, latest kill ${agoText(latest_at, now)}`;
 }
@@ -111,12 +87,4 @@ function againText(at: number, now: number): string {
   if (seconds <= 0) return "Trying again now.";
   const wait = seconds < 60 ? `${seconds} s` : minutesText(Math.ceil(seconds / 60));
   return `Trying again in ${wait}.`;
-}
-
-/** Such as "40 min", "2 h" or "1 h 40 min". */
-function minutesText(minutes: number): string {
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  if (hours === 0) return `${rest} min`;
-  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 }

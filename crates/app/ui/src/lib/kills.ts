@@ -2,6 +2,7 @@
 // systems had any, how many and when the latest was (the `kills` topic); how
 // old that is counts up here, on the 1 s clock. Rust also says which systems
 // give a kill warning (§8).
+import { minutesText } from "./ago";
 import type { KillLine, Kills, KillWarning, MapId, SystemKills } from "./bindings";
 
 /** What a card's strip shows: a system's kills, or a folded group's total. */
@@ -57,11 +58,8 @@ function agoInFull(at: number, now: number): string {
 
 /** How old a listed kill is: "<1 min", "24 min", "1 h 11 min". */
 export function killAge(at: number, now: number): string {
-  const m = minutesSince(at, now);
-  if (m < 1) return "<1 min";
-  if (m < 60) return `${m} min`;
-  const rest = m % 60;
-  return `${Math.floor(m / 60)} h${rest === 0 ? "" : ` ${rest} min`}`;
+  const minutes = minutesSince(at, now);
+  return minutes < 1 ? "<1 min" : minutesText(minutes);
 }
 
 /** An ISK value in short: "640", "407K", "12M", "5.3B". */
