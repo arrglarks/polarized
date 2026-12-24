@@ -38,7 +38,7 @@ _Avoid_: Edge, link, jump
 
 **Jumps away**:
 How far a system is from a character on a map: the fewest open connections between the character's current system and that system, 0 for the system it is in. Stargates don't count. A system that open connections don't reach, or any system while the character is somewhere not on the map, has no distance.
-_Avoid_: Range (that is the setting for how far away a kill still warns), hops, distance in light years
+_Avoid_: Range (that is the **warning range**), hops, distance in light years
 
 **Imported connection**:
 A connection a map took from an outside source, today EVE-Scout, and that still carries that source. It is removed, with everything beyond it that no home still reaches, once it expires or its source stops listing it. In every other way it is an ordinary connection.
@@ -245,6 +245,14 @@ _Avoid_: Killmail (that is the game's own record of it), loss, death
 **Recent kill**:
 A kill whose own time is at most three hours ago, however late it arrived. Only recent kills are shown on a map and shared between members.
 _Avoid_: New kill, live kill
+
+**Kill warning**:
+What tells a member that a kill happened near one of its online characters: a kill not done only by NPCs, at most 15 minutes old and within the warning range on the active map. Kills reach zKillboard late or never, so having no warning doesn't mean a system is safe.
+_Avoid_: Alarm, intel, alert (that is the sound or OS notification a warning can come with)
+
+**Warning range**:
+A setting: the most jumps away from a character a kill can be and still give a kill warning. 0 means only the character's own system.
+_Avoid_: Jump range (that is a ship's jump drive), radius
 
 **Kill reader**:
 The member currently reading zKillboard's feed for a map, whose kills reach the other members. Any member can be the kill reader, and it changes by itself when that member stops.
