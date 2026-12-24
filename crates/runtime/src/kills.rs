@@ -44,6 +44,9 @@ pub struct Kills {
     /// The highest number this installation read itself with none left out
     /// before it: the recent kills up to it are all here.
     read: Option<u64>,
+    /// What `read` was before it was raised on the word of a number heard,
+    /// if it was: what lies between is missing if that one is made up.
+    read_for_sure: Option<Option<u64>>,
     /// The highest number heard from another member of the map.
     heard: Option<u64>,
     /// Numbers heard that turned out to have no file. They count for
@@ -105,12 +108,16 @@ impl Kills {
     }
 
     /// Forgets `number`, the highest one heard, which has no file, and
-    /// ignores it from now on (ADR 0020). Says whether it was that.
+    /// ignores it from now on (ADR 0020), with what was taken to be complete
+    /// because of it. Says whether it was that.
     pub(crate) fn drop_number(&mut self, number: u64) -> bool {
         let heard = self.heard == Some(number);
         if heard {
             self.heard = None;
             self.made_up.insert(number);
+            if let Some(read) = self.read_for_sure.take() {
+                self.read = read;
+            }
         }
         heard
     }
@@ -155,7 +162,9 @@ impl Kills {
             .max();
         let old = latest.map_or(EVER, recent_from);
         heard.iter().filter(move |kill| {
-            !self.contains(kill.id) && (kill.is_recent_at(now) || kill.killed_at >= old)
+            kill.is_plausible()
+                && !self.contains(kill.id)
+                && (kill.is_recent_at(now) || kill.killed_at >= old)
         })
     }
 
@@ -195,8 +204,14 @@ impl Kills {
     /// Raises `read` to `number` if this map has every kill up to there with
     /// those from the files after `after`. Says whether it did.
     fn read_on(&mut self, number: u64, after: Option<u64>) -> bool {
-        let complete = after.is_none() || self.number() >= after;
-        complete && raise(&mut self.read, Some(number))
+        if after.is_none() || self.read_for_sure.unwrap_or(self.read) >= after {
+            self.read_for_sure = None;
+        } else if self.number() >= after {
+            self.read_for_sure.get_or_insert(self.read);
+        } else {
+            return false;
+        }
+        raise(&mut self.read, Some(number))
     }
 
     /// Takes in what another member of the map sent, as at `now`: its
@@ -205,7 +220,7 @@ impl Kills {
     pub(crate) fn hear(&mut self, news: &KillNews, counts: bool, now: Timestamp) -> bool {
         self.recent_from = self.recent_from.max(Some(recent_from(now)));
         let latest = latest_possible(now);
-        let possible = |kill: &Kill| kill.killed_at <= latest;
+        let possible = |kill: &Kill| kill.is_plausible() && kill.killed_at <= latest;
         let something = (news.kills.iter()).any(|kill| possible(kill) && kill.is_recent_at(now));
         let missing: Vec<Kill> = self.missing(&news.kills, now).copied().collect();
         let mut changed = false;

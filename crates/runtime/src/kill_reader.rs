@@ -8,7 +8,8 @@
 //!   it. Once it hasn't risen for [`NO_NEWS_AFTER`] and a random part of
 //!   [`WAIT_SPREAD`], the map is this installation's to read for;
 //! - it stays so until a number is heard in it that is higher than the one
-//!   this installation has got to.
+//!   this installation has got to. A map it is ahead in while it reads for
+//!   another is its to read for at once, as that one's reader stops.
 //!
 //! The feed is read as long as any map is this installation's to read for.
 
@@ -294,6 +295,9 @@ impl KillReader {
                 map.ours &= map.heard <= got_to;
             }
             map.ours |= at >= map.since + map.wait || member.known_peers().is_empty();
+            // Reading for another map, it is ahead in this one too, so
+            // whoever read for it stops.
+            map.ours |= got_to.is_some() && kills.number() == got_to && map.heard < got_to;
             if map.ours {
                 let number = kills.number();
                 lowest = Some(lowest.map_or(number, |lowest| lowest.min(number)));
@@ -344,12 +348,13 @@ impl KillReader {
     /// before the request.
     fn nothing_newer(&self, members: &[(Member, u64)], at: SystemTime) {
         let mut state = self.lock();
-        if let Some(reached) = &mut state.reached {
-            reached.at = at;
-        }
         let Some(got_to) = state.reading.and_then(|reading| reading.number) else {
             return;
         };
+        // Not while it waits for the file after someone else's number.
+        if let Some(reached) = state.reached.as_mut().filter(|own| own.number == got_to) {
+            reached.at = at;
+        }
         for (member, losses) in members {
             member.feed_ends(got_to, *losses);
             // As at the start of the step. One heard since may be real:

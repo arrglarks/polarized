@@ -268,6 +268,39 @@ async fn impossible_kills_are_dropped_and_not_passed_on() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn kills_with_numbers_the_ui_cant_tell_apart_are_dropped_and_not_passed_on() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Reading::new(&network, &dirs).await;
+    let mut from = FakePeer::connect(&network, &a.map, "from").await;
+    let mut to = FakePeer::connect(&network, &a.map, "to").await;
+    wait_for_peer(&a.map, &to.addr, Kind::Connected).await;
+
+    // JavaScript reads both 2^53 and the next one as 2^53.
+    let most = 9_007_199_254_740_991;
+    let worth = |id, isk| Kill {
+        isk: Some(isk),
+        ..kill(id, MINUTE)
+    };
+    let sent = [
+        kill(most, MINUTE),
+        kill(most + 1, MINUTE),
+        kill(most + 2, MINUTE),
+        kill(u64::MAX, MINUTE),
+        worth(1, most),
+        worth(2, most + 1),
+    ];
+    from.send_msg(&news(&sent, Some(7))).await;
+
+    holds(&a.map, [1, most]).await;
+    let passed_on = next_kills(&mut to).await;
+    assert_eq!(
+        (ids(&passed_on), passed_on.number),
+        (vec![most, 1], Some(7))
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn what_was_read_here_beats_a_members_copy_and_the_first_copy_heard_stays() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();

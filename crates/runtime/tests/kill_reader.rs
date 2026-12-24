@@ -387,6 +387,87 @@ async fn a_map_with_a_gap_gets_the_kills_without_the_number_until_it_is_filled()
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_made_up_number_doesnt_hide_a_gap() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Reading::new(&network, &dirs).await;
+    let maps = [a.map("One").await, a.map("Two").await];
+    let mut one = connect(&network, &maps[0], "one").await;
+    let mut two = connect(&network, &maps[1], "two").await;
+    a.run(SECOND).await;
+    one.send_msg(&news(&[], Some(5))).await;
+    hears(&maps[0], 5).await;
+    a.run(100 * SECOND).await;
+    // It would have every kill, if that were so.
+    two.send_msg(&news(&[kill(1), kill(2)], Some(1_000_000)))
+        .await;
+    hears(&maps[1], 1_000_000).await;
+    a.publish(1..=7);
+    a.run(25 * SECOND).await;
+    assert_eq!(a.feed.starts(), [Start::After(5)]);
+    assert_eq!(held(&maps[1]), [1, 2, 6, 7]);
+
+    // The number turns out to be made up, and the kills to be missing.
+    a.run(3 * MINUTE).await;
+    assert_eq!(held(&maps[1]), [1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(maps[1].kills().borrow().number(), Some(7));
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_after_someone_elses_number_doesnt_make_its_own_last_one_recent() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Reading::new(&network, &dirs).await;
+    let map = a.map("Chain").await;
+    a.publish(1..=3);
+    a.run(10 * SECOND).await;
+    let mut peer = connect(&network, &map, "peer").await;
+    a.publish(4..=10);
+    peer.send_msg(&news(&[], Some(10))).await;
+    hears(&map, 10).await;
+    a.run(SECOND).await;
+    assert_eq!(a.feed.state(), FeedState::Stopped);
+    a.now.set(a.now.get() + 26 * 60 * MINUTE);
+
+    // It takes over after 10, which has no next one yet. By now 4 can be
+    // gone, and nothing would say so.
+    a.run(125 * SECOND).await;
+    assert_eq!(a.feed.starts().last(), Some(&Start::After(10)));
+    a.map("Later").await;
+    a.run(SECOND).await;
+
+    assert_eq!(a.feed.starts().last(), Some(&Start::Recent));
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_reads_on_for_a_map_whose_reader_it_has_stopped() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Reading::new(&network, &dirs).await;
+    let maps = [a.map("One").await, a.map("Two").await];
+    let mut one = connect(&network, &maps[0], "one").await;
+    let mut two = connect(&network, &maps[1], "two").await;
+    a.publish(1..=9);
+    a.run(MINUTE).await;
+    two.send_msg(&news(&[], Some(5))).await;
+    hears(&maps[1], 5).await;
+    // It starts for the first map, and the second's reader hears that it is
+    // ahead.
+    a.run(70 * SECOND).await;
+    assert_eq!(a.feed.starts(), [Start::Recent]);
+    assert_eq!(next_kills(&mut two).await.1, Some(9));
+
+    // Someone gets ahead of it in the first map only.
+    one.send_msg(&news(&[], Some(10))).await;
+    hears(&maps[0], 10).await;
+    a.publish([10, 11]);
+    a.run(5 * SECOND).await;
+
+    assert_eq!(a.feed.state(), FeedState::Reading);
+    assert_eq!(held(&maps[1]).last(), Some(&11));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_map_created_during_a_gap_gets_the_recent_kills_read_for_it() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
