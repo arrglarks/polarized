@@ -167,7 +167,8 @@ impl KillReader {
             Polled::Missing { number } => {
                 let members = installation.members();
                 if !self.lock().drop_number(&members, number) {
-                    // Nobody made it up: it was read here over a day ago.
+                    // It isn't the highest one heard: a higher one came
+                    // meanwhile, or it was read here over a day ago.
                     self.start(&mut self.lock(), None, at);
                 }
                 self.decide(&members, at);

@@ -264,6 +264,32 @@ async fn after_a_made_up_number_real_ones_are_sent_to_those_who_have_it() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_higher_made_up_number_that_comes_during_the_check_is_another_wait() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Reading::new(&network, &dirs).await;
+    let map = a.map("Chain").await;
+    let mut liar = connect(&network, &map, "liar").await;
+    a.publish(1..=3);
+    liar.send_msg(&news(&[], Some(1000))).await;
+    hears(&map, 1000).await;
+    a.run(120 * SECOND).await;
+
+    let release = a.feed.hold();
+    tokio::join!(a.run(SECOND), async {
+        liar.send_msg(&news(&[], Some(2000))).await;
+        hears(&map, 2000).await;
+        release.send(()).unwrap();
+    });
+    a.run(100 * SECOND).await;
+    assert_eq!(a.feed.state(), FeedState::Stopped);
+    a.run(30 * SECOND).await;
+
+    assert_eq!(a.feed.starts().last(), Some(&Start::Recent));
+    assert_eq!(held(&map), [1, 2, 3]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_number_that_comes_while_zkillboard_says_there_is_none_isnt_made_up() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
