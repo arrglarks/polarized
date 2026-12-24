@@ -4091,8 +4091,10 @@ async fn an_inflated_version_blocks_home_edits_only_until_its_manager_is_removed
 
 // Kills (ADR 0019)
 
-/// `node` reads kill `id` from zKillboard's feed.
+/// `node` reads kill `id` from zKillboard's feed, at once: it has a map
+/// with no peers.
 async fn reads_a_kill(node: &Node, id: u64) {
+    node.installation.create_map(name("Alone")).await.unwrap();
     let now = SystemTime::now();
     let feed = ScriptedFeed::default();
     feed.publish(

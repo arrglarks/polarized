@@ -210,7 +210,8 @@
 //! memory only: they never reach the map or the disk. It holds them all,
 //! wherever they happened, so a system added later shows its kills at once.
 //!
-//! - A [`KillReader`] reads the feed for all of an installation's maps. The
+//! - A [`KillReader`] reads the feed for all of an installation's maps, and
+//!   only while one of them has no other member reading it (ADR 0020). The
 //!   app gives it zKillboard's feed as a [`KillFeed`](kill_feed::KillFeed)
 //!   and calls it as time passes; an installation without one reads
 //!   nothing. A kill that was recent when it was uploaded reaches every
@@ -246,6 +247,7 @@ mod gate;
 mod homes;
 mod idle;
 pub mod kill_feed;
+mod kill_reader;
 mod kill_sharing;
 mod kills;
 mod member;
@@ -272,9 +274,10 @@ pub use gate::{
 };
 pub use homes::HomesRefused;
 pub use idle::IDLE_TIMEOUT;
+pub use kill_reader::{KillReader, KillSource, NO_NEWS_AFTER, WAIT_SPREAD};
 pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
 use kills::OwnKills;
-pub use kills::{KillReader, Kills, MAX_KILL_AHEAD, MAX_KILLS};
+pub use kills::{Kills, MAX_KILL_AHEAD, MAX_KILLS};
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
@@ -468,12 +471,12 @@ impl Installation {
 
     /// Keeps what this installation read from zKillboard itself, for each of
     /// its maps and those to come: `number`'s file, with `kill` if it had a
-    /// recent one.
-    pub(crate) fn keep_read(&self, kill: Option<Kill>, number: u64) {
+    /// recent one, and every file since `after` (see [`Kills::read`]).
+    pub(crate) fn keep_read(&self, kill: Option<Kill>, number: u64, after: Option<u64>) {
         let mut state = self.lock();
-        state.own_kills.read(kill, number);
+        state.own_kills.read(kill, number, after);
         for running in state.members.values() {
-            running.member.kills_read(kill, number);
+            running.member.kills_read(kill, number, after);
         }
     }
 

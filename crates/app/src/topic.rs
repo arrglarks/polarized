@@ -1103,7 +1103,11 @@ impl From<KillFeedState> for KillFeed {
     fn from(state: KillFeedState) -> Self {
         use KillFeedState::*;
         let danger = match state {
-            NoMap | CatchingUp { .. } | Reading { .. } => false,
+            NoMap
+            | FromAnotherMember { .. }
+            | NoNews { .. }
+            | CatchingUp { .. }
+            | Reading { .. } => false,
             NotReached { .. } | Blocked { .. } => true,
         };
         Self { state, danger }
@@ -1117,6 +1121,17 @@ impl From<KillFeedState> for KillFeed {
 pub enum KillFeedState {
     /// There is no map, so nothing is read.
     NoMap,
+    /// Another member of the map reads the feed and sends the kills.
+    FromAnotherMember { latest_at: Option<UtcMillis> },
+    /// No other member sends any, and this installation waits a little
+    /// before it reads the feed itself.
+    NoNews {
+        /// When another member last sent some, or `null` if none has since
+        /// this installation started.
+        since: Option<UtcMillis>,
+        /// When this installation starts reading, if nobody else does.
+        reads_at: UtcMillis,
+    },
     /// This installation reads files from a while ago. The latest kill isn't
     /// given: with every file read there is a later one.
     CatchingUp {
@@ -1126,14 +1141,15 @@ pub enum KillFeedState {
     },
     /// This installation reads the feed as kills come in.
     Reading { latest_at: Option<UtcMillis> },
-    /// This installation's last request failed.
+    /// This installation's last request failed, and no other member sends
+    /// kills.
     NotReached {
         latest_at: Option<UtcMillis>,
         failure: FeedFailure,
         retry_at: UtcMillis,
     },
     /// zKillboard refuses this installation's requests: it makes none before
-    /// `until`.
+    /// `until`. No other member sends kills either.
     Blocked {
         latest_at: Option<UtcMillis>,
         until: UtcMillis,

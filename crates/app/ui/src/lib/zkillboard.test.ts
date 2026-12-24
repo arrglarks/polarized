@@ -30,6 +30,35 @@ describe("zKillboard in the Network menu", () => {
     );
   });
 
+  it("comes from another member, with the latest kill's age", () => {
+    const state: KillFeedState = { kind: "FromAnotherMember", latest_at: NOW - MINUTE };
+    expect(killFeedText(state, NOW)).toBe("from another member, latest kill 1 min ago");
+    expect(killFeedText({ ...state, latest_at: null }, NOW)).toBe("from another member");
+    expect(killFeedHelp(state, NOW)).toBe(
+      "Another member reads zKillboard's feed and passes the kills on.",
+    );
+  });
+
+  it("says how long there has been no news and when this computer starts", () => {
+    const state: KillFeedState = {
+      kind: "NoNews",
+      since: NOW - 2 * MINUTE,
+      reads_at: NOW + 50 * SECOND,
+    };
+    expect(killFeedText(state, NOW)).toBe("no news for 2 min");
+    expect(killFeedHelp(state, NOW)).toBe(
+      "Nobody has sent kills for a while. This computer starts reading within a minute.",
+    );
+  });
+
+  it("says so if nobody has sent anything since it started", () => {
+    const state: KillFeedState = { kind: "NoNews", since: null, reads_at: NOW + 130 * SECOND };
+    expect(killFeedText(state, NOW)).toBe("no news yet");
+    expect(killFeedHelp(state, NOW)).toBe(
+      "Nobody has sent kills yet. This computer starts reading within 3 min.",
+    );
+  });
+
   it("isn't read without a map, which needs no explanation", () => {
     expect(killFeedText({ kind: "NoMap" }, NOW)).toBe("not read without a map");
     expect(killFeedHelp({ kind: "NoMap" }, NOW)).toBeNull();

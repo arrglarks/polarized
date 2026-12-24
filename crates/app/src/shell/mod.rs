@@ -53,6 +53,10 @@ pub struct OpenOptions {
     pub releases: ReleasesConfig,
     /// Where zKillboard's feed is. Nowhere unless given: no kills are read.
     pub zkillboard: Option<ZkillboardConfig>,
+    /// How much longer than [`NO_NEWS_AFTER`](polarized_runtime::NO_NEWS_AFTER)
+    /// the maps wait for another member's kills before this installation
+    /// reads them. At random unless given; tests fix it.
+    pub kill_spread: Option<Duration>,
 }
 
 impl Default for OpenOptions {
@@ -64,6 +68,7 @@ impl Default for OpenOptions {
             eve_scout: EveScoutConfig::eve_scout(),
             releases: ReleasesConfig::github(),
             zkillboard: None,
+            kill_spread: None,
         }
     }
 }
@@ -470,6 +475,7 @@ impl<S: Sink> Shell<S> {
             eve_scout,
             releases,
             zkillboard,
+            kill_spread,
         } = options;
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
@@ -518,8 +524,13 @@ impl<S: Sink> Shell<S> {
             poller,
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
             releases: Releases::new(releases, SystemTime::now()),
-            kill_reader: zkillboard
-                .map(|config| KillReader::new(polarized_zkillboard::Feed::new(config))),
+            kill_reader: zkillboard.map(|config| {
+                let reader = KillReader::new(polarized_zkillboard::Feed::new(config));
+                match kill_spread {
+                    Some(spread) => reader.with_spread(spread),
+                    None => reader,
+                }
+            }),
             retiring: Mutex::default(),
             peer_fetches: Mutex::default(),
             sharing_confirmed,

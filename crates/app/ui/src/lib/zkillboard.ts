@@ -30,6 +30,12 @@ export function killFeedText(state: KillFeedState, now: number): string {
   switch (state.kind) {
     case "NoMap":
       return "not read without a map";
+    case "FromAnotherMember":
+      return withLatest("from another member", state.latest_at, now);
+    case "NoNews":
+      return state.since === null
+        ? "no news yet"
+        : `no news for ${minutesText(Math.max(1, Math.floor((now - state.since) / 60_000)))}`;
     case "CatchingUp":
       return state.minutes_to_go === null
         ? "catching up"
@@ -50,6 +56,15 @@ export function killFeedHelp(state: KillFeedState, now: number): string | null {
   switch (state.kind) {
     case "NoMap":
       return null;
+    case "FromAnotherMember":
+      return "Another member reads zKillboard's feed and passes the kills on.";
+    case "NoNews": {
+      const who = state.since === null
+        ? "Nobody has sent kills yet."
+        : "Nobody has sent kills for a while.";
+      const minutes = Math.ceil((state.reads_at - now) / 60_000);
+      return `${who} This computer starts reading within ${minutes <= 1 ? "a minute" : minutesText(minutes)}.`;
+    }
     case "CatchingUp":
       return "Reading the last 3 hours of kills. Newer ones are still missing.";
     case "Reading":

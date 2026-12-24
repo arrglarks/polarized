@@ -997,6 +997,20 @@ export type KillFeed = {
 export type KillFeedState = 
 /**  There is no map, so nothing is read. */
 { kind: "NoMap" } | 
+/**  Another member of the map reads the feed and sends the kills. */
+{ kind: "FromAnotherMember"; latest_at: UtcMillis | null } | 
+/**
+ *  No other member sends any, and this installation waits a little
+ *  before it reads the feed itself.
+ */
+{ kind: "NoNews"; 
+/**
+ *  When another member last sent some, or `null` if none has since
+ *  this installation started.
+ */
+since: UtcMillis | null; 
+/**  When this installation starts reading, if nobody else does. */
+reads_at: UtcMillis } | 
 /**
  *  This installation reads files from a while ago. The latest kill isn't
  *  given: with every file read there is a later one.
@@ -1009,11 +1023,14 @@ export type KillFeedState =
 minutes_to_go: number | null } | 
 /**  This installation reads the feed as kills come in. */
 { kind: "Reading"; latest_at: UtcMillis | null } | 
-/**  This installation's last request failed. */
+/**
+ *  This installation's last request failed, and no other member sends
+ *  kills.
+ */
 { kind: "NotReached"; latest_at: UtcMillis | null; failure: FeedFailure; retry_at: UtcMillis } | 
 /**
  *  zKillboard refuses this installation's requests: it makes none before
- *  `until`.
+ *  `until`. No other member sends kills either.
  */
 { kind: "Blocked"; latest_at: UtcMillis | null; until: UtcMillis; 
 /**

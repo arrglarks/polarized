@@ -7,7 +7,7 @@ use super::*;
 use crate::topic::{KillFeedState, UtcMillis};
 
 use polarized_runtime::kill_feed::FeedState;
-use polarized_runtime::{Kill, Kills};
+use polarized_runtime::{Kill, KillSource, Kills};
 
 /// How often kills are checked for having got too old.
 const AGE_TICK: Duration = Duration::from_secs(1);
@@ -58,11 +58,13 @@ impl<S: Sink> Shared<S> {
     async fn read_kills(&self, at: SystemTime) {
         self.model().kills_at = Some(timestamp(at));
         if let Some(reader) = &self.kill_reader {
-            let before = reading_state(&reader.state(), None);
-            // What it reads wakes the pusher through the maps' watchers.
+            // What it reads wakes the pusher through the maps' watchers. Who
+            // reads can also change just because time passes.
             reader.step(&self.installation, at).await;
-            if reading_state(&reader.state(), None) != before {
-                self.changed(&self.model(), Change::KillFeed);
+            let model = self.model();
+            let feed = self.kill_feed(&model);
+            if model.pushed_kills.as_ref().map(|kills| &kills.feed) != Some(&feed) {
+                self.changed(&model, Change::KillFeed);
             }
         }
     }
@@ -79,7 +81,7 @@ impl<S: Sink> Shared<S> {
         let state = model.active.and_then(|id| model.maps.get(&id));
         topic::Kills {
             map_id: model.active.map(UiMapId::from),
-            feed: self.kill_feed_state(member.as_ref(), model.kills_at).into(),
+            feed: self.kill_feed(model),
             systems: match (member, state) {
                 (Some(member), Some(state)) => {
                     systems_kills(&member.kills().borrow(), state, model.kills_at)
@@ -90,16 +92,32 @@ impl<S: Sink> Shared<S> {
         }
     }
 
-    /// How the active map, `member`'s, gets its kills.
-    fn kill_feed_state(&self, member: Option<&Member>, at: Option<Timestamp>) -> KillFeedState {
-        let Some(member) = member else {
-            return KillFeedState::NoMap;
-        };
+    /// How `model`'s active map gets its kills.
+    fn kill_feed(&self, model: &Model) -> topic::KillFeed {
+        let member = model.active.and_then(|id| self.installation.member(id));
+        let state = member.map_or(KillFeedState::NoMap, |member| {
+            self.kill_feed_state(&member, model.kills_at)
+        });
+        state.into()
+    }
+
+    /// How `member`'s map gets its kills.
+    fn kill_feed_state(&self, member: &Member, at: Option<Timestamp>) -> KillFeedState {
         let latest_at = (member.kills().borrow().iter())
             .find(|kill| at.is_none_or(|at| kill.is_recent_at(at)))
             .map(|kill| kill.killed_at.into());
-        let state = (self.kill_reader.as_ref()).map_or(FeedState::Stopped, KillReader::state);
-        reading_state(&state, latest_at)
+        let source = self
+            .kill_reader
+            .as_ref()
+            .map(|reader| reader.source(member));
+        match source.unwrap_or(KillSource::ThisInstallation(FeedState::Stopped)) {
+            KillSource::AnotherMember => KillFeedState::FromAnotherMember { latest_at },
+            KillSource::NoNews { since, reads_at } => KillFeedState::NoNews {
+                since: since.map(UtcMillis::from),
+                reads_at: reads_at.into(),
+            },
+            KillSource::ThisInstallation(state) => reading_state(&state, latest_at),
+        }
     }
 }
 
@@ -107,7 +125,7 @@ impl<S: Sink> Shared<S> {
 /// on a map whose latest recent kill was at `latest_at`.
 fn reading_state(state: &FeedState, latest_at: Option<UtcMillis>) -> KillFeedState {
     match state {
-        // Stopped: it starts within a second of there being a map.
+        // Stopped: what to do about a new map is decided within a second.
         FeedState::Stopped | FeedState::Starting => KillFeedState::CatchingUp {
             minutes_to_go: None,
         },

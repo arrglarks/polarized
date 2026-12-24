@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+pub mod kill_world;
+
 use std::any::Any;
 use std::future::Future;
 use std::path::Path;
