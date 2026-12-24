@@ -11,3 +11,13 @@
 {"_key": 587, "groupID": 25, "name": {"en": "Rifter", "de": "Rifter"}, "published": true}
 {"_key": 670, "groupID": 29, "name": {"en": "Capsule"}, "published": true}
 {"_key": 3532, "groupID": 1, "name": {"en": "Echelon"}}
+{"_key": 2233, "groupID": 1025, "name": {"en": "Customs Office"}, "published": false}
+{"_key": 16213, "groupID": 365, "name": {"en": "Caldari Control Tower"}, "published": true}
+{"_key": 23055, "groupID": 1652, "name": {"en": "Templar I"}, "published": true}
+{"_key": 32458, "groupID": 1012, "name": {"en": "Sovereignty Hub"}, "published": true}
+{"_key": 33475, "groupID": 1250, "name": {"en": "Mobile Tractor Unit"}, "published": true}
+{"_key": 35832, "groupID": 1657, "name": {"en": "Astrahus"}, "published": true}
+{"_key": 35894, "groupID": 1321, "name": {"en": "Standup Cloning Center I"}, "published": true}
+{"_key": 41030, "groupID": 101, "name": {"en": "'Excavator' Mining Drone"}, "published": true}
+{"_key": 43561, "groupID": 1814, "name": {"en": "♦ Apocalypse"}, "published": false}
+{"_key": 45470, "groupID": 1880, "name": {"en": "♦ Chemosh"}, "published": false}

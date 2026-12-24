@@ -190,7 +190,7 @@ impl<S: Sink> Shared<S> {
                         .map(|s| map_view::system_name(SystemId(s))),
                     ship_type_name: presence
                         .ship_type_id
-                        .and_then(|t| Sde::embedded().ship_type_name(t))
+                        .and_then(|t| Sde::embedded().type_name(t))
                         .map(str::to_owned),
                     ship_name: presence.ship_name.clone(),
                     location_hidden: false,
@@ -220,7 +220,7 @@ impl<S: Sink> Shared<S> {
                 system_id: system.map(|s| s.0),
                 system_name: system.map(|s| map_view::system_name(*s)),
                 ship_type_name: ship
-                    .and_then(|s| Sde::embedded().ship_type_name(s.type_id))
+                    .and_then(|s| Sde::embedded().type_name(s.type_id))
                     .map(str::to_owned),
                 ship_name: ship.and_then(|s| s.name.clone()).filter(|n| !n.is_empty()),
                 location_hidden: c.online && c.system == Reported::Hidden,
