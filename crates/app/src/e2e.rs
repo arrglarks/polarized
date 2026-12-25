@@ -20,8 +20,8 @@
 //!   instead of on GitHub. Without it the check goes to a closed local port.
 //! - `--e2e-zkillboard <url>`: read kills there instead of from zKillboard.
 //!   Without it the feed is at a closed local port.
-//! - `--e2e-eve-logs <dir>`: EVE's `logs` folder, with the characters' Local
-//!   chat logs in its `Chatlogs`. Without it no logs are read.
+//! - `--e2e-eve-logs <dir>`: the user's Documents folder, as on Linux: EVE's
+//!   logs are in `EVE/logs` in it. Without it they are looked for nowhere.
 //! - `--e2e-alerts`: play the sound of a kill warning and send its desktop
 //!   notification, to check them by hand with the fakes. Without it there
 //!   is only the notice, so that the tests disturb nobody.
@@ -38,6 +38,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use polarized_eve_logs::{LogPlaces, Os};
 use polarized_net_arti::TorStatus;
 use polarized_releases::ReleasesConfig;
 use polarized_runtime::RecheckTiming;
@@ -153,6 +154,16 @@ impl Overrides {
             base_url: self.zkillboard.clone().unwrap_or_else(nowhere),
             timeout: Duration::from_secs(5),
             no_file_spread: None,
+        }
+    }
+
+    /// Where to look for EVE's logs: in the folder given, if one was, and
+    /// never where the user's own are.
+    pub fn eve_logs(&self) -> LogPlaces {
+        LogPlaces {
+            os: Os::Linux,
+            home: None,
+            documents: self.eve_logs.clone(),
         }
     }
 

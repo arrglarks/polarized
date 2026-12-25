@@ -90,6 +90,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_warning_range,
             commands::set_kill_sound,
             commands::set_kill_notification,
+            commands::set_log_reading,
             commands::dismiss_new_version,
             commands::open_release,
             commands::get_about,
@@ -197,8 +198,8 @@ struct Setup {
     releases: polarized_releases::ReleasesConfig,
     /// Where zKillboard's feed is.
     zkillboard: polarized_zkillboard::ZkillboardConfig,
-    /// EVE's `logs` folders.
-    eve_logs: Vec<PathBuf>,
+    /// Where to look for EVE's logs.
+    eve_logs: polarized_eve_logs::LogPlaces,
     /// Whether kill warnings make a sound and send desktop notifications.
     alerts: bool,
 }
@@ -216,8 +217,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         eve_scout: polarized_eve_scout::EveScoutConfig::eve_scout(),
         releases: polarized_releases::ReleasesConfig::github(),
         zkillboard: polarized_zkillboard::ZkillboardConfig::zkillboard(),
-        // None until ESI takes over from a log that goes wrong (#541).
-        eve_logs: Vec::new(),
+        eve_logs: polarized_eve_logs::LogPlaces::of_this_computer(),
         alerts: true,
     })
 }
@@ -241,7 +241,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         eve_scout: e2e::eve_scout(),
         releases: overrides.releases(),
         zkillboard: overrides.zkillboard(),
-        eve_logs: overrides.eve_logs.into_iter().collect(),
+        eve_logs: overrides.eve_logs(),
         alerts: overrides.alerts,
     })
 }

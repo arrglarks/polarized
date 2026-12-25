@@ -1,10 +1,11 @@
 //! Reading the characters' Local chat logs, in a loop of its own (R1 of
 //! #541): nothing here waits for ESI, or for a lock held while waiting for
-//! it.
+//! it. The setting that switches it off is here too, with what Settings says
+//! about it (F4 and N1).
 
 use super::*;
 
-use polarized_eve_logs::{Arrival, Input, LineKind, LogNews, Place};
+use polarized_eve_logs::{Arrival, Input, LineKind, LogFolders, LogNews, LogStatus, Os, Place};
 
 /// How often [`Shell::start_reading_logs`] reads the logs. At most 500 ms, so
 /// that a jump is on the map within about a second (R2 of #541).
@@ -29,6 +30,18 @@ impl<S: Sink> Shell<S> {
             }
         }));
     }
+
+    /// Chooses whether jumps are mapped from EVE's logs (F1 of #541). It
+    /// applies from the next [`read_logs_at`](Self::read_logs_at) on: off, no
+    /// file or folder is opened any more.
+    pub async fn set_log_reading(&self, on: bool) -> Result<(), CommandError> {
+        self.shared
+            .installation
+            .update_settings(move |s| s.read_eve_logs = Some(on))
+            .await?;
+        self.shared.push_eve_logs(&mut self.model());
+        Ok(())
+    }
 }
 
 impl<S: Sink> Shared<S> {
@@ -37,16 +50,24 @@ impl<S: Sink> Shared<S> {
     async fn read_logs(&self, at: SystemTime) {
         let mut reader = self.log_reader.clone().lock_owned().await;
         let characters: Vec<u64> = self.characters.list().iter().map(|c| c.id).collect();
+        let folders = self.log_folders();
         // Files are read on a thread that nothing else waits for. The reader
         // leaves a read that never returns behind, so this ends.
         let read = tokio::task::spawn_blocking(move || {
+            reader.look_in(folders);
             let news = reader.read(&characters, at);
-            (reader, news)
+            let status = reader.status();
+            (reader, news, status)
         });
         // It fails only if the reader panicked, or at shutdown.
-        let Ok((_reader, news)) = read.await else {
+        let Ok((_reader, news, status)) = read.await else {
             return;
         };
+        {
+            let mut model = self.model();
+            model.log_status = status;
+            self.push_eve_logs(&mut model);
+        }
         if !news.is_empty() {
             let told = news.iter().map(|&(id, news)| (id, Input::Log(news)));
             self.tell(told, false, at).await;
@@ -58,6 +79,47 @@ impl<S: Sink> Shared<S> {
         }
         // Whatever was read, or wasn't: time passes for every character.
         self.tick_jump_sources(at).await;
+    }
+
+    /// Whether the logs are read: as the user chose, or by default.
+    fn reads_logs(&self) -> bool {
+        (self.installation.settings().read_eve_logs)
+            .unwrap_or_else(|| self.log_places.os.reads_logs_by_default())
+    }
+
+    /// Where the logs are read now.
+    fn log_folders(&self) -> LogFolders {
+        if self.reads_logs() {
+            LogFolders::Default(self.log_places.clone())
+        } else {
+            LogFolders::Off
+        }
+    }
+
+    /// Pushes the `installation` topic if what it says of EVE's logs
+    /// changed: by the setting or by what reading them came to.
+    fn push_eve_logs(&self, model: &mut Model) {
+        let eve_logs = self.eve_logs_topic(model);
+        if model.eve_logs != eve_logs {
+            model.eve_logs = eve_logs;
+            self.sink.emit(&model.installation());
+        }
+    }
+
+    /// The setting is read here, with the model locked, so that the last push
+    /// always says what it is.
+    pub(super) fn eve_logs_topic(&self, model: &Model) -> Option<topic::EveLogs> {
+        if self.log_places.os == Os::MacOs {
+            // It needs a folder that the user has chosen (F3).
+            return None;
+        }
+        let read = self.reads_logs();
+        // Not read for the first time yet.
+        let status = || model.log_status.clone().unwrap_or(LogStatus::Looking);
+        Some(topic::EveLogs {
+            read,
+            status: read.then(|| status().into()),
+        })
     }
 }
 

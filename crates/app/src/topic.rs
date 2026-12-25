@@ -66,6 +66,48 @@ pub struct Installation {
     /// What this installation does with zKillboard's kills. The kills
     /// themselves are in the [`Kills`] topic.
     pub kills: KillSettings,
+    /// The setting that has jumps mapped from EVE's logs (#541), or `null`
+    /// on a system that has no default folder to read them in.
+    pub eve_logs: Option<EveLogs>,
+}
+
+/// The setting that has jumps mapped from EVE's logs, in the
+/// [`Installation`] topic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct EveLogs {
+    /// Whether they are read, as chosen or by default.
+    pub read: bool,
+    /// What reading them has come to; `null` while they aren't read.
+    pub status: Option<LogStatus>,
+}
+
+/// What reading EVE's logs has come to, in [`EveLogs`]. A `path` is that of
+/// EVE's `logs` folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum LogStatus {
+    /// It isn't known yet whether there is a folder.
+    Looking,
+    /// None of the default folders is there.
+    NotFound,
+    /// The logs in `path` are read. Of several folders, it is the one with
+    /// the newest Local chat log.
+    Reading { path: String },
+    /// The folder `path` can't be read.
+    CantRead { path: String },
+}
+
+impl From<polarized_eve_logs::LogStatus> for LogStatus {
+    fn from(status: polarized_eve_logs::LogStatus) -> Self {
+        use polarized_eve_logs::LogStatus as Reader;
+        let shown = |path: std::path::PathBuf| path.display().to_string();
+        match status {
+            Reader::Looking => Self::Looking,
+            Reader::NotFound => Self::NotFound,
+            Reader::Reading(path) => Self::Reading { path: shown(path) },
+            Reader::CantRead(path) => Self::CantRead { path: shown(path) },
+        }
+    }
 }
 
 /// The settings for zKillboard's kills, in the [`Installation`] topic
