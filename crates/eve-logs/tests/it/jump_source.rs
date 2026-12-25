@@ -18,7 +18,7 @@ fn a_jump_esi_sees_is_a_jump() {
     let answered = arr.hear(Input::EsiAnswer(in_space(5, B)), at(5));
     assert_eq!(answered, vec![], "the jump itself comes on its own");
     assert_eq!(
-        arr.hear(esi_jump(A, B, false), at(5)),
+        arr.hear(esi_jump(5, A, B, false), at(5)),
         vec![Outcome::Jumped {
             from: A,
             to: B,
@@ -44,7 +44,7 @@ fn a_respawn_esi_sees_is_no_jump() {
     arr.hear(Input::EsiAnswer(clone), at(5));
 
     assert_eq!(
-        arr.hear(esi_jump(A, K, true), at(5)),
+        arr.hear(esi_jump(5, A, K, true), at(5)),
         vec![Outcome::Respawned { to: K }]
     );
     assert_eq!(arr.location(), Some(K));
@@ -65,7 +65,8 @@ fn a_new_system_esi_reports_no_jump_to_is_a_move() {
 }
 
 /// S69: a docked arrival waits for a ship answer. The character is there
-/// meanwhile, and the jump comes with the answer, even once it has moved on.
+/// meanwhile, and the jump comes with the answer, even once it has moved on,
+/// at the time it was seen.
 #[test]
 fn a_jump_that_waited_for_the_ship_does_not_move_the_character_back() {
     let mut arr = JumpSource::default();
@@ -80,11 +81,11 @@ fn a_jump_that_waited_for_the_ship_does_not_move_the_character_back() {
     // One poll: the ship's answer, then the location, undocked in B.
     arr.hear(Input::EsiAnswer(in_space(9, B)), at(9));
     assert_eq!(
-        arr.hear(esi_jump(A, K, false), at(9)),
+        arr.hear(esi_jump(5, A, K, false), at(9)),
         vec![Outcome::Jumped {
             from: A,
             to: K,
-            at: at(9)
+            at: at(5)
         }]
     );
     assert_eq!(arr.location(), Some(B));
@@ -98,6 +99,6 @@ fn without_a_log_esi_is_the_source() {
 
     arr.hear(Input::EsiAnswer(in_space(0, A)), at(0));
     arr.hear(Input::EsiAnswer(in_space(5, B)), at(5));
-    arr.hear(esi_jump(A, B, false), at(5));
+    arr.hear(esi_jump(5, A, B, false), at(5));
     assert_eq!(arr.source(), Source::Esi(EsiReason::NoLog));
 }

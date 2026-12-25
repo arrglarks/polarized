@@ -31,13 +31,14 @@ pub fn in_space(secs: u64, system: SystemId) -> LocationAnswer {
     }
 }
 
-/// The change of system ESI reports from `from` to `to`.
-pub fn esi_jump(from: SystemId, to: SystemId, respawned: bool) -> Input {
+/// The change of system from `from` to `to` that ESI saw at `secs`.
+pub fn esi_jump(secs: u64, from: SystemId, to: SystemId, respawned: bool) -> Input {
     Input::EsiJump(Jump {
         character_id: ARR,
         from: from.0,
         to: to.0,
         respawned,
+        seen_at: at(secs),
     })
 }
 

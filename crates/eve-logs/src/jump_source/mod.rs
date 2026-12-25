@@ -81,7 +81,7 @@ impl JumpSource {
     pub fn hear(&mut self, input: Input, now: SystemTime) -> Vec<Outcome> {
         match input {
             Input::EsiAnswer(answer) => self.esi_answered(answer),
-            Input::EsiJump(jump) => self.esi_jumped(jump, now),
+            Input::EsiJump(jump) => self.esi_jumped(jump),
             Input::Log(news) => self.log_told(news, now),
         }
     }

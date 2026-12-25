@@ -39,6 +39,10 @@
 //! machine sleeping, the old system may be several jumps back, so the new
 //! system is taken as a fresh starting point instead of a jump.
 //!
+//! A jump is known once the location is. If a later request of the same poll
+//! fails, such as the ship's, it is still reported, unless it has to wait for
+//! the ship (see below).
+//!
 //! # Respawns
 //!
 //! A pod death, self-destruct or clone jump between two polls looks exactly
@@ -57,8 +61,10 @@
 //! the ship's cache hasn't expired yet, ESI would only repeat the answer on
 //! hand, which may be from before the change, so the jump waits (at most
 //! ESI's 5 s cache time) until the ship can be asked again, and is reported
-//! then. If it can't be asked on time, the change of system is dropped, as
-//! after any gap in polling.
+//! then. It also waits if asking for the ship fails. If the ship can't be
+//! asked on time (see [`JUMP_GAP_SLACK`]), such as when the pause after a
+//! failure is longer than that, the change of system is dropped, as after
+//! any gap in polling: by then the pilot may have boarded another ship.
 //!
 //! ESI can't tell a respawn from a pilot in a capsule who jumps into known
 //! space or Thera and docks within one location poll: that is flagged as a
@@ -164,6 +170,9 @@ pub struct Jump {
     /// It woke up docked in a capsule: a pod death, self-destruct or clone
     /// jump, not a way through space (see the module docs).
     pub respawned: bool,
+    /// When the location that showed it was asked for. A jump that waited
+    /// for the ship is reported later than this.
+    pub seen_at: SystemTime,
 }
 
 /// Where ESI says a character is.
@@ -368,18 +377,10 @@ impl Poller {
             }
             track.retry_at = None;
             let result = self
-                .poll_one(
-                    characters,
-                    id,
-                    track,
-                    now,
-                    paused_until,
-                    &mut polled.answers,
-                )
+                .poll_one(characters, id, track, now, paused_until, &mut polled)
                 .await;
             let status = match result {
-                Ok(jumps) => {
-                    polled.jumps.extend(jumps);
+                Ok(()) => {
                     let presence = track.presence();
                     let mut all = self.lock_presence();
                     if all.get(&id) != Some(&presence) {
@@ -426,9 +427,9 @@ impl Poller {
         polled
     }
 
-    /// Asks what is due for one character. Returns its jumps, if it moved,
-    /// and adds what ESI says about its location to `answers`, which keeps
-    /// them even if a later request fails.
+    /// Asks what is due for one character. Adds its jumps, if it moved, and
+    /// what ESI says about its location to `polled` as they are found, so
+    /// they are kept even if a later request fails.
     async fn poll_one(
         &self,
         characters: &Characters,
@@ -436,12 +437,12 @@ impl Poller {
         track: &mut Track,
         now: SystemTime,
         paused_until: &mut Option<SystemTime>,
-        answers: &mut Vec<LocationAnswer>,
-    ) -> Result<Vec<Jump>, Failure> {
+        polled: &mut Polled,
+    ) -> Result<(), Failure> {
         let online_due = track.online.due(now, ONLINE_INTERVAL);
         let was_online = track.online.value.as_ref().is_some_and(|o| o.online);
         if !online_due && !was_online {
-            return Ok(Vec::new());
+            return Ok(());
         }
         let token = characters
             .access_token(id)
@@ -453,16 +454,15 @@ impl Poller {
             token: token.secret(),
             now,
             paused_until,
-            answers,
+            answers: &mut polled.answers,
         };
         if online_due {
             ask.fetch("online", &mut track.online).await?;
         }
         if !track.online.value.as_ref().is_some_and(|o| o.online) {
-            return Ok(Vec::new());
+            return Ok(());
         }
-        let mut jumps = Vec::new();
-        jumps.extend(track.settle(&mut ask).await?);
+        polled.jumps.extend(track.settle(&mut ask).await?);
         let docked = track.location.value.as_ref().is_some_and(Location::docked);
         let interval = if docked {
             DOCKED_LOCATION_INTERVAL
@@ -488,20 +488,21 @@ impl Poller {
                     from,
                     to: after.solar_system_id,
                     respawned: false,
+                    seen_at: now,
                 };
                 if after.docked() && can_respawn_in(SystemId(after.solar_system_id)) {
                     let askable = track.ship.expires.map_or(now, |e| e.max(now));
                     track.unsettled = Some((jump, askable + JUMP_GAP_SLACK));
-                    jumps.extend(track.settle(&mut ask).await?);
+                    polled.jumps.extend(track.settle(&mut ask).await?);
                 } else {
-                    jumps.push(jump);
+                    polled.jumps.push(jump);
                 }
             }
         }
         if track.ship.due(now, SHIP_INTERVAL) {
             track.ask_ship(&mut ask).await?;
         }
-        Ok(jumps)
+        Ok(())
     }
 
     fn lock_presence(&self) -> MutexGuard<'_, BTreeMap<u64, Presence>> {

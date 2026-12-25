@@ -116,7 +116,11 @@ fn a_late_answer_does_not_move_the_character_back() {
     assert_eq!(arr.location(), Some(B));
 
     arr.hear(Input::EsiAnswer(in_space(9, B)), at(9));
-    assert_eq!(arr.hear(esi_jump(A, B, false), at(9)), vec![], "one jump");
+    assert_eq!(
+        arr.hear(esi_jump(9, A, B, false), at(9)),
+        vec![],
+        "one jump"
+    );
     assert_eq!(arr.location(), Some(B));
 }
 
@@ -132,7 +136,7 @@ fn esi_catching_up_with_a_jump_there_and_back_changes_nothing() {
 
     for (secs, from, to) in [(12, A, B), (17, B, A)] {
         arr.hear(Input::EsiAnswer(in_space(secs, to)), at(secs));
-        assert_eq!(arr.hear(esi_jump(from, to, false), at(secs)), vec![]);
+        assert_eq!(arr.hear(esi_jump(secs, from, to, false), at(secs)), vec![]);
         assert_eq!(arr.location(), Some(A), "at {secs}");
     }
 }

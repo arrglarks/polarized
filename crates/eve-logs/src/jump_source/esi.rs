@@ -1,8 +1,6 @@
 //! ESI's half of a jump source: what ESI says about the character, and what
 //! becomes of it.
 
-use std::time::SystemTime;
-
 use polarized_core::SystemId;
 use polarized_esi::{Jump, LocationAnswer};
 
@@ -21,7 +19,7 @@ impl JumpSource {
         Vec::new()
     }
 
-    pub(super) fn esi_jumped(&mut self, jump: Jump, now: SystemTime) -> Vec<Outcome> {
+    pub(super) fn esi_jumped(&mut self, jump: Jump) -> Vec<Outcome> {
         if self.log.is_source {
             // The log reports the character's jumps, never both (ADR 0021).
             return Vec::new();
@@ -30,6 +28,7 @@ impl JumpSource {
             from,
             to,
             respawned,
+            seen_at,
             character_id: _,
         } = jump;
         // The answers have already moved it, perhaps further on.
@@ -39,7 +38,7 @@ impl JumpSource {
             Outcome::Jumped {
                 from: SystemId(from),
                 to: SystemId(to),
-                at: now,
+                at: seen_at,
             }
         }]
     }
