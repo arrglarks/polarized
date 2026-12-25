@@ -10,6 +10,7 @@ use polarized_app::Shell;
 use polarized_app::topic::{CharacterStatus, MapView, UiMapId};
 
 const ARR: u64 = 2112625428;
+const BEE: u64 = 2112625429;
 const J123555: u32 = 31000709;
 const J105443: u32 = 31000007;
 const J214534: u32 = 31000100;
@@ -255,5 +256,36 @@ async fn a_held_jump_of_a_character_with_an_expired_login_is_mapped_after_30_s()
     assert_eq!(connections(&shell, &home).await, vec![]);
     time.run_to(&shell, 40).await;
     assert_eq!(connections(&shell, &home).await, vec![(JITA, J123555)]);
+    shell.shutdown().await;
+}
+
+/// S18 with S40 (R1, H4): time passes for a held jump although its
+/// character's log can't be read any more, and for another character's too.
+#[tokio::test]
+async fn held_jumps_are_mapped_after_30_s_while_a_log_read_never_returns() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+    time.start_log(BEE);
+    time.log(BEE, "J214534");
+    time.log_in(&shell, BEE, "Bee Pilot", J214534).await;
+    switch_on(&shell, BEE, &home).await;
+    time.run_to(&shell, 10).await;
+
+    // From here on nobody polls ESI, so it is silent.
+    time.log(ARR, "Jita");
+    time.log(BEE, "Jita");
+    shell.read_logs_at(time.at(11)).await;
+    time.files.hang(&time.log_path(ARR));
+    time.log(ARR, "J105443");
+    for secs in 12..=40 {
+        shell.read_logs_at(time.at(secs)).await;
+    }
+    assert_eq!(connections(&shell, &home).await, vec![]);
+    shell.read_logs_at(time.at(41)).await;
+    let mut mapped = connections(&shell, &home).await;
+    mapped.sort();
+    assert_eq!(mapped, vec![(JITA, J214534), (JITA, J123555)]);
+
+    time.files.answer_again(&time.log_path(ARR));
     shell.shutdown().await;
 }

@@ -11,7 +11,8 @@
 //! Neither knows the other: `app` hands on what one tells to the other. Only
 //! `app` uses this crate: an always-on member has no EVE client beside it.
 //!
-//! The feature `fake` adds [`fake`], a stand-in for a client that writes logs.
+//! The feature `fake` adds [`fake`], stand-ins for a client that
+//! writes logs and for a file system that gives trouble.
 
 #[cfg(feature = "fake")]
 pub mod fake;
@@ -19,4 +20,4 @@ mod jump_source;
 mod log_reader;
 
 pub use jump_source::{EsiReason, Input, JumpSource, Outcome, Settlement, Source};
-pub use log_reader::{Arrival, LineKind, LogNews, LogReader, Place};
+pub use log_reader::{Arrival, Disk, FileStatus, LineKind, LogFiles, LogNews, LogReader, Place};

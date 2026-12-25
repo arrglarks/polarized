@@ -37,7 +37,8 @@ impl<S: Sink> Shared<S> {
     async fn read_logs(&self, at: SystemTime) {
         let mut reader = self.log_reader.clone().lock_owned().await;
         let characters: Vec<u64> = self.characters.list().iter().map(|c| c.id).collect();
-        // Files are read on a thread that nothing else waits for.
+        // Files are read on a thread that nothing else waits for. The reader
+        // leaves a read that never returns behind, so this ends.
         let read = tokio::task::spawn_blocking(move || {
             let news = reader.read(&characters, at);
             (reader, news)
@@ -55,6 +56,7 @@ impl<S: Sink> Shared<S> {
                 self.poller.ask_soon(*id, system.0, at);
             }
         }
+        // Whatever was read, or wasn't: time passes for every character.
         self.tick_jump_sources(at).await;
     }
 }

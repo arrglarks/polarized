@@ -14,12 +14,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_app::{OpenOptions, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
-use polarized_eve_logs::fake::FakeLog;
+use polarized_eve_logs::fake::{FakeFiles, FakeLog};
 
 use super::{Recorder, sso_login};
 
 pub struct Timeline {
     pub sso: FakeSso,
+    /// Gives trouble with the logs.
+    pub files: Arc<FakeFiles>,
     keychain: Arc<MemoryKeychain>,
     dir: tempfile::TempDir,
     /// The time it starts at: now, in whole seconds as the client writes
@@ -36,6 +38,7 @@ impl Timeline {
         let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         Self {
             sso: FakeSso::start().await,
+            files: Arc::default(),
             keychain: Arc::new(MemoryKeychain::default()),
             dir: tempfile::tempdir().unwrap(),
             start: UNIX_EPOCH + Duration::from_secs(since_epoch.as_secs()),
@@ -49,6 +52,7 @@ impl Timeline {
     pub async fn open(&self) -> Shell<Recorder> {
         let options = OpenOptions {
             eve_logs: vec![self.eve_logs()],
+            log_files: self.files.clone(),
             ..OpenOptions::default()
         };
         let login = sso_login(&self.sso, self.keychain.clone());
@@ -90,6 +94,11 @@ impl Timeline {
     /// The character's log names `system` now.
     pub fn log(&self, id: u64, system: &str) {
         self.logs.borrow()[&id].arrive(self.now(), system);
+    }
+
+    /// The file the character's client writes to.
+    pub fn log_path(&self, id: u64) -> PathBuf {
+        self.logs.borrow()[&id].path().into()
     }
 
     /// Lets time pass until `secs` after the start. The shell reads the logs

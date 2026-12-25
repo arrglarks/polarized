@@ -64,6 +64,9 @@ pub struct OpenOptions {
     /// EVE's `logs` folders, which the characters' Local chat logs are read
     /// from. None unless given: no file is looked for.
     pub eve_logs: Vec<PathBuf>,
+    /// How the files in them are read. From the disk unless given; tests
+    /// give trouble with it.
+    pub log_files: Arc<dyn LogFiles>,
 }
 
 impl Default for OpenOptions {
@@ -77,6 +80,7 @@ impl Default for OpenOptions {
             zkillboard: None,
             kill_spread: None,
             eve_logs: Vec::new(),
+            log_files: Arc::new(Disk),
         }
     }
 }
@@ -92,7 +96,7 @@ use polarized_esi::{
     Browser, CharacterStatus, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig,
     SystemBrowser,
 };
-use polarized_eve_logs::{JumpSource, LogReader};
+use polarized_eve_logs::{Disk, JumpSource, LogFiles, LogReader};
 use polarized_eve_scout::{EveScoutConfig, Feed};
 use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
@@ -515,7 +519,9 @@ impl<S: Sink> Shell<S> {
             zkillboard,
             kill_spread,
             eve_logs,
+            log_files,
         } = options;
+        let log_reader = LogReader::with_files(eve_logs, log_files);
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
         // be handed to the gate services once the installation is open.
@@ -561,7 +567,7 @@ impl<S: Sink> Shell<S> {
             installation,
             characters,
             poller,
-            log_reader: Arc::new(tokio::sync::Mutex::new(LogReader::new(eve_logs))),
+            log_reader: Arc::new(tokio::sync::Mutex::new(log_reader)),
             jump_sources: tokio::sync::Mutex::default(),
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
             releases: Releases::new(releases, SystemTime::now()),
