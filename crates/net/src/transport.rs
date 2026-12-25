@@ -4,11 +4,12 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::task::{Context, Poll};
 
 use polarized_core::MapId;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf};
 use tokio::sync::mpsc;
 
 use crate::OnionAddr;
@@ -108,6 +109,8 @@ const PIPE_BUFFER: usize = 64 * 1024;
 #[derive(Debug, Clone, Default)]
 pub struct MemoryNetwork {
     services: Arc<Mutex<HashMap<OnionAddr, mpsc::Sender<BoxedStream>>>>,
+    /// Both directions of every stream that is still open.
+    directions: Arc<Mutex<Vec<Weak<Direction>>>>,
 }
 
 impl MemoryNetwork {
@@ -131,8 +134,128 @@ impl MemoryNetwork {
         OnionAddr::from_public_key(h.finalize().into())
     }
 
-    fn services(&self) -> std::sync::MutexGuard<'_, HashMap<OnionAddr, mpsc::Sender<BoxedStream>>> {
+    /// Whether everything sent so far has been dealt with: each reader has
+    /// read all there was and come back for more, or hung up. For tests that
+    /// let messages arrive before their simulated time moves on.
+    ///
+    /// What a reader does without holding up its next read doesn't count,
+    /// such as waking another task that then sends something.
+    pub fn is_quiet(&self) -> bool {
+        let mut directions = self.directions();
+        directions.retain(|direction| direction.strong_count() > 0);
+        let mut open = directions.iter().filter_map(Weak::upgrade);
+        open.all(|direction| direction.lock().is_quiet())
+    }
+
+    /// A new stream's two ends.
+    fn stream(&self) -> (MemoryStream, MemoryStream) {
+        let (ours, theirs) = tokio::io::duplex(PIPE_BUFFER);
+        let (there, back) = (Arc::<Direction>::default(), Arc::<Direction>::default());
+        let mut directions = self.directions();
+        directions.retain(|direction| direction.strong_count() > 0);
+        directions.extend([&there, &back].map(Arc::downgrade));
+        let ours = MemoryStream {
+            inner: ours,
+            sent: there.clone(),
+            received: back.clone(),
+        };
+        let theirs = MemoryStream {
+            inner: theirs,
+            sent: back,
+            received: there,
+        };
+        (ours, theirs)
+    }
+
+    fn services(&self) -> MutexGuard<'_, HashMap<OnionAddr, mpsc::Sender<BoxedStream>>> {
         self.services.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn directions(&self) -> MutexGuard<'_, Vec<Weak<Direction>>> {
+        self.directions.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// One direction of an in-memory stream.
+#[derive(Debug, Default)]
+struct Direction(Mutex<Traffic>);
+
+/// What became of the bytes sent in one direction.
+#[derive(Debug, Default)]
+struct Traffic {
+    unread: usize,
+    /// The reader has taken some and not asked for more since.
+    busy: bool,
+    /// The reader has hung up.
+    over: bool,
+}
+
+impl Direction {
+    fn lock(&self) -> MutexGuard<'_, Traffic> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Traffic {
+    fn is_quiet(&self) -> bool {
+        self.over || (self.unread == 0 && !self.busy)
+    }
+}
+
+/// One end of an in-memory stream, which keeps count for
+/// [`MemoryNetwork::is_quiet`].
+#[derive(Debug)]
+struct MemoryStream {
+    inner: DuplexStream,
+    sent: Arc<Direction>,
+    received: Arc<Direction>,
+}
+
+impl AsyncRead for MemoryStream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        // Held meanwhile, so bytes count as sent before they count as read.
+        let mut traffic = this.received.lock();
+        let before = buf.filled().len();
+        let read = Pin::new(&mut this.inner).poll_read(cx, buf);
+        let taken = buf.filled().len() - before;
+        traffic.unread -= taken;
+        traffic.busy = taken > 0;
+        read
+    }
+}
+
+impl AsyncWrite for MemoryStream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let mut traffic = this.sent.lock();
+        let written = Pin::new(&mut this.inner).poll_write(cx, buf);
+        if let Poll::Ready(Ok(count)) = written {
+            traffic.unread += count;
+        }
+        written
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
+
+impl Drop for MemoryStream {
+    fn drop(&mut self) {
+        self.received.lock().over = true;
     }
 }
 
@@ -174,7 +297,7 @@ impl Transport for MemoryTransport {
         Box::pin(async move {
             let mut services = self.network.services();
             let tx = services.get(to).ok_or_else(refused)?;
-            let (ours, theirs) = tokio::io::duplex(PIPE_BUFFER);
+            let (ours, theirs) = self.network.stream();
             match tx.try_send(Box::new(theirs)) {
                 Ok(()) => Ok(Box::new(ours) as BoxedStream),
                 Err(mpsc::error::TrySendError::Closed(_)) => {

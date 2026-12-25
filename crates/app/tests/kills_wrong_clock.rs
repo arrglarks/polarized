@@ -272,7 +272,7 @@ async fn a_kill_made_up_at_the_limit_leaves_one_reader_where_everyone_is_connect
     let [b, c, d] = others.try_into().ok().unwrap();
     let hostile = hostile(&world, invite(&a, &map).await, &map, 4).await;
     let kills = async |shell: &Shell<Recorder>| -> u32 {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        world.settle().await;
         shell.get_kills().systems.iter().map(|s| s.count).sum()
     };
     let shown = [

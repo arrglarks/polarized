@@ -1,5 +1,6 @@
 use std::io::ErrorKind;
 use std::sync::Arc;
+use std::time::Duration;
 
 use polarized_core::MapId;
 use polarized_net::{MemoryNetwork, OnionAddr, Transport};
@@ -83,4 +84,30 @@ async fn forgetting_a_map_takes_its_service_down() {
     t.forget(MAP, "alpha").await.unwrap();
     assert!(listener.accept().await.is_none());
     assert!(t.dial(MAP, &addr).await.is_err());
+}
+
+#[tokio::test]
+async fn it_is_quiet_once_whoever_read_the_last_bytes_waits_for_more() {
+    let network = MemoryNetwork::new();
+    let t = network.transport();
+    let mut listener = t.listen(MAP, "alpha").await.unwrap();
+    let addr = listener.onion_addr().clone();
+    let mut dialed = t.dial(MAP, &addr).await.unwrap();
+    let mut accepted = listener.accept().await.unwrap();
+    assert!(network.is_quiet(), "nothing was sent");
+
+    dialed.write_all(b"hello").await.unwrap();
+    assert!(!network.is_quiet(), "nobody has read it");
+    let mut buf = [0; 5];
+    accepted.read_exact(&mut buf).await.unwrap();
+    assert!(!network.is_quiet(), "the reader may still be busy with it");
+    let more = tokio::time::timeout(Duration::ZERO, accepted.read_exact(&mut buf)).await;
+    assert!(more.is_err());
+    assert!(network.is_quiet());
+
+    // The other way round, and hung up on rather than read.
+    accepted.write_all(b"back").await.unwrap();
+    assert!(!network.is_quiet());
+    drop(dialed);
+    assert!(network.is_quiet(), "nobody will ever read it");
 }

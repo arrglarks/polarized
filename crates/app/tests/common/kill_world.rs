@@ -3,9 +3,11 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::fs::{File, TryLockError};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use polarized_app::topic::{KillFeedState, Kills, PeerLine, UiMapId, UtcMillis};
 use polarized_app::{Login, Network, OpenOptions, Shell, TorStatus};
@@ -21,6 +23,10 @@ pub const J150625: u32 = 31_001_827;
 
 pub const SECOND: Duration = Duration::from_secs(1);
 pub const MINUTE: Duration = Duration::from_secs(60);
+
+/// How long to wait for what a disk holds up: a single write can take
+/// seconds on a busy one. This only bounds a failure.
+const DISK_PATIENCE: Duration = Duration::from_secs(60);
 
 /// The in-memory network, one fake zKillboard, every installation's data
 /// directory, and the time.
@@ -122,6 +128,7 @@ impl KillWorld {
         login: Login,
         options: OpenOptions,
     ) -> Shell<Recorder> {
+        released(&self.dir(name)).await;
         Shell::open_with(&self.dir(name), Recorder::default(), login, options)
             .await
             .unwrap()
@@ -169,23 +176,62 @@ impl KillWorld {
         requests.get(before).map(|request| request.number())
     }
 
-    /// Lets `time` pass, in which each of `shells` reads once a second.
-    /// Gives the numbers each asked for, as [`step`](Self::step) does.
+    /// Lets `time` pass, in which each of `shells` reads once a second, and
+    /// what they send each other arrives within that second. Gives the
+    /// numbers each asked for, as [`step`](Self::step) does.
     pub async fn run<const N: usize>(
         &self,
         time: Duration,
         shells: [&Shell<Recorder>; N],
     ) -> [Vec<Option<u64>>; N] {
         let mut asked = [const { Vec::new() }; N];
+        self.settle().await;
         for _ in 0..time.as_secs() {
             for (shell, asked) in shells.iter().zip(&mut asked) {
                 asked.extend(self.step(shell).await);
             }
             self.pass(SECOND);
-            // Messages between them travel in real time.
-            tokio::time::sleep(Duration::from_millis(1)).await;
+            self.settle().await;
         }
         asked
+    }
+
+    /// Waits until the installations have dealt with all they sent each
+    /// other. That can take seconds: one reads nothing more from a peer
+    /// while it writes the changes that peer sent to disk (#513).
+    pub async fn settle(&self) {
+        let deadline = Instant::now() + DISK_PATIENCE;
+        // Quiet for one turn isn't enough: what an installation got from one
+        // member it passes on to the next. Everything runs on this one
+        // thread, so each turn lets all that is ready run.
+        let mut quiet_turns = 0;
+        while quiet_turns < 20 {
+            if self.network.is_quiet() {
+                quiet_turns += 1;
+                tokio::task::yield_now().await;
+            } else {
+                assert!(Instant::now() < deadline, "messages are still unread");
+                quiet_turns = 0;
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+    }
+}
+
+/// Waits until no installation has `dir` open. `shutdown()` gives up on a
+/// slow disk after 5 seconds, as the app then quits, which ends whatever is
+/// still being written. Here that goes on, and keeps the directory locked.
+async fn released(dir: &Path) {
+    let deadline = Instant::now() + DISK_PATIENCE;
+    loop {
+        match File::open(dir.join("LOCK")).map(|lock| lock.try_lock()) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return,
+            Ok(Ok(())) => return,
+            Ok(Err(TryLockError::WouldBlock)) => {}
+            other => panic!("{other:?}"),
+        }
+        assert!(Instant::now() < deadline, "{dir:?} is still open");
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 

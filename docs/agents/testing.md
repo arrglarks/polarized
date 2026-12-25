@@ -8,7 +8,8 @@ A test passes or fails by what the code does, on a machine of any speed. Each ru
 - **Wait for something only your action can cause.** A status or element from before the action can satisfy the wait too. After an edit, wait for the `Status::Changed` with its heads and then `Synced`, or for the peer to hold the edit (#470). After switching maps, wait for a card that only the new map has (#469).
 - **Look up elements that are being redrawn from inside the page**, with `browser.execute`, as `waitForConnection` and `waitForPanel` do. WebKitWebDriver's own lookup can fail with a stale element.
 - **Check order and spacing, which hold at any speed.** For "at most once a second", check that pushes are a window apart; how many there are depends on the machine (#483).
-- **Use simulated time where the test allows it:** `#[tokio::test(start_paused = true)]`. Tests with real sockets, threads or HTTP fakes need real time. Under simulated time, let messages arrive before time moves on (#513).
+- **Use simulated time where the test allows it:** `#[tokio::test(start_paused = true)]`. Tests with real sockets, threads or HTTP fakes need real time. Under simulated time, let messages arrive before time moves on, as `KillWorld::settle` does with `MemoryNetwork::is_quiet` (#513).
+- **Allow for a slow disk.** A single write can take seconds on a busy machine. A session reads nothing from its peer meanwhile, and `shutdown()` gives up after 5 s with the data directory still locked (#513).
 - **Cause failures in a way that works everywhere.** Root ignores folder permissions (#488), Windows takes about 2 s to refuse a connection (#293), and Windows locks files that are open.
 
 `PATIENCE` and other timeouts only bound a failure. When a wait times out, find what it was waiting for before raising the limit.
