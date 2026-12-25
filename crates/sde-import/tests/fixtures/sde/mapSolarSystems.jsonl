@@ -1,7 +1,7 @@
-{"_key": 30000142, "constellationID": 20000020, "name": {"en": "Jita"}, "regionID": 10000002, "securityStatus": 0.945913, "stargateIDs": [50001248]}
-{"_key": 30000144, "constellationID": 20000020, "name": {"en": "Perimeter"}, "regionID": 10000002, "securityStatus": 0.935, "stargateIDs": [50001249]}
-{"_key": 30000145, "constellationID": 20000020, "name": {"en": "New Caldari"}, "regionID": 10000002, "securityStatus": 0.95}
-{"_key": 31000001, "constellationID": 21000001, "name": {"en": "Sentinel MZ"}, "regionID": 11000001, "securityStatus": -1.0, "wormholeClassID": 14}
-{"_key": 31000005, "constellationID": 21000324, "name": {"en": "Thera"}, "regionID": 11000031, "securityStatus": -0.99}
-{"_key": 31002318, "constellationID": 21000001, "name": {"en": "J111613"}, "regionID": 11000001, "securityStatus": -0.99}
-{"_key": 32000001, "constellationID": 22000001, "name": {"en": "AD001"}, "regionID": 12000001, "securityStatus": -1.0}
+{"_key": 30000142, "constellationID": 20000020, "name": {"de": "Jita", "en": "Jita", "es": "Jita", "fr": "Jita", "ja": "ジタ", "ko": "지타", "ru": "Jita", "zh": "吉他"}, "regionID": 10000002, "securityStatus": 0.945913, "stargateIDs": [50001248]}
+{"_key": 30000144, "constellationID": 20000020, "name": {"de": "Perimeter", "en": "Perimeter", "es": "Perimeter", "fr": "Perimeter", "ja": "ペリメーター", "ko": "페리미터", "ru": "Perimeter", "zh": "皮尔米特"}, "regionID": 10000002, "securityStatus": 0.935, "stargateIDs": [50001249]}
+{"_key": 30000145, "constellationID": 20000020, "name": {"de": "New Caldari", "en": "New Caldari", "es": "New Caldari", "fr": "New Caldari", "ja": "ニューカルダリ", "ko": "뉴 칼다리", "ru": "New Caldari", "zh": "新加达里"}, "regionID": 10000002, "securityStatus": 0.95}
+{"_key": 31000001, "constellationID": 21000001, "name": {"de": "Wächter MZ", "en": "Sentinel MZ", "es": "Centinela MZ", "fr": "Sentinel MZ", "ja": "センチネルMZ", "ko": "센티넬 MZ", "ru": "Sentinel MZ", "zh": "哨兵军事区"}, "regionID": 11000001, "securityStatus": -1.0, "wormholeClassID": 14}
+{"_key": 31000005, "constellationID": 21000324, "name": {"de": "Thera", "en": "Thera", "es": "Thera", "fr": "Théra", "ja": "テーラ", "ko": "테라", "ru": "Thera", "zh": "席拉"}, "regionID": 11000031, "securityStatus": -0.99}
+{"_key": 31002318, "constellationID": 21000001, "name": {"de": "J111613", "en": "J111613", "es": "J111613", "fr": "J111613", "ja": "J111613", "ko": "J111613", "ru": "J111613", "zh": "J111613"}, "regionID": 11000001, "securityStatus": -0.99}
+{"_key": 32000001, "constellationID": 22000001, "name": {"de": "AD001", "en": "AD001", "es": "AD001", "fr": "AD001", "ja": "AD001", "ko": "AD001", "ru": "AD001", "zh": "AD001"}, "regionID": 12000001, "securityStatus": -1.0}
