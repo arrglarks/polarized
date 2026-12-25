@@ -2,5 +2,7 @@
 
 mod common;
 mod jump_source;
+mod live_log;
+mod log_files;
 mod log_reader;
 mod logged_jumps;

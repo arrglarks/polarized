@@ -27,6 +27,8 @@ impl JumpSource {
     pub(super) fn log_told(&mut self, news: LogNews, now: SystemTime) -> Vec<Outcome> {
         match news {
             LogNews::Arrived(arrival) => self.log_arrived(arrival, now),
+            // For now, ESI doesn't take over.
+            LogNews::Trouble | LogNews::TroubleOver => Vec::new(),
         }
     }
 
