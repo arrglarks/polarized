@@ -29,7 +29,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Look for changes outside the docs
@@ -81,7 +81,7 @@ jobs:
         # builds.
         os: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Tauri's system libraries
         if: runner.os == 'Linux'
         run: |
@@ -92,7 +92,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -124,7 +124,7 @@ jobs:
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: No Tauri, SDE or EVE-Scout in its dependencies
@@ -155,7 +155,7 @@ jobs:
     # otherwise holds the runner for GitHub's 6-hour default.
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # e2e/Dockerfile installs the same list, for scripts/e2e-linux.sh.
       # dbus gives `npm test` its private session bus (e2e/lib/harness.js).
       - name: Install Tauri's system libraries, Xvfb and WebKitWebDriver
@@ -177,7 +177,7 @@ jobs:
       # Same version as e2e/Dockerfile.
       - name: Install tauri-driver
         run: cargo install tauri-driver --version 2.1.0 --locked
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -198,7 +198,7 @@ jobs:
           E2E_SCREENSHOTS: ${{ github.workspace }}/e2e-screenshots
       - name: Upload screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-screenshots-${{ matrix.shard }}
           path: e2e-screenshots/
