@@ -15,6 +15,7 @@ import {
   waitForSwitcher,
   waitForSyncedCard,
   waitForText,
+  waitUntil,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -36,12 +37,14 @@ function field(aside, name) {
 /** Waits for `element`'s value to be `value`. */
 async function waitForValue(browser, element, value, timeout = 30000) {
   let last = "";
-  await browser.waitUntil(
+  await waitUntil(
+    browser,
     async () => {
       last = await element.getValue();
       return last === value;
     },
-    { timeout, timeoutMsg: `value never became "${value}"; last: "${last}"` },
+    () => `value never became "${value}"; last: "${last}"`,
+    { timeout },
   );
 }
 

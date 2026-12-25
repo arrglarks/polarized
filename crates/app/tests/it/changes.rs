@@ -7,7 +7,7 @@ use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::common::{Recorder, invite, sso_login};
+use crate::common::{Recorder, eventually, invite, sso_login};
 use polarized_app::topic::{
     ActiveMapPeers, ActiveMapView, CharacterId, Characters, Installation, Maps, Notice, PolicyIds,
     Presence, ScanGroup, SignatureGroup, SwitchOutcome, UiMapId,
@@ -35,15 +35,20 @@ fn views(shell: &Shell<Recorder>) -> usize {
 }
 
 /// Waits until nothing has been pushed for longer than the pushers hold
-/// changes back (`presence` for a second, the map view for less), with time
-/// to spare for a slow disk.
+/// changes back (`presence` for a second, the map view for less).
+///
+/// A push waits for the map, which answers nobody while it writes to a slow
+/// disk. So the time only counts while the map answers us.
 async fn settle(shell: &Shell<Recorder>) {
     const QUIET: Duration = Duration::from_millis(2500);
+    const HELD_UP: Duration = Duration::from_millis(200);
     let pushed = || shell.sink().0.lock().unwrap().len();
     let (mut seen, mut since) = (pushed(), Instant::now());
     while since.elapsed() < QUIET {
+        let asked = Instant::now();
         tokio::time::sleep(Duration::from_millis(20)).await;
-        if pushed() != seen {
+        shell.get_active_map_view().await.unwrap();
+        if pushed() != seen || asked.elapsed() > HELD_UP {
             (seen, since) = (pushed(), Instant::now());
         }
     }
@@ -230,10 +235,13 @@ async fn a_joined_map_that_arrives_pushes_every_topic_it_is_in() {
     start_over(&shell).await;
 
     shell.join_map(invite).await.unwrap();
+    eventually("the map to arrive", async || {
+        shell.get_maps().maps[0].arrived.then_some(())
+    })
+    .await;
     settle(&shell).await;
 
     maps_were_pushed(&shell);
-    assert!(shell.get_maps().maps[0].arrived);
     characters_were_pushed(&shell);
     map_was_pushed(&shell).await;
     views_at_most(&shell, 2);

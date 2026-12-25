@@ -41,6 +41,7 @@ import {
   waitForNotice,
   waitForSyncedCard,
   waitForText,
+  waitUntil,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -67,12 +68,14 @@ async function aclNames(section) {
 async function waitForAclNames(browser, section, characters) {
   const want = characters.map((c) => c.name).sort();
   let last = [];
-  await browser.waitUntil(
+  await waitUntil(
+    browser,
     async () => {
       last = (await aclNames(section)).sort();
       return JSON.stringify(last) === JSON.stringify(want);
     },
-    { timeout: 30000, timeoutMsg: `the ACL never listed ${want}; last: ${last}` },
+    () => `the ACL never listed ${want}; last: ${last}`,
+    { timeout: 30000 },
   );
 }
 
@@ -138,7 +141,8 @@ async function joinWithBee(b, invite) {
 async function waitForConnectedPeers(browser, count) {
   await openNetwork(browser);
   let last = [];
-  await browser.waitUntil(
+  await waitUntil(
+    browser,
     async () => {
       last = [];
       for (const item of await browser.$$(".network-panel .peer-list > li .state")) {
@@ -146,7 +150,8 @@ async function waitForConnectedPeers(browser, count) {
       }
       return last.length === count && last.every((state) => /^connected/.test(state));
     },
-    { timeout: 60000, timeoutMsg: `never ${count} connected peers; last: ${last}` },
+    () => `never ${count} connected peers; last: ${last}`,
+    { timeout: 60000 },
   );
 }
 

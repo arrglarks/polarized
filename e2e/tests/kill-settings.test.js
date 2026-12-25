@@ -135,11 +135,9 @@ appTest(
   async (app, browser) => {
     const less = "button[aria-label='Decrease warning range']";
     const more = "button[aria-label='Increase warning range']";
+    // Quicker than Rust may answer: every press counts all the same.
     const press = async (button, times) => {
-      for (let i = 0; i < times; i++) {
-        await (await browser.$(button)).click();
-        await browser.pause(150);
-      }
+      for (let i = 0; i < times; i++) await (await browser.$(button)).click();
     };
     const saved = () =>
       JSON.parse(readFileSync(join(app.dataDir, "installation.json"), "utf8")).settings.kill_warning_range;

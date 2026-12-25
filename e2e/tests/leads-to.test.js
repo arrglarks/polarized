@@ -24,6 +24,7 @@ import {
   waitForConnection,
   waitForGhosts,
   waitForNotice,
+  waitForOnlyConnection,
   waitForText,
 } from "../lib/ui.js";
 
@@ -83,7 +84,7 @@ appTest("Leads to names an unknown system, or claims onto an open hole", "leads-
   await leadToFromRow(browser, "JKL-012", "Amarr");
   await waitForText(browser, await signatureRow(browser, "JKL-012"), /→ Amarr/);
   await waitForGhosts(browser, []);
-  assert.deepEqual(await connectionsBetween(browser, JITA, AMARR), [connectionId(JITA, AMARR)]);
+  await waitForOnlyConnection(browser, JITA, AMARR);
   await fitView(browser);
   await app.shot("claimed-onto-open-hole");
 });

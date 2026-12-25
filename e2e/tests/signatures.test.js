@@ -16,6 +16,7 @@ import {
   waitForNotice,
   waitForPanel,
   waitForText,
+  waitUntil,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -436,6 +437,15 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   }
   const kind = async (sig) => (await rowFields(browser, sig))[0];
   const name = (sig) => signatures.$(`.//label[span[normalize-space(.)="Name of ${sig}"]]/input`);
+  /** Waits for a name: what Rust holds may reach the panel a moment later. */
+  const waitForName = async (sig, expected) => {
+    let last;
+    await waitUntil(
+      browser,
+      async () => (last = await (await name(sig)).getValue()) === expected,
+      () => `${sig}'s name was never ${expected}; last: ${last}`,
+    );
+  };
   const focused = () =>
     browser.execute(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
 
@@ -497,9 +507,7 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   await browser.keys("Escape");
   // Esc shows the latest pushed name, and the commit's push may come a
   // moment after it.
-  await browser.waitUntil(async () => (await (await name("DEF-456")).getValue()) === "Forgotten Frontier", {
-    timeoutMsg: "Esc didn't put the committed name back",
-  });
+  await waitForName("DEF-456", "Forgotten Frontier");
   assert.ok(await (await browser.$(panelSelector)).isDisplayed(), "Esc in a changed name closed the panel");
   await app.shot("edited");
 
@@ -542,14 +550,14 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   assert.ok(noteBox >= rowBox - 1, "the note doesn't have the line's full width");
   await app.shot("peer-note");
   await (await note.$("button=Use theirs")).click();
-  assert.equal(await (await name("ABC-123")).getValue(), "Theirs");
+  await waitForName("ABC-123", "Theirs");
   await note.waitForExist({ reverse: true });
 
   // Closing the panel commits a name being edited.
   await (await name("ABC-123")).setValue("Big hole");
   await reopen();
-  assert.equal(await (await name("ABC-123")).getValue(), "Big hole");
-  assert.equal(await (await name("DEF-456")).getValue(), "Forgotten Frontier");
+  await waitForName("ABC-123", "Big hole");
+  await waitForName("DEF-456", "Forgotten Frontier");
   assert.equal(await kind("ABC-123"), "Wormhole", "the name wrote only itself");
 
   // So does swapping it for another system's.
@@ -557,10 +565,7 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   await amarr.click();
   await waitForPanel(browser, "System Amarr");
   await reopen();
-  // The commit may reach the panel a moment after it opens.
-  await browser.waitUntil(async () => (await (await name("ABC-123")).getValue()) === "Bigger hole", {
-    timeoutMsg: "swapping panels didn't commit the name",
-  });
+  await waitForName("ABC-123", "Bigger hole");
 
   // Opening the Add box commits a name being edited elsewhere in the panel.
   await (await name("DEF-456")).setValue("Ruined Site");
@@ -578,7 +583,7 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   await (await form.$("button=Cancel")).click();
   await form.waitForExist({ reverse: true });
   await reopen();
-  assert.equal(await (await name("DEF-456")).getValue(), "Ruined Site");
+  await waitForName("DEF-456", "Ruined Site");
 
   // Leads to is a disclosure: focus stays on its toggle, Esc inside closes
   // it and puts focus back, and only one row has it open.

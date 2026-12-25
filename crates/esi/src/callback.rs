@@ -35,7 +35,21 @@ impl Listener {
     /// Binds the callback port. A port another program holds is
     /// [`LoginError::PortInUse`]; there's no fallback port, because EVE SSO
     /// only redirects to the one registered callback URL.
+    ///
+    /// Port 0, for tests, takes any port that is free.
     pub async fn bind(port: u16) -> Result<Self, LoginError> {
+        let mut tries = if port == 0 { 20 } else { 1 };
+        loop {
+            tries -= 1;
+            match Self::bind_both(port).await {
+                // Free on IPv4, but another program has it on IPv6.
+                Err(LoginError::PortInUse { .. }) if tries > 0 => {}
+                bound => return bound,
+            }
+        }
+    }
+
+    async fn bind_both(port: u16) -> Result<Self, LoginError> {
         let v4 = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
             .await
             .map_err(|e| bind_error(port, e))?;

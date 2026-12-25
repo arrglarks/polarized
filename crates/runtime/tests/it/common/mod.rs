@@ -125,20 +125,27 @@ pub async fn systems(member: &Member) -> Vec<u32> {
         .collect()
 }
 
-/// Polls `check` until it is true, failing the test after [`PATIENCE`]
-/// (real time; under paused time it still makes progress, because each
-/// sleep lets the clock jump).
+/// Polls `check` until it is true, failing the test after [`PATIENCE`].
+///
+/// Under paused time each sleep lets the clock jump, but not while the disk
+/// is written to. So there both have to run out: simulated time, as a slow
+/// disk takes only real time (#519), and real time, as reconnecting can take
+/// minutes of simulated time.
 pub async fn eventually<F, Fut>(what: &str, mut check: F)
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
 {
     let start = std::time::Instant::now();
+    let simulated = tokio::time::Instant::now();
     loop {
         if check().await {
             return;
         }
-        assert!(start.elapsed() < PATIENCE, "timed out waiting for {what}");
+        assert!(
+            start.elapsed() < PATIENCE || simulated.elapsed() < PATIENCE,
+            "timed out waiting for {what}"
+        );
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }

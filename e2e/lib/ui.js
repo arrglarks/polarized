@@ -5,6 +5,19 @@
 import assert from "node:assert/strict";
 
 /**
+ * `browser.waitUntil` with a message made when it gives up, so that it can
+ * say what was there last.
+ */
+export async function waitUntil(browser, check, message, options = {}) {
+  try {
+    await browser.waitUntil(check, options);
+  } catch (e) {
+    if (e.code !== "WAIT_UNTIL_TIMEOUT") throw e;
+    throw new Error(message(), { cause: e });
+  }
+}
+
+/**
  * Makes mouse presses on buttons leave focus on body, as the Mac's WebKit
  * does (it never focuses a clicked button); WebKitGTK under test focuses
  * them. The press and click still land, so the app sees a real mouse press.
@@ -236,6 +249,17 @@ export async function waitForConnection(browser, a, b, { via = null, gone = fals
   );
 }
 
+/** Waits until the lines between `a` and `b` are exactly the one with this ID. */
+export async function waitForOnlyConnection(browser, a, b, via = null) {
+  const id = connectionId(a, b, via);
+  let last;
+  await waitUntil(
+    browser,
+    async () => (last = await connectionsBetween(browser, a, b)).join() === id,
+    () => `the only line was never ${id}; last: ${last.join() || "none"}`,
+  );
+}
+
 /** The IDs of every connection line on the map between `a` and `b`. */
 export function connectionsBetween(browser, a, b) {
   return browser.execute(
@@ -270,12 +294,14 @@ export function ghosts(browser) {
 export async function waitForGhosts(browser, ids, timeout = 10000) {
   const want = ids.map((id) => `unknown:${id}`).sort();
   let last = [];
-  await browser.waitUntil(
+  await waitUntil(
+    browser,
     async () => {
       last = await ghosts(browser);
       return JSON.stringify(last) === JSON.stringify(want);
     },
-    { timeout, timeoutMsg: `ghosts never were ${want}; last: ${last}` },
+    () => `ghosts never were ${want}; last: ${last}`,
+    { timeout },
   );
 }
 
@@ -423,12 +449,14 @@ export function holdToast(browser) {
 /** Waits for `element`'s text to match `pattern`, and returns the text. */
 export async function waitForText(browser, element, pattern, timeout = 10000) {
   let last = "";
-  await browser.waitUntil(
+  await waitUntil(
+    browser,
     async () => {
       last = await element.getText();
       return pattern.test(last);
     },
-    { timeout, timeoutMsg: `text never matched ${pattern}; last: "${last}"` },
+    () => `text never matched ${pattern}; last: "${last}"`,
+    { timeout },
   );
   return last;
 }
@@ -549,13 +577,14 @@ export function textColour(browser, selector) {
 export async function waitForColours(browser, variable, edgeId, selectors) {
   const want = await variableColour(browser, variable);
   let last;
-  await browser.waitUntil(
+  await waitUntil(
+    browser,
     async () => {
       last = [await lineStroke(browser, edgeId)];
       for (const selector of selectors) last.push(await textColour(browser, selector));
       return last.every((c) => c === want);
     },
-    { timeoutMsg: `line ${edgeId} and ${selectors.join(", ")} aren't all ${variable} (${want}): ${last}` },
+    () => `line ${edgeId} and ${selectors.join(", ")} aren't all ${variable} (${want}): ${last}`,
   );
 }
 
@@ -599,10 +628,17 @@ export async function restoringSettings(app, body) {
   }
 }
 
-/** Picks `option` for `setting` in the Settings panel, and closes it. */
+/**
+ * Picks `option` for `setting` in the Settings panel, and closes it once it
+ * is picked: Rust keeps some settings, and says so a moment later.
+ */
 export async function pickSetting(browser, setting, option) {
   const panel = await openSettings(browser);
-  await (await panel.$(`[role=radiogroup][aria-label="${setting}"]`).$(`button=${option}`)).click();
+  const chip = await panel.$(`[role=radiogroup][aria-label="${setting}"]`).$(`button=${option}`);
+  await chip.click();
+  await browser.waitUntil(async () => (await chip.getAttribute("aria-checked")) === "true", {
+    timeoutMsg: `${setting} was never ${option}`,
+  });
   await (await gear(browser)).click();
   await panel.waitForExist({ reverse: true });
 }
