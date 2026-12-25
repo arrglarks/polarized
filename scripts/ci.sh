@@ -45,7 +45,7 @@ start=$SECONDS
 step "npm ci (ui)";            npm ci --prefix crates/app/ui
 step "svelte-check";           npm --prefix crates/app/ui run check
 step "UI tests";               npm --prefix crates/app/ui test
-step "Script tests";           node --test scripts/flaky-tests.test.mjs
+step "Script tests";           node --test scripts/flaky-tests.test.mjs scripts/e2e-shards.test.mjs
 step "cargo fmt";              cargo fmt --all --check
 step "cargo clippy";           cargo clippy --workspace --all-targets -- -D warnings
 # Includes polarized-app's `bindings` test, which fails when the committed
