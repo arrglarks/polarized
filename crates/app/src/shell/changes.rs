@@ -40,7 +40,8 @@ pub(super) enum Change {
     /// which dead ends are kept out of their groups.
     Shown(MapId),
     /// The map's document was read again after an edit, made here or
-    /// synced.
+    /// synced. A character whose jump is held moves if its new system is on
+    /// the map now.
     Document(MapId, Reread),
     /// A map's roster turned out to be new when its status began to be
     /// watched. Any other edit gets a [`Change::Document`] of its own.
@@ -161,10 +162,16 @@ impl<S: Sink> Shared<S> {
             }
             Change::Shown(map) => self.wake_view_of(model, map),
             Change::Document(map, reread) => self.document_changed(model, map, reread),
+            Change::Kills(map) => {
+                if model.active == Some(map) {
+                    self.wakes.kills.notify_one();
+                }
+            }
             // A home is drawn whether or not anything leads to it, so which
             // systems the view draws may have changed. The view itself
             // follows `Change::Roles`.
-            Change::Kills(map) | Change::SignedHomes(map) => {
+            Change::SignedHomes(map) => {
+                self.held_jumps_may_show(model);
                 if model.active == Some(map) {
                     self.wakes.kills.notify_one();
                 }
@@ -247,6 +254,7 @@ impl<S: Sink> Shared<S> {
         // The view doesn't show the roster, and the UI lays the map out on
         // every push of it.
         if arrived || roster != RosterChange::NewAlone {
+            self.held_jumps_may_show(model);
             self.wake_view_of(model, map);
             // Which systems the view draws may have changed.
             if model.active == Some(map) {
@@ -269,6 +277,14 @@ impl<S: Sink> Shared<S> {
     fn our_presence_changed(&self, model: &Model) {
         self.share_presence(model);
         self.wakes.presence.notify_one();
+    }
+
+    /// Which systems are on a map may have changed, and with them where a
+    /// character whose jump is held is shown (M2 of #541).
+    fn held_jumps_may_show(&self, model: &Model) {
+        if !model.held.is_empty() {
+            self.our_presence_changed(model);
+        }
     }
 
     fn push_installation(&self, model: &Model) {
