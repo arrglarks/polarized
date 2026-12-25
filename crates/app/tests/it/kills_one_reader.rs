@@ -131,7 +131,7 @@ async fn when_the_readers_requests_fail_another_takes_over_and_nothing_is_lost()
                 taken_over.get_or_insert(second);
             }
             world.pass(SECOND);
-            tokio::time::sleep(Duration::from_millis(1)).await;
+            world.settle().await;
 
             // It says that no other member sends kills only while that's so.
             let state = a.get_kills().feed;
