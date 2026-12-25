@@ -108,8 +108,12 @@ pub enum EsiReason {
     NoLog,
     /// ESI saw a jump that the log didn't name in time.
     MissedJump,
-    /// ESI contradicted the log.
+    /// The log flapped between systems, or ESI contradicted it.
     Mismatch,
+    /// The log couldn't be read for 10 s.
+    Unreadable,
+    /// The log named a system in a way that isn't understood.
+    NotUnderstood,
 }
 
 impl Default for Source {

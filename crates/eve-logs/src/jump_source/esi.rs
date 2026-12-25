@@ -178,10 +178,20 @@ impl JumpSource {
             }
             Some(_) => self.log.esi_stays_in(system, answer.asked_at),
             None => {
-                self.log.esi_reaches(system);
+                let reached = self.log.esi_reaches(system);
+                if reached.is_none() && self.source != Source::Log {
+                    self.log.ahead.clear();
+                }
             }
         }
         outcomes.extend(self.settle_by_esi());
+        if self.source != Source::Log {
+            if self.log.ahead.is_empty() {
+                // ESI isn't behind the log any more.
+                self.log.location = None;
+            }
+            self.trust_log_if_esi_agrees();
+        }
         outcomes
     }
 

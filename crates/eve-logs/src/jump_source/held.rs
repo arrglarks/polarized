@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use polarized_core::SystemId;
 use polarized_esi::CAPSULE_TYPE_IDS;
 
-use super::{JumpSource, Outcome, Settlement};
+use super::{JumpSource, Outcome, Settlement, Source};
 
 /// The change of system being held. There is at most one: the next logged
 /// change settles it (H6).
@@ -25,11 +25,13 @@ pub(super) struct Held {
 impl JumpSource {
     /// Settles the held jump, if ESI's last answer can: it names the log's
     /// current system, and it and the ship are from after the change (H3).
+    /// What the log said while ESI was the source doesn't count (C8).
     pub(super) fn settle_by_esi(&mut self) -> Option<Outcome> {
         let held = self.held?;
         let answer = self.esi.last?;
         // A new file may have moved the log on without settling it (J2).
-        if self.esi.location() != Some(held.to) || self.log.last != Some(held.to) {
+        let has_left = self.source == Source::Log && self.log.last != Some(held.to);
+        if self.esi.location() != Some(held.to) || has_left {
             return None;
         }
         // ESI's own arrival there counts too, if that came first.

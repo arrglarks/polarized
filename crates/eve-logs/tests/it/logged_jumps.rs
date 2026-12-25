@@ -64,6 +64,20 @@ fn an_old_log_does_not_say_where_the_character_is() {
     assert_eq!(arr.location(), Some(A));
 }
 
+/// J2: another folder is read from now on. Its log is a starting point as at
+/// the start.
+#[test]
+fn an_old_log_found_later_does_not_say_where_the_character_is_either() {
+    let mut arr = arr_in_a();
+    arr.hear(logged(10, Place::System(B)), at(10));
+    arr.hear(Input::EsiAnswer(in_space(15, B)), at(15));
+    assert_eq!(
+        arr.hear(already_logged(5, Place::System(C)), at(20)),
+        vec![]
+    );
+    assert_eq!((arr.location(), arr.source()), (Some(B), Source::Log));
+}
+
 /// S28: the character logged in, perhaps after time on another computer.
 #[test]
 fn the_first_arrival_of_a_new_file_moves_the_character_without_a_jump() {
@@ -136,15 +150,14 @@ fn esi_catching_up_with_a_jump_there_and_back_changes_nothing() {
 }
 
 /// J1: only two known systems in a row are a jump. Which one the character
-/// came from isn't known.
+/// came from isn't known, and ESI is the source by then (C5).
 #[test]
 fn an_unusable_name_between_two_systems_leaves_no_jump() {
     let mut arr = arr_in_a();
     assert_eq!(arr.hear(logged(10, Place::Unusable), at(10)), vec![]);
     assert_eq!(arr.location(), Some(A));
-
     assert_eq!(arr.hear(logged(20, Place::System(B)), at(20)), vec![]);
-    assert_eq!(arr.location(), Some(B));
+    assert_eq!(arr.location(), Some(A));
 }
 
 /// S30 (J4): it died in Abyssal deadspace, or left it elsewhere.

@@ -7,11 +7,11 @@
 
 use polarized_core::SystemId;
 use polarized_esi::LocationAnswer;
-use polarized_eve_logs::{EsiReason, JumpSource, Outcome, Place, Source};
+use polarized_eve_logs::{EsiReason, Input, JumpSource, LogNews, Outcome, Place, Source};
 
 use crate::common::{
     A, B, C, K, already_logged, answer, arr_in_a, at, docked, esi_jump, held, in_space, jumped,
-    log, logged, logged_in, ship, wait, was_a_jump, was_a_respawn,
+    log, logged, logged_in, ship, wait, was_a_jump, was_a_respawn, was_dropped,
 };
 
 const ABYSSAL: SystemId = SystemId(32000001);
@@ -263,6 +263,19 @@ fn esi_catching_up_by_another_way_agrees_with_the_log() {
     assert_eq!((arr.location(), arr.source()), (Some(C), Source::Log));
 }
 
+/// C3, C8, H5: whether Arr got to K isn't settled, so the jump that the log
+/// missed doesn't start there.
+#[test]
+fn a_missed_jump_during_a_hold_starts_where_esi_saw_the_character() {
+    let mut arr = arr_in_a();
+    assert_eq!(log(&mut arr, 10, K), vec![held(A, K)]);
+    assert_eq!(esi_sees(&mut arr, 20, A, B), vec![]);
+    assert_eq!(wait(&mut arr, 30), vec![jumped(A, B, 20)]);
+    esi_says(&mut arr, 35, B);
+    assert_eq!(wait(&mut arr, 40), vec![was_dropped(A, K)]);
+    assert_eq!(arr.location(), Some(B));
+}
+
 /// C1, C3: after a jump there and back that ESI has seen, naming the other
 /// system again is a new jump. While it may not have seen it, it is late.
 #[test]
@@ -344,4 +357,310 @@ fn a_change_from_an_abyssal_system_never_starts_elsewhere() {
     esi_says(&mut arr, 15, ABYSSAL);
     assert_eq!(esi_sees(&mut arr, 20, ABYSSAL, D), vec![]);
     assert_eq!(wait(&mut arr, 30), vec![jumped(ABYSSAL, D, 20)]);
+}
+
+/// The log can't be read from `secs` on.
+fn trouble(arr: &mut JumpSource, secs: u64) {
+    assert_eq!(arr.hear(Input::Log(LogNews::Trouble), at(secs)), vec![]);
+}
+
+/// The log can be read again at `secs`.
+fn trouble_over(arr: &mut JumpSource, secs: u64) -> Vec<Outcome> {
+    arr.hear(Input::Log(LogNews::TroubleOver), at(secs))
+}
+
+/// Arr, whose log couldn't be read for 10 s, in A at 20 s.
+fn arr_by_esi_in_a() -> JumpSource {
+    let mut arr = arr_in_a();
+    trouble(&mut arr, 10);
+    assert_eq!(wait(&mut arr, 20), vec![]);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Unreadable));
+    assert_eq!(trouble_over(&mut arr, 20), vec![]);
+    esi_says(&mut arr, 20, A);
+    arr
+}
+
+/// S58 (C4): the change that comes too soon isn't believed. That the first
+/// one is mapped is accepted (X6).
+#[test]
+fn esi_takes_over_from_a_log_that_flaps() {
+    let mut arr = arr_in_a();
+    assert_eq!(log(&mut arr, 10, B), vec![jumped(A, B, 10)]);
+    assert_eq!(log(&mut arr, 14, A), vec![]);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Mismatch));
+    assert_eq!(arr.location(), Some(A), "both say so");
+
+    // The first was the real jump. The log has told it.
+    assert_eq!(esi_sees(&mut arr, 16, A, B), vec![]);
+    assert_eq!(arr.location(), Some(B));
+    assert_eq!(wait(&mut arr, 100), vec![]);
+}
+
+/// S59 (C4): 5 s apart is no flapping, whenever the lines are read.
+#[test]
+fn changes_stamped_5_s_apart_are_both_jumps() {
+    let mut arr = arr_in_a();
+    arr.hear(logged(10, Place::System(B)), at(60));
+    let heard = arr.hear(logged(15, Place::System(A)), at(60));
+    assert_eq!(heard, vec![jumped(B, A, 15)]);
+    assert_eq!(arr.source(), Source::Log);
+
+    // And flapping isn't excused by reading late.
+    arr.hear(logged(30, Place::System(B)), at(60));
+    let heard = arr.hear(logged(34, Place::System(A)), at(90));
+    assert_eq!(heard, vec![]);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Mismatch));
+}
+
+/// C4 with J2: the client names a system when it starts, and may jump soon
+/// after.
+#[test]
+fn a_change_soon_after_a_starting_point_is_no_flapping() {
+    let mut arr = arr_in_a();
+    arr.hear(logged_in(10, Place::System(C)), at(10));
+    assert_eq!(log(&mut arr, 13, B), vec![jumped(C, B, 13)]);
+}
+
+/// S60 (C4, C8, H5): a flapping change doesn't settle a held jump either.
+#[test]
+fn a_flapping_log_never_gets_its_held_jump_mapped() {
+    let mut arr = arr_in_a();
+    assert_eq!(log(&mut arr, 10, K), vec![held(A, K)]);
+    assert_eq!(log(&mut arr, 12, A), vec![]);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Mismatch));
+    for secs in [15, 20, 25, 30, 35] {
+        esi_says(&mut arr, secs, A);
+    }
+    assert_eq!(wait(&mut arr, 39), vec![]);
+    assert_eq!(wait(&mut arr, 40), vec![was_dropped(A, K)]);
+    assert_eq!(arr.location(), Some(A));
+}
+
+/// C4, C8: as S60, but the held jump was the real one.
+#[test]
+fn esi_settles_the_held_jump_of_a_flapping_log() {
+    let mut arr = arr_in_a();
+    log(&mut arr, 10, K);
+    log(&mut arr, 12, A);
+    assert_eq!(esi_sees(&mut arr, 15, A, K), vec![was_a_jump(A, K, 10)]);
+    assert_eq!(arr.location(), Some(K));
+    assert_eq!(wait(&mut arr, 100), vec![]);
+}
+
+/// S61 (C5): only ESI knows which system it was.
+#[test]
+fn esi_reports_the_jump_to_a_system_whose_name_is_unusable() {
+    let mut arr = arr_in_a();
+    assert_eq!(arr.hear(logged(10, Place::Unusable), at(10)), vec![]);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::NotUnderstood));
+    assert_eq!(arr.location(), Some(A));
+    assert_eq!(esi_sees(&mut arr, 15, A, K), vec![jumped(A, K, 15)]);
+
+    // ESI saw it first.
+    let mut arr = arr_in_a();
+    assert_eq!(esi_sees(&mut arr, 8, A, K), vec![]);
+    let heard = arr.hear(logged(10, Place::Unusable), at(10));
+    assert_eq!(heard, vec![jumped(A, K, 8)]);
+}
+
+/// C5: an old log can end with one, too.
+#[test]
+fn a_log_that_begins_with_an_unusable_name_is_no_source() {
+    let mut arr = JumpSource::default();
+    arr.hear(already_logged(0, Place::Unusable), at(0));
+    assert_eq!(arr.source(), Source::Esi(EsiReason::NotUnderstood));
+}
+
+/// S62 (C6): trouble for less than 10 s costs nothing.
+#[test]
+fn short_trouble_with_reading_changes_nothing() {
+    let mut arr = arr_in_a();
+    trouble(&mut arr, 10);
+    assert_eq!(esi_sees(&mut arr, 17, A, B), vec![]);
+    assert_eq!(trouble_over(&mut arr, 19), vec![]);
+    let heard = arr.hear(logged(15, Place::System(B)), at(19));
+    assert_eq!(heard, vec![jumped(A, B, 15)]);
+    assert_eq!(wait(&mut arr, 100), vec![]);
+    assert_eq!(arr.source(), Source::Log);
+}
+
+/// S63 (C6). What ESI saw meanwhile is then ESI's to tell.
+#[test]
+fn esi_takes_over_after_10_s_of_trouble_with_reading() {
+    let mut arr = arr_in_a();
+    trouble(&mut arr, 10);
+    assert_eq!(esi_sees(&mut arr, 17, A, B), vec![]);
+    assert_eq!(wait(&mut arr, 19), vec![]);
+    assert_eq!(arr.source(), Source::Log);
+    assert_eq!(wait(&mut arr, 20), vec![jumped(A, B, 17)]);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Unreadable));
+    assert_eq!(esi_sees(&mut arr, 25, B, C), vec![jumped(B, C, 25)]);
+}
+
+/// C6, N3: also when no log was found before the trouble, such as with the
+/// folder. If there is none after it either, that is the reason again.
+#[test]
+fn trouble_without_a_log_is_a_reason_only_while_it_lasts() {
+    let mut arr = JumpSource::default();
+    trouble(&mut arr, 0);
+    wait(&mut arr, 9);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::NoLog));
+    wait(&mut arr, 10);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Unreadable));
+    trouble_over(&mut arr, 60);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::NoLog));
+}
+
+/// C1, C6: ESI is still behind the log when it takes over. Arr doesn't go
+/// back to A meanwhile, and the jump isn't told twice.
+#[test]
+fn esi_catches_up_after_it_has_taken_over() {
+    let mut arr = arr_in_a();
+    assert_eq!(log(&mut arr, 3, B), vec![jumped(A, B, 3)]);
+    assert_eq!(log(&mut arr, 9, C), vec![jumped(B, C, 9)]);
+    trouble(&mut arr, 10);
+    wait(&mut arr, 20);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Unreadable));
+    esi_says(&mut arr, 20, A);
+    assert_eq!(arr.location(), Some(C));
+
+    assert_eq!(esi_sees(&mut arr, 25, A, C), vec![]);
+    assert_eq!(esi_sees(&mut arr, 60, C, D), vec![jumped(C, D, 60)]);
+    assert_eq!(arr.location(), Some(D));
+
+    // Or it never does: then Arr is where ESI says after 30 s (C2).
+    let mut arr = arr_in_a();
+    log(&mut arr, 9, B);
+    trouble(&mut arr, 10);
+    wait(&mut arr, 20);
+    esi_says(&mut arr, 35, A);
+    assert_eq!(wait(&mut arr, 38), vec![]);
+    assert_eq!(arr.location(), Some(B));
+    assert_eq!(wait(&mut arr, 39), vec![]);
+    assert_eq!(arr.location(), Some(A));
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Unreadable));
+}
+
+/// S64 (C7): the line is only where the log starts again.
+#[test]
+fn a_log_that_names_the_system_esi_does_is_the_source_again() {
+    let mut arr = arr_by_esi_in_a();
+    assert_eq!(esi_sees(&mut arr, 25, A, B), vec![jumped(A, B, 25)]);
+    assert_eq!(log(&mut arr, 30, B), vec![]);
+    assert_eq!((arr.location(), arr.source()), (Some(B), Source::Log));
+    assert_eq!(log(&mut arr, 40, C), vec![jumped(B, C, 40)]);
+}
+
+/// C7: usually the log names a system some seconds before ESI does. The
+/// jump is still ESI's to tell, even if it takes ESI longer to settle it.
+#[test]
+fn esi_naming_the_system_the_log_named_makes_the_log_the_source_again() {
+    let mut arr = arr_by_esi_in_a();
+    assert_eq!(log(&mut arr, 30, B), vec![]);
+    assert_eq!(arr.location(), Some(A));
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Unreadable));
+    assert_eq!(esi_sees(&mut arr, 35, A, B), vec![jumped(A, B, 35)]);
+    assert_eq!((arr.location(), arr.source()), (Some(B), Source::Log));
+
+    let mut arr = arr_by_esi_in_a();
+    log(&mut arr, 30, K);
+    assert_eq!(answer(&mut arr, 35, docked(35, K)), vec![]);
+    assert_eq!(arr.source(), Source::Log);
+    let heard = arr.hear(esi_jump(35, A, K, false), at(40));
+    assert_eq!(heard, vec![jumped(A, K, 35)]);
+}
+
+/// S65 (C7): there is nothing to compare the line with.
+#[test]
+fn a_log_is_the_source_again_after_30_s_while_esi_is_silent() {
+    let mut arr = arr_by_esi_in_a();
+    log(&mut arr, 100, B);
+    assert_eq!(wait(&mut arr, 129), vec![]);
+    assert_eq!(arr.location(), Some(A));
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Unreadable));
+    assert_eq!(wait(&mut arr, 130), vec![]);
+    assert_eq!((arr.location(), arr.source()), (Some(B), Source::Log));
+    assert_eq!(log(&mut arr, 140, C), vec![jumped(B, C, 140)]);
+}
+
+/// C7: ESI isn't silent, and names another system.
+#[test]
+fn a_log_that_esi_contradicts_does_not_become_the_source() {
+    let mut arr = arr_by_esi_in_a();
+    log(&mut arr, 100, B);
+    esi_says(&mut arr, 120, A);
+    wait(&mut arr, 130);
+    wait(&mut arr, 200);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Unreadable));
+}
+
+/// S66 (C7, J2): the client was started again.
+#[test]
+fn a_new_file_makes_the_log_the_source_again() {
+    let mut arr = arr_by_esi_in_a();
+    assert_eq!(arr.hear(logged_in(30, Place::System(C)), at(30)), vec![]);
+    assert_eq!((arr.location(), arr.source()), (Some(C), Source::Log));
+    assert_eq!(log(&mut arr, 40, B), vec![jumped(C, B, 40)]);
+}
+
+/// S67 (C8): ESI settles it, and doesn't tell the same jump itself.
+#[test]
+fn a_jump_held_when_esi_takes_over_is_mapped_once() {
+    let mut arr = arr_in_a();
+    assert_eq!(log(&mut arr, 10, K), vec![held(A, K)]);
+    trouble(&mut arr, 11);
+    assert_eq!(wait(&mut arr, 21), vec![]);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Unreadable));
+    assert_eq!(arr.location(), Some(K), "still held");
+
+    assert_eq!(esi_sees(&mut arr, 25, A, K), vec![was_a_jump(A, K, 10)]);
+    assert_eq!(wait(&mut arr, 100), vec![]);
+    assert_eq!(arr.location(), Some(K));
+}
+
+/// S68 (C8, H4).
+#[test]
+fn a_jump_held_when_esi_takes_over_is_mapped_after_30_s_of_silence() {
+    let mut arr = arr_in_a();
+    assert_eq!(log(&mut arr, 10, K), vec![held(A, K)]);
+    trouble(&mut arr, 11);
+    assert_eq!(wait(&mut arr, 21), vec![]);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Unreadable));
+    assert_eq!(wait(&mut arr, 39), vec![]);
+    assert_eq!(wait(&mut arr, 40), vec![was_a_jump(A, K, 10)]);
+}
+
+/// C8, J2: a new file starts while a jump is held and ESI is the source.
+#[test]
+fn a_held_jump_survives_every_change_of_source() {
+    let mut arr = arr_in_a();
+    log(&mut arr, 10, K);
+    trouble(&mut arr, 11);
+    wait(&mut arr, 21);
+    trouble_over(&mut arr, 23);
+    assert_eq!(arr.hear(logged_in(23, Place::System(K)), at(23)), vec![]);
+    assert_eq!(arr.source(), Source::Log);
+    assert_eq!(esi_sees(&mut arr, 25, A, K), vec![was_a_jump(A, K, 10)]);
+}
+
+/// S74: ESI is silent and Local was stuck, so B is missing and the
+/// connection is false: accepted (X5).
+#[test]
+fn a_line_that_spans_two_jumps_is_mapped_as_one() {
+    let mut arr = arr_in_a();
+    // A→B happens at 100, and nobody says so.
+    assert_eq!(log(&mut arr, 120, C), vec![jumped(A, C, 120)]);
+}
+
+/// S76: jumps made while ESI is the source and silent are lost: accepted
+/// (X9).
+#[test]
+fn jumps_logged_while_esi_is_the_source_and_silent_are_lost() {
+    let mut arr = arr_by_esi_in_a();
+    assert_eq!(log(&mut arr, 100, B), vec![]);
+    assert_eq!(log(&mut arr, 110, C), vec![]);
+    assert_eq!(wait(&mut arr, 139), vec![]);
+    assert_ne!(arr.source(), Source::Log, "the 30 s run from C");
+    assert_eq!(wait(&mut arr, 140), vec![]);
+    assert_eq!((arr.location(), arr.source()), (Some(C), Source::Log));
 }

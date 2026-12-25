@@ -2,15 +2,19 @@
 //! says, and what becomes of it.
 
 use std::mem;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use polarized_core::{SystemId, can_respawn_in, should_map_jump};
 use polarized_sde::Sde;
 
 use super::held::Held;
 use super::source::LONGEST_DISAGREEMENT;
-use super::{JumpSource, Outcome, Source};
+use super::{EsiReason, JumpSource, Outcome, Source};
 use crate::log_reader::{Arrival, LineKind, LogNews, Place};
+
+/// Two changes stamped closer than this don't happen in space: the log is
+/// flapping (C4).
+const FLAPPING: Duration = Duration::from_secs(5);
 
 /// What the log has said so far.
 #[derive(Debug, Default)]
@@ -31,6 +35,8 @@ pub(super) struct Log {
     /// When its last change of system was read, not counting starting
     /// points.
     changed_at: Option<SystemTime>,
+    /// The time stamped on that change, if it was in the same file.
+    stamped_at: Option<SystemTime>,
     /// When its last change of system or starting point was read. ESI has
     /// some time from then on to agree with it (C2).
     pub(super) since: Option<SystemTime>,
@@ -38,6 +44,19 @@ pub(super) struct Log {
     /// order. An answer that names one of them is late unless it is the last
     /// (C1). Empty once ESI has caught up.
     pub(super) ahead: Vec<Step>,
+    /// What it named last since ESI became the source, by which it can
+    /// become the source again (C7).
+    pub(super) new_line: Option<NewLine>,
+    /// Since when it can't be read (C6).
+    pub(super) trouble_since: Option<SystemTime>,
+}
+
+/// A line that names a system while ESI is the source.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct NewLine {
+    pub(super) system: SystemId,
+    /// When the log was first read to name the system.
+    pub(super) read_at: SystemTime,
 }
 
 /// A system the log named.
@@ -72,10 +91,15 @@ impl Log {
         kind: StepKind,
         esi: Option<SystemId>,
     ) {
-        let last = self.ahead.last().map(|step| step.system).or(esi);
+        let last = self.last_ahead().or(esi);
         if last != Some(system) {
             self.ahead.push(Step { system, kind });
         }
+    }
+
+    /// The last system it named that ESI hasn't named yet.
+    pub(super) fn last_ahead(&self) -> Option<SystemId> {
+        self.ahead.last().map(|step| step.system)
     }
 
     /// ESI names `system` now. Returns the step it has reached with that, if
@@ -93,10 +117,19 @@ impl Log {
     /// again too, ESI may be about to name the systems in between, but not
     /// for ever.
     pub(super) fn esi_stays_in(&mut self, system: SystemId, asked_at: SystemTime) {
-        let agrees = (self.ahead.last()).is_some_and(|step| step.system == system);
+        let agrees = self.last_ahead() == Some(system);
         if agrees && (self.since).is_some_and(|since| asked_at >= since + LONGEST_DISAGREEMENT) {
             self.ahead.clear();
         }
+    }
+
+    /// The log names another system on a line stamped `at`. Returns whether
+    /// that is too soon after the last change.
+    fn is_flapping(&mut self, at: SystemTime) -> bool {
+        self.stamped_at.replace(at).is_some_and(|last| {
+            let apart = at.duration_since(last).unwrap_or_else(|e| e.duration());
+            apart < FLAPPING
+        })
     }
 }
 
@@ -104,14 +137,24 @@ impl JumpSource {
     pub(super) fn log_told(&mut self, news: LogNews, now: SystemTime) -> Vec<Outcome> {
         match news {
             LogNews::Arrived(arrival) => self.log_arrived(arrival, now),
-            // For now, ESI doesn't take over.
-            LogNews::Trouble | LogNews::TroubleOver => Vec::new(),
+            LogNews::Trouble => {
+                self.log.trouble_since = Some(now);
+                Vec::new()
+            }
+            LogNews::TroubleOver => {
+                self.log.trouble_since = None;
+                if self.source == Source::Esi(EsiReason::Unreadable) && self.log.last.is_none() {
+                    // It hid nothing.
+                    self.source = Source::Esi(EsiReason::NoLog);
+                }
+                Vec::new()
+            }
         }
     }
 
     fn log_arrived(&mut self, arrival: Arrival, now: SystemTime) -> Vec<Outcome> {
         let log = &mut self.log;
-        log.is_current |= arrival.kind != LineKind::Old;
+        log.is_current = arrival.kind != LineKind::Old;
         log.is_starting |= arrival.kind != LineKind::Next;
         let to = match arrival.place {
             Place::System(system) => system,
@@ -121,33 +164,56 @@ impl JumpSource {
                 return Vec::new();
             }
             Place::Unusable => {
-                log.is_starting = true;
-                return Vec::new();
+                log.is_unknown = false;
+                log.is_starting = false;
+                return self.take_over(EsiReason::NotUnderstood);
             }
         };
         let was_unknown = mem::take(&mut log.is_unknown);
         if mem::take(&mut log.is_starting) {
             return self.log_starts_in(to, now);
         }
-        let Some(from) = log.last.replace(to).filter(|from| *from != to) else {
-            log.location = Some(to);
-            return Vec::new();
-        };
-        self.log_changed(from, to, was_unknown, arrival.at, now)
+        let from = log.last.replace(to).filter(|from| *from != to);
+        if from.is_some() && log.is_flapping(arrival.at) {
+            log.changed_at = Some(now);
+            // Its last word isn't better than ESI's.
+            log.location = None;
+            return self.take_over(EsiReason::Mismatch);
+        }
+        match (self.source, from) {
+            (Source::Log, Some(from)) => self.log_changed(from, to, was_unknown, arrival.at, now),
+            (Source::Log, None) => {
+                log.location = Some(to);
+                Vec::new()
+            }
+            (Source::Esi(_), from) => {
+                if from.is_some() {
+                    log.changed_at = Some(now);
+                }
+                if log.new_line.is_none_or(|line| line.system != to) {
+                    log.new_line = Some(NewLine {
+                        system: to,
+                        read_at: now,
+                    });
+                }
+                self.trust_log_if_esi_agrees();
+                Vec::new()
+            }
+        }
     }
 
     /// The log names `to` as a starting point (J2). It settles no held jump,
     /// and jumps that ESI saw without a gap are still ESI's to tell.
     fn log_starts_in(&mut self, to: SystemId, now: SystemTime) -> Vec<Outcome> {
         let outcomes = self.esi.tell_all_missed();
-        self.source = Source::Log;
-        let log = &mut self.log;
-        if let Some(from) = log.last.replace(to).filter(|from| *from != to) {
+        if let Some(from) = self.log.last.replace(to).filter(|from| *from != to) {
             self.esi.log_left(from);
         }
-        log.goes_ahead_to(to, StepKind::StartingPoint, self.esi.location());
-        log.location = log.is_current.then_some(to);
-        log.since = Some(now);
+        self.log.stamped_at = None;
+        self.trust_log(NewLine {
+            system: to,
+            read_at: now,
+        });
         outcomes
     }
 
