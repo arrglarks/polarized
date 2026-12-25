@@ -70,6 +70,8 @@ pub(super) struct EsiState {
     pub requests: Vec<EsiRequest>,
     /// Per character, responses to send before the real ones.
     pub scripted: BTreeMap<u64, VecDeque<Scripted>>,
+    /// The routes that answer 503 to everyone.
+    pub down: Vec<&'static str>,
     /// `X-ESI-Error-Limit-Remain` and `-Reset`.
     pub error_limit: (u32, u32),
 }
@@ -80,6 +82,7 @@ impl Default for EsiState {
             characters: BTreeMap::new(),
             requests: Vec::new(),
             scripted: BTreeMap::new(),
+            down: Vec::new(),
             error_limit: (100, 60),
         }
     }
@@ -147,6 +150,9 @@ pub(super) fn serve(
             headers.push(("Retry-After".into(), secs.to_string()));
         }
         return Some(error(status_line(scripted.status), headers));
+    }
+    if state.down.contains(&route.as_str()) {
+        return Some(error(status_line(503), headers));
     }
     let authorised = request
         .header("authorization")

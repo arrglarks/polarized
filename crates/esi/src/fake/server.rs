@@ -176,6 +176,25 @@ impl FakeSso {
         );
     }
 
+    /// The next ESI request for `character_id`'s location is answered with
+    /// `status` instead, and those for its other routes as usual.
+    pub fn fail_next_location(&self, character_id: u64, status: u16) {
+        self.script(
+            character_id,
+            Scripted {
+                route: Some("location"),
+                status,
+                retry_after: None,
+            },
+        );
+    }
+
+    /// From now on exactly these of the routes `location`, `online` and
+    /// `ship` answer 503, whoever is asked about.
+    pub fn set_routes_down(&self, routes: &[&'static str]) {
+        self.lock().esi.down = routes.to_vec();
+    }
+
     fn script(&self, character_id: u64, scripted: Scripted) {
         self.lock()
             .esi

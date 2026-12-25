@@ -1235,3 +1235,250 @@ async fn after_a_logged_change_nothing_is_asked_while_few_errors_are_left() {
         location_and_ship_at(&[17])
     );
 }
+
+/// The times at which a location was asked for, from what
+/// [`Setup::asked_between`] returns.
+fn locations(asked: Vec<(u64, String)>) -> Vec<u64> {
+    let locations = asked.into_iter().filter(|(_, route)| route == "location");
+    locations.map(|(at, _)| at).collect()
+}
+
+/// A failure without a `Retry-After` used to pause Arr for a minute, and
+/// what followed was a gap. A retry on time by the gap rule leaves none.
+#[tokio::test]
+async fn a_jump_is_reported_after_one_failed_location_request() {
+    for (before, due) in [(FakeCharacter::in_space(JITA), 5), (docked_in_jita(), 15)] {
+        let setup = Setup::new(&[(ARR, before)]).await;
+        setup.poll_at(0).await;
+
+        setup.sso.fail_next_location(ARR, 503);
+        assert_eq!(setup.poll_at(due).await, vec![]);
+        assert!(matches!(
+            setup.status(ARR),
+            CharacterStatus::EsiError { .. }
+        ));
+        setup.sso.update_character(ARR, |p| {
+            p.solar_system_id = J1;
+            p.station_id = None;
+        });
+
+        setup.requested();
+        assert_eq!(setup.poll_at(due + 1).await, vec![]);
+        assert_eq!(setup.requested(), vec![], "not at once");
+        assert_eq!(
+            setup.poll_at(due + 2).await,
+            vec![setup.jump(due + 2, JITA, J1, false)]
+        );
+        assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+    }
+}
+
+/// ESI has to be given up on early enough for the retry to be on time.
+#[tokio::test]
+async fn a_jump_is_reported_after_a_location_request_that_timed_out() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.hang(ARR);
+    let polled = tokio::time::timeout(Duration::from_secs(5), setup.poll_at(5)).await;
+    assert_eq!(polled, Ok(vec![]), "gave up in time");
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
+    setup.sso.answer_again(ARR);
+
+    assert_eq!(setup.poll_at(8).await, vec![setup.jump(8, JITA, J1, false)]);
+}
+
+/// The retries don't change what a gap is: 10 s after an answer in space the
+/// next one is late.
+#[tokio::test]
+async fn a_change_of_system_after_several_failed_location_requests_is_not_a_jump() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.fail_next_location(ARR, 503);
+    setup.sso.fail_next_location(ARR, 503);
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
+    for secs in 5..=20 {
+        assert_eq!(setup.poll_at(secs).await, vec![]);
+    }
+    assert_eq!(
+        setup.poller.presence(ARR).unwrap().solar_system_id,
+        Some(J1)
+    );
+}
+
+#[tokio::test]
+async fn the_pauses_grow_to_a_minute_while_the_location_keeps_failing() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.set_routes_down(&["location"]);
+    assert_eq!(
+        locations(setup.asked_between(5, 160).await),
+        [5, 7, 15, 35, 95, 155]
+    );
+
+    // An answer makes the next failure a first one again.
+    setup.sso.set_routes_down(&[]);
+    assert_eq!(locations(setup.asked_between(161, 220).await), [215, 220]);
+    setup.sso.set_routes_down(&["location"]);
+    assert_eq!(locations(setup.asked_between(221, 234).await), [225, 227]);
+}
+
+/// ESI said how long to wait, or it is no fault that might soon be over.
+#[tokio::test]
+async fn a_location_refused_or_to_be_asked_later_is_not_asked_again_early() {
+    for (status, retry_after, until) in [
+        (503, Some(30), 35),
+        (429, Some(30), 35),
+        (429, None, 65),
+        (420, Some(30), 35),
+        (404, None, 65),
+    ] {
+        let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+        setup.poll_at(0).await;
+        setup.sso.fail_next(ARR, status, retry_after);
+        setup.poll_at(5).await;
+
+        let paused = setup.asked_between(6, until - 1).await;
+        assert_eq!(paused, vec![], "after a {status}");
+        let resumed = setup.asked_between(until, until).await;
+        assert_eq!(locations(resumed), [until], "after a {status}");
+    }
+}
+
+/// ESI counts 100 errors a minute for all characters together. With 30
+/// online, four tries each in the first minute would use them up.
+#[tokio::test]
+async fn an_outage_with_many_characters_online_does_not_use_up_the_error_limit() {
+    let fleet: Vec<_> = (0..30)
+        .map(|n| (BEE + n, FakeCharacter::in_space(JITA)))
+        .collect();
+    for logged in [false, true] {
+        let setup = Setup::new(&fleet).await;
+        setup.poll_at(0).await;
+        setup.requested();
+
+        setup.sso.set_routes_down(&["location", "online", "ship"]);
+        if logged {
+            for (id, _) in &fleet {
+                let at = setup.start + Duration::from_secs(5);
+                setup.poller.ask_soon(*id, J1, at);
+            }
+        }
+        for minute in 0..3 {
+            for secs in 0..60 {
+                setup.poll_at(5 + 60 * minute + secs).await;
+            }
+            let failed = setup.requested().len();
+            assert!(failed <= 80, "{failed} in minute {minute}");
+        }
+    }
+}
+
+/// ESI is silent about a held jump if no location asked for in the last 10 s
+/// of its 30 is answered (after H7), so a pause must not cover them, whether
+/// it began before the change or after, and whatever failed.
+#[tokio::test]
+async fn failures_leave_a_location_to_be_asked_in_the_last_10_seconds_of_the_faster_pace() {
+    let routes: [&[&str]; 4] = [
+        &["location", "online", "ship"],
+        &["location"],
+        &["online"],
+        &["ship"],
+    ];
+    for down in routes {
+        for logged in (1..=100).step_by(2) {
+            let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+            setup.poll_at(0).await;
+            setup.sso.set_routes_down(down);
+            setup.asked_between(1, logged - 1).await;
+            setup.logged_at(logged, J1);
+
+            let asked = locations(setup.asked_between(logged, logged + 29).await);
+            assert!(
+                asked.iter().any(|&at| at >= logged + 20),
+                "{down:?} down, logged at {logged}: {asked:?}"
+            );
+        }
+    }
+}
+
+/// S96: a pause that ESI asked for covers those 10 s too.
+#[tokio::test]
+async fn a_pause_esi_asked_for_outlasts_the_faster_pace() {
+    for (status, retry_after) in [
+        (503, Some(60)),
+        (429, Some(60)),
+        (429, None),
+        (420, Some(60)),
+    ] {
+        let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+        setup.poll_at(0).await;
+        setup.logged_at(5, J1);
+        setup.sso.fail_next(ARR, status, retry_after);
+        setup.poll_at(5).await;
+
+        let paused = setup.asked_between(6, 64).await;
+        assert_eq!(paused, vec![], "after a {status}");
+    }
+}
+
+/// One more failure in those last 10 s doesn't leave ESI silent either.
+#[tokio::test]
+async fn a_location_that_fails_late_in_the_faster_pace_is_asked_again_in_time() {
+    let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+    setup.poll_at(0).await;
+    setup.sso.set_routes_down(&["location", "online", "ship"]);
+    // Asked at 15, 17, 25 and 45, so the next would be at 105.
+    setup.asked_between(1, 49).await;
+    setup.logged_at(50, J1);
+    assert_eq!(locations(setup.asked_between(50, 70).await), [70]);
+
+    setup.sso.set_routes_down(&[]);
+    assert_eq!(locations(setup.asked_between(71, 75).await), [72]);
+}
+
+/// Characters are asked about one after another, so all that hang together
+/// must not take up the last 10 s of one's faster pace: here a second try for
+/// each, which has more time than the first.
+#[tokio::test]
+async fn hanging_requests_are_given_up_on_sooner_while_a_logged_change_is_asked_about() {
+    let fleet = [ARR, BEE, BEE + 1].map(|id| (id, FakeCharacter::in_space(JITA)));
+    let setup = Setup::new(&fleet).await;
+    setup.poll_at(0).await;
+    setup.logged_at(5, J1);
+    setup.sso.set_routes_down(&["location"]);
+    setup.poll_at(5).await;
+
+    fleet.iter().for_each(|(id, _)| setup.sso.hang(*id));
+    let second = tokio::time::timeout(Duration::from_secs(12), setup.poll_at(7)).await;
+    assert_eq!(second, Ok(vec![]), "gave up in time");
+}
+
+/// ESI answering slowly is not ESI failing: once it has been seen to be
+/// slow, it gets the time it needs at the first try.
+#[tokio::test]
+async fn an_esi_that_answers_slowly_is_not_given_up_on_every_time() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+    let slowly = async |secs| {
+        setup.sso.hang(ARR);
+        let answering = async {
+            setup.sso.wait_until_hanging(ARR).await;
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            setup.sso.answer_again(ARR);
+        };
+        tokio::join!(setup.poll_at(secs), answering);
+    };
+
+    slowly(5).await;
+    assert!(matches!(
+        setup.status(ARR),
+        CharacterStatus::EsiError { .. }
+    ));
+    for secs in [7, 12, 17] {
+        slowly(secs).await;
+        assert_eq!(setup.status(ARR), CharacterStatus::Ok, "at {secs}");
+    }
+}
