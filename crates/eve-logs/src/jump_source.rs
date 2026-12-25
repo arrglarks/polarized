@@ -61,9 +61,9 @@ pub enum EsiReason {
 }
 
 impl JumpSource {
-    /// Takes in what was learned at `now`, and returns what happened, in
+    /// Takes in what was learned at `_now`, and returns what happened, in
     /// order.
-    pub fn hear(&mut self, input: Input, now: SystemTime) -> Vec<Outcome> {
+    pub fn hear(&mut self, input: Input, _now: SystemTime) -> Vec<Outcome> {
         match input {
             Input::EsiAnswer(answer) => {
                 self.location = Some(SystemId(answer.solar_system_id));
@@ -74,6 +74,7 @@ impl JumpSource {
                 from,
                 to,
                 respawned,
+                seen_at,
                 character_id: _,
             }) => vec![if respawned {
                 Outcome::Respawned { to: SystemId(to) }
@@ -81,7 +82,7 @@ impl JumpSource {
                 Outcome::Jumped {
                     from: SystemId(from),
                     to: SystemId(to),
-                    at: now,
+                    at: seen_at,
                 }
             }],
         }

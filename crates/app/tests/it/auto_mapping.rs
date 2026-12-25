@@ -121,6 +121,38 @@ async fn a_jump_into_a_wormhole_lands_in_every_map_the_character_is_switched_on_
     shell.shutdown().await;
 }
 
+/// ESI names the new system, then fails to say what Arr flies.
+#[tokio::test]
+async fn a_jump_is_mapped_even_if_the_ship_cannot_be_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(tmp.path()).await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    setup.log_in_arr(&shell, JITA).await;
+    let start = SystemTime::now();
+    shell.poll_characters_at(start).await;
+    shell
+        .poll_characters_at(start + Duration::from_secs(25))
+        .await;
+
+    // The ship is due again at 30.
+    setup
+        .sso
+        .update_character(ARR, |p| p.solar_system_id = J123555);
+    setup.sso.fail_next_ship(ARR, 503);
+    shell
+        .poll_characters_at(start + Duration::from_secs(30))
+        .await;
+
+    assert_eq!(connections(&shell, &home).await, vec![(JITA, J123555)]);
+    assert_eq!(
+        shell.get_presence().characters[0].system_id,
+        Some(J123555),
+        "it moved along"
+    );
+    shell.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_gate_jump_adds_nothing() {
     let tmp = tempfile::tempdir().unwrap();
