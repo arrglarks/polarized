@@ -100,7 +100,7 @@ jobs:
       - run: npm ci --prefix crates/app/ui
       - run: npm --prefix crates/app/ui run check
       - run: npm --prefix crates/app/ui test
-      - run: node --test scripts/flaky-tests.test.mjs scripts/e2e-shards.test.mjs
+      - run: node --test scripts/flaky-tests.test.mjs scripts/e2e-shards.test.mjs scripts/clean-local-log.test.mjs
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Includes polarized-app's `bindings` test, which fails when the
