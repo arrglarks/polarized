@@ -18,5 +18,5 @@ pub mod fake;
 mod jump_source;
 mod log_reader;
 
-pub use jump_source::{EsiReason, Input, JumpSource, Outcome, Source};
+pub use jump_source::{EsiReason, Input, JumpSource, Outcome, Settlement, Source};
 pub use log_reader::{Arrival, LineKind, LogNews, LogReader, Place};

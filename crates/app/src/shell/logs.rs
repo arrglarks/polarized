@@ -32,6 +32,8 @@ impl<S: Sink> Shell<S> {
 }
 
 impl<S: Sink> Shared<S> {
+    /// Tells the characters' jump sources what is new in their logs, and that
+    /// time has passed.
     async fn read_logs(&self, at: SystemTime) {
         let mut reader = self.log_reader.clone().lock_owned().await;
         let characters: Vec<u64> = self.characters.list().iter().map(|c| c.id).collect();
@@ -48,5 +50,6 @@ impl<S: Sink> Shared<S> {
             let news = news.into_iter().map(|(id, news)| (id, Input::Log(news)));
             self.tell(news, false, at).await;
         }
+        self.tick_jump_sources(at).await;
     }
 }
