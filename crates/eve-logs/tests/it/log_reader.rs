@@ -160,7 +160,7 @@ fn another_channels_file_is_not_the_characters_log() {
         "Arr Glarks",
         at(2),
         "Fleet",
-        "fleet_11326123033340",
+        "fleet_12345678901234",
     );
     fleet.arrive(at(3), "J105443");
 

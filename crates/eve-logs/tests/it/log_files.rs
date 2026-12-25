@@ -181,7 +181,7 @@ fn the_newest_local_file_of_all_folders_is_followed() {
 fn only_the_start_of_another_channels_file_is_read_and_only_once() {
     let mut setup = Setup::new();
     setup.arr_logs_in(0).arrive(at(1), "J123555");
-    let fleet = setup.arr_opens(2, "Fleet", "fleet_11326123033340");
+    let fleet = setup.arr_opens(2, "Fleet", "fleet_12345678901234");
     for _ in 0..1000 {
         fleet.line(at(3), "Zed Zapper", "x up for the next one");
     }
