@@ -212,7 +212,7 @@ impl Poller {
         body: &(impl serde::Serialize + ?Sized),
         now: SystemTime,
     ) -> Result<Answer, PublicEsiError> {
-        if let Some(until) = self.state.lock().await.paused_until
+        if let Some(until) = self.state.lock().await.health.paused_until
             && now < until
         {
             return Err(PublicEsiError::Unreachable { retry_at: until });
@@ -254,7 +254,7 @@ impl Poller {
     /// Pauses every ESI request, polling included, until `until`.
     async fn pause(&self, until: SystemTime) -> PublicEsiError {
         let mut state = self.state.lock().await;
-        state.paused_until = Some(state.paused_until.map_or(until, |p| p.max(until)));
+        state.health.paused_until = Some(state.health.paused_until.map_or(until, |p| p.max(until)));
         PublicEsiError::Unreachable { retry_at: until }
     }
 }
