@@ -1,6 +1,7 @@
 //! The crate's integration tests, in one binary: see `docs/agents/testing.md`.
 
 mod acl;
+mod asked_after_logs;
 mod auto_mapping;
 mod bindings;
 mod cascade_removal;
