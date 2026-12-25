@@ -108,6 +108,25 @@ impl Setup {
         }
     }
 
+    /// Arr's log named `system` at `secs`.
+    fn logged_at(&self, secs: u64, system: u32) {
+        let at = self.start + Duration::from_secs(secs);
+        self.poller.ask_soon(ARR, system, at);
+    }
+
+    /// Polls at every second from `from` to `to`, and returns when Arr's
+    /// routes were asked.
+    async fn asked_between(&self, from: u64, to: u64) -> Vec<(u64, String)> {
+        self.requested();
+        let mut asked = Vec::new();
+        for secs in from..=to {
+            self.poll_at(secs).await;
+            let arrs = self.requested().into_iter().filter(|(id, _)| *id == ARR);
+            asked.extend(arrs.map(|(_, route)| (secs, route)));
+        }
+        asked
+    }
+
     /// The routes requested since the last call, as `(character, route)`.
     fn requested(&self) -> Vec<(u64, String)> {
         let requests = self.sso.esi_requests();
@@ -946,4 +965,273 @@ async fn the_ship_is_not_asked_again_early_while_everyone_is_paused() {
         }
         assert_eq!(setup.requested(), vec![]);
     }
+}
+
+/// Docked in Jita, in a Heron.
+fn docked_in_jita() -> FakeCharacter {
+    FakeCharacter {
+        station_id: Some(60003760),
+        ..FakeCharacter::in_space(JITA)
+    }
+}
+
+/// The location and ship asked for at each of `times`.
+fn location_and_ship_at(times: &[u64]) -> Vec<(u64, String)> {
+    let both = |&secs| [(secs, "location".into()), (secs, "ship".into())];
+    times.iter().flat_map(both).collect()
+}
+
+/// S95: a docked character is otherwise asked where it is every 15 s, and
+/// what it flies every 30 s.
+#[tokio::test]
+async fn after_a_logged_change_a_docked_character_is_asked_as_soon_as_the_caches_allow() {
+    let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+    setup.poll_at(0).await;
+
+    // What was asked at 0 is cached until 5.
+    setup.logged_at(2, J1);
+    assert_eq!(
+        setup.asked_between(2, 14).await,
+        location_and_ship_at(&[5, 10])
+    );
+
+    // The pace ends once ESI names J1.
+    setup.sso.update_character(ARR, |p| {
+        p.solar_system_id = J1;
+        p.station_id = Some(CITADEL);
+    });
+    assert_eq!(
+        setup.asked_between(15, 44).await,
+        [location_and_ship_at(&[15]), vec![(30, "location".into())],].concat()
+    );
+}
+
+/// S95: ESI's answer that a character is offline can be 60 s old.
+#[tokio::test]
+async fn after_a_logged_change_a_character_shown_offline_is_asked_too() {
+    let offline = FakeCharacter {
+        online: false,
+        ..FakeCharacter::in_space(JITA)
+    };
+    let setup = Setup::new(&[(ARR, offline)]).await;
+    setup.poll_at(0).await;
+
+    setup.logged_at(3, J1);
+    assert_eq!(
+        setup.asked_between(3, 12).await,
+        location_and_ship_at(&[3, 8])
+    );
+    assert_eq!(setup.status(ARR), CharacterStatus::Offline);
+    assert!(!setup.poller.presence(ARR).unwrap().online);
+
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
+    assert_eq!(
+        setup.asked_between(13, 59).await,
+        location_and_ship_at(&[13])
+    );
+}
+
+/// E2: ESI never names J1, as when it is down or the log is wrong.
+#[tokio::test]
+async fn the_faster_pace_after_a_logged_change_ends_after_30_seconds() {
+    let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+    setup.poll_at(0).await;
+
+    setup.logged_at(7, J1);
+    let fast = location_and_ship_at(&[7, 12, 17, 22, 27, 32]);
+    assert_eq!(setup.asked_between(7, 46).await, fast);
+    assert!(setup.poller.presence(ARR).unwrap().docked);
+    assert_eq!(
+        setup.asked_between(47, 59).await,
+        vec![(47, "location".into())],
+        "15 s after the last time"
+    );
+}
+
+/// Each logged change gets its own 30 s, and naming the old system again
+/// doesn't make them longer.
+#[tokio::test]
+async fn the_next_logged_change_starts_the_faster_pace_afresh() {
+    let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+    setup.poll_at(0).await;
+
+    setup.logged_at(5, J1);
+    setup.asked_between(5, 24).await;
+    setup.logged_at(25, J2);
+    setup.asked_between(25, 44).await;
+    setup.logged_at(45, J2);
+
+    assert_eq!(
+        setup.asked_between(45, 59).await,
+        location_and_ship_at(&[45, 50])
+    );
+}
+
+/// ESI last saw Arr in Jita, before the log had it leave and come back. That
+/// answer doesn't confirm the way back.
+#[tokio::test]
+async fn an_answer_from_before_a_logged_change_does_not_end_the_faster_pace() {
+    let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+    setup.poll_at(0).await;
+
+    setup.logged_at(6, J1);
+    setup.logged_at(7, JITA);
+
+    // Nor would the answer of a poll that began earlier, so it doesn't ask.
+    assert_eq!(setup.asked_between(6, 6).await, vec![]);
+    assert_eq!(setup.asked_between(7, 14).await, location_and_ship_at(&[7]));
+}
+
+/// The ship tells whether a held jump was a respawn (H3), so the pace holds
+/// until it has been asked after ESI named the system, as well as after the
+/// change.
+#[tokio::test]
+async fn the_faster_pace_holds_until_the_ship_was_asked_after_the_location() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J2))]).await;
+    setup.poll_at(0).await;
+    setup.poll_at(27).await;
+    setup.poll_at(30).await;
+
+    // The location is cached until 32, the ship until 35.
+    setup.logged_at(31, J1);
+    assert_eq!(
+        setup.asked_between(31, 36).await,
+        vec![(32, "location".into()), (35, "ship".into())]
+    );
+
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
+    assert_eq!(
+        setup.asked_between(37, 46).await,
+        vec![
+            (37, "location".into()),
+            (40, "ship".into()),
+            (42, "location".into())
+        ]
+    );
+}
+
+/// Asking a docked character sooner than usual leaves no gap in polling.
+#[tokio::test]
+async fn a_docked_character_asked_sooner_has_its_jump_reported() {
+    let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, |p| {
+        p.solar_system_id = J1;
+        p.station_id = None;
+    });
+    setup.logged_at(12, J1);
+
+    assert_eq!(
+        setup.poll_at(12).await,
+        vec![setup.jump(12, JITA, J1, false)]
+    );
+}
+
+/// R1: a poll can hang for as long as its request takes to time out. Telling
+/// the poller about a change then doesn't wait, and isn't lost, even if the
+/// hanging request turns out to name the system: it was asked before.
+#[tokio::test]
+async fn a_change_logged_while_a_poll_is_under_way_gets_the_faster_pace() {
+    for (esi_names_it, then_asked) in [
+        (true, vec![(16, "ship"), (20, "location")]),
+        (
+            false,
+            vec![
+                (16, "ship"),
+                (20, "location"),
+                (21, "ship"),
+                (25, "location"),
+                (26, "ship"),
+            ],
+        ),
+    ] {
+        let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+        setup.poll_at(0).await;
+
+        setup.sso.hang(ARR);
+        let logging = async {
+            setup.sso.wait_until_hanging(ARR).await;
+            setup.logged_at(16, J1);
+            if esi_names_it {
+                setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
+            }
+            setup.sso.answer_again(ARR);
+        };
+        tokio::join!(setup.poll_at(15), logging);
+
+        // The ship was last asked at 0, the location at 15.
+        let asked = setup.asked_between(16, 26).await;
+        let asked: Vec<_> = asked.iter().map(|(at, r)| (*at, r.as_str())).collect();
+        assert_eq!(asked, then_asked);
+    }
+}
+
+/// The poll under way finds what the log said before, and that must not end
+/// the pace for what it says now.
+#[tokio::test]
+async fn a_poll_that_confirms_one_logged_change_leaves_the_next_one_alone() {
+    let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+    setup.poll_at(0).await;
+
+    setup.logged_at(5, J1);
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
+    setup.sso.hang(ARR);
+    let logging = async {
+        setup.sso.wait_until_hanging(ARR).await;
+        setup.logged_at(6, J2);
+        setup.sso.answer_again(ARR);
+    };
+    tokio::join!(setup.poll_at(5), logging);
+
+    assert_eq!(
+        setup.asked_between(6, 14).await,
+        location_and_ship_at(&[10])
+    );
+}
+
+/// S96: neither the change that ran into the pause nor one logged during it
+/// is asked about before it ends. A 420 pauses everyone.
+#[tokio::test]
+async fn after_a_logged_change_nothing_is_asked_before_a_pause_ends() {
+    for (fails, status) in [(ARR, 429), (ARR, 420), (BEE, 420), (ARR, 503)] {
+        for online in [true, false] {
+            let arr = FakeCharacter {
+                online,
+                ..docked_in_jita()
+            };
+            let bee = FakeCharacter::in_space(JITA);
+            let setup = Setup::new(&[(ARR, arr), (BEE, bee)]).await;
+            setup.poll_at(0).await;
+
+            setup.logged_at(4, J1);
+            setup.sso.fail_next(fails, status, Some(15));
+            setup.poll_at(5).await;
+            setup.logged_at(8, J2);
+
+            let paused = setup.asked_between(6, 19).await;
+            assert_eq!(paused, vec![], "{status} for {fails}");
+            let resumed = setup.asked_between(20, 24).await;
+            assert_eq!(resumed, location_and_ship_at(&[20]), "{status} for {fails}");
+        }
+    }
+}
+
+/// S96: few errors are left, though every answer is good.
+#[tokio::test]
+async fn after_a_logged_change_nothing_is_asked_while_few_errors_are_left() {
+    let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+    setup.poll_at(0).await;
+
+    setup.logged_at(5, J1);
+    setup.sso.set_error_limit(5, 12);
+    assert_eq!(
+        setup.asked_between(5, 16).await,
+        vec![(5, "location".into())]
+    );
+    setup.sso.set_error_limit(100, 60);
+    assert_eq!(
+        setup.asked_between(17, 21).await,
+        location_and_ship_at(&[17])
+    );
 }

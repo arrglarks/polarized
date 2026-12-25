@@ -31,6 +31,14 @@
 //! answer is a 200. Docked characters are asked every 15 s, offline ones only
 //! whether they are online, once a minute.
 //!
+//! After a logged change of system (see below) location and ship are both
+//! asked every 5 s, for at most 30 s. A character whose log names new systems
+//! so often that this never ends costs 12 location + 12 ship + 1 online
+//! requests a minute, at most 50 tokens (750 per 15 minutes, of 1200).
+//!
+//! The early retry for a ship (see "Respawns") adds at most one request per
+//! docked arrival, and the 5xx it follows was free.
+//!
 //! # Jumps
 //!
 //! A jump is a change of system between two location answers in a row, the
@@ -76,6 +84,20 @@
 //! ESI can't tell a respawn from a pilot in a capsule who jumps into known
 //! space or Thera and docks within one location poll: that is flagged as a
 //! respawn too (#274).
+//!
+//! # Logged changes
+//!
+//! When a character's Local chat log names a new system, the caller says so
+//! with [`Poller::ask_soon`]. ESI is then asked for the character's location
+//! and ship as soon as their caches have expired, even if it is docked or
+//! shown offline, which can be 60 s out of date (rule E2 of #541). That ends
+//! once ESI, asked since the change was read, has named the system and then
+//! the ship, or after [`LOGGED_CHANGE_LIMIT`]. An answer asked for earlier
+//! doesn't count, such as that of a poll under way when the log was read: it
+//! may be from an earlier visit.
+//!
+//! Only the intervals change: pauses, `Retry-After` and the error limit hold
+//! as always, as does what counts as a gap in polling.
 //!
 //! # Answers
 //!
@@ -127,6 +149,12 @@ pub const DOCKED_LOCATION_INTERVAL: Duration = Duration::from_secs(15);
 pub const SHIP_INTERVAL: Duration = Duration::from_secs(30);
 /// How often each character is asked whether it is online: ESI's cache time.
 pub const ONLINE_INTERVAL: Duration = Duration::from_secs(60);
+/// How long ESI is asked faster after a logged change of system, unless it
+/// names the log's system before.
+const LOGGED_CHANGE_LIMIT: Duration = Duration::from_secs(30);
+/// How often a character is asked what it is flying after a logged change:
+/// ESI's cache time for the route.
+const LOGGED_CHANGE_SHIP_INTERVAL: Duration = Duration::from_secs(5);
 /// The ship types a clone wakes up in: the Capsule and the Golden Capsule.
 pub const CAPSULE_TYPE_IDS: [u32; 2] = [670, 33328];
 /// How long to wait after a failure that gave no `Retry-After`.
@@ -240,6 +268,32 @@ pub struct Poller {
     http: reqwest::Client,
     state: tokio::sync::Mutex<PollState>,
     presence: Mutex<BTreeMap<u64, Presence>>,
+    /// The logged changes ESI hasn't confirmed yet, by character ID. Not in
+    /// `state`, which is locked for a whole poll, and never held across a
+    /// request.
+    logged: Mutex<BTreeMap<u64, LoggedChange>>,
+}
+
+/// A character's log named a new system.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LoggedChange {
+    to: u32,
+    /// When it was read.
+    at: SystemTime,
+}
+
+impl LoggedChange {
+    /// Whether ESI is still asked about it at `now`. Not by a poll that
+    /// began before it.
+    fn is_recent(&self, now: SystemTime) -> bool {
+        self.at <= now && now < self.at + LOGGED_CHANGE_LIMIT
+    }
+
+    /// Whether ESI, asked since, has named the system.
+    fn is_named(&self, location: &Cached<Location>) -> bool {
+        location.fetched.is_some_and(|f| f >= self.at)
+            && (location.value.as_ref()).is_some_and(|l| l.solar_system_id == self.to)
+    }
 }
 
 #[derive(Default)]
@@ -349,6 +403,7 @@ impl Poller {
             http,
             state: tokio::sync::Mutex::new(PollState::default()),
             presence: Mutex::new(BTreeMap::new()),
+            logged: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -362,6 +417,22 @@ impl Poller {
     pub async fn forget(&self, character_id: u64) {
         self.state.lock().await.tracks.remove(&character_id);
         self.lock_presence().remove(&character_id);
+    }
+
+    /// The character's log named `system` as its new system, which was read
+    /// at `at`. From then on polls ask for its location and ship as soon as
+    /// their caches allow (see the module docs).
+    ///
+    /// Never waits for a poll that is under way (R1 of #541).
+    pub fn ask_soon(&self, character_id: u64, system: u32, at: SystemTime) {
+        let mut logged = self.lock_logged();
+        // Named again while ESI is still being asked about it: no change.
+        if logged
+            .get(&character_id)
+            .is_none_or(|change| change.to != system || !change.is_recent(at))
+        {
+            logged.insert(character_id, LoggedChange { to: system, at });
+        }
     }
 
     /// Asks ESI whatever is due at `now` for every character in
@@ -378,6 +449,8 @@ impl Poller {
         let mut polled = Polled::default();
         tracks.retain(|id, _| list.iter().any(|c| c.id == *id));
         self.lock_presence()
+            .retain(|id, _| list.iter().any(|c| c.id == *id));
+        self.lock_logged()
             .retain(|id, _| list.iter().any(|c| c.id == *id));
         if paused_until.is_some_and(|until| now < until) {
             return polled;
@@ -455,8 +528,10 @@ impl Poller {
         polled: &mut Polled,
     ) -> Result<(), Failure> {
         let online_due = track.online.due(now, ONLINE_INTERVAL);
-        let was_online = track.online.value.as_ref().is_some_and(|o| o.online);
-        if !online_due && !was_online {
+        let is_online = |track: &Track| track.online.value.as_ref().is_some_and(|o| o.online);
+        // ESI may say "offline" for a minute after the character logged in.
+        let logged = (self.lock_logged().get(&id).copied()).filter(|c| c.is_recent(now));
+        if !online_due && !is_online(track) && logged.is_none() {
             return Ok(());
         }
         let token = characters
@@ -475,7 +550,7 @@ impl Poller {
         if online_due {
             ask.fetch("online", &mut track.online).await?;
         }
-        if !track.online.value.as_ref().is_some_and(|o| o.online) {
+        if !is_online(track) && logged.is_none() {
             return Ok(());
         }
         polled.jumps.extend(track.settle(&mut ask).await?);
@@ -485,7 +560,11 @@ impl Poller {
         } else {
             LOCATION_INTERVAL
         };
-        if track.location.due(now, interval) {
+        let pace = match logged {
+            Some(change) if !change.is_named(&track.location) => LOCATION_INTERVAL,
+            _ => interval,
+        };
+        if track.location.due(now, pace) {
             // After a gap the old system is no starting point: the new one
             // is the start for the next jump.
             let before = track
@@ -515,10 +594,26 @@ impl Poller {
                 }
             }
         }
-        if track.ship.due(now, SHIP_INTERVAL) {
+        let pace = logged.map_or(SHIP_INTERVAL, |_| LOGGED_CHANGE_SHIP_INTERVAL);
+        if track.ship.due(now, pace) {
             track.ask_ship(&mut ask).await?;
         }
+        if let Some(change) = logged
+            && change.is_named(&track.location)
+            && track.ship_is_current
+            && track.ship.fetched.is_some_and(|f| f >= change.at)
+        {
+            // Unless another change was logged meanwhile.
+            let mut logged = self.lock_logged();
+            if logged.get(&id) == Some(&change) {
+                logged.remove(&id);
+            }
+        }
         Ok(())
+    }
+
+    fn lock_logged(&self) -> MutexGuard<'_, BTreeMap<u64, LoggedChange>> {
+        self.logged.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn lock_presence(&self) -> MutexGuard<'_, BTreeMap<u64, Presence>> {
