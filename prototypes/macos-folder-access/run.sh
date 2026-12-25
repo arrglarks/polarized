@@ -2,6 +2,7 @@
 # PROTOTYPE for #533, throwaway. Run it in Terminal: ./run.sh
 # Checks what macOS lets an ad-hoc signed app read in ~/Documents, with and
 # without choosing the folder in the open panel, and across an update.
+# ./run.sh 4 does only steps 4 to 6 and adds them to results.tsv.
 # Everything it makes is removed at the end, except results.tsv.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -12,6 +13,8 @@ LOGS="$TEST/logs"
 BUILD="$PWD/build"
 OUT="$PWD/results.tsv"
 AUTO="${AUTO:-}"
+FROM="${1:-1}"
+KINDS="panel direct"; [ "$FROM" = 1 ] || KINDS=direct
 ID=io.github.arrglarks.polarized.accesstest$RUN   # new every run, so macOS remembers nothing about it
 
 cleanup() {
@@ -72,8 +75,10 @@ launch() { # kind step [flags]: through `open`, or Terminal's own permission wou
 }
 
 say "Building the test apps"
-printf 'macOS\t%s\t%s\t\t\n' "$(sw_vers -productVersion)" "$(uname -m)" > "$OUT"
-for kind in panel direct; do for v in 1 2; do build $kind $v; done; done
+printf 'macOS\t%s\t%s\t\t\n' "$(sw_vers -productVersion)" "$(uname -m)" > "$OUT.head"
+if [ "$FROM" = 1 ]; then : > "$OUT"; elif [ -f "$OUT" ]; then grep -vE '^[456]-' "$OUT" > "$OUT.old" || true; mv "$OUT.old" "$OUT"; fi
+cat "$OUT.head" >> "$OUT"; rm "$OUT.head"
+for kind in $KINDS; do for v in 1 2; do build $kind $v; done; done
 
 say "Making a test folder: $LOGS"
 echo "macOS may ask whether Terminal can use Documents. Allow it: that is only for this script."
@@ -81,6 +86,7 @@ mkdir -p "$LOGS/Chatlogs" "$LOGS/Gamelogs"
 echo "written before" > "$LOGS/Chatlogs/old.txt"
 pause
 
+if [ "$FROM" = 1 ]; then
 say "1 of 6. Choosing the folder"
 echo "A window opens in $(basename "$TEST"). Select \"logs\" and click Open."
 echo "If macOS asks for permission as well, click DON'T ALLOW, here and in steps 2 and 3."
@@ -96,6 +102,7 @@ done
 prompted 1-choose "panel v1"
 
 say "2 of 6. Same app, started again, with a file made since"
+echo "No window opens in this step: the app reads the files in the background and quits."
 echo "Click DON'T ALLOW if macOS asks."
 echo "written after" > "$LOGS/Chatlogs/new.txt"
 pause
@@ -103,25 +110,29 @@ launch panel 2-restart --new
 prompted 2-restart "panel v1"
 
 say "3 of 6. The app updated"
+echo "No window opens in this step: the app reads the files in the background and quits."
 echo "Click DON'T ALLOW if macOS asks."
 pause
 install panel 2
 launch panel 3-update --new
 prompted 3-update "panel v2"
+fi
 
 say "4 of 6. Another app, reading the folder without choosing it"
-echo "From here on, click ALLOW when macOS asks."
+echo "No window opens from here on, except a permission prompt if macOS shows one."
+echo "If it does, click ALLOW."
+echo "written after" > "$LOGS/Chatlogs/new.txt"
 pause
 install direct 1
 launch direct 4-direct --new
 prompted 4-direct "direct v1"
 
-say "5 of 6. Same app, started again"
+say "5 of 6. Same app, started again (no window)"
 pause
 launch direct 5-restart --new
 prompted 5-restart "direct v1"
 
-say "6 of 6. That app updated"
+say "6 of 6. That app updated (no window)"
 echo "Click ALLOW if macOS asks."
 pause
 install direct 2
