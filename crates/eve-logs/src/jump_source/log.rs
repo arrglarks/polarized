@@ -149,7 +149,24 @@ impl JumpSource {
                 }
                 Vec::new()
             }
+            LogNews::Gone => self.log_is_gone(),
         }
+    }
+
+    /// The log isn't read any more, or in other folders (F4). What it told
+    /// stands: a held jump stays held (C8), and ESI may still be about to see
+    /// what the log told first (C1).
+    fn log_is_gone(&mut self) -> Vec<Outcome> {
+        let outcomes = self.take_over(EsiReason::NoLog);
+        let log = mem::take(&mut self.log);
+        self.log = Log {
+            location: log.location,
+            changed_at: log.changed_at,
+            since: log.since,
+            ahead: log.ahead,
+            ..Log::default()
+        };
+        outcomes
     }
 
     fn log_arrived(&mut self, arrival: Arrival, now: SystemTime) -> Vec<Outcome> {

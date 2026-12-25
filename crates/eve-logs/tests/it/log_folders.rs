@@ -4,9 +4,18 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_eve_logs::fake::FakeFiles;
-use polarized_eve_logs::{LogPlaces, Os};
+use polarized_core::SystemId;
+use polarized_eve_logs::fake::{FakeFiles, FakeLog};
+use polarized_eve_logs::{
+    Arrival, LineKind, LogFolders, LogNews, LogPlaces, LogReader, LogStatus, Os, Place,
+};
+
+use crate::common::{A, ARR, B, C};
+
+const BEE: u64 = 2112625429;
 
 /// A computer's home folder, empty at first.
 struct Home(tempfile::TempDir);
@@ -176,4 +185,199 @@ fn without_base_folders_nothing_is_found() {
         };
         assert_eq!(found(&nowhere), Vec::<PathBuf>::new());
     }
+}
+
+/// 2026-08-27 19:25:20 UTC, and `secs` later.
+fn at(secs: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_787_858_720 + secs)
+}
+
+fn arrived(secs: u64, system: SystemId, kind: LineKind) -> LogNews {
+    LogNews::Arrived(Arrival {
+        place: Place::System(system),
+        at: at(secs),
+        kind,
+    })
+}
+
+/// A reader that can be told where to look, and the files it reads.
+struct Setup {
+    home: Home,
+    files: Arc<FakeFiles>,
+    reader: LogReader,
+}
+
+impl Setup {
+    /// Told nothing yet.
+    fn new() -> Self {
+        let files = Arc::new(FakeFiles::default());
+        Self {
+            home: Home::new(),
+            reader: LogReader::with_files(Vec::new(), files.clone()),
+            files,
+        }
+    }
+
+    /// Told to look in the default folders of a Linux computer.
+    fn on_linux() -> Self {
+        let mut setup = Self::new();
+        setup.look_in_the_default_folders();
+        setup
+    }
+
+    fn look_in_the_default_folders(&mut self) {
+        let places = self.home.places(Os::Linux, Some("Documents"));
+        self.reader.look_in(LogFolders::Default(places));
+    }
+
+    /// What is told about Arr at `secs`.
+    fn read(&mut self, secs: u64) -> Vec<LogNews> {
+        let told = self.reader.read(&[ARR], at(secs));
+        told.into_iter().map(|(_, news)| news).collect()
+    }
+
+    fn arr_logs_in(&self, logs: &Path, secs: u64) -> FakeLog {
+        FakeLog::start(logs, ARR, "Arr Glarks", at(secs))
+    }
+}
+
+fn reading(folder: &Path) -> Option<LogStatus> {
+    Some(LogStatus::Reading(folder.into()))
+}
+
+/// S105 (F8, N1): looking for a folder isn't free, so not at every read.
+#[test]
+fn a_folder_that_appears_is_found_a_minute_after_the_last_look() {
+    let mut setup = Setup::on_linux();
+    assert_eq!(setup.reader.status(), Some(LogStatus::Looking));
+    setup.read(0);
+    assert_eq!(setup.reader.status(), Some(LogStatus::NotFound));
+
+    let logs = setup.home.eve_logs_in("Documents");
+    let log = setup.arr_logs_in(&logs, 5);
+    log.arrive(at(6), "J123555");
+    log.arrive(at(30), "J105443");
+    assert_eq!(setup.read(59), vec![]);
+    assert_eq!(setup.reader.status(), Some(LogStatus::NotFound));
+    // J2: what was written before is no news.
+    assert_eq!(setup.read(60), vec![arrived(30, B, LineKind::Old)]);
+    assert_eq!(setup.reader.status(), reading(&logs));
+
+    log.arrive(at(61), "J214534");
+    assert_eq!(setup.read(61), vec![arrived(61, C, LineKind::Next)]);
+}
+
+/// F8: also when the only folder there was is gone, such as on a disk that
+/// was unplugged.
+#[test]
+fn when_the_only_folder_is_gone_another_is_looked_for() {
+    let mut setup = Setup::on_linux();
+    let first = setup.home.eve_logs_in("Documents");
+    setup.arr_logs_in(&first, 0).arrive(at(1), "J123555");
+    setup.read(2);
+    assert_eq!(setup.reader.status(), reading(&first));
+
+    fs::remove_dir_all(&first).unwrap();
+    assert_eq!(setup.read(5), vec![LogNews::Trouble]);
+    assert_eq!(setup.reader.status(), Some(LogStatus::NotFound));
+    let second = setup.home.eve_logs_in(".wine/drive_c/users/arr/Documents");
+    // Arr has no log there, so nobody would otherwise know that its old one
+    // is of no use any more.
+    assert_eq!(setup.read(62), vec![LogNews::Gone]);
+    assert_eq!(setup.reader.status(), reading(&second));
+}
+
+/// N1: with several folders the one in use is told, that of the newest Local
+/// file of any character.
+#[test]
+fn the_folder_of_the_newest_local_file_is_told() {
+    let mut setup = Setup::new();
+    let steam = setup
+        .home
+        .eve_logs_in(&format!(".local/share/Steam/{IN_LIBRARY}"));
+    let wine = setup.home.eve_logs_in(".wine/drive_c/users/arr/Documents");
+    setup.look_in_the_default_folders();
+    let both = [ARR, BEE];
+    setup.reader.read(&both, at(0));
+    assert_eq!(setup.reader.status(), reading(&steam), "no log in either");
+
+    setup.arr_logs_in(&wine, 10).arrive(at(11), "J123555");
+    setup.reader.read(&both, at(12));
+    assert_eq!(setup.reader.status(), reading(&wine));
+    FakeLog::start(&steam, BEE, "Bee Pilot", at(20)).arrive(at(21), "J105443");
+    // Another channel's file says nothing about where the client logs.
+    FakeLog::start_channel(&wine, ARR, "Arr Glarks", at(30), "Fleet", "fleet_123");
+    setup.reader.read(&both, at(32));
+    assert_eq!(setup.reader.status(), reading(&steam));
+}
+
+/// N1 and R10.
+#[test]
+fn a_folder_that_cannot_be_read_is_told() {
+    let mut setup = Setup::on_linux();
+    let logs = setup.home.eve_logs_in("Documents");
+    setup.read(0);
+    setup.files.lock(&logs.join("Chatlogs"));
+    setup.read(3);
+    assert_eq!(
+        setup.reader.status(),
+        Some(LogStatus::CantRead(logs.clone()))
+    );
+    setup.files.unlock(&logs.join("Chatlogs"));
+    setup.read(6);
+    assert_eq!(setup.reader.status(), reading(&logs));
+}
+
+/// F4 and V3.
+#[test]
+fn switched_off_nothing_is_opened_or_looked_at() {
+    let mut setup = Setup::on_linux();
+    let logs = setup.home.eve_logs_in("Documents");
+    let log = setup.arr_logs_in(&logs, 0);
+    log.arrive(at(1), "J123555");
+    setup.read(2);
+
+    setup.reader.look_in(LogFolders::Off);
+    let asked = setup.files.asked();
+    log.arrive(at(3), "J105443");
+    // Told once.
+    assert_eq!(setup.read(3), vec![LogNews::Gone]);
+    for secs in 4..100 {
+        assert_eq!(setup.read(secs), vec![]);
+    }
+    assert_eq!(setup.files.asked(), asked);
+    assert_eq!(setup.reader.status(), None);
+
+    // J2: on again, what was written meanwhile is no news.
+    setup.look_in_the_default_folders();
+    assert_eq!(setup.reader.status(), Some(LogStatus::Looking));
+    assert_eq!(setup.read(100), vec![arrived(3, B, LineKind::Old)]);
+    assert_eq!(setup.reader.status(), reading(&logs));
+}
+
+/// J2: as from the default folders to another folder, and back.
+#[test]
+fn in_other_folders_every_log_is_an_old_one() {
+    let mut setup = Setup::on_linux();
+    let first = setup.home.eve_logs_in("Documents");
+    let second = setup.home.eve_logs_in("elsewhere");
+    setup.arr_logs_in(&first, 100).arrive(at(101), "J123555");
+    setup.arr_logs_in(&second, 0).arrive(at(1), "J214534");
+    setup.read(110);
+
+    setup
+        .reader
+        .look_in(LogFolders::Given(vec![second.clone()]));
+    // Older than the one followed until now, and the newest there.
+    let old = arrived(1, C, LineKind::Old);
+    assert_eq!(setup.read(111), vec![LogNews::Gone, old]);
+    assert_eq!(setup.reader.status(), reading(&second));
+
+    // Told the same again, as at every read, nothing begins anew.
+    setup.reader.look_in(LogFolders::Given(vec![second]));
+    assert_eq!(setup.read(112), vec![]);
+
+    setup.look_in_the_default_folders();
+    let old = arrived(101, A, LineKind::Old);
+    assert_eq!(setup.read(113), vec![LogNews::Gone, old]);
 }

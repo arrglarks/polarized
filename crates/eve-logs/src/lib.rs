@@ -21,5 +21,6 @@ mod log_reader;
 
 pub use jump_source::{EsiReason, Input, JumpSource, Outcome, Settlement, Source};
 pub use log_reader::{
-    Arrival, Disk, FileStatus, LineKind, LogFiles, LogNews, LogPlaces, LogReader, Os, Place,
+    Arrival, Disk, FileStatus, LineKind, LogFiles, LogFolders, LogNews, LogPlaces, LogReader,
+    LogStatus, Os, Place,
 };

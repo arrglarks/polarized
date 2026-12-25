@@ -696,3 +696,73 @@ fn jumps_logged_while_esi_is_the_source_and_silent_are_lost() {
     assert_eq!(wait(&mut arr, 140), vec![]);
     assert_eq!((arr.location(), arr.source()), (Some(C), Source::Log));
 }
+
+/// Arr's log isn't read any more from `secs` on, or in another folder.
+fn gone(arr: &mut JumpSource, secs: u64) -> Vec<Outcome> {
+    arr.hear(Input::Log(LogNews::Gone), at(secs))
+}
+
+/// F4: at once, so what ESI saw needn't wait for the log any more.
+#[test]
+fn esi_takes_over_at_once_when_the_log_is_gone() {
+    let mut arr = arr_in_a();
+    assert_eq!(esi_sees(&mut arr, 10, A, B), vec![]);
+    assert_eq!(gone(&mut arr, 11), vec![jumped(A, B, 10)]);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::NoLog));
+    assert_eq!(arr.location(), Some(B));
+    assert_eq!(esi_sees(&mut arr, 20, B, C), vec![jumped(B, C, 20)]);
+}
+
+/// F4, N3: whatever was wrong with the log is gone with it.
+#[test]
+fn trouble_with_a_log_that_is_gone_is_over() {
+    let mut arr = arr_in_a();
+    trouble(&mut arr, 5);
+    gone(&mut arr, 8);
+    wait(&mut arr, 100);
+    assert_eq!(arr.source(), Source::Esi(EsiReason::NoLog));
+}
+
+/// S99 (C8).
+#[test]
+fn a_jump_held_when_the_log_goes_is_settled_as_ever() {
+    for is_esi_silent in [false, true] {
+        let mut arr = arr_in_a();
+        assert_eq!(log(&mut arr, 10, K), vec![held(A, K)]);
+        assert_eq!(gone(&mut arr, 12), vec![]);
+        assert_eq!(arr.location(), Some(K), "still held");
+
+        let settled = vec![was_a_jump(A, K, 10)];
+        if is_esi_silent {
+            // H4.
+            assert_eq!(wait(&mut arr, 39), vec![]);
+            assert_eq!(wait(&mut arr, 40), settled);
+        } else {
+            assert_eq!(esi_sees(&mut arr, 15, A, K), settled);
+            assert_eq!(wait(&mut arr, 100), vec![]);
+        }
+    }
+}
+
+/// C1, F4: as with any log that ESI takes over from.
+#[test]
+fn a_logged_jump_is_not_told_again_when_esi_sees_it_after_the_log_is_gone() {
+    let mut arr = arr_in_a();
+    assert_eq!(log(&mut arr, 10, B), vec![jumped(A, B, 10)]);
+    gone(&mut arr, 11);
+    assert_eq!(answer(&mut arr, 12, in_space(12, A)), vec![]);
+    assert_eq!(arr.location(), Some(B));
+    assert_eq!(esi_sees(&mut arr, 15, A, B), vec![]);
+    assert_eq!(esi_sees(&mut arr, 25, B, C), vec![jumped(B, C, 25)]);
+}
+
+/// S100 (J2): what was written meanwhile was for ESI to see.
+#[test]
+fn a_log_read_again_begins_with_a_starting_point() {
+    let mut arr = arr_in_a();
+    gone(&mut arr, 10);
+    let old = already_logged(20, Place::System(B));
+    assert_eq!(arr.hear(old, at(30)), vec![]);
+    assert_eq!((arr.location(), arr.source()), (Some(A), Source::Log));
+    assert_eq!(log(&mut arr, 40, C), vec![jumped(B, C, 40)]);
+}

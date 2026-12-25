@@ -41,8 +41,8 @@ pub(super) struct Round {
 }
 
 impl CharacterLog {
-    pub(super) fn is_followed(&self) -> bool {
-        self.followed.is_some()
+    pub(super) fn followed(&self) -> Option<&ChatLog> {
+        self.followed.as_ref().map(Followed::file)
     }
 
     /// Reads what is new for `character_id`, given the listings made since
@@ -74,7 +74,7 @@ impl CharacterLog {
             return;
         }
         let is_first_look = self.looked_in.insert(listing.folder.clone());
-        let session = self.followed.as_ref().map(Followed::session);
+        let session = self.followed().map(|file| file.session);
         let own = (listing.files.iter())
             .filter(|file| file.character_id == character_id && Some(file.session) > session);
         for file in own {

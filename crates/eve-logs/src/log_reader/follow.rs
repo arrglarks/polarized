@@ -2,7 +2,7 @@
 
 use std::io;
 
-use super::files::{ChatLog, Session};
+use super::files::ChatLog;
 use super::{Arrival, LineKind, LogFiles, lines, utf16_units};
 
 /// A character's Local chat log and how far it has been read.
@@ -35,8 +35,8 @@ impl Followed {
         }
     }
 
-    pub(super) fn session(&self) -> Session {
-        self.file.session
+    pub(super) fn file(&self) -> &ChatLog {
+        &self.file
     }
 
     /// The arrivals written since the last read, in order. After an error
