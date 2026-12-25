@@ -24,10 +24,9 @@ const JITA: u32 = 30000142;
 /// A gate neighbour of Jita.
 const PERIMETER: u32 = 30000144;
 const J123555: u32 = 31000709;
-const J105443: u32 = 31000007;
 const CAPSULE: u32 = 670;
-/// An Upwell structure in J105443.
-const CITADEL: u64 = 1_035_466_617_946;
+/// Jita IV - Moon 4 - Caldari Navy Assembly Plant.
+const JITA_STATION: u64 = 60003760;
 
 struct Setup {
     sso: FakeSso,
@@ -339,7 +338,7 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     let home = shell.create_map("Home".into()).await.unwrap();
     let corp = shell.create_map("Corp".into()).await.unwrap();
     shell.add_home(home.clone(), J123555).await.unwrap();
-    shell.add_home(home.clone(), J105443).await.unwrap();
+    shell.add_home(home.clone(), JITA).await.unwrap();
     setup.log_in_arr(&shell, J123555).await;
     shell.confirm_shared_characters().await.unwrap();
     switch(&shell, &home, true).await;
@@ -359,10 +358,10 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     let start = SystemTime::now();
     shell.poll_characters_at(start).await;
 
-    // Podded: wakes up in a capsule in a citadel in the other home.
+    // Podded: wakes up in a capsule in a station in the other home.
     setup.sso.update_character(ARR, |p| {
-        p.solar_system_id = J105443;
-        p.station_id = Some(CITADEL);
+        p.solar_system_id = JITA;
+        p.station_id = Some(JITA_STATION);
         p.ship_type_id = CAPSULE;
     });
     shell
@@ -371,7 +370,7 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
 
     assert_eq!(connections(&shell, &home).await, vec![]);
     let view = shell.get_active_map_view().await.unwrap().map.unwrap();
-    assert_eq!(view.selected, Some(J105443));
+    assert_eq!(view.selected, Some(JITA));
     assert_eq!(view.unknowns.len(), 1, "the wormhole is still unresolved");
     assert_eq!(view.prompts, vec![], "nothing asked about the respawn");
     assert_eq!(connections(&shell, &corp).await, vec![]);
@@ -386,7 +385,7 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     shell
         .poll_characters_at(start + Duration::from_secs(20))
         .await;
-    assert_eq!(connections(&shell, &corp).await, vec![(J105443, J123555)]);
-    assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
+    assert_eq!(connections(&shell, &corp).await, vec![(JITA, J123555)]);
+    assert_eq!(connections(&shell, &home).await, vec![(JITA, J123555)]);
     shell.shutdown().await;
 }

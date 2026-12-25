@@ -42,21 +42,27 @@
 //! # Respawns
 //!
 //! A pod death, self-destruct or clone jump between two polls looks exactly
-//! like a jump from location alone. A jump is flagged as a respawn
-//! ([`Jump::respawned`]) when the character is docked on arrival and in a
-//! capsule ([`CAPSULE_TYPE_IDS`]), since that is where a clone wakes up.
+//! like a jump from location alone. A jump into known space or Thera is
+//! flagged as a respawn ([`Jump::respawned`]) when the character is docked on
+//! arrival and in a capsule ([`CAPSULE_TYPE_IDS`]), since that is where a
+//! clone wakes up.
+//!
+//! Nobody wakes up in a clone anywhere else in J-space, so an arrival there
+//! is always a jump, docked in a capsule or not, and is reported at once
+//! (rule E1 of #541).
 //!
 //! The ship must be read after the change of system: the one on hand may be
-//! up to [`SHIP_INTERVAL`] old. So a docked change of system asks for the
-//! ship in the same poll, whatever [`SHIP_INTERVAL`] says. If the ship's
-//! cache hasn't expired yet, ESI would only repeat the answer on hand, which
-//! may be from before the change, so the jump waits (at most ESI's 5 s cache
-//! time) until the ship can be asked again, and is reported then. If it
-//! can't be asked on time, the change of system is dropped, as after any gap
-//! in polling.
+//! up to [`SHIP_INTERVAL`] old. So a docked arrival in known space or Thera
+//! asks for the ship in the same poll, whatever [`SHIP_INTERVAL`] says. If
+//! the ship's cache hasn't expired yet, ESI would only repeat the answer on
+//! hand, which may be from before the change, so the jump waits (at most
+//! ESI's 5 s cache time) until the ship can be asked again, and is reported
+//! then. If it can't be asked on time, the change of system is dropped, as
+//! after any gap in polling.
 //!
-//! ESI can't tell a respawn from a pilot in a capsule who jumps and docks
-//! within one location poll: that is flagged as a respawn too (#274).
+//! ESI can't tell a respawn from a pilot in a capsule who jumps into known
+//! space or Thera and docks within one location poll: that is flagged as a
+//! respawn too (#274).
 //!
 //! # Routes
 //!
@@ -69,6 +75,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use polarized_core::{Space, SystemId, classify};
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, ETAG, EXPIRES, HeaderMap, IF_NONE_MATCH, RETRY_AFTER};
 use serde::Deserialize;
@@ -184,9 +191,9 @@ struct Track {
     online: Cached<Online>,
     location: Cached<Location>,
     ship: Cached<Ship>,
-    /// A docked change of system waiting for a ship answer asked after it,
-    /// to tell whether it was a respawn, and the time by which that answer
-    /// must be asked for it to count.
+    /// A docked arrival in known space or Thera waiting for a ship answer
+    /// asked after it, to tell whether it was a respawn, and the time by
+    /// which that answer must be asked for it to count.
     unsettled: Option<(Jump, SystemTime)>,
     /// After a 429 or a failure, this character waits until then.
     retry_at: Option<SystemTime>,
@@ -252,6 +259,15 @@ impl Location {
 struct Ship {
     ship_type_id: u32,
     ship_name: String,
+}
+
+/// Whether a clone can wake up in `solar_system_id`: in known space and
+/// Thera, but nowhere else in J-space.
+fn clones_wake_up_in(solar_system_id: u32) -> bool {
+    matches!(
+        classify(SystemId(solar_system_id)),
+        Space::KSpace | Space::Thera
+    )
 }
 
 /// Why a character's poll stopped.
@@ -432,7 +448,7 @@ impl Poller {
                     to: after.solar_system_id,
                     respawned: false,
                 };
-                if after.docked() {
+                if after.docked() && clones_wake_up_in(after.solar_system_id) {
                     let askable = track.ship.expires.map_or(now, |e| e.max(now));
                     track.unsettled = Some((jump, askable + JUMP_GAP_SLACK));
                     jumps.extend(track.settle(&mut ask).await?);

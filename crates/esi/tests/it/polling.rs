@@ -17,9 +17,14 @@ const BEE: u64 = 90000001;
 const JITA: u32 = 30000142;
 const J1: u32 = 31000001;
 const J2: u32 = 31000002;
+const THERA: u32 = 31000005;
 const AMARR: u32 = 30002187;
 /// Amarr VIII (Oris) - Emperor Family Academy.
 const AMARR_STATION: u64 = 60008494;
+/// A station in Thera.
+const THERA_STATION: u64 = 60015148;
+/// An Upwell structure in J2.
+const CITADEL: u64 = 1_035_466_617_946;
 const HERON: u32 = 605;
 const CAPSULE: u32 = 670;
 const GOLDEN_CAPSULE: u32 = 33328;
@@ -426,6 +431,40 @@ async fn waking_up_docked_in_a_golden_capsule_is_a_respawn() {
     assert_eq!(setup.poll_at(5).await, vec![jump(J1, AMARR, true)]);
 }
 
+/// Jumped into J2 in a capsule, and docked there before ESI noticed.
+fn dock_in_j_space(p: &mut FakeCharacter) {
+    p.solar_system_id = J2;
+    p.station_id = Some(CITADEL);
+    p.ship_type_id = CAPSULE;
+    p.ship_name = "Capsule".into();
+}
+
+/// S97: nobody wakes up in a clone in J-space, except in Thera (E1).
+#[tokio::test]
+async fn a_capsule_that_arrives_docked_in_j_space_jumped_there() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, dock_in_j_space);
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, J2, false)]);
+}
+
+/// S98: Thera is the one J-space system where a clone can wake up (E1).
+#[tokio::test]
+async fn waking_up_docked_in_a_capsule_in_thera_is_a_respawn() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, |p| {
+        wake_in_clone(p);
+        p.solar_system_id = THERA;
+        p.station_id = Some(THERA_STATION);
+    });
+
+    assert_eq!(setup.poll_at(5).await, vec![jump(J1, THERA, true)]);
+}
+
 #[tokio::test]
 async fn docking_in_another_system_in_a_ship_is_an_ordinary_jump() {
     let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
@@ -501,6 +540,23 @@ async fn a_docked_change_of_system_waits_for_the_ships_cache_to_expire() {
 
     assert_eq!(setup.poll_at(35).await, vec![jump(J1, AMARR, true)]);
     assert_eq!(setup.requested(), routes(ARR, &["ship"]));
+}
+
+/// In J-space the ship can't make it a respawn (E1), so nothing waits for it.
+#[tokio::test]
+async fn a_docked_arrival_in_j_space_does_not_wait_for_the_ship() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+    setup.poll_at(27).await;
+    setup.poll_at(30).await;
+    setup.requested();
+
+    // The ship read at 30 is still cached at 32.
+    setup.sso.update_character(ARR, dock_in_j_space);
+    assert_eq!(setup.poll_at(32).await, vec![jump(J1, J2, false)]);
+    assert_eq!(setup.requested(), routes(ARR, &["location"]));
+
+    assert_eq!(setup.poll_at(35).await, vec![], "reported once");
 }
 
 #[tokio::test]
