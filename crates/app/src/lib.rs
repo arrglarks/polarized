@@ -22,8 +22,9 @@
 //! `app` depends on `runtime` for everything about maps, never directly on
 //! `store` or `core`'s storage, on `sde` for static data, which it resolves
 //! into the topics (`map_view.rs`) so the UI holds none, on `esi` for
-//! characters, on `eve-scout` for EVE-Scout's feed, on `zkillboard` for
-//! zKillboard's, and on `releases` for the check for new versions.
+//! characters, on `eve-logs` for what counts as their jumps, on `eve-scout`
+//! for EVE-Scout's feed, on `zkillboard` for zKillboard's, and on `releases`
+//! for the check for new versions.
 //!
 //! # EVE SSO client ID
 //!

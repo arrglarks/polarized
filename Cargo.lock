@@ -4894,6 +4894,7 @@ dependencies = [
  "polarized-app",
  "polarized-core",
  "polarized-esi",
+ "polarized-eve-logs",
  "polarized-eve-scout",
  "polarized-gate",
  "polarized-net",
@@ -4954,6 +4955,14 @@ dependencies = [
  "windows-native-keyring-store",
  "zbus",
  "zbus-secret-service-keyring-store",
+]
+
+[[package]]
+name = "polarized-eve-logs"
+version = "0.10.0"
+dependencies = [
+ "polarized-core",
+ "polarized-esi",
 ]
 
 [[package]]

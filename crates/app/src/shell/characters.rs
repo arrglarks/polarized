@@ -316,6 +316,7 @@ impl<S: Sink> Shell<S> {
         if expired.contains(&logged_in.id) {
             // Where it was before its login expired is out of date: it
             // isn't shown or shared again until it is polled (#61).
+            self.shared.jump_sources.lock().await.remove(&logged_in.id);
             self.shared.poller.forget(logged_in.id).await;
             self.model().heard.remove(&logged_in.id);
         }
