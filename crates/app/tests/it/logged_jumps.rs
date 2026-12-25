@@ -2,7 +2,8 @@
 //! character and the selected system follow. S and rule numbers are those of
 //! #541.
 
-use std::cell::Cell;
+use std::pin::pin;
+use std::time::Duration;
 
 use crate::common::timeline::Timeline;
 use crate::common::{Recorder, switch_on};
@@ -58,24 +59,24 @@ async fn a_logged_jump_is_mapped_while_an_esi_request_hangs() {
     let (shell, home) = arr_at_home(&time).await;
 
     time.sso.hang(ARR);
-    let polled = Cell::new(false);
-    let polling = async {
-        shell.poll_characters_at(time.at(10)).await;
-        polled.set(true);
-    };
-    let jumping = async {
-        time.sso.wait_until_hanging(ARR).await;
-        time.log(ARR, "J105443");
-        shell.read_logs_at(time.at(10)).await;
+    let mut polling = pin!(shell.poll_characters_at(time.at(10)));
+    tokio::select! {
+        biased;
+        () = time.sso.wait_until_hanging(ARR) => {}
+        () = &mut polling => panic!("ESI didn't answer"),
+    }
+    // The poll goes no further meanwhile, not even to give up on ESI. So a
+    // log read that waited for it would never end.
+    time.log(ARR, "J105443");
+    let reading = shell.read_logs_at(time.at(10));
+    let read = tokio::time::timeout(Duration::from_secs(20), reading).await;
+    read.expect("nothing waits for ESI");
+    assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
+    assert_eq!(arr_is_in(&shell), Some(J105443));
+    assert_eq!(view(&shell, &home).await.selected, Some(J105443));
 
-        assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
-        assert_eq!(arr_is_in(&shell), Some(J105443));
-        assert_eq!(view(&shell, &home).await.selected, Some(J105443));
-        assert!(!polled.get(), "nothing waited for ESI");
-        time.sso.answer_again(ARR);
-    };
-    tokio::join!(polling, jumping);
-
+    time.sso.answer_again(ARR);
+    polling.await;
     assert_eq!(arr_is_in(&shell), Some(J105443), "ESI still said J123555");
     shell.shutdown().await;
 }
