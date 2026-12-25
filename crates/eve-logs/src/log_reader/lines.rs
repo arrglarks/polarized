@@ -79,17 +79,46 @@ const LANGUAGES: [Language; 8] = [
     },
 ];
 
-/// When and where `line` says the character arrived. `None` for every other
-/// line, such as a player's.
-pub(super) fn arrival(line: &str) -> Option<(SystemTime, Place)> {
+/// What the client says about its connection (R9). Seen in English only.
+const ABOUT_THE_CONNECTION: [&str; 2] = [
+    "Connection to chat server lost",
+    "Reconnected to chat server",
+];
+
+/// What a line is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Line {
+    /// The client says when and where the character arrived.
+    Arrival(SystemTime, Place),
+    /// The client says something that isn't known.
+    Unrecognised,
+    /// Any other, such as a player's (R9).
+    Ignored,
+}
+
+pub(super) fn read(line: &str) -> Line {
+    let Some((language, at, text)) = by_client(line) else {
+        return Line::Ignored;
+    };
+    if ABOUT_THE_CONNECTION.contains(&text.trim_end()) {
+        return Line::Ignored;
+    }
+    match language.system_name(text).zip(time(at)) {
+        Some((name, at)) => Line::Arrival(at, place(name)),
+        None => Line::Unrecognised,
+    }
+}
+
+/// If the client wrote `line`, its language, the time stamped on it and the
+/// text.
+fn by_client(line: &str) -> Option<(&'static Language, &str, &str)> {
     // Every line has a byte order mark of its own.
     let line = line.trim_start_matches('\u{feff}').strip_prefix("[ ")?;
     let (at, message) = line.split_once(" ] ")?;
     // The first separator: a player can type one.
     let (sender, text) = message.split_once(" > ")?;
     let language = LANGUAGES.iter().find(|l| l.sender == sender)?;
-    let name = language.system_name(text)?;
-    Some((time(at)?, place(name)))
+    Some((language, at, text))
 }
 
 impl Language {

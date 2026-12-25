@@ -14,7 +14,7 @@ use crate::log_reader::{Arrival, LineKind, LogNews, Place};
 
 /// Two changes stamped closer than this don't happen in space: the log is
 /// flapping (C4).
-const FLAPPING: Duration = Duration::from_secs(5);
+pub(crate) const FLAPPING: Duration = Duration::from_secs(5);
 
 /// What the log has said so far.
 #[derive(Debug, Default)]
@@ -37,6 +37,8 @@ pub(super) struct Log {
     changed_at: Option<SystemTime>,
     /// The time stamped on that change, if it was in the same file.
     stamped_at: Option<SystemTime>,
+    /// How many changes came too soon after the one before.
+    pub(super) flapping_changes: usize,
     /// When its last change of system or starting point was read. ESI has
     /// some time from then on to agree with it (C2).
     pub(super) since: Option<SystemTime>,
@@ -126,10 +128,12 @@ impl Log {
     /// The log names another system on a line stamped `at`. Returns whether
     /// that is too soon after the last change.
     fn is_flapping(&mut self, at: SystemTime) -> bool {
-        self.stamped_at.replace(at).is_some_and(|last| {
+        let is_flapping = self.stamped_at.replace(at).is_some_and(|last| {
             let apart = at.duration_since(last).unwrap_or_else(|e| e.duration());
             apart < FLAPPING
-        })
+        });
+        self.flapping_changes += usize::from(is_flapping);
+        is_flapping
     }
 }
 

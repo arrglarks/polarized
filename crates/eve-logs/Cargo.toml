@@ -11,6 +11,13 @@ publish.workspace = true
 [features]
 # A stand-in for a client that writes logs, for tests here and in `app`.
 fake = []
+# The developer tool `replay-logs`. `app` never turns it on.
+replay = []
+
+[[bin]]
+name = "replay-logs"
+path = "src/bin/replay-logs.rs"
+required-features = ["replay"]
 
 [dependencies]
 polarized-core = { path = "../core" }
@@ -22,5 +29,5 @@ polarized-sde = { path = "../sde" }
 humantime = "2"
 
 [dev-dependencies]
-polarized-eve-logs = { path = ".", features = ["fake"] }
+polarized-eve-logs = { path = ".", features = ["fake", "replay"] }
 tempfile = "3"

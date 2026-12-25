@@ -218,6 +218,21 @@ On a Mac, run them in a Linux container instead: with [OrbStack](https://orbstac
 
 To find flaky tests, `scripts/repeat-test.sh` runs Rust tests many times under load, and `scripts/flaky-tests.mjs` lists the tests that look flaky in CI's recent runs. [docs/agents/testing.md](docs/agents/testing.md) says how to write tests that don't flake, and what to do with one that does.
 
+To check how Polarized reads EVE's logs against a large number of real ones, replay a whole log folder:
+
+```sh
+cargo run --release -p polarized-eve-logs --features replay --bin replay-logs -- ~/Documents/EVE/logs
+```
+
+The folder is EVE's `logs` folder, the one with `Chatlogs` in it. The tool runs every session of every character in it through the app's own log reader and jump source, as if ESI had never answered. It changes nothing and prints only numbers, in errors too: no names, systems, messages or paths. On a Mac, the terminal may ask for access to Documents. The app doesn't contain the tool.
+
+- **Local logs replayed:** Local chat logs that name at least one system. Files without a character ID in their name, or with a header from before Local was called `local`, aren't read, here or in the app.
+- **Jumps:** every change of system that counts as a jump, through stargates too. Without ESI, a respawn or clone jump can't be told from a jump, so those count as well. The first system of a file isn't a jump, nor is a change with "Unknown" (Abyssal deadspace) in between.
+- **Unrecognised client lines:** lines in Local by the client itself that are neither an arrival nor one of the two English messages about the chat server's connection. In other languages those two messages count here.
+- **Names that match no system:** arrivals whose system name isn't in the static data, or stands for several systems. The change to such a system isn't among the jumps, nor is the next one, for the same reason as below.
+- **Changes less than 5 s apart:** changes of system stamped less than 5 s after the change before them in the same file, which Polarized takes for a flapping log. None of them is among the jumps. Nor is the next change after one, or any that follows less than 30 s after that, as the app leaves jumps to ESI until the log has proved itself again. A new file ends this at once. The first change after a login is never one of these.
+- **Files that can't be read:** chat logs of any channel that failed to open, or that OneDrive or iCloud keeps online only. The other numbers leave them out.
+
 CI splits the end-to-end test files over four jobs by how long each takes, as listed in `e2e/durations.json`. When the jobs' times drift apart, `scripts/e2e-shards.mjs update` refreshes that list from CI's recent runs on `main`.
 
 The UI's TypeScript bindings, `crates/app/ui/src/lib/bindings.ts`, are generated from the Rust commands and events and committed. After changing any of them, regenerate the file with `POLARIZED_UPDATE_BINDINGS=1 cargo test -p polarized-app --test it bindings::`; CI fails while it is out of date.

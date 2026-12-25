@@ -8,4 +8,5 @@ mod log_files;
 mod log_lines;
 mod log_reader;
 mod logged_jumps;
+mod replay;
 mod which_source;
