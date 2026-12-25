@@ -84,7 +84,10 @@ impl Timeline {
 
     /// EVE's `logs` folder, which has no chat log at first.
     pub fn eve_logs(&self) -> PathBuf {
-        self.dir.path().join("Documents/EVE/logs")
+        // Folder by folder, as Settings shows it on Windows too.
+        let mut logs = self.dir.path().to_owned();
+        logs.extend(["Documents", "EVE", "logs"]);
+        logs
     }
 
     /// The time `secs` after the start.

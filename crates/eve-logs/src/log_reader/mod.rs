@@ -262,8 +262,8 @@ impl LogReader {
         let LogFolders::Default(places) = &self.look_in else {
             return;
         };
-        let is_missing = |folder: &Folder| folder.state == FolderState::Missing;
-        if !self.folders.iter().all(is_missing) {
+        let mut states = self.folders.iter().map(|folder| folder.state);
+        if !states.all(|state| state == FolderState::Missing) {
             return;
         }
         if !self.finder.is_running() && is_due(self.looked_at, LOOK_INTERVAL, now) {
