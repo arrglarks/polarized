@@ -171,16 +171,32 @@ The map an installation is showing in its main view and overlay; pasted signatur
 _Avoid_: Current map, selected map
 
 **Selected system**:
-The system in the active map that pasted signatures go into. It follows the jumps and respawns of the **followed character** until you pick a different system, and only one system is selected at a time.
+The system in the active map that pasted signatures go into. It follows the jumps and respawns of the **followed character** until you pick a different system, and only one system is selected at a time. A scan pasted during a **held jump** waits, and goes where that jump leads instead.
 _Avoid_: Current system, focused system
 
 **Followed character**:
 The character the **selected system** follows: of your online characters switched on for the map, the one that jumped or respawned most recently. Picking a system by hand doesn't change which character is followed.
 _Avoid_: Active character, main character
 
+**Jump**:
+A character travelling from one system to another, through a wormhole, a stargate or otherwise. Only one that may have gone through a wormhole is mapped.
+_Avoid_: Connection (that is the link, not the trip), move
+
 **Respawn**:
-A character arriving in a system by waking up in a clone, after a pod death, self-destruct or clone jump, instead of travelling there. It moves the selected system as a jump does, but never maps a connection.
+A character arriving in a system by waking up in a clone, after a pod death, self-destruct or clone jump, instead of travelling there. It moves the selected system as a jump does, but never maps a connection. It never ends in J-space, except in Thera.
 _Avoid_: Jump, death, podding (a clone jump is a respawn with no death)
+
+**Local chat log**:
+The file in which a character's EVE client records its Local channel, including each system the character arrives in. Polarized uses only those arrivals, never what players write.
+_Avoid_: Gamelog (a different file, which Polarized doesn't read), chat log (when another channel's could be meant)
+
+**Jump source**:
+What a character's jumps are currently taken from: its **Local chat log** or ESI. Each character has one at a time, and it can change during a session.
+_Avoid_: Leader, leading log, primary
+
+**Held jump**:
+A change of system in the **Local chat log** that may be a **respawn**, so it isn't mapped until ESI settles which it was, or stays silent too long. Meanwhile, on a map without the new system, the character and the **selected system** stay where they were.
+_Avoid_: Pending jump, provisional jump, unconfirmed jump
 
 **Peer**:
 A member as seen from the network: the other end of a sync session.
