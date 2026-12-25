@@ -3,14 +3,15 @@
 //!
 //! [`files`] lists the chat logs and tells their channel, [`character`] picks
 //! the one that is a character's log, [`follow`] reads what is new in it, and
-//! [`lines`] tells which lines are arrivals and what they name. All of it
-//! gets at files through [`disk`], on the threads of [`worker`].
+//! [`lines`] tells which lines are arrivals and what they name. [`places`]
+//! finds the folders. All of it gets at files through [`disk`], on the threads of [`worker`].
 
 mod character;
 mod disk;
 mod files;
 mod follow;
 mod lines;
+mod places;
 mod worker;
 
 use std::collections::BTreeMap;
@@ -25,6 +26,7 @@ use polarized_core::SystemId;
 use self::character::{CharacterLog, Round};
 pub use self::disk::{Disk, FileStatus, LogFiles};
 use self::files::Listing;
+pub use self::places::{LogPlaces, Os};
 use self::worker::Worker;
 
 /// How often the folders are listed for new files. They can hold tens of
