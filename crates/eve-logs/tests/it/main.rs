@@ -3,5 +3,6 @@
 mod common;
 mod held_jumps;
 mod jump_source;
+mod log_lines;
 mod log_reader;
 mod logged_jumps;
