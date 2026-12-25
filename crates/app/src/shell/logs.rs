@@ -46,11 +46,10 @@ impl<S: Sink> Shared<S> {
         let Ok((_reader, news)) = read.await else {
             return;
         };
-        if news.is_empty() {
-            return;
+        if !news.is_empty() {
+            let told = news.iter().map(|&(id, news)| (id, Input::Log(news)));
+            self.tell(told, false, at).await;
         }
-        let told = news.iter().map(|&(id, news)| (id, Input::Log(news)));
-        self.tell(told, false, at).await;
         for (id, news) in &news {
             if let Some(system) = names_system_now(news) {
                 self.poller.ask_soon(*id, system.0, at);
