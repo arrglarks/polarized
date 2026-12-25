@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::task::{Context, Poll};
 
@@ -111,6 +112,8 @@ pub struct MemoryNetwork {
     services: Arc<Mutex<HashMap<OnionAddr, mpsc::Sender<BoxedStream>>>>,
     /// Both directions of every stream that is still open.
     directions: Arc<Mutex<Vec<Weak<Direction>>>>,
+    /// The bytes ever sent.
+    sent: Arc<AtomicU64>,
 }
 
 impl MemoryNetwork {
@@ -139,12 +142,18 @@ impl MemoryNetwork {
     /// let messages arrive before their simulated time moves on.
     ///
     /// What a reader does without holding up its next read doesn't count,
-    /// such as waking another task that then sends something.
+    /// such as waking another task that then sends something: see
+    /// [`bytes_sent`](Self::bytes_sent) for that.
     pub fn is_quiet(&self) -> bool {
-        let mut directions = self.directions();
-        directions.retain(|direction| direction.strong_count() > 0);
+        let directions = self.directions();
         let mut open = directions.iter().filter_map(Weak::upgrade);
         open.all(|direction| direction.lock().is_quiet())
+    }
+
+    /// How many bytes were ever sent, on all streams together. For tests: if
+    /// it stays the same for a while, nobody had anything to send.
+    pub fn bytes_sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
     }
 
     /// A new stream's two ends.
@@ -158,11 +167,13 @@ impl MemoryNetwork {
             inner: ours,
             sent: there.clone(),
             received: back.clone(),
+            all_sent: self.sent.clone(),
         };
         let theirs = MemoryStream {
             inner: theirs,
             sent: back,
             received: there,
+            all_sent: self.sent.clone(),
         };
         (ours, theirs)
     }
@@ -203,12 +214,14 @@ impl Traffic {
 }
 
 /// One end of an in-memory stream, which keeps count for
-/// [`MemoryNetwork::is_quiet`].
+/// the network.
 #[derive(Debug)]
 struct MemoryStream {
     inner: DuplexStream,
     sent: Arc<Direction>,
     received: Arc<Direction>,
+    /// [`MemoryNetwork::bytes_sent`].
+    all_sent: Arc<AtomicU64>,
 }
 
 impl AsyncRead for MemoryStream {
@@ -240,6 +253,7 @@ impl AsyncWrite for MemoryStream {
         let written = Pin::new(&mut this.inner).poll_write(cx, buf);
         if let Poll::Ready(Ok(count)) = written {
             traffic.unread += count;
+            this.all_sent.fetch_add(count as u64, Ordering::Relaxed);
         }
         written
     }

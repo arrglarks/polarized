@@ -95,6 +95,7 @@ async fn it_is_quiet_once_whoever_read_the_last_bytes_waits_for_more() {
     let mut dialed = t.dial(MAP, &addr).await.unwrap();
     let mut accepted = listener.accept().await.unwrap();
     assert!(network.is_quiet(), "nothing was sent");
+    assert_eq!(network.bytes_sent(), 0);
 
     dialed.write_all(b"hello").await.unwrap();
     assert!(!network.is_quiet(), "nobody has read it");
@@ -110,4 +111,5 @@ async fn it_is_quiet_once_whoever_read_the_last_bytes_waits_for_more() {
     assert!(!network.is_quiet());
     drop(dialed);
     assert!(network.is_quiet(), "nobody will ever read it");
+    assert_eq!(network.bytes_sent(), 9, "both ways, read or not");
 }

@@ -199,22 +199,36 @@ impl KillWorld {
     /// Waits until the installations have dealt with all they sent each
     /// other. That can take seconds: one reads nothing more from a peer
     /// while it writes the changes that peer sent to disk (#513).
+    ///
+    /// Only for tests on one thread, where [`let_all_run`] does as it says.
+    /// Past a burst, kill messages wait up to 2 seconds before they are sent,
+    /// and this doesn't wait for those.
     pub async fn settle(&self) {
         let deadline = Instant::now() + DISK_PATIENCE;
-        // Quiet for one turn isn't enough: what an installation got from one
-        // member it passes on to the next. Everything runs on this one
-        // thread, so each turn lets all that is ready run.
-        let mut quiet_turns = 0;
-        while quiet_turns < 20 {
-            if self.network.is_quiet() {
-                quiet_turns += 1;
-                tokio::task::yield_now().await;
-            } else {
-                assert!(Instant::now() < deadline, "messages are still unread");
-                quiet_turns = 0;
-                tokio::time::sleep(Duration::from_millis(1)).await;
+        loop {
+            // What an installation got from one member it passes on to the
+            // next, so it is over once nobody has sent anything for a while.
+            let sent = self.network.bytes_sent();
+            let_all_run().await;
+            // A session sends kills when a timer goes off, at once but for
+            // the timer's precision of 1 ms. This one was set after it, for
+            // later, so it goes off after it however slow the machine is.
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            let_all_run().await;
+            if self.network.is_quiet() && self.network.bytes_sent() == sent {
+                return;
             }
+            assert!(Instant::now() < deadline, "they still send each other more");
         }
+    }
+}
+
+/// Lets every task that is ready run, and those they wake.
+async fn let_all_run() {
+    // Each turn lets all those run that are ready by then, on a runtime with
+    // one thread.
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
     }
 }
 
