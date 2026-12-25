@@ -4961,8 +4961,12 @@ dependencies = [
 name = "polarized-eve-logs"
 version = "0.10.0"
 dependencies = [
+ "humantime",
  "polarized-core",
  "polarized-esi",
+ "polarized-eve-logs",
+ "polarized-sde",
+ "tempfile",
 ]
 
 [[package]]
