@@ -4,7 +4,7 @@
 
 use super::*;
 
-use polarized_eve_logs::Input;
+use polarized_eve_logs::{Arrival, Input, LineKind, LogNews, Place};
 
 /// How often [`Shell::start_reading_logs`] reads the logs. At most 500 ms, so
 /// that a jump is on the map within about a second (R2 of #541).
@@ -46,10 +46,29 @@ impl<S: Sink> Shared<S> {
         let Ok((_reader, news)) = read.await else {
             return;
         };
-        if !news.is_empty() {
-            let news = news.into_iter().map(|(id, news)| (id, Input::Log(news)));
-            self.tell(news, false, at).await;
+        if news.is_empty() {
+            return;
+        }
+        let told = news.iter().map(|&(id, news)| (id, Input::Log(news)));
+        self.tell(told, false, at).await;
+        for (id, news) in &news {
+            if let Some(system) = names_system_now(news) {
+                self.poller.ask_soon(*id, system.0, at);
+            }
         }
         self.tick_jump_sources(at).await;
+    }
+}
+
+/// The system a new line of a log puts its character in, for ESI to be asked
+/// about (E2 of #541).
+fn names_system_now(news: &LogNews) -> Option<SystemId> {
+    match news {
+        LogNews::Arrived(Arrival {
+            place: Place::System(system),
+            kind: LineKind::StartsFile | LineKind::Next,
+            ..
+        }) => Some(*system),
+        _ => None,
     }
 }
