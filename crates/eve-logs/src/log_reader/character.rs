@@ -36,6 +36,8 @@ struct Candidate {
 #[derive(Debug, Default)]
 pub(super) struct Round {
     pub arrivals: Vec<Arrival>,
+    /// How many of the client's lines were neither arrivals nor known.
+    pub unrecognised_lines: usize,
     /// Whether any read failed. It is tried again in the next round.
     pub has_failed: bool,
 }
@@ -125,7 +127,10 @@ impl CharacterLog {
 impl Round {
     fn read(&mut self, log: &mut Followed, files: &dyn LogFiles) {
         match log.read(files) {
-            Ok(arrivals) => self.arrivals.extend(arrivals),
+            Ok(new) => {
+                self.arrivals.extend(new.arrivals);
+                self.unrecognised_lines += new.unrecognised_lines;
+            }
             Err(_) => self.has_failed = true,
         }
     }

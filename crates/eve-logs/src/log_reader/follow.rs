@@ -3,7 +3,8 @@
 use std::io;
 
 use super::files::ChatLog;
-use super::{Arrival, LineKind, LogFiles, lines, utf16_units};
+use super::lines::{self, Line};
+use super::{Arrival, LineKind, LogFiles, utf16_units};
 
 /// A character's Local chat log and how far it has been read.
 #[derive(Debug)]
@@ -13,6 +14,15 @@ pub(super) struct Followed {
     offset: u64,
     /// What the next arrival in it is.
     next: LineKind,
+}
+
+/// What was written to a log since the last read.
+#[derive(Debug, Default)]
+pub(super) struct NewLines {
+    /// In order.
+    pub arrivals: Vec<Arrival>,
+    /// How many of the client's lines were neither arrivals nor known.
+    pub unrecognised_lines: usize,
 }
 
 impl Followed {
@@ -39,29 +49,37 @@ impl Followed {
         &self.file
     }
 
-    /// The arrivals written since the last read, in order. After an error
-    /// the next read continues in the same place.
-    pub(super) fn read(&mut self, files: &dyn LogFiles) -> io::Result<Vec<Arrival>> {
+    /// What was written since the last read. After an error the next read
+    /// continues in the same place.
+    pub(super) fn read(&mut self, files: &dyn LogFiles) -> io::Result<NewLines> {
         let text = self.new_lines(files)?;
-        let mut arrivals: Vec<Arrival> = Vec::new();
-        for (at, place) in text.lines().filter_map(lines::arrival) {
+        let mut new = NewLines::default();
+        for line in text.lines() {
+            let (at, place) = match lines::read(line) {
+                Line::Arrival(at, place) => (at, place),
+                Line::Unrecognised => {
+                    new.unrecognised_lines += 1;
+                    continue;
+                }
+                Line::Ignored => continue,
+            };
             let kind = self.next;
             if kind == LineKind::Old {
-                arrivals.clear();
+                new.arrivals.clear();
             } else {
                 self.next = LineKind::Next;
             }
-            arrivals.push(Arrival { place, at, kind });
+            new.arrivals.push(Arrival { place, at, kind });
         }
         if self.next == LineKind::Old {
             // The rest is written from now on.
-            self.next = if arrivals.is_empty() {
+            self.next = if new.arrivals.is_empty() {
                 LineKind::StartsFile
             } else {
                 LineKind::Next
             };
         }
-        Ok(arrivals)
+        Ok(new)
     }
 
     /// The complete lines not read yet. One that is only partly written

@@ -24,7 +24,10 @@ use polarized_core::SystemId;
 
 use self::character::{CharacterLog, Round};
 pub use self::disk::{Disk, FileStatus, LogFiles};
-use self::files::{ChatLog, Listing};
+pub(crate) use self::files::ChatLog;
+use self::files::Listing;
+#[cfg(feature = "replay")]
+pub(crate) use self::files::Session;
 use self::places::is_missing;
 pub use self::places::{LogPlaces, Os};
 use self::worker::Worker;
@@ -53,6 +56,7 @@ pub struct LogReader {
     characters: BTreeMap<u64, Character>,
     /// Those that are still to be told [`LogNews::Gone`].
     gone: BTreeSet<u64>,
+    unrecognised_lines: usize,
 }
 
 /// Which folders the logs are read in.
@@ -183,6 +187,7 @@ impl LogReader {
             folders: Vec::new(),
             characters: BTreeMap::new(),
             gone: BTreeSet::new(),
+            unrecognised_lines: 0,
         };
         reader.look_in(LogFolders::Given(folders));
         reader
@@ -318,10 +323,20 @@ impl LogReader {
         for (id, character) in &mut self.characters {
             let mut rounds = rounds.remove(id).unwrap_or_default();
             rounds.extend(character.finish_round());
+            self.unrecognised_lines += (rounds.iter())
+                .map(|round| round.unrecognised_lines)
+                .sum::<usize>();
             let told = character.tell(rounds, is_folder_in_trouble);
             news.extend(told.into_iter().map(|told| (*id, told)));
         }
         news
+    }
+
+    /// How many lines of the client's own it has read that it doesn't know:
+    /// neither arrivals nor about the connection (R9). If the client words
+    /// its arrivals in a new way, they are among them.
+    pub fn unrecognised_lines(&self) -> usize {
+        self.unrecognised_lines
     }
 }
 

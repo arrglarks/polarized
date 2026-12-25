@@ -18,6 +18,8 @@ use polarized_esi::{Jump, LocationAnswer};
 
 use self::esi::Esi;
 use self::held::Held;
+#[cfg(feature = "replay")]
+pub(crate) use self::log::FLAPPING;
 use self::log::Log;
 use crate::log_reader::LogNews;
 
@@ -156,5 +158,11 @@ impl JumpSource {
     /// What its jumps are currently taken from.
     pub fn source(&self) -> Source {
         self.source
+    }
+
+    /// How many changes of system the log named too soon after the one
+    /// before (C4).
+    pub fn flapping_changes(&self) -> usize {
+        self.log.flapping_changes
     }
 }

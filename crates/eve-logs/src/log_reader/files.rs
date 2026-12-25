@@ -11,7 +11,7 @@ const HEADER_BYTES: u64 = 512;
 
 /// A chat log, by its name: `<channel>_<date>_<time>_<character ID>.txt`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct ChatLog {
+pub(crate) struct ChatLog {
     pub session: Session,
     pub character_id: u64,
     pub path: PathBuf,
@@ -20,11 +20,11 @@ pub(super) struct ChatLog {
 /// When the client started a file, as its name says: the date and the time,
 /// so that a later one is greater.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Session(u32, u32);
+pub(crate) struct Session(u32, u32);
 
 impl ChatLog {
     /// `None` if the name isn't a chat log's.
-    fn named(path: PathBuf) -> Option<Self> {
+    pub(crate) fn named(path: PathBuf) -> Option<Self> {
         let name = path.file_name()?.to_str()?.strip_suffix(".txt")?;
         // From the end: the channel's name can hold underscores.
         let mut parts = name.rsplitn(4, '_');
