@@ -160,7 +160,7 @@ Use a character in a corporation or alliance the map allows, and ask a manager t
 
 ## Crate layout
 
-The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-scout`, `zkillboard`, `releases`, `app` and `headless` exist so far.
+The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-logs`, `eve-scout`, `zkillboard`, `releases`, `app` and `headless` exist so far.
 
 | Crate | Milestone | Owns | Depends on |
 |---|---|---|---|
@@ -171,9 +171,10 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `runtime` | M1 | An `Installation` with one `Member` actor per map (ADR 0007). | `core`, `store`, `net` |
 | `esi` | M1 | SSO, tokens, location polling. | `core` |
 | `gate` | M3 | The runtime's gate services over ESI and EVE SSO (ADR 0014), shared by `app` and `headless`. | `runtime`, `esi` |
-| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `zkillboard`, `releases`, `sde` |
+| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `eve-logs`, `zkillboard`, `releases`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
 | `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `zkillboard`, `releases`, `esi` |
+| `eve-logs` | M3 | The jump source: decides which of a character's changes of system are jumps. Used by `app` only. | `core`, `esi` |
 | `zkillboard` | M3 | Reading the kills in zKillboard's feed, within its limits, shared by `app` and `headless`. | `core`, `esi`, `runtime` |
 | `releases` | M3 | The check for new versions on GitHub, shared by `app` and `headless`. | `esi` |
 

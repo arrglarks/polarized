@@ -86,6 +86,7 @@ use polarized_esi::{
     Browser, CharacterStatus, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig,
     SystemBrowser,
 };
+use polarized_eve_logs::JumpSource;
 use polarized_eve_scout::{EveScoutConfig, Feed};
 use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
@@ -194,6 +195,12 @@ struct Shared<S> {
     characters: Arc<Characters>,
     /// Shared with the gated maps' gate services, for affiliation lookups.
     poller: Arc<Poller>,
+    /// Each character's jump source, by ID. Whoever learns something about
+    /// a character holds this from telling the jump source until the
+    /// outcomes are applied, so that they are applied in order (see
+    /// [`presence`]). Never held while waiting for ESI. Taken before
+    /// `rereading` and the model's lock.
+    jump_sources: tokio::sync::Mutex<BTreeMap<u64, JumpSource>>,
     /// EVE-Scout's feed: one for the installation, whatever its maps.
     eve_scout: Feed,
     /// What retiring imports needs to remember locally (see [`eve_scout`]).
@@ -251,10 +258,11 @@ struct Model {
     /// How many selections have been made by hand, in any map. See
     /// [`topic::MapView::picks`].
     picks: u32,
-    /// What each of our characters was last seen doing, from ESI.
+    /// What each of our characters was last seen doing: from ESI, and in
+    /// the system its jump source gives.
     heard: BTreeMap<u64, Heard>,
-    /// When each character last jumped, as a count of jumps seen: higher is
-    /// more recent.
+    /// When each character last jumped or respawned, as a count of those
+    /// seen: higher is more recent.
     last_jump: BTreeMap<u64, u64>,
     jumps_seen: u64,
     /// Each map as last read, for its roster (ADR 0017) and to tell what a
@@ -542,6 +550,7 @@ impl<S: Sink> Shell<S> {
             installation,
             characters,
             poller,
+            jump_sources: tokio::sync::Mutex::default(),
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
             releases: Releases::new(releases, SystemTime::now()),
             feed_turns: zkillboard.map(|config| {

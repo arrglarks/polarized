@@ -57,6 +57,9 @@ impl EsiRequest {
 /// A response the test wants instead of the real one.
 #[derive(Debug, Clone)]
 pub(super) struct Scripted {
+    /// The only route it is for; `None` if the next request takes it,
+    /// whatever it asks.
+    pub route: Option<&'static str>,
     pub status: u16,
     pub retry_after: Option<u64>,
 }
@@ -128,10 +131,10 @@ pub(super) fn serve(
         body: r#"{"error":"fake"}"#.into(),
     };
 
-    if let Some(scripted) = state
-        .scripted
-        .get_mut(&character_id)
-        .and_then(VecDeque::pop_front)
+    let queue = state.scripted.entry(character_id).or_default();
+    let applies = |next: &Scripted| next.route.is_none_or(|only| only == route);
+    if queue.front().is_some_and(applies)
+        && let Some(scripted) = queue.pop_front()
     {
         if let Some(secs) = scripted.retry_after {
             headers.push(("Retry-After".into(), secs.to_string()));

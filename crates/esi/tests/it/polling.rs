@@ -9,7 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_esi::fake::{EsiRequest, FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_esi::{
-    COMPATIBILITY_DATE, CharacterStatus, Characters, Jump, Poller, Presence, USER_AGENT,
+    COMPATIBILITY_DATE, CharacterStatus, Characters, Jump, LocationAnswer, Poller, Presence,
+    ShipAnswer, USER_AGENT,
 };
 
 const ARR: u64 = 2112625428;
@@ -66,6 +67,34 @@ impl Setup {
             .poll(&self.characters, self.start + Duration::from_secs(secs))
             .await
             .jumps
+    }
+
+    /// Polls as [`poll_at`](Self::poll_at) does, for the location answers.
+    async fn answers_at(&self, secs: u64) -> Vec<LocationAnswer> {
+        self.poller
+            .poll(&self.characters, self.start + Duration::from_secs(secs))
+            .await
+            .answers
+    }
+
+    /// Arr in `solar_system_id`, as answered to a question asked at `secs`,
+    /// in space and in a ship not yet known.
+    fn answer(&self, secs: u64, solar_system_id: u32) -> LocationAnswer {
+        LocationAnswer {
+            character_id: ARR,
+            asked_at: self.start + Duration::from_secs(secs),
+            solar_system_id,
+            docked: false,
+            ship: None,
+        }
+    }
+
+    /// A ship of type `type_id`, asked for at `secs`.
+    fn ship(&self, secs: u64, type_id: u32) -> Option<ShipAnswer> {
+        Some(ShipAnswer {
+            asked_at: self.start + Duration::from_secs(secs),
+            type_id,
+        })
     }
 
     /// The routes requested since the last call, as `(character, route)`.
@@ -575,4 +604,82 @@ async fn a_docked_change_of_system_not_settled_on_time_is_not_a_jump() {
     setup.sso.update_character(ARR, |p| p.ship_type_id = HERON);
 
     assert_eq!(setup.poll_at(65).await, vec![]);
+}
+
+/// Every location answer is reported, one that says nothing new included,
+/// with when it was asked. The ship's answer reports it again.
+#[tokio::test]
+async fn each_location_answer_is_reported_with_when_it_was_asked() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+
+    let first = setup.answer(0, J1);
+    let with_ship = LocationAnswer {
+        ship: setup.ship(0, HERON),
+        ..first
+    };
+    assert_eq!(setup.answers_at(0).await, vec![first, with_ship]);
+
+    assert_eq!(setup.answers_at(4).await, vec![], "nothing was asked");
+
+    let unchanged = LocationAnswer {
+        asked_at: setup.start + Duration::from_secs(5),
+        ..with_ship
+    };
+    assert_eq!(setup.answers_at(5).await, vec![unchanged]);
+}
+
+/// The ship on hand may be from before the change of system, so the answer
+/// comes without one, and again once the ship has been asked.
+#[tokio::test]
+async fn a_docked_arrival_is_reported_again_with_the_ship_asked_after_it() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+    setup.poll_at(27).await;
+    setup.poll_at(30).await;
+
+    // The ship read at 30 is still cached at 32.
+    setup.sso.update_character(ARR, wake_in_clone);
+    let arrival = LocationAnswer {
+        docked: true,
+        ..setup.answer(32, AMARR)
+    };
+    assert_eq!(setup.answers_at(32).await, vec![arrival]);
+
+    let with_ship = LocationAnswer {
+        ship: setup.ship(35, CAPSULE),
+        ..arrival
+    };
+    assert_eq!(setup.answers_at(35).await, vec![with_ship]);
+}
+
+#[tokio::test]
+async fn a_ship_asked_before_a_change_of_system_is_not_reported_with_it() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J2);
+    assert_eq!(setup.answers_at(5).await, vec![setup.answer(5, J2)]);
+    assert_eq!(setup.answers_at(10).await, vec![setup.answer(10, J2)]);
+
+    // A gap in polling doesn't make the old ship any newer.
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
+    let arrival = setup.answer(60, J1);
+    let with_ship = LocationAnswer {
+        ship: setup.ship(60, HERON),
+        ..arrival
+    };
+    assert_eq!(setup.answers_at(60).await, vec![arrival, with_ship]);
+}
+
+/// A later request that fails doesn't take back what ESI has already said.
+#[tokio::test]
+async fn a_location_answer_is_reported_even_if_the_ship_cannot_be_asked() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.sso.fail_next_ship(ARR, 503);
+
+    assert_eq!(setup.answers_at(0).await, vec![setup.answer(0, J1)]);
+    assert!(matches!(
+        setup.status(ARR),
+        CharacterStatus::EsiError { .. }
+    ));
 }

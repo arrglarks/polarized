@@ -64,6 +64,15 @@
 //! space or Thera and docks within one location poll: that is flagged as a
 //! respawn too (#274).
 //!
+//! # Answers
+//!
+//! Besides the jumps, [`Polled::answers`] has every answer about a location,
+//! with when it was asked, whether or not it says anything new. It comes
+//! without a ship until the ship has been asked since the character's last
+//! change of system. Each answer about the ship reports the last location
+//! again, with the ship. An answer is reported even if the poll's next
+//! request fails.
+//!
 //! # Routes
 //!
 //! Unversioned (`/characters/{id}/location`, no `/latest/`), with the
@@ -75,7 +84,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_core::{Space, SystemId, classify};
+use polarized_core::{SystemId, can_respawn_in};
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, ETAG, EXPIRES, HeaderMap, IF_NONE_MATCH, RETRY_AFTER};
 use serde::Deserialize;
@@ -157,11 +166,39 @@ pub struct Jump {
     pub respawned: bool,
 }
 
+/// Where ESI says a character is.
+///
+/// The times are those given to [`Poller::poll`], so never later than when
+/// ESI was really asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocationAnswer {
+    pub character_id: u64,
+    /// When the location was asked for.
+    pub asked_at: SystemTime,
+    pub solar_system_id: u32,
+    /// Docked in a station or structure.
+    pub docked: bool,
+    /// What it flies, once that has been asked since ESI first saw the
+    /// character in this system.
+    pub ship: Option<ShipAnswer>,
+}
+
+/// What ESI says a character flies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShipAnswer {
+    /// When the ship was asked for.
+    pub asked_at: SystemTime,
+    pub type_id: u32,
+}
+
 /// What one [`Poller::poll`] found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Polled {
     /// Systems changed, in the order seen.
     pub jumps: Vec<Jump>,
+    /// Every answer about a location, in the order they came (see the
+    /// module docs).
+    pub answers: Vec<LocationAnswer>,
     /// Some character's status or presence changed.
     pub changed: bool,
 }
@@ -191,6 +228,8 @@ struct Track {
     online: Cached<Online>,
     location: Cached<Location>,
     ship: Cached<Ship>,
+    /// The ship has been asked since the location last changed system.
+    ship_is_current: bool,
     /// A docked arrival in known space or Thera waiting for a ship answer
     /// asked after it, to tell whether it was a respawn, and the time by
     /// which that answer must be asked for it to count.
@@ -261,15 +300,6 @@ struct Ship {
     ship_name: String,
 }
 
-/// Whether a clone can wake up in `solar_system_id`: in known space and
-/// Thera, but nowhere else in J-space.
-fn clones_wake_up_in(solar_system_id: u32) -> bool {
-    matches!(
-        classify(SystemId(solar_system_id)),
-        Space::KSpace | Space::Thera
-    )
-}
-
 /// Why a character's poll stopped.
 enum Failure {
     /// The access token couldn't be had; [`Characters`] set the status.
@@ -338,7 +368,14 @@ impl Poller {
             }
             track.retry_at = None;
             let result = self
-                .poll_one(characters, id, track, now, paused_until)
+                .poll_one(
+                    characters,
+                    id,
+                    track,
+                    now,
+                    paused_until,
+                    &mut polled.answers,
+                )
                 .await;
             let status = match result {
                 Ok(jumps) => {
@@ -389,7 +426,9 @@ impl Poller {
         polled
     }
 
-    /// Asks what is due for one character. Returns its jumps, if it moved.
+    /// Asks what is due for one character. Returns its jumps, if it moved,
+    /// and adds what ESI says about its location to `answers`, which keeps
+    /// them even if a later request fails.
     async fn poll_one(
         &self,
         characters: &Characters,
@@ -397,6 +436,7 @@ impl Poller {
         track: &mut Track,
         now: SystemTime,
         paused_until: &mut Option<SystemTime>,
+        answers: &mut Vec<LocationAnswer>,
     ) -> Result<Vec<Jump>, Failure> {
         let online_due = track.online.due(now, ONLINE_INTERVAL);
         let was_online = track.online.value.as_ref().is_some_and(|o| o.online);
@@ -413,6 +453,7 @@ impl Poller {
             token: token.secret(),
             now,
             paused_until,
+            answers,
         };
         if online_due {
             ask.fetch("online", &mut track.online).await?;
@@ -437,7 +478,7 @@ impl Poller {
                 .as_ref()
                 .filter(|_| track.location.on_time(now, interval))
                 .map(|l| l.solar_system_id);
-            ask.fetch("location", &mut track.location).await?;
+            track.ask_location(&mut ask).await?;
             let after = track.location.value.as_ref();
             if let (Some(from), Some(after)) = (before, after)
                 && from != after.solar_system_id
@@ -448,7 +489,7 @@ impl Poller {
                     to: after.solar_system_id,
                     respawned: false,
                 };
-                if after.docked() && clones_wake_up_in(after.solar_system_id) {
+                if after.docked() && can_respawn_in(SystemId(after.solar_system_id)) {
                     let askable = track.ship.expires.map_or(now, |e| e.max(now));
                     track.unsettled = Some((jump, askable + JUMP_GAP_SLACK));
                     jumps.extend(track.settle(&mut ask).await?);
@@ -458,7 +499,7 @@ impl Poller {
             }
         }
         if track.ship.due(now, SHIP_INTERVAL) {
-            ask.fetch("ship", &mut track.ship).await?;
+            track.ask_ship(&mut ask).await?;
         }
         Ok(jumps)
     }
@@ -469,6 +510,46 @@ impl Poller {
 }
 
 impl Track {
+    /// Asks for the location and reports the answer. Returns whether it
+    /// asked, as [`Ask::fetch`] does.
+    async fn ask_location(&mut self, ask: &mut Ask<'_>) -> Result<bool, Failure> {
+        let system = |t: &Self| t.location.value.as_ref().map(|l| l.solar_system_id);
+        let before = system(self);
+        let asked = ask.fetch("location", &mut self.location).await?;
+        if asked {
+            self.ship_is_current &= system(self) == before;
+            ask.answers.extend(self.answer(ask.id));
+        }
+        Ok(asked)
+    }
+
+    /// Asks for the ship and reports the last location answer again with
+    /// it. Returns whether it asked, as [`Ask::fetch`] does.
+    async fn ask_ship(&mut self, ask: &mut Ask<'_>) -> Result<bool, Failure> {
+        let asked = ask.fetch("ship", &mut self.ship).await?;
+        if asked {
+            self.ship_is_current = true;
+            ask.answers.extend(self.answer(ask.id));
+        }
+        Ok(asked)
+    }
+
+    /// ESI's last answer about where `character_id`, this character, is.
+    fn answer(&self, character_id: u64) -> Option<LocationAnswer> {
+        let location = self.location.value.as_ref()?;
+        let ship = self.ship.value.as_ref().filter(|_| self.ship_is_current);
+        Some(LocationAnswer {
+            character_id,
+            asked_at: self.location.fetched?,
+            solar_system_id: location.solar_system_id,
+            docked: location.docked(),
+            ship: ship.zip(self.ship.fetched).map(|(s, asked_at)| ShipAnswer {
+                asked_at,
+                type_id: s.ship_type_id,
+            }),
+        })
+    }
+
     /// Settles the [`unsettled`](Self::unsettled) jump, if any, by asking
     /// for the ship, once its cache has expired so the answer can't be from
     /// before the change of system. Returns the jump, flagged as a respawn
@@ -487,7 +568,7 @@ impl Track {
         if !self.ship.due(ask.now, Duration::ZERO) {
             return Ok(None);
         }
-        if !ask.fetch("ship", &mut self.ship).await? {
+        if !self.ask_ship(ask).await? {
             return Ok(None);
         }
         self.unsettled = None;
@@ -519,6 +600,8 @@ struct Ask<'a> {
     token: &'a str,
     now: SystemTime,
     paused_until: &'a mut Option<SystemTime>,
+    /// Where answers about the location are reported.
+    answers: &'a mut Vec<LocationAnswer>,
 }
 
 impl Ask<'_> {

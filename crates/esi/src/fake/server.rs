@@ -143,15 +143,36 @@ impl FakeSso {
     /// The next ESI request for `character_id` is answered with `status`
     /// (and `Retry-After: retry_after` seconds, if given) instead.
     pub fn fail_next(&self, character_id: u64, status: u16, retry_after: Option<u64>) {
+        self.script(
+            character_id,
+            Scripted {
+                route: None,
+                status,
+                retry_after,
+            },
+        );
+    }
+
+    /// The next ESI request for `character_id`'s ship is answered with
+    /// `status` instead, and those for its other routes as usual.
+    pub fn fail_next_ship(&self, character_id: u64, status: u16) {
+        self.script(
+            character_id,
+            Scripted {
+                route: Some("ship"),
+                status,
+                retry_after: None,
+            },
+        );
+    }
+
+    fn script(&self, character_id: u64, scripted: Scripted) {
         self.lock()
             .esi
             .scripted
             .entry(character_id)
             .or_default()
-            .push_back(Scripted {
-                status,
-                retry_after,
-            });
+            .push_back(scripted);
     }
 
     /// Sets the `X-ESI-Error-Limit-Remain` and `-Reset` headers sent from now.

@@ -389,3 +389,69 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     assert_eq!(connections(&shell, &home).await, vec![(JITA, J123555)]);
     shell.shutdown().await;
 }
+
+/// S69 of #541: after a gap in polling the old system may be several jumps
+/// back, so the character moves and nothing is mapped.
+#[tokio::test]
+async fn a_change_of_system_after_a_gap_in_polling_maps_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(tmp.path()).await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    setup.log_in_arr(&shell, JITA).await;
+    let start = SystemTime::now();
+    shell.poll_characters_at(start).await;
+
+    setup
+        .sso
+        .update_character(ARR, |p| p.solar_system_id = J123555);
+    shell
+        .poll_characters_at(start + Duration::from_secs(60))
+        .await;
+
+    assert_eq!(
+        shell.get_presence().characters[0].system_id,
+        Some(J123555),
+        "it is seen to have moved"
+    );
+    assert_eq!(connections(&shell, &home).await, vec![]);
+    shell.shutdown().await;
+}
+
+/// S69 of #541: a docked arrival in known space is mapped only once the
+/// ship, asked after it, rules out a respawn.
+#[tokio::test]
+async fn a_docked_arrival_is_mapped_once_the_ship_is_known() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(tmp.path()).await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    setup.log_in_arr(&shell, J123555).await;
+    let start = SystemTime::now();
+    // The ship is asked at 30, and cached until 35.
+    for secs in [0, 27, 30] {
+        shell
+            .poll_characters_at(start + Duration::from_secs(secs))
+            .await;
+    }
+
+    setup.sso.update_character(ARR, |p| {
+        p.solar_system_id = JITA;
+        p.station_id = Some(JITA_STATION);
+    });
+    shell
+        .poll_characters_at(start + Duration::from_secs(32))
+        .await;
+    assert_eq!(
+        shell.get_presence().characters[0].system_id,
+        Some(JITA),
+        "it is there already"
+    );
+    assert_eq!(connections(&shell, &home).await, vec![]);
+
+    shell
+        .poll_characters_at(start + Duration::from_secs(35))
+        .await;
+    assert_eq!(connections(&shell, &home).await, vec![(JITA, J123555)]);
+    shell.shutdown().await;
+}

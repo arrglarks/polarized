@@ -1,8 +1,9 @@
-//! ESI polling, auto-mapping jumps, the `presence` topic and the character
-//! a map's selection follows.
+//! ESI polling, applying what the characters' jump sources make of it, the
+//! `presence` topic and the character a map's selection follows.
 
 use super::*;
 
+use polarized_eve_logs::{Input, Outcome};
 use polarized_runtime::{CharacterPresence, Reported, Ship};
 
 impl<S: Sink> Shell<S> {
@@ -36,68 +37,72 @@ impl<S: Sink> Shell<S> {
 }
 
 impl<S: Sink> Shared<S> {
-    /// Polls ESI as at `at`, records each jump in every map its character
-    /// is switched on for, and pushes the `characters` topic if a status
-    /// changed. A respawn isn't a way through space: it is never recorded,
-    /// but the selection still follows it.
+    /// Polls ESI as at `at`, and applies what the characters' jump sources
+    /// make of it.
     pub(super) async fn poll(&self, at: SystemTime) {
         let polled = self.poller.poll(&self.characters, at).await;
-        for jump in polled.jumps.iter().filter(|j| !j.respawned) {
-            for member in self.installation.members() {
-                if !member.is_switched_on(jump.character_id) {
-                    continue;
-                }
-                let (from, to) = (SystemId(jump.from), SystemId(jump.to));
-                let recorded = match member
-                    .record_jump(from, to, timestamp(at), Sde::embedded())
-                    .await
-                {
-                    // Only this installation, the jumper's, asks.
-                    Ok(Some(mapped)) => {
-                        // A new hole, before the character is seen to have
-                        // moved: it would be off the map for a moment, and
-                        // its kill warnings would come and go. Through one
-                        // already on the map, collapsed or not, nothing was
-                        // written, and reading it again would push the view
-                        // twice.
-                        if !mapped.was_connected {
-                            self.map_changed(&member).await;
-                        }
-                        self.ask_after_jump(&member, from, to, timestamp(at), mapped)
-                            .await
-                    }
-                    Ok(None) => Ok(()),
-                    Err(e) => Err(e),
-                };
-                if let Err(e) = recorded {
-                    self.sink.emit(&Notice::BackgroundFailure {
-                        message: format!("a jump couldn't be added to the map: {e}"),
-                    });
-                }
+        let mut sources = self.jump_sources.lock().await;
+        let mut outcomes = Vec::new();
+        let answers = (polled.answers.into_iter()).map(|a| (a.character_id, Input::EsiAnswer(a)));
+        let jumps = (polled.jumps.into_iter()).map(|j| (j.character_id, Input::EsiJump(j)));
+        for (id, input) in answers.chain(jumps) {
+            let heard = sources.entry(id).or_default().hear(input, at);
+            outcomes.extend(heard.into_iter().map(|outcome| (id, outcome)));
+        }
+        self.apply(&mut sources, &outcomes, polled.changed, at)
+            .await;
+    }
+
+    /// Applies what became of our characters: records each jump in every
+    /// map its character is switched on for, then moves the characters and
+    /// the selected systems and pushes what shows them. A respawn isn't a
+    /// way through space: it is never recorded, but the selection still
+    /// follows it.
+    ///
+    /// `outcomes` are by character ID, in the order they happened, and
+    /// `sources` are the locked jump sources they came from. `statuses` says
+    /// whether a character's status may have changed too.
+    async fn apply(
+        &self,
+        sources: &mut BTreeMap<u64, JumpSource>,
+        outcomes: &[(u64, Outcome)],
+        statuses: bool,
+        at: SystemTime,
+    ) {
+        for (id, outcome) in outcomes {
+            if let Outcome::Jumped { from, to, at } = *outcome {
+                self.record_jump(*id, from, to, timestamp(at)).await;
             }
         }
         let list = self.characters.list();
+        let listed = |id: &u64| list.iter().any(|c| c.id == *id);
+        sources.retain(|id, _| listed(id));
         let mut model = self.model();
-        for jump in &polled.jumps {
-            model.jumps_seen += 1;
-            let seen = model.jumps_seen;
-            model.last_jump.insert(jump.character_id, seen);
-            // The selection follows the jump again.
-            for member in self.installation.members() {
-                if member.is_switched_on(jump.character_id) {
-                    model.selected.remove(&member.map_id());
+        for (id, outcome) in outcomes {
+            match outcome {
+                // The selection follows the character again.
+                Outcome::Jumped { .. } | Outcome::Respawned { .. } => {
+                    model.jumps_seen += 1;
+                    let seen = model.jumps_seen;
+                    model.last_jump.insert(*id, seen);
+                    for member in self.installation.members() {
+                        if member.is_switched_on(*id) {
+                            model.selected.remove(&member.map_id());
+                        }
+                    }
                 }
             }
         }
-        model.heard.retain(|id, _| list.iter().any(|c| c.id == *id));
-        model
-            .last_jump
-            .retain(|id, _| list.iter().any(|c| c.id == *id));
-        let mut moved = !polled.jumps.is_empty();
+        model.heard.retain(|id, _| listed(id));
+        model.last_jump.retain(|id, _| listed(id));
+        let mut moved = !outcomes.is_empty();
         for c in &list {
-            let Some(presence) = self.poller.presence(c.id) else {
+            let Some(mut presence) = self.poller.presence(c.id) else {
                 continue;
             };
+            presence.solar_system_id = (sources.get(&c.id))
+                .and_then(JumpSource::location)
+                .map(|system| system.0);
             if model
                 .heard
                 .get(&c.id)
@@ -117,11 +122,38 @@ impl<S: Sink> Shared<S> {
                 }
             }
         }
-        let change = Change::Polled {
-            statuses: polled.changed,
-            moved,
-        };
-        self.changed(&model, change);
+        self.changed(&model, Change::Polled { statuses, moved });
+    }
+
+    /// Records character `id`'s jump from `from` to `to` at `at` in every
+    /// map it is switched on for.
+    async fn record_jump(&self, id: u64, from: SystemId, to: SystemId, at: Timestamp) {
+        for member in self.installation.members() {
+            if !member.is_switched_on(id) {
+                continue;
+            }
+            let recorded = match member.record_jump(from, to, at, Sde::embedded()).await {
+                // Only this installation, the jumper's, asks.
+                Ok(Some(mapped)) => {
+                    // A new hole, before the character is seen to have
+                    // moved: it would be off the map for a moment, and its
+                    // kill warnings would come and go. Through one already
+                    // on the map, collapsed or not, nothing was written, and
+                    // reading it again would push the view twice.
+                    if !mapped.was_connected {
+                        self.map_changed(&member).await;
+                    }
+                    self.ask_after_jump(&member, from, to, at, mapped).await
+                }
+                Ok(None) => Ok(()),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = recorded {
+                self.sink.emit(&Notice::BackgroundFailure {
+                    message: format!("a jump couldn't be added to the map: {e}"),
+                });
+            }
+        }
     }
 
     /// Shares each map's switched-on characters with its peers (the member
