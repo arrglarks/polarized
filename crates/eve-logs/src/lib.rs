@@ -12,12 +12,15 @@
 //! `app` uses this crate: an always-on member has no EVE client beside it.
 //!
 //! The feature `fake` adds [`fake`], stand-ins for a client that
-//! writes logs and for a file system that gives trouble.
+//! writes logs and for a file system that gives trouble. The feature `replay`
+//! adds [`replay`], which the developer tool `replay-logs` runs.
 
 #[cfg(feature = "fake")]
 pub mod fake;
 mod jump_source;
 mod log_reader;
+#[cfg(feature = "replay")]
+pub mod replay;
 
 pub use jump_source::{EsiReason, Input, JumpSource, Outcome, Settlement, Source};
 pub use log_reader::{Arrival, Disk, FileStatus, LineKind, LogFiles, LogNews, LogReader, Place};
