@@ -14,6 +14,7 @@ import {
   waitForSwitcher,
   waitForText,
   waitForTor,
+  waitUntil,
 } from "./ui.js";
 
 const JITA = 30000142;
@@ -91,12 +92,13 @@ export async function chips(dialog) {
 export async function waitForChips(browser, dialog, want) {
   const wanted = want.map((w) => w.toLowerCase());
   let last = [];
-  await browser.waitUntil(
+  await waitUntil(
+    browser,
     async () => {
       last = await chips(dialog);
       return JSON.stringify(last) === JSON.stringify(wanted);
     },
-    { timeoutMsg: `the picker's chips were never ${want}; last: ${last}` },
+    () => `the picker's chips were never ${want}; last: ${last}`,
   );
 }
 
@@ -132,12 +134,13 @@ export async function checkMark(row, map) {
 /** Waits until the row's check mark for `map` is `want`. */
 export async function waitForCheckMark(browser, row, map, want) {
   let last = "";
-  await browser.waitUntil(
+  await waitUntil(
+    browser,
     async () => {
       last = await checkMark(row, map);
       return last === want;
     },
-    { timeoutMsg: `the check mark for ${map} was never ${want}; last: "${last}"` },
+    () => `the check mark for ${map} was never ${want}; last: "${last}"`,
   );
 }
 

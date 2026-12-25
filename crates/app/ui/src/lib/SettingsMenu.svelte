@@ -11,6 +11,7 @@
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import { rangeText } from "./kills";
   import MenuPanel from "./MenuPanel.svelte";
+  import { pressSteps } from "./pressSteps";
   import SettingChoice from "./SettingChoice.svelte";
   import {
     applyTextSize,
@@ -96,16 +97,17 @@
 
   /** The warning range's − or + pressed. It keeps focus, as the text
    * size's do. */
-  async function stepRange(event: MouseEvent & { currentTarget: HTMLButtonElement }, by: 1 | -1) {
+  function stepRange(event: MouseEvent & { currentTarget: HTMLButtonElement }, by: 1 | -1) {
     event.currentTarget.focus();
-    const range = kills.warning_range + by;
-    if (range < 0 || range > kills.max_warning_range) return;
-    try {
-      await commands.setWarningRange(range);
-    } catch (e) {
-      onError(e);
-    }
+    void pressRange(by);
   }
+
+  const pressRange = pressSteps(
+    () => kills.warning_range,
+    () => kills.max_warning_range,
+    commands.setWarningRange,
+    (e) => onError(e),
+  );
 
   /** Closes the panel, then opens the dialog. */
   async function openAbout(close: () => boolean | Promise<boolean>) {

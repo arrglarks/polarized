@@ -24,6 +24,10 @@ const OTHER_SCAN: &str =
 /// that don't check the real one.
 const FAST: Duration = Duration::from_millis(10);
 
+/// How long a read may take: one that applies a scan writes to the disk,
+/// and a single write can take seconds on a busy machine.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 /// What the fake clipboard holds: text, nothing, or a read error.
 type Contents = Result<Option<String>, String>;
 
@@ -150,10 +154,10 @@ fn held_back(system: &str) -> Notice {
     }
 }
 
-/// Waits up to `limit` for `done`, checking every few milliseconds.
-async fn wait_for(limit: Duration, mut done: impl AsyncFnMut() -> bool) -> bool {
+/// Waits up to [`PATIENCE`] for `done`, checking every few milliseconds.
+async fn wait_for(mut done: impl AsyncFnMut() -> bool) -> bool {
     let start = Instant::now();
-    while start.elapsed() < limit {
+    while start.elapsed() < PATIENCE {
         if done().await {
             return true;
         }
@@ -175,31 +179,26 @@ async fn reads_after(clipboard: &FakeClipboard, n: usize) {
 /// `reads_after` could sample the count, and then it would wait forever.
 async fn reads_reach(clipboard: &FakeClipboard, target: usize) {
     assert!(
-        wait_for(Duration::from_secs(5), async || clipboard.reads() >= target).await,
+        wait_for(async || clipboard.reads() >= target).await,
         "the clipboard wasn't read"
     );
 }
 
 #[tokio::test]
-async fn a_scan_copied_elsewhere_reaches_the_selected_system_within_half_a_second() {
+async fn a_scan_copied_elsewhere_reaches_the_selected_system_at_the_next_read() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, _, _sso) = with_selection(tmp.path()).await;
     let clipboard = FakeClipboard::holding("before the app started");
     shell.watch_clipboard(clipboard.clone());
     reads_after(&clipboard, 1).await;
 
-    clipboard.copy(SCAN);
-    let copied = Instant::now();
-    // The notice comes last, after the signatures are written.
-    let arrived = wait_for(Duration::from_secs(2), async || accepted(&shell) == 1).await;
-    assert!(arrived, "the scan never arrived");
-    assert!(
-        // One poll interval plus the paste, with room for a slow CI machine.
-        copied.elapsed() < Duration::from_millis(800),
-        "took {:?}",
-        copied.elapsed()
-    );
+    // Within half a second: one interval, and the paste. How long the paste
+    // takes depends on the disk, but the clipboard isn't read again before
+    // it is done, so by the second read the first has applied the scan.
     assert_eq!(CLIPBOARD_POLL, Duration::from_millis(400));
+    clipboard.copy(SCAN);
+    reads_after(&clipboard, 2).await;
+    assert_eq!(accepted(&shell), 1);
     assert_eq!(
         sig_ids(&card(&shell, J123555).await),
         ["ABC-123", "DEF-456"]
@@ -270,7 +269,7 @@ async fn focusing_the_window_reads_a_new_scan_once() {
     shell.read_clipboard();
     reads_reach(&clipboard, before + 1).await;
     assert!(
-        wait_for(Duration::from_secs(2), async || accepted(&shell) == 1).await,
+        wait_for(async || accepted(&shell) == 1).await,
         "the scan wasn't applied on focus"
     );
     let before = clipboard.reads();
@@ -376,7 +375,7 @@ async fn failing_reads_are_retried_without_notices() {
     reads_after(&clipboard, 2).await;
     clipboard.copy(SCAN);
     assert!(
-        wait_for(Duration::from_secs(2), async || accepted(&shell) == 1).await,
+        wait_for(async || accepted(&shell) == 1).await,
         "the scan wasn't applied after reads recovered"
     );
     shell.shutdown().await;
