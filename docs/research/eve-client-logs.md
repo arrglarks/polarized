@@ -6,6 +6,7 @@ Research for [#525](https://github.com/arrglarks/polarized/issues/525) (parent m
 
 Each finding is marked:
 
+- **(own)**: seen in the maintainer's own logs, collected for [#528](https://github.com/arrglarks/polarized/issues/528). Source **O** below.
 - **(log)**: seen in a real log that is public. **(report)**: a player pasted or described their own log on the forums or in an issue.
 - **(client)**: text shipped in the current client. It proves the wording exists, not that the line is written to a log.
 - **(parser)**: what another tool's code or docs say. Hand-written test lines are not counted.
@@ -17,20 +18,21 @@ Each finding is marked:
 | **E** | [wolfthefallen/EVEDashboard test data](https://github.com/wolfthefallen/EVEDashboard/tree/19f3abbe627d0aa380e97079b93573d76d251ef3/tests/EveDashboard.Mining.Tests/testdata/Gamelogs) | Eight gamelogs from April 2026, five of them about 2 h 30 min long. |
 | **Z** | [zeekus/python example gamelog](https://github.com/zeekus/python/blob/9609071e1f18181f60b60b4c9dc5ef9ee9e5b7e6/examples/example_game_log.txt) | One gamelog from 2022, character name replaced. |
 | **C** | CCP's localisation tables, from the client's public download servers ([build pointer](https://binaries.eveonline.com/eveclient_TQ.json), `res:/localizationfsd/localization_fsd_*.pickle`) | All client text in eight languages. Quoted below by message ID. |
+| **O** | Own logs, [#528](https://github.com/arrglarks/polarized/issues/528#issuecomment-8075018420) | 13,620 logins from January 2024 to December 2026, Windows and Linux (Proton), each Local log **paired with the gamelog of the same login**. Pod deaths matched against the characters' killmails. A short live session for the delay to disk. Cleaned excerpts are in the issue. |
 | **S** | CCP's [static data export](https://developers.eveonline.com/static-data), build 3857798 | System names in eight languages. |
 
-Parsers are linked where used. No public log was found that pairs a character's Local log with their gamelog for the same session. That is the main gap, and why most timing questions stay open.
+Parsers are linked where used. No public log was found that pairs a character's Local log with their gamelog for the same session. **O** fills that gap; findings from it are marked **(own)**.
 
 ## Short answers
 
 | Point | Answer |
 |---|---|
-| Can a respawn be told from a wormhole jump by logs alone? | **Clone jump: probably yes**, by a gamelog line. **Pod death: no**, as far as anything public shows. |
+| Can a respawn be told from a wormhole jump by logs alone? | **Clone jump and self-destruct: yes**, by gamelog lines. **Pod death: no**: no gamelog line in 47 pod deaths **(own)**. |
 | Clone jump | The gamelog gets `(notify) Starting clone jumping` and `(notify) Disembarking from ship` **(log)**, nine times in public logs. |
-| Wormhole jump | The Local log records it **(log)**. No gamelog line for it was found, and one is probably never written **(inference)**. |
+| Wormhole jump | The Local log records it **(log)**. The gamelog gets no line for it, in about 9,200 jumps **(own)**. |
 | Stargate jump | Both logs: Local change, and `(None) Jumping from A to B` in the gamelog **(log)**. |
 | No `Jumping from` line | **Doesn't mean a respawn.** Wormholes, Ansiblex gates or bridges, filaments and clone jumps all lack it. |
-| Line timing | On arrival, say parsers. Nobody has published a measurement of the delay. |
+| Line timing | Local comes a median 3 s after the gamelog's gate line, and reaches the disk within a second; the gamelog takes about a second **(own)**. |
 | New files | One per login, not per system change. Docking and clone jumps don't start one **(log, gamelog)**. The first line restates the current system **(log)**. |
 | Failures | Local lines have gone missing, stuck, and flapped between two or more systems several times a second **(report)**. |
 | Languages | All wording is translated. System names differ in Chinese, Japanese and Korean; J-codes don't. |
@@ -41,19 +43,19 @@ Local line: `[ 2026.08.27 21:26:10 ] EVE System > Channel changed to Local : J15
 
 | Change | Local chat log | Gamelog |
 |---|---|---|
-| **Wormhole jump** | Line written, J-space included **(log, M)**: one file goes J134414 → J154735 → J140308 → J221855 → J211908 and back. | No line known. See below. |
+| **Wormhole jump** | Line written, J-space included **(log, M)**: one file goes J134414 → J154735 → J140308 → J221855 → J211908 and back. | No line, in about 9,200 jumps **(own)**. See below. |
 | **Stargate jump** | Line written **(report, many)** | `(None) Jumping from Sakkikainen to Ishisomo` **(log, E, Z)** |
-| **Clone jump** | **Unknown.** No public Local log is known to hold one. Presumably the usual line. | `(notify) Starting clone jumping`, then `(notify) Disembarking from ship` 0 to 5 s later **(log, M, E)** |
-| **Pod death** | **Unknown**, presumably the usual line | **No line known (unknown)** |
-| **Self-destruct** | **Unknown**, presumably the usual line | Possibly, see below |
+| **Clone jump** | Usual line, 10 to 12 s after `Starting clone jumping` from a station; none for a clone in the same system **(own)**. | `(notify) Starting clone jumping`, then `(notify) Disembarking from ship` 0 to 5 s later **(log, M, E)** |
+| **Pod death** | Usual line, naming the clone's system **(own)** | **No line**, in 47 pod deaths **(own)** |
+| **Self-destruct** | Usual line, 0 to 2 s after the gamelog line **(own)** | Yes, see below **(own)** |
 | **Login, or relog in the same system** | New file whose first line names the current system **(log, M)**. For a relog in the same system that is **(inference)**. | New file **(log, E)**. Nothing in it names the system. |
 | **Docking** | No line **(parser, EveConsole, see §2)** | No "docked" line. `(notify) Your docking request has been accepted. Your ship will be towed into station.` **(log, Z)** says it is about to happen. |
 | **Undocking** | No line **(parser, EveConsole)** | `(None) Undocking from <station> to Jita solar system.` **(log, Z)**. Not for player structures, says [EveConsole](https://github.com/kernoeve/EveConsole/blob/d0b257bbeaf53256e65194dfea454ecb841aaea3/src/EveConsole.Core/Monitoring/GameLogRules.cs#L33-L38) **(parser)**. |
-| **Abyssal filament** | `Channel changed to Local : Unknown` going in, and the old system again coming out **(log, M; inference)** | Not known |
+| **Abyssal filament** | `Channel changed to Local : Unknown` going in, and the old system again coming out **(log, M; own, 28 runs)** | No line **(own)** |
 
 ### Wormhole jumps in the gamelog
 
-Probably never recorded. No line proves it, but everything points that way:
+Never recorded, as far as **O** shows: no `Jumping` or "sucked through" line in about 9,200 jumps into or out of J-space **(own)**. The public evidence already pointed that way:
 
 - The client has one gamelog text for jumps, `Jumping from {gate} to {system}`, labelled `LoggerJumpingToGateInSystem` **(client, C 239314)**. The wormhole texts beside it have no such label: `Jumping through wormhole` (239317) and `You are sucked through the wormhole into a system in {wormholeClass}` (239318). Neither turned up in the logs and parsers read here.
 - **M**'s three gamelogs hold no `Jumping from` line at all in two hours. Yet one says `(notify) Can't navigate while jumping` at 17:20:54, right after `Session change already in progress.` So a jump happened and wasn't recorded **(log)**. A stargate jump would have been logged, and these pilots live in a wormhole, so a wormhole is the likely reading **(inference)**.
@@ -78,19 +80,19 @@ The Local line can't do it. It names only the new system. [EveConsole](https://g
 | Gamelog around the Local change | Reading | Confidence |
 |---|---|---|
 | `Jumping from A to B`, and Local now says B | Stargate jump | High **(log)** |
-| `Starting clone jumping` | Clone jump | High that a clone jump began **(log)**. The link to the Local line, and its delay, is **unknown**. |
+| `Starting clone jumping` | Clone jump | High that a clone jump began **(log)**. The Local line follows 10 to 12 s later from a station **(own)**. |
 | Neither | Wormhole, Ansiblex, bridge, filament **or pod death** | Can't be told apart |
 
 **Clone jumps.** Nine are visible in the public logs, by seven characters in two unrelated repos, each with both lines. Four cautions:
 
 - They are only visible *because of* those lines. A clone jump that wrote nothing would not show, so "always written" is not proven.
-- The line says a clone jump *started*. The client also has `Clone jumping cancelled` (C 636275) **(client)**, which nobody has reported from a log.
+- The line says a clone jump *started*. The client also has `Clone jumping cancelled` (C 636275) **(client)**, seen 18 times in **O** **(own)**.
 - The system may not change. In **M**, two characters clone jump twice within 10 minutes **(log)**. A jump between clones in one station would explain that, as those stay in the same system **(inference)**. So the line should only qualify the next Local change to a *different* system, for a limited time.
-- It is in another file. Whether it always reaches the disk before the Local line is **unknown**.
+- It is in another file. It is stamped 10 s or more before the Local line, so it reaches the disk first even with the gamelog's one-second flush **(own)**.
 
-**Pod deaths.** No line for one was found in the logs and parsers read here. EveConsole, checked against about 5,900 real lines, says there are no lines for destroyed ships **(parser)**. Being shot at in the gamelog isn't proof either, since pilots also flee through wormholes under fire.
+**Pod deaths.** None of 47 pod deaths in **O** has a gamelog line **(own)**. The Local line came either 0 to 1 s after the killmail's time or 35 to 86 s before it, so a killmail's time is not the moment of death either. No line for one was found in the public logs and parsers read here either. EveConsole, checked against about 5,900 real lines, says there are no lines for destroyed ships **(parser)**. Being shot at in the gamelog isn't proof either, since pilots also flee through wormholes under fire.
 
-**Self-destructs.** These have candidate texts, none seen in a real log:
+**Self-destructs.** In space, **O** has `Your Capsule will self-destruct in …` every 10 s and then `Your Capsule self-destructs.`, with the Local line 0 to 2 s later (27 cases); also `Self-destruction of your Capsule has been canceled because of external factors.`. Docked, only the question below is logged, not the answer, and Local changes 1 to 2 s later **(own)**. The candidate texts:
 
 - `Your {what} will self-destruct in {time}` (C 257708), which eve-maj-preview reads as a gamelog line **(parser)**. It starts a 2-minute timer that can be cancelled.
 - `Your {ship} self-destructs.` (C 258829) **(client)**.
@@ -102,7 +104,7 @@ The Local line can't do it. It names only the new system. [EveConsole](https://g
 
 - **Local line**: written when Local loads, on arrival, according to [wormholesystems](https://github.com/wormholesystems/wormholesystems/blob/cfea7c1dc7d4cbb3e0016efbd55c1bebf58f8796/desktop/src/chatlog.rs#L1-L7) and [EVE-MultiPreview](https://github.com/CJKondur/EVE-MultiPreview/blob/c97a7a3a3720e3c44ac134cf9f7c5912a0bfea6e/Services/LogMonitorService.cs#L82-L95) **(parser)**. The exact moment relative to landing is **unknown**.
 - **Gamelog gate line**: written when the jump starts. Under time dilation it can be minutes early **(parser, EVE-MultiPreview)**. Its users [asked for the Local line instead](https://github.com/CJKondur/EVE-MultiPreview/issues/98) for that reason **(report)**.
-- **Reaching the disk**: **unknown.** Tools poll every 250 ms to 1 s and call it live, so it isn't held back until the client closes. The only stated target, "should be under a second", is on [minmatar.org's list of things still to verify](https://github.com/minmatarfleet/minmatar.org/blob/4080a0b499ef3254a9db6b8358cfdbb29f164929/docs/desktop/overlay-technology.md#L128-L135).
+- **Reaching the disk**: measured once on Linux (Proton): Local lines at most 0.9 s after their stamp, gamelog lines 0.7 to 1.5 s after it, so the gamelog seems flushed about once a second **(own)**. Tools poll every 250 ms to 1 s and call it live, so it isn't held back until the client closes. The only stated target, "should be under a second", is on [minmatar.org's list of things still to verify](https://github.com/minmatarfleet/minmatar.org/blob/4080a0b499ef3254a9db6b8358cfdbb29f164929/docs/desktop/overlay-technology.md#L128-L135).
 - **Against ESI**: [eve-nexum](https://github.com/GQuantrill/eve-nexum/blob/b0866087510ce3e40bb29ac6cc080c438640e795/desktop/src-tauri/src/eve_logs.rs#L1-L11) says "seconds ahead" **(parser)**, unmeasured. ESI's answer is cached for 5 s (`poll.rs`), so its worst case is at least that.
 - **Timestamps** are EVE time (UTC) in whole seconds **(log)**.
 - **Noticing a change on Windows**: folder listings and change notifications can lag for a file the client holds open. Ask the open file for its size instead **(parser: eve-nexum, [minmatar.org](https://github.com/minmatarfleet/minmatar.org/blob/4080a0b499ef3254a9db6b8358cfdbb29f164929/desktop/src/main/eve_logs/tail.js#L3-L9))**.
@@ -111,10 +113,10 @@ The Local line can't do it. It names only the new system. [EveConsole](https://g
 
 | | Local chat log | Gamelog |
 |---|---|---|
-| Name | `Local_<date>_<time>_<character ID>.txt` **(log)** | `<date>_<time>_<character ID>.txt` **(log)** |
+| Name | `Local_<date>_<time>_<character ID>.txt` **(log)**; **`Lokal_…` in a German client (own)**, so other languages may differ too | `<date>_<time>_<character ID>.txt` **(log)** |
 | Encoding | UTF-16LE **(log)** | UTF-8 **(parser)**; the samples are plain ASCII **(log)** |
 | Byte order marks | One at the start of the file **and one at the start of every message line** (18 of 18 in each **M** file) **(log)** | None **(log)** |
-| Header | `Channel ID: local`, `Channel Name: Local`, `Listener: <character>`, `Session started: <time>` | `Gamelog`, `Listener: <character>`, `Session Started: <time>` |
+| Header | `Channel ID: local`, `Channel Name: Local`, `Listener: <character>`, `Session started: <time>` | `Gamelog`, `Listener: <character>`, `Session Started: <time>`; in German `Spielprotokoll`, `Empfänger:`, `Sitzung gestartet:` **(own)** |
 
 - **The character ID** ends the filename. Older files lack it **(parser)**. A gamelog opened at character select has no ID and no `Listener` line **(log, E; parser)**.
 - **The `Channel ID`** was once `(('solarsystemid2', 30002595),)` with the system's ID in it ([2017 sample](https://github.com/thebravyone/eve-chatlog/blob/ea81d8b0fe51ed45241aa786c7fccded5a32e02f/README.md)). It is now just `local` **(log)**, so the header no longer names the system.
@@ -124,7 +126,7 @@ The Local line can't do it. It names only the new system. [EveConsole](https://g
 
 ## 5. Failures
 
-- **Chat logging off**: the switch is "Log Chat to File" in the chat settings (C 220650). It is **on by default**, say the [EVE University wiki](https://wiki.eveuniversity.org/EVE_logs) and wormholesystems. No CCP source was found. No switch for the gamelog was found either.
+- **Chat logging off**: the switch is "Log Chat to File" in the chat settings (C 220650). It is **on by default**, say the [EVE University wiki](https://wiki.eveuniversity.org/EVE_logs) and wormholesystems. No CCP source was found. A fresh client install with nothing copied wrote a Local log at its first login **(own)**. No switch for the gamelog was found either.
 - **Lines missing altogether**: in April 2018 a patch dropped every `EVE System` line from Local logs. They were back by 27 April ([forum](https://forums.eveonline.com/t/68769), [IMP #55](https://github.com/3vi1/IMP/issues/55)) **(report)**. The gamelog's gate lines kept working. One developer says CCP told them the removal was intentional, so it could happen again.
 - **Local stuck**: Local stayed on one system for 8 jumps in [October 2021](https://forums.eveonline.com/t/334023/84), and for four jumps out and back after downtime in [November 2023](https://forums.eveonline.com/t/427738/79) **(report)**. When the line does come back, the jump it implies spans several systems.
 - **Local flapping**: the old and new system alternated, at worst several times a second, in [November](https://forums.eveonline.com/t/120261) and [December 2018](https://forums.eveonline.com/t/80331/20). In [August 2019](https://forums.eveonline.com/t/179852/106) it cycled through five systems **(report)**. Read naively, this maps connections that don't exist.
@@ -152,36 +154,27 @@ The sender, the sentence and the word "Local" are all translated. From the clien
 - **A second sentence** exists, a bare prefix such as `Channel changed to` (246577). In Japanese and Korean it differs from the first: `変更後のチャンネル名 :` and `채널 이름 변경됨`. Which one the log gets is **unknown**.
 - **Punctuation varies**: a full stop after the name in Spanish, words after it in Japanese and Korean, and full-width colons.
 - **The Russian clone jump text** holds a no-break space (`в` U+00A0 `джамп-клона`).
-- **The header stays English** in chat logs **(parser, eve-maj-preview)**. The gamelog's `Listener` is translated (59426) **(client)**.
+- **The header stays English** in chat logs, apart from `Channel Name: Lokal` in German **(own)**. The gamelog's header is translated: `Spielprotokoll`, `Empfänger: <character>`, `Sitzung gestartet:` in German **(own)**. German Local line seen: `EVE-System > Chatkanal geändert zu Lokal: Jita*` **(own)**.
 - **System names** **(S)**: about 1,980 of 8,490 differ in each of Chinese, Japanese and Korean (Jita is `吉他`, `ジタ`, `지타`). A handful differ in German, Spanish and French (Thera is `Théra` in French), and none in Russian. **J-codes are the same everywhere**, apart from one of 2,597 in Japanese. The export holds every translated name, so names can be looked up without the client. A setting can also show names in English in any language (C 277054) **(client)**.
 
-## 7. What #528 must settle
+## 7. What #528 settled
 
-[#528](https://github.com/arrglarks/polarized/issues/528) collects logs from a play session. Items marked **+** are not in its step list yet. Keep the Local log and the gamelog of the same session together, since that pairing is what no public source has.
+[#528](https://github.com/arrglarks/polarized/issues/528) used the maintainer's own logs (**O**) instead of a staged session. The numbers and cleaned excerpts are in [its results comment](https://github.com/arrglarks/polarized/issues/528#issuecomment-8075018420).
 
-**Decides how respawns are handled**
+| Item | Result |
+|---|---|
+| Clone jump to another system | Local line 10 to 12 s after `Starting clone jumping` from a station. To a structure, the client asks for confirmation about 10 s later, the answer isn't logged, and Local follows 2 to 50 s after the question. No new file. |
+| Capsule self-destruct | Gamelog countdown, then `Your Capsule self-destructs.`, Local 0 to 2 s later. Docked, only the question is logged. |
+| Pod killed by someone else | **No gamelog line.** Pod deaths stay invisible in the gamelog, so ESI's check remains the only one. |
+| Wormhole jump | No gamelog line. Ship vs capsule: **open**. |
+| Clone jump within one station or system | Clone lines, no Local line. |
+| Delay to disk | Under a second for Local, about a second for the gamelog (one Linux machine). |
+| Local against gate line | Median 3 s after `Jumping from`, 2 to 4 s in 98 % of 38,972 jumps. |
+| ESI or Polarized against the logs | **Open.** |
+| Dock and undock | No Local line. No undock line for player structures. |
+| Log off and back in, same system | New files for both logs; the first Local line names the same system, 1 to 2 s after `Session started`. |
+| Chat logging default | Probably on, from one fresh install. |
+| Another language | German seen (`Lokal_` file name, translated gamelog header, unclosed `<localized>` tags in the gamelog). German gate line, Chinese, Japanese, Korean: **open**. |
+| Abyssal filament | `Unknown` inside, the old system again after, no gamelog line. |
 
-1. **Clone jump to another system**: is there a Local line? How many seconds after `Starting clone jumping`, and which line reaches the disk first? Does either log start a new file?
-2. **Capsule self-destruct**: every gamelog line from start to waking up, and the Local line. Try it in space, and **+** docked with "Self-Destruct Clone" if that is available.
-3. **+ Pod killed by someone else**: any gamelog line at all, and the Local line. Costly to stage, so take it if it happens. Until then, treat pod deaths as invisible.
-4. **Wormhole jump, in a ship and in a capsule**: confirm the gamelog has no `Jumping` line, and note any other line it does get, such as "sucked through the wormhole" or "Local spatial phenomena".
-5. **+ Clone jump within the same station**, if there is a second clone: the clone line should appear, and the Local line shouldn't.
-
-**Decides whether "within about a second" holds**
-
-6. **+ Delay to disk**: have a small script record each log's size against the clock every 100 ms or so. This can't be read from the finished files.
-7. The Local line against landing, and the gamelog's gate line against starting the jump.
-8. When ESI's location changed for the same jumps, or when Polarized mapped them.
-
-**Decides how files are followed**
-
-9. **Dock and undock**: no Local line expected. **+** Try a player structure as well as an NPC station.
-10. **+ Log off to character select and back in, in the same system**: a new file for both logs, with a first line naming the same system?
-11. Whether chat logging was already on without having been switched on, for the default.
-
-**Lower priority**
-
-12. **One jump in another language**: the exact Local and gamelog lines. German or Russian shows the colon spacing. Chinese, Japanese or Korean shows translated names, the `*`, and whether Local lines ever carry `<localized>` tags. A k-space system is needed, as J-codes aren't translated.
-13. **+ An abyssal filament**: confirm that `Unknown` is what Local shows inside.
-
-Outages, flapping and a stuck Local can't be staged. The forum lines in §5 are the best fixtures for them.
+Outages, flapping and a stuck Local still can't be staged. The forum lines in §5 are the best fixtures for them, beside the chat server drops in **O**.
