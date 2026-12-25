@@ -3,7 +3,7 @@
 
 use super::*;
 
-use polarized_eve_logs::{Input, Outcome};
+use polarized_eve_logs::{Input, Outcome, Settlement};
 use polarized_runtime::{CharacterPresence, Reported, Ship};
 
 impl<S: Sink> Shell<S> {
@@ -64,11 +64,27 @@ impl<S: Sink> Shared<S> {
         self.apply(&mut sources, &outcomes, statuses, at).await;
     }
 
+    /// Lets the characters' jump sources know that it is `at`, and applies
+    /// what they make of it: a jump isn't held for ever (H4 of #541).
+    pub(super) async fn tick_jump_sources(&self, at: SystemTime) {
+        let mut sources = self.jump_sources.lock().await;
+        let mut outcomes = Vec::new();
+        for (id, source) in sources.iter_mut() {
+            let heard = source.hear(Input::Tick, at);
+            outcomes.extend(heard.into_iter().map(|outcome| (*id, outcome)));
+        }
+        // Mostly nothing: then there is nothing to push either.
+        if !outcomes.is_empty() {
+            self.apply(&mut sources, &outcomes, false, at).await;
+        }
+    }
+
     /// Applies what became of our characters: records each jump in every
     /// map its character is switched on for, then moves the characters and
     /// the selected systems and pushes what shows them. A respawn isn't a
     /// way through space: it is never recorded, but the selection still
-    /// follows it.
+    /// follows it. A change that may be either is recorded once it is
+    /// settled as a jump, and the selection follows it at once.
     ///
     /// `outcomes` are by character ID, in the order they happened, and
     /// `sources` are the locked jump sources they came from. `statuses` says
@@ -81,8 +97,14 @@ impl<S: Sink> Shared<S> {
         at: SystemTime,
     ) {
         for (id, outcome) in outcomes {
-            if let Outcome::Jumped { from, to, at } = *outcome {
-                self.record_jump(*id, from, to, timestamp(at)).await;
+            match *outcome {
+                Outcome::Jumped { from, to, at }
+                | Outcome::Settled {
+                    from,
+                    to,
+                    how: Settlement::Jumped { at },
+                } => self.record_jump(*id, from, to, timestamp(at)).await,
+                Outcome::Respawned { .. } | Outcome::Held { .. } | Outcome::Settled { .. } => {}
             }
         }
         let list = self.characters.list();
@@ -92,7 +114,7 @@ impl<S: Sink> Shared<S> {
         for (id, outcome) in outcomes {
             match outcome {
                 // The selection follows the character again.
-                Outcome::Jumped { .. } | Outcome::Respawned { .. } => {
+                Outcome::Jumped { .. } | Outcome::Respawned { .. } | Outcome::Held { .. } => {
                     model.jumps_seen += 1;
                     let seen = model.jumps_seen;
                     model.last_jump.insert(*id, seen);
@@ -102,6 +124,8 @@ impl<S: Sink> Shared<S> {
                         }
                     }
                 }
+                // It followed when the change was read (M5 of #541).
+                Outcome::Settled { .. } => {}
             }
         }
         model.heard.retain(|id, _| listed(id));

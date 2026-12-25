@@ -13,6 +13,10 @@ const ARR: u64 = 2112625428;
 const J123555: u32 = 31000709;
 const J105443: u32 = 31000007;
 const J214534: u32 = 31000100;
+const JITA: u32 = 30000142;
+/// Jita IV - Moon 4 - Caldari Navy Assembly Plant.
+const JITA_STATION: u64 = 60003760;
+const CAPSULE: u32 = 670;
 
 /// What `map` shows, which becomes the active map.
 async fn view(shell: &Shell<Recorder>, map: &UiMapId) -> MapView {
@@ -182,5 +186,74 @@ async fn jumps_from_before_polarized_started_are_not_mapped() {
     time.log(ARR, "J105443");
     time.run_to(&shell, 6).await;
     assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
+    shell.shutdown().await;
+}
+
+/// S35 (H2, J5): held until ESI has seen Arr in Jita too. The selected
+/// system followed the change when it was read, not when it settled (M5).
+#[tokio::test]
+async fn a_held_jump_is_mapped_in_every_map_once_esi_settles_it() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+    let corp = shell.create_map("Corp".into()).await.unwrap();
+    let other = shell.create_map("Other".into()).await.unwrap();
+    shell.confirm_shared_characters().await.unwrap();
+    switch_on(&shell, ARR, &corp).await;
+
+    time.log(ARR, "Jita");
+    time.run_to(&shell, 12).await;
+    for map in [&home, &corp] {
+        assert_eq!(connections(&shell, map).await, vec![], "ESI is behind");
+    }
+    let picked = Some(J123555);
+    shell.select_system(home.clone(), picked).await.unwrap();
+
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = JITA);
+    time.run_to(&shell, 18).await;
+    for map in [&home, &corp] {
+        assert_eq!(connections(&shell, map).await, vec![(JITA, J123555)]);
+    }
+    assert_eq!(connections(&shell, &other).await, vec![]);
+    assert_eq!(view(&shell, &home).await.selected, picked);
+    shell.shutdown().await;
+}
+
+/// S37: a pod death or a clone jump.
+#[tokio::test]
+async fn a_held_jump_that_was_a_respawn_is_never_mapped() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+
+    time.log(ARR, "Jita");
+    time.sso.update_character(ARR, |arr| {
+        arr.solar_system_id = JITA;
+        arr.station_id = Some(JITA_STATION);
+        arr.ship_type_id = CAPSULE;
+    });
+    time.run_to(&shell, 60).await;
+
+    assert_eq!(connections(&shell, &home).await, vec![]);
+    assert_eq!(arr_is_in(&shell), Some(JITA));
+    shell.shutdown().await;
+}
+
+/// S34 (J6, H4): nothing is learned any more, but time passes.
+#[tokio::test]
+async fn a_held_jump_of_a_character_with_an_expired_login_is_mapped_after_30_s() {
+    let time = Timeline::new().await;
+    // Every request for the character needs a new token.
+    time.sso.set_access_token_lifetime(30);
+    let (shell, home) = arr_at_home(&time).await;
+    time.sso.revoke(ARR);
+    time.run_to(&shell, 10).await;
+    let status = shell.get_characters().characters[0].status;
+    assert_eq!(status, CharacterStatus::TokenExpired);
+
+    time.log(ARR, "Jita");
+    time.run_to(&shell, 39).await;
+    assert_eq!(connections(&shell, &home).await, vec![]);
+    time.run_to(&shell, 40).await;
+    assert_eq!(connections(&shell, &home).await, vec![(JITA, J123555)]);
     shell.shutdown().await;
 }
