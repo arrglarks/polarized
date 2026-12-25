@@ -83,8 +83,9 @@ impl<S: Sink> Shared<S> {
     /// map its character is switched on for, then moves the characters and
     /// the selected systems and pushes what shows them. A respawn isn't a
     /// way through space: it is never recorded, but the selection still
-    /// follows it. A change that may be either is recorded once it is
-    /// settled as a jump, and the selection follows it at once.
+    /// follows it. A change that may be either is held: it is recorded once
+    /// it is settled as a jump, and until then each map decides where it
+    /// shows the character (see [`Model::heard_on`]).
     ///
     /// `outcomes` are by character ID, in the order they happened, and
     /// `sources` are the locked jump sources they came from. `statuses` says
@@ -112,23 +113,30 @@ impl<S: Sink> Shared<S> {
         sources.retain(|id, _| listed(id));
         let mut model = self.model();
         for (id, outcome) in outcomes {
-            match outcome {
-                // The selection follows the character again.
-                Outcome::Jumped { .. } | Outcome::Respawned { .. } | Outcome::Held { .. } => {
-                    model.jumps_seen += 1;
-                    let seen = model.jumps_seen;
-                    model.last_jump.insert(*id, seen);
-                    for member in self.installation.members() {
-                        if member.is_switched_on(*id) {
-                            model.selected.remove(&member.map_id());
-                        }
-                    }
+            match *outcome {
+                Outcome::Settled { .. } => {
+                    model.held.remove(id);
+                    // The selection followed when the change was read (M4,
+                    // M5 of #541).
+                    continue;
                 }
-                // It followed when the change was read (M5 of #541).
-                Outcome::Settled { .. } => {}
+                Outcome::Held { from, to } => {
+                    model.held.insert(*id, HeldJump { from, to });
+                }
+                Outcome::Jumped { .. } | Outcome::Respawned { .. } => {}
+            }
+            // The selection follows the character again.
+            model.jumps_seen += 1;
+            let seen = model.jumps_seen;
+            model.last_jump.insert(*id, seen);
+            for member in self.installation.members() {
+                if member.is_switched_on(*id) {
+                    model.selected.remove(&member.map_id());
+                }
             }
         }
         model.heard.retain(|id, _| listed(id));
+        model.held.retain(|id, _| listed(id));
         model.last_jump.retain(|id, _| listed(id));
         let mut moved = !outcomes.is_empty();
         for c in &list {
@@ -196,8 +204,9 @@ impl<S: Sink> Shared<S> {
     pub(super) fn share_presence(&self, model: &Model) {
         let list = self.characters.list();
         for member in self.installation.members() {
-            let ours = current_presence(&list, model, &member)
-                .map(|(c, presence)| shared_presence(c.id, &c.name, presence))
+            let map = model.maps.get(&member.map_id());
+            let ours = current_presence(&list, model, &member, map)
+                .map(|(c, presence)| shared_presence(c.id, &c.name, &presence))
                 .collect();
             member.set_presence(ours);
         }
@@ -227,7 +236,8 @@ impl<S: Sink> Shared<S> {
                 offline: Vec::new(),
             };
         };
-        let characters = self.presence_characters(model, &member);
+        let map = model.maps.get(&member.map_id());
+        let characters = self.presence_characters(model, &member, map);
         topic::Presence {
             map_id: Some(member.map_id().into()),
             offline: model.offline(member.map_id(), &characters),
@@ -235,16 +245,21 @@ impl<S: Sink> Shared<S> {
         }
     }
 
-    /// The characters the `presence` topic lists for `member`'s map, when
-    /// it is the active map.
-    pub(super) fn presence_characters(&self, model: &Model, member: &Member) -> Vec<PresenceEntry> {
+    /// The characters the `presence` topic lists for `member`'s map, `map`,
+    /// when it is the active map.
+    pub(super) fn presence_characters(
+        &self,
+        model: &Model,
+        member: &Member,
+        map: Option<&MapState>,
+    ) -> Vec<PresenceEntry> {
         let mut characters: Vec<PresenceEntry> = self
             .characters
             .list()
             .into_iter()
             .filter(|c| member.is_switched_on(c.id))
             .filter_map(|c| {
-                let Heard { presence, at } = model.heard.get(&c.id)?;
+                let Heard { presence, at } = model.heard_on(c.id, map)?;
                 Some(PresenceEntry {
                     character_id: CharacterId(c.id),
                     name: c.name,
@@ -258,10 +273,10 @@ impl<S: Sink> Shared<S> {
                         .ship_type_id
                         .and_then(|t| Sde::embedded().type_name(t))
                         .map(str::to_owned),
-                    ship_name: presence.ship_name.clone(),
+                    ship_name: presence.ship_name,
                     location_hidden: false,
                     ship_hidden: false,
-                    last_heard_at: UtcMillis(timestamp(*at).0),
+                    last_heard_at: UtcMillis(timestamp(at).0),
                     stale: c.status != CharacterStatus::Ok,
                 })
             })
@@ -299,24 +314,31 @@ impl<S: Sink> Shared<S> {
         characters
     }
 
-    /// The character `member`'s selection follows, by ID, and its system:
-    /// of our online characters switched on for the map, the one that
-    /// jumped most recently.
-    pub(super) fn followed(&self, model: &Model, member: &Member) -> Option<(u64, SystemId)> {
-        our_systems(model, member)
+    /// The character that the selection of `member`'s map, `map`, follows, by
+    /// ID, and its system: of our online characters switched on for the map,
+    /// the one that jumped most recently. A held jump counts from when it was
+    /// read (M4 of #541).
+    pub(super) fn followed(
+        &self,
+        model: &Model,
+        member: &Member,
+        map: Option<&MapState>,
+    ) -> Option<(u64, SystemId)> {
+        our_systems(model, member, map)
             .map(|(id, system)| (model.last_jump.get(&id), Reverse(id), system))
             .max()
             .map(|(_, Reverse(id), system)| (id, system))
     }
 
-    /// The followed character of `member`'s map, named, as its view
+    /// The followed character of `member`'s map, `map`, named, as its view
     /// shows it.
     pub(super) fn followed_character(
         &self,
         model: &Model,
         member: &Member,
+        map: Option<&MapState>,
     ) -> Option<topic::FollowedCharacter> {
-        let (id, system) = self.followed(model, member)?;
+        let (id, system) = self.followed(model, member, map)?;
         let name = self
             .characters
             .list()
@@ -329,37 +351,79 @@ impl<S: Sink> Shared<S> {
         })
     }
 
-    /// Whether one of our online characters switched on for `member`'s map
-    /// is in `system`. Other members' presence doesn't count.
+    /// Whether one of our online characters switched on for `member`'s map,
+    /// `map`, is in `system`. Other members' presence doesn't count.
     pub(super) fn has_character_in(
         &self,
         model: &Model,
         member: &Member,
+        map: Option<&MapState>,
         system: SystemId,
     ) -> bool {
-        our_systems(model, member).any(|(_, at)| at == system)
+        our_systems(model, member, map).any(|(_, at)| at == system)
     }
 
-    /// The selected system of `member`'s map: the one picked by hand, or
-    /// else the system of the character it follows.
-    pub(super) fn selected(&self, model: &Model, member: &Member) -> Option<SystemId> {
+    /// The selected system of `member`'s map, `map`: the one picked by hand,
+    /// or else the system of the character it follows.
+    pub(super) fn selected(
+        &self,
+        model: &Model,
+        member: &Member,
+        map: Option<&MapState>,
+    ) -> Option<SystemId> {
         match model.selected.get(&member.map_id()) {
             Some(Selection::Picked(system)) => Some(*system),
             Some(Selection::Cleared) => None,
-            None => self.followed(model, member).map(|(_, system)| system),
+            None => self.followed(model, member, map).map(|(_, system)| system),
         }
     }
 
-    /// Clears the selection of `member`'s map if `system`, which left the
-    /// view, is selected.
-    pub(super) fn deselect(&self, model: &mut Model, member: &Member, system: SystemId) {
-        if self.selected(model, member) == Some(system) {
+    /// Clears the selection of `member`'s map, now `map`, if `system`, which
+    /// left the view, is selected.
+    pub(super) fn deselect(
+        &self,
+        model: &mut Model,
+        member: &Member,
+        map: &MapState,
+        system: SystemId,
+    ) {
+        if self.selected(model, member, Some(map)) == Some(system) {
             model.selected.insert(member.map_id(), Selection::Cleared);
         }
     }
 }
 
 impl Model {
+    /// What character `id` was last seen doing, as `map`, one of its maps as
+    /// last read, shows it: while its jump is held and the new system isn't
+    /// on the map, still in the old one (M1 to M3 of #541). `map` is `None`
+    /// until it has arrived.
+    ///
+    /// Everything that depends on where a character is goes through this.
+    /// The map's document alone moves the character too, so whoever changes
+    /// [`maps`](Self::maps) says so (see [`Change::Document`]).
+    fn heard_on(&self, id: u64, map: Option<&MapState>) -> Option<Heard> {
+        let mut heard = self.heard.get(&id)?.clone();
+        if let Some(held) = self.held_off(id, map) {
+            heard.presence.solar_system_id = Some(held.from.0);
+        }
+        Some(heard)
+    }
+
+    /// The held jump that character `id` waits for on `map`, still shown in
+    /// the system it left. `None` once the new system is on the map, or if a
+    /// new log file has moved the character elsewhere, which settles nothing
+    /// (J2 of #541).
+    fn held_off(&self, id: u64, map: Option<&MapState>) -> Option<HeldJump> {
+        let held = *self.held.get(&id)?;
+        let is_there = self.heard.get(&id)?.presence.solar_system_id == Some(held.to.0);
+        // A signed home may not have reached the document yet: no card then.
+        let is_drawn =
+            |map: &MapState| map.systems.contains_key(&held.to) && map_view::on_view(map, held.to);
+        let is_on_map = map.is_some_and(is_drawn);
+        (is_there && !is_on_map).then_some(held)
+    }
+
     /// Character `id` was online in map `map` at `at`.
     fn saw(&mut self, map: MapId, id: u64, at: Timestamp) {
         let last = self.last_seen.entry((map, id)).or_insert(at);
@@ -401,8 +465,8 @@ impl Model {
     }
 }
 
-/// Those of our characters, `list`, that are switched on for `member`'s map
-/// and whose presence is known and current.
+/// Those of our characters, `list`, that are switched on for `member`'s map,
+/// `map`, and whose presence is known and current.
 ///
 /// That of a character whose login has expired isn't: it is never polled
 /// again, so its last location would read as current for good (#61). One
@@ -411,29 +475,25 @@ pub(super) fn current_presence<'a>(
     list: &'a [polarized_esi::CharacterState],
     model: &'a Model,
     member: &'a Member,
-) -> impl Iterator<
-    Item = (
-        &'a polarized_esi::CharacterState,
-        &'a polarized_esi::Presence,
-    ),
-> {
+    map: Option<&'a MapState>,
+) -> impl Iterator<Item = (&'a polarized_esi::CharacterState, polarized_esi::Presence)> {
     list.iter()
         .filter(|c| member.is_switched_on(c.id))
         .filter(|c| c.status != CharacterStatus::TokenExpired)
-        .filter_map(|c| Some((c, &model.heard.get(&c.id)?.presence)))
+        .filter_map(move |c| Some((c, model.heard_on(c.id, map)?.presence)))
 }
 
-/// Where each of our online characters switched on for `member`'s map
-/// is, by character ID: the ones whose system is known.
+/// Where each of our online characters switched on for `member`'s map,
+/// `map`, is, by character ID: the ones whose system is known.
 pub(super) fn our_systems<'a>(
     model: &'a Model,
     member: &'a Member,
+    map: Option<&'a MapState>,
 ) -> impl Iterator<Item = (u64, SystemId)> + 'a {
-    model
-        .heard
-        .iter()
-        .filter(|(id, heard)| heard.presence.online && member.is_switched_on(**id))
-        .filter_map(|(id, heard)| Some((*id, SystemId(heard.presence.solar_system_id?))))
+    let ours = model.heard.keys().filter(|id| member.is_switched_on(**id));
+    ours.filter_map(move |id| Some((*id, model.heard_on(*id, map)?.presence)))
+        .filter(|(_, presence)| presence.online)
+        .filter_map(|(id, presence)| Some((id, SystemId(presence.solar_system_id?))))
 }
 
 /// Pushes `presence` whenever it differs from the last push, at most once

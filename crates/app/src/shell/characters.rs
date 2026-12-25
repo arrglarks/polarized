@@ -383,6 +383,7 @@ impl<S: Sink> Shell<S> {
         {
             let mut model = self.model();
             model.heard.remove(&id);
+            model.held.remove(&id);
             model.last_jump.remove(&id);
             model.gate_logins.remove(&id);
             model.gate_checks.retain(|(_, c), _| *c != id);

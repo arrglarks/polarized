@@ -50,10 +50,15 @@ impl Timeline {
     /// An installation that reads the logs, and polls ESI, only as time
     /// passes here.
     pub async fn open(&self) -> Shell<Recorder> {
+        self.open_with(OpenOptions::default()).await
+    }
+
+    /// [`open`](Self::open) with `options`, except for the logs.
+    pub async fn open_with(&self, options: OpenOptions) -> Shell<Recorder> {
         let options = OpenOptions {
             eve_logs: vec![self.eve_logs()],
             log_files: self.files.clone(),
-            ..OpenOptions::default()
+            ..options
         };
         let login = sso_login(&self.sso, self.keychain.clone());
         let data = self.dir.path().join("data");
@@ -74,7 +79,12 @@ impl Timeline {
 
     /// The time now.
     pub fn now(&self) -> SystemTime {
-        self.at(self.now.get())
+        self.at(self.secs())
+    }
+
+    /// The seconds since the start.
+    pub fn secs(&self) -> u64 {
+        self.now.get()
     }
 
     /// Logs a character in to Polarized. For ESI it is in space in `system`.

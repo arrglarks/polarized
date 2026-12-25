@@ -17,6 +17,7 @@ mod eve_scout_shared_fetch;
 mod gated_maps;
 mod gated_switches;
 mod gated_sync;
+mod held_jumps;
 mod kill_warnings;
 mod kills;
 mod kills_feed;

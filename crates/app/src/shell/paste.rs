@@ -209,7 +209,7 @@ impl<S: Sink> Shared<S> {
     fn paste_target(&self, model: &Model, member: &Member, state: &MapState) -> Option<SystemId> {
         match model.selected.get(&member.map_id()) {
             Some(Selection::Picked(system)) if !map_view::on_view(state, *system) => None,
-            _ => self.selected(model, member),
+            _ => self.selected(model, member, Some(state)),
         }
     }
 
@@ -236,7 +236,7 @@ impl<S: Sink> Shared<S> {
             let model = self.model();
             let system = self.paste_target(&model, &member, &state);
             if let Some(system) = system
-                && !self.has_character_in(&model, &member, system)
+                && !self.has_character_in(&model, &member, Some(&state), system)
             {
                 drop(model);
                 self.ignore_paste(format!(
