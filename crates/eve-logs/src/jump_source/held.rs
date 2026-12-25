@@ -1,18 +1,12 @@
 //! A held jump: a logged change of system that may have been a respawn, and
 //! how it is settled (section 3 of #541).
 
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
-use polarized_core::{Space, SystemId, classify};
+use polarized_core::SystemId;
 use polarized_esi::CAPSULE_TYPE_IDS;
 
 use super::{JumpSource, Outcome, Settlement};
-
-/// The longest a change is held.
-const LONGEST_HOLD: Duration = Duration::from_secs(30);
-/// The end of a hold in which ESI must have been asked for an answer that
-/// counts then. Without one, ESI is silent.
-const LAST_WORD: Duration = Duration::from_secs(10);
 
 /// The change of system being held. There is at most one: the next logged
 /// change settles it (H6).
@@ -56,33 +50,14 @@ impl JumpSource {
         }
     }
 
-    /// Settles the held jump if it has been held for as long as it may be
-    /// and ESI is silent about it (H4).
-    pub(super) fn settle_by_silence(&mut self, now: SystemTime) -> Option<Outcome> {
-        let held = self.held?;
-        let ends = held.read_at + LONGEST_HOLD;
-        // If ESI contradicts the log, the jump stays held for now (H5).
-        if now < ends || self.esi_contradicts_log(ends - LAST_WORD) {
-            return None;
-        }
-        if held.from_dock {
+    /// Settles the held jump after 30 s in which ESI was silent about it
+    /// (H4).
+    pub(super) fn settle_by_silence(&mut self) -> Option<Outcome> {
+        if self.held?.from_dock {
             self.settle(Settlement::Respawned)
         } else {
             self.settle_as_jump()
         }
-    }
-
-    /// Whether ESI's last answer was asked for at `since` or later and names
-    /// another system than the log.
-    fn esi_contradicts_log(&self, since: SystemTime) -> bool {
-        self.esi.last.is_some_and(|answer| {
-            let system = SystemId(answer.solar_system_id);
-            answer.asked_at >= since
-                && self.log.last != Some(system)
-                // The log says "Unknown" there, which is no disagreement
-                // (J4).
-                && classify(system) != Space::Abyssal
-        })
     }
 
     /// Settles the held jump, if there is one, as a jump.
@@ -92,7 +67,7 @@ impl JumpSource {
     }
 
     /// Settles the held jump, if there is one.
-    fn settle(&mut self, how: Settlement) -> Option<Outcome> {
+    pub(super) fn settle(&mut self, how: Settlement) -> Option<Outcome> {
         let Held { from, to, .. } = self.held.take()?;
         Some(Outcome::Settled { from, to, how })
     }

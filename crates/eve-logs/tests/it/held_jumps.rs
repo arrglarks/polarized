@@ -7,53 +7,17 @@
 
 use polarized_core::SystemId;
 use polarized_esi::LocationAnswer;
-use polarized_eve_logs::{Input, JumpSource, Outcome, Place, Settlement};
+use polarized_eve_logs::{EsiReason, JumpSource, Outcome, Place, Source};
 
-use crate::common::{A, B, C, K, L, arr_in_a, at, docked, in_space, logged, logged_in, ship};
+use crate::common::{
+    A, B, C, K, L, answer, arr_in_a, at, docked, held, in_space, jumped, log, logged, logged_in,
+    ship, wait, was_a_jump, was_a_respawn, was_dropped,
+};
 
 const THERA: SystemId = SystemId(31000005);
 const CAPSULE: u32 = 670;
 const GOLDEN_CAPSULE: u32 = 33328;
 const HERON: u32 = 605;
-
-/// The jump from `from` to `to` at `secs`, never held.
-fn jumped(from: SystemId, to: SystemId, secs: u64) -> Outcome {
-    let at = at(secs);
-    Outcome::Jumped { from, to, at }
-}
-
-/// The outcome that the change from `from` to `to` is held.
-fn held(from: SystemId, to: SystemId) -> Outcome {
-    Outcome::Held { from, to }
-}
-
-/// The outcome that the held change from `from` to `to`, logged at `secs`,
-/// was a jump.
-fn was_a_jump(from: SystemId, to: SystemId, secs: u64) -> Outcome {
-    let how = Settlement::Jumped { at: at(secs) };
-    Outcome::Settled { from, to, how }
-}
-
-/// The outcome that the held change from `from` to `to` was a respawn.
-fn was_a_respawn(from: SystemId, to: SystemId) -> Outcome {
-    let how = Settlement::Respawned;
-    Outcome::Settled { from, to, how }
-}
-
-/// ESI gives `answer` at `secs`.
-fn answer(arr: &mut JumpSource, secs: u64, answer: LocationAnswer) -> Vec<Outcome> {
-    arr.hear(Input::EsiAnswer(answer), at(secs))
-}
-
-/// Arr's log names `system` at `secs`.
-fn log(arr: &mut JumpSource, secs: u64, system: SystemId) -> Vec<Outcome> {
-    arr.hear(logged(secs, Place::System(system)), at(secs))
-}
-
-/// Time passes until `secs`, and nothing is learned.
-fn wait(arr: &mut JumpSource, secs: u64) -> Vec<Outcome> {
-    arr.hear(Input::Tick, at(secs))
-}
 
 /// Arr, whose log named K at 10 s.
 fn arr_held_in_k() -> JumpSource {
@@ -268,14 +232,20 @@ fn an_answer_that_neither_settles_nor_contradicts_is_silence() {
     }
 }
 
-/// H5: ESI says that the character isn't in K. For now the jump stays held:
-/// only an answer that names K or another logged change settles it.
+/// S43 (H5, C2): ESI says that the character isn't in K.
 #[test]
-fn a_change_that_esi_contradicts_is_not_mapped_after_30_s() {
+fn a_change_that_esi_contradicts_for_30_s_is_dropped() {
     let mut arr = arr_held_in_k();
-    answer(&mut arr, 30, in_space(30, A));
-    assert_eq!(wait(&mut arr, 40), vec![]);
-    assert_eq!(wait(&mut arr, 100), vec![]);
+    for secs in [15, 20, 25, 30, 35] {
+        assert_eq!(answer(&mut arr, secs, in_space(secs, A)), vec![]);
+    }
+    assert_eq!(wait(&mut arr, 39), vec![]);
+    assert_eq!((arr.location(), arr.source()), (Some(K), Source::Log));
+
+    assert_eq!(wait(&mut arr, 40), vec![was_dropped(A, K)]);
+    assert_eq!(arr.location(), Some(A));
+    assert_eq!(arr.source(), Source::Esi(EsiReason::Mismatch));
+    assert_eq!(wait(&mut arr, 100), vec![], "once");
 }
 
 /// S45 (H6): whoever goes on by the next hole was there.

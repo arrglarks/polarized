@@ -5,7 +5,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_core::SystemId;
 use polarized_esi::{Jump, LocationAnswer, ShipAnswer};
-use polarized_eve_logs::{Arrival, Input, JumpSource, LineKind, LogNews, Place};
+use polarized_eve_logs::{
+    Arrival, Input, JumpSource, LineKind, LogNews, Outcome, Place, Settlement,
+};
 
 pub const ARR: u64 = 2112625428;
 /// J-space systems.
@@ -92,4 +94,49 @@ fn logged_as(kind: LineKind, secs: u64, place: Place) -> Input {
         at: at(secs),
         kind,
     }))
+}
+
+/// The jump from `from` to `to` at `secs`, never held.
+pub fn jumped(from: SystemId, to: SystemId, secs: u64) -> Outcome {
+    let at = at(secs);
+    Outcome::Jumped { from, to, at }
+}
+
+/// The outcome that the change from `from` to `to` is held.
+pub fn held(from: SystemId, to: SystemId) -> Outcome {
+    Outcome::Held { from, to }
+}
+
+/// The outcome that the held change from `from` to `to`, logged at `secs`,
+/// was a jump.
+pub fn was_a_jump(from: SystemId, to: SystemId, secs: u64) -> Outcome {
+    let how = Settlement::Jumped { at: at(secs) };
+    Outcome::Settled { from, to, how }
+}
+
+/// The outcome that the held change from `from` to `to` was a respawn.
+pub fn was_a_respawn(from: SystemId, to: SystemId) -> Outcome {
+    let how = Settlement::Respawned;
+    Outcome::Settled { from, to, how }
+}
+
+/// ESI gives `answer` at `secs`.
+pub fn answer(arr: &mut JumpSource, secs: u64, answer: LocationAnswer) -> Vec<Outcome> {
+    arr.hear(Input::EsiAnswer(answer), at(secs))
+}
+
+/// Arr's log names `system` at `secs`.
+pub fn log(arr: &mut JumpSource, secs: u64, system: SystemId) -> Vec<Outcome> {
+    arr.hear(logged(secs, Place::System(system)), at(secs))
+}
+
+/// Time passes until `secs`, and nothing is learned.
+pub fn wait(arr: &mut JumpSource, secs: u64) -> Vec<Outcome> {
+    arr.hear(Input::Tick, at(secs))
+}
+
+/// The outcome that ESI contradicted the held change from `from` to `to`.
+pub fn was_dropped(from: SystemId, to: SystemId) -> Outcome {
+    let how = Settlement::Dropped;
+    Outcome::Settled { from, to, how }
 }

@@ -4,11 +4,12 @@
 //! What ESI says and what the character's Local chat log says come in by
 //! ways of their own, [`esi`] and [`log`]. Each keeps what it was told. A
 //! logged change that may be a respawn is between the two: [`held`] has it
-//! and settles it.
+//! and settles it. Which of the two is believed is for [`source`] to say.
 
 mod esi;
 mod held;
 mod log;
+mod source;
 
 use std::time::SystemTime;
 
@@ -35,6 +36,7 @@ pub struct JumpSource {
     esi: Esi,
     log: Log,
     held: Option<Held>,
+    source: Source,
 }
 
 /// Something learned about the character.
@@ -84,9 +86,8 @@ pub enum Settlement {
     Jumped { at: SystemTime },
     /// It was a respawn: nothing is mapped.
     Respawned,
-    /// ESI says that the character isn't there (H5): nothing is mapped. No
-    /// jump source tells this yet: a jump that ESI contradicts stays held
-    /// until #550.
+    /// ESI says that the character isn't there (H5): nothing is mapped, and
+    /// the character is where ESI says.
     Dropped,
 }
 
@@ -98,25 +99,38 @@ pub enum Source {
     Esi(EsiReason),
 }
 
-/// Why ESI is the jump source.
+/// Why ESI is the jump source: one for each reason that is shown (N3 of
+/// #541).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EsiReason {
-    /// The character has no Local chat log on this computer.
+    /// The character has no current Local chat log on this computer: none at
+    /// all, or an old one that ESI doesn't agree with.
     NoLog,
+    /// ESI saw a jump that the log didn't name in time.
+    MissedJump,
+    /// ESI contradicted the log.
+    Mismatch,
+}
+
+impl Default for Source {
+    /// Without a log ESI is the source from the start (C6).
+    fn default() -> Self {
+        Self::Esi(EsiReason::NoLog)
+    }
 }
 
 impl JumpSource {
     /// Takes in what was learned at `now`, and returns what happened, in
     /// order.
     pub fn hear(&mut self, input: Input, now: SystemTime) -> Vec<Outcome> {
-        let limit_reached = self.settle_by_silence(now);
-        let heard = match input {
-            Input::EsiAnswer(answer) => self.esi_answered(answer),
+        let mut outcomes = self.reach_limits(now);
+        outcomes.extend(match input {
+            Input::EsiAnswer(answer) => self.esi_answered(answer, now),
             Input::EsiJump(jump) => self.esi_jumped(jump),
             Input::Log(news) => self.log_told(news, now),
             Input::Tick => Vec::new(),
-        };
-        limit_reached.into_iter().chain(heard).collect()
+        });
+        outcomes
     }
 
     /// Forgets what ESI said about the character, as when its expired login
@@ -128,16 +142,15 @@ impl JumpSource {
 
     /// The system the character is in, once known.
     pub fn location(&self) -> Option<SystemId> {
-        // An answer about a system the log has already left is late (C1).
-        self.log.location.or(self.esi.location())
+        // An answer about a system the log has already left is late (C1), and
+        // one about a system it hasn't named waits for it (C3).
+        (self.log.location)
+            .or(self.esi.before_undecided())
+            .or(self.esi.location())
     }
 
     /// What its jumps are currently taken from.
     pub fn source(&self) -> Source {
-        if self.log.is_source {
-            Source::Log
-        } else {
-            Source::Esi(EsiReason::NoLog)
-        }
+        self.source
     }
 }
