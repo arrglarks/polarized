@@ -376,11 +376,12 @@ impl<S: Sink> Shell<S> {
         })?;
         let chosen = pending.choose(choice, &member.state().await?)?;
         let removed = chosen.confirm(&member).await?.map_err(cannot_remove)?;
+        let state = member.state().await?;
         let mut model = self.model();
         if model.removals.get(&id) == Some(&pending) {
             model.removals.remove(&id);
         }
-        if let Some(selected) = self.shared.selected(&model, &member)
+        if let Some(selected) = self.shared.selected(&model, &member, Some(&state))
             && removed.marked_system(selected)
         {
             model.selected.insert(id, Selection::Cleared);

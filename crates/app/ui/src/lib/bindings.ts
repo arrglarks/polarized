@@ -1764,7 +1764,11 @@ export type PresenceEntry = {
 	ours: boolean,
 	/**  Logged in to the game. */
 	online: boolean,
-	/**  The system it was last seen in, `null` if not known yet or hidden. */
+	/**
+	 *  The system it was last seen in, `null` if not known yet or hidden.
+	 *  While one of ours has a held jump to a system that isn't on the map,
+	 *  the system it jumped from.
+	 */
 	system_id: number | null,
 	/**  The system's name, for a character listed off the map. */
 	system_name: string | null,

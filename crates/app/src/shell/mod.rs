@@ -269,8 +269,12 @@ struct Model {
     /// [`topic::MapView::picks`].
     picks: u32,
     /// What each of our characters was last seen doing: from ESI, and in
-    /// the system its jump source gives.
+    /// the system its jump source gives. A map may show it elsewhere: read
+    /// it through [`Model::heard_on`].
     heard: BTreeMap<u64, Heard>,
+    /// The held jump of each character that has one, from when it was read
+    /// until it is settled. In memory only (H7 of #541).
+    held: BTreeMap<u64, HeldJump>,
     /// When each character last jumped or respawned, as a count of those
     /// seen: higher is more recent.
     last_jump: BTreeMap<u64, u64>,
@@ -376,10 +380,18 @@ enum Selection {
 }
 
 /// A character's presence and when it last changed.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Heard {
     presence: polarized_esi::Presence,
     at: SystemTime,
+}
+
+/// A character's change of system that may have been a respawn, not settled
+/// yet.
+#[derive(Debug, Clone, Copy)]
+struct HeldJump {
+    from: SystemId,
+    to: SystemId,
 }
 
 /// An offer to remove the signatures a scan didn't contain. It lasts until
@@ -449,6 +461,7 @@ impl Model {
             selected,
             picks: _,
             heard: _,
+            held: _,
             last_jump: _,
             jumps_seen: _,
             maps,
@@ -909,9 +922,11 @@ impl<S: Sink> Shared<S> {
             .filter(|((map, _), _)| *map == id)
             .map(|((_, system), offer)| (*system, offer.sig_ids.clone()))
             .collect();
-        let selected = self.selected(&model, &member);
-        let followed = self.followed_character(&model, &member);
-        let present = presence::present(&self.presence_characters(&model, &member));
+        // From the map as just read, so that a system and who is in it are
+        // always in the same push.
+        let selected = self.selected(&model, &member, Some(&state));
+        let followed = self.followed_character(&model, &member, Some(&state));
+        let present = presence::present(&self.presence_characters(&model, &member, Some(&state)));
         let (mut view, dead_ends) =
             map_view::build(id, &state, selected, followed, &offers, &present);
         model.folding = Some(Folding::new(id, dead_ends, &present));
