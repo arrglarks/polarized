@@ -14,7 +14,7 @@
 //!   `ui/src/lib/bindings.ts`. Regenerate it after changing any of them:
 //!
 //!   ```sh
-//!   POLARIZED_UPDATE_BINDINGS=1 cargo test -p polarized-app --test bindings
+//!   POLARIZED_UPDATE_BINDINGS=1 cargo test -p polarized-app --test it bindings::
 //!   ```
 //!
 //!   Without the variable that test fails when the committed file is stale.

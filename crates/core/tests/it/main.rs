@@ -1,0 +1,22 @@
+//! The crate's integration tests, in one binary: see `docs/agents/testing.md`.
+
+mod access_policy;
+mod acl;
+mod cascade;
+mod conflict;
+mod eve_scout;
+mod eve_scout_readd;
+mod eve_scout_retirement;
+mod eve_scout_switch;
+mod home_list;
+mod jump;
+mod jumps;
+mod map_document;
+mod map_roles;
+mod readded_signature;
+mod repoint;
+mod report_undo;
+mod role_snapshots;
+mod roster;
+mod snapshot_bytes;
+mod switch_founding;

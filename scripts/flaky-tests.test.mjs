@@ -57,5 +57,6 @@ test("says whether an issue covers the test, and whether it failed since", () =>
   assert.equal(tracked("a_test", "2026-12-09T00:00:00Z", issues), "#1 closed");
   assert.equal(tracked("a_test", "2026-12-11T00:00:00Z", issues), "#1 closed, FAILED SINCE");
   assert.equal(tracked("b_test", "2026-12-11T00:00:00Z", issues), "#2 open");
+  assert.equal(tracked("kills::b_test", "2026-12-11T00:00:00Z", issues), "#2 open");
   assert.equal(tracked("c_test", "2026-12-11T00:00:00Z", issues), "NO ISSUE");
 });

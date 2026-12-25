@@ -14,11 +14,15 @@ A test passes or fails by what the code does, on a machine of any speed. Each ru
 
 `PATIENCE` and other timeouts only bound a failure. When a wait times out, find what it was waiting for before raising the limit.
 
+## Where an integration test goes
+
+In `crates/<crate>/tests/it/`, one module per file, listed in `main.rs`. That makes one binary per crate: every file directly in `tests/` is linked on its own, and cargo runs the binaries one after another. A test that changes its whole process (umask, environment, working directory) gets its own file in `tests/`, as `crates/headless/tests/permissions.rs` does. A crate with a single test file needs no `it/`.
+
 ## Before you open the PR
 
 Run each waiting test you added or changed 20 times:
 
-- Rust: `scripts/repeat-test.sh -p <crate> --test <file> <test name>`
+- Rust: `scripts/repeat-test.sh -p <crate> --test it <file>::<test name>`
 - End-to-end: `scripts/e2e-linux.sh --repeat 20 '<test name>'`
 
 Done when all 20 pass. Say so in the PR.
