@@ -7,6 +7,7 @@
 //! gets out (V1).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,7 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::jump_source::FLAPPING;
 use crate::log_reader::{ChatLog, Session};
 use crate::{
-    FileStatus, Input, JumpSource, LineKind, LogFiles, LogNews, LogReader, Outcome, Place,
+    Disk, FileStatus, Input, JumpSource, LineKind, LogFiles, LogNews, LogReader, Outcome, Place,
     Settlement,
 };
 
@@ -55,6 +56,21 @@ impl fmt::Display for Counts {
         }
         Ok(())
     }
+}
+
+/// What `replay-logs` does with `args`, the arguments it is given. An error
+/// is what to tell the user, and names nothing from the arguments or the
+/// logs.
+pub fn run(args: &[OsString]) -> Result<Counts, &'static str> {
+    let [folder] = args else {
+        return Err("usage: replay-logs <EVE's logs folder>");
+    };
+    // Only the kind: whatever else an error says may name the folder.
+    replay(Path::new(folder), Arc::new(Disk)).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => "error: there is no Chatlogs folder in that folder",
+        io::ErrorKind::PermissionDenied => "error: no permission to read that folder",
+        _ => "error: that folder can't be read",
+    })
 }
 
 /// Replays the logs in `logs`, an EVE `logs` folder, which is read through

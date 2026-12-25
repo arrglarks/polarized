@@ -11,33 +11,19 @@
 //! system, message or path (#558). The README says what each count means.
 
 use std::env;
-use std::io;
-use std::path::Path;
 use std::process::ExitCode;
-use std::sync::Arc;
 
-use polarized_eve_logs::Disk;
-use polarized_eve_logs::replay::replay;
+use polarized_eve_logs::replay::run;
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let [folder] = &args[..] else {
-        eprintln!("usage: replay-logs <EVE's logs folder>");
-        return ExitCode::FAILURE;
-    };
-    match replay(Path::new(folder), Arc::new(Disk)) {
+    match run(&args) {
         Ok(counts) => {
             print!("{counts}");
             ExitCode::SUCCESS
         }
-        Err(error) => {
-            // Only the kind: whatever else an error says may name the folder.
-            let why = match error.kind() {
-                io::ErrorKind::NotFound => "there is no Chatlogs folder in that folder",
-                io::ErrorKind::PermissionDenied => "no permission to read that folder",
-                _ => "that folder can't be read",
-            };
-            eprintln!("error: {why}");
+        Err(message) => {
+            eprintln!("{message}");
             ExitCode::FAILURE
         }
     }

@@ -3,12 +3,11 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_eve_logs::fake::{FakeFiles, FakeLog};
-use polarized_eve_logs::replay::{Counts, replay};
+use polarized_eve_logs::replay::{Counts, replay, run};
 
 use crate::common::ARR;
 
@@ -17,13 +16,6 @@ const BEE: u64 = 2112625429;
 /// 2026-08-27 19:25:20 UTC, and `secs` later.
 fn at(secs: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_787_858_720 + secs)
-}
-
-/// Runs the tool as a developer does, on `args`.
-fn replay_logs(args: &[&Path]) -> Output {
-    (Command::new(env!("CARGO_BIN_EXE_replay-logs")).args(args))
-        .output()
-        .expect("the tool runs")
 }
 
 /// Every file in `logs` with its content and when it was last written.
@@ -76,10 +68,10 @@ fn a_whole_folder_gives_only_counts() {
     bee.arrive(at(6100), "Jita"); // jump 6, held when the log ends
     let before = files_in(logs.path());
 
-    let output = replay_logs(&[logs.path()]);
+    let counts = run(&[logs.path().into()]).unwrap();
 
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
+        counts.to_string(),
         "\
 Local logs replayed:         4
 Jumps:                       6
@@ -89,8 +81,6 @@ Changes less than 5 s apart: 1
 Files that can't be read:    0
 "
     );
-    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
-    assert!(output.status.success());
     assert_eq!(files_in(logs.path()), before, "nothing is changed");
 }
 
@@ -176,21 +166,10 @@ fn errors_name_nothing() {
     let logs = tempfile::tempdir().unwrap();
     let home = logs.path().join("Zed Zapper");
     fs::create_dir(&home).unwrap();
-    let home = home.as_path();
-    for (args, told) in [
-        (
-            &[home][..],
-            "error: there is no Chatlogs folder in that folder\n",
-        ),
-        (
-            &[home, home][..],
-            "usage: replay-logs <EVE's logs folder>\n",
-        ),
-        (&[][..], "usage: replay-logs <EVE's logs folder>\n"),
-    ] {
-        let output = replay_logs(args);
-        assert!(!output.status.success());
-        assert_eq!(String::from_utf8(output.stderr).unwrap(), told);
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), "");
-    }
+    let usage = "usage: replay-logs <EVE's logs folder>";
+
+    let told = "error: there is no Chatlogs folder in that folder";
+    assert_eq!(run(&[home.clone().into()]), Err(told));
+    assert_eq!(run(&[home.clone().into(), home.into()]), Err(usage));
+    assert_eq!(run(&[]), Err(usage));
 }
