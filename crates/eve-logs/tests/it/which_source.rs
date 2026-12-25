@@ -436,6 +436,27 @@ fn a_flapping_log_never_gets_its_held_jump_mapped() {
     assert_eq!(arr.location(), Some(A));
 }
 
+/// S60 with C7: also if the log has become the source again by then, as it
+/// names A once more.
+#[test]
+fn a_log_that_recovers_from_flapping_does_not_get_its_held_jump_mapped() {
+    let mut arr = arr_in_a();
+    log(&mut arr, 10, K);
+    log(&mut arr, 12, A);
+    esi_says(&mut arr, 15, A);
+    assert_eq!(log(&mut arr, 20, A), vec![]);
+    assert_eq!(arr.source(), Source::Log);
+
+    esi_says(&mut arr, 35, A);
+    assert_eq!(wait(&mut arr, 39), vec![]);
+    assert_eq!(wait(&mut arr, 40), vec![was_dropped(A, K)]);
+    assert_eq!((arr.location(), arr.source()), (Some(A), Source::Log));
+
+    // Nobody has told of a jump to K, so a real one counts.
+    assert_eq!(esi_sees(&mut arr, 45, A, K), vec![]);
+    assert_eq!(wait(&mut arr, 55), vec![jumped(A, K, 45)]);
+}
+
 /// C4, C8: as S60, but the held jump was the real one.
 #[test]
 fn esi_settles_the_held_jump_of_a_flapping_log() {
@@ -583,15 +604,26 @@ fn a_log_is_the_source_again_after_30_s_while_esi_is_silent() {
     assert_eq!(log(&mut arr, 140, C), vec![jumped(B, C, 140)]);
 }
 
-/// C7: ESI isn't silent, and names another system.
+/// C2, C7: ESI isn't silent if it was asked in the last 10 s of the 30, and
+/// if it was asked before that, it is.
 #[test]
-fn a_log_that_esi_contradicts_does_not_become_the_source() {
-    let mut arr = arr_by_esi_in_a();
-    log(&mut arr, 100, B);
-    esi_says(&mut arr, 120, A);
-    wait(&mut arr, 130);
-    wait(&mut arr, 200);
-    assert_eq!(arr.source(), Source::Esi(EsiReason::Unreadable));
+fn only_the_last_10_s_tell_whether_esi_is_silent() {
+    for (asked, is_silent) in [(119, true), (120, false)] {
+        // C7: ESI names another system than the new line.
+        let mut arr = arr_by_esi_in_a();
+        log(&mut arr, 100, B);
+        esi_says(&mut arr, asked, A);
+        wait(&mut arr, 130);
+        wait(&mut arr, 200);
+        assert_eq!(arr.source() == Source::Log, is_silent);
+
+        // C2.
+        let mut arr = arr_in_a();
+        log(&mut arr, 100, B);
+        esi_says(&mut arr, asked, A);
+        wait(&mut arr, 130);
+        assert_eq!(arr.source() == Source::Log, is_silent);
+    }
 }
 
 /// S66 (C7, J2): the client was started again.

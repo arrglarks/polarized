@@ -3,7 +3,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use polarized_core::{Space, classify};
+use polarized_core::{Space, SystemId, classify};
 
 use super::log::{NewLine, StepKind};
 use super::{EsiReason, JumpSource, Outcome, Settlement, Source};
@@ -48,46 +48,58 @@ impl JumpSource {
         outcomes
     }
 
-    /// 30 s after a logged change or a starting point: if ESI contradicts
-    /// it, the character is where ESI says (C2), and a held jump is dropped
-    /// (H5). If ESI is silent, a held jump is settled without it (H4).
+    /// Ends what ESI and the log have disagreed about for 30 s. If ESI
+    /// contradicts a held jump, that is dropped (H5), and if it is silent,
+    /// the jump is settled without it (H4). If ESI contradicts the log's last
+    /// change or starting point, the character is where ESI says (C2).
     fn end_disagreement(&mut self, now: SystemTime) -> Vec<Outcome> {
-        let held = self.held.map(|held| held.read_at);
-        let Some(since) = held.or(self.log.since) else {
-            return Vec::new();
+        let mut outcomes = Vec::new();
+        // While ESI is the source, all that counts is what the log named
+        // before, as long as ESI may still be behind that.
+        let mut logged = match self.source {
+            Source::Log => self.log.last.zip(self.log.since),
+            Source::Esi(_) => self.log.last_ahead().zip(self.log.since),
         };
-        let ends = since + LONGEST_DISAGREEMENT;
-        // A system that the log hasn't named has a limit of its own (C3).
-        let is_undecided = held.is_none() && self.esi.undecided().is_some();
-        if now < ends || is_undecided {
-            return Vec::new();
+        if let Some(held) = self.held {
+            if now < held.read_at + LONGEST_DISAGREEMENT {
+                return outcomes;
+            }
+            if !self.esi_contradicts(held.to, held.read_at) {
+                outcomes.extend(self.settle_by_silence());
+                return outcomes;
+            }
+            outcomes.extend(self.settle(Settlement::Dropped));
+            // If ESI gets there after all, that is news.
+            self.log.ahead.clear();
+            // C2 applies with it, even if a new file has started since.
+            logged = logged.map(|(system, _)| (system, held.read_at));
+        } else if self.esi.undecided().is_some() {
+            // The log still has time to name where ESI has seen it (C3).
+            return outcomes;
         }
-        if !self.esi_contradicts_log(ends - LAST_WORD) {
-            return self.settle_by_silence().into_iter().collect();
-        }
-        self.log.ahead.clear();
-        self.log.location = None;
-        let mut outcomes = Vec::from_iter(self.settle(Settlement::Dropped));
-        if self.source == Source::Log {
-            outcomes.extend(self.take_over(self.doubts(EsiReason::Mismatch)));
+        if let Some((system, since)) = logged
+            && now >= since + LONGEST_DISAGREEMENT
+            && self.esi_contradicts(system, since)
+        {
+            self.log.ahead.clear();
+            self.log.location = None;
+            if self.source == Source::Log {
+                outcomes.extend(self.take_over(self.doubts(EsiReason::Mismatch)));
+            }
         }
         outcomes
     }
 
-    /// Whether ESI's last answer was asked for at `since` or later and names
-    /// another system than the log. If ESI is the source, that is the last
-    /// one the log named before, if ESI hasn't got there yet.
-    fn esi_contradicts_log(&self, since: SystemTime) -> bool {
-        let logged = match self.source {
-            Source::Log => self.log.last,
-            Source::Esi(_) => (self.held.map(|held| held.to)).or(self.log.last_ahead()),
-        };
-        let (Some(esi), Some(logged)) = (self.esi.location(), logged) else {
-            return false;
-        };
-        // The log says "Unknown" in Abyssal deadspace, which is no
-        // disagreement (J4).
-        esi != logged && classify(esi) != Space::Abyssal && self.esi_answered_since(since)
+    /// Whether ESI contradicts the log, which was read at `since` to name
+    /// `system`: asked in the last 10 s of the 30 since then, or later, it
+    /// names another one.
+    fn esi_contradicts(&self, system: SystemId, since: SystemTime) -> bool {
+        self.esi_answered_since(since + LONGEST_DISAGREEMENT - LAST_WORD)
+            && self.esi.location().is_some_and(|esi| {
+                // The log says "Unknown" in Abyssal deadspace, which is no
+                // disagreement (J4).
+                esi != system && classify(esi) != Space::Abyssal
+            })
     }
 
     /// Whether ESI has given an answer it was asked for at `since` or later.

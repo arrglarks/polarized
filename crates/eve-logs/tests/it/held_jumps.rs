@@ -317,16 +317,26 @@ fn a_new_file_does_not_settle_a_held_change() {
     assert_eq!(heard, vec![was_a_jump(A, K, 10)]);
 }
 
-/// J2, H3: the new file starts elsewhere, so ESI's answer about K is late.
+/// J2, H3 to H5: the new file starts elsewhere, so ESI's answer about K is
+/// late. After 30 s it counts whether ESI names yet another system than K.
 #[test]
 fn a_new_file_that_starts_elsewhere_leaves_the_held_change_to_time() {
-    let mut arr = arr_held_in_k();
-    assert_eq!(arr.hear(logged_in(20, Place::System(B)), at(20)), vec![]);
-    assert_eq!(arr.location(), Some(B));
+    for esi_answers in [true, false] {
+        let mut arr = arr_held_in_k();
+        assert_eq!(arr.hear(logged_in(20, Place::System(B)), at(20)), vec![]);
+        assert_eq!(arr.location(), Some(B));
 
-    assert_eq!(answer(&mut arr, 25, in_space(25, K)), vec![]);
-    assert_eq!(answer(&mut arr, 35, in_space(35, B)), vec![]);
-    assert_eq!(wait(&mut arr, 40), vec![was_a_jump(A, K, 10)]);
+        assert_eq!(answer(&mut arr, 25, in_space(25, K)), vec![]);
+        let settled = if esi_answers {
+            assert_eq!(answer(&mut arr, 35, in_space(35, B)), vec![]);
+            was_dropped(A, K)
+        } else {
+            was_a_jump(A, K, 10)
+        };
+        assert_eq!(wait(&mut arr, 39), vec![]);
+        assert_eq!(wait(&mut arr, 40), vec![settled]);
+        assert_eq!((arr.location(), arr.source()), (Some(B), Source::Log));
+    }
 }
 
 /// H7: ESI's answers come too late to change anything.
