@@ -3,12 +3,13 @@ name: Release
 # Builds the bundles for x86_64 Linux (.AppImage, .deb, .rpm), Apple Silicon
 # macOS (.dmg) and x86_64 Windows (NSIS .exe), and polarized-headless tarballs
 # for x86_64 and aarch64 Linux, and attaches them all to a draft GitHub
-# Release for the tag. A human publishes the draft.
+# Release for the tag, once CI has passed on all three platforms. A human
+# publishes the draft.
 #
 # Pushing a tag v<version> runs it; the version must equal
 # workspace.package.version in Cargo.toml. It can also be run by hand
 # (`gh workflow run Release --ref <ref>`): on a tag it does the same, and on
-# a branch it skips the version check and the release, and only uploads the
+# a branch it skips the version check, CI and the release, and only uploads the
 # bundles as workflow artifacts, one per platform. GitHub only offers manual
 # runs once this file is on the default branch; before that, push a throwaway
 # tag to test it, then delete the draft release and the tag.
@@ -52,6 +53,15 @@ jobs:
         run: |
           version=$(scripts/release-version.sh "$TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # The full CI, with the macOS and Windows checks that PRs and main skip.
+  ci:
+    name: CI
+    needs: version
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
 
   build:
     name: ${{ matrix.name }}
@@ -182,11 +192,11 @@ jobs:
           "$bin" --version
           test "$("$bin" --version)" = "polarized-headless $VERSION"
 
-  # The only job that touches the release, and only once every build
-  # (headless too) has succeeded, so a failed build can't leave a partial draft.
+  # The only job that touches the release, and only once CI and every build
+  # (headless too) have succeeded, so a failure can't leave a partial draft.
   release:
     name: Draft release
-    needs: [version, build, headless]
+    needs: [version, ci, build, headless]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     # To create the release and upload its assets.

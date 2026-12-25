@@ -7,6 +7,8 @@ on:
   # Run by hand (Actions tab, or `gh workflow run CI --ref <branch>`) for a
   # full cross-platform check on a PR that touches platform-specific code.
   workflow_dispatch:
+  # release.yml runs it on a release's tag, on all three platforms.
+  workflow_call:
 
 permissions:
   contents: read
@@ -24,14 +26,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # PRs check Linux only; Windows also runs on pushes to main, and
-        # macOS only on manual runs. They cover the per-OS keychain stores,
-        # the non-Unix fsutil/app branches, and the native Tauri builds.
-        # GitHub's hosted macOS arm64 runners are often too busy to take the
-        # job, which it then cancels unrun after 15 minutes and leaves main
-        # red: run CI by hand to check macOS. #427 moves it to a runner of
-        # our own.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || github.event_name == 'push' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        # PRs and pushes to main check Linux only. macOS and Windows run on
+        # manual runs and for release tags. They cover the per-OS keychain
+        # stores, the non-Unix fsutil/app branches, and the native Tauri
+        # builds.
+        os: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Tauri's system libraries
