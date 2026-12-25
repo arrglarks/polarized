@@ -4941,6 +4941,7 @@ dependencies = [
  "keyring-core",
  "libc",
  "opener",
+ "polarized-core",
  "polarized-esi",
  "reqwest",
  "secret-service",

@@ -169,7 +169,7 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `sde-import` | M1 | Developer tool that regenerates `sde`'s bundled data. Not shipped. | `sde` |
 | `store` | M1 | Plain-file storage under a data directory (ADR 0005). | `core` |
 | `runtime` | M1 | An `Installation` with one `Member` actor per map (ADR 0007). | `core`, `store`, `net` |
-| `esi` | M1 | SSO, tokens, location polling. | — |
+| `esi` | M1 | SSO, tokens, location polling. | `core` |
 | `gate` | M3 | The runtime's gate services over ESI and EVE SSO (ADR 0014), shared by `app` and `headless`. | `runtime`, `esi` |
 | `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `zkillboard`, `releases`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
