@@ -162,14 +162,14 @@ impl<S: Sink> Shared<S> {
             }
             Change::Shown(map) => self.wake_view_of(model, map),
             Change::Document(map, reread) => self.document_changed(model, map, reread),
-            // A home is drawn whether or not anything leads to it, so which
-            // systems the view draws may have changed. The view itself
-            // follows `Change::Roles`.
             Change::Kills(map) => {
                 if model.active == Some(map) {
                     self.wakes.kills.notify_one();
                 }
             }
+            // A home is drawn whether or not anything leads to it, so which
+            // systems the view draws may have changed. The view itself
+            // follows `Change::Roles`.
             Change::SignedHomes(map) => {
                 self.held_jumps_may_show(model);
                 if model.active == Some(map) {
