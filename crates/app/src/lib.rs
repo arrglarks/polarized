@@ -22,8 +22,8 @@
 //! `app` depends on `runtime` for everything about maps, never directly on
 //! `store` or `core`'s storage, on `sde` for static data, which it resolves
 //! into the topics (`map_view.rs`) so the UI holds none, on `esi` for
-//! characters, on `eve-logs` for what counts as their jumps, on `eve-scout`
-//! for EVE-Scout's feed, on `zkillboard` for zKillboard's, and on `releases`
+//! characters, on `eve-logs` to read their Local chat logs and for what counts
+//! as their jumps, on `eve-scout` for EVE-Scout's feed, on `zkillboard` for zKillboard's, and on `releases`
 //! for the check for new versions.
 //!
 //! # EVE SSO client ID
@@ -58,7 +58,7 @@ pub use error::{CommandError, ErrorKind};
 pub use polarized_gate::EsiAffiliations;
 pub use polarized_net_arti::TorStatus;
 pub use shell::{
-    ALERT_WINDOW, COMBINE_WINDOW, INVITE_TIMEOUT, Login, Network, OpenOptions, POLL_TICK,
+    ALERT_WINDOW, COMBINE_WINDOW, INVITE_TIMEOUT, LOG_TICK, Login, Network, OpenOptions, POLL_TICK,
     PRESENCE_INTERVAL, Shell, Sink, UiEvent,
 };
 
@@ -197,6 +197,8 @@ struct Setup {
     releases: polarized_releases::ReleasesConfig,
     /// Where zKillboard's feed is.
     zkillboard: polarized_zkillboard::ZkillboardConfig,
+    /// EVE's `logs` folders.
+    eve_logs: Vec<PathBuf>,
     /// Whether kill warnings make a sound and send desktop notifications.
     alerts: bool,
 }
@@ -214,6 +216,8 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         eve_scout: polarized_eve_scout::EveScoutConfig::eve_scout(),
         releases: polarized_releases::ReleasesConfig::github(),
         zkillboard: polarized_zkillboard::ZkillboardConfig::zkillboard(),
+        // None until ESI takes over from a log that goes wrong (#541).
+        eve_logs: Vec::new(),
         alerts: true,
     })
 }
@@ -237,6 +241,7 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         eve_scout: e2e::eve_scout(),
         releases: overrides.releases(),
         zkillboard: overrides.zkillboard(),
+        eve_logs: overrides.eve_logs.into_iter().collect(),
         alerts: overrides.alerts,
     })
 }
@@ -310,6 +315,7 @@ pub fn run() {
                     eve_scout,
                     releases,
                     zkillboard,
+                    eve_logs,
                     alerts,
                 } = setup(os_data_dir).await?;
                 let options = OpenOptions {
@@ -318,6 +324,7 @@ pub fn run() {
                     eve_scout,
                     releases,
                     zkillboard: Some(zkillboard),
+                    eve_logs,
                     ..OpenOptions::default()
                 };
                 let shell = Shell::open_with(data_dir, handle, login, options).await?;
@@ -332,9 +339,10 @@ pub fn run() {
             quit_on_signal(app.handle().clone());
             // Watch the clipboard for scanner pastes, fetch EVE-Scout's
             // and zKillboard's feeds, alert the user to kill warnings and
-            // check for new versions. Find out which logins still work,
-            // without holding up the window, then start polling ESI for the
-            // characters' locations.
+            // check for new versions. Read the characters' Local chat logs,
+            // which needs no answer from EVE's servers. Find out which logins
+            // still work, without holding up the window, then start polling
+            // ESI for the characters' locations.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let shell = handle.state::<Shell<tauri::AppHandle>>();
@@ -345,6 +353,7 @@ pub fn run() {
                 shell.start_kills();
                 shell.start_update_checks();
                 shell.watch_clipboard(SystemClipboard::default());
+                shell.start_reading_logs();
                 shell.check_characters().await;
                 shell.start_polling();
             });

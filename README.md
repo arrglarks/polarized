@@ -174,7 +174,7 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `eve-logs`, `zkillboard`, `releases`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
 | `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `zkillboard`, `releases`, `esi` |
-| `eve-logs` | M3 | The jump source: decides which of a character's changes of system are jumps. Used by `app` only. | `core`, `esi` |
+| `eve-logs` | M3 | Reads characters' Local chat logs, and decides from them and ESI which changes of system are jumps. Used by `app` only. | `core`, `esi`, `sde` |
 | `zkillboard` | M3 | Reading the kills in zKillboard's feed, within its limits, shared by `app` and `headless`. | `core`, `esi`, `runtime` |
 | `releases` | M3 | The check for new versions on GitHub, shared by `app` and `headless`. | `esi` |
 

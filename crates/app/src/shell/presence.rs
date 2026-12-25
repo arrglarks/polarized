@@ -41,16 +41,27 @@ impl<S: Sink> Shared<S> {
     /// make of it.
     pub(super) async fn poll(&self, at: SystemTime) {
         let polled = self.poller.poll(&self.characters, at).await;
-        let mut sources = self.jump_sources.lock().await;
-        let mut outcomes = Vec::new();
         let answers = (polled.answers.into_iter()).map(|a| (a.character_id, Input::EsiAnswer(a)));
         let jumps = (polled.jumps.into_iter()).map(|j| (j.character_id, Input::EsiJump(j)));
-        for (id, input) in answers.chain(jumps) {
+        self.tell(answers.chain(jumps), polled.changed, at).await;
+    }
+
+    /// Tells the characters' jump sources what was learned about them at
+    /// `at`, by character ID and in order, and applies what they make of it.
+    /// `statuses` says whether a character's status may have changed too.
+    pub(super) async fn tell(
+        &self,
+        learned: impl IntoIterator<Item = (u64, Input)>,
+        statuses: bool,
+        at: SystemTime,
+    ) {
+        let mut sources = self.jump_sources.lock().await;
+        let mut outcomes = Vec::new();
+        for (id, input) in learned {
             let heard = sources.entry(id).or_default().hear(input, at);
             outcomes.extend(heard.into_iter().map(|outcome| (id, outcome)));
         }
-        self.apply(&mut sources, &outcomes, polled.changed, at)
-            .await;
+        self.apply(&mut sources, &outcomes, statuses, at).await;
     }
 
     /// Applies what became of our characters: records each jump in every

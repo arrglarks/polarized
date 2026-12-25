@@ -73,7 +73,8 @@ pub(super) enum Change {
     /// map's policy or had its presence shown set, or a login got further
     /// or failed. Who is logged in and switched on stays the same.
     CharacterDetails,
-    /// Our characters were polled, or their logins checked at start-up.
+    /// Our characters were polled, their Local chat logs told something, or
+    /// their logins were checked at start-up.
     Polled {
         /// A character's status changed, or may have.
         statuses: bool,

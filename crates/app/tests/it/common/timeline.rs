@@ -1,0 +1,107 @@
+//! Plays what the EVE client and ESI tell about characters on one clock, a
+//! second at a time.
+//!
+//! A test says what happens now (a line in a log with [`Timeline::log`], an
+//! answer of ESI with [`Timeline::sso`]) and then lets time pass with
+//! [`Timeline::run_to`], which has the shell read the logs and poll ESI at
+//! every second on the way.
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use polarized_app::{OpenOptions, Shell};
+use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
+use polarized_eve_logs::fake::FakeLog;
+
+use super::{Recorder, sso_login};
+
+pub struct Timeline {
+    pub sso: FakeSso,
+    keychain: Arc<MemoryKeychain>,
+    dir: tempfile::TempDir,
+    /// The time it starts at: now, in whole seconds as the client writes
+    /// them.
+    start: SystemTime,
+    /// The seconds since then.
+    now: Cell<u64>,
+    /// The log each character's client writes to, if one was started.
+    logs: RefCell<BTreeMap<u64, FakeLog>>,
+}
+
+impl Timeline {
+    pub async fn new() -> Self {
+        let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        Self {
+            sso: FakeSso::start().await,
+            keychain: Arc::new(MemoryKeychain::default()),
+            dir: tempfile::tempdir().unwrap(),
+            start: UNIX_EPOCH + Duration::from_secs(since_epoch.as_secs()),
+            now: Cell::new(0),
+            logs: RefCell::default(),
+        }
+    }
+
+    /// An installation that reads the logs, and polls ESI, only as time
+    /// passes here.
+    pub async fn open(&self) -> Shell<Recorder> {
+        let options = OpenOptions {
+            eve_logs: vec![self.eve_logs()],
+            ..OpenOptions::default()
+        };
+        let login = sso_login(&self.sso, self.keychain.clone());
+        let data = self.dir.path().join("data");
+        Shell::open_with(data, Recorder::default(), login, options)
+            .await
+            .unwrap()
+    }
+
+    /// EVE's `logs` folder.
+    fn eve_logs(&self) -> PathBuf {
+        self.dir.path().join("logs")
+    }
+
+    /// The time `secs` after the start.
+    pub fn at(&self, secs: u64) -> SystemTime {
+        self.start + Duration::from_secs(secs)
+    }
+
+    /// The time now.
+    pub fn now(&self) -> SystemTime {
+        self.at(self.now.get())
+    }
+
+    /// Logs a character in to Polarized. For ESI it is in space in `system`.
+    pub async fn log_in(&self, shell: &Shell<Recorder>, id: u64, name: &str, system: u32) {
+        self.sso.set_character(id, FakeCharacter::in_space(system));
+        self.sso.will_log_in(id, name);
+        shell.login_character().await.unwrap();
+    }
+
+    /// The character's client starts a Local chat log now, as at each login
+    /// to EVE. It says nothing yet.
+    pub fn start_log(&self, id: u64) {
+        let log = FakeLog::start(&self.eve_logs(), id, "Somebody", self.now());
+        self.logs.borrow_mut().insert(id, log);
+    }
+
+    /// The character's log names `system` now.
+    pub fn log(&self, id: u64, system: &str) {
+        self.logs.borrow()[&id].arrive(self.now(), system);
+    }
+
+    /// Lets time pass until `secs` after the start. The shell reads the logs
+    /// and polls ESI now and at every second up to then.
+    pub async fn run_to(&self, shell: &Shell<Recorder>, secs: u64) {
+        loop {
+            shell.read_logs_at(self.now()).await;
+            shell.poll_characters_at(self.now()).await;
+            if self.now.get() >= secs {
+                break;
+            }
+            self.now.set(self.now.get() + 1);
+        }
+    }
+}

@@ -24,6 +24,7 @@ mod kills_off;
 mod kills_one_reader;
 mod kills_shared;
 mod kills_wrong_clock;
+mod logged_jumps;
 mod map_view;
 mod ownership;
 mod paste_removal;

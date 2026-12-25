@@ -314,9 +314,14 @@ impl<S: Sink> Shell<S> {
             .collect();
         let logged_in = self.shared.characters.login().await?;
         if expired.contains(&logged_in.id) {
-            // Where it was before its login expired is out of date: it
-            // isn't shown or shared again until it is polled (#61).
-            self.shared.jump_sources.lock().await.remove(&logged_in.id);
+            // Where ESI saw it before its login expired is out of date: it
+            // isn't shown or shared again until it is polled (#61). Its
+            // Local chat log was read all along.
+            let mut sources = self.shared.jump_sources.lock().await;
+            if let Some(source) = sources.get_mut(&logged_in.id) {
+                source.forget_esi();
+            }
+            drop(sources);
             self.shared.poller.forget(logged_in.id).await;
             self.model().heard.remove(&logged_in.id);
         }

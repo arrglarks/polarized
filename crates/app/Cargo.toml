@@ -80,6 +80,7 @@ tauri-winrt-notification = "0.8"
 polarized-app = { path = ".", features = ["fixtures"] }
 polarized-core = { path = "../core", features = ["fixtures"] }
 polarized-esi = { path = "../esi", features = ["fake"] }
+polarized-eve-logs = { path = "../eve-logs", features = ["fake"] }
 polarized-eve-scout = { path = "../eve-scout", features = ["fake"] }
 polarized-net = { path = "../net" }
 polarized-releases = { path = "../releases", features = ["fake"] }

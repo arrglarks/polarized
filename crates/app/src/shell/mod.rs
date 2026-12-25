@@ -8,7 +8,7 @@
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), gated maps' policy picker and invite preview
 //! (`gate`), names from ESI for the Network menu (`names`), ESI polling and the `presence` topic
-//! (`presence`), EVE-Scout's feed (`eve_scout`), zKillboard's kills (`kills`), the alerts for kill warnings (`alerts`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
+//! (`presence`), reading EVE's logs (`logs`), EVE-Scout's feed (`eve_scout`), zKillboard's kills (`kills`), the alerts for kill warnings (`alerts`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
 //! peers (`sharing`), and the check for new versions (`updates`).
 
 mod acl;
@@ -19,6 +19,7 @@ mod edits;
 mod eve_scout;
 mod gate;
 mod kills;
+mod logs;
 mod names;
 mod ownership;
 mod paste;
@@ -31,6 +32,7 @@ mod undo;
 mod updates;
 
 pub use alerts::ALERT_WINDOW;
+pub use logs::LOG_TICK;
 pub use sharing::{INVITE_TIMEOUT, Network};
 
 /// What [`Shell::open_with`] can change from [`Shell::open`].
@@ -59,6 +61,9 @@ pub struct OpenOptions {
     /// the maps wait for another member's kills before this installation
     /// reads them. At random unless given; tests fix it.
     pub kill_spread: Option<Duration>,
+    /// EVE's `logs` folders, which the characters' Local chat logs are read
+    /// from. None unless given: no file is looked for.
+    pub eve_logs: Vec<PathBuf>,
 }
 
 impl Default for OpenOptions {
@@ -71,6 +76,7 @@ impl Default for OpenOptions {
             releases: ReleasesConfig::github(),
             zkillboard: None,
             kill_spread: None,
+            eve_logs: Vec::new(),
         }
     }
 }
@@ -86,7 +92,7 @@ use polarized_esi::{
     Browser, CharacterStatus, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig,
     SystemBrowser,
 };
-use polarized_eve_logs::JumpSource;
+use polarized_eve_logs::{JumpSource, LogReader};
 use polarized_eve_scout::{EveScoutConfig, Feed};
 use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
@@ -195,10 +201,14 @@ struct Shared<S> {
     characters: Arc<Characters>,
     /// Shared with the gated maps' gate services, for affiliation lookups.
     poller: Arc<Poller>,
+    /// Reads the characters' Local chat logs. Held from reading until the
+    /// outcomes are applied, and only by who reads (see [`logs`]). Taken
+    /// before `jump_sources`.
+    log_reader: Arc<tokio::sync::Mutex<LogReader>>,
     /// Each character's jump source, by ID. Whoever learns something about
     /// a character holds this from telling the jump source until the
     /// outcomes are applied, so that they are applied in order (see
-    /// [`presence`]). Never held while waiting for ESI. Taken before
+    /// [`presence`]). Never held while waiting for ESI or a file. Taken before
     /// `rereading` and the model's lock.
     jump_sources: tokio::sync::Mutex<BTreeMap<u64, JumpSource>>,
     /// EVE-Scout's feed: one for the installation, whatever its maps.
@@ -504,6 +514,7 @@ impl<S: Sink> Shell<S> {
             releases,
             zkillboard,
             kill_spread,
+            eve_logs,
         } = options;
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
@@ -550,6 +561,7 @@ impl<S: Sink> Shell<S> {
             installation,
             characters,
             poller,
+            log_reader: Arc::new(tokio::sync::Mutex::new(LogReader::new(eve_logs))),
             jump_sources: tokio::sync::Mutex::default(),
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
             releases: Releases::new(releases, SystemTime::now()),
