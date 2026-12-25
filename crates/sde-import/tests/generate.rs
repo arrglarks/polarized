@@ -1,6 +1,6 @@
 //! The import tool against a tiny hand-made SDE and Wanderer files.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use polarized_core::{HoleSpawns, HoleType, HoleTypes, SpawnClass, SystemId, TargetClass};
@@ -32,8 +32,12 @@ impl Files {
     }
 
     fn generate(&self) -> Result<Generated, Error> {
+        self.generate_from(&fixtures().join("sde"))
+    }
+
+    fn generate_from(&self, sde_dir: &Path) -> Result<Generated, Error> {
         generate(
-            &fixtures().join("sde"),
+            sde_dir,
             &Wanderer {
                 systems: &self.systems,
                 wormholes: &self.wormholes,
@@ -96,6 +100,68 @@ fn class_comes_from_the_system_then_constellation_then_region() {
     assert_eq!(class(31_002_318), Some(TargetClass::Wormhole(5)));
     assert_eq!(class(31_000_005), Some(TargetClass::Thera));
     assert_eq!(class(30_000_142), Some(TargetClass::HighSec));
+}
+
+fn named(sde: &Sde, name: &str) -> Vec<u32> {
+    sde.systems_named(name).iter().map(|s| s.id.0).collect()
+}
+
+#[test]
+fn system_names_come_in_all_eight_client_languages() {
+    let sde = generated();
+    for name in ["Jita", "吉他", "ジタ", "지타"] {
+        assert_eq!(named(&sde, name), [30_000_142], "{name}");
+    }
+    // English, German, Spanish, Chinese, Japanese and Korean. The German one
+    // has a no-break space in the SDE.
+    for name in [
+        "Sentinel MZ",
+        "Wächter MZ",
+        "Centinela MZ",
+        "哨兵军事区",
+        "センチネルMZ",
+        "센티넬 MZ",
+    ] {
+        assert_eq!(named(&sde, name), [31_000_001], "{name}");
+    }
+    assert_eq!(named(&sde, "Théra"), [31_000_005]);
+}
+
+/// The result of importing the fixtures with `from` replaced by `to` in the
+/// systems table.
+fn generate_with_systems(test: &str, from: &str, to: &str) -> Result<Generated, Error> {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(test);
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(fixtures().join("sde")).unwrap() {
+        let entry = entry.unwrap();
+        let mut table = std::fs::read_to_string(entry.path()).unwrap();
+        if entry.file_name() == "mapSolarSystems.jsonl" {
+            assert!(table.contains(from), "{from} is not in the fixture");
+            table = table.replace(from, to);
+        }
+        std::fs::write(dir.join(entry.file_name()), table).unwrap();
+    }
+    Files::new().generate_from(&dir)
+}
+
+#[test]
+fn a_system_without_a_name_in_one_of_the_languages_fails_the_import() {
+    let err = generate_with_systems("no-korean", ", \"ko\": \"지타\"", "").unwrap_err();
+    assert!(err.to_string().contains("`ko`"), "{err}");
+    let err = generate_with_systems("empty-korean", "지타", "").unwrap_err();
+    assert!(err.to_string().contains("unexpected text"), "{err}");
+}
+
+// The lookup would silently miss names in a language it doesn't know of.
+#[test]
+fn a_system_name_in_a_ninth_language_fails_the_import() {
+    let err = generate_with_systems(
+        "italian",
+        "\"ja\": \"ジタ\"",
+        "\"ja\": \"ジタ\", \"it\": \"Jita\"",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("`it`"), "{err}");
 }
 
 #[test]

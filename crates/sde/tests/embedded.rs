@@ -254,6 +254,56 @@ fn name_search_finds_a_system_from_a_short_prefix() {
     assert!(sde().search("zzzz").next().is_none());
 }
 
+fn named(name: &str) -> Vec<SystemId> {
+    sde().systems_named(name).iter().map(|s| s.id).collect()
+}
+
+// R7: whatever language the name is in.
+#[test]
+fn a_system_is_found_by_its_name_in_any_client_language() {
+    for name in ["Jita", "吉他", "ジタ", "지타"] {
+        assert_eq!(named(name), [JITA], "{name}");
+    }
+    // New Eden, whose Spanish name is translated too.
+    for name in ["New Eden", "Nuevo Edén", "新伊甸", "ニューエデン", "뉴에덴"] {
+        assert_eq!(named(name), [SystemId(30_005_286)], "{name}");
+    }
+    assert_eq!(named("Théra"), [THERA]);
+    assert_eq!(named("J111613"), [J111613]);
+}
+
+// S4: one J-code differs in Japanese, and one German name has a no-break space.
+#[test]
+fn odd_translations_give_the_right_system() {
+    let [system] = sde().systems_named("J140208")[..] else {
+        panic!("not one system");
+    };
+    assert_eq!(system.name, "J170376");
+    assert_eq!(named("Wächter MZ"), [SENTINEL_MZ]);
+    assert_eq!(named("Wächter\u{a0}MZ"), [SENTINEL_MZ]);
+}
+
+// S6: such a name can't be used, so the lookup mustn't pick one.
+#[test]
+fn a_name_several_systems_share_gives_them_all() {
+    let names = |name| {
+        sde()
+            .systems_named(name)
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names("ラー"), ["Raa", "Laah"]);
+    assert_eq!(named("베이").len(), 3);
+}
+
+#[test]
+fn an_unknown_name_gives_no_system() {
+    for name in ["Unknown", "Jit", "jita", "Jita ", ""] {
+        assert!(named(name).is_empty(), "{name:?}");
+    }
+}
+
 #[test]
 fn types_that_can_die_have_their_names() {
     assert_eq!(sde().type_name(587), Some("Rifter"));

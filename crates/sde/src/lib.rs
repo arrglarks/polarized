@@ -19,19 +19,24 @@
 //! spaces, and an empty field means "none" or "unknown".
 //!
 //! ```text
-//! polarized-sde  2                                     format version, first line
+//! polarized-sde  3                                     format version, first line
 //! source  sde  <build number>  <release date>
 //! source  wanderer  <commit>
 //! h  <code>  <type ID>  <lifetime min>  <total mass kg>  <jump mass kg>  <target class>  <spawn classes>
 //! t  <type ID>  <name>                                 a type that can die
 //! r  <region ID>  <name>
-//! s  <system ID>  <name>  <security>  <class>  <effect>  <statics>  <gate neighbours>
+//! s  <system ID>  <name>  <security>  <class>  <effect>  <statics>  <gate neighbours>  <de>  <fr>  <es>  <ru>  <zh>  <ja>  <ko>
 //! ```
 //!
 //! An `s` line belongs to the `r` line above it. Gate neighbours list only
 //! the neighbours with a higher system ID, so each gate appears once. Classes
 //! use the SDE's `wormholeClassID` numbers, and an effect is written as
 //! `<kind>:<class>`, e.g. `pulsar:3`.
+//!
+//! An `s` line ends with the system's names in the client's other languages:
+//! German, French, Spanish, Russian, Chinese, Japanese and Korean. An empty one
+//! is the same as the English name. They are written as in the SDE, so one may
+//! contain a no-break space, which [`Sde::systems_named`] takes for a space.
 //!
 //! A hole type's spawn classes are the classes of system it can spawn in,
 //! from Wanderer's `wormholes.json`. A class followed by `s`, such as `4s`,
@@ -52,7 +57,10 @@ use polarized_core::{
 pub const NOTICES: &str = include_str!("../../../THIRD_PARTY_NOTICES");
 
 const EMBEDDED: &str = include_str!("../data/static.tsv");
-const FORMAT_HEADER: &str = "polarized-sde\t2";
+const FORMAT_HEADER: &str = "polarized-sde\t3";
+/// How many translated names end an `s` line: one for each client language
+/// besides English.
+const TRANSLATIONS: usize = 7;
 
 /// A region ID from the SDE, e.g. `10000002` for The Forge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -156,8 +164,11 @@ pub struct Sde {
     regions: Vec<Region>,
     /// Sorted by ID.
     systems: Vec<SolarSystem>,
-    /// Lower-case names with an index into `systems`, sorted by name.
+    /// Lower-case English names with an index into `systems`, sorted by name.
     names: Vec<(String, usize)>,
+    /// Every system's names in the client's languages, each with an index into
+    /// `systems`, sorted by name.
+    client_names: Vec<(String, usize)>,
     /// Gate pairs `(low, high)`, sorted.
     gates: Vec<(u32, u32)>,
     /// Sorted by code.
@@ -194,6 +205,7 @@ impl Sde {
         let mut sources = Sources::default();
         let mut regions = Vec::new();
         let mut systems = Vec::new();
+        let mut client_names = Vec::new();
         let mut gates = Vec::new();
         let mut hole_types = Vec::new();
         let mut type_names = Vec::new();
@@ -228,7 +240,17 @@ impl Sde {
                     id: RegionId(number(id).map_err(err)?),
                     name: (*name).to_owned(),
                 }),
-                ["s", id, name, security, class, effect, statics, neighbours] => {
+                [
+                    "s",
+                    id,
+                    name,
+                    security,
+                    class,
+                    effect,
+                    statics,
+                    neighbours,
+                    translated @ ..,
+                ] if translated.len() == TRANSLATIONS => {
                     let region = regions
                         .last()
                         .ok_or_else(|| err("system before any region".into()))?
@@ -240,6 +262,11 @@ impl Sde {
                             return Err(err(format!("gate neighbour {neighbour} not above {id}")));
                         }
                         gates.push((id, neighbour));
+                    }
+                    for name in [name].into_iter().chain(translated) {
+                        if !name.is_empty() {
+                            client_names.push((plain_spaces(name), id));
+                        }
                     }
                     systems.push(SolarSystem {
                         id: SystemId(id),
@@ -281,12 +308,19 @@ impl Sde {
             .map(|(i, s)| (s.name.to_lowercase(), i))
             .collect();
         names.sort_unstable();
+        let mut client_names: Vec<(String, usize)> = client_names
+            .into_iter()
+            .map(|(name, id)| (name, systems.partition_point(|s| s.id.0 < id)))
+            .collect();
+        client_names.sort_unstable();
+        client_names.dedup();
 
         Ok(Sde {
             sources,
             regions,
             systems,
             names,
+            client_names,
             gates,
             hole_types,
             type_names,
@@ -326,6 +360,19 @@ impl Sde {
             .iter()
             .take_while(move |(name, _)| name.starts_with(&prefix))
             .map(|&(_, i)| &self.systems[i])
+    }
+
+    /// The systems with exactly this name in any of the client's languages, by
+    /// ID. A no-break space counts as a space. Usually there is one, but some
+    /// Japanese and Korean names stand for two or three systems.
+    pub fn systems_named(&self, name: &str) -> Vec<&SolarSystem> {
+        let name = plain_spaces(name);
+        let start = self.client_names.partition_point(|(n, _)| *n < name);
+        self.client_names[start..]
+            .iter()
+            .take_while(|(n, _)| *n == name)
+            .map(|&(_, i)| &self.systems[i])
+            .collect()
     }
 
     /// The wormhole type with this code, including K162.
@@ -496,6 +543,11 @@ fn optional<T>(text: &str, parse: impl Fn(&str) -> Result<T, String>) -> Result<
     }
 }
 
+/// `text` with a space for each no-break space.
+fn plain_spaces(text: &str) -> String {
+    text.replace('\u{a0}', " ")
+}
+
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(' ').filter(|w| !w.is_empty())
 }
@@ -506,7 +558,7 @@ mod tests {
 
     const SAMPLE: &str = "\
 # A comment
-polarized-sde\t2
+polarized-sde\t3
 source\tsde\t3787317\t2026-12-07T11:06:46Z
 source\twanderer\te57b355
 h\tH296\t30702\t1440\t3300000000\t2000000000\t5\t5 4s
@@ -514,11 +566,11 @@ h\tK162\t30831\t\t\t\t\t
 t\t587\tRifter
 t\t670\tCapsule
 r\t10000002\tThe Forge
-s\t30000142\tJita\t0.945913\t7\t\t\t30000144
-s\t30000144\tPerimeter\t0.935\t7\t\t\t
+s\t30000142\tJita\t0.945913\t7\t\t\t30000144\t\t\t\t\t吉他\tジタ\t지타
+s\t30000144\tPerimeter\t0.935\t7\t\t\t\t\t\t\t\t\t\t
 r\t11000031\tG-R00031
-s\t31000005\tThera\t-0.99\t12\t\tE587 Q063 V898\t
-s\t31002318\tJ111613\t-0.99\t5\tcataclysmic-variable:5\tE175\t
+s\t31000005\tThera\t-0.99\t12\t\tE587 Q063 V898\t\t\tThéra\t\t\t席拉\tテーラ\t테라
+s\t31002318\tJ111613\t-0.99\t5\tcataclysmic-variable:5\tE175\t\t\t\t\t\t\t\t
 ";
 
     fn sample() -> Sde {
@@ -607,6 +659,69 @@ s\t31002318\tJ111613\t-0.99\t5\tcataclysmic-variable:5\tE175\t
         assert_eq!(names("x"), Vec::<&str>::new());
     }
 
+    fn named(sde: &Sde, name: &str) -> Vec<u32> {
+        sde.systems_named(name).iter().map(|s| s.id.0).collect()
+    }
+
+    // R7: whatever language the name is in.
+    #[test]
+    fn a_system_is_found_by_its_name_in_any_client_language() {
+        let sde = sample();
+        for name in ["Jita", "吉他", "ジタ", "지타"] {
+            assert_eq!(named(&sde, name), [30_000_142], "{name}");
+        }
+        for name in ["Thera", "Théra", "席拉", "テーラ", "테라"] {
+            assert_eq!(named(&sde, name), [31_000_005], "{name}");
+        }
+    }
+
+    #[test]
+    fn a_name_two_systems_share_finds_both_and_an_unknown_name_finds_none() {
+        let sde = Sde::parse(
+            "polarized-sde\t3\n\
+             r\t10000001\tDerelik\n\
+             s\t30041392\tLaah\t0.1\t8\t\t\t\t\t\t\t\t\tラー\t라아\n\
+             s\t30002958\tRaa\t0.1\t8\t\t\t\t\t\t\t\t\tラー\t라아\n",
+        )
+        .unwrap();
+        assert_eq!(named(&sde, "ラー"), [30_002_958, 30_041_392]);
+        assert_eq!(named(&sde, "Raa"), [30_002_958]);
+        for unknown in ["", "ラ", "raa", "Raa "] {
+            assert!(named(&sde, unknown).is_empty(), "{unknown:?}");
+        }
+    }
+
+    // Two languages can share a translation that differs from the English name.
+    #[test]
+    fn a_system_with_one_name_in_two_languages_is_found_once() {
+        let sde =
+            Sde::parse("polarized-sde\t3\nr\t1\tR\ns\t30000001\tA\t0\t\t\t\t\tB\tB\t\t\t\t\tA\n")
+                .unwrap();
+        assert_eq!(named(&sde, "A"), [30_000_001]);
+        assert_eq!(named(&sde, "B"), [30_000_001]);
+    }
+
+    // S4: the German `Wächter MZ` has a no-break space in the SDE.
+    #[test]
+    fn a_no_break_space_in_a_name_counts_as_a_space() {
+        for in_data in ["Wächter MZ", "Wächter\u{a0}MZ"] {
+            let sde = Sde::parse(&format!(
+                "polarized-sde\t3\nr\t1\tR\n\
+                 s\t31000001\tSentinel MZ\t-1\t14\t\t\t\t{in_data}\t\t\t\t\t\t\n"
+            ))
+            .unwrap();
+            for name in ["Wächter MZ", "Wächter\u{a0}MZ", "Sentinel\u{a0}MZ"] {
+                assert_eq!(named(&sde, name), [31_000_001], "{in_data:?} {name:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn search_finds_only_english_names() {
+        assert_eq!(sample().search("ジ").count(), 0);
+        assert_eq!(sample().search("Thé").count(), 0);
+    }
+
     #[test]
     fn a_type_name_is_found_by_type_id() {
         let sde = sample();
@@ -622,7 +737,7 @@ s\t31002318\tJ111613\t-0.99\t5\tcataclysmic-variable:5\tE175\t
 
     #[test]
     fn malformed_data_is_an_error_with_its_line() {
-        let bad = "polarized-sde\t2\nr\t1\tR\ns\tnope\tX\t0\t\t\t\t\n";
+        let bad = "polarized-sde\t3\nr\t1\tR\ns\tnope\tX\t0\t\t\t\t\t\t\t\t\t\t\t\n";
         assert_eq!(Sde::parse(bad).unwrap_err().line, 3);
         assert!(Sde::parse("something else\n").is_err());
         assert!(Sde::parse("").is_err());
