@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 
 use super::files::{ChatLog, Session};
-use super::{Arrival, LineKind, lines};
+use super::{Arrival, LineKind, lines, utf16_units};
 
 /// A character's Local chat log and how far it has been read.
 #[derive(Debug)]
@@ -77,9 +77,7 @@ impl Followed {
         file.seek(SeekFrom::Start(self.offset))?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
-        let units: Vec<u16> = (bytes.chunks_exact(2))
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
-            .collect();
+        let units = utf16_units(&bytes);
         let complete = (units.iter())
             .rposition(|&unit| unit == u16::from(b'\n'))
             .map_or(0, |end| end + 1);

@@ -87,7 +87,9 @@ impl LogReader {
     /// ID and in the order it was written. Reads files, so it can take a
     /// while.
     ///
-    /// The logs of characters that aren't in `characters` are forgotten.
+    /// The logs of characters that aren't in `characters` are forgotten. A
+    /// file that can't be read is tried again at the next read, from where
+    /// the last one stopped.
     pub fn read(&mut self, characters: &[u64], now: SystemTime) -> Vec<(u64, LogNews)> {
         self.logs.retain(|id, _| characters.contains(id));
         let mut arrivals: Vec<(u64, Arrival)> = Vec::new();
@@ -149,4 +151,10 @@ impl LogReader {
         }
         found
     }
+}
+
+/// `bytes` as UTF-16LE, without half a unit at the end (R5).
+fn utf16_units(bytes: &[u8]) -> Vec<u16> {
+    let (units, _) = bytes.as_chunks();
+    units.iter().map(|unit| u16::from_le_bytes(*unit)).collect()
 }

@@ -4,6 +4,8 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use super::utf16_units;
+
 /// How much of a file's start is read to tell which channel it is from. The
 /// header names the channel within the first 226 bytes.
 const HEADER_BYTES: u64 = 512;
@@ -46,9 +48,7 @@ impl ChatLog {
         File::open(&self.path)?
             .take(HEADER_BYTES)
             .read_to_end(&mut bytes)?;
-        let units: Vec<u16> = (bytes.chunks_exact(2))
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
-            .collect();
+        let units = utf16_units(&bytes);
         let header = String::from_utf16_lossy(&units);
         Ok(header
             .split_inclusive('\n')

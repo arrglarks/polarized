@@ -461,6 +461,18 @@ export async function waitForText(browser, element, pattern, timeout = 10000) {
   return last;
 }
 
+/** Waits until the character `name` is shown on `systemId`'s card, selected. */
+export async function waitForCharacterOn(browser, systemId, systemName, name) {
+  const found = await waitForCard(browser, systemId);
+  await waitForText(browser, await found.$(".characters"), new RegExp(`^${name}`), 20000);
+  await browser.waitUntil(
+    async () => (await (await found.$(".card")).getAttribute("class")).includes("selected"),
+    { timeoutMsg: `${systemId} never became the selected system` },
+  );
+  await (await browser.$(`aside[aria-label="System ${systemName}"]`))
+    .waitForDisplayed();
+}
+
 /** Opens the characters menu if it is closed. */
 export async function openCharacters(browser) {
   const button = await browser.$("//button[starts-with(normalize-space(.), 'Characters')]");
