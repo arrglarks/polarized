@@ -797,3 +797,153 @@ async fn a_docked_arrival_whose_ship_cannot_be_asked_on_time_is_not_a_jump() {
     setup.sso.update_character(ARR, |p| p.ship_type_id = HERON);
     assert_eq!(setup.poll_at(65).await, vec![]);
 }
+
+/// Docked in Amarr, in `ship`.
+fn dock_in_amarr(ship: u32) -> impl Fn(&mut FakeCharacter) {
+    move |p| {
+        wake_in_clone(p);
+        p.ship_type_id = ship;
+    }
+}
+
+/// A failure without a `Retry-After` would pause Arr for a minute. The ship
+/// that settles a docked arrival is asked again before that, while the
+/// answer still counts.
+#[tokio::test]
+async fn a_docked_arrival_is_settled_by_asking_again_for_a_ship_that_failed_once() {
+    for (ship, respawned) in [(CAPSULE, true), (HERON, false)] {
+        let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+        setup.poll_at(0).await;
+
+        setup.sso.update_character(ARR, dock_in_amarr(ship));
+        setup.sso.fail_next_ship(ARR, 503);
+        assert_eq!(setup.poll_at(5).await, vec![]);
+        setup.requested();
+
+        assert_eq!(setup.poll_at(6).await, vec![]);
+        assert_eq!(setup.requested(), vec![], "not at once");
+        assert_eq!(
+            setup.poll_at(8).await,
+            vec![setup.jump(5, J1, AMARR, respawned)]
+        );
+        assert_eq!(setup.requested(), routes(ARR, &["ship"]));
+        assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+        assert_eq!(setup.poll_at(20).await, vec![], "reported once");
+    }
+}
+
+/// ESI has to be given up on early enough to ask again within the 5 s in
+/// which the ship still tells a jump from a respawn.
+#[tokio::test]
+async fn a_docked_arrival_is_settled_by_asking_again_for_a_ship_that_timed_out() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+    setup.poll_at(27).await;
+    setup.poll_at(30).await;
+    // The ship read at 30 is still cached at 32, so at 35 only the ship is
+    // asked.
+    setup.sso.update_character(ARR, dock_in_amarr(HERON));
+    assert_eq!(setup.poll_at(32).await, vec![]);
+
+    setup.sso.hang(ARR);
+    let polled = tokio::time::timeout(Duration::from_secs(5), setup.poll_at(35)).await;
+    assert_eq!(polled, Ok(vec![]), "gave up in time");
+    setup.sso.answer_again(ARR);
+
+    assert_eq!(
+        setup.poll_at(38).await,
+        vec![setup.jump(32, J1, AMARR, false)]
+    );
+}
+
+/// The one early retry is all there is: then Arr waits a minute, as after
+/// any failure, and the arrival is dropped.
+#[tokio::test]
+async fn a_ship_that_keeps_failing_is_not_asked_again_and_again() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+    setup.sso.update_character(ARR, dock_in_amarr(HERON));
+    setup.sso.fail_next_ship(ARR, 503);
+    setup.sso.fail_next_ship(ARR, 503);
+    setup.requested();
+
+    for secs in 5..68 {
+        assert_eq!(setup.poll_at(secs).await, vec![]);
+    }
+    assert_eq!(
+        setup.requested(),
+        routes(ARR, &["location", "ship", "ship"])
+    );
+    assert_eq!(
+        setup.status(ARR),
+        CharacterStatus::EsiError {
+            retry_at: setup.millis_at(68)
+        }
+    );
+    assert_eq!(setup.poll_at(68).await, vec![]);
+    assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+}
+
+/// ESI said how long to wait, or the pause is for a used-up limit: the ship
+/// isn't asked before it ends, even though the arrival is dropped then.
+#[tokio::test]
+async fn the_ship_is_not_asked_again_early_during_a_pause_esi_asked_for() {
+    for (status, retry_after, until) in [
+        (503, Some(30), 65),
+        (429, Some(30), 65),
+        (429, None, 95),
+        (420, Some(30), 65),
+        // Until the error window resets.
+        (420, None, 95),
+    ] {
+        let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+        setup.poll_at(0).await;
+        setup.poll_at(27).await;
+        setup.poll_at(30).await;
+        setup.sso.update_character(ARR, dock_in_amarr(HERON));
+        assert_eq!(setup.poll_at(32).await, vec![]);
+        setup.sso.fail_next(ARR, status, retry_after);
+        assert_eq!(setup.poll_at(35).await, vec![]);
+        setup.requested();
+
+        for secs in 36..until {
+            assert_eq!(setup.poll_at(secs).await, vec![]);
+        }
+        assert_eq!(setup.requested(), vec![], "after a {status}");
+        assert_eq!(setup.poll_at(until).await, vec![]);
+        assert!(!setup.requested().is_empty(), "after a {status}");
+    }
+}
+
+/// Few errors are left, or another character has used them up: that pause is
+/// everyone's, and outlasts the early retry.
+#[tokio::test]
+async fn the_ship_is_not_asked_again_early_while_everyone_is_paused() {
+    for few_left in [true, false] {
+        let setup = Setup::new(&[
+            (ARR, FakeCharacter::in_space(J1)),
+            (BEE, FakeCharacter::in_space(J1)),
+        ])
+        .await;
+        setup.poll_at(0).await;
+        setup.poll_at(27).await;
+        setup.poll_at(30).await;
+        setup.sso.update_character(ARR, dock_in_amarr(HERON));
+        assert_eq!(setup.poll_at(32).await, vec![]);
+
+        setup.sso.fail_next(ARR, 503, None);
+        if few_left {
+            setup.sso.set_error_limit(5, 20);
+        }
+        assert_eq!(setup.poll_at(35).await, vec![]);
+        // Before Arr's ship would be asked again.
+        setup.sso.fail_next(BEE, 420, Some(20));
+        assert_eq!(setup.poll_at(37).await, vec![]);
+        setup.requested();
+
+        for secs in 38..55 {
+            assert_eq!(setup.poll_at(secs).await, vec![]);
+        }
+        assert_eq!(setup.requested(), vec![]);
+    }
+}
