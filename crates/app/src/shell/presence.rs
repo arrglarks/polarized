@@ -65,16 +65,21 @@ impl<S: Sink> Shared<S> {
     }
 
     /// Lets the characters' jump sources know that it is `at`, and applies
-    /// what they make of it: a jump isn't held for ever (H4 of #541).
+    /// what they make of it: a jump isn't held for ever, and a log that ESI
+    /// contradicts isn't believed for ever (H4 and C2 of #541).
     pub(super) async fn tick_jump_sources(&self, at: SystemTime) {
         let mut sources = self.jump_sources.lock().await;
         let mut outcomes = Vec::new();
+        let mut changed = false;
         for (id, source) in sources.iter_mut() {
+            let before = (source.location(), source.source());
             let heard = source.hear(Input::Tick, at);
+            // A character can move without an outcome.
+            changed |= !heard.is_empty() || (source.location(), source.source()) != before;
             outcomes.extend(heard.into_iter().map(|outcome| (*id, outcome)));
         }
         // Mostly nothing: then there is nothing to push either.
-        if !outcomes.is_empty() {
+        if changed {
             self.apply(&mut sources, &outcomes, false, at).await;
         }
     }

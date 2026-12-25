@@ -265,8 +265,9 @@ async fn a_character_moves_when_the_system_its_held_jump_leads_to_becomes_a_gate
     assert_eq!(followed(&view(&shell).await), (Some(JITA), Some(JITA)));
 
     // Another held jump, to a home that the document hasn't got yet.
+    time.run_to(&shell, 11).await;
     time.log(ARR, "Amarr");
-    time.run_to(&shell, 7).await;
+    time.run_to(&shell, 12).await;
     let shown = view(&shell).await;
     assert!(!shown.systems.iter().any(|s| s.id == AMARR));
     assert_eq!(followed(&shown), (Some(JITA), Some(JITA)));

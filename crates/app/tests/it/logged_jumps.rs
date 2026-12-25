@@ -2,7 +2,8 @@
 //! character and the selected system follow. S and rule numbers are those of
 //! #541.
 
-use std::cell::Cell;
+use std::pin::pin;
+use std::time::Duration;
 
 use crate::common::timeline::Timeline;
 use crate::common::{Recorder, switch_on};
@@ -58,24 +59,24 @@ async fn a_logged_jump_is_mapped_while_an_esi_request_hangs() {
     let (shell, home) = arr_at_home(&time).await;
 
     time.sso.hang(ARR);
-    let polled = Cell::new(false);
-    let polling = async {
-        shell.poll_characters_at(time.at(10)).await;
-        polled.set(true);
-    };
-    let jumping = async {
-        time.sso.wait_until_hanging(ARR).await;
-        time.log(ARR, "J105443");
-        shell.read_logs_at(time.at(10)).await;
+    let mut polling = pin!(shell.poll_characters_at(time.at(10)));
+    tokio::select! {
+        biased;
+        () = time.sso.wait_until_hanging(ARR) => {}
+        () = &mut polling => panic!("ESI didn't answer"),
+    }
+    // The poll goes no further meanwhile, not even to give up on ESI. So a
+    // log read that waited for it would never end.
+    time.log(ARR, "J105443");
+    let reading = shell.read_logs_at(time.at(10));
+    let read = tokio::time::timeout(Duration::from_secs(20), reading).await;
+    read.expect("nothing waits for ESI");
+    assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
+    assert_eq!(arr_is_in(&shell), Some(J105443));
+    assert_eq!(view(&shell, &home).await.selected, Some(J105443));
 
-        assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
-        assert_eq!(arr_is_in(&shell), Some(J105443));
-        assert_eq!(view(&shell, &home).await.selected, Some(J105443));
-        assert!(!polled.get(), "nothing waited for ESI");
-        time.sso.answer_again(ARR);
-    };
-    tokio::join!(polling, jumping);
-
+    time.sso.answer_again(ARR);
+    polling.await;
     assert_eq!(arr_is_in(&shell), Some(J105443), "ESI still said J123555");
     shell.shutdown().await;
 }
@@ -156,14 +157,14 @@ async fn an_expired_login_and_its_renewal_interrupt_no_logged_jumps() {
     assert_eq!(status, CharacterStatus::TokenExpired);
 
     time.log(ARR, "J105443");
-    time.run_to(&shell, 11).await;
+    time.run_to(&shell, 15).await;
     let first = (J105443, J123555);
     assert_eq!(connections(&shell, &home).await, vec![first]);
 
     time.log_in(&shell, ARR, "Arr Glarks", J105443).await;
     assert_eq!(shell.get_presence().characters, vec![], "not polled yet");
     time.log(ARR, "J214534");
-    time.run_to(&shell, 12).await;
+    time.run_to(&shell, 16).await;
     let second = (J105443, J214534);
     assert_eq!(connections(&shell, &home).await, vec![second, first]);
     assert_eq!(arr_is_in(&shell), Some(J214534));
@@ -287,5 +288,116 @@ async fn held_jumps_are_mapped_after_30_s_while_a_log_read_never_returns() {
     assert_eq!(mapped, vec![(JITA, J214534), (JITA, J123555)]);
 
     time.files.answer_again(&time.log_path(ARR));
+    shell.shutdown().await;
+}
+
+/// S51, S52 (C2, H7): ESI keeps saying that Arr never left. It moves back
+/// without anything new to read or a jump, and what is on the map stays.
+#[tokio::test]
+async fn a_character_goes_back_to_where_esi_says_after_30_s() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+
+    time.log(ARR, "J105443");
+    time.run_to(&shell, 34).await;
+    assert_eq!(arr_is_in(&shell), Some(J105443));
+    // Not even an answer from ESI is needed for it.
+    shell.read_logs_at(time.at(35)).await;
+    assert_eq!(arr_is_in(&shell), Some(J123555));
+    let mapped = vec![(J105443, J123555)];
+    assert_eq!(connections(&shell, &home).await, mapped);
+
+    // ESI was only slow.
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = J105443);
+    time.run_to(&shell, 45).await;
+    assert_eq!(arr_is_in(&shell), Some(J105443));
+    assert_eq!(connections(&shell, &home).await, mapped);
+    shell.shutdown().await;
+}
+
+/// S43 (H5): nothing is mapped.
+#[tokio::test]
+async fn a_held_jump_that_esi_contradicts_is_never_mapped() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+
+    time.log(ARR, "Jita");
+    time.run_to(&shell, 60).await;
+    assert_eq!(arr_is_in(&shell), Some(J123555));
+    assert_eq!(connections(&shell, &home).await, vec![]);
+    shell.shutdown().await;
+}
+
+/// S54 (C3): the log is stuck. The connection and the character appear
+/// together.
+#[tokio::test]
+async fn a_jump_the_log_misses_is_mapped_10_s_after_esi_saw_it() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+
+    // ESI is next asked at 10 s.
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = J105443);
+    time.run_to(&shell, 19).await;
+    assert_eq!(arr_is_in(&shell), Some(J123555));
+    assert_eq!(connections(&shell, &home).await, vec![]);
+
+    time.run_to(&shell, 20).await;
+    assert_eq!(arr_is_in(&shell), Some(J105443));
+    assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
+    shell.shutdown().await;
+}
+
+/// S62 (C6): the log is locked for 9 s, and Arr jumps meanwhile.
+#[tokio::test]
+async fn a_jump_logged_while_the_log_cannot_be_read_is_mapped_afterwards() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+
+    time.files.lock(&time.log_path(ARR));
+    time.log(ARR, "J105443");
+    time.run_to(&shell, 13).await;
+    assert_eq!(connections(&shell, &home).await, vec![]);
+    time.run_to(&shell, 14).await;
+    time.files.unlock(&time.log_path(ARR));
+    shell.read_logs_at(time.at(14)).await;
+    let first = (J105443, J123555);
+    assert_eq!(connections(&shell, &home).await, vec![first]);
+
+    // The log is still the source: ESI hasn't seen any of it.
+    time.run_to(&shell, 24).await;
+    time.log(ARR, "J214534");
+    time.run_to(&shell, 25).await;
+    let second = (J105443, J214534);
+    assert_eq!(connections(&shell, &home).await, vec![second, first]);
+    shell.shutdown().await;
+}
+
+/// S63, S64 (C6, C7): locked for 10 s, so ESI's jump counts. Once the log
+/// can be read again and names the same system, its jumps count again.
+#[tokio::test]
+async fn esi_takes_over_while_the_log_cannot_be_read() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+
+    time.files.lock(&time.log_path(ARR));
+    time.log(ARR, "J105443");
+    // ESI sees it at 10 s. The log would have until 20 s to name it (C3).
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = J105443);
+    time.run_to(&shell, 14).await;
+    assert_eq!(connections(&shell, &home).await, vec![]);
+    time.run_to(&shell, 15).await;
+    let first = (J105443, J123555);
+    assert_eq!(connections(&shell, &home).await, vec![first]);
+
+    time.files.unlock(&time.log_path(ARR));
+    time.run_to(&shell, 30).await;
+    time.log(ARR, "J214534");
+    shell.read_logs_at(time.at(30)).await;
+    let second = (J105443, J214534);
+    assert_eq!(connections(&shell, &home).await, vec![second, first]);
+    assert_eq!(arr_is_in(&shell), Some(J214534));
     shell.shutdown().await;
 }
