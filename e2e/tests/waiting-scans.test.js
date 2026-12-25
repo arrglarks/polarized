@@ -4,7 +4,7 @@
 
 import { logInToEve } from "../lib/eve-logs.js";
 import { appTest } from "../lib/harness.js";
-import { FULL_SCAN, paste } from "../lib/scans.js";
+import { paste } from "../lib/scans.js";
 import {
   addHome,
   assert,
@@ -21,6 +21,11 @@ const PILOT = { id: 90000013, name: "Held Pilot" };
 const JITA = { id: 30000142, name: "Jita" };
 const AMARR = 30002187;
 const J214534 = { id: 31000100, name: "J214534" };
+
+/** No wormhole, as the jump would resolve that in the system it leaves. */
+const SCAN =
+  "DEF-456\tCosmic Signature\t\t\t12.5%\t18.04 AU\n" +
+  "GHI-789\tCosmic Signature\t\t\t8.0%\t3.71 AU\n";
 
 appTest(
   "a scan pasted while a jump is held goes into the new system once ESI settles it",
@@ -44,7 +49,7 @@ appTest(
     // from before the app has read the line goes into the old system.
     await browser.waitUntil(
       async () => {
-        await paste(browser, FULL_SCAN);
+        await paste(browser, SCAN);
         return (await noticeTexts(browser)).includes(
           "Scan waiting: checking how Held Pilot got to Jita.",
         );
@@ -52,13 +57,15 @@ appTest(
       { interval: 500, timeoutMsg: "no scan ever waited" },
     );
     assert.ok(!(await (await card(browser, JITA.id)).isExisting()), "Jita is on the map already");
+    const takesFocus = () => document.querySelector(".notices").contains(document.activeElement);
+    assert.equal(await browser.execute(takesFocus), false, "the notice took focus");
     await app.shot("scan-waiting");
 
     await app.eve.putCharacter(PILOT.id, JITA.id);
-    await waitForConnection(browser, J214534.id, JITA.id, { timeout: 20000 });
-    await waitForNotice(browser, "Scan pasted into Jita: 2 added");
+    // First, as this notice goes by itself.
+    await waitForNotice(browser, "Scan pasted into Jita: 2 added", 20000);
+    await waitForConnection(browser, J214534.id, JITA.id);
     await waitForCharacterOn(browser, JITA.id, JITA.name, PILOT.name);
-    await (await card(browser, JITA.id)).click();
     const signatures = await browser.$(
       "aside[aria-label='System Jita'] section[aria-label=Signatures]",
     );

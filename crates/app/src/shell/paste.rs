@@ -47,9 +47,11 @@ impl<S: Sink> Shell<S> {
     /// system of the character it follows. A scan never goes into a system
     /// that isn't on the view, such as one another member took off it.
     ///
-    /// While that character's jump is held, a scan waits for the new system
-    /// instead ([`Notice::PasteWaiting`]), whatever system is given: only a
-    /// selection made since the jump still counts (section 7 of #541).
+    /// `system` can be what the UI still shows from before a jump. It counts
+    /// only if it was picked by hand since the last one, or if no character
+    /// is followed: the scan is for the character that jumped (P4 and P5 of
+    /// #541). While that jump is held, the scan waits for the new system
+    /// ([`Notice::PasteWaiting`]).
     pub async fn paste_scan(
         &self,
         map_id: UiMapId,
