@@ -1,10 +1,9 @@
 //! Follows one Local chat log while the client writes to it.
 
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io;
 
 use super::files::{ChatLog, Session};
-use super::{Arrival, LineKind, lines, utf16_units};
+use super::{Arrival, LineKind, LogFiles, lines, utf16_units};
 
 /// A character's Local chat log and how far it has been read.
 #[derive(Debug)]
@@ -42,8 +41,8 @@ impl Followed {
 
     /// The arrivals written since the last read, in order. After an error
     /// the next read continues in the same place.
-    pub(super) fn read(&mut self) -> io::Result<Vec<Arrival>> {
-        let text = self.new_lines()?;
+    pub(super) fn read(&mut self, files: &dyn LogFiles) -> io::Result<Vec<Arrival>> {
+        let text = self.new_lines(files)?;
         let mut arrivals: Vec<Arrival> = Vec::new();
         for (at, place) in text.lines().filter_map(lines::arrival) {
             let kind = self.next;
@@ -67,16 +66,14 @@ impl Followed {
 
     /// The complete lines not read yet. One that is only partly written
     /// waits for the next read (R5).
-    fn new_lines(&mut self) -> io::Result<String> {
-        // The size comes from the file itself: Windows' folder listing is
-        // out of date while the client has it open (R2).
-        if fs::metadata(&self.file.path)?.len() <= self.offset {
+    fn new_lines(&mut self, files: &dyn LogFiles) -> io::Result<String> {
+        let status = files.status(&self.file.path)?;
+        // Opening one that was put online would download it (R3).
+        if status.size <= self.offset || status.is_online_only {
             return Ok(String::new());
         }
-        let mut file = File::open(&self.file.path)?;
-        file.seek(SeekFrom::Start(self.offset))?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
+        let new = status.size - self.offset;
+        let bytes = files.read(&self.file.path, self.offset, new)?;
         let units = utf16_units(&bytes);
         let complete = (units.iter())
             .rposition(|&unit| unit == u16::from(b'\n'))
