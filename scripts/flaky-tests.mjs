@@ -60,7 +60,9 @@ export function rank(failures, passed) {
 
 /** What the issue tracker has on a test that last failed at `last`. */
 export function tracked(test, last, issues) {
-  const about = issues.filter((i) => `${i.title}\n${i.body}`.includes(test));
+  // An issue may name a Rust test without its module.
+  const name = test.replace(/^(\w+::)+/, "");
+  const about = issues.filter((i) => `${i.title}\n${i.body}`.includes(name));
   const open = about.find((i) => i.state === "OPEN");
   if (open) return `#${open.number} open`;
   const closed = about.sort((a, b) => b.closedAt.localeCompare(a.closedAt))[0];

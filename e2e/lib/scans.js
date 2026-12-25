@@ -1,5 +1,5 @@
 // Probe scanner results as EVE copies them, from the runtime and app tests
-// (crates/app/tests/signatures.rs).
+// (crates/app/tests/it/signatures.rs).
 
 export const FULL_SCAN =
   "ABC-123\tCosmic Signature\tWormhole\tUnstable Wormhole\t100.0%\t4.21 AU\n" +

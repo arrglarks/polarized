@@ -3,7 +3,7 @@
 #
 #   scripts/repeat-test.sh [--runs N] [--at-once N] CARGO-TEST-ARGS...
 #
-#   scripts/repeat-test.sh -p polarized-runtime --test gate part_of_a_test_name
+#   scripts/repeat-test.sh -p polarized-runtime --test it gate::part_of_a_test_name
 #
 # 20 runs by default, as many at once as the machine has CPUs, so that it is
 # as busy as a CI runner. Prints the end of each failed run's output and keeps

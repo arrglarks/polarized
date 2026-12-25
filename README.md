@@ -215,4 +215,4 @@ On a Mac, run them in a Linux container instead: with [OrbStack](https://orbstac
 
 To find flaky tests, `scripts/repeat-test.sh` runs Rust tests many times under load, and `scripts/flaky-tests.mjs` lists the tests that look flaky in CI's recent runs. [docs/agents/testing.md](docs/agents/testing.md) says how to write tests that don't flake, and what to do with one that does.
 
-The UI's TypeScript bindings, `crates/app/ui/src/lib/bindings.ts`, are generated from the Rust commands and events and committed. After changing any of them, regenerate the file with `POLARIZED_UPDATE_BINDINGS=1 cargo test -p polarized-app --test bindings`; CI fails while it is out of date.
+The UI's TypeScript bindings, `crates/app/ui/src/lib/bindings.ts`, are generated from the Rust commands and events and committed. After changing any of them, regenerate the file with `POLARIZED_UPDATE_BINDINGS=1 cargo test -p polarized-app --test it bindings::`; CI fails while it is out of date.
