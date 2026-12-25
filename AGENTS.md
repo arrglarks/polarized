@@ -35,8 +35,8 @@ A new worktree gets the local settings (sccache) through `.worktreeinclude` and 
 
 Merging a PR includes its cleanup: the merge is done when the PR's worktree, local branch and remote branch are all gone.
 
-1. `gh pr merge <n> --merge`, without `--delete-branch`: it can't delete a branch that a worktree has checked out.
+1. `gh pr merge <n> --merge`, without `--delete-branch`: it can't delete a branch that a worktree has checked out. GitHub deletes the remote branch itself.
 2. Leave the worktree with ExitWorktree's `keep`. Its `remove` refuses while the local `main` lacks the merge.
-3. From the main checkout: `git pull --ff-only`, `git worktree remove .claude/worktrees/<name>`, `git branch -d <branch>`, `git push origin --delete <branch>`.
+3. From the main checkout: `git pull --ff-only --prune`, `git worktree remove .claude/worktrees/<name>`, `git branch -d <branch>`.
 
 If git refuses to remove the worktree or the branch, it holds work that isn't in `main`: keep it and ask the user.
