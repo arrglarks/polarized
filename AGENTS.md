@@ -16,6 +16,8 @@ Single-context: one root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain
 
 ## Tests
 
+Run builds, lints and tests only when the change touches something other than docs (`*.md`, `docs/`). CI skips them for docs-only changes too.
+
 Read `docs/agents/testing.md` before writing or changing a test that waits (async Rust, end-to-end), and when CI fails on a test your change doesn't touch.
 
 ## Worktrees

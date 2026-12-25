@@ -18,8 +18,57 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  # Whether anything but documentation changed; the test jobs run only then.
+  # Not `paths-ignore`: with it the workflow never starts, and the checks that
+  # `main`'s branch protection requires would stay pending forever.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Look for changes outside the docs
+        id: diff
+        env:
+          # A PR is checked out as its merge into the base branch, so its
+          # changes are those since the first parent. Empty on a manual run.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        # Anything unclear (a manual run, an unknown base, an empty diff)
+        # counts as code. --no-renames, so that code renamed to a doc shows
+        # up as deleted. LICENSE and THIRD_PARTY_NOTICES are not docs: the
+        # app compiles them in.
+        run: |
+          code=true
+          if [ -n "$BASE" ] && files=$(git diff --name-only --no-renames "$BASE" HEAD) && [ -n "$files" ]; then
+            echo "$files"
+            if ! grep -qvE '^docs/|\.md"?$' <<<"$files"; then
+              code=false
+            fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+  # Passes the required checks when only docs changed. A skipped matrix job
+  # doesn't report under its expanded names, so this reports them instead.
+  # Keep the list in step with `main`'s branch protection; e2e-result reports
+  # the end-to-end one itself.
+  docs-only:
+    name: ${{ matrix.check }}
+    needs: changes
+    if: needs.changes.outputs.code == 'false'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        check: [ubuntu-latest, headless (ubuntu-latest), headless (ubuntu-24.04-arm)]
+    steps:
+      - run: echo "Only docs changed, nothing to test"
+
   check:
     name: ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -68,6 +117,8 @@ jobs:
   # static-data crates.
   headless:
     name: headless (${{ matrix.runner }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -94,6 +145,8 @@ jobs:
   # E2E_SHARD's total.
   e2e:
     name: end-to-end ${{ matrix.shard }}/4
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -156,12 +209,13 @@ jobs:
   # this name, so the number of parts can change without touching that.
   e2e-result:
     name: end-to-end (ubuntu-latest)
-    needs: e2e
+    needs: [changes, e2e]
     # Also when a part failed: a skipped check would count as passed.
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Every part passed
+      - name: Every part passed, or only docs changed
         env:
+          CODE: ${{ needs.changes.outputs.code }}
           RESULT: ${{ needs.e2e.result }}
-        run: test "$RESULT" = success
+        run: test "$CODE" = false || test "$RESULT" = success
