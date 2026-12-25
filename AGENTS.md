@@ -30,3 +30,13 @@ A new worktree gets the local settings (sccache) through `.worktreeinclude` and 
 - Build into the worktree's own `target/`. If `CARGO_TARGET_DIR` is set, prefix cargo with `CARGO_TARGET_DIR=$PWD/target`. Parallel builds into one target dir overwrite each other.
 - On a Mac, run the e2e tests with `scripts/e2e-linux.sh` (OrbStack). It works from any worktree and keeps one Linux build volume per checkout, never touching the worktree's `target/` or the symlinked `node_modules`. `scripts/e2e-linux.sh --clean` deletes the checkout's volume and those of removed worktrees.
 - A branch that changes UI or e2e dependencies replaces that `node_modules` symlink with its own `npm ci`, so the main checkout's stays as it is.
+
+### Merging
+
+Merging a PR includes its cleanup: the merge is done when the PR's worktree, local branch and remote branch are all gone.
+
+1. `gh pr merge <n> --merge`, without `--delete-branch`: it can't delete a branch that a worktree has checked out.
+2. Leave the worktree with ExitWorktree's `keep`. Its `remove` refuses while the local `main` lacks the merge.
+3. From the main checkout: `git pull --ff-only`, `git worktree remove .claude/worktrees/<name>`, `git branch -d <branch>`, `git push origin --delete <branch>`.
+
+If git refuses to remove the worktree or the branch, it holds work that isn't in `main`: keep it and ask the user.
