@@ -66,7 +66,8 @@ install() { # kind version: replaces the app in the same place, as an update doe
 launch() { # kind step [flags]: through `open`, or Terminal's own permission would count
   local kind=$1 step=$2; shift 2
   open -n -W "$BUILD/installed/Access test $kind.app" --args \
-    --folder "$LOGS" --out "$OUT" --step "$step" "$@"
+    --folder "$LOGS" --out "$OUT" --step "$step" "$@" 2>/dev/null || true   # fails if the app quits first
+  if ! grep -q "^$step"$'\t' "$OUT"; then echo "The test app reported nothing. Stopping."; exit 1; fi
   grep "^$step"$'\t' "$OUT" | cut -f3- | sed 's/^/    /'
 }
 
