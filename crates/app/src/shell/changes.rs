@@ -106,13 +106,15 @@ pub(super) enum RosterChange {
     NewAlone,
 }
 
-/// Wakes the tasks that push `active_map_view`, `presence` and `kills`. Only
-/// [`Shared::changed`] does; the tasks wait here.
+/// Wakes the tasks that push `active_map_view`, `presence` and `kills`, and
+/// the one that lets waiting scans go. Only [`Shared::changed`] does, except
+/// for a scan that has just begun to wait; the tasks wait here.
 #[derive(Default)]
 pub(super) struct Wakes {
     view: Notify,
     presence: Notify,
     kills: Notify,
+    waiting_scans: Notify,
 }
 
 impl Wakes {
@@ -129,6 +131,17 @@ impl Wakes {
     /// Waits until the `kills` topic may have changed.
     pub(super) async fn kills_changed(&self) {
         self.kills.notified().await;
+    }
+
+    /// Waits until a waiting scan's system may be on its map, or its jump
+    /// may be over.
+    pub(super) async fn waiting_scans_may_go(&self) {
+        self.waiting_scans.notified().await;
+    }
+
+    /// A scan has begun to wait.
+    pub(super) fn scan_waits(&self) {
+        self.waiting_scans.notify_one();
     }
 }
 
@@ -172,6 +185,7 @@ impl<S: Sink> Shared<S> {
             // follows `Change::Roles`.
             Change::SignedHomes(map) => {
                 self.held_jumps_may_show(model);
+                self.waiting_scans_may_go(model);
                 if model.active == Some(map) {
                     self.wakes.kills.notify_one();
                 }
@@ -205,6 +219,7 @@ impl<S: Sink> Shared<S> {
                 // A gated map gets no kills without a character, and only
                 // one that is switched on gets kill warnings.
                 self.wakes.kills.notify_one();
+                self.waiting_scans_may_go(model);
                 self.our_presence_changed(model);
             }
             Change::CharacterDetails => self.push_characters(model),
@@ -220,6 +235,7 @@ impl<S: Sink> Shared<S> {
                     // as their logins work.
                     self.wakes.kills.notify_one();
                 }
+                self.waiting_scans_may_go(model);
                 self.our_presence_changed(model);
             }
         }
@@ -255,6 +271,7 @@ impl<S: Sink> Shared<S> {
         // every push of it.
         if arrived || roster != RosterChange::NewAlone {
             self.held_jumps_may_show(model);
+            self.waiting_scans_may_go(model);
             self.wake_view_of(model, map);
             // Which systems the view draws may have changed.
             if model.active == Some(map) {
@@ -284,6 +301,14 @@ impl<S: Sink> Shared<S> {
     fn held_jumps_may_show(&self, model: &Model) {
         if !model.held.is_empty() {
             self.our_presence_changed(model);
+        }
+    }
+
+    /// Which systems are on a map may have changed, or whether a jump is
+    /// held: a scan that waits for one may go (P2 of #541).
+    fn waiting_scans_may_go(&self, model: &Model) {
+        if !model.waiting_scans.is_empty() {
+            self.wakes.waiting_scans.notify_one();
         }
     }
 

@@ -472,8 +472,12 @@
     const text = event.clipboardData?.getData("text/plain") ?? "";
     if (text === "") return;
     event.preventDefault();
+    const [map, system] = [view.map_id, selected];
     try {
-      await commands.pasteScan(view.map_id, selected, text);
+      // Rust has to know of a click just before this: while a jump is held,
+      // only a system clicked since takes the scan at once.
+      await openPanel.selectionSettled();
+      await commands.pasteScan(map, system, text);
     } catch (e) {
       onError(e);
     }

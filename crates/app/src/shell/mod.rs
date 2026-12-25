@@ -4,7 +4,8 @@
 //! This module holds the shell itself, the maps and the active map view.
 //! The rest is split by concern: which topics each change pushes
 //! (`changes`), map edits (`edits`), the selected system,
-//! scanner pastes and the clipboard (`paste`), cascade removals and their
+//! scanner pastes and the clipboard (`paste`), the scans that wait for a held
+//! jump (`waiting_scans`), cascade removals and their
 //! preview (`removal`), characters, their logins and
 //! switches (`characters`), gated maps' policy picker and invite preview
 //! (`gate`), names from ESI for the Network menu (`names`), ESI polling and the `presence` topic
@@ -30,6 +31,7 @@ mod removal;
 mod sharing;
 mod undo;
 mod updates;
+mod waiting_scans;
 
 pub use alerts::ALERT_WINDOW;
 pub use logs::LOG_TICK;
@@ -236,7 +238,12 @@ struct Shared<S> {
     /// Held while a map is read again for the model, so that an older read
     /// never replaces a newer one. Taken before the model's lock.
     rereading: tokio::sync::Mutex<()>,
-    /// Wakes the view, presence and kill pushers.
+    /// Held while a scan goes into a map, or while it is decided that it
+    /// waits, so that scans go in in the order they were pasted. Taken before
+    /// `rereading` and the model's lock, and never while `jump_sources` is
+    /// held.
+    pasting: tokio::sync::Mutex<()>,
+    /// Wakes the view, presence and kill pushers, and lets waiting scans go.
     wakes: changes::Wakes,
     /// The clipboard text last read or pasted.
     clipboard_seen: Mutex<Seen>,
@@ -279,6 +286,11 @@ struct Model {
     /// The held jump of each character that has one, from when it was read
     /// until it is settled. In memory only (H7 of #541).
     held: BTreeMap<u64, HeldJump>,
+    /// The scans that wait for a held jump, in the order they were pasted
+    /// (see [`waiting_scans`]).
+    waiting_scans: Vec<waiting_scans::WaitingScan>,
+    /// How many scans have had to wait, in any map.
+    scans_waited: u64,
     /// When each character last jumped or respawned, as a count of those
     /// seen: higher is more recent.
     last_jump: BTreeMap<u64, u64>,
@@ -466,6 +478,8 @@ impl Model {
             picks: _,
             heard: _,
             held: _,
+            waiting_scans,
+            scans_waited: _,
             last_jump: _,
             jumps_seen: _,
             maps,
@@ -495,6 +509,7 @@ impl Model {
         offers.retain(|(map, _), _| *map != id);
         removals.remove(&id);
         prompts.remove(&id);
+        waiting_scans.retain(|scan| !scan.is_for(id));
         undo.take_if(|record| record.is_for(id));
         gate_checks.retain(|(map, _), _| *map != id);
     }
@@ -597,6 +612,7 @@ impl<S: Sink> Shell<S> {
             sink,
             model: Mutex::new(model),
             rereading: tokio::sync::Mutex::new(()),
+            pasting: tokio::sync::Mutex::new(()),
             wakes: changes::Wakes::default(),
             clipboard_seen: Mutex::default(),
             esi_names: Mutex::default(),
@@ -614,6 +630,7 @@ impl<S: Sink> Shell<S> {
             tokio::spawn(push_views(shared.clone(), combine_window)),
             tokio::spawn(presence::push_presence(shared.clone())),
             tokio::spawn(kills::push_kills(shared.clone(), combine_window)),
+            tokio::spawn(waiting_scans::release_waiting_scans(shared.clone())),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
             tokio::spawn(characters::push_login_phase(shared.clone())),
             tokio::spawn(characters::forget_revoked_gate_logins(shared.clone())),

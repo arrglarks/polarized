@@ -46,6 +46,10 @@ impl<S: Sink> Shell<S> {
     /// the one picked by hand or, unless the selection was cleared, the
     /// system of the character it follows. A scan never goes into a system
     /// that isn't on the view, such as one another member took off it.
+    ///
+    /// While that character's jump is held, a scan waits for the new system
+    /// instead ([`Notice::PasteWaiting`]), whatever system is given: only a
+    /// selection made since the jump still counts (section 7 of #541).
     pub async fn paste_scan(
         &self,
         map_id: UiMapId,
@@ -57,7 +61,8 @@ impl<S: Sink> Shell<S> {
             return Ok(());
         }
         let member = self.member(&map_id)?;
-        self.shared.paste(&member, system.map(SystemId), text).await
+        let pasted = Pasted::Keys(system.map(SystemId));
+        self.shared.paste(&member, pasted, text).await
     }
 
     /// Reads the clipboard every [`CLIPBOARD_POLL`] on a thread of its own
@@ -125,6 +130,15 @@ impl<S: Sink> Shell<S> {
     }
 }
 
+/// How a scan was pasted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pasted {
+    /// With Ctrl+V, while the UI had this system selected, if any.
+    Keys(Option<SystemId>),
+    /// Read from the clipboard.
+    Clipboard,
+}
+
 /// What the clipboard thread is asked to do besides polling.
 pub(super) enum ClipboardRequest {
     /// Read now.
@@ -140,18 +154,48 @@ impl<S: Sink> Shared<S> {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Merges the scanner paste `text` into `system` of `member`'s map, or
-    /// with no system into the map's selected system (see
-    /// [`Shell::paste_scan`]). A selection cleared by hand takes no pastes,
-    /// and neither does a system that isn't on the view.
+    /// Handles the scanner paste `text` into `member`'s map. During a held
+    /// jump it may have to wait (see [`Shared::awaited_jump`]); otherwise it
+    /// goes into the system that `pasted` says. A selection cleared by hand
+    /// takes no pastes, and neither does a system that isn't on the view.
     pub(super) async fn paste(
         &self,
         member: &Member,
-        system: Option<SystemId>,
+        pasted: Pasted,
         text: String,
     ) -> Result<(), CommandError> {
+        let _pasting = self.pasting.lock().await;
+        // Those before this one go in first.
+        self.release_scans().await;
         let state = member.state().await?;
-        let system = system.or_else(|| self.paste_target(&self.model(), member, &state));
+        let system = {
+            let mut model = self.model();
+            if let Some((character, jump)) = self.awaited_jump(&model, member, &state) {
+                self.keep_waiting(&mut model, member.map_id(), character, jump, text);
+                return Ok(());
+            }
+            let selected = self.paste_target(&model, member, &state);
+            let system = match pasted {
+                // The UI's selection counts if it was made by hand. Otherwise
+                // it can be from before the latest jump (P4 of #541).
+                Pasted::Keys(Some(shown)) if model.selected.contains_key(&member.map_id()) => {
+                    Some(shown)
+                }
+                Pasted::Keys(shown) => selected.or(shown),
+                Pasted::Clipboard => selected,
+            };
+            if pasted == Pasted::Clipboard
+                && let Some(system) = system
+                && !self.has_character_in(&model, member, Some(&state), system)
+            {
+                self.ignore_paste(format!(
+                    "no character of yours is in {}; press Ctrl+V to add it anyway",
+                    map_view::system_name(system)
+                ));
+                return Ok(());
+            }
+            system
+        };
         let Some(system) = system else {
             self.ignore_paste("select a system first");
             return Ok(());
@@ -160,6 +204,17 @@ impl<S: Sink> Shared<S> {
             self.ignore_paste(not_on_map(system));
             return Ok(());
         }
+        self.add_scan(member, system, text).await
+    }
+
+    /// Merges the scanner paste `text` into `system` of `member`'s map, and
+    /// says what came of it. The caller holds [`pasting`](Shared::pasting).
+    pub(super) async fn add_scan(
+        &self,
+        member: &Member,
+        system: SystemId,
+        text: String,
+    ) -> Result<(), CommandError> {
         let at = now();
         let applied = match member.apply_scan(system, text, at).await {
             Ok(Ok(applied)) => applied,
@@ -223,33 +278,17 @@ impl<S: Sink> Shared<S> {
         let Some(member) = active.and_then(|id| self.installation.member(id)) else {
             return;
         };
-        let failed = |message: String| {
-            self.sink.emit(&Notice::BackgroundFailure {
-                message: format!("a scan from the clipboard couldn't be added: {message}"),
-            });
-        };
-        let state = match member.state().await {
-            Ok(state) => state,
-            Err(e) => return failed(CommandError::from(e).message),
-        };
-        let system = {
-            let model = self.model();
-            let system = self.paste_target(&model, &member, &state);
-            if let Some(system) = system
-                && !self.has_character_in(&model, &member, Some(&state), system)
-            {
-                drop(model);
-                self.ignore_paste(format!(
-                    "no character of yours is in {}; press Ctrl+V to add it anyway",
-                    map_view::system_name(system)
-                ));
-                return;
-            }
-            system
-        };
-        if let Err(e) = self.paste(&member, system, text).await {
-            failed(e.message);
+        if let Err(e) = self.paste(&member, Pasted::Clipboard, text).await {
+            self.scan_failed("from the clipboard", &e);
         }
+    }
+
+    /// Says that a scan couldn't be added, when no command waits for that.
+    /// `which` one follows "a scan".
+    pub(super) fn scan_failed(&self, which: &str, e: &CommandError) {
+        self.sink.emit(&Notice::BackgroundFailure {
+            message: format!("a scan {which} couldn't be added: {e}"),
+        });
     }
 
     pub(super) fn ignore_paste(&self, reason: impl ToString) {
