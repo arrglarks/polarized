@@ -1,10 +1,14 @@
-//! A stand-in for an EVE client that writes a chat log, for tests here and
-//! in `app` (feature `fake`).
+//! Stand-ins for an EVE client that writes a chat log and for a file system
+//! that gives trouble, for tests here and in `app` (feature `fake`).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::SystemTime;
+
+use crate::{Disk, FileStatus, LogFiles};
 
 /// A chat log as an English client writes it, byte for byte: UTF-16LE, with
 /// a byte order mark at the start of the file and of every line.
@@ -94,4 +98,94 @@ pub fn utf16(text: &str) -> Vec<u8> {
 fn eve_time(at: SystemTime) -> String {
     let rfc3339 = humantime::format_rfc3339_seconds(at).to_string();
     rfc3339.replace('-', ".").replace('T', " ").replace('Z', "")
+}
+
+/// The files on the disk, except for the trouble a test gives them. Counts
+/// what is read.
+#[derive(Debug, Default)]
+pub struct FakeFiles {
+    state: Mutex<FakeState>,
+    answers_again: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct FakeState {
+    locked: BTreeSet<PathBuf>,
+    hanging: BTreeSet<PathBuf>,
+    online_only: BTreeSet<PathBuf>,
+    reads: BTreeMap<PathBuf, Vec<u64>>,
+}
+
+impl FakeFiles {
+    /// Makes every read of `path`, a file or a folder, fail.
+    pub fn lock(&self, path: &Path) {
+        self.state().locked.insert(path.into());
+    }
+
+    pub fn unlock(&self, path: &Path) {
+        self.state().locked.remove(path);
+    }
+
+    /// Makes every read of `path`, a file or a folder, wait until
+    /// [`answer_again`](Self::answer_again).
+    pub fn hang(&self, path: &Path) {
+        self.state().hanging.insert(path.into());
+    }
+
+    /// Lets the reads of `path` go on, those that are waiting too.
+    pub fn answer_again(&self, path: &Path) {
+        self.state().hanging.remove(path);
+        self.answers_again.notify_all();
+    }
+
+    /// Marks the file at `path` as one whose content isn't on this computer.
+    pub fn keep_online_only(&self, path: &Path) {
+        self.state().online_only.insert(path.into());
+    }
+
+    /// How many bytes each read of the file at `path` gave. Empty if it was
+    /// never opened.
+    pub fn reads(&self, path: &Path) -> Vec<u64> {
+        self.state().reads.get(path).cloned().unwrap_or_default()
+    }
+
+    fn state(&self) -> MutexGuard<'_, FakeState> {
+        self.state.lock().expect("no test panics while holding it")
+    }
+
+    /// Gives a read of `path` its trouble.
+    fn access(&self, path: &Path) -> io::Result<()> {
+        let state = (self.answers_again)
+            .wait_while(self.state(), |state| state.hanging.contains(path))
+            .expect("no test panics while holding it");
+        if state.locked.contains(path) {
+            return Err(io::Error::other("the client has it locked"));
+        }
+        Ok(())
+    }
+}
+
+impl LogFiles for FakeFiles {
+    fn list(&self, folder: &Path) -> io::Result<Vec<PathBuf>> {
+        self.access(folder)?;
+        Disk.list(folder)
+    }
+
+    /// Works for a locked file too, as on Windows.
+    fn status(&self, path: &Path) -> io::Result<FileStatus> {
+        Ok(FileStatus {
+            is_online_only: self.state().online_only.contains(path),
+            ..Disk.status(path)?
+        })
+    }
+
+    fn read(&self, path: &Path, offset: u64, limit: u64) -> io::Result<Vec<u8>> {
+        self.state().reads.entry(path.into()).or_default();
+        self.access(path)?;
+        let bytes = Disk.read(path, offset, limit)?;
+        let mut state = self.state();
+        let reads = state.reads.entry(path.into()).or_default();
+        reads.push(bytes.len() as u64);
+        Ok(bytes)
+    }
 }
