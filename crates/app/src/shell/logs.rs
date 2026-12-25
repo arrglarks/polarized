@@ -56,6 +56,7 @@ impl<S: Sink> Shared<S> {
                 self.poller.ask_soon(*id, system.0, at);
             }
         }
+        // Whatever was read, or wasn't: time passes for every character.
         self.tick_jump_sources(at).await;
     }
 }
