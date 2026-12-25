@@ -12,16 +12,17 @@
 // more, at every app launch (#309). The app needs no bus in e2e: its
 // keychain is in memory.
 
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { remote } from "webdriverio";
+import { startDriver, stopDriver } from "./driver.js";
 import { FakeGitHub } from "./github.js";
+import { sleep, start, stop } from "./processes.js";
 import { FakeZkillboard } from "./zkillboard.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -33,7 +34,6 @@ export const APP = join(target, "debug", "polarized");
 const FAKE_EVE = join(target, "debug", "examples", "fake_eve");
 const SET_CLIPBOARD = join(target, "debug", "examples", "set_clipboard");
 const GET_CLIPBOARD = join(target, "debug", "examples", "get_clipboard");
-const TAURI_DRIVER = process.env.TAURI_DRIVER ?? "tauri-driver";
 
 /** Where screenshots go. */
 export const SHOTS = resolve(process.env.E2E_SCREENSHOTS ?? join(here, "..", "screenshots"));
@@ -42,34 +42,6 @@ for (const binary of [APP, FAKE_EVE, SET_CLIPBOARD, GET_CLIPBOARD]) {
   if (!existsSync(binary)) {
     throw new Error(`${binary} is missing: run \`npm run build\` in e2e/ first`);
   }
-}
-
-/** Every process started, so none outlives the test run. */
-const children = new Set();
-process.on("exit", () => {
-  for (const child of children) child.kill("SIGKILL");
-});
-
-function start(command, args, options = {}) {
-  const child = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"], ...options });
-  children.add(child);
-  child.on("exit", () => children.delete(child));
-  // A program that can't be started (say, not on PATH) never exits; keep
-  // the error so waiting for it fails instead of hanging.
-  child.on("error", (error) => {
-    child.startError = error;
-    children.delete(child);
-  });
-  return child;
-}
-
-async function stop(child) {
-  if (child.startError || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise((done) => child.once("exit", done));
-  child.kill("SIGTERM");
-  const timeout = setTimeout(() => child.kill("SIGKILL"), 3000);
-  await exited;
-  clearTimeout(timeout);
 }
 
 /** The first line `child` prints. */
@@ -82,35 +54,6 @@ function firstLine(child) {
     });
     child.once("exit", (code) => fail(new Error(`exited with ${code} before printing`)));
   });
-}
-
-async function freePort() {
-  const server = createServer();
-  await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address();
-  await new Promise((done) => server.close(done));
-  return port;
-}
-
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-
-async function waitForDriver(port, driver) {
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    if (driver.startError) {
-      throw new Error(
-        `couldn't start ${TAURI_DRIVER} (${driver.startError.message}); put ~/.cargo/bin on PATH or set TAURI_DRIVER`,
-      );
-    }
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/status`);
-      if (response.ok) return;
-    } catch {
-      // Not listening yet.
-    }
-    await sleep(100);
-  }
-  throw new Error("tauri-driver didn't start");
 }
 
 /** The running fakes on each test network directory, for fan-out. */
@@ -226,26 +169,21 @@ export class Harness {
     const ownNetwork = network === null;
     network ??= mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
     const eve = await FakeEve.start(network);
-    const port = await freePort();
-    const nativePort = await freePort();
     // The app's "default browser" ($BROWSER, which the opener crate obeys on
     // Linux): a script that writes down each URL instead of opening it.
     const opened = `${dataDir}-opened.txt`;
     const recorder = `${opened}.sh`;
     writeFileSync(recorder, `#!/bin/sh\nprintf '%s\\n' "$1" >> '${opened}'\n`);
     chmodSync(recorder, 0o755);
-    const driver = start(TAURI_DRIVER, ["--port", String(port), "--native-port", String(nativePort)], {
-      stdio: ["ignore", "ignore", "inherit"],
-      env: { ...process.env, BROWSER: recorder },
-    });
+    let driver;
     try {
-      await waitForDriver(port, driver);
+      driver = await startDriver({ ...process.env, BROWSER: recorder });
     } catch (e) {
-      // Nothing else will stop these, and they'd keep the run alive.
-      await Promise.all([stop(driver), eve.stop()]);
+      // Nothing else will stop it, and it would keep the run alive.
+      await eve.stop();
       throw e;
     }
-    const harness = new Harness(name, dataDir, eve, driver, port, network, ownNetwork, recheckAfter);
+    const harness = new Harness(name, dataDir, eve, driver, network, ownNetwork, recheckAfter);
     if (release !== null) harness.github = await FakeGitHub.start(release);
     harness.zkillboard = zkillboard;
     harness.opened = opened;
@@ -253,7 +191,7 @@ export class Harness {
     return harness;
   }
 
-  constructor(name, dataDir, eve, driver, port, network, ownNetwork, recheckAfter) {
+  constructor(name, dataDir, eve, driver, network, ownNetwork, recheckAfter) {
     this.name = name;
     this.dataDir = dataDir;
     this.network = network;
@@ -261,7 +199,6 @@ export class Harness {
     this.recheckAfter = recheckAfter;
     this.eve = eve;
     this.driver = driver;
-    this.port = port;
     this.browser = null;
     this.shots = 0;
     this.clipboard = null;
@@ -273,7 +210,7 @@ export class Harness {
   async open() {
     this.browser = await remote({
       hostname: "127.0.0.1",
-      port: this.port,
+      port: this.driver.port,
       logLevel: "warn",
       connectionRetryTimeout: 60000,
       waitforTimeout: 10000,
@@ -396,7 +333,7 @@ export class Harness {
       await new Promise((done) => execFile("pkill", ["-KILL", "-f", this.#appPattern()], () => done()));
     }
     if (this.clipboard) await stop(this.clipboard);
-    await stop(this.driver);
+    await stopDriver(this.driver);
     await this.eve.stop();
     this.github?.stop();
     rmSync(this.dataDir, { recursive: true, force: true });
