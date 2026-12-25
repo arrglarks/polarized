@@ -71,6 +71,8 @@ export const commands = {
 	setKillSound: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_sound", { on }, options),
 	/**  Switches the desktop notification for a kill warning on or off. */
 	setKillNotification: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_notification", { on }, options),
+	/**  Chooses whether jumps are mapped from EVE's logs (#541). */
+	setLogReading: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_log_reading", { on }, options),
 	/**  Never announces `version` of Polarized, or one before it, again. */
 	dismissNewVersion: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_new_version", { version }, options),
 	/**  Opens the page of `version`'s release in the system's default browser. */
@@ -755,6 +757,17 @@ export type EstimateTimes = {
 };
 
 /**
+ *  The setting that has jumps mapped from EVE's logs, in the
+ *  [`Installation`] topic.
+ */
+export type EveLogs = {
+	/**  Whether they are read, as chosen or by default. */
+	read: boolean,
+	/**  What reading them has come to; `null` while they aren't read. */
+	status: LogStatus | null,
+};
+
+/**
  *  EVE-Scout's feed on this installation, in the [`Installation`] topic:
  *  how fresh it is, and whether the Network menu shows that as a danger
  *  (spec #131 §12.4). On a map with the import off the menu reads "off"
@@ -971,6 +984,11 @@ export type Installation = {
 	 *  themselves are in the [`Kills`] topic.
 	 */
 	kills: KillSettings,
+	/**
+	 *  The setting that has jumps mapped from EVE's logs (#541), or `null`
+	 *  on a system that has no default folder to read them in.
+	 */
+	eve_logs: EveLogs | null,
 };
 
 /**  What a pasted invite is for, shown in the join dialog before joining. */
@@ -1210,6 +1228,23 @@ export type LeaveOutcome =
  *  the managers. Ask, and on yes call `leave_map_anyway`.
  */
 { kind: "NeedsOwnerConfirmation"; map: string };
+
+/**
+ *  What reading EVE's logs has come to, in [`EveLogs`]. A `path` is that of
+ *  EVE's `logs` folder.
+ */
+export type LogStatus = 
+/**  It isn't known yet whether there is a folder. */
+{ kind: "Looking" } | 
+/**  None of the default folders is there. */
+{ kind: "NotFound" } | 
+/**
+ *  The logs in `path` are read. Of several folders, it is the one with
+ *  the newest Local chat log.
+ */
+{ kind: "Reading"; path: string } | 
+/**  The folder `path` can't be read. */
+{ kind: "CantRead"; path: string };
 
 /**  How far a character's login has got, in the [`Characters`] topic. */
 export type LoginPhase = 

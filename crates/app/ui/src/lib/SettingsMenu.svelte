@@ -2,13 +2,15 @@
   // The top bar's Settings panel (#265): preferences of this installation
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
   // share is in the Map menu. Text size, and how the main view is arranged
-  // (#447), apply and are kept at once. The check for new versions (#474)
-  // and zKillboard's kills (#504, #506, #508) are Rust's settings, in the
-  // `installation` topic. The About dialog opens from here too (#367).
+  // (#447), apply and are kept at once. The check for new versions (#474),
+  // zKillboard's kills (#504, #506, #508) and reading EVE's logs (#541) are
+  // Rust's settings, in the `installation` topic. The About dialog opens from
+  // here too (#367).
   import { notificationCorner, panelSide, treeDirection } from "./arrangement";
   import { switchAtOnce } from "./atOnce";
-  import { commands, type KillsChoice, type KillSettings } from "./bindings";
+  import { commands, type EveLogs, type KillsChoice, type KillSettings } from "./bindings";
   import DisclosureMenu from "./DisclosureMenu.svelte";
+  import { logStatusText } from "./eveLogs";
   import { rangeText } from "./kills";
   import MenuPanel from "./MenuPanel.svelte";
   import { pressSteps } from "./pressSteps";
@@ -26,6 +28,7 @@
   let {
     updateCheck,
     kills,
+    eveLogs,
     onError,
     onOpenAbout,
   }: {
@@ -33,6 +36,8 @@
     updateCheck: boolean;
     /** The settings for zKillboard's kills, as last pushed. */
     kills: KillSettings;
+    /** The setting for EVE's logs, as last pushed; null where there is none. */
+    eveLogs: EveLogs | null;
     onError: (e: unknown) => void;
     /** Opens the About dialog; focus goes back to `opener` after it. */
     onOpenAbout: (opener: HTMLElement) => void;
@@ -214,6 +219,26 @@
           </label>
         </div>
       {/if}
+      {#if eveLogs}
+        <div class="eve-logs">
+          <label class="switch">
+            <input
+              type="checkbox"
+              checked={eveLogs.read}
+              aria-describedby="eve-logs-what eve-logs-status"
+              onchange={(e) =>
+                switchTo(e.currentTarget, () => eveLogs.read, commands.setLogReading)}
+            />
+            Map jumps from EVE's logs
+          </label>
+          <small id="eve-logs-what">
+            Reads only system changes from Local chat. CCP doesn't endorse third-party tools.
+          </small>
+          {#if eveLogs.status}
+            <small id="eve-logs-status">{logStatusText(eveLogs.status)}</small>
+          {/if}
+        </div>
+      {/if}
       <label class="switch">
         <input
           type="checkbox"
@@ -272,7 +297,8 @@
     margin-left: auto;
   }
 
-  .warn-with {
+  .warn-with,
+  .eve-logs {
     display: grid;
     gap: 0.3rem;
   }

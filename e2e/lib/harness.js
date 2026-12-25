@@ -163,8 +163,9 @@ export class Harness {
    * starts; without it the check reaches nothing. `zkillboard`, a
    * `FakeZkillboard` that apps can share, is where the app reads kills;
    * without it the feed isn't reached. The caller stops it. `eveLogs: true`
-   * gives the app an EVE logs folder, `harness.eveLogs`, which a `FakeLog`
-   * writes to; without it the app reads no logs.
+   * gives the app a Documents folder with an EVE logs folder in it,
+   * `harness.eveLogs`, which a `FakeLog` writes to; without it the app finds
+   * no logs.
    */
   static async start(name, network = null, { recheckAfter = null, release = null, zkillboard = null, eveLogs = false } = {}) {
     const dataDir = mkdtempSync(join(tmpdir(), "polarized-e2e-"));
@@ -188,7 +189,12 @@ export class Harness {
     const harness = new Harness(name, dataDir, eve, driver, network, ownNetwork, recheckAfter);
     if (release !== null) harness.github = await FakeGitHub.start(release);
     harness.zkillboard = zkillboard;
-    if (eveLogs) harness.eveLogs = mkdtempSync(join(tmpdir(), "polarized-e2e-logs-"));
+    if (eveLogs) {
+      harness.documents = mkdtempSync(join(tmpdir(), "polarized-e2e-documents-"));
+      harness.eveLogs = join(harness.documents, "EVE", "logs");
+      // There from the start: the app looks again only once a minute.
+      mkdirSync(join(harness.eveLogs, "Chatlogs"), { recursive: true });
+    }
     harness.opened = opened;
     harness.recorder = recorder;
     return harness;
@@ -207,6 +213,7 @@ export class Harness {
     this.clipboard = null;
     this.github = null;
     this.zkillboard = null;
+    this.documents = null;
     this.eveLogs = null;
   }
 
@@ -231,7 +238,7 @@ export class Harness {
             ...(this.recheckAfter === null ? [] : ["--e2e-recheck-after", String(this.recheckAfter)]),
             ...(this.github === null ? [] : ["--e2e-github", this.github.url]),
             ...(this.zkillboard === null ? [] : ["--e2e-zkillboard", this.zkillboard.url]),
-            ...(this.eveLogs === null ? [] : ["--e2e-eve-logs", this.eveLogs]),
+            ...(this.documents === null ? [] : ["--e2e-eve-logs", this.documents]),
           ],
         },
       },
@@ -342,7 +349,7 @@ export class Harness {
     await this.eve.stop();
     this.github?.stop();
     rmSync(this.dataDir, { recursive: true, force: true });
-    if (this.eveLogs !== null) rmSync(this.eveLogs, { recursive: true, force: true });
+    if (this.documents !== null) rmSync(this.documents, { recursive: true, force: true });
     rmSync(this.opened, { force: true });
     rmSync(this.recorder, { force: true });
     if (this.ownNetwork) rmSync(this.network, { recursive: true, force: true });
