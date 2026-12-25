@@ -162,9 +162,11 @@ export class Harness {
    * `harness.github`, which the app then checks for new versions as it
    * starts; without it the check reaches nothing. `zkillboard`, a
    * `FakeZkillboard` that apps can share, is where the app reads kills;
-   * without it the feed isn't reached. The caller stops it.
+   * without it the feed isn't reached. The caller stops it. `eveLogs: true`
+   * gives the app an EVE logs folder, `harness.eveLogs`, which a `FakeLog`
+   * writes to; without it the app reads no logs.
    */
-  static async start(name, network = null, { recheckAfter = null, release = null, zkillboard = null } = {}) {
+  static async start(name, network = null, { recheckAfter = null, release = null, zkillboard = null, eveLogs = false } = {}) {
     const dataDir = mkdtempSync(join(tmpdir(), "polarized-e2e-"));
     const ownNetwork = network === null;
     network ??= mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
@@ -186,6 +188,7 @@ export class Harness {
     const harness = new Harness(name, dataDir, eve, driver, network, ownNetwork, recheckAfter);
     if (release !== null) harness.github = await FakeGitHub.start(release);
     harness.zkillboard = zkillboard;
+    if (eveLogs) harness.eveLogs = mkdtempSync(join(tmpdir(), "polarized-e2e-logs-"));
     harness.opened = opened;
     harness.recorder = recorder;
     return harness;
@@ -204,6 +207,7 @@ export class Harness {
     this.clipboard = null;
     this.github = null;
     this.zkillboard = null;
+    this.eveLogs = null;
   }
 
   /** Starts the app and waits for its first screen. */
@@ -227,6 +231,7 @@ export class Harness {
             ...(this.recheckAfter === null ? [] : ["--e2e-recheck-after", String(this.recheckAfter)]),
             ...(this.github === null ? [] : ["--e2e-github", this.github.url]),
             ...(this.zkillboard === null ? [] : ["--e2e-zkillboard", this.zkillboard.url]),
+            ...(this.eveLogs === null ? [] : ["--e2e-eve-logs", this.eveLogs]),
           ],
         },
       },
@@ -337,6 +342,7 @@ export class Harness {
     await this.eve.stop();
     this.github?.stop();
     rmSync(this.dataDir, { recursive: true, force: true });
+    if (this.eveLogs !== null) rmSync(this.eveLogs, { recursive: true, force: true });
     rmSync(this.opened, { force: true });
     rmSync(this.recorder, { force: true });
     if (this.ownNetwork) rmSync(this.network, { recursive: true, force: true });

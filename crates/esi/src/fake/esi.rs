@@ -91,12 +91,9 @@ pub(super) struct Response {
     pub body: String,
 }
 
-/// Answers `GET /characters/{id}/{route}`, or `None` if the path isn't one.
-pub(super) fn serve(
-    state: &mut EsiState,
-    request: &http::Request,
-    token_owner: impl Fn(&str) -> Option<u64>,
-) -> Option<Response> {
+/// The character and the route a request is for, if its path is
+/// `/characters/{id}/{route}`.
+pub(super) fn asked(request: &http::Request) -> Option<(u64, String)> {
     let mut parts = request.path().strip_prefix("/characters/")?.split('/');
     let character_id: u64 = parts.next()?.parse().ok()?;
     let route = parts.next()?.to_string();
@@ -105,6 +102,16 @@ pub(super) fn serve(
     {
         return None;
     }
+    Some((character_id, route))
+}
+
+/// Answers `GET /characters/{id}/{route}`, or `None` if the path isn't one.
+pub(super) fn serve(
+    state: &mut EsiState,
+    request: &http::Request,
+    token_owner: impl Fn(&str) -> Option<u64>,
+) -> Option<Response> {
+    let (character_id, route) = asked(request)?;
     state.requests.push(EsiRequest {
         path: request.path().to_string(),
         character_id,

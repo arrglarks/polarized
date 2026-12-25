@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use url::Url;
 
@@ -23,6 +24,8 @@ use crate::{Browser, EsiConfig, SsoConfig};
 pub struct FakeSso {
     port: u16,
     state: Arc<Mutex<FakeState>>,
+    /// The characters whose ESI requests hang, and how many do so far.
+    hanging: watch::Sender<BTreeMap<u64, usize>>,
     server: JoinHandle<()>,
 }
 
@@ -62,14 +65,17 @@ impl FakeSso {
             .expect("the fake SSO binds");
         let port = listener.local_addr().expect("a bound address").port();
         let state = Arc::new(Mutex::new(FakeState::default()));
+        let hanging = watch::Sender::new(BTreeMap::new());
         let server = tokio::spawn({
             let state = state.clone();
+            let hanging = hanging.clone();
             async move {
                 loop {
                     let Ok((mut stream, _)) = listener.accept().await else {
                         continue;
                     };
                     let state = state.clone();
+                    let hanging = hanging.clone();
                     tokio::spawn(async move {
                         let Ok(request) = http::read_request(&mut stream).await else {
                             return;
@@ -78,6 +84,9 @@ impl FakeSso {
                             let (status, headers, body) = authorize_page(&state, &request);
                             let _ = http::respond_with(&mut stream, status, &headers, &body).await;
                             return;
+                        }
+                        if let Some((character_id, _)) = esi::asked(&request) {
+                            hang(&hanging, character_id).await;
                         }
                         let response = {
                             let mut state = lock(&state);
@@ -103,6 +112,7 @@ impl FakeSso {
         Self {
             port,
             state,
+            hanging,
             server,
         }
     }
@@ -173,6 +183,30 @@ impl FakeSso {
             .entry(character_id)
             .or_default()
             .push_back(scripted);
+    }
+
+    /// From now on ESI doesn't answer requests for `character_id`, until
+    /// [`answer_again`](Self::answer_again).
+    pub fn hang(&self, character_id: u64) {
+        self.hanging.send_modify(|hanging| {
+            hanging.entry(character_id).or_default();
+        });
+    }
+
+    /// Waits until a request for `character_id` hangs.
+    pub async fn wait_until_hanging(&self, character_id: u64) {
+        let mut hanging = self.hanging.subscribe();
+        let _ = hanging
+            .wait_for(|hanging| hanging.get(&character_id).is_some_and(|&n| n > 0))
+            .await;
+    }
+
+    /// Answers the requests for `character_id` that hang, as things are now,
+    /// and those that come.
+    pub fn answer_again(&self, character_id: u64) {
+        self.hanging.send_modify(|hanging| {
+            hanging.remove(&character_id);
+        });
     }
 
     /// Sets the `X-ESI-Error-Limit-Remain` and `-Reset` headers sent from now.
@@ -383,6 +417,18 @@ pub fn esi_config_at(base: &Url) -> EsiConfig {
 
 fn lock(state: &Mutex<FakeState>) -> MutexGuard<'_, FakeState> {
     state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Holds up a request for `character_id` for as long as those hang.
+async fn hang(hanging: &watch::Sender<BTreeMap<u64, usize>>, character_id: u64) {
+    let hangs = hanging.send_if_modified(|hanging| {
+        let requests = hanging.get_mut(&character_id);
+        requests.map(|n| *n += 1).is_some()
+    });
+    if hangs {
+        let mut hanging = hanging.subscribe();
+        let _ = hanging.wait_for(|h| !h.contains_key(&character_id)).await;
+    }
 }
 
 fn serve(state: &Mutex<FakeState>, request: &http::Request) -> (&'static str, String) {

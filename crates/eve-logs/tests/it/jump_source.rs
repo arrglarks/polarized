@@ -1,46 +1,13 @@
-//! The jump source by itself: what ESI answers and when goes in, and what
-//! became of the character comes out. S and rule numbers are those of #541.
+//! The jump source of a character without a Local chat log: what ESI answers
+//! and when goes in, and what became of the character comes out. S and rule
+//! numbers are those of #541.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use polarized_core::SystemId;
-use polarized_esi::{Jump, LocationAnswer, ShipAnswer};
+use polarized_esi::{LocationAnswer, ShipAnswer};
 use polarized_eve_logs::{EsiReason, Input, JumpSource, Outcome, Source};
 
-const ARR: u64 = 2112625428;
-/// J-space systems.
-const A: SystemId = SystemId(31000709);
-const B: SystemId = SystemId(31000007);
-/// In known space: Amarr.
-const K: SystemId = SystemId(30002187);
+use crate::common::{A, B, K, at, esi_jump, in_space};
+
 const CAPSULE: u32 = 670;
-
-/// `secs` into the test.
-fn at(secs: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(1_800_000_000 + secs)
-}
-
-/// ESI's answer, asked at `secs`, that Arr is in space in `system`.
-fn in_space(secs: u64, system: SystemId) -> LocationAnswer {
-    LocationAnswer {
-        character_id: ARR,
-        asked_at: at(secs),
-        solar_system_id: system.0,
-        docked: false,
-        ship: None,
-    }
-}
-
-/// The change of system from `from` to `to` that ESI saw at `secs`.
-fn esi_jump(secs: u64, from: SystemId, to: SystemId, respawned: bool) -> Input {
-    Input::EsiJump(Jump {
-        character_id: ARR,
-        from: from.0,
-        to: to.0,
-        respawned,
-        seen_at: at(secs),
-    })
-}
 
 /// S69: a jump ESI sees is a jump at once, at the time it was seen.
 #[test]

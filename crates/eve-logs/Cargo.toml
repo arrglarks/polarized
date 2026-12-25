@@ -1,6 +1,6 @@
 [package]
 name = "polarized-eve-logs"
-description = "Polarized jump source: decides, for each character, which changes of system are jumps."
+description = "Polarized EVE logs: reads characters' Local chat logs, and decides from them and ESI which changes of system are jumps."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,19 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# A stand-in for a client that writes logs, for tests here and in `app`.
+fake = []
+
 [dependencies]
 polarized-core = { path = "../core" }
 # Only its types: what the poller reports.
 polarized-esi = { path = "../esi" }
+# Tells which system a name in a log stands for.
+polarized-sde = { path = "../sde" }
+
+humantime = "2"
+
+[dev-dependencies]
+polarized-eve-logs = { path = ".", features = ["fake"] }
+tempfile = "3"

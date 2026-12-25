@@ -1,10 +1,21 @@
 //! One character's jump source: a plain state machine, with no files,
 //! network or clock.
+//!
+//! What ESI says and what the character's Local chat log says come in by
+//! ways of their own, [`esi`] and [`log`]. Each has the state that only it
+//! writes.
+
+mod esi;
+mod log;
 
 use std::time::SystemTime;
 
 use polarized_core::SystemId;
 use polarized_esi::{Jump, LocationAnswer};
+
+use self::esi::Esi;
+use self::log::Log;
+use crate::log_reader::LogNews;
 
 /// Decides where one character is and which of its changes of system are
 /// jumps.
@@ -17,8 +28,8 @@ use polarized_esi::{Jump, LocationAnswer};
 /// such as to a starting point, shows only in the location.
 #[derive(Debug, Default)]
 pub struct JumpSource {
-    /// The system ESI last named.
-    location: Option<SystemId>,
+    esi: Esi,
+    log: Log,
 }
 
 /// Something learned about the character.
@@ -30,6 +41,8 @@ pub enum Input {
     /// has settled whether it was a respawn. Comes after the answers of the
     /// same poll.
     EsiJump(Jump),
+    /// The log reader read something in its Local chat log.
+    Log(LogNews),
 }
 
 /// Something that happened to the character. The selected system follows
@@ -50,6 +63,8 @@ pub enum Outcome {
 /// What the character's jumps are currently taken from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
+    /// Its Local chat log, which ESI only checks.
+    Log,
     Esi(EsiReason),
 }
 
@@ -61,40 +76,35 @@ pub enum EsiReason {
 }
 
 impl JumpSource {
-    /// Takes in what was learned at `_now`, and returns what happened, in
+    /// Takes in what was learned at `now`, and returns what happened, in
     /// order.
-    pub fn hear(&mut self, input: Input, _now: SystemTime) -> Vec<Outcome> {
+    pub fn hear(&mut self, input: Input, now: SystemTime) -> Vec<Outcome> {
         match input {
-            Input::EsiAnswer(answer) => {
-                self.location = Some(SystemId(answer.solar_system_id));
-                Vec::new()
-            }
-            // The answers have already moved it, perhaps further on.
-            Input::EsiJump(Jump {
-                from,
-                to,
-                respawned,
-                seen_at,
-                character_id: _,
-            }) => vec![if respawned {
-                Outcome::Respawned { to: SystemId(to) }
-            } else {
-                Outcome::Jumped {
-                    from: SystemId(from),
-                    to: SystemId(to),
-                    at: seen_at,
-                }
-            }],
+            Input::EsiAnswer(answer) => self.esi_answered(answer),
+            Input::EsiJump(jump) => self.esi_jumped(jump),
+            Input::Log(news) => self.log_told(news, now),
         }
+    }
+
+    /// Forgets what ESI said about the character, as when its expired login
+    /// is renewed and ESI's last answer is out of date (#61). What its log
+    /// says still holds (J6).
+    pub fn forget_esi(&mut self) {
+        self.esi = Esi::default();
     }
 
     /// The system the character is in, once known.
     pub fn location(&self) -> Option<SystemId> {
-        self.location
+        // An answer about a system the log has already left is late (C1).
+        self.log.location.or(self.esi.location)
     }
 
     /// What its jumps are currently taken from.
     pub fn source(&self) -> Source {
-        Source::Esi(EsiReason::NoLog)
+        if self.log.is_source {
+            Source::Log
+        } else {
+            Source::Esi(EsiReason::NoLog)
+        }
     }
 }

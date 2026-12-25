@@ -20,6 +20,8 @@
 //!   instead of on GitHub. Without it the check goes to a closed local port.
 //! - `--e2e-zkillboard <url>`: read kills there instead of from zKillboard.
 //!   Without it the feed is at a closed local port.
+//! - `--e2e-eve-logs <dir>`: EVE's `logs` folder, with the characters' Local
+//!   chat logs in its `Chatlogs`. Without it no logs are read.
 //! - `--e2e-alerts`: play the sound of a kill warning and send its desktop
 //!   notification, to check them by hand with the fakes. Without it there
 //!   is only the notice, so that the tests disturb nobody.
@@ -77,6 +79,7 @@ pub struct Overrides {
     pub recheck_after: Option<Duration>,
     pub github: Option<url::Url>,
     pub zkillboard: Option<url::Url>,
+    pub eve_logs: Option<PathBuf>,
     pub alerts: bool,
 }
 
@@ -95,6 +98,7 @@ impl Overrides {
                 "--e2e-zkillboard" => {
                     overrides.zkillboard = Some(url_after(&arg, args.next()));
                 }
+                "--e2e-eve-logs" => overrides.eve_logs = args.next().map(PathBuf::from),
                 "--e2e-alerts" => overrides.alerts = true,
                 "--e2e-recheck-after" => {
                     let value = args.next().unwrap_or_default();

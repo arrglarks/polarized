@@ -1,0 +1,186 @@
+//! Jumps read from the EVE client's Local chat logs land on the map, and the
+//! character and the selected system follow. S and rule numbers are those of
+//! #541.
+
+use std::cell::Cell;
+
+use crate::common::timeline::Timeline;
+use crate::common::{Recorder, switch_on};
+use polarized_app::Shell;
+use polarized_app::topic::{CharacterStatus, MapView, UiMapId};
+
+const ARR: u64 = 2112625428;
+const J123555: u32 = 31000709;
+const J105443: u32 = 31000007;
+const J214534: u32 = 31000100;
+
+/// What `map` shows, which becomes the active map.
+async fn view(shell: &Shell<Recorder>, map: &UiMapId) -> MapView {
+    shell.set_active_map(map.clone()).await.unwrap();
+    shell.get_active_map_view().await.unwrap().map.unwrap()
+}
+
+/// The connections on `map`, as `(low, high)` system pairs.
+async fn connections(shell: &Shell<Recorder>, map: &UiMapId) -> Vec<(u32, u32)> {
+    let connections = view(shell, map).await.connections;
+    connections.iter().map(|c| (c.a, c.b)).collect()
+}
+
+/// Where Arr is shown.
+fn arr_is_in(shell: &Shell<Recorder>) -> Option<u32> {
+    shell.get_presence().characters[0].system_id
+}
+
+/// An installation with the map "Home", whose home is J123555, where Arr is
+/// by ESI and by its log, at 5 s.
+async fn arr_at_home(time: &Timeline) -> (Shell<Recorder>, UiMapId) {
+    let shell = time.open().await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(home.clone(), J123555).await.unwrap();
+    time.start_log(ARR);
+    time.log(ARR, "J123555");
+    time.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    time.run_to(&shell, 5).await;
+    assert_eq!(arr_is_in(&shell), Some(J123555));
+    (shell, home)
+}
+
+/// S77: while ESI doesn't answer, which can take until the request times
+/// out.
+#[tokio::test]
+async fn a_logged_jump_is_mapped_while_an_esi_request_hangs() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+
+    time.sso.hang(ARR);
+    let polled = Cell::new(false);
+    let polling = async {
+        shell.poll_characters_at(time.at(10)).await;
+        polled.set(true);
+    };
+    let jumping = async {
+        time.sso.wait_until_hanging(ARR).await;
+        time.log(ARR, "J105443");
+        shell.read_logs_at(time.at(10)).await;
+
+        assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
+        assert_eq!(arr_is_in(&shell), Some(J105443));
+        assert_eq!(view(&shell, &home).await.selected, Some(J105443));
+        assert!(!polled.get(), "nothing waited for ESI");
+        time.sso.answer_again(ARR);
+    };
+    tokio::join!(polling, jumping);
+
+    assert_eq!(arr_is_in(&shell), Some(J105443), "ESI still said J123555");
+    shell.shutdown().await;
+}
+
+/// J5: as with a jump that ESI sees.
+#[tokio::test]
+async fn a_logged_jump_lands_in_every_map_the_character_is_switched_on_for() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+    let corp = shell.create_map("Corp".into()).await.unwrap();
+    let other = shell.create_map("Other".into()).await.unwrap();
+    shell.confirm_shared_characters().await.unwrap();
+    switch_on(&shell, ARR, &corp).await;
+
+    time.log(ARR, "J105443");
+    time.run_to(&shell, 6).await;
+
+    for map in [&home, &corp] {
+        assert_eq!(connections(&shell, map).await, vec![(J105443, J123555)]);
+    }
+    assert_eq!(connections(&shell, &other).await, vec![]);
+    shell.shutdown().await;
+}
+
+/// C1 through the shell: ESI follows some seconds later, and nothing is
+/// mapped twice or moves back.
+#[tokio::test]
+async fn esi_seeing_a_logged_jump_later_changes_nothing() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+
+    time.log(ARR, "J105443");
+    time.run_to(&shell, 6).await;
+    // Picked by hand after the jump: another jump would drop it.
+    let picked = Some(J123555);
+    shell.select_system(home.clone(), picked).await.unwrap();
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = J105443);
+    time.run_to(&shell, 20).await;
+
+    assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
+    assert_eq!(arr_is_in(&shell), Some(J105443));
+    assert_eq!(view(&shell, &home).await.selected, picked);
+    shell.shutdown().await;
+}
+
+/// S33: ESI's answer that a character is offline can be 60 s old.
+#[tokio::test]
+async fn a_character_esi_shows_offline_has_its_logged_jump_mapped() {
+    let time = Timeline::new().await;
+    let shell = time.open().await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    time.start_log(ARR);
+    time.log(ARR, "J123555");
+    time.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    time.sso.update_character(ARR, |arr| arr.online = false);
+    time.run_to(&shell, 5).await;
+
+    time.log(ARR, "J105443");
+    time.run_to(&shell, 6).await;
+
+    assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
+    assert!(!shell.get_presence().characters[0].online);
+    shell.shutdown().await;
+}
+
+/// J6: the log goes on while the character's login has expired. Renewing it
+/// forgets only what ESI said (#61), so the next jump is mapped too.
+#[tokio::test]
+async fn an_expired_login_and_its_renewal_interrupt_no_logged_jumps() {
+    let time = Timeline::new().await;
+    // Every request for the character needs a new token.
+    time.sso.set_access_token_lifetime(30);
+    let (shell, home) = arr_at_home(&time).await;
+    time.sso.revoke(ARR);
+    time.run_to(&shell, 10).await;
+    let status = shell.get_characters().characters[0].status;
+    assert_eq!(status, CharacterStatus::TokenExpired);
+
+    time.log(ARR, "J105443");
+    time.run_to(&shell, 11).await;
+    let first = (J105443, J123555);
+    assert_eq!(connections(&shell, &home).await, vec![first]);
+
+    time.log_in(&shell, ARR, "Arr Glarks", J105443).await;
+    assert_eq!(shell.get_presence().characters, vec![], "not polled yet");
+    time.log(ARR, "J214534");
+    time.run_to(&shell, 12).await;
+    let second = (J105443, J214534);
+    assert_eq!(connections(&shell, &home).await, vec![second, first]);
+    assert_eq!(arr_is_in(&shell), Some(J214534));
+    shell.shutdown().await;
+}
+
+/// J2: Polarized starts while EVE runs. What the log says from before isn't
+/// mapped, and the next jump starts where it ends.
+#[tokio::test]
+async fn jumps_from_before_polarized_started_are_not_mapped() {
+    let time = Timeline::new().await;
+    time.start_log(ARR);
+    time.log(ARR, "J214534");
+    time.log(ARR, "J123555");
+    let shell = time.open().await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    time.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    time.run_to(&shell, 5).await;
+    assert_eq!(connections(&shell, &home).await, vec![]);
+
+    time.log(ARR, "J105443");
+    time.run_to(&shell, 6).await;
+    assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
+    shell.shutdown().await;
+}

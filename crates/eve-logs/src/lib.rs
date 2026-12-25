@@ -1,15 +1,22 @@
-//! Polarized's jump source (#541): for each character, which changes of
-//! system are jumps.
+//! Where a character's jumps come from (#541 and ADR 0021): its Local chat
+//! log, which its EVE client writes on this computer, or ESI.
 //!
-//! ESI reports a character's jumps itself, and for now it is the only
-//! source, so this crate passes them on. The character's Local chat log is
-//! to become a second one, and [`JumpSource`] is where the rules for
-//! combining the two go (sections 2 to 4 of #541, and ADR 0021). The log
-//! reader is to live in this crate too.
+//! - [`LogReader`] reads the characters' Local chat logs and tells where they
+//!   arrived. It alone knows about files, encoding and languages (section 1
+//!   of #541).
+//! - [`JumpSource`] is told what the log and ESI say about one character, and
+//!   decides which changes of system are jumps (sections 2 to 4). It knows no
+//!   files, network or clock.
 //!
-//! Only `app` uses this crate: an always-on member has no EVE client beside
-//! it.
+//! Neither knows the other: `app` hands on what one tells to the other. Only
+//! `app` uses this crate: an always-on member has no EVE client beside it.
+//!
+//! The feature `fake` adds [`fake`], a stand-in for a client that writes logs.
 
+#[cfg(feature = "fake")]
+pub mod fake;
 mod jump_source;
+mod log_reader;
 
 pub use jump_source::{EsiReason, Input, JumpSource, Outcome, Source};
+pub use log_reader::{Arrival, LineKind, LogNews, LogReader, Place};

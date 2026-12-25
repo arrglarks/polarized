@@ -3,6 +3,7 @@
 //! a variant keeps its own.
 
 pub mod kill_world;
+pub mod timeline;
 
 use std::any::Any;
 use std::future::Future;
