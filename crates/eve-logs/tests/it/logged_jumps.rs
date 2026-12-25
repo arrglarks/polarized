@@ -8,15 +8,9 @@
 use polarized_core::SystemId;
 use polarized_eve_logs::{EsiReason, Input, JumpSource, Outcome, Place, Source};
 
-use crate::common::{A, B, C, K, already_logged, at, esi_jump, in_space, logged, logged_in};
-
-/// Arr, whose log is the jump source, in A.
-fn arr_in_a() -> JumpSource {
-    let mut arr = JumpSource::default();
-    arr.hear(already_logged(0, Place::System(A)), at(0));
-    arr.hear(Input::EsiAnswer(in_space(0, A)), at(0));
-    arr
-}
+use crate::common::{
+    A, B, C, G, K, already_logged, arr_in_a, at, esi_jump, in_space, logged, logged_in,
+};
 
 /// The jump from `from` to `to` at `secs`.
 fn jump(from: SystemId, to: SystemId, secs: u64) -> Vec<Outcome> {
@@ -141,32 +135,52 @@ fn esi_catching_up_with_a_jump_there_and_back_changes_nothing() {
     }
 }
 
-/// For now: whether it was a jump or a respawn isn't settled yet (H2), so
-/// nothing is mapped. The way on from there is known again.
+/// J1: only two known systems in a row are a jump. Which one the character
+/// came from isn't known.
 #[test]
-fn a_logged_change_into_known_space_or_thera_only_moves_the_character() {
-    const THERA: SystemId = SystemId(31000005);
-    for there in [K, THERA] {
-        let mut arr = arr_in_a();
-        assert_eq!(arr.hear(logged(10, Place::System(there)), at(10)), vec![]);
-        assert_eq!(arr.location(), Some(there));
+fn an_unusable_name_between_two_systems_leaves_no_jump() {
+    let mut arr = arr_in_a();
+    assert_eq!(arr.hear(logged(10, Place::Unusable), at(10)), vec![]);
+    assert_eq!(arr.location(), Some(A));
 
-        let heard = arr.hear(logged(20, Place::System(B)), at(20));
-        assert_eq!(heard, jump(there, B, 20));
-    }
+    assert_eq!(arr.hear(logged(20, Place::System(B)), at(20)), vec![]);
+    assert_eq!(arr.location(), Some(B));
 }
 
-/// J1: only two known systems in a row are a jump.
+/// S30 (J4): it died in Abyssal deadspace, or left it elsewhere.
 #[test]
-fn a_line_without_a_known_system_between_two_others_leaves_no_jump() {
-    for place in [Place::Unknown, Place::Unusable] {
-        let mut arr = arr_in_a();
-        assert_eq!(arr.hear(logged(10, place), at(10)), vec![]);
-        assert_eq!(arr.location(), Some(A));
+fn another_system_after_unknown_is_like_a_respawn() {
+    let mut arr = arr_in_a();
+    arr.hear(logged(10, Place::Unknown), at(10));
+    assert_eq!(arr.location(), Some(A), "shown where it was");
 
-        assert_eq!(arr.hear(logged(20, Place::System(B)), at(20)), vec![]);
-        assert_eq!(arr.location(), Some(B));
-    }
+    let heard = arr.hear(logged(20, Place::System(B)), at(20));
+    assert_eq!(heard, vec![Outcome::Respawned { to: B }]);
+    assert_eq!(arr.location(), Some(B));
+    let heard = arr.hear(logged(30, Place::System(C)), at(30));
+    assert_eq!(heard, jump(B, C, 30), "the next one is a jump again");
+}
+
+/// J2: a client that starts in Abyssal deadspace names no system at first.
+/// The first one it does name is the starting point.
+#[test]
+fn a_new_file_that_starts_with_unknown_has_its_starting_point_after_that() {
+    let mut arr = arr_in_a();
+    arr.hear(logged_in(10, Place::Unknown), at(10));
+    arr.hear(logged(15, Place::Unknown), at(15));
+    assert_eq!(arr.hear(logged(20, Place::System(B)), at(20)), vec![]);
+    assert_eq!(arr.location(), Some(B));
+}
+
+/// S32 (J5): nothing is held. The map leaves a jump between stargate
+/// neighbours out by itself.
+#[test]
+fn a_change_to_a_stargate_neighbour_is_a_jump_at_once() {
+    let mut arr = JumpSource::default();
+    arr.hear(already_logged(0, Place::System(K)), at(0));
+    let heard = arr.hear(logged(10, Place::System(G)), at(10));
+    assert_eq!(heard, jump(K, G, 10));
+    assert_eq!(arr.location(), Some(G));
 }
 
 /// S29 (J4): the client names the system again after Abyssal deadspace.
