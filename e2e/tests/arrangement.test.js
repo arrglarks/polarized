@@ -93,7 +93,8 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
     // Tab goes through the options, and Enter or Space picks one.
     const larger = await settings.$("button[aria-label='Increase text size']");
     await browser.execute((el) => el.focus(), larger);
-    await browser.keys("Tab");
+    // The theme's three come first.
+    for (let i = 0; i < 4; i++) await browser.keys("Tab");
     await browser.keys("Enter");
     assert.deepEqual(await picked(browser), { ...defaults, "Side panel": "Left" });
     for (let i = 0; i < 2; i++) await browser.keys("Tab");
