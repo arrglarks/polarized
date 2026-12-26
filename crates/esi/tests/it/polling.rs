@@ -1641,7 +1641,10 @@ async fn an_outage_with_many_characters_online_does_not_use_up_the_error_limit()
                 setup.poll_at(down_from + 60 * minute + secs).await;
             }
             let failed = setup.requested().len();
-            assert!(failed <= 80, "{failed} in minute {minute}");
+            // 20 until it counts as an outage, then one for each character,
+            // and one more for each logged change.
+            let most = if logged && minute == 0 { 80 } else { 50 };
+            assert!(failed <= most, "{failed} in minute {minute}");
         }
     }
 }
