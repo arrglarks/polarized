@@ -3,14 +3,17 @@
 //!
 //! This module holds the shell itself, the maps and the active map view.
 //! The rest is split by concern: which topics each change pushes
-//! (`changes`), map edits (`edits`), the selected system,
-//! scanner pastes and the clipboard (`paste`), the scans that wait for a held
-//! jump (`waiting_scans`), cascade removals and their
-//! preview (`removal`), characters, their logins and
-//! switches (`characters`), gated maps' policy picker and invite preview
-//! (`gate`), names from ESI for the Network menu (`names`), ESI polling and the `presence` topic
-//! (`presence`), reading EVE's logs (`logs`), EVE-Scout's feed (`eve_scout`), zKillboard's kills (`kills`), the alerts for kill warnings (`alerts`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
-//! peers (`sharing`), and the check for new versions (`updates`).
+//! (`changes`), map edits (`edits`), the selected system, scanner pastes and
+//! the clipboard (`paste`), the scans that wait for a held jump
+//! (`waiting_scans`), cascade removals and their preview (`removal`),
+//! characters, their logins and switches (`characters`), gated maps' policy
+//! picker and invite preview (`gate`), names from ESI for the Network menu
+//! (`names`), ESI polling and the `presence` topic (`presence`), reading
+//! EVE's logs (`logs`), what the characters' logs and ESI come to
+//! (`jump_sources`), EVE-Scout's feed (`eve_scout`), zKillboard's kills
+//! (`kills`), the alerts for kill warnings (`alerts`), signature prompts
+//! (`prompts`), sharing maps: Tor status, invites, joining, leaving and peers
+//! (`sharing`), and the check for new versions (`updates`).
 
 mod acl;
 mod alerts;
@@ -19,6 +22,7 @@ mod characters;
 mod edits;
 mod eve_scout;
 mod gate;
+mod jump_sources;
 mod kills;
 mod log_notices;
 mod logs;
@@ -134,6 +138,7 @@ use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
 use self::changes::{Change, Reread, RosterChange};
+use self::jump_sources::{HeldJump, LastJump};
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
@@ -443,23 +448,6 @@ struct Heard {
     /// online, or has jumped since ESI last said that it isn't. That answer
     /// can be 60 s old, and no offline character jumps (J6 of #541).
     is_playing: bool,
-}
-
-/// A character's last jump or respawn. The higher is the more recent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct LastJump {
-    /// Counts those of all characters.
-    number: u64,
-    /// When Polarized learned of it.
-    at: SystemTime,
-}
-
-/// A character's change of system that may have been a respawn, not settled
-/// yet.
-#[derive(Debug, Clone, Copy)]
-struct HeldJump {
-    from: SystemId,
-    to: SystemId,
 }
 
 /// An offer to remove the signatures a scan didn't contain. It lasts until
@@ -1013,7 +1001,7 @@ impl<S: Sink> Shared<S> {
             .collect();
         // From the map as just read, so that a system and who is in it are
         // always in the same push.
-        let selected = self.selected(&model, &member, Some(&state));
+        let selected = model.selected(&member, Some(&state));
         let followed = self.followed_character(&model, &member, Some(&state));
         let present = presence::present(&self.presence_characters(&model, &member, Some(&state)));
         let (mut view, dead_ends) =

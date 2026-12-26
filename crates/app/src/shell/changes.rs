@@ -199,7 +199,7 @@ impl<S: Sink> Shared<S> {
             // follows `Change::Roles`.
             Change::SignedHomes(map) => {
                 self.held_jumps_may_show(model);
-                self.waiting_scans_may_go(model);
+                self.wake_waiting_scans(model);
                 if model.active == Some(map) {
                     self.wakes.kills.notify_one();
                 }
@@ -233,7 +233,7 @@ impl<S: Sink> Shared<S> {
                 // A gated map gets no kills without a character, and only
                 // one that is switched on gets kill warnings.
                 self.wakes.kills.notify_one();
-                self.waiting_scans_may_go(model);
+                self.wake_waiting_scans(model);
                 self.our_presence_changed(model);
             }
             Change::CharacterDetails => self.push_characters(model),
@@ -253,7 +253,7 @@ impl<S: Sink> Shared<S> {
                     // as their logins work.
                     self.wakes.kills.notify_one();
                 }
-                self.waiting_scans_may_go(model);
+                self.wake_waiting_scans(model);
                 self.our_presence_changed(model);
                 if settled {
                     // The character comes with its new system (M1 of #541).
@@ -293,7 +293,7 @@ impl<S: Sink> Shared<S> {
         // every push of it.
         if arrived || roster != RosterChange::NewAlone {
             self.held_jumps_may_show(model);
-            self.waiting_scans_may_go(model);
+            self.wake_waiting_scans(model);
             self.wake_view_of(model, map);
             // Which systems the view draws may have changed.
             if model.active == Some(map) {
@@ -328,7 +328,7 @@ impl<S: Sink> Shared<S> {
 
     /// Which systems are on a map may have changed, or whether a jump is
     /// held: a scan that waits for one may go (P2 of #541).
-    fn waiting_scans_may_go(&self, model: &Model) {
+    fn wake_waiting_scans(&self, model: &Model) {
         if !model.waiting_scans.is_empty() {
             self.wakes.waiting_scans.notify_one();
         }

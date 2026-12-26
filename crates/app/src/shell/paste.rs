@@ -188,7 +188,7 @@ impl<S: Sink> Shared<S> {
             };
             if pasted == Pasted::Clipboard
                 && let Some(system) = system
-                && !self.has_character_in(&model, member, Some(&state), system)
+                && !model.has_character_in(member, Some(&state), system)
             {
                 self.ignore_paste(format!(
                     "no character of yours is in {}; press Ctrl+V to add it anyway",
@@ -266,7 +266,7 @@ impl<S: Sink> Shared<S> {
     fn paste_target(&self, model: &Model, member: &Member, state: &MapState) -> Option<SystemId> {
         match model.selected.get(&member.map_id()) {
             Some(Selection::Picked(system)) if !map_view::on_view(state, *system) => None,
-            _ => self.selected(model, member, Some(state)),
+            _ => model.selected(member, Some(state)),
         }
     }
 
