@@ -178,6 +178,7 @@ for (const system of ["light", "dark"]) {
         await browser.keys("Enter");
         assert.equal(await chosen(), "System");
         await assertTheme(browser, system, "once System is picked");
+        await browser.pause(150);
         await app.shot(system);
         await (await gear(browser)).click();
 

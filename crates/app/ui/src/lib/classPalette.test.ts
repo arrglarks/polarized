@@ -29,8 +29,7 @@ const darkByPick = propsIn(appCss.match(/^:root\[data-theme="dark"\]\s*\{([^}]*)
 /** Each theme's custom properties: light is `:root`, dark overrides it. */
 function themes(): Record<"light" | "dark", Record<string, string>> {
   const light = propsIn(appCss.match(/^:root\s*\{([^}]*)\}/m)?.[1] ?? "");
-  const dark = darkBySystem;
-  return { light, dark: { ...light, ...dark } };
+  return { light, dark: { ...light, ...darkBySystem } };
 }
 
 /** Every class the view names (`TargetClass::all` in the core crate). */

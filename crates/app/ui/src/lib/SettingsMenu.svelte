@@ -2,10 +2,10 @@
   // The top bar's Settings panel (#265): preferences of this installation
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
   // share is in the Map menu. Text size, the theme (#574) and how the main
-  // view is arranged (#447) apply and are kept at once. The check for new versions (#474),
-  // zKillboard's kills (#504, #506, #508) and reading EVE's logs (#541) are
-  // Rust's settings, in the `installation` topic. The About dialog opens from
-  // here too (#367).
+  // view is arranged (#447) apply and are kept at once. The check for new
+  // versions (#474), zKillboard's kills (#504, #506, #508) and reading EVE's
+  // logs (#541) are Rust's settings, in the `installation` topic. The About
+  // dialog opens from here too (#367).
   import { notificationCorner, panelSide, treeDirection } from "./arrangement";
   import { switchAsAnswered, switchAtOnce } from "./atOnce";
   import { commands, type EveLogs, type KillsChoice, type KillSettings } from "./bindings";
