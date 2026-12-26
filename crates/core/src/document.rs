@@ -79,7 +79,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
 use crate::cascade::{
-    AddedConnection, AddedFrom, AddedSystem, CascadeError, Mark, Marked, NewHole, Removal, Removed,
+    AddedConnection, AddedFrom, AddedSystem, CascadeError, Mark, Marked, Removal, Removed,
     ReplacedEol, conflict_cascade, conflict_losers, founded_on, is_shown, repoint_cascade,
     retirement_cascade,
 };
@@ -1079,6 +1079,7 @@ impl MapDocument {
             at,
             old_hole: Vec::new(),
             new_hole: None,
+            after: None,
             cleared_claims: Vec::new(),
             written_claims: Vec::new(),
             replaced_eol: Vec::new(),
@@ -1126,6 +1127,7 @@ impl MapDocument {
             at,
             old_hole: Vec::new(),
             new_hole: None,
+            after: None,
             cleared_claims: Vec::new(),
             written_claims: Vec::new(),
             replaced_eol: Vec::new(),
@@ -1218,10 +1220,7 @@ impl MapDocument {
                 let id = self.name_unknown_system(key, target, at)?;
                 self.note_replaced_eol(&mut removed, new, eol_before_claim)?;
                 let after = self.heads();
-                removed.new_hole = Some(NewHole {
-                    connection: id,
-                    after: after.clone(),
-                });
+                removed.new_hole = Some(id);
                 if let Some((was, fields)) = connection_was {
                     removed.added.push(AddedConnection {
                         connection: id,
@@ -1239,6 +1238,7 @@ impl MapDocument {
                 }
             }
         }
+        removed.after = Some(self.heads());
         Ok(Ok(removed))
     }
 
@@ -1364,7 +1364,10 @@ impl MapDocument {
                     Some(mark) => AddedFrom::Removed(mark),
                     None if holes.contains(&new) => AddedFrom::Shown,
                     // The pair's bare connection is another hole.
-                    None => return Ok((new, Some(removed))),
+                    None => {
+                        removed.after = Some(self.heads());
+                        return Ok((new, Some(removed)));
+                    }
                 };
                 (was, Some(self.connection_fields(new)?))
             }
@@ -1393,10 +1396,8 @@ impl MapDocument {
             self.put_opt(&connections, &format!("{new}/{side}_hole"), hole);
         }
         let after = self.heads();
-        removed.new_hole = Some(NewHole {
-            connection: new,
-            after: after.clone(),
-        });
+        removed.new_hole = Some(new);
+        removed.after = Some(after.clone());
         removed.added.push(AddedConnection {
             connection: new,
             was,
@@ -1451,6 +1452,7 @@ impl MapDocument {
                 at,
                 old_hole: Vec::new(),
                 new_hole: None,
+                after: None,
                 cleared_claims: Vec::new(),
                 written_claims: Vec::new(),
                 replaced_eol: Vec::new(),
@@ -1521,7 +1523,11 @@ impl MapDocument {
     ///   its old hole: if another op holds that too, all it wrote stays. The
     ///   old hole's mark is left alone if the new hole's has been written
     ///   since, as its signature has been re-pointed again, maybe back
-    ///   onto the same hole, or the hole removed (#569);
+    ///   onto the same hole, or the hole removed (#569), and if another
+    ///   connection has claimed that signature since (#572). Choosing
+    ///   "Unknown" and switching a founding signature follow the same rule;
+    /// - a claim the edit cleared goes back only where the end is still
+    ///   empty and no other connection has claimed the signature since;
     /// - a connection a re-point added is marked removed and gives up every
     ///   claim it holds; one it brought back from removed is instead put
     ///   back as it was, field by field, where nothing changed it since;
@@ -1548,13 +1554,28 @@ impl MapDocument {
         // Whether a re-point's old hole comes back: everything else it
         // wrote is undone only if it does (ADR 0011).
         let mut old_hole_restored = removed.old_hole.is_empty();
-        let new_hole_marked = match &removed.new_hole {
-            Some(new) => self.marked_since(&connections, new),
-            None => false,
+        // Whether the signature has moved on since, and the old hole stays
+        // removed.
+        let after = match &removed.after {
+            Some(after) => Some(
+                self.state_at(after)
+                    .map_err(|_| EditError::NotInitialised)?,
+            ),
+            None => None,
         };
+        let new_hole_marked = match (&removed.new_hole, &removed.after) {
+            (Some(new), Some(after)) => self.marked_since(&connections, *new, after),
+            _ => false,
+        };
+        let moved_on = new_hole_marked
+            || removed
+                .old_hole
+                .iter()
+                .filter_map(|id| id.founding_signature())
+                .any(|key| claimed_since(after.as_ref(), &before, key));
         for mark in &removed.marks {
             if let Marked::Connection(id) = mark.target
-                && new_hole_marked
+                && moved_on
                 && removed.old_hole.contains(&id)
             {
                 continue;
@@ -1590,7 +1611,7 @@ impl MapDocument {
             }
         }
         if old_hole_restored {
-            self.undo_claims_and_additions(removed, &before, &present)?;
+            self.undo_claims_and_additions(removed, after.as_ref(), &before, &present)?;
         }
         // A signature written back carries the EOL report it had when
         // removed. If the connection claiming it has had its report cleared
@@ -1613,11 +1634,13 @@ impl MapDocument {
 
     /// The part of [`MapDocument::undo_removal`] past marks and deleted
     /// signatures: claims cleared or written, and connections and systems
-    /// added. `before` is the map before undo wrote anything, and `present`
-    /// the map once it has cleared its marks.
+    /// added. `after` is the map just after the edit (`Removed::after`),
+    /// `before` the map before undo wrote anything, and `present` the map
+    /// once it has cleared its marks.
     fn undo_claims_and_additions(
         &mut self,
         removed: &Removed,
+        after: Option<&MapState>,
         before: &MapState,
         present: &MapState,
     ) -> Result<(), EditError> {
@@ -1631,7 +1654,7 @@ impl MapDocument {
                 .map(|w| w.sig_id)
         };
         for (id, key) in &removed.cleared_claims {
-            if holds(id, key) == Some(None) {
+            if holds(id, key) == Some(None) && !claimed_since(after, before, key) {
                 let side = side_of(*id, key.system_id)?;
                 self.put(
                     &connections,
@@ -2802,17 +2825,17 @@ impl MapDocument {
         }
     }
 
-    /// Whether the mark of the hole `new` has been written since the edit
-    /// that pointed a signature at it: it is removed now, or was removed and
-    /// added again. The edit itself left it unmarked. One removed since
-    /// whose removal was undone is as the edit left it.
-    fn marked_since(&self, connections: &ObjId, new: &NewHole) -> bool {
-        let id = new.connection;
+    /// Whether the mark of hole `id` has been written since the edit that
+    /// pointed a signature at it, which left the document at `after`: it is
+    /// removed now, or was removed and added again. The edit itself left it
+    /// unmarked. One removed since whose removal was undone is as the edit
+    /// left it.
+    fn marked_since(&self, connections: &ObjId, id: ConnectionId, after: &Heads) -> bool {
         self.reader()
             .scalar(connections, &removed_at_key(id))
             .is_some()
             || self.restore_count(connections, id, None)
-                != self.restore_count(connections, id, Some(&new.after))
+                != self.restore_count(connections, id, Some(after))
     }
 
     /// The fields of connection `id` that adding it again clears or
@@ -3297,6 +3320,22 @@ fn removed_at_key(id: impl fmt::Display) -> String {
 /// The key of the `restored` counter of system or connection `id`.
 fn restored_key(id: impl fmt::Display) -> String {
     format!("{id}/restored")
+}
+
+/// Whether a connection shown in `now` claims `key` that didn't in `then`
+/// (#572). Entries are compared, not the ID the view lists them under, which
+/// changes when a hole gains a merged twin. False with no `then`, as for a
+/// removal that moved no signature.
+fn claimed_since(then: Option<&MapState>, now: &MapState, key: &SignatureKey) -> bool {
+    let claiming = |state: &MapState| -> BTreeSet<ConnectionId> {
+        state
+            .connections
+            .values()
+            .filter(|c| is_shown(state, c) && holds_claim(state, c, key))
+            .map(|c| c.id)
+            .collect()
+    };
+    then.is_some_and(|then| !claiming(now).is_subset(&claiming(then)))
 }
 
 /// Whether `system` has been used between `then` and `now` (#114): it gained

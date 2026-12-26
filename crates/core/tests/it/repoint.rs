@@ -3,10 +3,10 @@
 //! connection founded on it that keeps the signature.
 
 use polarized_core::{
-    ActorId, CascadeError, Connection, ConnectionId, EditError, EolStage, HoleType, Homes,
-    MapDocument, MapId, MapName, MassState, PeerSyncState, Removal, Removed, Repoint, ScanGroup,
-    SigId, Signature, SignatureGroup, SignatureKey, System, SystemId, Timestamp, founded_on,
-    is_claimed, repoint_cascade, unknown_systems,
+    ActorId, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError, EolStage,
+    HoleType, Homes, MapDocument, MapId, MapName, MassState, PeerSyncState, Removal, Removed,
+    Repoint, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, System, SystemId,
+    Timestamp, founded_on, is_claimed, repoint_cascade, unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -1168,4 +1168,71 @@ fn undoing_a_re_point_works_once_a_later_one_is_undone() {
     assert_eq!(founded_on(&state, &c.abc), Some(c.founded));
     assert_eq!(state.connections[&c.founded].removed_at, None);
     assert!(!on_map(&c.doc, X));
+}
+
+#[test]
+fn undoing_unknown_leaves_the_signature_where_it_was_named_since() {
+    let mut c = chain();
+    let removed = repoint_at(&mut c, Repoint::Unknown, 9_000);
+    c.doc.name_unknown_system(&c.abc, X, t(9_100)).unwrap();
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_leads_only_to(&c, X);
+    assert!(on_map(&c.doc, T) && on_map(&c.doc, U), "the rest is undone");
+}
+
+/// Re-points ABC-123 onto the open end of S – X, already on the map.
+fn repoint_onto_open(c: &mut Chain) -> (ConnectionId, Removed) {
+    c.doc.add_system(X, t(4_000)).unwrap();
+    let open = c.doc.add_connection(S, X, t(4_000)).unwrap();
+    let onto = Repoint::To {
+        target: X,
+        onto: Some(open),
+    };
+    (open, repoint_at(c, onto, 9_000))
+}
+
+#[test]
+fn undoing_a_re_point_onto_an_open_hole_leaves_the_signature_where_it_was_moved_since() {
+    let mut c = chain();
+    let (open, removed) = repoint_onto_open(&mut c);
+    c.doc
+        .lead_to(&c.abc, Z, ConnectionChoice::Decide, t(9_100))
+        .unwrap();
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_leads_only_to(&c, Z);
+    let state = c.doc.state().unwrap();
+    assert_eq!(state.connections[&open].removed_at, None);
+}
+
+#[test]
+fn undoing_a_re_point_onto_an_open_hole_works_once_that_hole_is_shown_with_a_twin() {
+    // The view lists S – X under the twin's ID from then on, but it is the
+    // same hole claiming ABC-123.
+    let mut c = chain();
+    let (open, removed) = repoint_onto_open(&mut c);
+    let far = key(X, "YYY-111");
+    c.doc.upsert_signature(&wormhole_sig(far, 9_050)).unwrap();
+    let twin = c.doc.name_unknown_system(&far, S, t(9_100)).unwrap();
+    assert_eq!(
+        polarized_core::merged_twin(&c.doc.state().unwrap(), &open),
+        Some(twin)
+    );
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_leads_only_to_first(&c);
+}
+
+/// Asserts that ABC-123's first hole, to T, is back and alone claims it.
+fn assert_leads_only_to_first(c: &Chain) {
+    let state = c.doc.state().unwrap();
+    assert_eq!(
+        polarized_core::claimants(&state, &c.abc),
+        [c.founded],
+        "its first hole alone claims it"
+    );
 }
