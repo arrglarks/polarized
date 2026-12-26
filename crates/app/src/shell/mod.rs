@@ -63,9 +63,10 @@ pub struct OpenOptions {
     /// the maps wait for another member's kills before this installation
     /// reads them. At random unless given; tests fix it.
     pub kill_spread: Option<Duration>,
-    /// EVE's `logs` folders, which the characters' Local chat logs are read
-    /// from. None unless given: no file is looked for.
-    pub eve_logs: Vec<PathBuf>,
+    /// Where to look for EVE's `logs` folders, which the characters' Local
+    /// chat logs are read from. Nowhere unless given, as if on Linux: so no
+    /// test reads the developer's own logs.
+    pub eve_logs: LogPlaces,
     /// How the files in them are read. From the disk unless given; tests
     /// give trouble with it.
     pub log_files: Arc<dyn LogFiles>,
@@ -81,7 +82,11 @@ impl Default for OpenOptions {
             releases: ReleasesConfig::github(),
             zkillboard: None,
             kill_spread: None,
-            eve_logs: Vec::new(),
+            eve_logs: LogPlaces {
+                os: Os::Linux,
+                home: None,
+                documents: None,
+            },
             log_files: Arc::new(Disk),
         }
     }
@@ -98,7 +103,7 @@ use polarized_esi::{
     Browser, CharacterStatus, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig,
     SystemBrowser,
 };
-use polarized_eve_logs::{Disk, JumpSource, LogFiles, LogReader};
+use polarized_eve_logs::{Disk, JumpSource, LogFiles, LogPlaces, LogReader, LogStatus, Os};
 use polarized_eve_scout::{EveScoutConfig, Feed};
 use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
@@ -207,6 +212,8 @@ struct Shared<S> {
     characters: Arc<Characters>,
     /// Shared with the gated maps' gate services, for affiliation lookups.
     poller: Arc<Poller>,
+    /// Where EVE keeps its logs on this computer.
+    log_places: LogPlaces,
     /// Reads the characters' Local chat logs. Held from reading until the
     /// outcomes are applied, and only by who reads (see [`logs`]). Taken
     /// before `jump_sources`.
@@ -271,6 +278,11 @@ struct Model {
     updates: topic::Updates,
     /// The settings for kills, as last pushed.
     kill_settings: topic::KillSettings,
+    /// What the last read of EVE's logs came to; `None` before the first
+    /// and while they aren't read.
+    log_status: Option<LogStatus>,
+    /// The setting for EVE's logs, as last pushed.
+    eve_logs: Option<topic::EveLogs>,
     /// Each map's selected system, where it was picked by hand: where
     /// scanner pastes go. A map that isn't here follows its characters (see
     /// [`Shared::followed`]). A UI idea, not part of the map, so it
@@ -427,6 +439,7 @@ impl Model {
             eve_scout: self.eve_scout.clone(),
             updates: self.updates.clone(),
             kills: self.kill_settings,
+            eve_logs: self.eve_logs.clone(),
         }
     }
 
@@ -474,6 +487,8 @@ impl Model {
             newer: _,
             updates: _,
             kill_settings: _,
+            log_status: _,
+            eve_logs: _,
             selected,
             picks: _,
             heard: _,
@@ -549,7 +564,7 @@ impl<S: Sink> Shell<S> {
             eve_logs,
             log_files,
         } = options;
-        let log_reader = LogReader::with_files(eve_logs, log_files);
+        let log_reader = LogReader::with_files(Vec::new(), log_files);
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
         // be handed to the gate services once the installation is open.
@@ -595,6 +610,7 @@ impl<S: Sink> Shell<S> {
             installation,
             characters,
             poller,
+            log_places: eve_logs,
             log_reader: Arc::new(tokio::sync::Mutex::new(log_reader)),
             jump_sources: tokio::sync::Mutex::default(),
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
@@ -625,6 +641,7 @@ impl<S: Sink> Shell<S> {
             model.pushed_kills = Some(shared.kills_topic(&model));
             model.updates = shared.updates_topic(&model);
             model.kill_settings = shared.kill_settings();
+            model.eve_logs = shared.eve_logs_topic(&model);
         }
         let tasks = vec![
             tokio::spawn(push_views(shared.clone(), combine_window)),

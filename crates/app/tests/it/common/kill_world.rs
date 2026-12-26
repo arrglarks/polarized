@@ -235,7 +235,7 @@ async fn let_all_run() {
 /// Waits until no installation has `dir` open. `shutdown()` gives up on a
 /// slow disk after 5 seconds, as the app then quits, which ends whatever is
 /// still being written. Here that goes on, and keeps the directory locked.
-async fn released(dir: &Path) {
+pub async fn released(dir: &Path) {
     let deadline = Instant::now() + DISK_PATIENCE;
     loop {
         match File::open(dir.join("LOCK")).map(|lock| lock.try_lock()) {

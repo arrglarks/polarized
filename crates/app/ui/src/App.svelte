@@ -160,6 +160,7 @@
         <SettingsMenu
           updateCheck={installation.updates.check}
           kills={installation.kills}
+          eveLogs={installation.eve_logs}
           onError={failed}
           onOpenAbout={(from) => openDialog("about", from)}
         />

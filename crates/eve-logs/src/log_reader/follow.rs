@@ -2,7 +2,7 @@
 
 use std::io;
 
-use super::files::{ChatLog, Session};
+use super::files::ChatLog;
 use super::lines::{self, Line};
 use super::{Arrival, LineKind, LogFiles, utf16_units};
 
@@ -45,8 +45,8 @@ impl Followed {
         }
     }
 
-    pub(super) fn session(&self) -> Session {
-        self.file.session
+    pub(super) fn file(&self) -> &ChatLog {
+        &self.file
     }
 
     /// What was written since the last read. After an error the next read

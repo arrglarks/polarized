@@ -200,6 +200,13 @@ pub async fn set_kill_notification(shell: AppShell<'_>, on: bool) -> Result<(), 
     shell.set_kill_notification(on).await
 }
 
+/// Chooses whether jumps are mapped from EVE's logs (#541).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_log_reading(shell: AppShell<'_>, on: bool) -> Result<(), CommandError> {
+    shell.set_log_reading(on).await
+}
+
 /// Never announces `version` of Polarized, or one before it, again.
 #[tauri::command]
 #[specta::specta]

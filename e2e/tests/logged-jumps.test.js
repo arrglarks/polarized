@@ -6,8 +6,10 @@ import { logInToEve } from "../lib/eve-logs.js";
 import { appTest } from "../lib/harness.js";
 import {
   addHome,
+  assert,
   createMap,
   openCharacters,
+  openSettings,
   waitForCharacterOn,
   waitForConnection,
   waitForText,
@@ -38,6 +40,17 @@ appTest(
     await waitForConnection(browser, J214534.id, J120335.id);
     await waitForCharacterOn(browser, J120335.id, J120335.name, PILOT.name);
     await app.shot("jumped-into-j120335");
+
+    // N1 and F4: Settings names the folder until the logs aren't read.
+    const settings = await openSettings(browser);
+    const group = await settings.$(".eve-logs");
+    await waitForText(browser, group, new RegExp(`Reading ${app.eveLogs}$`));
+    await app.shot("settings");
+    const box = await group.$("input");
+    assert.ok(await box.isSelected(), "on by default");
+    await box.click();
+    await waitForText(browser, group, /third-party tools\.$/);
+    assert.equal(await box.isSelected(), false);
   },
   { eveLogs: true },
 );

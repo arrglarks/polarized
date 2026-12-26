@@ -145,6 +145,15 @@ pub struct Settings {
     /// The user switched off the desktop notification for a kill warning.
     #[serde(default)]
     pub kill_notification_off: bool,
+    /// Whether the user chose to have jumps mapped from EVE's logs (#541),
+    /// or `None` if they never did, as with `kills`. The default depends on
+    /// the operating system, so it is for the app to say.
+    #[serde(
+        default,
+        deserialize_with = "known_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub read_eve_logs: Option<bool>,
 }
 
 /// The widest warning range there is, in jumps.

@@ -14,6 +14,10 @@ pub trait LogFiles: fmt::Debug + Send + Sync {
     /// What the file itself says about it, without opening it for reading.
     fn status(&self, path: &Path) -> io::Result<FileStatus>;
 
+    /// Where `path` leads once every link in it is followed. Fails if nothing
+    /// is there.
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf>;
+
     /// The bytes from `offset` on, at most `limit` of them.
     fn read(&self, path: &Path, offset: u64, limit: u64) -> io::Result<Vec<u8>>;
 }
@@ -44,6 +48,10 @@ impl LogFiles for Disk {
             size: metadata.len(),
             is_online_only: is_online_only(&metadata),
         })
+    }
+
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf> {
+        fs::canonicalize(path)
     }
 
     fn read(&self, path: &Path, offset: u64, limit: u64) -> io::Result<Vec<u8>> {

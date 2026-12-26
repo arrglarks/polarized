@@ -217,6 +217,10 @@ impl LogFiles for PastFiles {
         Ok(status)
     }
 
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf> {
+        self.files.resolve(path)
+    }
+
     fn read(&self, path: &Path, offset: u64, limit: u64) -> io::Result<Vec<u8>> {
         self.note(path, self.files.read(path, offset, limit))
     }

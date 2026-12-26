@@ -106,6 +106,7 @@ fn settings_with_the_removed_eol_threshold_still_open_and_ignore_it() {
             kill_warning_range: None,
             kill_sound_off: false,
             kill_notification_off: false,
+            read_eve_logs: None,
         }
     );
 }
@@ -125,6 +126,27 @@ fn settings_from_before_the_update_check_open_with_it_on() {
     assert!(!settings.update_check_off);
     assert_eq!(settings.dismissed_version, None);
     assert_eq!(settings.kills, None);
+    assert_eq!(settings.read_eve_logs, None);
+}
+
+/// S113 of #541.
+#[test]
+fn whether_logs_are_read_is_kept_once_chosen_and_not_written_before_that() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = || fs::read_to_string(tmp.path().join("installation.json")).unwrap();
+    let dir = DataDir::open(tmp.path()).unwrap();
+    dir.update_installation(|record| record.settings.update_check_off = true)
+        .unwrap();
+    assert!(!file().contains("eve_logs"), "{}", file());
+
+    for on in [true, false] {
+        dir.update_installation(|record| record.settings.read_eve_logs = Some(on))
+            .unwrap();
+        assert!(file().contains(&format!(r#""read_eve_logs": {on}"#)));
+    }
+    drop(dir);
+    let settings = DataDir::open(tmp.path()).unwrap().installation().settings;
+    assert_eq!(settings.read_eve_logs, Some(false));
 }
 
 #[test]

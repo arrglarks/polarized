@@ -26,6 +26,8 @@ polarized-esi = { path = "../esi" }
 # Tells which system a name in a log stands for.
 polarized-sde = { path = "../sde" }
 
+# Where Windows keeps Documents, which can be in OneDrive.
+dirs = "7"
 humantime = "2"
 
 [dev-dependencies]

@@ -114,6 +114,7 @@ struct FakeState {
     hanging: BTreeSet<PathBuf>,
     online_only: BTreeSet<PathBuf>,
     reads: BTreeMap<PathBuf, Vec<u64>>,
+    asked: usize,
 }
 
 impl FakeFiles {
@@ -149,12 +150,19 @@ impl FakeFiles {
         self.state().reads.get(path).cloned().unwrap_or_default()
     }
 
+    /// How often anything was asked about a file or a folder, whether or not
+    /// it is there.
+    pub fn asked(&self) -> usize {
+        self.state().asked
+    }
+
     fn state(&self) -> MutexGuard<'_, FakeState> {
         self.state.lock().expect("no test panics while holding it")
     }
 
     /// Gives a read of `path` its trouble.
     fn access(&self, path: &Path) -> io::Result<()> {
+        self.state().asked += 1;
         let state = (self.answers_again)
             .wait_while(self.state(), |state| state.hanging.contains(path))
             .expect("no test panics while holding it");
@@ -173,10 +181,16 @@ impl LogFiles for FakeFiles {
 
     /// Works for a locked file too, as on Windows.
     fn status(&self, path: &Path) -> io::Result<FileStatus> {
+        self.state().asked += 1;
         Ok(FileStatus {
             is_online_only: self.state().online_only.contains(path),
             ..Disk.status(path)?
         })
+    }
+
+    fn resolve(&self, path: &Path) -> io::Result<PathBuf> {
+        self.access(path)?;
+        Disk.resolve(path)
     }
 
     fn read(&self, path: &Path, offset: u64, limit: u64) -> io::Result<Vec<u8>> {

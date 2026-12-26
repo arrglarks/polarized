@@ -5,6 +5,7 @@ mod held_jumps;
 mod jump_source;
 mod live_log;
 mod log_files;
+mod log_folders;
 mod log_lines;
 mod log_reader;
 mod logged_jumps;

@@ -15,7 +15,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use polarized_app::{OpenOptions, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_eve_logs::fake::{FakeFiles, FakeLog};
+use polarized_eve_logs::{LogPlaces, Os};
 
+use super::kill_world::released;
 use super::{Recorder, sso_login};
 
 pub struct Timeline {
@@ -36,7 +38,7 @@ pub struct Timeline {
 impl Timeline {
     pub async fn new() -> Self {
         let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        Self {
+        let time = Self {
             sso: FakeSso::start().await,
             files: Arc::default(),
             keychain: Arc::new(MemoryKeychain::default()),
@@ -44,7 +46,9 @@ impl Timeline {
             start: UNIX_EPOCH + Duration::from_secs(since_epoch.as_secs()),
             now: Cell::new(0),
             logs: RefCell::default(),
-        }
+        };
+        std::fs::create_dir_all(time.eve_logs().join("Chatlogs")).unwrap();
+        time
     }
 
     /// An installation that reads the logs, and polls ESI, only as time
@@ -53,23 +57,37 @@ impl Timeline {
         self.open_with(OpenOptions::default()).await
     }
 
-    /// [`open`](Self::open) with `options`, except for the logs.
+    /// [`open`](Self::open) with `options`, except for the logs: as on a
+    /// Linux computer whose default folder has them.
     pub async fn open_with(&self, options: OpenOptions) -> Shell<Recorder> {
+        self.open_on(Os::Linux, options).await
+    }
+
+    /// The same as on `os`.
+    pub async fn open_on(&self, os: Os, options: OpenOptions) -> Shell<Recorder> {
         let options = OpenOptions {
-            eve_logs: vec![self.eve_logs()],
+            eve_logs: LogPlaces {
+                os,
+                home: None,
+                documents: Some(self.dir.path().join("Documents")),
+            },
             log_files: self.files.clone(),
             ..options
         };
         let login = sso_login(&self.sso, self.keychain.clone());
         let data = self.dir.path().join("data");
+        released(&data).await;
         Shell::open_with(data, Recorder::default(), login, options)
             .await
             .unwrap()
     }
 
-    /// EVE's `logs` folder.
-    fn eve_logs(&self) -> PathBuf {
-        self.dir.path().join("logs")
+    /// EVE's `logs` folder, which has no chat log at first.
+    pub fn eve_logs(&self) -> PathBuf {
+        // Folder by folder, as Settings shows it on Windows too.
+        let mut logs = self.dir.path().to_owned();
+        logs.extend(["Documents", "EVE", "logs"]);
+        logs
     }
 
     /// The time `secs` after the start.
