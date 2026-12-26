@@ -78,9 +78,8 @@ pub struct OpenOptions {
     /// Asks the user for the folder of EVE's logs. Always cancelled unless
     /// given.
     pub folder_picker: Arc<dyn FolderPicker>,
-    /// How long that folder must have been unreadable for a notice, and
-    /// readable for another one. [`LOG_NOTICE_AFTER`] unless given; only the
-    /// end-to-end tests shorten it.
+    /// What to use for [`LOG_NOTICE_AFTER`]. Only the end-to-end tests shorten
+    /// it.
     pub log_notice_after: Duration,
 }
 
