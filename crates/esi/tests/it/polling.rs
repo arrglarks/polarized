@@ -111,7 +111,7 @@ impl Setup {
     /// Arr's log named `system` at `secs`.
     fn logged_at(&self, secs: u64, system: u32) {
         let at = self.start + Duration::from_secs(secs);
-        self.poller.ask_soon(ARR, system, at);
+        self.poller.ask_soon(ARR, Some(system), at);
     }
 
     /// Polls at every second from `from` to `to`, and returns when Arr's
@@ -1701,7 +1701,7 @@ async fn an_outage_with_many_characters_online_does_not_use_up_the_error_limit()
         if logged {
             for (id, _) in &fleet {
                 let at = setup.start + Duration::from_secs(down_from);
-                setup.poller.ask_soon(*id, J1, at);
+                setup.poller.ask_soon(*id, Some(J1), at);
             }
         }
         for minute in 0..3 {

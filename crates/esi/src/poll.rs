@@ -101,7 +101,8 @@
 //! and ship as soon as their caches have expired, even if it is docked or
 //! shown offline, which can be 60 s out of date (rule E2 of #541). That ends
 //! once ESI, asked since the change was read, has named the system and then
-//! the ship, or after [`LOGGED_CHANGE_LIMIT`]. An answer asked for earlier
+//! the ship, or after [`LOGGED_CHANGE_LIMIT`]. If the log's name for the
+//! system can't be used, only the latter ends it (rule C5). An answer asked for earlier
 //! doesn't count, such as that of a poll under way when the log was read: it
 //! may be from an earlier visit.
 //!
@@ -359,7 +360,8 @@ struct Seen {
 /// A character's log named a new system.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct LoggedChange {
-    to: u32,
+    /// `None` if the log's name for it can't be used.
+    to: Option<u32>,
     /// When it was read.
     at: SystemTime,
 }
@@ -374,7 +376,7 @@ impl LoggedChange {
     /// Whether ESI, asked since, has named the system.
     fn is_named(&self, location: &Cached<Location>) -> bool {
         location.fetched.is_some_and(|f| f >= self.at)
-            && (location.value.as_ref()).is_some_and(|l| l.solar_system_id == self.to)
+            && (location.value.as_ref()).is_some_and(|l| Some(l.solar_system_id) == self.to)
     }
 }
 
@@ -632,16 +634,17 @@ impl Poller {
 
     /// The character's log named `system` as its new system, which was read
     /// at `at`. From then on polls ask for its location and ship as soon as
-    /// their caches allow (see the module docs).
+    /// their caches allow (see the module docs). `system` is `None` if the
+    /// name can't be used.
     ///
     /// Never waits for a poll that is under way (R1 of #541).
-    pub fn ask_soon(&self, character_id: u64, system: u32, at: SystemTime) {
+    pub fn ask_soon(&self, character_id: u64, system: Option<u32>, at: SystemTime) {
         let mut logged = self.lock_logged();
         // Named again while ESI is still being asked about it: no change.
-        if logged
+        let is_known = logged
             .get(&character_id)
-            .is_none_or(|change| change.to != system || !change.is_recent(at))
-        {
+            .is_some_and(|change| system.is_some() && change.to == system && change.is_recent(at));
+        if !is_known {
             logged.insert(character_id, LoggedChange { to: system, at });
         }
     }

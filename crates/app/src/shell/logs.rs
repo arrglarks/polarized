@@ -130,9 +130,13 @@ impl<S: Sink> Shared<S> {
             self.push_eve_logs(&mut model);
         }
         for (id, news) in &news {
-            if let Some(system) = names_system_now(news) {
-                self.poller.ask_soon(*id, system.0, at);
-            }
+            let system = match new_place(news) {
+                Some(Place::System(system)) => Some(system.0),
+                // ESI alone can say where that is (C5).
+                Some(Place::Unusable) => None,
+                Some(Place::Unknown) | None => continue,
+            };
+            self.poller.ask_soon(*id, system, at);
         }
         // Whatever was read, or wasn't: time passes for every character.
         self.tick_jump_sources(at).await;
@@ -274,15 +278,15 @@ impl<S: Sink> Shared<S> {
     }
 }
 
-/// The system a new line of a log puts its character in, for ESI to be asked
-/// about (E2 of #541).
-fn names_system_now(news: &LogNews) -> Option<SystemId> {
+/// Where a new line of a log puts its character, for ESI to be asked about
+/// (E2 of #541).
+fn new_place(news: &LogNews) -> Option<Place> {
     match news {
         LogNews::Arrived(Arrival {
-            place: Place::System(system),
+            place,
             kind: LineKind::StartsFile | LineKind::Next,
             ..
-        }) => Some(*system),
+        }) => Some(*place),
         _ => None,
     }
 }
