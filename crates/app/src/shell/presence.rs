@@ -186,7 +186,13 @@ impl<S: Sink> Shared<S> {
             }
         }
         let statuses = statuses || self.jump_sources_shown(&model) != shown_before;
-        self.changed(&model, Change::Polled { statuses, moved });
+        let settled = (outcomes.iter()).any(|(_, o)| matches!(o, Outcome::Settled { .. }));
+        let polled = Change::Polled {
+            statuses,
+            moved,
+            settled,
+        };
+        self.changed(&model, polled);
     }
 
     /// Records character `id`'s jump from `from` to `to` at `at` in every
@@ -523,11 +529,11 @@ pub(super) fn our_systems<'a>(
 }
 
 /// Pushes `presence` whenever it differs from the last push, at most once
-/// every [`PRESENCE_INTERVAL`].
-pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
+/// every `interval`, unless a held jump was settled.
+pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>, interval: Duration) {
     loop {
         shared.wakes.presence_changed().await;
-        let pushed = {
+        let (pushed, wanted_at_once) = {
             let mut model = shared.model();
             let presence = shared.presence_topic(&model);
             let changed = model.pushed_presence.as_ref() != Some(&presence);
@@ -544,12 +550,13 @@ pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
                 shared.sink.emit(&presence);
                 model.pushed_presence = Some(presence);
             }
-            changed
+            // With the model still locked, so that none is missed.
+            (changed, shared.wakes.presence_wanted_at_once())
         };
         if pushed {
             // A change during the sleep leaves a permit, so the next
             // `presence_changed()` returns at once.
-            tokio::time::sleep(PRESENCE_INTERVAL).await;
+            let _ = tokio::time::timeout(interval, wanted_at_once).await;
         }
     }
 }

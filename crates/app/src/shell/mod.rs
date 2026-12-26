@@ -48,6 +48,9 @@ pub struct OpenOptions {
     /// combined. [`COMBINE_WINDOW`] unless given; tests that can't rely on
     /// timing lengthen it.
     pub combine_window: Duration,
+    /// How often `presence` is pushed at most. [`PRESENCE_INTERVAL`] unless
+    /// given, and lengthened by tests in the same way.
+    pub presence_interval: Duration,
     /// How often gated maps re-check their characters and their peers'.
     /// [`RecheckTiming::Standard`] unless given; only the end-to-end tests
     /// shorten it.
@@ -86,6 +89,7 @@ impl Default for OpenOptions {
         Self {
             network: Network::offline(),
             combine_window: COMBINE_WINDOW,
+            presence_interval: PRESENCE_INTERVAL,
             recheck: RecheckTiming::Standard,
             eve_scout: EveScoutConfig::eve_scout(),
             releases: ReleasesConfig::github(),
@@ -152,7 +156,8 @@ pub const POLL_TICK: Duration = Duration::from_secs(1);
 /// and combined into one push (ADR 0008).
 pub const COMBINE_WINDOW: Duration = Duration::from_millis(100);
 
-/// The `presence` topic is pushed at most this often (ADR 0008).
+/// The `presence` topic is pushed at most this often, unless a held jump was
+/// settled (ADR 0008).
 pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// An event the UI receives: a topic or a [`Notice`].
@@ -594,6 +599,7 @@ impl<S: Sink> Shell<S> {
         let OpenOptions {
             network,
             combine_window,
+            presence_interval,
             recheck,
             eve_scout,
             releases,
@@ -689,7 +695,7 @@ impl<S: Sink> Shell<S> {
         }
         let tasks = vec![
             tokio::spawn(push_views(shared.clone(), combine_window)),
-            tokio::spawn(presence::push_presence(shared.clone())),
+            tokio::spawn(presence::push_presence(shared.clone(), presence_interval)),
             tokio::spawn(kills::push_kills(shared.clone(), combine_window)),
             tokio::spawn(waiting_scans::release_waiting_scans(shared.clone())),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
