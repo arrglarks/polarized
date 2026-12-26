@@ -1,6 +1,6 @@
 // #545: a jump the EVE client writes to the character's Local chat log is
 // mapped, and the character and the selected system follow, before ESI has
-// seen any of it (S114 of #541).
+// seen any of it, and the Characters menu names the logs (S114 of #541).
 
 import { logInToEve } from "../lib/eve-logs.js";
 import { appTest } from "../lib/harness.js";
@@ -40,6 +40,9 @@ appTest(
     await waitForConnection(browser, J214534.id, J120335.id);
     await waitForCharacterOn(browser, J120335.id, J120335.name, PILOT.name);
     await app.shot("jumped-into-j120335");
+    // N3: ESI is still behind, but the log has recorded a jump.
+    await waitForText(browser, await openCharacters(browser), /Jumps from EVE's logs/);
+    await app.shot("characters");
 
     // N1 and F4: Settings names the folder until the logs aren't read.
     const settings = await openSettings(browser);

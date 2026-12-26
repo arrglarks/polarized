@@ -498,6 +498,13 @@ impl<S: Sink> Shared<S> {
         }
     }
 
+    /// What the `characters` topic says of each character's jump source, to
+    /// tell whether a change to `model` changed it.
+    pub(super) fn jump_sources_shown(&self, model: &Model) -> Vec<Option<topic::JumpSource>> {
+        let list = self.characters.list();
+        list.iter().map(|c| jump_source_shown(model, c)).collect()
+    }
+
     pub(super) fn entry(&self, model: &Model, c: polarized_esi::CharacterState) -> CharacterEntry {
         let switches = model
             .in_order()
@@ -521,11 +528,29 @@ impl<S: Sink> Shared<S> {
         CharacterEntry {
             character_id: CharacterId(c.id),
             gate_login: model.gate_logins.contains(&c.id),
+            jump_source: jump_source_shown(model, &c),
             name: c.name,
             status: c.status.into(),
             switches,
         }
     }
+}
+
+/// What the `characters` topic says that `character`'s jumps are taken from
+/// (N2 of #541). Nothing if its login has expired: nobody knows then whether
+/// it is online.
+fn jump_source_shown(
+    model: &Model,
+    character: &polarized_esi::CharacterState,
+) -> Option<topic::JumpSource> {
+    let heard = model.heard.get(&character.id)?;
+    let is_online = heard.presence.online && character.status != CharacterStatus::TokenExpired;
+    let has_folder = match model.eve_logs.as_ref()?.status.as_ref()? {
+        topic::LogStatus::Reading { .. } | topic::LogStatus::CantRead { .. } => true,
+        topic::LogStatus::Looking | topic::LogStatus::NotFound => false,
+    };
+    let source = model.shown_sources.get(&character.id).copied();
+    (is_online && has_folder).then(|| source.unwrap_or_default().into())
 }
 
 /// Pushes the `characters` topic whenever the login phase changes.

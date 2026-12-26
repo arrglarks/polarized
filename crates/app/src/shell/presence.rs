@@ -117,6 +117,10 @@ impl<S: Sink> Shared<S> {
         let listed = |id: &u64| list.iter().any(|c| c.id == *id);
         sources.retain(|id, _| listed(id));
         let mut model = self.model();
+        let shown_before = self.jump_sources_shown(&model);
+        model.shown_sources = (sources.iter())
+            .map(|(id, source)| (*id, source.shown_source()))
+            .collect();
         for (id, outcome) in outcomes {
             match *outcome {
                 Outcome::Settled { to, how, .. } => {
@@ -170,6 +174,8 @@ impl<S: Sink> Shared<S> {
                 }
             }
         }
+        let sources = self.jump_sources_shown(&model) != shown_before;
+        let statuses = statuses || sources;
         self.changed(&model, Change::Polled { statuses, moved });
     }
 

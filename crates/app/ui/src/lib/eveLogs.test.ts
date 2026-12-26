@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { logStatusText } from "./eveLogs";
+import type { EsiReason } from "./bindings";
+import { jumpSourceText, logStatusText } from "./eveLogs";
 
 /** N1 of #541. */
 describe("what Settings says about EVE's logs", () => {
@@ -20,5 +21,36 @@ describe("what Settings says about EVE's logs", () => {
     expect(logStatusText({ kind: "CantRead", path })).toBe(
       "Can't read C:\\Users\\Arr\\Documents\\EVE\\logs",
     );
+  });
+});
+
+/** S108 and S109 of #541. */
+describe("what the Characters menu says a character's jumps come from", () => {
+  it("names the logs without a word more", () => {
+    expect(jumpSourceText({ kind: "Log" })).toEqual({
+      text: "Jumps from EVE's logs",
+      reason: null,
+    });
+  });
+
+  /** The table in N3. */
+  const reasons: [EsiReason, string][] = [
+    [
+      "NoLog",
+      "No current chat log on this computer. If EVE runs here, check that it logs chat.",
+    ],
+    ["MissedJump", "The chat log missed a jump."],
+    ["Mismatch", "The chat log didn't match EVE's servers."],
+    ["Unreadable", "The chat log can't be read."],
+    [
+      "NotUnderstood",
+      "Polarized can't read system changes in this chat log. The game's language may not be supported.",
+    ],
+  ];
+  it.each(reasons)("names EVE's servers with the reason: %s", (reason, text) => {
+    expect(jumpSourceText({ kind: "Esi", reason })).toEqual({
+      text: "Jumps from EVE's servers",
+      reason: text,
+    });
   });
 });

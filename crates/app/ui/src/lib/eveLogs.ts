@@ -1,5 +1,8 @@
-/** Words for reading EVE's logs, in Settings (N1 of #541). */
-import type { LogStatus } from "./bindings";
+/**
+ * Words for reading EVE's logs, in Settings (N1 of #541) and in the
+ * Characters menu (N2 and N3).
+ */
+import type { EsiReason, JumpSource, LogStatus } from "./bindings";
 
 /** What reading the logs has come to, such as "Reading /home/arr/…". */
 export function logStatusText(status: LogStatus): string {
@@ -12,5 +15,30 @@ export function logStatusText(status: LogStatus): string {
       return `Reading ${status.path}`;
     case "CantRead":
       return `Can't read ${status.path}`;
+  }
+}
+
+/** What a character's row says its jumps come from, and why if not the logs. */
+export function jumpSourceText(source: JumpSource): { text: string; reason: string | null } {
+  switch (source.kind) {
+    case "Log":
+      return { text: "Jumps from EVE's logs", reason: null };
+    case "Esi":
+      return { text: "Jumps from EVE's servers", reason: reasonText(source.reason) };
+  }
+}
+
+function reasonText(reason: EsiReason): string {
+  switch (reason) {
+    case "NoLog":
+      return "No current chat log on this computer. If EVE runs here, check that it logs chat.";
+    case "MissedJump":
+      return "The chat log missed a jump.";
+    case "Mismatch":
+      return "The chat log didn't match EVE's servers.";
+    case "Unreadable":
+      return "The chat log can't be read.";
+    case "NotUnderstood":
+      return "Polarized can't read system changes in this chat log. The game's language may not be supported.";
   }
 }

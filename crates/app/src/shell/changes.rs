@@ -72,12 +72,15 @@ pub(super) enum Change {
     },
     /// A character got or lost its gate login, was checked against a gated
     /// map's policy or had its presence shown set, or a login got further
-    /// or failed. Who is logged in and switched on stays the same.
+    /// or failed, or its jump source is shown now or isn't any more, by
+    /// whether EVE's logs are read. Who is logged in and switched on stays
+    /// the same.
     CharacterDetails,
     /// Our characters were polled, their Local chat logs told something, or
     /// their logins were checked at start-up.
     Polled {
-        /// A character's status changed, or may have.
+        /// A character's status changed, or may have, or what is said of its
+        /// jump source did.
         statuses: bool,
         /// A character jumped, or where it is, what it flies or whether it
         /// is online changed.

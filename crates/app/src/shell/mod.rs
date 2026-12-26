@@ -103,7 +103,7 @@ use polarized_esi::{
     Browser, CharacterStatus, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig,
     SystemBrowser,
 };
-use polarized_eve_logs::{Disk, JumpSource, LogFiles, LogPlaces, LogReader, LogStatus, Os};
+use polarized_eve_logs::{Disk, JumpSource, LogFiles, LogPlaces, LogReader, LogStatus, Os, Source};
 use polarized_eve_scout::{EveScoutConfig, Feed};
 use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
@@ -295,6 +295,9 @@ struct Model {
     /// the system its jump source gives. A map may show it elsewhere: read
     /// it through [`Model::heard_on`].
     heard: BTreeMap<u64, Heard>,
+    /// What to show that each of our characters' jumps are taken from, as
+    /// its jump source last had it.
+    shown_sources: BTreeMap<u64, Source>,
     /// The held jump of each character that has one, from when it was read
     /// until it is settled. In memory only (H7 of #541).
     held: BTreeMap<u64, HeldJump>,
@@ -492,6 +495,7 @@ impl Model {
             selected,
             picks: _,
             heard: _,
+            shown_sources: _,
             held: _,
             waiting_scans,
             scans_waited: _,

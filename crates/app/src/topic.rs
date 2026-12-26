@@ -1071,6 +1071,53 @@ pub struct CharacterEntry {
     /// login that proves it to members of gated maps. Only looked for once
     /// it is switched on, or about to be, for a gated map.
     pub gate_login: bool,
+    /// What its jumps are taken from, as far as there is something to say:
+    /// `null` unless it is known to be online, EVE's logs are read and a
+    /// folder with them was found or chosen (N2 of #541).
+    pub jump_source: Option<JumpSource>,
+}
+
+/// What a character's jumps are taken from, in [`CharacterEntry`]. The logs
+/// count only once this character's has shown that it is current (N3 of
+/// #541).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum JumpSource {
+    /// Its Local chat log.
+    Log,
+    Esi {
+        reason: EsiReason,
+    },
+}
+
+/// Why a character's jumps aren't taken from its Local chat log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum EsiReason {
+    /// It has no current one on this computer.
+    NoLog,
+    /// The log missed a jump that ESI saw.
+    MissedJump,
+    /// The log flapped between systems, or ESI contradicted it.
+    Mismatch,
+    /// The log can't be read.
+    Unreadable,
+    /// The log doesn't name systems in a way that is understood.
+    NotUnderstood,
+}
+
+impl From<polarized_eve_logs::Source> for JumpSource {
+    fn from(source: polarized_eve_logs::Source) -> Self {
+        use polarized_eve_logs::{EsiReason as Reason, Source};
+        let reason = match source {
+            Source::Log => return Self::Log,
+            Source::Esi(Reason::NoLog) => EsiReason::NoLog,
+            Source::Esi(Reason::MissedJump) => EsiReason::MissedJump,
+            Source::Esi(Reason::Mismatch) => EsiReason::Mismatch,
+            Source::Esi(Reason::Unreadable) => EsiReason::Unreadable,
+            Source::Esi(Reason::NotUnderstood) => EsiReason::NotUnderstood,
+        };
+        Self::Esi { reason }
+    }
 }
 
 /// A character's switch for one map.
