@@ -33,8 +33,9 @@ pub(super) struct Log {
     /// named none yet (J2).
     is_starting: bool,
     /// When its last change of system was read, not counting starting
-    /// points.
-    changed_at: Option<SystemTime>,
+    /// points. Never forgotten: the log has recorded a jump since Polarized
+    /// started (N3).
+    pub(super) changed_at: Option<SystemTime>,
     /// The time stamped on that change, if it was in the same file.
     stamped_at: Option<SystemTime>,
     /// How many changes came too soon after the one before.
@@ -49,6 +50,9 @@ pub(super) struct Log {
     /// What it named last since ESI became the source, by which it can
     /// become the source again (C7).
     pub(super) new_line: Option<NewLine>,
+    /// Since when the client writes to a file in which no arrival was
+    /// recognised so far (N3).
+    pub(super) nothing_recognised_since: Option<SystemTime>,
     /// Since when it can't be read (C6).
     pub(super) trouble_since: Option<SystemTime>,
 }
@@ -125,6 +129,12 @@ impl Log {
         }
     }
 
+    /// Whether the client wrote to a file without a recognised arrival when
+    /// ESI, asked at `asked_at`, saw a jump: the file should have named it.
+    pub(super) fn is_not_understood(&self, asked_at: SystemTime) -> bool {
+        (self.nothing_recognised_since).is_some_and(|since| asked_at >= since)
+    }
+
     /// The log names another system on a line stamped `at`. Returns whether
     /// that is too soon after the last change.
     fn is_flapping(&mut self, at: SystemTime) -> bool {
@@ -141,6 +151,10 @@ impl JumpSource {
     pub(super) fn log_told(&mut self, news: LogNews, now: SystemTime) -> Vec<Outcome> {
         match news {
             LogNews::Arrived(arrival) => self.log_arrived(arrival, now),
+            LogNews::NothingRecognised => {
+                self.log.nothing_recognised_since = Some(now);
+                Vec::new()
+            }
             LogNews::Trouble => {
                 self.log.trouble_since = Some(now);
                 Vec::new()
@@ -176,6 +190,7 @@ impl JumpSource {
 
     fn log_arrived(&mut self, arrival: Arrival, now: SystemTime) -> Vec<Outcome> {
         let log = &mut self.log;
+        log.nothing_recognised_since = None;
         log.is_current = arrival.kind != LineKind::Old;
         log.is_starting |= arrival.kind != LineKind::Next;
         let to = match arrival.place {

@@ -10,4 +10,5 @@ mod log_lines;
 mod log_reader;
 mod logged_jumps;
 mod replay;
+mod shown_source;
 mod which_source;

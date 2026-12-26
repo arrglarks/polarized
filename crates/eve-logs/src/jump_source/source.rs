@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use polarized_core::{Space, SystemId, classify};
 
+use super::esi::EsiChange;
 use super::log::{NewLine, StepKind};
 use super::{EsiReason, JumpSource, Outcome, Settlement, Source};
 
@@ -23,6 +24,21 @@ const TROUBLE_PATIENCE: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_secs(30);
 
 impl JumpSource {
+    /// What to tell the user that its jumps are taken from (N3 of #541). The
+    /// log counts only once it has shown that it is current: ESI names its
+    /// last system, or it has recorded a change of system since Polarized
+    /// started.
+    pub fn shown_source(&self) -> Source {
+        // A change that is held or was a respawn counts too: the client has
+        // written it just now.
+        let is_shown_current =
+            self.log.changed_at.is_some() || self.log.last == self.esi.location();
+        match self.source {
+            Source::Log if !is_shown_current => Source::Esi(self.doubts(EsiReason::Mismatch)),
+            source => source,
+        }
+    }
+
     /// Does what is due at `now` because time has passed.
     pub(super) fn reach_limits(&mut self, now: SystemTime) -> Vec<Outcome> {
         self.esi.forget_changes(now);
@@ -32,10 +48,15 @@ impl JumpSource {
             // C6.
             outcomes.extend(self.take_over(EsiReason::Unreadable));
         }
-        let missed = (self.esi.undecided()).is_some_and(|c| now >= c.heard_at + LOG_PATIENCE);
-        if missed {
+        let is_missed = |change: &&EsiChange| now >= change.heard_at + LOG_PATIENCE;
+        if let Some(missed) = self.esi.undecided().filter(is_missed) {
+            let reason = if self.log.is_not_understood(missed.asked_at) {
+                EsiReason::NotUnderstood
+            } else {
+                self.doubts(EsiReason::MissedJump)
+            };
             // ESI's change is handled as without a log (C3).
-            outcomes.extend(self.take_over(self.doubts(EsiReason::MissedJump)));
+            outcomes.extend(self.take_over(reason));
         }
         outcomes.extend(self.end_disagreement(now));
         if let Some(line) = self.log.new_line
@@ -137,6 +158,16 @@ impl JumpSource {
         log.location = log.is_current.then_some(line.system);
         log.since = Some(line.read_at);
         log.new_line = None;
+    }
+
+    /// ESI has told a jump that the character's file, written to by then,
+    /// doesn't name in any way that is recognised (N3).
+    pub(super) fn log_is_not_understood(&mut self) {
+        match &mut self.source {
+            // It may name it, but nobody can see that.
+            Source::Log | Source::Esi(EsiReason::Unreadable) => {}
+            Source::Esi(reason) => *reason = EsiReason::NotUnderstood,
+        }
     }
 
     /// The reason to give when ESI has shown the log to be wrong: `reason`,

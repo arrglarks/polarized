@@ -126,6 +126,10 @@ struct Character {
 pub enum LogNews {
     /// The client wrote where the character arrived.
     Arrived(Arrival),
+    /// The client writes to the character's Local file now, but so far no
+    /// line in it was recognised as an arrival. Told once for each file. If
+    /// the client has only just started it, the first arrival follows.
+    NothingRecognised,
     /// From now on the log can't be read: a read failed or didn't return
     /// (R10). It is tried again at every read. Says nothing about why, so
     /// that no text from a log gets out (V1).
