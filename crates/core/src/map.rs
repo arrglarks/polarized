@@ -58,7 +58,9 @@ impl std::error::Error for InvalidMapId {}
 ///
 /// The name lives in the shared document (ADR 0003), so nothing here says who
 /// may rename the map: in one with an owner key, a member's own app lets only
-/// the owner and the managers (ADR 0018). The limit keeps it small enough to fit in an invite (ADR 0006).
+/// the owner and the managers (ADR 0018).
+///
+/// The limit keeps it small enough to fit in an invite (ADR 0006).
 /// Deserialising validates in the same way as [`MapName::new`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]

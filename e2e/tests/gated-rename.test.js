@@ -12,14 +12,18 @@ import {
   assert,
   mapMenuToggle,
   openMapMenu,
+  openMapName,
   openNetwork,
   renameActiveMap,
+  searchAndPick,
+  switcher,
   waitForSwitcher,
   waitForSyncedCard,
   waitUntil,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
+const AMARR = 30002187;
 
 /** What the open Map menu shows as the map's name: `{ field }` if it can be
  * edited, `{ text }` if not. Read in one go, as the menu redraws. */
@@ -75,8 +79,7 @@ sharedTest("only the owner and managers rename a gated map, live", "gated-rename
 
   // A removes B as manager while B types a name: the text is back with the
   // name as it was, and focus is on the menu's toggle.
-  const menu = await openMapMenu(bb);
-  await (await menu.$(`.//label[span[normalize-space(.)="Map name"]]/input`)).click();
+  await (await openMapName(bb)).click();
   await bb.keys(["End", " draft"]);
   await waitForName(bb, { field: "Dusk Ops draft" });
   const manager = await (await managers()).$("li.manager");
@@ -89,9 +92,9 @@ sharedTest("only the owner and managers rename a gated map, live", "gated-rename
   );
   await b.shot("removed");
 
-  // The draft went nowhere: A's next rename is the only one either sees.
-  await waitForSwitcher(ba, ["Dusk Ops"], "Dusk Ops");
-  await renameActiveMap(ba, "Dawn Ops");
-  await waitForName(bb, { text: "Dawn Ops" });
-  await waitForSwitcher(bb, ["Dawn Ops"], "Dawn Ops");
+  // The draft went nowhere: once a later edit of B's has reached A, the map
+  // still has its name.
+  await searchAndPick(bb, "Pin a system", "Amarr");
+  await waitForSyncedCard(ba, AMARR);
+  assert.deepEqual(await switcher(ba), [{ name: "Dusk Ops", selected: true }]);
 });

@@ -361,7 +361,7 @@ async fn the_maps_topic_says_live_whether_this_member_may_rename_the_map() {
         refused.message,
         "only the map's owner or a manager can rename it"
     );
-    wait_for_entry(&b, &map, "Night Ops", false).await;
+    assert_eq!(b.get_maps().maps[0].name, "Night Ops");
 
     let bee = candidate(&a, "Bee Joiner");
     a.add_manager(map.clone(), bee.key.clone()).await.unwrap();
