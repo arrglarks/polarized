@@ -174,8 +174,7 @@ impl<S: Sink> Shared<S> {
                 }
             }
         }
-        let sources = self.jump_sources_shown(&model) != shown_before;
-        let statuses = statuses || sources;
+        let statuses = statuses || self.jump_sources_shown(&model) != shown_before;
         self.changed(&model, Change::Polled { statuses, moved });
     }
 
