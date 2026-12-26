@@ -40,6 +40,7 @@ mod repoint_founding;
 mod report_undo;
 mod sharing;
 mod shell;
+mod shown_jump_source;
 mod signature_prompts;
 mod signature_removal;
 mod signatures;

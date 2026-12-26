@@ -34,7 +34,7 @@ pub(super) struct Esi {
 pub(super) struct EsiChange {
     from: SystemId,
     pub(super) to: SystemId,
-    asked_at: SystemTime,
+    pub(super) asked_at: SystemTime,
     /// When the answer came.
     pub(super) heard_at: SystemTime,
     /// Where the log had the character by then, if ESI was behind it: that
@@ -268,6 +268,9 @@ impl JumpSource {
         };
         if let Some(change) = change {
             change.jump = Some(jump);
+        }
+        if teller == Teller::Esi && !jump.respawned && self.log.is_not_understood(jump.seen_at) {
+            self.log_is_not_understood();
         }
         (teller == Teller::Esi)
             .then_some(outcome)

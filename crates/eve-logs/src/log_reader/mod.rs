@@ -67,7 +67,8 @@ pub enum LogFolders {
     /// The default folders that these places have. Looked for again while
     /// there is none (F8).
     Default(LogPlaces),
-    /// These `logs` folders of EVE's, there or not.
+    /// These `logs` folders of EVE's. One that isn't there is trouble for the
+    /// characters without a log elsewhere.
     Given(Vec<PathBuf>),
 }
 
@@ -126,6 +127,10 @@ struct Character {
 pub enum LogNews {
     /// The client wrote where the character arrived.
     Arrived(Arrival),
+    /// The client writes to the character's Local file now, but so far no
+    /// line in it was recognised as an arrival. Told once for each file. If
+    /// the client has only just started it, the first arrival follows.
+    NothingRecognised,
     /// From now on the log can't be read: a read failed or didn't return
     /// (R10). It is tried again at every read. Says nothing about why, so
     /// that no text from a log gets out (V1).
@@ -305,6 +310,7 @@ impl LogReader {
             listings.extend(folder.finish_listing());
         }
         let listings = Arc::new(listings);
+        // A folder that was given has to be there (N4).
         let is_given = matches!(self.look_in, LogFolders::Given(_));
         let is_folder_in_trouble = (self.folders.iter()).any(|folder| match folder.state {
             FolderState::InTrouble => true,
@@ -426,10 +432,9 @@ impl Character {
             // It may be hiding the character's log.
             || is_folder_in_trouble && self.log.followed().is_none();
         let was_in_trouble = mem::replace(&mut self.in_trouble, in_trouble);
-        let arrivals = rounds.into_iter().flat_map(|round| round.arrivals);
         let mut news = Vec::new();
         news.extend((was_in_trouble && !in_trouble).then_some(LogNews::TroubleOver));
-        news.extend(arrivals.map(LogNews::Arrived));
+        news.extend(rounds.into_iter().flat_map(|round| round.news));
         news.extend((!was_in_trouble && in_trouble).then_some(LogNews::Trouble));
         self.has_news |= !news.is_empty();
         news

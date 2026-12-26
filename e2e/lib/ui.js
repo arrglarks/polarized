@@ -236,8 +236,11 @@ export function connection(browser, a, b, via = null) {
  * Waits until a connection's line is on the map (or, with `gone`, until it
  * isn't). It asks the page rather than WebKitWebDriver, whose element
  * lookup can fail with a stale element while the map is being redrawn.
+ *
+ * The map shows a change once it is safely on the disk, and flushing that can
+ * take more than 10 s while other programs write a lot.
  */
-export async function waitForConnection(browser, a, b, { via = null, gone = false, timeout = 10000, timeoutMsg } = {}) {
+export async function waitForConnection(browser, a, b, { via = null, gone = false, timeout = 20000, timeoutMsg } = {}) {
   const id = connectionId(a, b, via);
   await browser.waitUntil(
     async () =>

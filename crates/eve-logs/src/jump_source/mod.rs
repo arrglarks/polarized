@@ -155,7 +155,8 @@ impl JumpSource {
             .or(self.esi.location())
     }
 
-    /// What its jumps are currently taken from.
+    /// What its jumps are currently taken from. The user is told
+    /// [`shown_source`](Self::shown_source).
     pub fn source(&self) -> Source {
         self.source
     }

@@ -114,7 +114,13 @@ impl<S: Sink> Shared<S> {
         let Ok((_reader, news, status)) = read.await else {
             return;
         };
+        if !news.is_empty() {
+            let told = news.iter().map(|&(id, news)| (id, Input::Log(news)));
+            self.tell(told, false, at).await;
+        }
         {
+            // After the news: with a folder found, the characters' jump
+            // sources show, and that is what they have been told.
             let mut model = self.model();
             // Unless it is about other folders than are read by now.
             if self.log_folders() == read_in {
@@ -122,10 +128,6 @@ impl<S: Sink> Shared<S> {
             }
             self.note_who_is_online(&mut model);
             self.push_eve_logs(&mut model);
-        }
-        if !news.is_empty() {
-            let told = news.iter().map(|&(id, news)| (id, Input::Log(news)));
-            self.tell(told, false, at).await;
         }
         for (id, news) in &news {
             if let Some(system) = names_system_now(news) {
@@ -241,12 +243,18 @@ impl<S: Sink> Shared<S> {
     }
 
     /// Pushes the `installation` topic if what it says of EVE's logs
-    /// changed: by the setting or by what reading them came to.
+    /// changed: by the setting or by what reading them came to. The
+    /// `characters` topic too, if it names jump sources now or doesn't any
+    /// more.
     pub(super) fn push_eve_logs(&self, model: &mut Model) {
         let eve_logs = self.eve_logs_topic(model);
         if model.eve_logs != eve_logs {
+            let shown_before = self.jump_sources_shown(model);
             model.eve_logs = eve_logs;
             self.sink.emit(&model.installation());
+            if self.jump_sources_shown(model) != shown_before {
+                self.changed(model, Change::CharacterDetails);
+            }
         }
     }
 

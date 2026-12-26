@@ -1,6 +1,7 @@
 //! Follows one Local chat log while the client writes to it.
 
 use std::io;
+use std::mem;
 
 use super::files::ChatLog;
 use super::lines::{self, Line};
@@ -14,6 +15,8 @@ pub(super) struct Followed {
     offset: u64,
     /// What the next arrival in it is.
     next: LineKind,
+    /// Whether it was told that no arrival in it was recognised.
+    told_nothing_recognised: bool,
 }
 
 /// What was written to a log since the last read.
@@ -21,6 +24,9 @@ pub(super) struct Followed {
 pub(super) struct NewLines {
     /// In order.
     pub arrivals: Vec<Arrival>,
+    /// Whether to tell that the client writes to the file now, but no
+    /// arrival in it was recognised so far.
+    pub nothing_recognised: bool,
     /// How many of the client's lines were neither arrivals nor known.
     pub unrecognised_lines: usize,
 }
@@ -42,6 +48,7 @@ impl Followed {
             file,
             offset: 0,
             next,
+            told_nothing_recognised: false,
         }
     }
 
@@ -54,6 +61,7 @@ impl Followed {
     pub(super) fn read(&mut self, files: &dyn LogFiles) -> io::Result<NewLines> {
         let text = self.new_lines(files)?;
         let mut new = NewLines::default();
+        let is_written_to = self.next != LineKind::Old && !text.is_empty();
         for line in text.lines() {
             let (at, place) = match lines::read(line) {
                 Line::Arrival(at, place) => (at, place),
@@ -70,6 +78,9 @@ impl Followed {
                 self.next = LineKind::Next;
             }
             new.arrivals.push(Arrival { place, at, kind });
+        }
+        if is_written_to && self.next == LineKind::StartsFile {
+            new.nothing_recognised = !mem::replace(&mut self.told_nothing_recognised, true);
         }
         if self.next == LineKind::Old {
             // The rest is written from now on.

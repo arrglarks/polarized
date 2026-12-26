@@ -199,7 +199,7 @@ fn a_player_who_types_the_sentence_does_not_arrive_anywhere() {
         "[ 2026.08.27 19:25:06 ] CCP EVE System > Channel changed to Local : Jita",
         "[ 2026.08.27 19:25:07 ] Sistema EVE Fan > El canal ha cambiado a Local : Jita.",
     ]);
-    assert_eq!(told, vec![]);
+    assert_eq!(told, vec![LogNews::NothingRecognised]);
 }
 
 /// S8, X10: accepted, not an oversight. In the log nothing tells such a
@@ -234,5 +234,5 @@ fn a_change_of_another_channel_is_no_arrival() {
         "[ 2026.08.27 19:25:02 ] EVE System > Channel changed to Lokal : Jita",
         "[ 2026.08.27 19:25:03 ] EVE System > Local is Jita",
     ]);
-    assert_eq!(told, vec![]);
+    assert_eq!(told, vec![LogNews::NothingRecognised]);
 }

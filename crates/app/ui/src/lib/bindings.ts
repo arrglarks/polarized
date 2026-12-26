@@ -522,6 +522,12 @@ export type CharacterEntry = {
 	 *  it is switched on, or about to be, for a gated map.
 	 */
 	gate_login: boolean,
+	/**
+	 *  What its jumps are taken from, as far as there is something to say:
+	 *  `null` unless it is known to be online, EVE's logs are read and a
+	 *  folder with them was found or chosen (N2 of #541).
+	 */
+	jump_source: JumpSource | null,
 };
 
 /**
@@ -764,6 +770,19 @@ export type ErrorKind =
 "Browser" | 
 /**  The system's dialog for picking a folder couldn't be opened. */
 "FolderPicker";
+
+/**  Why a character's jumps aren't taken from its Local chat log. */
+export type EsiReason = 
+/**  It has no current one on this computer. */
+"NoLog" | 
+/**  The log missed a jump that ESI saw. */
+"MissedJump" | 
+/**  The log flapped between systems, or ESI contradicted it. */
+"Mismatch" | 
+/**  The log can't be read. */
+"Unreadable" | 
+/**  The log doesn't name systems in a way that is understood. */
+"NotUnderstood";
 
 /**
  *  A connection's estimate as absolute times. Before `eol4h_at` it is
@@ -1043,6 +1062,15 @@ export type InvitePreview = {
 
 /**  A value in whole ISK. A `number` in TypeScript, like [`UtcMillis`]. */
 export type Isk = number;
+
+/**
+ *  What a character's jumps are taken from, in [`CharacterEntry`]. The logs
+ *  count only once this character's has shown that it is current (N3 of
+ *  #541).
+ */
+export type JumpSource = 
+/**  Its Local chat log. */
+{ kind: "Log" } | { kind: "Esi"; reason: EsiReason };
 
 /**
  *  The ends to choose from when neither end of the connection reaches a

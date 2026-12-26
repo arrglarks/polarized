@@ -329,6 +329,34 @@ fn a_folder_that_cannot_be_read_is_told() {
     assert_eq!(setup.reader.status(), reading(&logs));
 }
 
+/// N3 and N4: a chosen folder that is gone can't be read. That is the reason
+/// for characters without a log in it too, rather than that the client
+/// doesn't log chat. Without a default folder there is nothing to say (N2).
+#[test]
+fn a_given_folder_that_is_gone_is_trouble_and_a_default_one_is_not() {
+    let mut setup = Setup::new();
+    let logs = setup.home.eve_logs_in("elsewhere");
+    setup.reader.look_in(LogFolders::Given(vec![logs.clone()]));
+    assert_eq!(setup.read(0), vec![], "no log in it");
+
+    fs::remove_dir_all(&logs).unwrap();
+    assert_eq!(setup.read(3), vec![LogNews::Trouble]);
+    assert_eq!(
+        setup.reader.status(),
+        Some(LogStatus::CantRead(logs.clone()))
+    );
+    setup.arr_logs_in(&logs, 4).arrive(at(5), "J123555");
+    let first = arrived(5, A, LineKind::StartsFile);
+    assert_eq!(setup.read(6), vec![LogNews::TroubleOver, first]);
+
+    let mut setup = Setup::on_linux();
+    let logs = setup.home.eve_logs_in("Documents");
+    setup.read(0);
+    fs::remove_dir_all(&logs).unwrap();
+    assert_eq!(setup.read(3), vec![]);
+    assert_eq!(setup.reader.status(), Some(LogStatus::NotFound));
+}
+
 /// F4 and V3.
 #[test]
 fn switched_off_nothing_is_opened_or_looked_at() {

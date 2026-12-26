@@ -116,6 +116,8 @@ fn a_file_cut_after_any_byte_gives_each_arrival_once() {
         let mut told = setup.read(3);
         fs::write(&path, &bytes).unwrap();
         told.extend(setup.read(6));
+        // It is right to say so until the first arrival is complete.
+        told.retain(|news| *news != LogNews::NothingRecognised);
         assert_eq!(
             told,
             vec![
