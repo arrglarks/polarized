@@ -153,40 +153,18 @@ impl FakeSso {
     /// The next ESI request for `character_id` is answered with `status`
     /// (and `Retry-After: retry_after` seconds, if given) instead.
     pub fn fail_next(&self, character_id: u64, status: u16, retry_after: Option<u64>) {
-        self.script(
-            character_id,
-            Scripted {
-                route: None,
-                status,
-                retry_after,
-            },
-        );
+        self.fail_next_for(None, character_id, status, retry_after);
     }
 
     /// The next ESI request for `character_id`'s ship is answered with
     /// `status` instead, and those for its other routes as usual.
     pub fn fail_next_ship(&self, character_id: u64, status: u16) {
-        self.script(
-            character_id,
-            Scripted {
-                route: Some("ship"),
-                status,
-                retry_after: None,
-            },
-        );
+        self.fail_next_for(Some("ship"), character_id, status, None);
     }
 
-    /// The next ESI request for `character_id`'s location is answered with
-    /// `status` instead, and those for its other routes as usual.
+    /// The same for its location.
     pub fn fail_next_location(&self, character_id: u64, status: u16) {
-        self.script(
-            character_id,
-            Scripted {
-                route: Some("location"),
-                status,
-                retry_after: None,
-            },
-        );
+        self.fail_next_for(Some("location"), character_id, status, None);
     }
 
     /// From now on exactly these of the routes `location`, `online` and
@@ -195,13 +173,25 @@ impl FakeSso {
         self.lock().esi.down = routes.to_vec();
     }
 
-    fn script(&self, character_id: u64, scripted: Scripted) {
+    /// The next request for `character_id`, or for that `route` of it, is
+    /// answered with `status`.
+    fn fail_next_for(
+        &self,
+        route: Option<&'static str>,
+        character_id: u64,
+        status: u16,
+        retry_after: Option<u64>,
+    ) {
         self.lock()
             .esi
             .scripted
             .entry(character_id)
             .or_default()
-            .push_back(scripted);
+            .push_back(Scripted {
+                route,
+                status,
+                retry_after,
+            });
     }
 
     /// From now on ESI doesn't answer requests for `character_id`, until
