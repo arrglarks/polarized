@@ -126,6 +126,61 @@ fn the_first_arrival_starts_a_file_even_if_the_file_was_there_before() {
     );
 }
 
+/// N3: such as in a language that isn't known. The client writes to the file,
+/// so it is current.
+#[test]
+fn a_new_file_in_which_nothing_is_recognised_is_told_once() {
+    let logs = tempfile::tempdir().unwrap();
+    fs::create_dir(logs.path().join("Chatlogs")).unwrap();
+    let mut reader = LogReader::new(vec![logs.path().into()]);
+    read(&mut reader, 0);
+
+    let log = FakeLog::start(logs.path(), ARR, "Arr Glarks", at(1));
+    log.line(
+        at(1),
+        "Sistema di EVE",
+        "Canale cambiato in Locale : J123555",
+    );
+    assert_eq!(read(&mut reader, 5), vec![LogNews::NothingRecognised]);
+    log.line(
+        at(6),
+        "Sistema di EVE",
+        "Canale cambiato in Locale : J105443",
+    );
+    assert_eq!(read(&mut reader, 6), vec![]);
+
+    log.arrive(at(7), "J214534");
+    let first = arrived(7, C, LineKind::StartsFile);
+    assert_eq!(read(&mut reader, 7), vec![first]);
+    log.line(at(8), "Zed Zapper", "o7");
+    assert_eq!(read(&mut reader, 8), vec![], "one was recognised");
+}
+
+/// N3: a file from before says nothing about the client until it is written
+/// to.
+#[test]
+fn an_old_file_in_which_nothing_is_recognised_is_told_once_it_is_written_to() {
+    let logs = tempfile::tempdir().unwrap();
+    let log = FakeLog::start(logs.path(), ARR, "Arr Glarks", at(0));
+    log.line(
+        at(1),
+        "Sistema di EVE",
+        "Canale cambiato in Locale : J123555",
+    );
+    let mut reader = LogReader::new(vec![logs.path().into()]);
+    assert_eq!(read(&mut reader, 3600), vec![]);
+    assert_eq!(read(&mut reader, 3601), vec![]);
+
+    log.line(
+        at(3602),
+        "Sistema di EVE",
+        "Canale cambiato in Locale : J105443",
+    );
+    assert_eq!(read(&mut reader, 3602), vec![LogNews::NothingRecognised]);
+    log.line(at(3603), "Zed Zapper", "o7");
+    assert_eq!(read(&mut reader, 3603), vec![]);
+}
+
 /// S16: the client starts a file at each login. The old one is read to its
 /// end first.
 #[test]
@@ -191,12 +246,14 @@ fn a_line_counts_once_it_is_complete() {
 fn a_folder_that_appears_later_is_read_from_its_end() {
     let logs = tempfile::tempdir().unwrap();
     let mut reader = LogReader::new(vec![logs.path().into()]);
-    assert_eq!(read(&mut reader, 0), vec![], "no Chatlogs folder");
+    let trouble = vec![LogNews::Trouble];
+    assert_eq!(read(&mut reader, 0), trouble, "no Chatlogs folder");
 
     let log = FakeLog::start(logs.path(), ARR, "Arr Glarks", at(0));
     log.arrive(at(1), "J123555");
     log.arrive(at(60), "J105443");
-    assert_eq!(read(&mut reader, 90), vec![arrived(60, B, LineKind::Old)]);
+    let old = arrived(60, B, LineKind::Old);
+    assert_eq!(read(&mut reader, 90), vec![LogNews::TroubleOver, old]);
 }
 
 /// R3, and each character has a log of its own.

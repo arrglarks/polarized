@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use super::files::{Channel, ChatLog, Listing};
 use super::follow::Followed;
-use super::{Arrival, LogFiles};
+use super::{LogFiles, LogNews};
 
 /// Follows the newest Local file of one character.
 #[derive(Debug, Default)]
@@ -35,7 +35,7 @@ struct Candidate {
 /// What one round of reading gave.
 #[derive(Debug, Default)]
 pub(super) struct Round {
-    pub arrivals: Vec<Arrival>,
+    pub news: Vec<LogNews>,
     /// How many of the client's lines were neither arrivals nor known.
     pub unrecognised_lines: usize,
     /// Whether any read failed. It is tried again in the next round.
@@ -128,7 +128,9 @@ impl Round {
     fn read(&mut self, log: &mut Followed, files: &dyn LogFiles) {
         match log.read(files) {
             Ok(new) => {
-                self.arrivals.extend(new.arrivals);
+                self.news
+                    .extend(new.arrivals.into_iter().map(LogNews::Arrived));
+                (self.news).extend(new.nothing_recognised.then_some(LogNews::NothingRecognised));
                 self.unrecognised_lines += new.unrecognised_lines;
             }
             Err(_) => self.has_failed = true,
