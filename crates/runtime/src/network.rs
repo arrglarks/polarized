@@ -12,7 +12,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use polarized_core::{MapId, RoleSnapshots};
@@ -123,6 +122,8 @@ struct LiveGate {
     close: Option<oneshot::Sender<Close>>,
     /// Whether the peer was dropped, and that was carried out.
     drop_carried_out: bool,
+    /// Whether the session was closed because this member disconnected.
+    disconnected: bool,
 }
 
 /// Why the network task closes a gated map's session.
@@ -131,7 +132,8 @@ enum Close {
     /// None of the peer's characters pass: `GateDrop(reason)`.
     Drop(GateReason),
     /// This member has no character switched on any more (ADR 0014):
-    /// it says goodbye and keeps its copy.
+    /// it says goodbye, keeps its copy, and only still hears whether the
+    /// peer refuses it.
     Disconnect,
 }
 
@@ -243,7 +245,10 @@ impl Network {
                     };
                     for peer in peers.values_mut() {
                         if disconnected {
-                            if let Some(close) = peer.gate.as_mut().and_then(|g| g.close.take()) {
+                            if let Some(gate) = &mut peer.gate
+                                && let Some(close) = gate.close.take()
+                            {
+                                gate.disconnected = true;
                                 let _ = close.send(Close::Disconnect);
                             }
                         } else if peer.known && peer.live.is_none() && !peer.dialing {
@@ -374,7 +379,8 @@ impl Network {
                                 // if it hung up before its `GateDrop` went out.
                                 let answer = self.carry_out(&peer, entry, &mut book);
                                 let dropped = answer.as_ref().and_then(Answer::dropped);
-                                entry.gate = None;
+                                let was_disconnected =
+                                    entry.gate.take().is_some_and(|gate| gate.disconnected);
                                 entry.live = None;
                                 book.disconnected(&peer);
                                 self.member.publish_presence(book.view());
@@ -386,6 +392,14 @@ impl Network {
                                     None => PeerState::Unreachable { since: now() },
                                 };
                                 self.failed(&mut peers, &peer, state, false, dropped).await;
+                                // Back with a character while the session was
+                                // still ending: dial at once.
+                                if was_disconnected
+                                    && !disconnected
+                                    && let Some(entry) = peers.get_mut(&peer).filter(|p| p.known)
+                                {
+                                    entry.next_dial = Some(Instant::now());
+                                }
                             }
                         }
                     }
@@ -757,6 +771,7 @@ impl Network {
                         theirs: gate.theirs().clone(),
                         close: Some(gate_close),
                         drop_carried_out: false,
+                        disconnected: false,
                     }
                 });
                 self.contact(&peer, Contact::Passed, was_dialed).await;
@@ -928,6 +943,12 @@ async fn turn_away(mut stream: BoxedStream, member: Member, reason: GateReason) 
 /// `close` closes the session: with `GateDrop` (ADR 0014), or with a
 /// goodbye when this member has disconnected. A `GateDrop` from the peer
 /// closes it too.
+///
+/// This member often disconnects because of the very ACL its peer is about to
+/// drop it for (ADR 0018). So after that goodbye, as after a failed write, it
+/// goes on reading for the peer's `GateDrop`, for up to
+/// [`LAST_WORDS_TIMEOUT`]. A disconnected member takes in only that and
+/// signed snapshots, and nothing of the map.
 #[allow(clippy::too_many_arguments)]
 async fn session(
     stream: BoxedStream,
@@ -941,15 +962,14 @@ async fn session(
     mut close: oneshot::Receiver<Close>,
 ) -> Event {
     let gated = gate.is_some();
+    let mut stopping = closing.clone();
     // In a map with an owner key, the signed snapshots (ADR 0018).
     let mut roles = member.roles_changed();
     let owner = member.owner_key();
     let (theirs, mut ours) = gate.map(|g| g.into_session()).unzip();
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = FrameReader::new(IdleReader::new(reader));
-    // Set once a write has failed: the peer is gone, so what it sent before
-    // is read without slowing it down.
-    let hung_up = AtomicBool::new(false);
+    let phase = watch::Sender::new(Phase::Open);
     let peer_has = PeerHas::default();
     let read = async {
         let mut admission = Admission::default();
@@ -988,12 +1008,20 @@ async fn session(
         let mut left_out_kills = false;
         // Since when this member has been reading, while it does.
         let mut reading_since: Option<Instant> = None;
+        let mut phases = phase.subscribe();
+        // When it stops waiting for the peer's last words. Time it spends on
+        // a message itself, such as on a slow disk, doesn't count.
+        let mut give_up_at: Option<Instant> = None;
+        let mut handling_since: Option<Instant> = None;
         loop {
+            handling_since = handling
+                .is_some()
+                .then(|| handling_since.unwrap_or_else(Instant::now));
             // Slows a peer down that sends too fast. Only reading waits: the
             // rest of the session carries on.
             let wait = pace
                 .wait_until()
-                .filter(|_| !hung_up.load(Ordering::Relaxed));
+                .filter(|_| *phase.borrow() != Phase::HungUp);
             let reading = handling.is_none() && wait.is_none();
             // Silence counts from the last bytes, or from when reading went
             // on after a wait: the peer may have sent some meanwhile.
@@ -1022,17 +1050,27 @@ async fn session(
                             }
                             // No goodbye: a write to a dead connection
                             // could hang.
-                            return None;
+                            return End::Ended(None);
                         }
                     }
                 }
                 running = finished(&mut handling) => {
                     if !running {
-                        return None;
+                        return End::Ended(None);
                     }
                     handling = None;
+                    let took = handling_since.map_or(Duration::ZERO, |since| since.elapsed());
+                    give_up_at = give_up_at.map(|at| at + took);
                     continue;
                 }
+                Ok(()) = phases.changed() => {
+                    if matches!(*phases.borrow_and_update(), Phase::Disconnected | Phase::HungUp) {
+                        give_up_at = Some(Instant::now() + LAST_WORDS_TIMEOUT);
+                        handling_since = None;
+                    }
+                    continue;
+                }
+                () = sleep_until(give_up_at), if handling.is_none() => return End::Ended(None),
                 () = retry_due(characters) => {
                     let theirs = theirs.as_ref().expect("only gated sessions retry");
                     for token in theirs.characters.due_retries() {
@@ -1055,6 +1093,10 @@ async fn session(
                     // (A peer dropped before this is still read, so its
                     // session ends if it hangs up or switches off.)
                     if answer.gone.is_some() && answer.changed {
+                        // Too late to tell it.
+                        if give_up_at.is_some() {
+                            return End::Ended(None);
+                        }
                         // Nothing more is taken from it while it is told.
                         let (mut unread, _) = reader.into_parts();
                         let since = reading_since.unwrap_or_else(Instant::now);
@@ -1064,18 +1106,40 @@ async fn session(
                                 handling.await;
                             }
                         };
-                        tokio::join!(unread.until_silent(since), handled);
-                        return None;
+                        let silent = async {
+                            tokio::select! {
+                                () = unread.until_silent(since) => {}
+                                // It can't be told any more.
+                                Ok(_) = phases.wait_for(|p| *p != Phase::Open) => {}
+                            }
+                        };
+                        tokio::join!(silent, handled);
+                        return End::Ended(None);
                     }
                     continue;
                 }
             };
+            let phase = *phase.borrow();
             match msg {
+                // Disconnected, it takes in nothing of the map (ADR 0014).
+                Ok(
+                    PeerMsg::Sync(_)
+                    | PeerMsg::Presence(_)
+                    | PeerMsg::Kills(_)
+                    | PeerMsg::GateToken { .. },
+                ) if phase.disconnected()
+                    || (phase == Phase::HungUp && member.is_disconnected()) =>
+                {
+                    // On again, it gets those in the next session.
+                    if !member.is_disconnected() {
+                        return End::Ended(None);
+                    }
+                }
                 Ok(PeerMsg::Sync(bytes)) => {
                     handling = Some(Box::pin(member.receive(peer.clone(), id, bytes)));
                 }
                 Ok(PeerMsg::GateDrop(reason)) if gated => {
-                    return Some(RefusalReason::OurCharactersRefused(reason));
+                    return End::Ended(Some(RefusalReason::OurCharactersRefused(reason)));
                 }
                 Ok(PeerMsg::Presence(snapshot)) => {
                     if admission.admit(&snapshot) {
@@ -1090,7 +1154,7 @@ async fn session(
                 Ok(PeerMsg::Kills(_)) if member.is_disconnected() => left_out_kills = true,
                 // On again before that. The peer won't send those again in
                 // this session, but in the next one it does.
-                Ok(PeerMsg::Kills(_)) if left_out_kills => return None,
+                Ok(PeerMsg::Kills(_)) if left_out_kills => return End::Ended(None),
                 Ok(PeerMsg::Kills(news)) => {
                     // A gated map takes them only from a peer that passes
                     // the gate (ADR 0019).
@@ -1122,11 +1186,11 @@ async fn session(
                     gate_event(&answer, last.as_ref());
                     match answer.gone {
                         // It is disconnecting.
-                        Some(Gone::SwitchedOff) => return None,
-                        // Dropped before this: its session needn't wait for
-                        // its `GateDrop` to be written.
-                        Some(Gone::Dropped(_)) if !answer.changed => return None,
-                        _ => {}
+                        Some(Gone::SwitchedOff) => return End::Ended(None),
+                        // It may have switched off for the ACL it is dropped
+                        // for, and waits to hear so.
+                        Some(Gone::Dropped(dropped)) => return End::Dropped(dropped.reason),
+                        None => {}
                     }
                 }
                 // Includes an oversized presence frame, a gate frame in an
@@ -1137,7 +1201,7 @@ async fn session(
                     | PeerMsg::GateForget { .. }
                     | PeerMsg::Roles { .. },
                 )
-                | Err(_) => return None,
+                | Err(_) => return End::Ended(None),
             }
         }
     };
@@ -1166,6 +1230,7 @@ async fn session(
         let mut sent_at = Instant::now();
         let mut own_changed = false;
         let mut close_open = gated;
+        let mut phases = phase.subscribe();
         // Characters switched on or off since the handshake are sent first.
         let mut switched = gated;
         let mut kills = member.kills();
@@ -1189,6 +1254,7 @@ async fn session(
                         continue;
                     }
                 },
+                reason = dropping(&mut phases) => Next::Close(Close::Drop(reason)),
                 () = std::future::ready(()), if switched => {
                     switched = false;
                     let characters = member.switched_on();
@@ -1252,7 +1318,18 @@ async fn session(
                     let _ = writer.shutdown().await;
                     return End::Ended(Some(RefusalReason::TheirCharactersRefused(reason)));
                 }
-                Next::Close(Close::Disconnect) | Next::Goodbye => {
+                Next::Close(Close::Disconnect) => {
+                    phase.send_replace(Phase::Disconnecting);
+                    // The peer hangs up once it knows that every character
+                    // is off. Shutting down the stream would tell it too, but
+                    // over Tor nothing more would arrive then.
+                    if let Some(ours) = &mut ours {
+                        let _ = send_gate(&mut writer, ours.switched(&[]).await).await;
+                    }
+                    let _ = send_snapshot(&mut writer, seq + 1, Vec::new()).await;
+                    return End::Disconnected;
+                }
+                Next::Goodbye => {
                     let _ = send_snapshot(&mut writer, seq + 1, Vec::new()).await;
                     break;
                 }
@@ -1265,22 +1342,32 @@ async fn session(
         let _ = writer.shutdown().await;
         End::Ended(None)
     };
-    let refusal = {
+    let refusal = 'ended: {
         let mut read = std::pin::pin!(read);
+        let mut write = std::pin::pin!(write);
         let ended = tokio::select! {
-            refusal = &mut read => End::Ended(refusal),
-            end = write => end,
+            end = &mut read => end,
+            end = &mut write => end,
         };
-        match ended {
-            End::Ended(refusal) => refusal,
+        phase.send_replace(match ended {
+            End::Ended(refusal) => break 'ended refusal,
+            End::Dropped(reason) => {
+                phase.send_replace(Phase::Dropping(reason));
+                let _ = tokio::time::timeout(GATE_DROP_TIMEOUT, write).await;
+                break 'ended None;
+            }
+            End::Disconnected => Phase::Disconnected,
             // What the peer sent before it hung up is still read: a peer that
             // drops this member sends the new ACL and its `GateDrop`, then
             // hangs up, and a write meanwhile mustn't lose them (ADR 0018).
-            End::HungUp => {
-                hung_up.store(true, Ordering::Relaxed);
-                let refusal = tokio::time::timeout(LAST_WORDS_TIMEOUT, &mut read).await;
-                refusal.ok().flatten()
-            }
+            End::HungUp => Phase::HungUp,
+        });
+        tokio::select! {
+            end = read => match end {
+                End::Ended(refusal) => refusal,
+                _ => None,
+            },
+            () = until_closing(&mut stopping) => None,
         }
     };
     Event::SessionEnded { peer, id, refusal }
@@ -1290,13 +1377,53 @@ async fn session(
 enum End {
     /// It is over, because of a refusal if `Some`.
     Ended(Option<RefusalReason>),
+    /// This member said goodbye, as it has disconnected.
+    Disconnected,
+    /// The peer, which this member drops, switched its last character off.
+    Dropped(GateReason),
     /// A write failed: the peer hung up.
     HungUp,
 }
 
-/// How long a session whose peer hung up goes on reading what the peer
-/// sent before it did.
+/// How far a session has come in ending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Open,
+    /// This member has disconnected, and is saying goodbye.
+    Disconnecting,
+    /// It has said goodbye, and hears the peer's last words.
+    Disconnected,
+    /// The peer has hung up: its last words are read without slowing it down.
+    HungUp,
+    /// All that is left is to tell the peer that it is dropped.
+    Dropping(GateReason),
+}
+
+impl Phase {
+    fn disconnected(self) -> bool {
+        matches!(self, Phase::Disconnecting | Phase::Disconnected)
+    }
+}
+
+/// Waits until all that is left is to tell the peer why it is dropped.
+async fn dropping(phases: &mut watch::Receiver<Phase>) -> GateReason {
+    loop {
+        if let Phase::Dropping(reason) = *phases.borrow_and_update() {
+            return reason;
+        }
+        if phases.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// How long a session that is over for this member goes on reading what the
+/// peer sent, or is about to: its peer hung up, or this member disconnected.
 const LAST_WORDS_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a session waits for its `GateDrop` to be written, once the peer
+/// has switched off: long enough unless the peer has stopped reading.
+const GATE_DROP_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Sends every snapshot `held` has now, and marks them seen.
 async fn send_roles<W>(

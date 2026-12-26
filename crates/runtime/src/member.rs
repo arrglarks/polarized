@@ -859,6 +859,25 @@ impl Member {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// Test fixture: holds up everything that needs this map's files, as a
+    /// slow disk would, until the sender returned is dropped. Built only with
+    /// the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub async fn stall_files(&self) -> std::sync::mpsc::Sender<()> {
+        let (release, released) = std::sync::mpsc::channel();
+        let (stalled, stalling) = oneshot::channel();
+        let member = self.clone();
+        tokio::spawn(async move {
+            let stall = move |_: &mut MapFiles| {
+                let _ = stalled.send(());
+                let _ = released.recv();
+            };
+            let _ = member.with_files(stall).await;
+        });
+        let _ = stalling.await;
+        release
+    }
+
     /// Changes the switches in `map.json` with `write`, on the actor, and
     /// tells the network task; `None` if it changed nothing.
     async fn write_switches<T, E>(
