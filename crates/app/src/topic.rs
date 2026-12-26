@@ -701,6 +701,14 @@ pub enum Notice {
         /// Known sig IDs that weren't in the scan.
         missing: Vec<String>,
     },
+    /// A scanner paste waits: `character`'s jump to `system_name` is held,
+    /// and that system isn't on the map. A
+    /// [`PasteAccepted`](Self::PasteAccepted) or
+    /// [`PasteIgnored`](Self::PasteIgnored) says what became of it.
+    PasteWaiting {
+        character: String,
+        system_name: String,
+    },
     /// Text that looked like a scanner paste couldn't be used. Nothing
     /// changed. Text that doesn't look like a scan is ignored without one.
     PasteIgnored { reason: String },

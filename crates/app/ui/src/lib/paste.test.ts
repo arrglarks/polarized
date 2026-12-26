@@ -37,6 +37,12 @@ test("an accepted paste names the system and counts what changed", () => {
   ).toBe("Scan pasted into J123555: nothing new");
 });
 
+test("a paste during a held jump says what it waits for", () => {
+  expect(
+    noticeText({ kind: "PasteWaiting", character: "Arr", system_name: "Jita" }),
+  ).toBe("Scan waiting: checking how Arr got to Jita.");
+});
+
 test("an ignored paste says why", () => {
   expect(
     noticeText({ kind: "PasteIgnored", reason: "select a system first" }),

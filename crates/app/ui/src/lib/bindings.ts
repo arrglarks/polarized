@@ -1447,6 +1447,13 @@ system_name: string; added: number; updated: number;
 /**  Known sig IDs that weren't in the scan. */
 missing: string[] } | 
 /**
+ *  A scanner paste waits: `character`'s jump to `system_name` is held,
+ *  and that system isn't on the map. A
+ *  [`PasteAccepted`](Self::PasteAccepted) or
+ *  [`PasteIgnored`](Self::PasteIgnored) says what became of it.
+ */
+{ kind: "PasteWaiting"; character: string; system_name: string } | 
+/**
  *  Text that looked like a scanner paste couldn't be used. Nothing
  *  changed. Text that doesn't look like a scan is ignored without one.
  */
