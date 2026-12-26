@@ -86,6 +86,7 @@ Each is a surface that departs from a rule above, with its reason.
 - **Notes commits when you leave it and on Cmd/Ctrl+Enter, not on Enter** (rules 1 and 19), because Enter adds a line. ([Decide: what Enter, Esc and focus do during an edit](https://github.com/arrglarks/polarized/issues/280))
 - **Enter in Join's invite box adds a line, and Cmd/Ctrl+Enter submits** (rule 19), because the box takes several lines, as Notes does. ([#280](https://github.com/arrglarks/polarized/issues/280))
 - **Enter in PolicyPicker's name box presses its Add, not the dialog's Create** (rule 19), because the box is an action argument with its own button. ([#280](https://github.com/arrglarks/polarized/issues/280))
+- **A refused change to EVE's logs shows its error in Settings, below the setting, not in a notice** (rule 9). The panel covers notices in either corner on the right, bottom right being the default. A refusal is an ordinary answer here, as when the picked folder has no chat logs, and says which folder to pick instead, so it has to be readable beside the button that asks again. The notice about the logs has a button for the same, with the panel closed: a refusal of that is a notice. ([#554](https://github.com/arrglarks/polarized/issues/554))
 - **Login's Cancel works while its command runs** (rule 20), because `cancel_login` really stops the login. ([#280](https://github.com/arrglarks/polarized/issues/280))
 
 ## Considered options

@@ -84,7 +84,8 @@
 
   let chooseFolder = $state<HTMLButtonElement>();
   /** Why the last change to EVE's logs was refused, such as for a folder
-   * without chat logs. Shown here, as the panel can cover the notices. */
+   * without chat logs. Shown here, as the panel covers the notices: an
+   * exception to rule 9. */
   let logRefusal = $state<string | null>(null);
   const refuseLogs = (e: unknown) => (logRefusal = errorMessage(e));
 
