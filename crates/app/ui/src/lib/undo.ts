@@ -1,13 +1,10 @@
 /**
  * The undo toast (ADR 0016 rules 12–14, 23). Rust keeps what to undo and
- * decides whether the token still works; this words the toast, times it
- * and recognises the shortcut that presses its Undo.
+ * decides whether the token still works; this words the toast and recognises
+ * the shortcut that presses its Undo.
  */
 import type { UndoAction } from "./bindings";
 import { plural } from "./removal";
-
-/** How long the undo toast shows, not counting time it is held. */
-export const UNDO_MS = 15_000;
 
 /**
  * What the toast says was done: past tense, verb first, naming the object
@@ -51,57 +48,4 @@ export function isUndoShortcut(e: UndoKeys, mac: boolean): boolean {
 /** Whether the app runs on macOS, where the shortcut is Cmd+Z. */
 export function onMac(): boolean {
   return /Mac/.test(navigator.platform || navigator.userAgent);
-}
-
-/** Why the toast is held: the pointer is over it, or focus is inside it. */
-export type HoldReason = "pointer" | "focus";
-
-export type HoldTimer = {
-  /** Pauses the countdown for `reason`. */
-  hold(reason: HoldReason): void;
-  /** Ends the hold for `reason`; with no hold left it resumes with the time that was left. */
-  release(reason: HoldReason): void;
-  /** Cancels it for good. */
-  stop(): void;
-};
-
-/** Calls `expired` after `ms`, not counting time spent held. */
-export function holdTimer(ms: number, expired: () => void): HoldTimer {
-  let left = ms;
-  let startedAt = 0;
-  let handle: ReturnType<typeof setTimeout> | null = null;
-  let stopped = false;
-  const holds = new Set<HoldReason>();
-
-  const run = () => {
-    if (stopped || handle !== null || holds.size > 0) return;
-    startedAt = Date.now();
-    handle = setTimeout(() => {
-      handle = null;
-      stopped = true;
-      expired();
-    }, left);
-  };
-  const pause = () => {
-    if (handle === null) return;
-    clearTimeout(handle);
-    handle = null;
-    left -= Date.now() - startedAt;
-  };
-
-  run();
-  return {
-    hold(reason) {
-      holds.add(reason);
-      pause();
-    },
-    release(reason) {
-      holds.delete(reason);
-      run();
-    },
-    stop() {
-      pause();
-      stopped = true;
-    },
-  };
 }

@@ -67,6 +67,29 @@ impl<S: Sink> Shell<S> {
         self.shared.paste(&member, pasted, text).await
     }
 
+    /// Dismisses `offer` (its [`topic::RemovalOffer::id`]) to remove the
+    /// signatures a scan of `system` didn't contain, in map `map_id`,
+    /// removing none. Its removal's preview, if one is shown, goes with it.
+    /// Dismissing one that isn't shown, such as one a newer scan has
+    /// replaced, does nothing.
+    pub async fn dismiss_removal_offer(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        offer: u32,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = args::known_system(system)?;
+        let id = member.map_id();
+        let mut model = self.model();
+        if model.offers.get(&(id, system)).map(|o| o.id) != Some(offer) {
+            return Ok(());
+        }
+        model.withdraw_offer(id, system);
+        self.shared.changed(&model, Change::Shown(id));
+        Ok(())
+    }
+
     /// Reads the clipboard every [`CLIPBOARD_POLL`] on a thread of its own
     /// and handles each new scanner paste on it like
     /// [`paste_scan`](Self::paste_scan) into the active map's selected
@@ -129,6 +152,20 @@ impl<S: Sink> Shell<S> {
         &self,
     ) -> MutexGuard<'_, Option<std::sync::mpsc::Sender<ClipboardRequest>>> {
         self.clipboard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Model {
+    /// Withdraws the offer to remove signatures of `system` in map `map`,
+    /// if there is one, with the preview of its removal: that would take
+    /// what is no longer offered.
+    fn withdraw_offer(&mut self, map: MapId, system: SystemId) {
+        self.offers.remove(&(map, system));
+        if let Some(removal::PendingRemoval::Paste { system: asked, .. }) = self.removals.get(&map)
+            && *asked == system
+        {
+            self.removals.remove(&map);
+        }
     }
 }
 
@@ -231,16 +268,17 @@ impl<S: Sink> Shared<S> {
             Err(e) => return Err(e.into()),
         };
         // The offer is measured against the signatures just written; any
-        // later change to them withdraws it.
+        // later change to them withdraws it, as dismissing it does.
         let signatures = signatures_of(&member.state().await?, system);
         // Only this installation, the one that pasted, asks.
         self.ask_after_paste(member, system, at).await?;
         let id = member.map_id();
         let mut model = self.model();
-        if applied.missing.is_empty() {
-            model.offers.remove(&(id, system));
-        } else {
+        model.withdraw_offer(id, system);
+        if !applied.missing.is_empty() {
+            model.offer_ids = model.offer_ids.wrapping_add(1);
             let offer = Offer {
+                id: model.offer_ids,
                 sig_ids: applied.missing.clone(),
                 signatures,
             };

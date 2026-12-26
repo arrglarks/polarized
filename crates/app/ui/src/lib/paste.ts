@@ -59,9 +59,10 @@ function droppedWhy(gate: GateRefusal): string {
   }
 }
 
-/** The question asked about signatures a scan didn't contain. */
-export function offerText(count: number): string {
+/** The question asked about `count` signatures of `system` that a scan of it
+ * didn't contain. */
+export function offerText(system: string, count: number): string {
   return count === 1
-    ? "1 signature wasn't in this scan — remove it?"
-    : `${count} signatures weren't in this scan — remove them?`;
+    ? `1 signature in ${system} wasn't in this scan — remove it?`
+    : `${count} signatures in ${system} weren't in this scan — remove them?`;
 }

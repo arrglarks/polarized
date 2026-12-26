@@ -100,6 +100,10 @@ test("a gated map's re-check says who was dropped or switched off", () => {
 });
 
 test("the removal offer counts the signatures", () => {
-  expect(offerText(1)).toBe("1 signature wasn't in this scan — remove it?");
-  expect(offerText(3)).toBe("3 signatures weren't in this scan — remove them?");
+  expect(offerText("J123555", 1)).toBe(
+    "1 signature in J123555 wasn't in this scan — remove it?",
+  );
+  expect(offerText("J123555", 3)).toBe(
+    "3 signatures in J123555 weren't in this scan — remove them?",
+  );
 });

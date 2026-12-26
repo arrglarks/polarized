@@ -17,9 +17,9 @@ use polarized_sde::{EffectKind, Sde};
 use crate::topic::{
     Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, EveScoutImport, FarEnd,
     FarSystem, FollowedCharacter, HoleTypeDetails, KeepChoice, Kilograms, MapView, MassReport,
-    OpenConnection, PastePreview, PossibleHoleType, RemovalPreview, RemovalTrigger, RepointPreview,
-    Reported, SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit, UnknownSystem,
-    UtcMillis, WormholeLine,
+    OpenConnection, PastePreview, PossibleHoleType, RemovalOffer, RemovalPreview, RemovalTrigger,
+    RepointPreview, Reported, SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit,
+    UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -27,7 +27,7 @@ const SEARCH_LIMIT: usize = 20;
 
 /// The view of the map `map_id` in `state`, with `selected` as the selected
 /// system and `followed` as the followed character (each if its system is
-/// shown), `offers` as the sig IDs offered for removal in each system, and
+/// shown), `offers` as the signatures offered for removal in each system, and
 /// `present` as the systems with an online character in them (#400). With
 /// it come the view's dead ends, whether grouped or kept out of their
 /// group by a character in `present`. What isn't in `state`, such as
@@ -37,7 +37,7 @@ pub(crate) fn build(
     state: &MapState,
     selected: Option<SystemId>,
     followed: Option<FollowedCharacter>,
-    offers: &BTreeMap<SystemId, Vec<SigId>>,
+    offers: &BTreeMap<SystemId, RemovalOffer>,
     present: &BTreeSet<SystemId>,
 ) -> (MapView, BTreeSet<SystemId>) {
     let homes: Vec<SystemId> = state
@@ -95,10 +95,7 @@ pub(crate) fn build(
                     }
                 })
                 .collect();
-            card.offered_for_removal = offers
-                .get(&s.id)
-                .map(|ids| ids.iter().map(SigId::to_string).collect())
-                .unwrap_or_default();
+            card.offered_for_removal = offers.get(&s.id).cloned();
             card
         })
         .collect::<Vec<_>>();
@@ -983,7 +980,7 @@ fn card(id: SystemId) -> SystemCard {
         hub: false,
         import_only: false,
         signatures: Vec::new(),
-        offered_for_removal: Vec::new(),
+        offered_for_removal: None,
     };
     if let Some(system) = sde.system(id) {
         card.name = system.name.clone();

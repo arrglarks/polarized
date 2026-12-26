@@ -779,6 +779,20 @@ pub async fn dismiss_signature_prompt(
         .await
 }
 
+/// Dismisses the offer to remove the signatures a scan of `system_id`
+/// didn't contain, removing none. `offer` is its ID: dismissing one that a
+/// newer scan has replaced does nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn dismiss_removal_offer(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    offer: u32,
+) -> Result<(), CommandError> {
+    shell.dismiss_removal_offer(map_id, system_id, offer).await
+}
+
 /// Records that a connection was seen at end-of-life `stage` just now.
 #[tauri::command]
 #[specta::specta]

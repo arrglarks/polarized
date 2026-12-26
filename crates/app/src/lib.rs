@@ -142,6 +142,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_connection_size,
             commands::claim_signature,
             commands::dismiss_signature_prompt,
+            commands::dismiss_removal_offer,
             commands::report_eol,
             commands::clear_eol,
             commands::report_mass,

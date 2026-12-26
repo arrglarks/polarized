@@ -389,6 +389,19 @@ async fn an_offer_and_a_prompt_on_the_active_map_push_its_view() {
     view_was_pushed(&shell).await;
     start_over(&shell).await;
 
+    let view = shell.get_active_map_view().await.unwrap().map.unwrap();
+    let card = view.systems.iter().find(|s| s.id == J123555).unwrap();
+    let shown = card.offered_for_removal.as_ref().unwrap().id;
+    let dismiss = shell.dismiss_removal_offer(map.clone(), J123555, shown);
+    dismiss.await.unwrap();
+    settle(&shell).await;
+
+    view_was_pushed(&shell).await;
+    let systems = last::<ActiveMapView>(&shell).map.unwrap().systems;
+    assert!(systems.iter().all(|s| s.offered_for_removal.is_none()));
+    views_at_most(&shell, 1);
+    start_over(&shell).await;
+
     let dismiss = shell.dismiss_signature_prompt(map, prompts[0].connection.clone(), J123555);
     dismiss.await.unwrap();
     settle(&shell).await;

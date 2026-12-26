@@ -365,6 +365,8 @@ struct Model {
     /// Signatures a paste didn't contain, offered for removal, by map and
     /// system.
     offers: BTreeMap<(MapId, SystemId), Offer>,
+    /// The last offer ID handed out.
+    offer_ids: u32,
     /// The cascade removal each map previews, waiting for the user to
     /// confirm or cancel it.
     removals: BTreeMap<MapId, removal::PendingRemoval>,
@@ -451,9 +453,11 @@ struct Heard {
 }
 
 /// An offer to remove the signatures a scan didn't contain. It lasts until
-/// the system's signatures change.
+/// it is dismissed or the system's signatures change.
 #[derive(Debug)]
 struct Offer {
+    /// Tells it from the system's earlier offers.
+    id: u32,
     sig_ids: Vec<SigId>,
     /// The system's signatures when the offer was made.
     signatures: Vec<Signature>,
@@ -537,6 +541,7 @@ impl Model {
             folding,
             homes_shown,
             offers,
+            offer_ids: _,
             removals,
             prompts,
             undo,
@@ -991,7 +996,7 @@ impl<S: Sink> Shared<S> {
         let homes_shown = HomesShown::of(&member);
         let state = member.state().await?;
         let mut model = self.model();
-        // An offer lasts until its system's signatures change.
+        // A change to its system's signatures withdraws an offer.
         model.offers.retain(|(map, system), offer| {
             *map != id || offer.signatures == paste::signatures_of(&state, *system)
         });
@@ -999,7 +1004,13 @@ impl<S: Sink> Shared<S> {
             .offers
             .iter()
             .filter(|((map, _), _)| *map == id)
-            .map(|((_, system), offer)| (*system, offer.sig_ids.clone()))
+            .map(|((_, system), offer)| {
+                let shown = topic::RemovalOffer {
+                    id: offer.id,
+                    sig_ids: offer.sig_ids.iter().map(SigId::to_string).collect(),
+                };
+                (*system, shown)
+            })
             .collect();
         // From the map as just read, so that a system and who is in it are
         // always in the same push.

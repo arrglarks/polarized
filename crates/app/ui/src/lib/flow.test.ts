@@ -41,7 +41,7 @@ function card(id: number, extra: Partial<SystemCard> = {}): SystemCard {
     hub: false,
     import_only: false,
     signatures: [],
-    offered_for_removal: [],
+    offered_for_removal: null,
     ...extra,
   };
 }
