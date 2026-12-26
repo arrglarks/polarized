@@ -7,10 +7,10 @@
   // Rust's settings, in the `installation` topic. The About dialog opens from
   // here too (#367).
   import { notificationCorner, panelSide, treeDirection } from "./arrangement";
-  import { switchAtOnce } from "./atOnce";
+  import { switchAsAnswered, switchAtOnce } from "./atOnce";
   import { commands, type EveLogs, type KillsChoice, type KillSettings } from "./bindings";
   import DisclosureMenu from "./DisclosureMenu.svelte";
-  import { logStatusText } from "./eveLogs";
+  import { logStatusText, permissionText } from "./eveLogs";
   import { rangeText } from "./kills";
   import MenuPanel from "./MenuPanel.svelte";
   import { pressSteps } from "./pressSteps";
@@ -36,12 +36,14 @@
     updateCheck: boolean;
     /** The settings for zKillboard's kills, as last pushed. */
     kills: KillSettings;
-    /** The setting for EVE's logs, as last pushed; null where there is none. */
-    eveLogs: EveLogs | null;
+    /** The setting for EVE's logs, as last pushed. */
+    eveLogs: EveLogs;
     onError: (e: unknown) => void;
     /** Opens the About dialog; focus goes back to `opener` after it. */
     onOpenAbout: (opener: HTMLElement) => void;
   } = $props();
+
+  const logPermission = $derived(permissionText(eveLogs));
 
   let gear = $state<HTMLButtonElement>();
   let size = $state(loadTextSize());
@@ -77,6 +79,39 @@
     checkbox.focus();
     const on = checkbox.checked;
     void switchAtOnce(checkbox, pushed, () => write(on), onError);
+  }
+
+  let chooseFolder = $state<HTMLButtonElement>();
+
+  /** The checkbox for EVE's logs changed. On a Mac, ticking it can open the
+   * system's dialog for picking a folder, which the user can cancel. */
+  function switchLogs(checkbox: HTMLInputElement) {
+    checkbox.focus();
+    const on = checkbox.checked;
+    const write = () => commands.setLogReading(on);
+    void switchAsAnswered(checkbox, () => eveLogs.read, write, onError);
+  }
+
+  /** "Choose folder…" pressed: the system's dialog opens. Rust's push then
+   * says what is read, and a folder without chat logs is refused. */
+  async function chooseLogFolder() {
+    chooseFolder?.focus();
+    try {
+      await commands.chooseLogFolder();
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  /** The button goes with the chosen folder, so focus moves on first
+   * (rule 21). */
+  async function useDefaultLogFolders() {
+    chooseFolder?.focus();
+    try {
+      await commands.useDefaultLogFolders();
+    } catch (e) {
+      onError(e);
+    }
   }
 
   const KILLS = {
@@ -219,26 +254,32 @@
           </label>
         </div>
       {/if}
-      {#if eveLogs}
-        <div class="eve-logs">
-          <label class="switch">
-            <input
-              type="checkbox"
-              checked={eveLogs.read}
-              aria-describedby="eve-logs-what eve-logs-status"
-              onchange={(e) =>
-                switchTo(e.currentTarget, () => eveLogs.read, commands.setLogReading)}
-            />
-            Map jumps from EVE's logs
-          </label>
-          <small id="eve-logs-what">
-            Reads only system changes from Local chat. CCP doesn't endorse third-party tools.
+      <div class="eve-logs">
+        <label class="switch">
+          <input
+            type="checkbox"
+            checked={eveLogs.read}
+            aria-describedby="eve-logs-what eve-logs-status"
+            onchange={(e) => switchLogs(e.currentTarget)}
+          />
+          Map jumps from EVE's logs
+        </label>
+        <small id="eve-logs-what">
+          Reads only system changes from Local chat. CCP doesn't endorse third-party tools.
+        </small>
+        {#if eveLogs.status}
+          <small id="eve-logs-status">
+            {logStatusText(eveLogs.status)}
+            {#if logPermission}<br />{logPermission}{/if}
           </small>
-          {#if eveLogs.status}
-            <small id="eve-logs-status">{logStatusText(eveLogs.status)}</small>
+        {/if}
+        <div class="folder">
+          <button bind:this={chooseFolder} onclick={chooseLogFolder}>Choose folder…</button>
+          {#if eveLogs.folder_chosen && !eveLogs.on_a_mac}
+            <button onclick={useDefaultLogFolders}>Use the default folders</button>
           {/if}
         </div>
-      {/if}
+      </div>
       <label class="switch">
         <input
           type="checkbox"
@@ -301,6 +342,12 @@
   .eve-logs {
     display: grid;
     gap: 0.3rem;
+  }
+
+  .folder {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
 
   .switch {

@@ -43,6 +43,11 @@ polarized-zkillboard = { path = "../zkillboard" }
 # Plays the sound of a kill warning (#508). No decoders: it is a WAV file of
 # our own.
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
+# The dialog that asks for a folder (#554). On Linux through the desktop
+# portal: its GTK backend needs another version of GTK's bindings than Tauri.
+# Without `wayland`, which would switch arboard's Wayland clipboard to the
+# system's library.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 serde = { version = "1", features = ["derive"] }
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 specta-typescript = "=0.0.15"

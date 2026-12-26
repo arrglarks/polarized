@@ -44,12 +44,12 @@ appTest(
     // N1 and F4: Settings names the folder until the logs aren't read.
     const settings = await openSettings(browser);
     const group = await settings.$(".eve-logs");
-    await waitForText(browser, group, new RegExp(`Reading ${app.eveLogs}$`));
+    await waitForText(browser, group, new RegExp(`Reading ${app.eveLogs}\\s`));
     await app.shot("settings");
     const box = await group.$("input");
     assert.ok(await box.isSelected(), "on by default");
     await box.click();
-    await waitForText(browser, group, /third-party tools\.$/);
+    await waitForText(browser, group, /third-party tools\.\s+Choose folder…$/);
     assert.equal(await box.isSelected(), false);
   },
   { eveLogs: true },

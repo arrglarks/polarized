@@ -146,7 +146,7 @@ fn the_chosen_folder_of_eves_logs_is_kept_until_the_defaults_are_used_again() {
     assert!(file().contains(r#""eve_logs_folder": "/mnt/games/EVE/logs""#));
     let settings = DataDir::open(tmp.path()).unwrap().installation().settings;
     let folder = settings.eve_logs_folder.unwrap();
-    assert_eq!(folder, std::path::Path::new("/mnt/games/EVE/logs"));
+    assert_eq!(folder, "/mnt/games/EVE/logs");
 
     choose(None);
     assert!(!file().contains("eve_logs"), "{}", file());

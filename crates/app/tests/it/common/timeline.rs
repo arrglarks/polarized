@@ -7,12 +7,12 @@
 //! every second on the way.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_app::{OpenOptions, Shell};
+use polarized_app::{FolderPicker, OpenOptions, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_eve_logs::fake::{FakeFiles, FakeLog};
 use polarized_eve_logs::{LogPlaces, Os};
@@ -24,6 +24,8 @@ pub struct Timeline {
     pub sso: FakeSso,
     /// Gives trouble with the logs.
     pub files: Arc<FakeFiles>,
+    /// Picks a folder as the user would.
+    pub picker: Arc<FakePicker>,
     keychain: Arc<MemoryKeychain>,
     dir: tempfile::TempDir,
     /// The time it starts at: now, in whole seconds as the client writes
@@ -41,13 +43,14 @@ impl Timeline {
         let time = Self {
             sso: FakeSso::start().await,
             files: Arc::default(),
+            picker: Arc::default(),
             keychain: Arc::new(MemoryKeychain::default()),
             dir: tempfile::tempdir().unwrap(),
             start: UNIX_EPOCH + Duration::from_secs(since_epoch.as_secs()),
             now: Cell::new(0),
             logs: RefCell::default(),
         };
-        std::fs::create_dir_all(time.eve_logs().join("Chatlogs")).unwrap();
+        time.eve_logs_in("Documents");
         time
     }
 
@@ -72,6 +75,7 @@ impl Timeline {
                 documents: Some(self.dir.path().join("Documents")),
             },
             log_files: self.files.clone(),
+            folder_picker: self.picker.clone(),
             ..options
         };
         let login = sso_login(&self.sso, self.keychain.clone());
@@ -84,9 +88,21 @@ impl Timeline {
 
     /// EVE's `logs` folder, which has no chat log at first.
     pub fn eve_logs(&self) -> PathBuf {
+        self.logs_folder("Documents")
+    }
+
+    /// Makes EVE's `logs` folder in the folder named `place`, which is
+    /// none of the default ones unless it is "Documents".
+    pub fn eve_logs_in(&self, place: &str) -> PathBuf {
+        let logs = self.logs_folder(place);
+        std::fs::create_dir_all(logs.join("Chatlogs")).unwrap();
+        logs
+    }
+
+    fn logs_folder(&self, place: &str) -> PathBuf {
         // Folder by folder, as Settings shows it on Windows too.
         let mut logs = self.dir.path().to_owned();
-        logs.extend(["Documents", "EVE", "logs"]);
+        logs.extend([place, "EVE", "logs"]);
         logs
     }
 
@@ -115,7 +131,12 @@ impl Timeline {
     /// The character's client starts a Local chat log now, as at each login
     /// to EVE. It says nothing yet.
     pub fn start_log(&self, id: u64) {
-        let log = FakeLog::start(&self.eve_logs(), id, "Somebody", self.now());
+        self.start_log_in(&self.eve_logs(), id);
+    }
+
+    /// The same in the `logs` folder `logs`.
+    pub fn start_log_in(&self, logs: &Path, id: u64) {
+        let log = FakeLog::start(logs, id, "Somebody", self.now());
         self.logs.borrow_mut().insert(id, log);
     }
 
@@ -140,5 +161,53 @@ impl Timeline {
             }
             self.now.set(self.now.get() + 1);
         }
+    }
+}
+
+/// A user who is asked for a folder. The dialog stays open until there is
+/// an answer.
+#[derive(Default)]
+pub struct FakePicker {
+    state: Mutex<FakeDialogs>,
+    answered: Condvar,
+}
+
+#[derive(Default)]
+struct FakeDialogs {
+    answers: VecDeque<Option<PathBuf>>,
+    /// Where each dialog so far opened.
+    opened: Vec<Option<PathBuf>>,
+}
+
+impl FakePicker {
+    /// Picks `folder` in the dialog that is open, or in the next one.
+    pub fn pick(&self, folder: impl Into<PathBuf>) {
+        self.answer(Some(folder.into()));
+    }
+
+    /// The same, but cancels it.
+    pub fn cancel(&self) {
+        self.answer(None);
+    }
+
+    fn answer(&self, answer: Option<PathBuf>) {
+        self.state.lock().unwrap().answers.push_back(answer);
+        self.answered.notify_all();
+    }
+
+    /// Where each dialog so far opened.
+    pub fn opened(&self) -> Vec<Option<PathBuf>> {
+        self.state.lock().unwrap().opened.clone()
+    }
+}
+
+impl FolderPicker for FakePicker {
+    fn pick_folder(&self, _: &str, start: Option<&Path>) -> Result<Option<PathBuf>, String> {
+        let mut state = self.state.lock().unwrap();
+        state.opened.push(start.map(Into::into));
+        let mut state = (self.answered)
+            .wait_while(state, |state| state.answers.is_empty())
+            .unwrap();
+        Ok(state.answers.pop_front().unwrap())
     }
 }

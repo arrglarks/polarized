@@ -154,14 +154,14 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub read_eve_logs: Option<bool>,
-    /// EVE's `logs` folder that the user chose, or `None` to look in the
-    /// default ones (#541).
+    /// The path of EVE's `logs` folder that the user chose, or `None` to
+    /// look in the default ones (#541).
     #[serde(
         default,
         deserialize_with = "known_choice",
         skip_serializing_if = "Option::is_none"
     )]
-    pub eve_logs_folder: Option<PathBuf>,
+    pub eve_logs_folder: Option<String>,
 }
 
 /// The widest warning range there is, in jumps.

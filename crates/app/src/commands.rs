@@ -200,11 +200,31 @@ pub async fn set_kill_notification(shell: AppShell<'_>, on: bool) -> Result<(), 
     shell.set_kill_notification(on).await
 }
 
-/// Chooses whether jumps are mapped from EVE's logs (#541).
+/// Chooses whether jumps are mapped from EVE's logs (#541). On a Mac it asks
+/// for the logs folder first if none is chosen. Returns whether the logs are
+/// read now: not if the user cancelled that.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_log_reading(shell: AppShell<'_>, on: bool) -> Result<(), CommandError> {
+pub async fn set_log_reading(shell: AppShell<'_>, on: bool) -> Result<bool, CommandError> {
     shell.set_log_reading(on).await
+}
+
+/// Asks the user for EVE's logs folder, in the system's dialog, and reads
+/// the logs there. Returns whether they chose one: if they cancelled,
+/// nothing has changed. A folder without chat logs is refused, with a message
+/// saying what to choose.
+#[tauri::command]
+#[specta::specta]
+pub async fn choose_log_folder(shell: AppShell<'_>) -> Result<bool, CommandError> {
+    shell.choose_log_folder().await
+}
+
+/// Forgets the folder that the user chose, and reads EVE's logs in the
+/// default ones again.
+#[tauri::command]
+#[specta::specta]
+pub async fn use_default_log_folders(shell: AppShell<'_>) -> Result<(), CommandError> {
+    shell.use_default_log_folders().await
 }
 
 /// Never announces `version` of Polarized, or one before it, again.
