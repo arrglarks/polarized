@@ -20,6 +20,7 @@ mod edits;
 mod eve_scout;
 mod gate;
 mod kills;
+mod log_notices;
 mod logs;
 mod names;
 mod ownership;
@@ -34,6 +35,7 @@ mod updates;
 mod waiting_scans;
 
 pub use alerts::ALERT_WINDOW;
+pub use log_notices::LOG_NOTICE_AFTER;
 pub use logs::LOG_TICK;
 pub use sharing::{INVITE_TIMEOUT, Network};
 
@@ -73,6 +75,10 @@ pub struct OpenOptions {
     /// Asks the user for the folder of EVE's logs. Always cancelled unless
     /// given.
     pub folder_picker: Arc<dyn FolderPicker>,
+    /// How long that folder must have been unreadable for a notice, and
+    /// readable for another one. [`LOG_NOTICE_AFTER`] unless given; only the
+    /// end-to-end tests shorten it.
+    pub log_notice_after: Duration,
 }
 
 impl Default for OpenOptions {
@@ -92,6 +98,7 @@ impl Default for OpenOptions {
             },
             log_files: Arc::new(Disk),
             folder_picker: Arc::new(NoFolderPicker),
+            log_notice_after: LOG_NOTICE_AFTER,
         }
     }
 }
@@ -223,6 +230,8 @@ struct Shared<S> {
     folder_picker: Arc<dyn FolderPicker>,
     /// Held while the user is asked for a folder.
     picking_folder: tokio::sync::Mutex<()>,
+    /// See [`OpenOptions::log_notice_after`].
+    log_notice_after: Duration,
     /// Reads the characters' Local chat logs. Held from reading until the
     /// outcomes are applied, and only by who reads (see [`logs`]). Taken
     /// before `jump_sources`.
@@ -290,6 +299,8 @@ struct Model {
     /// What the last read of EVE's logs came to; `None` before the first
     /// and while they aren't read.
     log_status: Option<LogStatus>,
+    /// What the notices about EVE's logs depend on.
+    log_notices: log_notices::LogNotices,
     /// The setting for EVE's logs, as last pushed.
     eve_logs: topic::EveLogs,
     /// Each map's selected system, where it was picked by hand: where
@@ -497,6 +508,7 @@ impl Model {
             updates: _,
             kill_settings: _,
             log_status: _,
+            log_notices: _,
             eve_logs: _,
             selected,
             picks: _,
@@ -573,6 +585,7 @@ impl<S: Sink> Shell<S> {
             eve_logs,
             log_files,
             folder_picker,
+            log_notice_after,
         } = options;
         let log_reader = LogReader::with_files(Vec::new(), log_files.clone());
         let poller = Arc::new(Poller::new(login.esi));
@@ -624,6 +637,7 @@ impl<S: Sink> Shell<S> {
             log_files,
             folder_picker,
             picking_folder: tokio::sync::Mutex::new(()),
+            log_notice_after,
             log_reader: Arc::new(tokio::sync::Mutex::new(log_reader)),
             jump_sources: tokio::sync::Mutex::default(),
             eve_scout: Feed::new(eve_scout, Sde::embedded()),

@@ -89,6 +89,11 @@ export const commands = {
 	 *  default ones again.
 	 */
 	useDefaultLogFolders: (options?: InvokeOptions) => __TAURI_INVOKE<null>("use_default_log_folders", undefined, options),
+	/**
+	 *  Takes the notice about EVE's logs away: the hint for a Mac for good, and
+	 *  the one about the chosen folder until that has worked again.
+	 */
+	dismissLogNotice: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_log_notice", undefined, options),
 	/**  Never announces `version` of Polarized, or one before it, again. */
 	dismissNewVersion: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_new_version", { version }, options),
 	/**  Opens the page of `version`'s release in the system's default browser. */
@@ -796,6 +801,12 @@ export type EveLogs = {
 	 *  forbid Polarized to read a folder.
 	 */
 	on_a_mac: boolean,
+	/**
+	 *  What the user is to be told about them; `null` once dismissed or no
+	 *  longer true. State rather than a [`Notice`], so that it can't be missed
+	 *  before the window listens.
+	 */
+	notice: LogNotice | null,
 };
 
 /**
@@ -1256,6 +1267,22 @@ export type LeaveOutcome =
  *  the managers. Ask, and on yes call `leave_map_anyway`.
  */
 { kind: "NeedsOwnerConfirmation"; map: string };
+
+/**
+ *  A notice about EVE's logs, which offers to choose their folder (N4 of
+ *  #541), in [`EveLogs`].
+ */
+export type LogNotice = 
+/**
+ *  The chosen folder `path` can't be read or is gone. Told once, until
+ *  it has worked again.
+ */
+{ kind: "CantRead"; path: string } | 
+/**
+ *  Polarized could read the logs on this Mac, if the user chose their
+ *  folder. Told until it is dismissed, once for good.
+ */
+{ kind: "MacHint" };
 
 /**
  *  What reading EVE's logs has come to, in [`EveLogs`]. A `path` is that of

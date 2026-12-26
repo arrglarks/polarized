@@ -96,6 +96,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_log_reading,
             commands::choose_log_folder,
             commands::use_default_log_folders,
+            commands::dismiss_log_notice,
             commands::dismiss_new_version,
             commands::open_release,
             commands::get_about,

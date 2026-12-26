@@ -162,6 +162,14 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub eve_logs_folder: Option<String>,
+    /// The user was told that the chosen folder can't be read, and it hasn't
+    /// worked since (#541).
+    #[serde(default)]
+    pub log_folder_trouble_told: bool,
+    /// The user dismissed the hint for a Mac that jumps can be mapped from
+    /// EVE's logs (#541).
+    #[serde(default)]
+    pub mac_log_hint_dismissed: bool,
 }
 
 /// The widest warning range there is, in jumps.

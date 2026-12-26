@@ -108,6 +108,8 @@ fn settings_with_the_removed_eol_threshold_still_open_and_ignore_it() {
             kill_notification_off: false,
             read_eve_logs: None,
             eve_logs_folder: None,
+            log_folder_trouble_told: false,
+            mac_log_hint_dismissed: false,
         }
     );
 }
@@ -129,6 +131,8 @@ fn settings_from_before_the_update_check_open_with_it_on() {
     assert_eq!(settings.kills, None);
     assert_eq!(settings.read_eve_logs, None);
     assert_eq!(settings.eve_logs_folder, None);
+    assert!(!settings.log_folder_trouble_told);
+    assert!(!settings.mac_log_hint_dismissed);
 }
 
 /// F3 and F6 of #541: only the path is stored.
