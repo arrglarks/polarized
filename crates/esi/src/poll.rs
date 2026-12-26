@@ -85,14 +85,14 @@
 //! then. It also waits if asking for the ship fails. If the ship can't be
 //! asked on time (see [`JUMP_GAP_SLACK`]), such as when the pause after a
 //! failure is longer than that, the change of system is dropped, as after
-//! any gap in polling: by then the pilot may have boarded another ship.
+//! any gap in polling: by then the character may have boarded another ship.
 //!
 //! After a server error or a request that gets no answer the ship is asked
 //! once more after [`SHIP_RETRY`], if that is on time.
 //!
-//! ESI can't tell a respawn from a pilot in a capsule who jumps into known
-//! space or Thera and docks within one location poll: that is flagged as a
-//! respawn too (#274).
+//! ESI can't tell a respawn from a character in a capsule that jumps into
+//! known space or Thera and docks within one location poll: that is flagged as
+//! a respawn too (#274).
 //!
 //! # Logged changes
 //!

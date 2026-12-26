@@ -390,7 +390,7 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     let start = SystemTime::now();
     shell.poll_characters_at(start).await;
 
-    // Podded: wakes up in a capsule in a station in the other home.
+    // A pod death: Arr wakes up in a capsule in a station in the other home.
     setup.sso.update_character(ARR, |p| {
         p.solar_system_id = JITA;
         p.station_id = Some(JITA_STATION);
