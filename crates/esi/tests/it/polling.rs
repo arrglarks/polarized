@@ -875,8 +875,8 @@ async fn a_docked_arrival_is_settled_by_asking_again_for_a_ship_that_timed_out()
     );
 }
 
-/// The one early retry is all there is: then Arr waits a minute, as after
-/// any failure, and the arrival is dropped.
+/// The one early retry is all there is: then the ship waits a minute, as
+/// after any failure, and the arrival is dropped.
 #[tokio::test]
 async fn a_ship_that_keeps_failing_is_not_asked_again_and_again() {
     let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
@@ -886,13 +886,13 @@ async fn a_ship_that_keeps_failing_is_not_asked_again_and_again() {
     setup.sso.fail_next_ship(ARR, 503);
     setup.requested();
 
+    let mut ships = Vec::new();
     for secs in 5..68 {
         assert_eq!(setup.poll_at(secs).await, vec![]);
+        let asked = setup.requested().into_iter();
+        ships.extend(asked.filter(|(_, route)| route == "ship").map(|_| secs));
     }
-    assert_eq!(
-        setup.requested(),
-        routes(ARR, &["location", "ship", "ship"])
-    );
+    assert_eq!(ships, [5, 8]);
     assert_eq!(
         setup.status(ARR),
         CharacterStatus::EsiError {
@@ -1236,11 +1236,16 @@ async fn after_a_logged_change_nothing_is_asked_while_few_errors_are_left() {
     );
 }
 
-/// The times at which a location was asked for, from what
+/// The times at which `route` was asked for, from what
 /// [`Setup::asked_between`] returns.
+fn times_of(route: &str, asked: &[(u64, String)]) -> Vec<u64> {
+    let asked = asked.iter().filter(|(_, asked)| asked == route);
+    asked.map(|(at, _)| *at).collect()
+}
+
+/// The times at which a location was asked for.
 fn locations(asked: Vec<(u64, String)>) -> Vec<u64> {
-    let locations = asked.into_iter().filter(|(_, route)| route == "location");
-    locations.map(|(at, _)| at).collect()
+    times_of("location", &asked)
 }
 
 /// A failure without a `Retry-After` used to pause Arr for a minute, and
@@ -1347,6 +1352,269 @@ async fn a_location_refused_or_to_be_asked_later_is_not_asked_again_early() {
     }
 }
 
+/// What fails waits by itself: Arr is still asked where it is, so a jump in
+/// that minute isn't lost.
+#[tokio::test]
+async fn a_jump_is_reported_while_a_ship_or_online_request_that_failed_waits() {
+    for (route, due) in [("ship", 30), ("online", 60)] {
+        let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+        setup.asked_between(0, due - 1).await;
+
+        setup.sso.set_routes_down(&[route]);
+        assert_eq!(setup.poll_at(due).await, vec![]);
+        let waits = CharacterStatus::EsiError {
+            retry_at: setup.millis_at(due + 60),
+        };
+        assert_eq!(setup.status(ARR), waits);
+        setup.sso.set_routes_down(&[]);
+
+        let asked = setup.asked_between(due + 1, due + 19).await;
+        assert!(times_of(route, &asked).is_empty(), "{route} waits");
+        assert_eq!(locations(asked), [due + 5, due + 10, due + 15]);
+        assert_eq!(setup.status(ARR), waits);
+
+        setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
+        let jumps = setup.poll_at(due + 20).await;
+        assert_eq!(jumps, vec![setup.jump(due + 20, JITA, J1, false)]);
+        let presence = setup.poller.presence(ARR).unwrap();
+        assert_eq!(
+            (presence.solar_system_id, presence.online),
+            (Some(J1), true)
+        );
+
+        let asked = setup.asked_between(due + 21, due + 60).await;
+        assert_eq!(times_of(route, &asked), [due + 60]);
+        assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+    }
+}
+
+/// The same if ESI hangs: it is given up on early enough for the next
+/// location to be on time, at the first try and at the next.
+#[tokio::test]
+async fn a_jump_is_reported_after_a_ship_request_that_timed_out() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+    let mut system = JITA;
+    for due in [30, 90] {
+        // The location is cached until 2 s after the ship is due.
+        setup.poll_at(due - 8).await;
+        setup.poll_at(due - 3).await;
+        setup.sso.hang(ARR);
+        let polled = tokio::time::timeout(Duration::from_secs(7), setup.poll_at(due)).await;
+        assert_eq!(polled, Ok(vec![]), "gave up in time");
+        setup.sso.answer_again(ARR);
+        assert_eq!(
+            setup.status(ARR),
+            CharacterStatus::EsiError {
+                retry_at: setup.millis_at(due + 60)
+            }
+        );
+
+        let next = if system == JITA { J1 } else { J2 };
+        setup
+            .sso
+            .update_character(ARR, |p| p.solar_system_id = next);
+        let jumps = setup.poll_at(due + 7).await;
+        assert_eq!(jumps, vec![setup.jump(due + 7, system, next, false)]);
+        system = next;
+    }
+}
+
+/// Characters are asked about one after another, so several requests that
+/// hang must not add up to a gap for all of them.
+#[tokio::test]
+async fn ship_requests_that_hang_for_every_character_leave_the_locations_on_time() {
+    let fleet: Vec<_> = [ARR, BEE, BEE + 1, BEE + 2, BEE + 3]
+        .map(|id| (id, FakeCharacter::in_space(JITA)))
+        .into();
+    let setup = Setup::new(&fleet).await;
+    setup.poll_at(0).await;
+    setup.poll_at(27).await;
+
+    fleet.iter().for_each(|(id, _)| setup.sso.hang(*id));
+    let polled = tokio::time::timeout(Duration::from_secs(7), setup.poll_at(30)).await;
+    assert_eq!(polled, Ok(vec![]), "gave up in time");
+    for (id, _) in &fleet {
+        setup.sso.update_character(*id, |p| p.solar_system_id = J1);
+        setup.sso.answer_again(*id);
+    }
+
+    assert_eq!(setup.poll_at(37).await.len(), fleet.len());
+    // The ship of the one that was given up on waits.
+    let ok = |id: &u64| setup.status(*id) == CharacterStatus::Ok;
+    assert_eq!(fleet.iter().filter(|(id, _)| ok(id)).count(), 4);
+}
+
+/// Without its online status Arr counts as what it was last known to be. But
+/// after a second failure that is too long ago to go by.
+#[tokio::test]
+async fn an_online_status_that_keeps_failing_does_not_keep_the_location_asked_for() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+    setup.sso.set_routes_down(&["online"]);
+
+    let asked = setup.asked_between(1, 239).await;
+    assert_eq!(times_of("online", &asked), [60, 120, 180]);
+    assert_eq!(locations(asked).last(), Some(&115));
+
+    // It moved on unseen, which is a gap.
+    setup.sso.set_routes_down(&[]);
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
+    assert_eq!(setup.poll_at(240).await, vec![]);
+    assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+}
+
+#[tokio::test]
+async fn a_character_not_known_to_be_online_is_not_asked_where_it_is() {
+    for polled_before in [true, false] {
+        let offline = FakeCharacter {
+            online: false,
+            ..FakeCharacter::in_space(JITA)
+        };
+        let setup = Setup::new(&[(ARR, offline)]).await;
+        if polled_before {
+            setup.poll_at(0).await;
+        }
+        setup.sso.set_routes_down(&["online"]);
+
+        let asked = setup.asked_between(60, 179).await;
+        let online = |secs| (secs, "online".to_string());
+        assert_eq!(asked, [online(60), online(120)]);
+        assert_eq!(
+            setup.status(ARR),
+            CharacterStatus::EsiError {
+                retry_at: setup.millis_at(180)
+            }
+        );
+        assert_eq!(setup.poller.presence(ARR).is_some(), polled_before);
+    }
+}
+
+/// What ESI asks for, or refuses, covers all of Arr's requests, whichever it
+/// answered.
+#[tokio::test]
+async fn a_ship_or_online_request_refused_or_to_be_made_later_pauses_the_location() {
+    for (status, retry_after, until) in [
+        (503, Some(20), 20),
+        (429, Some(20), 20),
+        (429, None, 60),
+        (420, Some(20), 20),
+        (403, None, 60),
+    ] {
+        // Only the ship is due at 30, and the online status is asked first
+        // at 60.
+        for (due, before) in [(30, &[0, 27][..]), (60, &[0, 30, 55])] {
+            let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+            for &secs in before {
+                setup.poll_at(secs).await;
+            }
+            setup.sso.fail_next(ARR, status, retry_after);
+            let failed = setup.asked_between(due, due).await;
+            assert_eq!(failed.len(), 1, "{failed:?}");
+            assert_eq!(locations(failed), Vec::<u64>::new());
+
+            let paused = setup.asked_between(due + 1, due + until - 1).await;
+            assert_eq!(paused, vec![], "after a {status} at {due}");
+            let resumed = setup.asked_between(due + until, due + until).await;
+            assert_eq!(locations(resumed), [due + until]);
+        }
+    }
+}
+
+/// A docked arrival can't wait for a minute to be over that began before it,
+/// and has its early retry all the same.
+#[tokio::test]
+async fn a_docked_arrival_is_settled_while_the_ship_waits_after_a_failure() {
+    for fails_again in [false, true] {
+        for (ship, respawned) in [(CAPSULE, true), (HERON, false)] {
+            let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+            setup.asked_between(0, 29).await;
+            setup.sso.fail_next_ship(ARR, 503);
+            setup.asked_between(30, 39).await;
+
+            setup.sso.update_character(ARR, dock_in_amarr(ship));
+            let jump = setup.jump(40, J1, AMARR, respawned);
+            if fails_again {
+                setup.sso.fail_next_ship(ARR, 503);
+                assert_eq!(setup.poll_at(40).await, vec![]);
+                assert_eq!(setup.poll_at(43).await, vec![jump]);
+            } else {
+                assert_eq!(setup.poll_at(40).await, vec![jump]);
+            }
+            assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+        }
+    }
+}
+
+/// At the faster pace the location is due again before the ship is retried.
+/// It waits, or it would show Arr's next jump before this one is settled.
+#[tokio::test]
+async fn jumps_are_reported_in_order_when_the_ship_of_a_docked_arrival_failed() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(J1))]).await;
+    setup.poll_at(0).await;
+    setup.poll_at(27).await;
+    setup.poll_at(30).await;
+    // The location is cached until 37, the ship until 35.
+    setup.logged_at(31, J2);
+    setup.sso.update_character(ARR, dock_in_amarr(HERON));
+    assert_eq!(setup.poll_at(32).await, vec![]);
+    setup.sso.fail_next_ship(ARR, 503);
+    assert_eq!(setup.poll_at(35).await, vec![]);
+
+    setup.sso.update_character(ARR, |p| {
+        p.solar_system_id = J2;
+        p.station_id = None;
+    });
+    assert_eq!(setup.poll_at(37).await, vec![]);
+    assert_eq!(
+        setup.poll_at(38).await,
+        vec![
+            setup.jump(32, J1, AMARR, false),
+            setup.jump(38, AMARR, J2, false)
+        ]
+    );
+}
+
+/// The ship settles a held jump (H3), so after a logged change it is retried
+/// early, without holding up the location, and asked in the last 10 s.
+#[tokio::test]
+async fn after_a_logged_change_a_ship_that_fails_is_retried_early_and_alone() {
+    let setup = Setup::new(&[(ARR, docked_in_jita())]).await;
+    setup.poll_at(0).await;
+    setup.logged_at(5, J1);
+    setup.sso.set_routes_down(&["ship"]);
+
+    let asked = setup.asked_between(5, 34).await;
+    assert_eq!(times_of("ship", &asked), [5, 7, 15, 25, 27]);
+    assert_eq!(locations(asked), [5, 10, 15, 20, 25, 30]);
+}
+
+/// A failed token refresh concerns every request, also while the ship waits
+/// alone.
+#[tokio::test]
+async fn nothing_is_asked_without_an_access_token_while_the_ship_waits() {
+    let setup = Setup::new(&[]).await;
+    // Every use refreshes.
+    setup.sso.set_access_token_lifetime(1);
+    let arr = FakeCharacter::in_space(JITA);
+    setup.sso.set_character(ARR, arr);
+    setup.sso.will_log_in(ARR, "Arr Glarks");
+    setup.characters.login().await.unwrap();
+    setup.sso.fail_next_ship(ARR, 503);
+    setup.poll_at(0).await;
+
+    setup.sso.set_down(true);
+    setup.poll_at(5).await;
+    let CharacterStatus::EsiError { retry_at } = setup.status(ARR) else {
+        panic!("{:?}", setup.status(ARR));
+    };
+    // By then the refresh would work again, but isn't tried yet.
+    setup.sso.set_down(false);
+    assert_eq!(setup.asked_between(6, 50).await, vec![]);
+    assert_eq!(setup.status(ARR), CharacterStatus::EsiError { retry_at });
+    assert_eq!(locations(setup.asked_between(100, 100).await), [100]);
+}
+
 /// ESI counts 100 errors a minute for all characters together. With 30
 /// online, four tries each in the first minute would use them up.
 #[tokio::test]
@@ -1354,21 +1622,23 @@ async fn an_outage_with_many_characters_online_does_not_use_up_the_error_limit()
     let fleet: Vec<_> = (0..30)
         .map(|n| (BEE + n, FakeCharacter::in_space(JITA)))
         .collect();
-    for logged in [false, true] {
+    // At 5 the location is due, at 60 everything is.
+    for (logged, down_from) in [(false, 5), (true, 5), (false, 60), (true, 60)] {
         let setup = Setup::new(&fleet).await;
         setup.poll_at(0).await;
+        setup.poll_at(down_from - 5).await;
         setup.requested();
 
         setup.sso.set_routes_down(&["location", "online", "ship"]);
         if logged {
             for (id, _) in &fleet {
-                let at = setup.start + Duration::from_secs(5);
+                let at = setup.start + Duration::from_secs(down_from);
                 setup.poller.ask_soon(*id, J1, at);
             }
         }
         for minute in 0..3 {
             for secs in 0..60 {
-                setup.poll_at(5 + 60 * minute + secs).await;
+                setup.poll_at(down_from + 60 * minute + secs).await;
             }
             let failed = setup.requested().len();
             assert!(failed <= 80, "{failed} in minute {minute}");
