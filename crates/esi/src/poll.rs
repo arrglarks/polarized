@@ -212,7 +212,7 @@ const LOGGED_CHANGE_LAST_LOOK: Duration = Duration::from_secs(20);
 /// ESI's cache time for the route.
 const LOGGED_CHANGE_SHIP_INTERVAL: Duration = Duration::from_secs(5);
 /// The ship types a clone wakes up in: the Capsule and the Golden Capsule.
-pub const CAPSULE_TYPE_IDS: [u32; 2] = [670, 33328];
+const CAPSULE_TYPE_IDS: [u32; 2] = [670, 33328];
 /// How long to wait after a failure that gave no `Retry-After`.
 pub const DEFAULT_RETRY: Duration = Duration::from_secs(60);
 /// How long after asking for the ship that settles a docked arrival it is
@@ -311,6 +311,18 @@ pub struct LocationAnswer {
     /// What it flies, once that has been asked since ESI first saw the
     /// character in this system.
     pub ship: Option<ShipAnswer>,
+}
+
+impl LocationAnswer {
+    /// Whether the character, which has just come to this system, respawned
+    /// there: clones wake up docked, in a capsule, and in J-space only in
+    /// Thera. `None` if that depends on its ship, which isn't known.
+    pub fn is_respawn(&self) -> Option<bool> {
+        if !self.docked || !can_respawn_in(SystemId(self.solar_system_id)) {
+            return Some(false);
+        }
+        (self.ship).map(|ship| CAPSULE_TYPE_IDS.contains(&ship.type_id))
+    }
 }
 
 /// What ESI says a character flies.
@@ -789,7 +801,7 @@ impl Poller {
             token: token.secret(),
             now,
             health,
-            pace: logged.is_some(),
+            after_logged_change: logged.is_some(),
             hurry: self.lock_logged().values().any(|c| c.is_recent(now)),
             answers: &mut polled.answers,
         };
@@ -828,7 +840,7 @@ impl Poller {
                 .filter(|_| track.location.on_time(now, interval))
                 .map(|l| l.solar_system_id);
             track.ask_location(&mut ask).await?;
-            let after = track.location.value.as_ref();
+            let after = track.answer(id);
             if let (Some(from), Some(after)) = (before, after)
                 && from != after.solar_system_id
             {
@@ -839,7 +851,7 @@ impl Poller {
                     respawned: false,
                     seen_at: now,
                 };
-                if after.docked() && can_respawn_in(SystemId(after.solar_system_id)) {
+                if after.is_respawn().is_none() {
                     // The arrival needs the ship now, whatever failed before.
                     track.ship.pause = None;
                     let askable = track.ship.expires.map_or(now, |e| e.max(now));
@@ -858,9 +870,9 @@ impl Poller {
         }
         let pace = logged.map_or(SHIP_INTERVAL, |_| LOGGED_CHANGE_SHIP_INTERVAL);
         if track.ship.due(now, pace) && !ask.health.timed_out {
-            let timeout = ask.brief_patience(ask.pace, track.ship.failures);
+            let timeout = ask.brief_patience(ask.after_logged_change, track.ship.failures);
             let asked = track.ask_ship(&mut ask, timeout).await;
-            let wait = track.ship_retry(ask.pace);
+            let wait = track.ship_retry(ask.after_logged_change);
             track.ship.wait_alone(asked, now, wait, ask.health)?;
         }
         if let Some(change) = logged
@@ -928,8 +940,8 @@ impl Track {
     }
 
     /// How long the ship waits after a request without an answer.
-    fn ship_retry(&self, pace: bool) -> Duration {
-        if pace {
+    fn ship_retry(&self, after_logged_change: bool) -> Duration {
+        if after_logged_change {
             self.ship.early_retry()
         } else {
             DEFAULT_RETRY
@@ -938,28 +950,27 @@ impl Track {
 
     /// Asks whether the character is online. If it gets no answer only that
     /// waits.
-    async fn ask_online(&mut self, ask: &mut Ask<'_>) -> Result<bool, Failure> {
+    async fn ask_online(&mut self, ask: &mut Ask<'_>) -> Result<(), Failure> {
         let timeout = if self.is_online() {
             ask.brief_patience(false, self.online.failures)
         } else {
             ask.patience(false, self.online.failures)
         };
         let asked = ask.fetch("online", &mut self.online, timeout).await;
-        (self.online).wait_alone(asked, ask.now, DEFAULT_RETRY, ask.health)
+        (self.online).wait_alone(asked, ask.now, DEFAULT_RETRY, ask.health)?;
+        Ok(())
     }
 
-    /// Asks for the location and reports the answer. Returns whether it
-    /// asked, as [`Ask::fetch`] does.
-    async fn ask_location(&mut self, ask: &mut Ask<'_>) -> Result<bool, Failure> {
+    /// Asks for the location and reports the answer.
+    async fn ask_location(&mut self, ask: &mut Ask<'_>) -> Result<(), Failure> {
         let system = |t: &Self| t.location.value.as_ref().map(|l| l.solar_system_id);
         let before = system(self);
         let timeout = ask.patience(true, self.location.failures);
-        let asked = ask.fetch("location", &mut self.location, timeout).await?;
-        if asked {
+        if ask.fetch("location", &mut self.location, timeout).await? {
             self.ship_is_current &= system(self) == before;
             ask.answers.extend(self.answer(ask.id));
         }
-        Ok(asked)
+        Ok(())
     }
 
     /// Asks for the ship and reports the last location answer again with
@@ -1023,16 +1034,12 @@ impl Track {
             }
             self.unsettled = None;
         }
-        let wait = self.ship_retry(ask.pace);
+        let wait = self.ship_retry(ask.after_logged_change);
         if !self.ship.wait_alone(asked, ask.now, wait, ask.health)? {
             return Ok(None);
         }
         self.unsettled = None;
-        let respawned = self
-            .ship
-            .value
-            .as_ref()
-            .is_some_and(|s| CAPSULE_TYPE_IDS.contains(&s.ship_type_id));
+        let respawned = self.answer(ask.id).and_then(|a| a.is_respawn()) == Some(true);
         Ok(Some(Jump { respawned, ..jump }))
     }
 
@@ -1058,7 +1065,7 @@ struct Ask<'a> {
     health: &'a mut Health,
     /// The character's log named a new system, so the ship is retried early
     /// too.
-    pace: bool,
+    after_logged_change: bool,
     /// Some character's log did.
     hurry: bool,
     /// Where answers about the location are reported.

@@ -4,7 +4,7 @@
 use std::time::SystemTime;
 
 use polarized_core::SystemId;
-use polarized_esi::CAPSULE_TYPE_IDS;
+use polarized_esi::LocationAnswer;
 
 use super::{JumpSource, Outcome, Settlement, Source};
 
@@ -42,12 +42,9 @@ impl JumpSource {
         if answer.asked_at < since {
             return None;
         }
-        if !answer.docked {
-            return self.settle_as_jump();
-        }
-        let ship = answer.ship.filter(|ship| ship.asked_at >= since)?;
-        // Clones wake up docked, in a capsule (H2).
-        if CAPSULE_TYPE_IDS.contains(&ship.type_id) {
+        let ship = answer.ship.filter(|ship| ship.asked_at >= since);
+        // H2.
+        if (LocationAnswer { ship, ..answer }).is_respawn()? {
             self.settle(Settlement::Respawned)
         } else {
             self.settle_as_jump()
