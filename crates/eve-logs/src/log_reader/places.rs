@@ -33,6 +33,12 @@ impl Os {
         }
     }
 
+    /// Whether there are default folders to look in. On a Mac that would have
+    /// the system ask the user for permission (F3 of #541).
+    pub fn has_default_folders(self) -> bool {
+        self != Self::MacOs
+    }
+
     /// Whether logs are read until the user chooses (F2 and F3 of #541).
     /// This is the one place to change that for a system on which reading
     /// them turns out not to work.

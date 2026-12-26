@@ -744,6 +744,33 @@ fn a_jump_held_when_the_log_goes_is_settled_as_ever() {
     }
 }
 
+/// C8 and J2: the folder changed during a hold, and the character's log in
+/// the new one is from another day. It says nothing about where the character
+/// is now, so what ESI says about K counts as ever.
+#[test]
+fn an_old_log_read_during_a_hold_leaves_it_to_esi() {
+    for ends_in in [A, B, K] {
+        for is_esi_silent in [false, true] {
+            let mut arr = arr_in_a();
+            assert_eq!(log(&mut arr, 10, K), vec![held(A, K)]);
+            assert_eq!(gone(&mut arr, 12), vec![]);
+            let old = already_logged(0, Place::System(ends_in));
+            assert_eq!(arr.hear(old, at(12)), vec![]);
+
+            let settled = vec![was_a_jump(A, K, 10)];
+            if is_esi_silent {
+                assert_eq!(wait(&mut arr, 39), vec![]);
+                assert_eq!(wait(&mut arr, 40), settled);
+            } else {
+                assert_eq!(answer(&mut arr, 11, in_space(11, A)), vec![]);
+                assert_eq!(esi_sees(&mut arr, 15, A, K), settled);
+                assert_eq!(arr.location(), Some(K));
+            }
+            assert_eq!(wait(&mut arr, 100), vec![]);
+        }
+    }
+}
+
 /// C1, F4: as with any log that ESI takes over from.
 #[test]
 fn a_logged_jump_is_not_told_again_when_esi_sees_it_after_the_log_is_gone() {
