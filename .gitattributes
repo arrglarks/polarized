@@ -5,3 +5,5 @@ crates/app/ui/src/lib/bindings.ts text eol=lf
 # Compiled into the app and shown in its About dialog; keep them LF on every OS.
 LICENSE text eol=lf
 THIRD_PARTY_NOTICES text eol=lf
+# Real EVE logs, tested byte for byte: UTF-16, with the client's own mix of line endings.
+crates/eve-logs/tests/fixtures/*.txt binary
