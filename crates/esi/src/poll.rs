@@ -342,11 +342,18 @@ pub struct Poller {
     config: EsiConfig,
     http: reqwest::Client,
     state: tokio::sync::Mutex<PollState>,
-    presence: Mutex<BTreeMap<u64, Presence>>,
+    presence: Mutex<BTreeMap<u64, Seen>>,
     /// The logged changes ESI hasn't confirmed yet, by character ID. Not in
     /// `state`, which is locked for a whole poll, and never held across a
     /// request.
     logged: Mutex<BTreeMap<u64, LoggedChange>>,
+}
+
+/// What a character was last seen doing.
+struct Seen {
+    presence: Presence,
+    /// When ESI was asked for the answer to whether it is online.
+    asked_online_at: Option<SystemTime>,
 }
 
 /// A character's log named a new system.
@@ -606,7 +613,14 @@ impl Poller {
 
     /// What `character_id` was last seen doing, if it has been polled.
     pub fn presence(&self, character_id: u64) -> Option<Presence> {
-        self.lock_presence().get(&character_id).cloned()
+        let seen = self.lock_presence();
+        seen.get(&character_id).map(|seen| seen.presence.clone())
+    }
+
+    /// When ESI was asked for its last answer to whether `character_id` is
+    /// online, the one in its [`presence`](Self::presence).
+    pub fn asked_online_at(&self, character_id: u64) -> Option<SystemTime> {
+        self.lock_presence().get(&character_id)?.asked_online_at
     }
 
     /// Forgets what `character_id` was last seen doing, so it is asked
@@ -685,10 +699,13 @@ impl Poller {
                 Ok(()) => {
                     let presence = track.presence();
                     let online = presence.online;
-                    let mut all = self.lock_presence();
-                    if track.online.value.is_some() && all.get(&id) != Some(&presence) {
-                        all.insert(id, presence);
-                        polled.changed = true;
+                    if track.online.value.is_some() {
+                        let seen = Seen {
+                            presence: presence.clone(),
+                            asked_online_at: track.online.fetched,
+                        };
+                        let before = self.lock_presence().insert(id, seen);
+                        polled.changed |= before.is_none_or(|seen| seen.presence != presence);
                     }
                     match track.retry_at(now) {
                         Some(retry_at) => CharacterStatus::EsiError {
@@ -870,7 +887,7 @@ impl Poller {
         self.logged.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn lock_presence(&self) -> MutexGuard<'_, BTreeMap<u64, Presence>> {
+    fn lock_presence(&self) -> MutexGuard<'_, BTreeMap<u64, Seen>> {
         self.presence.lock().unwrap_or_else(|e| e.into_inner())
     }
 }

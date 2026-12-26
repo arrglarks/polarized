@@ -1496,7 +1496,8 @@ pub struct MapView {
     pub picks: u32,
     /// The followed character: of our online characters switched on for
     /// the map, the one that jumped most recently, which the selected
-    /// system follows. Given whether or not a system has been picked by
+    /// system follows. One that has just jumped counts as online even if
+    /// `presence` doesn't say so yet. Given whether or not a system has been picked by
     /// hand. `null` when no character is followed or its system isn't one
     /// of [`MapView::systems`].
     pub followed: Option<FollowedCharacter>,

@@ -143,6 +143,43 @@ async fn a_character_esi_shows_offline_has_its_logged_jump_mapped() {
     shell.shutdown().await;
 }
 
+/// J6, M2: Arr has just logged in to EVE and jumped, which ESI doesn't know
+/// yet. The selection follows it, over what was picked before, until ESI says
+/// anew that it is offline.
+#[tokio::test]
+async fn the_selection_follows_a_logged_jump_of_a_character_esi_shows_offline() {
+    let time = Timeline::new().await;
+    let shell = time.open().await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(home.clone(), J123555).await.unwrap();
+    time.start_log(ARR);
+    time.log(ARR, "J123555");
+    time.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    time.sso.update_character(ARR, |arr| arr.online = false);
+    time.run_to(&shell, 5).await;
+    let shown = view(&shell, &home).await;
+    assert_eq!((shown.selected, shown.followed), (None, None));
+    let picked = Some(J123555);
+    shell.select_system(home.clone(), picked).await.unwrap();
+
+    time.log(ARR, "J105443");
+    time.run_to(&shell, 6).await;
+    let shown = view(&shell, &home).await;
+    assert_eq!(shown.selected, Some(J105443));
+    assert_eq!(shown.followed.unwrap().system, J105443);
+    assert!(!shell.get_presence().characters[0].online, "as ESI says");
+
+    // It was asked at 0 s, and has nothing new to say for 60 s.
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = J105443);
+    time.run_to(&shell, 59).await;
+    assert_eq!(view(&shell, &home).await.selected, Some(J105443));
+    time.run_to(&shell, 60).await;
+    let shown = view(&shell, &home).await;
+    assert_eq!((shown.selected, shown.followed), (None, None));
+    shell.shutdown().await;
+}
+
 /// J6: the log goes on while the character's login has expired. Renewing it
 /// forgets only what ESI said (#61), so the next jump is mapped too.
 #[tokio::test]

@@ -326,9 +326,9 @@ struct Model {
     waiting_scans: Vec<waiting_scans::WaitingScan>,
     /// How many scans have had to wait, in any map.
     scans_waited: u64,
-    /// When each character last jumped or respawned, as a count of those
-    /// seen: higher is more recent.
-    last_jump: BTreeMap<u64, u64>,
+    /// When each character last jumped or respawned.
+    last_jump: BTreeMap<u64, LastJump>,
+    /// How many times any did.
     jumps_seen: u64,
     /// Each map as last read, for its roster (ADR 0017) and to tell what a
     /// change to it changed.
@@ -434,6 +434,19 @@ enum Selection {
 #[derive(Debug, Clone)]
 struct Heard {
     presence: polarized_esi::Presence,
+    at: SystemTime,
+    /// Whether the selection can follow it and scans can be its: it is
+    /// online, or has jumped since ESI last said that it isn't. That answer
+    /// can be 60 s old, and no offline character jumps (J6 of #541).
+    is_playing: bool,
+}
+
+/// A character's last jump or respawn. The higher is the more recent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct LastJump {
+    /// Counts those of all characters.
+    number: u64,
+    /// When Polarized learned of it.
     at: SystemTime,
 }
 

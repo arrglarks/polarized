@@ -136,8 +136,8 @@ impl<S: Sink> Shared<S> {
             }
             // The selection follows the character again.
             model.jumps_seen += 1;
-            let seen = model.jumps_seen;
-            model.last_jump.insert(*id, seen);
+            let number = model.jumps_seen;
+            model.last_jump.insert(*id, LastJump { number, at });
             for member in self.installation.members() {
                 if member.is_switched_on(*id) {
                     model.selected.remove(&member.map_id());
@@ -155,12 +155,20 @@ impl<S: Sink> Shared<S> {
             presence.solar_system_id = (sources.get(&c.id))
                 .and_then(JumpSource::location)
                 .map(|system| system.0);
-            if model
-                .heard
-                .get(&c.id)
-                .is_none_or(|h| h.presence != presence)
-            {
-                model.heard.insert(c.id, Heard { presence, at });
+            let asked_online_at = self.poller.asked_online_at(c.id);
+            let has_jumped_since =
+                (model.last_jump.get(&c.id)).is_some_and(|jump| Some(jump.at) >= asked_online_at);
+            let is_playing = presence.online || has_jumped_since;
+            let before = model.heard.get(&c.id);
+            let same = before.filter(|h| h.presence == presence);
+            if same.is_none_or(|h| h.is_playing != is_playing) {
+                let at = same.map_or(at, |h| h.at);
+                let heard = Heard {
+                    presence,
+                    at,
+                    is_playing,
+                };
+                model.heard.insert(c.id, heard);
                 moved = true;
             }
         }
@@ -269,7 +277,7 @@ impl<S: Sink> Shared<S> {
             .into_iter()
             .filter(|c| member.is_switched_on(c.id))
             .filter_map(|c| {
-                let Heard { presence, at } = model.heard_on(c.id, map)?;
+                let Heard { presence, at, .. } = model.heard_on(c.id, map)?;
                 Some(PresenceEntry {
                     character_id: CharacterId(c.id),
                     name: c.name,
@@ -325,9 +333,9 @@ impl<S: Sink> Shared<S> {
     }
 
     /// The character that the selection of `member`'s map, `map`, follows, by
-    /// ID, and its system: of our online characters switched on for the map,
-    /// the one that jumped most recently. A held jump counts from when it was
-    /// read (M4 of #541).
+    /// ID, and its system: of our characters that are switched on for the map
+    /// and [playing](Heard::is_playing), the one that jumped most recently. A
+    /// held jump counts from when it was read (M4 of #541).
     pub(super) fn followed(
         &self,
         model: &Model,
@@ -361,8 +369,9 @@ impl<S: Sink> Shared<S> {
         })
     }
 
-    /// Whether one of our online characters switched on for `member`'s map,
-    /// `map`, is in `system`. Other members' presence doesn't count.
+    /// Whether one of our characters that are switched on for `member`'s map,
+    /// `map`, and [playing](Heard::is_playing) is in `system`. Other members'
+    /// presence doesn't count.
     pub(super) fn has_character_in(
         &self,
         model: &Model,
@@ -496,17 +505,18 @@ pub(super) fn current_presence<'a>(
         .filter_map(move |c| Some((c, model.heard_on(c.id, map)?.presence)))
 }
 
-/// Where each of our online characters switched on for `member`'s map,
-/// `map`, is, by character ID: the ones whose system is known.
+/// Where each of our characters that are switched on for `member`'s map,
+/// `map`, and [playing](Heard::is_playing) is, by character ID: the ones whose
+/// system is known.
 pub(super) fn our_systems<'a>(
     model: &'a Model,
     member: &'a Member,
     map: Option<&'a MapState>,
 ) -> impl Iterator<Item = (u64, SystemId)> + 'a {
     let ours = model.heard.keys().filter(|id| member.is_switched_on(**id));
-    ours.filter_map(move |id| Some((*id, model.heard_on(*id, map)?.presence)))
-        .filter(|(_, presence)| presence.online)
-        .filter_map(|(id, presence)| Some((id, SystemId(presence.solar_system_id?))))
+    ours.filter_map(move |id| Some((*id, model.heard_on(*id, map)?)))
+        .filter(|(_, heard)| heard.is_playing)
+        .filter_map(|(id, heard)| Some((id, SystemId(heard.presence.solar_system_id?))))
 }
 
 /// Pushes `presence` whenever it differs from the last push, at most once
