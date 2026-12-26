@@ -138,6 +138,24 @@ async fn a_log_that_cannot_be_read_is_the_reason_after_10_s() {
     shell.shutdown().await;
 }
 
+/// N2 to N4: a chosen folder that is gone can't be read, for a character
+/// without a log in it too.
+#[tokio::test]
+async fn a_chosen_folder_that_is_gone_is_the_reason_too() {
+    let time = Timeline::new().await;
+    let shell = arr_online(&time, |_| ()).await;
+    let chosen = time.eve_logs_in("Games");
+    time.picker.pick(&chosen);
+    assert!(shell.choose_log_folder().await.unwrap());
+    time.run_to(&shell, 9).await;
+    assert_eq!(shown(&shell), esi(EsiReason::NoLog));
+
+    fs::remove_dir_all(&chosen).unwrap();
+    time.run_to(&shell, 25).await;
+    assert_eq!(shown(&shell), esi(EsiReason::Unreadable));
+    shell.shutdown().await;
+}
+
 /// S111 (N3): the client may be in a language that isn't supported.
 #[tokio::test]
 async fn a_log_without_an_arrival_is_the_reason_only_once_esi_has_seen_a_jump() {
