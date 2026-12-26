@@ -20,6 +20,8 @@ export function noticeText(notice: Notice): string {
       const summary = parts.length > 0 ? parts.join(", ") : "nothing new";
       return `Scan pasted into ${notice.system_name}: ${summary}`;
     }
+    case "PasteWaiting":
+      return `Scan waiting: checking how ${notice.character} got to ${notice.system_name}.`;
     case "PasteIgnored":
       return `Scan ignored: ${notice.reason}`;
     case "Undoable":

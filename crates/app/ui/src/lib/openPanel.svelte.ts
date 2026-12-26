@@ -139,6 +139,11 @@ export class OpenPanel {
     return this.#selection.current;
   }
 
+  /** Resolves once Rust knows every selection made so far. */
+  selectionSettled(): Promise<void> {
+    return this.#selection.settled();
+  }
+
   /** Whether a field in the System panel is being edited. */
   get editing(): boolean {
     return this.#editing;

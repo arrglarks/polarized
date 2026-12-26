@@ -102,6 +102,23 @@ describe("Selection", () => {
     expect(selection.current).toBe(DODIXIE);
   });
 
+  // A paste right after a click goes where the click says, which Rust must
+  // know by then.
+  test("it is settled once Rust has answered every pick, refused or not", async () => {
+    const { selection, select } = setUp(JITA);
+    await selection.settled();
+
+    const amarr = select(AMARR);
+    const dodixie = select(DODIXIE);
+    let settled = false;
+    const waiting = selection.settled().then(() => (settled = true));
+    await amarr.accept(1);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(settled).toBe(false);
+    await expect(dodixie.refuse("no")).rejects.toBe("no");
+    await waiting;
+  });
+
   // #373: Rust runs commands at the same time, and one can overtake another.
   test("quick picks reach Rust in order, also after a refused one", async () => {
     const { selection } = setUp(JITA);

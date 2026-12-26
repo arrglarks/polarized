@@ -119,8 +119,8 @@ impl<S: Sink> Shared<S> {
         let mut model = self.model();
         for (id, outcome) in outcomes {
             match *outcome {
-                Outcome::Settled { .. } => {
-                    model.held.remove(id);
+                Outcome::Settled { to, how, .. } => {
+                    model.jump_settled(*id, to, how);
                     // The selection followed when the change was read (M4,
                     // M5 of #541).
                     continue;
@@ -141,7 +141,7 @@ impl<S: Sink> Shared<S> {
             }
         }
         model.heard.retain(|id, _| listed(id));
-        model.held.retain(|id, _| listed(id));
+        model.forget_held_jumps(|id| listed(&id));
         model.last_jump.retain(|id, _| listed(id));
         let mut moved = !outcomes.is_empty();
         for c in &list {
@@ -419,13 +419,10 @@ impl Model {
     /// the system it left. `None` once the new system is on the map, or if a
     /// new log file has moved the character elsewhere, which settles nothing
     /// (J2 of #541).
-    fn held_off(&self, id: u64, map: Option<&MapState>) -> Option<HeldJump> {
+    pub(super) fn held_off(&self, id: u64, map: Option<&MapState>) -> Option<HeldJump> {
         let held = *self.held.get(&id)?;
         let is_there = self.heard.get(&id)?.presence.solar_system_id == Some(held.to.0);
-        // A signed home may not have reached the document yet: no card then.
-        let is_drawn =
-            |map: &MapState| map.systems.contains_key(&held.to) && map_view::on_view(map, held.to);
-        let is_on_map = map.is_some_and(is_drawn);
+        let is_on_map = map.is_some_and(|map| is_drawn(map, held.to));
         (is_there && !is_on_map).then_some(held)
     }
 
@@ -468,6 +465,12 @@ impl Model {
         offline.sort_by_cached_key(|c| (c.name.to_lowercase(), c.character_id.0));
         offline
     }
+}
+
+/// Whether `system` has a card on `map`. A signed home may not have reached
+/// the document yet: no card then.
+pub(super) fn is_drawn(map: &MapState, system: SystemId) -> bool {
+    map.systems.contains_key(&system) && map_view::on_view(map, system)
 }
 
 /// Those of our characters, `list`, that are switched on for `member`'s map,
