@@ -161,6 +161,12 @@ impl Timeline {
         self.logs.borrow()[&id].path().into()
     }
 
+    /// It is `secs` after the start now, and nothing was read or polled
+    /// meanwhile, as when the computer sleeps.
+    pub fn skip_to(&self, secs: u64) {
+        self.now.set(secs);
+    }
+
     /// Lets time pass until `secs` after the start. The shell reads the logs
     /// and polls ESI now and at every second up to then.
     pub async fn run_to(&self, shell: &Shell<Recorder>, secs: u64) {

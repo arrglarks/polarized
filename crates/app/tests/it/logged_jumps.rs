@@ -228,6 +228,28 @@ async fn jumps_from_before_polarized_started_are_not_mapped() {
     shell.shutdown().await;
 }
 
+/// S25 (J1): the computer slept while Arr jumped twice. On waking ESI
+/// answers before the log is read, and is already at its end.
+#[tokio::test]
+async fn jumps_logged_during_a_sleep_are_mapped_in_order_whoever_answers_first() {
+    let time = Timeline::new().await;
+    let (shell, home) = arr_at_home(&time).await;
+    time.log(ARR, "J105443");
+    time.skip_to(65);
+    time.log(ARR, "J214534");
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = J214534);
+
+    time.skip_to(3600);
+    shell.poll_characters_at(time.now()).await;
+    time.run_to(&shell, 3605).await;
+
+    let (first, second) = ((J105443, J123555), (J105443, J214534));
+    assert_eq!(connections(&shell, &home).await, vec![second, first]);
+    assert_eq!(arr_is_in(&shell), Some(J214534));
+    shell.shutdown().await;
+}
+
 /// S35 (H2, J5): held until ESI has seen Arr in Jita too. The selected
 /// system followed the change when it was read, not when it settled (M5).
 #[tokio::test]

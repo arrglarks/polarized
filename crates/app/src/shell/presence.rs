@@ -57,8 +57,11 @@ impl<S: Sink> Shared<S> {
     ) {
         let mut sources = self.jump_sources.lock().await;
         let mut outcomes = Vec::new();
-        for (id, input) in learned {
-            let heard = sources.entry(id).or_default().hear(input, at);
+        let learned = Vec::from_iter(learned);
+        for of_one in learned.chunk_by(|(a, _), (b, _)| a == b) {
+            let id = of_one[0].0;
+            let inputs: Vec<Input> = of_one.iter().map(|(_, input)| *input).collect();
+            let heard = sources.entry(id).or_default().hear_all(&inputs, at);
             outcomes.extend(heard.into_iter().map(|outcome| (id, outcome)));
         }
         self.apply(&mut sources, &outcomes, statuses, at).await;

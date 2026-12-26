@@ -197,6 +197,94 @@ fn a_log_that_names_a_later_system_leaves_the_jump_before_to_esi() {
     assert_eq!((arr.location(), arr.source()), (Some(C), Source::Log));
 }
 
+/// Lines stamped and naming `lines`, all read at `secs`.
+fn read_at_once(arr: &mut JumpSource, secs: u64, lines: &[(u64, Place)]) -> Vec<Outcome> {
+    let lines: Vec<_> = (lines.iter())
+        .map(|&(stamped, place)| logged(stamped, place))
+        .collect();
+    arr.hear_all(&lines, at(secs))
+}
+
+/// S25, J1: after a sleep ESI answers before the log is read. Its system is
+/// the last that the log names, so everything before it comes first.
+#[test]
+fn a_backlog_is_mapped_in_order_even_if_esi_is_already_at_its_end() {
+    let [b, c, k] = [B, C, K].map(Place::System);
+    let mut arr = arr_in_a();
+    esi_says(&mut arr, 3600, C);
+    assert_eq!(
+        read_at_once(&mut arr, 3600, &[(60, b), (120, c)]),
+        vec![jumped(A, B, 60), jumped(B, C, 120)]
+    );
+    assert_eq!(wait(&mut arr, 3700), vec![]);
+    assert_eq!((arr.location(), arr.source()), (Some(C), Source::Log));
+
+    // ESI saw it leave for K, so that isn't held for long.
+    let mut arr = arr_in_a();
+    esi_says(&mut arr, 3600, K);
+    assert_eq!(
+        read_at_once(&mut arr, 3600, &[(60, b), (120, c), (180, k)]),
+        vec![
+            jumped(A, B, 60),
+            jumped(B, C, 120),
+            held(C, K),
+            was_a_jump(C, K, 180)
+        ]
+    );
+
+    // ESI is behind the last line all the same.
+    let mut arr = arr_in_a();
+    esi_says(&mut arr, 3600, B);
+    assert_eq!(
+        read_at_once(&mut arr, 3600, &[(60, b), (120, c)]),
+        vec![jumped(A, B, 60), jumped(B, C, 120)]
+    );
+    assert_eq!(esi_sees(&mut arr, 3605, B, C), vec![], "the log's jump");
+}
+
+/// C6, J1: during short trouble with reading ESI misses B, which the log has.
+#[test]
+fn a_jump_that_esi_skips_is_mapped_from_the_log_after_trouble() {
+    let mut arr = arr_in_a();
+    trouble(&mut arr, 9);
+    assert_eq!(esi_sees(&mut arr, 15, A, C), vec![]);
+    trouble_over(&mut arr, 17);
+    let lines = [(9, Place::System(B)), (14, Place::System(C))];
+    assert_eq!(
+        read_at_once(&mut arr, 17, &lines),
+        vec![jumped(A, B, 9), jumped(B, C, 14)]
+    );
+    assert_eq!(wait(&mut arr, 100), vec![]);
+    assert_eq!((arr.location(), arr.source()), (Some(C), Source::Log));
+}
+
+/// J1 with J2 and C5: the log itself doesn't tell the jump to where ESI is,
+/// but it says where that began. ESI tells it.
+#[test]
+fn a_jump_the_log_leaves_to_esi_starts_where_the_line_before_has_the_character() {
+    for last in [logged_in(20, Place::System(C)), logged(20, Place::Unusable)] {
+        let mut arr = arr_in_a();
+        assert_eq!(esi_sees(&mut arr, 21, A, C), vec![]);
+        assert_eq!(
+            arr.hear_all(&[logged(10, Place::System(B)), last], at(22)),
+            vec![jumped(A, B, 10), jumped(B, C, 21)]
+        );
+        assert_eq!(arr.location(), Some(C));
+    }
+}
+
+/// S57 with J1: ESI's system isn't among several lines read at once.
+#[test]
+fn lines_that_do_not_name_the_system_esi_saw_come_after_it() {
+    let mut arr = arr_in_a();
+    assert_eq!(esi_sees(&mut arr, 10, A, B), vec![]);
+    let lines = [(12, Place::System(C)), (18, Place::System(D))];
+    assert_eq!(
+        read_at_once(&mut arr, 19, &lines),
+        vec![jumped(A, B, 10), jumped(B, C, 12), jumped(C, D, 18)]
+    );
+}
+
 /// S57, H6: as above, but the jump that ESI saw follows a held one, and its
 /// ship is still being asked for.
 #[test]

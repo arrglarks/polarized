@@ -21,18 +21,19 @@ use self::held::Held;
 #[cfg(feature = "replay")]
 pub(crate) use self::log::FLAPPING;
 use self::log::Log;
-use crate::log_reader::LogNews;
+use crate::log_reader::{LogNews, Place};
 
 /// Decides where one character is and which of its changes of system are
 /// jumps.
 ///
-/// Give [`hear`](Self::hear) everything that is learned about the character,
-/// in the order it is learned, with the time, and [`Input::Tick`] at least
-/// every second: some things happen because nothing is learned. It returns
-/// what happened. Where the character is now and where its jumps come from
-/// are state, to be read afterwards: [`location`](Self::location) and
-/// [`source`](Self::source). A move that is neither a jump nor a respawn,
-/// such as to a starting point, shows only in the location.
+/// Give [`hear`](Self::hear), or [`hear_all`](Self::hear_all), everything
+/// that is learned about the character, in the order it is learned, with the
+/// time, and [`Input::Tick`] at least every second: some things happen
+/// because nothing is learned. It returns what happened. Where the character
+/// is now and where its jumps come from are state, to be read afterwards:
+/// [`location`](Self::location) and [`source`](Self::source). A move that is
+/// neither a jump nor a respawn, such as to a starting point, shows only in
+/// the location.
 #[derive(Debug, Default)]
 pub struct JumpSource {
     esi: Esi,
@@ -54,6 +55,21 @@ pub enum Input {
     Log(LogNews),
     /// Time has passed, and nothing was learned.
     Tick,
+}
+
+impl Input {
+    /// Whether it is a line of the log that names `system`, as far as can be
+    /// told: an unusable name could stand for any.
+    fn may_name(&self, system: SystemId) -> bool {
+        let Self::Log(LogNews::Arrived(arrival)) = self else {
+            return false;
+        };
+        match arrival.place {
+            Place::System(named) => named == system,
+            Place::Unusable => true,
+            Place::Unknown => false,
+        }
+    }
 }
 
 /// Something that happened to the character.
@@ -126,6 +142,16 @@ impl Default for Source {
 }
 
 impl JumpSource {
+    /// [`hear`](Self::hear)s all of `inputs`, learned at once, in order. Give
+    /// the lines of one read of the log this way: whether a line comes before
+    /// or after what ESI has seen can depend on those that follow (J1).
+    pub fn hear_all(&mut self, inputs: &[Input], now: SystemTime) -> Vec<Outcome> {
+        self.esi.expect(inputs);
+        (inputs.iter())
+            .flat_map(|input| self.hear(*input, now))
+            .collect()
+    }
+
     /// Takes in what was learned at `now`, and returns what happened, in
     /// order.
     pub fn hear(&mut self, input: Input, now: SystemTime) -> Vec<Outcome> {
