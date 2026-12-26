@@ -1,0 +1,35 @@
+[package]
+name = "polarized-eve-logs"
+description = "Polarized EVE logs: reads characters' Local chat logs, and decides from them and ESI which changes of system are jumps."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# A stand-in for a client that writes logs, for tests here and in `app`.
+fake = []
+# The developer tool `replay-logs`. `app` never turns it on.
+replay = []
+
+[[bin]]
+name = "replay-logs"
+path = "src/bin/replay-logs.rs"
+required-features = ["replay"]
+
+[dependencies]
+polarized-core = { path = "../core" }
+# What the poller reports, and which of it is a respawn.
+polarized-esi = { path = "../esi" }
+# Tells which system a name in a log stands for.
+polarized-sde = { path = "../sde" }
+
+# Where Windows keeps Documents, which can be in OneDrive.
+dirs = "7"
+humantime = "2"
+
+[dev-dependencies]
+polarized-eve-logs = { path = ".", features = ["fake", "replay"] }
+tempfile = "3"

@@ -24,10 +24,9 @@ const JITA: u32 = 30000142;
 /// A gate neighbour of Jita.
 const PERIMETER: u32 = 30000144;
 const J123555: u32 = 31000709;
-const J105443: u32 = 31000007;
 const CAPSULE: u32 = 670;
-/// An Upwell structure in J105443.
-const CITADEL: u64 = 1_035_466_617_946;
+/// Jita IV - Moon 4 - Caldari Navy Assembly Plant.
+const JITA_STATION: u64 = 60003760;
 
 struct Setup {
     sso: FakeSso,
@@ -119,6 +118,38 @@ async fn a_jump_into_a_wormhole_lands_in_every_map_the_character_is_switched_on_
         .poll_characters_at(start + Duration::from_secs(10))
         .await;
     assert_eq!(connections(&shell, &home).await, vec![(JITA, J123555)]);
+    shell.shutdown().await;
+}
+
+/// ESI names the new system, then fails to say what Arr flies.
+#[tokio::test]
+async fn a_jump_is_mapped_even_if_the_ship_cannot_be_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(tmp.path()).await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    setup.log_in_arr(&shell, JITA).await;
+    let start = SystemTime::now();
+    shell.poll_characters_at(start).await;
+    shell
+        .poll_characters_at(start + Duration::from_secs(25))
+        .await;
+
+    // The ship is due again at 30.
+    setup
+        .sso
+        .update_character(ARR, |p| p.solar_system_id = J123555);
+    setup.sso.fail_next_ship(ARR, 503);
+    shell
+        .poll_characters_at(start + Duration::from_secs(30))
+        .await;
+
+    assert_eq!(connections(&shell, &home).await, vec![(JITA, J123555)]);
+    assert_eq!(
+        shell.get_presence().characters[0].system_id,
+        Some(J123555),
+        "it moved along"
+    );
     shell.shutdown().await;
 }
 
@@ -339,7 +370,7 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     let home = shell.create_map("Home".into()).await.unwrap();
     let corp = shell.create_map("Corp".into()).await.unwrap();
     shell.add_home(home.clone(), J123555).await.unwrap();
-    shell.add_home(home.clone(), J105443).await.unwrap();
+    shell.add_home(home.clone(), JITA).await.unwrap();
     setup.log_in_arr(&shell, J123555).await;
     shell.confirm_shared_characters().await.unwrap();
     switch(&shell, &home, true).await;
@@ -359,10 +390,10 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     let start = SystemTime::now();
     shell.poll_characters_at(start).await;
 
-    // Podded: wakes up in a capsule in a citadel in the other home.
+    // A pod death: Arr wakes up in a capsule in a station in the other home.
     setup.sso.update_character(ARR, |p| {
-        p.solar_system_id = J105443;
-        p.station_id = Some(CITADEL);
+        p.solar_system_id = JITA;
+        p.station_id = Some(JITA_STATION);
         p.ship_type_id = CAPSULE;
     });
     shell
@@ -371,7 +402,7 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
 
     assert_eq!(connections(&shell, &home).await, vec![]);
     let view = shell.get_active_map_view().await.unwrap().map.unwrap();
-    assert_eq!(view.selected, Some(J105443));
+    assert_eq!(view.selected, Some(JITA));
     assert_eq!(view.unknowns.len(), 1, "the wormhole is still unresolved");
     assert_eq!(view.prompts, vec![], "nothing asked about the respawn");
     assert_eq!(connections(&shell, &corp).await, vec![]);
@@ -386,7 +417,73 @@ async fn a_respawn_maps_nothing_but_the_selection_follows_it() {
     shell
         .poll_characters_at(start + Duration::from_secs(20))
         .await;
-    assert_eq!(connections(&shell, &corp).await, vec![(J105443, J123555)]);
-    assert_eq!(connections(&shell, &home).await, vec![(J105443, J123555)]);
+    assert_eq!(connections(&shell, &corp).await, vec![(JITA, J123555)]);
+    assert_eq!(connections(&shell, &home).await, vec![(JITA, J123555)]);
+    shell.shutdown().await;
+}
+
+/// S69 of #541: after a gap in polling the old system may be several jumps
+/// back, so the character moves and nothing is mapped.
+#[tokio::test]
+async fn a_change_of_system_after_a_gap_in_polling_maps_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(tmp.path()).await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    setup.log_in_arr(&shell, JITA).await;
+    let start = SystemTime::now();
+    shell.poll_characters_at(start).await;
+
+    setup
+        .sso
+        .update_character(ARR, |p| p.solar_system_id = J123555);
+    shell
+        .poll_characters_at(start + Duration::from_secs(60))
+        .await;
+
+    assert_eq!(
+        shell.get_presence().characters[0].system_id,
+        Some(J123555),
+        "it is seen to have moved"
+    );
+    assert_eq!(connections(&shell, &home).await, vec![]);
+    shell.shutdown().await;
+}
+
+/// S69 of #541: a docked arrival in known space is mapped only once the
+/// ship, asked after it, rules out a respawn.
+#[tokio::test]
+async fn a_docked_arrival_is_mapped_once_the_ship_is_known() {
+    let tmp = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(tmp.path()).await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    setup.log_in_arr(&shell, J123555).await;
+    let start = SystemTime::now();
+    // The ship is asked at 30, and cached until 35.
+    for secs in [0, 27, 30] {
+        shell
+            .poll_characters_at(start + Duration::from_secs(secs))
+            .await;
+    }
+
+    setup.sso.update_character(ARR, |p| {
+        p.solar_system_id = JITA;
+        p.station_id = Some(JITA_STATION);
+    });
+    shell
+        .poll_characters_at(start + Duration::from_secs(32))
+        .await;
+    assert_eq!(
+        shell.get_presence().characters[0].system_id,
+        Some(JITA),
+        "it is there already"
+    );
+    assert_eq!(connections(&shell, &home).await, vec![]);
+
+    shell
+        .poll_characters_at(start + Duration::from_secs(35))
+        .await;
+    assert_eq!(connections(&shell, &home).await, vec![(JITA, J123555)]);
     shell.shutdown().await;
 }

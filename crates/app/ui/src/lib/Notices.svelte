@@ -1,13 +1,12 @@
 <script lang="ts">
   // Draws the window's notices (`noticeList.svelte.ts`) where it is placed: in
   // the map area's stack of notifications, between the signature prompts and
-  // the undo toast, or in a corner of the window when no map shows. Its container
-  // positions it.
+  // the undo toast, or in a corner of the window when no map shows. Its
+  // container positions it.
   import { tick } from "svelte";
-  import { commands } from "./bindings";
   import { errorMessage } from "./errors";
   import { canvas, FocusFallback } from "./focusFallback";
-  import { notices, type Shown } from "./noticeList.svelte";
+  import { notices, type Shown, type Standing } from "./noticeList.svelte";
 
   let list = $state<HTMLUListElement>();
   const fallback = new FocusFallback();
@@ -23,12 +22,12 @@
     });
   }
 
-  async function dismiss({ id, newVersion }: Shown) {
+  async function dismiss({ id, standing }: Shown) {
     const item = list?.querySelector<HTMLElement>(`[data-notice="${id}"]`);
     if (item) leaving(item);
-    if (newVersion !== undefined) {
+    if (standing) {
       // Rust remembers it, then takes the notice away through the topic.
-      if (!(await run(() => commands.dismissNewVersion(newVersion)))) fallback.cancel();
+      if (!(await run(standing.dismiss))) fallback.cancel();
       return;
     }
     notices.dismiss(id);
@@ -48,8 +47,16 @@
     }
   }
 
-  // Good news goes by itself, and a new version when Rust says so: if it had
-  // focus, focus moves on too.
+  /** A notice's button was pressed. It takes focus, which a click doesn't
+   * give a button in WebKit on macOS, so that focus moves on from there if
+   * the notice goes. */
+  function act(button: HTMLButtonElement, standing: Standing) {
+    button.focus();
+    void run(standing.act);
+  }
+
+  // Good news goes by itself, and a standing notice when Rust says so: if it
+  // had focus, focus moves on too.
   $effect.pre(() => {
     void notices.shown;
     const active = document.activeElement;
@@ -67,10 +74,10 @@
     <li class:info={notice.info} data-notice={notice.id}>
       <span>
         {notice.text}
-        {#if notice.newVersion !== undefined}
-          {@const version = notice.newVersion}
-          <button class="link" onclick={() => run(() => commands.openRelease(version))}>
-            View release
+        {#if notice.standing}
+          {@const standing = notice.standing}
+          <button class="link" onclick={(e) => act(e.currentTarget, standing)}>
+            {standing.label}
           </button>
         {/if}
       </span>
@@ -106,5 +113,8 @@
 
   span {
     flex: 1;
+    /* A folder's path can be one long word. */
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 </style>

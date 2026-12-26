@@ -20,9 +20,11 @@
 //!
 //! A change that is noticed in one place and affects one topic may push it
 //! there instead: Tor's status, EVE-Scout's freshness, the check for new
-//! versions and names arriving from ESI do.
+//! versions, reading EVE's logs and names arriving from ESI do.
 
 use super::*;
+
+use tokio::sync::futures::Notified;
 
 /// Something that happened, which topics may show.
 #[derive(Debug, Clone, Copy)]
@@ -40,7 +42,8 @@ pub(super) enum Change {
     /// which dead ends are kept out of their groups.
     Shown(MapId),
     /// The map's document was read again after an edit, made here or
-    /// synced.
+    /// synced. A character whose jump is held moves if its new system is on
+    /// the map now.
     Document(MapId, Reread),
     /// A map's roster turned out to be new when its status began to be
     /// watched. Any other edit gets a [`Change::Document`] of its own.
@@ -71,15 +74,21 @@ pub(super) enum Change {
     },
     /// A character got or lost its gate login, was checked against a gated
     /// map's policy or had its presence shown set, or a login got further
-    /// or failed. Who is logged in and switched on stays the same.
+    /// or failed, or its jump source is shown now or isn't any more, by
+    /// whether EVE's logs are read. Who is logged in and switched on stays
+    /// the same.
     CharacterDetails,
-    /// Our characters were polled, or their logins checked at start-up.
+    /// Our characters were polled, their Local chat logs told something, or
+    /// their logins were checked at start-up.
     Polled {
-        /// A character's status changed, or may have.
+        /// A character's status changed, or may have, or what is said of its
+        /// jump source did.
         statuses: bool,
         /// A character jumped, or where it is, what it flies or whether it
         /// is online changed.
         moved: bool,
+        /// A held jump was settled.
+        settled: bool,
     },
 }
 
@@ -104,13 +113,16 @@ pub(super) enum RosterChange {
     NewAlone,
 }
 
-/// Wakes the tasks that push `active_map_view`, `presence` and `kills`. Only
-/// [`Shared::changed`] does; the tasks wait here.
+/// Wakes the tasks that push `active_map_view`, `presence` and `kills`, and
+/// the one that lets waiting scans go. Only [`Shared::changed`] does, except
+/// for a scan that has just begun to wait; the tasks wait here.
 #[derive(Default)]
 pub(super) struct Wakes {
     view: Notify,
     presence: Notify,
+    presence_at_once: Notify,
     kills: Notify,
+    waiting_scans: Notify,
 }
 
 impl Wakes {
@@ -124,9 +136,26 @@ impl Wakes {
         self.presence.notified().await;
     }
 
+    /// Waits until the `presence` topic is to be pushed even if it was just
+    /// before. Heeds only what happens after the call.
+    pub(super) fn presence_wanted_at_once(&self) -> Notified<'_> {
+        self.presence_at_once.notified()
+    }
+
     /// Waits until the `kills` topic may have changed.
     pub(super) async fn kills_changed(&self) {
         self.kills.notified().await;
+    }
+
+    /// Waits until a waiting scan's system may be on its map, or its jump
+    /// may be over.
+    pub(super) async fn waiting_scans_may_go(&self) {
+        self.waiting_scans.notified().await;
+    }
+
+    /// A scan has begun to wait.
+    pub(super) fn scan_waits(&self) {
+        self.waiting_scans.notify_one();
     }
 }
 
@@ -160,10 +189,17 @@ impl<S: Sink> Shared<S> {
             }
             Change::Shown(map) => self.wake_view_of(model, map),
             Change::Document(map, reread) => self.document_changed(model, map, reread),
+            Change::Kills(map) => {
+                if model.active == Some(map) {
+                    self.wakes.kills.notify_one();
+                }
+            }
             // A home is drawn whether or not anything leads to it, so which
             // systems the view draws may have changed. The view itself
             // follows `Change::Roles`.
-            Change::Kills(map) | Change::SignedHomes(map) => {
+            Change::SignedHomes(map) => {
+                self.held_jumps_may_show(model);
+                self.wake_waiting_scans(model);
                 if model.active == Some(map) {
                     self.wakes.kills.notify_one();
                 }
@@ -197,10 +233,15 @@ impl<S: Sink> Shared<S> {
                 // A gated map gets no kills without a character, and only
                 // one that is switched on gets kill warnings.
                 self.wakes.kills.notify_one();
+                self.wake_waiting_scans(model);
                 self.our_presence_changed(model);
             }
             Change::CharacterDetails => self.push_characters(model),
-            Change::Polled { statuses, moved } => {
+            Change::Polled {
+                statuses,
+                moved,
+                settled,
+            } => {
                 if statuses {
                     self.push_characters(model);
                 }
@@ -212,7 +253,12 @@ impl<S: Sink> Shared<S> {
                     // as their logins work.
                     self.wakes.kills.notify_one();
                 }
+                self.wake_waiting_scans(model);
                 self.our_presence_changed(model);
+                if settled {
+                    // The character comes with its new system (M1 of #541).
+                    self.wakes.presence_at_once.notify_waiters();
+                }
             }
         }
     }
@@ -246,6 +292,8 @@ impl<S: Sink> Shared<S> {
         // The view doesn't show the roster, and the UI lays the map out on
         // every push of it.
         if arrived || roster != RosterChange::NewAlone {
+            self.held_jumps_may_show(model);
+            self.wake_waiting_scans(model);
             self.wake_view_of(model, map);
             // Which systems the view draws may have changed.
             if model.active == Some(map) {
@@ -268,6 +316,22 @@ impl<S: Sink> Shared<S> {
     fn our_presence_changed(&self, model: &Model) {
         self.share_presence(model);
         self.wakes.presence.notify_one();
+    }
+
+    /// Which systems are on a map may have changed, and with them where a
+    /// character whose jump is held is shown (M2 of #541).
+    fn held_jumps_may_show(&self, model: &Model) {
+        if !model.held.is_empty() {
+            self.our_presence_changed(model);
+        }
+    }
+
+    /// Which systems are on a map may have changed, or whether a jump is
+    /// held: a scan that waits for one may go (P2 of #541).
+    fn wake_waiting_scans(&self, model: &Model) {
+        if !model.waiting_scans.is_empty() {
+            self.wakes.waiting_scans.notify_one();
+        }
     }
 
     fn push_installation(&self, model: &Model) {

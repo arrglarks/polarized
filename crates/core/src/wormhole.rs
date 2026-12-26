@@ -64,6 +64,12 @@ pub fn should_map_jump(from: SystemId, to: SystemId, gates: &impl GateGraph) -> 
     in_j_space(from) || in_j_space(to) || !gates.are_gate_neighbours(from, to)
 }
 
+/// Whether a character can respawn in `system`, that is, wake up there in a
+/// clone: in known space and Thera, but nowhere else in J-space.
+pub fn can_respawn_in(system: SystemId) -> bool {
+    matches!(classify(system), Space::KSpace | Space::Thera)
+}
+
 /// Where a wormhole type leads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TargetClass {
@@ -594,6 +600,15 @@ mod tests {
         assert!(should_map_jump(JITA, HOME, &GATES));
         assert!(should_map_jump(HOME, JITA, &GATES));
         assert!(should_map_jump(SystemId(THERA), JITA, &GATES));
+    }
+
+    /// A clone wakes up in known space or Thera (rules E1 and H1 of #541).
+    #[test]
+    fn respawns_happen_in_known_space_and_thera_only() {
+        assert!(can_respawn_in(JITA));
+        assert!(can_respawn_in(SystemId(THERA)));
+        assert!(!can_respawn_in(HOME));
+        assert!(!can_respawn_in(SystemId(32_000_001)), "an abyssal pocket");
     }
 
     #[test]

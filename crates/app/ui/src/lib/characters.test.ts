@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { CharacterEntry, MapEntry, PresenceShown } from "./bindings";
+import type { CharacterEntry, EsiReason, MapEntry, PresenceShown } from "./bindings";
 import {
   GATE_LOGIN_WAITING,
   checkMark,
@@ -251,6 +251,15 @@ describe("gated switches", () => {
   });
 });
 
+/** N4 of #541. */
+test("jumps from EVE's servers are nothing to look at, whatever the reason", () => {
+  const reasons: EsiReason[] = ["NoLog", "MissedJump", "Mismatch", "Unreadable", "NotUnderstood"];
+  for (const reason of reasons) {
+    const arr = character({ jump_source: { kind: "Esi", reason } });
+    expect(menuNeedsAttention([arr], [])).toBe(false);
+  }
+});
+
 describe("a character on for a gated map without a gate login", () => {
   const gated = {
     map_id: "g",
@@ -290,6 +299,7 @@ function character(fields: Partial<CharacterEntry>): CharacterEntry {
     status: { kind: "Ok" },
     switches: [],
     gate_login: false,
+    jump_source: null,
     ...fields,
   };
 }

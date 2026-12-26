@@ -13,6 +13,7 @@ import {
   openPresence,
   presenceCount,
   waitForCard,
+  waitForCharacterOn,
   waitForPresenceCount,
   waitForText,
 } from "../lib/ui.js";
@@ -22,18 +23,6 @@ const NAME = "Jump Pilot";
 const JITA = 30000142;
 const J214534 = 31000100;
 const J120335 = 31000200;
-
-/** Waits until the character is shown on `systemId`'s card, selected. */
-async function waitForPilotOn(browser, systemId, systemName, name) {
-  const found = await waitForCard(browser, systemId);
-  await waitForText(browser, await found.$(".characters"), new RegExp(`^${name}`), 20000);
-  await browser.waitUntil(
-    async () => (await (await found.$(".card")).getAttribute("class")).includes("selected"),
-    { timeoutMsg: `${systemId} never became the selected system` },
-  );
-  await (await browser.$(`aside[aria-label="System ${systemName}"]`))
-    .waitForDisplayed();
-}
 
 appTest("a character's jumps are mapped and the selection follows", "auto-mapping", async (app, browser) => {
   await createMap(browser, "Auto");
@@ -74,7 +63,7 @@ appTest("a character's jumps are mapped and the selection follows", "auto-mappin
     timeoutMsg: "the jump was never mapped",
   });
   await waitForCard(browser, JITA);
-  await waitForPilotOn(browser, J214534, "J214534", NAME);
+  await waitForCharacterOn(browser, J214534, "J214534", NAME);
   // On a card now, it still counts as online.
   await waitForPresenceCount(browser, "online", 1);
   await fitView(browser);
@@ -86,7 +75,7 @@ appTest("a character's jumps are mapped and the selection follows", "auto-mappin
     timeout: 20000,
     timeoutMsg: "the second jump was never mapped",
   });
-  await waitForPilotOn(browser, J120335, "J120335", NAME);
+  await waitForCharacterOn(browser, J120335, "J120335", NAME);
   assert.equal(
     await (await card(browser, J214534)).$(".characters").isExisting(),
     false,

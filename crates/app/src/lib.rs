@@ -22,7 +22,8 @@
 //! `app` depends on `runtime` for everything about maps, never directly on
 //! `store` or `core`'s storage, on `sde` for static data, which it resolves
 //! into the topics (`map_view.rs`) so the UI holds none, on `esi` for
-//! characters, on `eve-scout` for EVE-Scout's feed, on `zkillboard` for
+//! characters, on `eve-logs` to read their Local chat logs and for what counts
+//! as their jumps, on `eve-scout` for EVE-Scout's feed, on `zkillboard` for
 //! zKillboard's, and on `releases` for the check for new versions.
 //!
 //! # EVE SSO client ID
@@ -35,6 +36,8 @@
 //! `esi-location.read_online.v1`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
@@ -46,6 +49,7 @@ mod commands;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod error;
+mod folder_picker;
 mod kill_warnings;
 mod map_view;
 mod shell;
@@ -54,11 +58,12 @@ pub mod topic;
 pub use alerts::{Alerter, DesktopNotification, SystemAlerter};
 pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
+pub use folder_picker::{FolderPicker, SystemFolderPicker};
 pub use polarized_gate::EsiAffiliations;
 pub use polarized_net_arti::TorStatus;
 pub use shell::{
-    ALERT_WINDOW, COMBINE_WINDOW, INVITE_TIMEOUT, Login, Network, OpenOptions, POLL_TICK,
-    PRESENCE_INTERVAL, Shell, Sink, UiEvent,
+    ALERT_WINDOW, COMBINE_WINDOW, INVITE_TIMEOUT, LOG_NOTICE_AFTER, LOG_TICK, Login, Network,
+    OpenOptions, POLL_TICK, PRESENCE_INTERVAL, Shell, Sink, UiEvent,
 };
 
 /// Every command and event the UI can use.
@@ -89,6 +94,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_warning_range,
             commands::set_kill_sound,
             commands::set_kill_notification,
+            commands::set_log_reading,
+            commands::choose_log_folder,
+            commands::use_default_log_folders,
+            commands::dismiss_log_notice,
             commands::dismiss_new_version,
             commands::open_release,
             commands::get_about,
@@ -196,13 +205,19 @@ struct Setup {
     releases: polarized_releases::ReleasesConfig,
     /// Where zKillboard's feed is.
     zkillboard: polarized_zkillboard::ZkillboardConfig,
+    /// Where to look for EVE's logs.
+    log_places: polarized_eve_logs::LogPlaces,
+    /// Asks the user for the folder of EVE's logs.
+    folder_picker: Arc<dyn FolderPicker>,
+    /// How long that folder is unreadable before the user is told.
+    log_notice_after: Duration,
     /// Whether kill warnings make a sound and send desktop notifications.
     alerts: bool,
 }
 
 /// The OS data directory, the real EVE SSO and ESI, and Tor.
 #[cfg(not(feature = "e2e"))]
-async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
+async fn setup(os_data_dir: PathBuf, app: tauri::AppHandle) -> std::io::Result<Setup> {
     let (network, tor) = tor(&os_data_dir);
     Ok(Setup {
         data_dir: os_data_dir,
@@ -213,13 +228,16 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         eve_scout: polarized_eve_scout::EveScoutConfig::eve_scout(),
         releases: polarized_releases::ReleasesConfig::github(),
         zkillboard: polarized_zkillboard::ZkillboardConfig::zkillboard(),
+        log_places: polarized_eve_logs::LogPlaces::of_this_computer(),
+        folder_picker: Arc::new(SystemFolderPicker::new(app)),
+        log_notice_after: shell::LOG_NOTICE_AFTER,
         alerts: true,
     })
 }
 
 /// As without the `e2e` feature, unless the command line overrides them.
 #[cfg(feature = "e2e")]
-async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
+async fn setup(os_data_dir: PathBuf, _: tauri::AppHandle) -> std::io::Result<Setup> {
     let overrides = e2e::Overrides::from_args();
     let login = overrides.login().unwrap_or_else(Login::system);
     let data_dir = overrides.data_dir.clone().unwrap_or(os_data_dir);
@@ -236,18 +254,21 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         eve_scout: e2e::eve_scout(),
         releases: overrides.releases(),
         zkillboard: overrides.zkillboard(),
+        log_places: overrides.log_places(),
+        folder_picker: overrides.folder_picker(),
+        log_notice_after: overrides.log_notice_after(),
         alerts: overrides.alerts,
     })
 }
 
 /// The Tor client, if the app uses Tor.
-type Tor = Option<std::sync::Arc<polarized_net_arti::ArtiTransport>>;
+type Tor = Option<Arc<polarized_net_arti::ArtiTransport>>;
 
 /// The Tor client in `<data_dir>/tor`, not started yet. This can't fail: if
 /// Tor can't start, the maps work offline and the `installation` topic says
 /// Tor failed while it retries.
 fn tor(data_dir: &Path) -> (Network, Tor) {
-    let arti = std::sync::Arc::new(polarized_net_arti::ArtiTransport::open(
+    let arti = Arc::new(polarized_net_arti::ArtiTransport::open(
         &data_dir.join("tor"),
     ));
     let network = Network {
@@ -309,14 +330,20 @@ pub fn run() {
                     eve_scout,
                     releases,
                     zkillboard,
+                    log_places,
+                    folder_picker,
+                    log_notice_after,
                     alerts,
-                } = setup(os_data_dir).await?;
+                } = setup(os_data_dir, handle.clone()).await?;
                 let options = OpenOptions {
                     network,
                     recheck,
                     eve_scout,
                     releases,
                     zkillboard: Some(zkillboard),
+                    log_places,
+                    folder_picker,
+                    log_notice_after,
                     ..OpenOptions::default()
                 };
                 let shell = Shell::open_with(data_dir, handle, login, options).await?;
@@ -331,9 +358,10 @@ pub fn run() {
             quit_on_signal(app.handle().clone());
             // Watch the clipboard for scanner pastes, fetch EVE-Scout's
             // and zKillboard's feeds, alert the user to kill warnings and
-            // check for new versions. Find out which logins still work,
-            // without holding up the window, then start polling ESI for the
-            // characters' locations.
+            // check for new versions. Read the characters' Local chat logs,
+            // which needs no answer from EVE's servers. Find out which logins
+            // still work, without holding up the window, then start polling
+            // ESI for the characters' locations.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let shell = handle.state::<Shell<tauri::AppHandle>>();
@@ -344,6 +372,7 @@ pub fn run() {
                 shell.start_kills();
                 shell.start_update_checks();
                 shell.watch_clipboard(SystemClipboard::default());
+                shell.start_reading_logs();
                 shell.check_characters().await;
                 shell.start_polling();
             });

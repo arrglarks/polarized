@@ -32,6 +32,7 @@ tauri-build = { version = "2", features = [] }
 # where the compositor allows it; elsewhere arboard falls back to X11 (#13).
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 polarized-esi = { path = "../esi" }
+polarized-eve-logs = { path = "../eve-logs" }
 polarized-eve-scout = { path = "../eve-scout" }
 polarized-gate = { path = "../gate" }
 polarized-net-arti = { path = "../net-arti" }
@@ -55,6 +56,9 @@ url = "2.5"
 # Desktop notifications (#508), with each OS's own API: see
 # `src/alerts/system.rs`. These are the versions other dependencies use.
 [target.'cfg(target_os = "linux")'.dependencies]
+# The dialog that asks for a folder (#554): see `src/folder_picker.rs`. The
+# version that Tauri uses.
+gtk = "0.18"
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -72,16 +76,26 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
     "UNUserNotificationCenter",
 ] }
 
+# The same dialog elsewhere. Its features are for Linux only.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = { version = "0.18", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.8"
 
 [dev-dependencies]
+# Reads all that a map's file holds (`tests/it/log_privacy.rs`).
+automerge = "0.12"
 polarized-app = { path = ".", features = ["fixtures"] }
 polarized-core = { path = "../core", features = ["fixtures"] }
 polarized-esi = { path = "../esi", features = ["fake"] }
+polarized-eve-logs = { path = "../eve-logs", features = ["fake"] }
 polarized-eve-scout = { path = "../eve-scout", features = ["fake"] }
 polarized-net = { path = "../net" }
 polarized-releases = { path = "../releases", features = ["fake"] }
 polarized-zkillboard = { path = "../zkillboard", features = ["fake"] }
+serde_json = "1"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }
+# Listens to all that any crate could log (`tests/it/log_privacy.rs`).
+tracing = "0.1"

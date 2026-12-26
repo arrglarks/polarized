@@ -71,6 +71,29 @@ export const commands = {
 	setKillSound: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_sound", { on }, options),
 	/**  Switches the desktop notification for a kill warning on or off. */
 	setKillNotification: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_notification", { on }, options),
+	/**
+	 *  Chooses whether jumps are mapped from EVE's logs (#541). On a Mac it asks
+	 *  for the logs folder first if none is chosen. Returns whether the logs are
+	 *  read now: not if the user cancelled that.
+	 */
+	setLogReading: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("set_log_reading", { on }, options),
+	/**
+	 *  Asks the user for EVE's logs folder, in the system's dialog, and reads
+	 *  the logs there, unless reading them is off. Returns whether they chose
+	 *  one: if they cancelled, nothing has changed. A folder without chat logs is
+	 *  refused, with a message saying what to choose.
+	 */
+	chooseLogFolder: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("choose_log_folder", undefined, options),
+	/**
+	 *  Forgets the folder that the user chose, and reads EVE's logs in the
+	 *  default ones again.
+	 */
+	useDefaultLogFolders: (options?: InvokeOptions) => __TAURI_INVOKE<null>("use_default_log_folders", undefined, options),
+	/**
+	 *  Takes the notice about EVE's logs away: the hint for a Mac for good, and
+	 *  the one about the chosen folder until that has worked again.
+	 */
+	dismissLogNotice: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_log_notice", undefined, options),
 	/**  Never announces `version` of Polarized, or one before it, again. */
 	dismissNewVersion: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_new_version", { version }, options),
 	/**  Opens the page of `version`'s release in the system's default browser. */
@@ -499,6 +522,12 @@ export type CharacterEntry = {
 	 *  it is switched on, or about to be, for a gated map.
 	 */
 	gate_login: boolean,
+	/**
+	 *  What its jumps are taken from, as far as there is something to say:
+	 *  `null` unless it is known to be online, EVE's logs are read and a
+	 *  folder with them was found or chosen (N2 of #541).
+	 */
+	jump_source: JumpSource | null,
 };
 
 /**
@@ -738,7 +767,22 @@ export type ErrorKind =
  */
 "EsiUnreachable" | 
 /**  The system's default browser couldn't be opened. */
-"Browser";
+"Browser" | 
+/**  The system's dialog for picking a folder couldn't be opened. */
+"FolderPicker";
+
+/**  Why a character's jumps aren't taken from its Local chat log. */
+export type EsiReason = 
+/**  It has no current one on this computer. */
+"NoLog" | 
+/**  The log missed a jump that ESI saw. */
+"MissedJump" | 
+/**  The log flapped between systems, or ESI contradicted it. */
+"Mismatch" | 
+/**  The log can't be read. */
+"Unreadable" | 
+/**  The log doesn't name systems in a way that is understood. */
+"NotUnderstood";
 
 /**
  *  A connection's estimate as absolute times. Before `eol4h_at` it is
@@ -752,6 +796,36 @@ export type EstimateTimes = {
 	eol1h_at: UtcMillis,
 	/**  When it has likely expired. */
 	expires_at: UtcMillis,
+};
+
+/**
+ *  The setting that has jumps mapped from EVE's logs, in the
+ *  [`Installation`] topic.
+ */
+export type EveLogs = {
+	/**
+	 *  Whether they are read, as chosen or by default. Never on a Mac while
+	 *  no folder is chosen.
+	 */
+	read: boolean,
+	/**  What reading them has come to; `null` while they aren't read. */
+	status: LogStatus | null,
+	/**
+	 *  Whether they could be read in the default folders again: the user has
+	 *  chosen a folder instead, and this system has some.
+	 */
+	can_use_defaults: boolean,
+	/**
+	 *  Whether this is a Mac, where the user can forbid Polarized to read a
+	 *  folder.
+	 */
+	on_a_mac: boolean,
+	/**
+	 *  What the user is to be told about them; `null` once dismissed or no
+	 *  longer true. State rather than a [`Notice`], so that it can't be missed
+	 *  before the window listens.
+	 */
+	notice: LogNotice | null,
 };
 
 /**
@@ -971,6 +1045,8 @@ export type Installation = {
 	 *  themselves are in the [`Kills`] topic.
 	 */
 	kills: KillSettings,
+	/**  The setting that has jumps mapped from EVE's logs (#541). */
+	eve_logs: EveLogs,
 };
 
 /**  What a pasted invite is for, shown in the join dialog before joining. */
@@ -986,6 +1062,15 @@ export type InvitePreview = {
 
 /**  A value in whole ISK. A `number` in TypeScript, like [`UtcMillis`]. */
 export type Isk = number;
+
+/**
+ *  What a character's jumps are taken from, in [`CharacterEntry`]. The logs
+ *  count only once this character's has shown that it is current (N3 of
+ *  #541).
+ */
+export type JumpSource = 
+/**  Its Local chat log. */
+{ kind: "Log" } | { kind: "Esi"; reason: EsiReason };
 
 /**
  *  The ends to choose from when neither end of the connection reaches a
@@ -1211,6 +1296,39 @@ export type LeaveOutcome =
  */
 { kind: "NeedsOwnerConfirmation"; map: string };
 
+/**
+ *  A notice about EVE's logs, which offers to choose their folder (N4 of
+ *  #541), in [`EveLogs`].
+ */
+export type LogNotice = 
+/**
+ *  The chosen folder `path` can't be read or is gone. Told once, until
+ *  it has worked again.
+ */
+{ kind: "CantRead"; path: string } | 
+/**
+ *  Polarized could read the logs on this Mac, if the user chose their
+ *  folder. Told until it is dismissed, once for good.
+ */
+{ kind: "MacHint" };
+
+/**
+ *  What reading EVE's logs has come to, in [`EveLogs`]. A `path` is that of
+ *  EVE's `logs` folder.
+ */
+export type LogStatus = 
+/**  It isn't known yet whether there is a folder. */
+{ kind: "Looking" } | 
+/**  None of the default folders is there. */
+{ kind: "NotFound" } | 
+/**
+ *  The logs in `path` are read. Of several folders, it is the one with
+ *  the newest Local chat log.
+ */
+{ kind: "Reading"; path: string } | 
+/**  The folder `path` can't be read, or is the chosen one and is gone. */
+{ kind: "CantRead"; path: string };
+
 /**  How far a character's login has got, in the [`Characters`] topic. */
 export type LoginPhase = 
 /**  EVE SSO is open in the browser, and it hasn't come back yet. */
@@ -1326,7 +1444,8 @@ export type MapView = {
 	/**
 	 *  The followed character: of our online characters switched on for
 	 *  the map, the one that jumped most recently, which the selected
-	 *  system follows. Given whether or not a system has been picked by
+	 *  system follows. One that has just jumped counts as online even if
+	 *  `presence` doesn't say so yet. Given whether or not a system has been picked by
 	 *  hand. `null` when no character is followed or its system isn't one
 	 *  of [`MapView::systems`].
 	 */
@@ -1411,6 +1530,13 @@ export type Notice =
 system_name: string; added: number; updated: number; 
 /**  Known sig IDs that weren't in the scan. */
 missing: string[] } | 
+/**
+ *  A scanner paste waits: `character`'s jump to `system_name` is held,
+ *  and that system isn't on the map. A
+ *  [`PasteAccepted`](Self::PasteAccepted) or
+ *  [`PasteIgnored`](Self::PasteIgnored) says what became of it.
+ */
+{ kind: "PasteWaiting"; character: string; system_name: string } | 
 /**
  *  Text that looked like a scanner paste couldn't be used. Nothing
  *  changed. Text that doesn't look like a scan is ignored without one.
@@ -1764,7 +1890,11 @@ export type PresenceEntry = {
 	ours: boolean,
 	/**  Logged in to the game. */
 	online: boolean,
-	/**  The system it was last seen in, `null` if not known yet or hidden. */
+	/**
+	 *  The system it was last seen in, `null` if not known yet or hidden.
+	 *  While one of ours has a held jump to a system that isn't on the map,
+	 *  the system it jumped from.
+	 */
 	system_id: number | null,
 	/**  The system's name, for a character listed off the map. */
 	system_name: string | null,

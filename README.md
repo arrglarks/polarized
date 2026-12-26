@@ -67,8 +67,28 @@ The build creates installers for your platform under `target/release/bundle/`: `
 - On Linux, logins are kept in the Secret Service, so a provider such as GNOME Keyring, KWallet, or KeePassXC (with Secret Service integration enabled) has to be running and unlocked. Desktops like GNOME and KDE start one; tiling window managers such as Hyprland, Sway and i3 usually don't. To check for one, run `busctl --user list | grep org.freedesktop.secrets`. If nothing is listed, logging in fails and the character isn't logged in. Start a provider, then log in again; you don't need to restart Polarized.
 - Polarized asks GitHub shortly after it starts, and then once a day, whether a new version is out, and shows a message with a link to it. It doesn't download anything. The request goes straight to GitHub, not over Tor, so GitHub sees your IP address and the version you run, and nothing about your maps or characters. To switch it off, untick **Check for new versions** in Settings.
 - Polarized shows the recent kills on your maps' systems, from [zKillboard](https://zkillboard.com). Members of a map pass them on to each other. When no other member of one of your maps is reading zKillboard's public feed of kills, Polarized reads the feed itself, starting with the last 3 hours. It doesn't for a gated map while you have no character switched on for it. It holds the kills in memory only. The requests go straight to zKillboard, not over Tor, so zKillboard sees your IP address and the version you run. They are the same whatever is on your maps, so they say nothing about your maps or characters. To switch it off, set **Kills from zKillboard** to **Off** in Settings: Polarized then never contacts zKillboard and shows no kills, but still passes on the ones other members send.
+- Polarized reads the jumps of your characters from the chat logs that EVE writes on this computer, so that a jump into J-space is on the map within about a second. [EVE's logs](#eves-logs) says what it reads, what leaves your computer and how to switch it off.
 - A kill near one of your online characters gives a warning: a notice on the map, a short sound and, while you are in another window, a desktop notification. macOS asks whether Polarized may send notifications when it has the first one; if you refuse, the notice and the sound still work. To switch off the sound or the notification, untick it under **Warn with** in Settings. On Linux the sound goes through ALSA, so with PipeWire or PulseAudio their ALSA plugin has to be installed (`pipewire-alsa` or `libasound2-plugins` on Debian and Ubuntu), as it is on most desktops.
 - To use your own EVE developer application instead of Polarized's registered one, set `POLARIZED_SSO_CLIENT_ID` when you build or run the app. The application needs the callback URL above and the location scopes.
+
+### EVE's logs
+
+The EVE client writes each chat channel to a file, and in the one for Local it notes every system your character arrives in. Polarized takes your characters' jumps from there. A jump into known space or Thera still waits for EVE's servers, for up to 30 seconds, as the log doesn't tell it from a pod death or a clone jump. Without a log it can use, such as when EVE runs on another computer or doesn't log chat, it takes them from EVE's servers, which are a few seconds slower. The **Characters** menu shows which it is for each online character, and why.
+
+**What is read.** About twice a second Polarized looks for something new in the Local chat log of each character logged in to it.
+
+- It uses only the lines whose sender is the EVE client itself and that say where the character arrived. Players' messages are in the same file, so they are read too, but they are dropped at once: Polarized never shows, stores or sends them, and never puts them in an error message or its own log.
+- It finds that file by listing the names in EVE's `Chatlogs` folder. The names are translated, so they don't tell which file is Local's. Polarized therefore also opens the logs of those characters' other channels, private ones included, and reads the first 512 bytes, which name the channel and end before the first message. It starts with the newest file and stops at the first one that is Local's; after that it looks only at newer ones.
+- It never opens the logs of characters that aren't logged in to it, files that OneDrive or iCloud keeps online only, or the combat and other logs in `Gamelogs`.
+- Settings shows the folder. On Windows it is `EVE\logs` in your Documents. On Linux it is `EVE/logs` in the Documents of Steam's, Lutris's or Wine's own prefix, or in your own Documents; to find Steam's, Polarized reads Steam's list of library folders. If yours is elsewhere, click **Choose folder…**, and only that folder is read.
+
+**What leaves your computer.** Only the jump, with its time, and the system your character is in. They go to the members of the maps the character is switched on for, just as when they come from EVE's servers. After a jump Polarized also asks EVE's servers sooner than usual where the character is, and that request says nothing about the log. Polarized itself stores the jump in the map and, in its settings, your choices about the logs, such as the folder's path, and which notices about them you have seen.
+
+**What CCP says.** CCP approves no third-party tool, Polarized included, so you use it at your own risk. It has no published rule for or against reading chat logs, but it openly tolerates tools that do: its developer site lists one that follows them live ([#527](https://github.com/arrglarks/polarized/issues/527) has the sources).
+
+**Switching it on or off.** Untick **Map jumps from EVE's logs** in Settings, and Polarized opens none of these files or folders any more. On Windows and Linux it is on by default. On a Mac it is off, and Polarized looks for no logs until you tick it, which asks you for EVE's `logs` folder, normally `Documents/EVE/logs`.
+
+**Languages.** Polarized knows how the client words an arrival in each of its eight languages. For French, Spanish, Japanese and Korean that hasn't been confirmed by a real log yet. If you play in one of them, please [open an issue](https://github.com/arrglarks/polarized/issues/new) with the line that your client writes to Local when you change systems. Send only that line: the rest of the file has other players' messages in it.
 
 ## Running an always-on member
 
@@ -160,7 +180,7 @@ Use a character in a corporation or alliance the map allows, and ask a manager t
 
 ## Crate layout
 
-The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-scout`, `zkillboard`, `releases`, `app` and `headless` exist so far.
+The code is a Cargo workspace under `crates/`. Each crate is added when its milestone starts; `core`, `sde`, `sde-import`, `store`, `runtime`, `net`, `net-arti`, `esi`, `gate`, `eve-logs`, `eve-scout`, `zkillboard`, `releases`, `app` and `headless` exist so far.
 
 | Crate | Milestone | Owns | Depends on |
 |---|---|---|---|
@@ -169,11 +189,12 @@ The code is a Cargo workspace under `crates/`. Each crate is added when its mile
 | `sde-import` | M1 | Developer tool that regenerates `sde`'s bundled data. Not shipped. | `sde` |
 | `store` | M1 | Plain-file storage under a data directory (ADR 0005). | `core` |
 | `runtime` | M1 | An `Installation` with one `Member` actor per map (ADR 0007). | `core`, `store`, `net` |
-| `esi` | M1 | SSO, tokens, location polling. | — |
+| `esi` | M1 | SSO, tokens, location polling. | `core` |
 | `gate` | M3 | The runtime's gate services over ESI and EVE SSO (ADR 0014), shared by `app` and `headless`. | `runtime`, `esi` |
-| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `zkillboard`, `releases`, `sde` |
+| `app` | M1 | Tauri 2 shell and Svelte UI. Never uses `core` storage or `net` directly. | `runtime`, `esi`, `gate`, `eve-logs`, `zkillboard`, `releases`, `sde` |
 | `net` | M2 | Framing, membership handshake, sync sessions, transport trait, Arti transport. | `core` |
 | `headless` | M3 | `polarized-headless`: the always-on member, with no UI (ADR 0001). | `runtime`, `net-arti`, `gate`, `zkillboard`, `releases`, `esi` |
+| `eve-logs` | M3 | Reads characters' Local chat logs, and decides from them and ESI which changes of system are jumps. Used by `app` only. | `core`, `esi`, `sde` |
 | `zkillboard` | M3 | Reading the kills in zKillboard's feed, within its limits, shared by `app` and `headless`. | `core`, `esi`, `runtime` |
 | `releases` | M3 | The check for new versions on GitHub, shared by `app` and `headless`. | `esi` |
 
@@ -216,6 +237,21 @@ CI checks every PR and push to `main` on Linux, unless only docs changed (`*.md`
 On a Mac, run them in a Linux container instead: with [OrbStack](https://orbstack.dev) installed and running, `scripts/e2e-linux.sh` builds an image with CI's end-to-end toolchain (`e2e/Dockerfile`), builds the app in it and runs the tests, saving screenshots to `e2e/screenshots/`. `scripts/e2e-linux.sh --ci` runs `scripts/ci.sh` there instead, and `--repeat 20 'part of a test name'` runs matching tests 20 times to find flaky ones. The checkout is copied into a Docker volume, so the Mac's `target/` and `node_modules` are left alone; Rust builds, the cargo registry and the npm cache persist in volumes between runs. The image is native arm64 on Apple silicon, while CI builds x86_64. `scripts/e2e-linux.sh --clean` deletes the checkout's build volume, and those of checkouts that no longer exist.
 
 To find flaky tests, `scripts/repeat-test.sh` runs Rust tests many times under load, and `scripts/flaky-tests.mjs` lists the tests that look flaky in CI's recent runs. [docs/agents/testing.md](docs/agents/testing.md) says how to write tests that don't flake, and what to do with one that does.
+
+To check how Polarized reads EVE's logs against a large number of real ones, replay a whole log folder:
+
+```sh
+cargo run --release -p polarized-eve-logs --features replay --bin replay-logs -- ~/Documents/EVE/logs
+```
+
+The folder is EVE's `logs` folder, the one with `Chatlogs` in it. The tool runs every session of every character in it through the app's own log reader and jump source, as if ESI had never answered. It changes nothing and prints only numbers, in errors too: no names, systems, messages or paths. On a Mac, the terminal may ask for access to Documents. The app doesn't contain the tool.
+
+- **Local logs replayed:** Local chat logs that name at least one system. Files without a character ID in their name, or with a header from before Local was called `local`, aren't read, here or in the app.
+- **Jumps:** every change of system that counts as a jump, through stargates too. Without ESI, a respawn or clone jump can't be told from a jump, so those count as well. The first system of a file isn't a jump, nor is a change with "Unknown" (Abyssal deadspace) in between.
+- **Unrecognised client lines:** lines in Local by the client itself that are neither an arrival nor one of the two English messages about the chat server's connection. In other languages those two messages count here.
+- **Names that match no system:** arrivals whose system name isn't in the static data, or stands for several systems. The change to such a system isn't among the jumps, nor is the next one, for the same reason as below.
+- **Changes less than 5 s apart:** changes of system stamped less than 5 s after the change before them in the same file, which Polarized takes for a flapping log. None of them is among the jumps. Nor is the next change after one, or any that follows less than 30 s after that, as the app leaves jumps to ESI until the log has proved itself again. A new file ends this at once. The first change after a login is never one of these.
+- **Files that can't be read:** chat logs of any channel that failed to open, or that OneDrive or iCloud keeps online only. The other numbers leave them out.
 
 CI splits the end-to-end test files over four jobs by how long each takes, as listed in `e2e/durations.json`. When the jobs' times drift apart, `scripts/e2e-shards.mjs update` refreshes that list from CI's recent runs on `main`.
 

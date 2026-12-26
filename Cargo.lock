@@ -4145,6 +4145,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-quartz-core",
+ "objc2-uniform-type-identifiers",
 ]
 
 [[package]]
@@ -4355,6 +4356,16 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "objc2-user-notifications",
+]
+
+[[package]]
+name = "objc2-uniform-type-identifiers"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7902ac02859fc1f7045f8b598c63f1ae0cc7efeaa06a9bc9f3d9a3c955974fa4"
+dependencies = [
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -4887,13 +4898,16 @@ name = "polarized-app"
 version = "0.10.0"
 dependencies = [
  "arboard",
+ "automerge",
  "block2",
+ "gtk",
  "objc2",
  "objc2-foundation",
  "objc2-user-notifications",
  "polarized-app",
  "polarized-core",
  "polarized-esi",
+ "polarized-eve-logs",
  "polarized-eve-scout",
  "polarized-gate",
  "polarized-net",
@@ -4902,8 +4916,10 @@ dependencies = [
  "polarized-runtime",
  "polarized-sde",
  "polarized-zkillboard",
+ "rfd",
  "rodio",
  "serde",
+ "serde_json",
  "specta",
  "specta-typescript",
  "tauri",
@@ -4912,6 +4928,7 @@ dependencies = [
  "tauri-winrt-notification",
  "tempfile",
  "tokio",
+ "tracing",
  "url",
  "zbus",
 ]
@@ -4941,6 +4958,7 @@ dependencies = [
  "keyring-core",
  "libc",
  "opener",
+ "polarized-core",
  "polarized-esi",
  "reqwest",
  "secret-service",
@@ -4953,6 +4971,19 @@ dependencies = [
  "windows-native-keyring-store",
  "zbus",
  "zbus-secret-service-keyring-store",
+]
+
+[[package]]
+name = "polarized-eve-logs"
+version = "0.10.0"
+dependencies = [
+ "dirs 7.0.0",
+ "humantime",
+ "polarized-core",
+ "polarized-esi",
+ "polarized-eve-logs",
+ "polarized-sde",
+ "tempfile",
 ]
 
 [[package]]
@@ -5605,6 +5636,30 @@ checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
 dependencies = [
  "crypto-bigint 0.7.12",
  "hmac 0.13.0",
+]
+
+[[package]]
+name = "rfd"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4b9d4857b10297ffb0f64cae711e983a7aeaee561848d56d429d3858bd8ed93"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "js-sys",
+ "libc",
+ "log",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-uniform-type-identifiers",
+ "percent-encoding",
+ "raw-window-handle",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

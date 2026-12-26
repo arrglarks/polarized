@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { INFO_MS, NoticeList } from "./noticeList.svelte";
+import { commands } from "./bindings";
+import { INFO_MS, NoticeList, type Shown } from "./noticeList.svelte";
+
+/** What the user sees of each notice. */
+const seen = (shown: Shown[]) => shown.map((n) => ({ text: n.text, info: n.info, button: n.standing?.label }));
 
 describe("NoticeList", () => {
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   test("a problem stays until dismissed", () => {
     vi.useFakeTimers();
@@ -23,6 +30,15 @@ describe("NoticeList", () => {
     expect(list.shown.map((n) => n.text)).toEqual(["Couldn't save"]);
   });
 
+  test("a waiting scan's notice goes by itself, as another says what became of it", () => {
+    vi.useFakeTimers();
+    const list = new NoticeList();
+    list.received({ kind: "PasteWaiting", character: "Arr", system_name: "Jita" });
+    list.received({ kind: "PasteIgnored", reason: "Jita isn't on the map" });
+    vi.advanceTimersByTime(INFO_MS);
+    expect(list.shown.map((n) => n.text)).toEqual(["Scan ignored: Jita isn't on the map"]);
+  });
+
   test("an undoable action is left to the undo toast", () => {
     const list = new NoticeList();
     list.received({
@@ -40,8 +56,8 @@ describe("NoticeList", () => {
     const list = new NoticeList();
     list.announce({ version: "0.11.0", running: "0.10.0" });
     vi.advanceTimersByTime(INFO_MS * 10);
-    expect(list.shown).toMatchObject([
-      { text: "Polarized 0.11.0 is out. You have 0.10.0.", info: true, newVersion: "0.11.0" },
+    expect(seen(list.shown)).toEqual([
+      { text: "Polarized 0.11.0 is out. You have 0.10.0.", info: true, button: "View release" },
     ]);
   });
 
@@ -58,8 +74,66 @@ describe("NoticeList", () => {
     list.announce({ version: "0.11.0", running: "0.10.0" });
     list.show("Couldn't save");
     list.announce({ version: "0.12.0", running: "0.10.0" });
-    expect(list.shown.map((n) => n.newVersion)).toEqual([undefined, "0.12.0"]);
+    expect(list.shown.map((n) => n.text)).toEqual([
+      "Couldn't save",
+      "Polarized 0.12.0 is out. You have 0.10.0.",
+    ]);
     list.announce(null);
     expect(list.shown.map((n) => n.text)).toEqual(["Couldn't save"]);
+  });
+
+  // N4 of #541.
+  test("a folder of EVE's logs that can't be read is a problem, and stays with its button", () => {
+    vi.useFakeTimers();
+    const list = new NoticeList();
+    list.tellOfLogs({ kind: "CantRead", path: "/games/EVE/logs" });
+    vi.advanceTimersByTime(INFO_MS * 10);
+    expect(seen(list.shown)).toEqual([
+      {
+        text: "Can't read EVE's logs in /games/EVE/logs. Jumps come from EVE's servers.",
+        info: false,
+        button: "Choose folder…",
+      },
+    ]);
+  });
+
+  test("the hint for a Mac is no problem", () => {
+    const list = new NoticeList();
+    list.tellOfLogs({ kind: "MacHint" });
+    expect(seen(list.shown)).toEqual([
+      {
+        text: "Polarized can map jumps within a second by reading EVE's logs.",
+        info: true,
+        button: "Choose folder…",
+      },
+    ]);
+  });
+
+  test("only the hint's button switches reading on, as ticking the setting does", async () => {
+    const tick = vi.spyOn(commands, "setLogReading").mockResolvedValue(true);
+    const choose = vi.spyOn(commands, "chooseLogFolder").mockResolvedValue(true);
+    const list = new NoticeList();
+    list.tellOfLogs({ kind: "CantRead", path: "/games/EVE/logs" });
+    await list.shown[0].standing?.act();
+    expect([tick.mock.calls, choose.mock.calls]).toEqual([[], [[]]]);
+    list.tellOfLogs({ kind: "MacHint" });
+    await list.shown[0].standing?.act();
+    expect([tick.mock.calls, choose.mock.calls]).toEqual([[[true]], [[]]]);
+  });
+
+  test("the notices about EVE's logs and a new version come and go on their own", () => {
+    const list = new NoticeList();
+    const version = { version: "0.11.0", running: "0.10.0" };
+    list.announce(version);
+    list.tellOfLogs({ kind: "MacHint" });
+    const before = list.shown;
+    list.announce(version);
+    list.tellOfLogs({ kind: "MacHint" });
+    expect(list.shown).toBe(before);
+    list.tellOfLogs(null);
+    expect(list.shown.map((n) => n.standing?.label)).toEqual(["View release"]);
+    list.tellOfLogs({ kind: "MacHint" });
+    list.announce(null);
+    expect(list.shown.map((n) => n.standing?.label)).toEqual(["Choose folder…"]);
   });
 });

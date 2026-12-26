@@ -52,11 +52,12 @@ impl<S: Sink> Shell<S> {
                 ),
             )
         })?;
-        if map_view::on_view(&member.state().await?, system) {
+        let state = member.state().await?;
+        if map_view::on_view(&state, system) {
             return Ok(());
         }
         let mut model = self.model();
-        self.shared.deselect(&mut model, &member, system);
+        model.deselect(&member, &state, system);
         self.shared.changed(&model, Change::Shown(member.map_id()));
         Ok(())
     }
@@ -77,12 +78,13 @@ impl<S: Sink> Shell<S> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
         let unpinned = member.unpin_system(system).await?;
-        if map_view::on_view(&member.state().await?, system) {
+        let state = member.state().await?;
+        if map_view::on_view(&state, system) {
             return Ok(());
         }
         let id = member.map_id();
         let mut model = self.model();
-        self.shared.deselect(&mut model, &member, system);
+        model.deselect(&member, &state, system);
         let action = topic::UndoAction::Unpinned {
             system: map_view::system_name(system),
         };

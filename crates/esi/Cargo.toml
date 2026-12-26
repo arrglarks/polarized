@@ -13,6 +13,8 @@ publish.workspace = true
 fake = []
 
 [dependencies]
+polarized-core = { path = "../core" }
+
 base64 = "0.22"
 getrandom = "0.4.4"
 httpdate = "1"

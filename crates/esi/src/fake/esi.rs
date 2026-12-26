@@ -57,6 +57,9 @@ impl EsiRequest {
 /// A response the test wants instead of the real one.
 #[derive(Debug, Clone)]
 pub(super) struct Scripted {
+    /// The only route it is for; `None` if the next request takes it,
+    /// whatever it asks.
+    pub route: Option<&'static str>,
     pub status: u16,
     pub retry_after: Option<u64>,
 }
@@ -67,6 +70,8 @@ pub(super) struct EsiState {
     pub requests: Vec<EsiRequest>,
     /// Per character, responses to send before the real ones.
     pub scripted: BTreeMap<u64, VecDeque<Scripted>>,
+    /// The routes that answer 503 to everyone.
+    pub down: Vec<&'static str>,
     /// `X-ESI-Error-Limit-Remain` and `-Reset`.
     pub error_limit: (u32, u32),
 }
@@ -77,6 +82,7 @@ impl Default for EsiState {
             characters: BTreeMap::new(),
             requests: Vec::new(),
             scripted: BTreeMap::new(),
+            down: Vec::new(),
             error_limit: (100, 60),
         }
     }
@@ -88,12 +94,9 @@ pub(super) struct Response {
     pub body: String,
 }
 
-/// Answers `GET /characters/{id}/{route}`, or `None` if the path isn't one.
-pub(super) fn serve(
-    state: &mut EsiState,
-    request: &http::Request,
-    token_owner: impl Fn(&str) -> Option<u64>,
-) -> Option<Response> {
+/// The character and the route a request is for, if its path is
+/// `/characters/{id}/{route}`.
+pub(super) fn asked(request: &http::Request) -> Option<(u64, String)> {
     let mut parts = request.path().strip_prefix("/characters/")?.split('/');
     let character_id: u64 = parts.next()?.parse().ok()?;
     let route = parts.next()?.to_string();
@@ -102,6 +105,16 @@ pub(super) fn serve(
     {
         return None;
     }
+    Some((character_id, route))
+}
+
+/// Answers `GET /characters/{id}/{route}`, or `None` if the path isn't one.
+pub(super) fn serve(
+    state: &mut EsiState,
+    request: &http::Request,
+    token_owner: impl Fn(&str) -> Option<u64>,
+) -> Option<Response> {
+    let (character_id, route) = asked(request)?;
     state.requests.push(EsiRequest {
         path: request.path().to_string(),
         character_id,
@@ -128,15 +141,18 @@ pub(super) fn serve(
         body: r#"{"error":"fake"}"#.into(),
     };
 
-    if let Some(scripted) = state
-        .scripted
-        .get_mut(&character_id)
-        .and_then(VecDeque::pop_front)
+    let queue = state.scripted.entry(character_id).or_default();
+    let applies = |next: &Scripted| next.route.is_none_or(|only| only == route);
+    if queue.front().is_some_and(applies)
+        && let Some(scripted) = queue.pop_front()
     {
         if let Some(secs) = scripted.retry_after {
             headers.push(("Retry-After".into(), secs.to_string()));
         }
         return Some(error(status_line(scripted.status), headers));
+    }
+    if state.down.contains(&route.as_str()) {
+        return Some(error(status_line(503), headers));
     }
     let authorised = request
         .header("authorization")

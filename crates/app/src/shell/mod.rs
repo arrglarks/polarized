@@ -3,13 +3,17 @@
 //!
 //! This module holds the shell itself, the maps and the active map view.
 //! The rest is split by concern: which topics each change pushes
-//! (`changes`), map edits (`edits`), the selected system,
-//! scanner pastes and the clipboard (`paste`), cascade removals and their
-//! preview (`removal`), characters, their logins and
-//! switches (`characters`), gated maps' policy picker and invite preview
-//! (`gate`), names from ESI for the Network menu (`names`), ESI polling and the `presence` topic
-//! (`presence`), EVE-Scout's feed (`eve_scout`), zKillboard's kills (`kills`), the alerts for kill warnings (`alerts`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
-//! peers (`sharing`), and the check for new versions (`updates`).
+//! (`changes`), map edits (`edits`), the selected system, scanner pastes and
+//! the clipboard (`paste`), the scans that wait for a held jump
+//! (`waiting_scans`), cascade removals and their preview (`removal`),
+//! characters, their logins and switches (`characters`), gated maps' policy
+//! picker and invite preview (`gate`), names from ESI for the Network menu
+//! (`names`), ESI polling and the `presence` topic (`presence`), reading
+//! EVE's logs (`logs`), what the characters' logs and ESI come to
+//! (`jump_sources`), EVE-Scout's feed (`eve_scout`), zKillboard's kills
+//! (`kills`), the alerts for kill warnings (`alerts`), signature prompts
+//! (`prompts`), sharing maps: Tor status, invites, joining, leaving and peers
+//! (`sharing`), and the check for new versions (`updates`).
 
 mod acl;
 mod alerts;
@@ -18,7 +22,10 @@ mod characters;
 mod edits;
 mod eve_scout;
 mod gate;
+mod jump_sources;
 mod kills;
+mod log_notices;
+mod logs;
 mod names;
 mod ownership;
 mod paste;
@@ -29,8 +36,11 @@ mod removal;
 mod sharing;
 mod undo;
 mod updates;
+mod waiting_scans;
 
 pub use alerts::ALERT_WINDOW;
+pub use log_notices::LOG_NOTICE_AFTER;
+pub use logs::LOG_TICK;
 pub use sharing::{INVITE_TIMEOUT, Network};
 
 /// What [`Shell::open_with`] can change from [`Shell::open`].
@@ -42,6 +52,9 @@ pub struct OpenOptions {
     /// combined. [`COMBINE_WINDOW`] unless given; tests that can't rely on
     /// timing lengthen it.
     pub combine_window: Duration,
+    /// How often `presence` is pushed at most. [`PRESENCE_INTERVAL`] unless
+    /// given, and lengthened by tests in the same way.
+    pub presence_interval: Duration,
     /// How often gated maps re-check their characters and their peers'.
     /// [`RecheckTiming::Standard`] unless given; only the end-to-end tests
     /// shorten it.
@@ -59,6 +72,19 @@ pub struct OpenOptions {
     /// the maps wait for another member's kills before this installation
     /// reads them. At random unless given; tests fix it.
     pub kill_spread: Option<Duration>,
+    /// Where to look for EVE's `logs` folders, which the characters' Local
+    /// chat logs are read from. Nowhere unless given, as if on Linux: so no
+    /// test reads the developer's own logs.
+    pub log_places: LogPlaces,
+    /// How the files in them are read. From the disk unless given; tests
+    /// give trouble with it.
+    pub log_files: Arc<dyn LogFiles>,
+    /// Asks the user for the folder of EVE's logs. Always cancelled unless
+    /// given.
+    pub folder_picker: Arc<dyn FolderPicker>,
+    /// What to use for [`LOG_NOTICE_AFTER`]. Only the end-to-end tests shorten
+    /// it.
+    pub log_notice_after: Duration,
 }
 
 impl Default for OpenOptions {
@@ -66,11 +92,20 @@ impl Default for OpenOptions {
         Self {
             network: Network::offline(),
             combine_window: COMBINE_WINDOW,
+            presence_interval: PRESENCE_INTERVAL,
             recheck: RecheckTiming::Standard,
             eve_scout: EveScoutConfig::eve_scout(),
             releases: ReleasesConfig::github(),
             zkillboard: None,
             kill_spread: None,
+            log_places: LogPlaces {
+                os: Os::Linux,
+                home: None,
+                documents: None,
+            },
+            log_files: Arc::new(Disk),
+            folder_picker: Arc::new(NoFolderPicker),
+            log_notice_after: LOG_NOTICE_AFTER,
         }
     }
 }
@@ -86,6 +121,7 @@ use polarized_esi::{
     Browser, CharacterStatus, Characters, EsiConfig, Keychain, OsKeychain, Poller, SsoConfig,
     SystemBrowser,
 };
+use polarized_eve_logs::{Disk, JumpSource, LogFiles, LogPlaces, LogReader, LogStatus, Os, Source};
 use polarized_eve_scout::{EveScoutConfig, Feed};
 use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
@@ -102,9 +138,11 @@ use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
 use self::changes::{Change, Reread, RosterChange};
+use self::jump_sources::{HeldJump, LastJump};
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
+use crate::folder_picker::{FolderPicker, NoFolderPicker};
 use crate::kill_warnings::KillWarnings;
 use crate::map_view;
 use crate::topic::{
@@ -122,7 +160,8 @@ pub const POLL_TICK: Duration = Duration::from_secs(1);
 /// and combined into one push (ADR 0008).
 pub const COMBINE_WINDOW: Duration = Duration::from_millis(100);
 
-/// The `presence` topic is pushed at most this often (ADR 0008).
+/// The `presence` topic is pushed at most this often, unless a held jump was
+/// settled (ADR 0008).
 pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// An event the UI receives: a topic or a [`Notice`].
@@ -194,6 +233,24 @@ struct Shared<S> {
     characters: Arc<Characters>,
     /// Shared with the gated maps' gate services, for affiliation lookups.
     poller: Arc<Poller>,
+    /// Where EVE keeps its logs on this computer.
+    log_places: LogPlaces,
+    log_files: Arc<dyn LogFiles>,
+    folder_picker: Arc<dyn FolderPicker>,
+    /// Held while the user is asked for a folder.
+    picking_folder: tokio::sync::Mutex<()>,
+    /// See [`OpenOptions::log_notice_after`].
+    log_notice_after: Duration,
+    /// Reads the characters' Local chat logs. Held from reading until the
+    /// outcomes are applied, and only by who reads (see [`logs`]). Taken
+    /// before `jump_sources`.
+    log_reader: Arc<tokio::sync::Mutex<LogReader>>,
+    /// Each character's jump source, by ID. Whoever learns something about
+    /// a character holds this from telling the jump source until the
+    /// outcomes are applied, so that they are applied in order (see
+    /// [`presence`]). Never held while waiting for ESI or a file. Taken before
+    /// `rereading` and the model's lock.
+    jump_sources: tokio::sync::Mutex<BTreeMap<u64, JumpSource>>,
     /// EVE-Scout's feed: one for the installation, whatever its maps.
     eve_scout: Feed,
     /// What retiring imports needs to remember locally (see [`eve_scout`]).
@@ -215,7 +272,12 @@ struct Shared<S> {
     /// Held while a map is read again for the model, so that an older read
     /// never replaces a newer one. Taken before the model's lock.
     rereading: tokio::sync::Mutex<()>,
-    /// Wakes the view, presence and kill pushers.
+    /// Held while a scan goes into a map, or while it is decided that it
+    /// waits, so that scans go in in the order they were pasted. Taken before
+    /// `rereading` and the model's lock, and never while `jump_sources` is
+    /// held.
+    pasting: tokio::sync::Mutex<()>,
+    /// Wakes the view, presence and kill pushers, and lets waiting scans go.
     wakes: changes::Wakes,
     /// The clipboard text last read or pasted.
     clipboard_seen: Mutex<Seen>,
@@ -243,6 +305,13 @@ struct Model {
     updates: topic::Updates,
     /// The settings for kills, as last pushed.
     kill_settings: topic::KillSettings,
+    /// What the last read of EVE's logs came to; `None` before the first
+    /// and while they aren't read.
+    log_status: Option<LogStatus>,
+    /// What the notices about EVE's logs depend on.
+    log_notices: log_notices::LogNotices,
+    /// The setting for EVE's logs, as last pushed.
+    eve_logs: topic::EveLogs,
     /// Each map's selected system, where it was picked by hand: where
     /// scanner pastes go. A map that isn't here follows its characters (see
     /// [`Shared::followed`]). A UI idea, not part of the map, so it
@@ -251,11 +320,24 @@ struct Model {
     /// How many selections have been made by hand, in any map. See
     /// [`topic::MapView::picks`].
     picks: u32,
-    /// What each of our characters was last seen doing, from ESI.
+    /// What each of our characters was last seen doing: from ESI, and in
+    /// the system its jump source gives. A map may show it elsewhere: read
+    /// it through [`Model::heard_on`].
     heard: BTreeMap<u64, Heard>,
-    /// When each character last jumped, as a count of jumps seen: higher is
-    /// more recent.
-    last_jump: BTreeMap<u64, u64>,
+    /// What to show that each of our characters' jumps are taken from, as
+    /// its jump source last had it.
+    shown_sources: BTreeMap<u64, Source>,
+    /// The held jump of each character that has one, from when it was read
+    /// until it is settled. In memory only (H7 of #541).
+    held: BTreeMap<u64, HeldJump>,
+    /// The scans that wait for a held jump, in the order they were pasted
+    /// (see [`waiting_scans`]).
+    waiting_scans: Vec<waiting_scans::WaitingScan>,
+    /// How many scans have had to wait, in any map.
+    scans_waited: u64,
+    /// When each character last jumped or respawned.
+    last_jump: BTreeMap<u64, LastJump>,
+    /// How many times any did.
     jumps_seen: u64,
     /// Each map as last read, for its roster (ADR 0017) and to tell what a
     /// change to it changed.
@@ -358,10 +440,14 @@ enum Selection {
 }
 
 /// A character's presence and when it last changed.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Heard {
     presence: polarized_esi::Presence,
     at: SystemTime,
+    /// Whether the selection can follow it and scans can be its: it is
+    /// online, or has jumped since ESI last said that it isn't. That answer
+    /// can be 60 s old, and no offline character jumps (J6 of #541).
+    is_playing: bool,
 }
 
 /// An offer to remove the signatures a scan didn't contain. It lasts until
@@ -381,6 +467,7 @@ impl Model {
             eve_scout: self.eve_scout.clone(),
             updates: self.updates.clone(),
             kills: self.kill_settings,
+            eve_logs: self.eve_logs.clone(),
         }
     }
 
@@ -428,9 +515,16 @@ impl Model {
             newer: _,
             updates: _,
             kill_settings: _,
+            log_status: _,
+            log_notices: _,
+            eve_logs: _,
             selected,
             picks: _,
             heard: _,
+            shown_sources: _,
+            held: _,
+            waiting_scans,
+            scans_waited: _,
             last_jump: _,
             jumps_seen: _,
             maps,
@@ -460,6 +554,7 @@ impl Model {
         offers.retain(|(map, _), _| *map != id);
         removals.remove(&id);
         prompts.remove(&id);
+        waiting_scans.retain(|scan| !scan.is_for(id));
         undo.take_if(|record| record.is_for(id));
         gate_checks.retain(|(map, _), _| *map != id);
     }
@@ -491,12 +586,18 @@ impl<S: Sink> Shell<S> {
         let OpenOptions {
             network,
             combine_window,
+            presence_interval,
             recheck,
             eve_scout,
             releases,
             zkillboard,
             kill_spread,
+            log_places,
+            log_files,
+            folder_picker,
+            log_notice_after,
         } = options;
+        let log_reader = LogReader::new(log_files.clone());
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
         // be handed to the gate services once the installation is open.
@@ -542,6 +643,13 @@ impl<S: Sink> Shell<S> {
             installation,
             characters,
             poller,
+            log_places,
+            log_files,
+            folder_picker,
+            picking_folder: tokio::sync::Mutex::new(()),
+            log_notice_after,
+            log_reader: Arc::new(tokio::sync::Mutex::new(log_reader)),
+            jump_sources: tokio::sync::Mutex::default(),
             eve_scout: Feed::new(eve_scout, Sde::embedded()),
             releases: Releases::new(releases, SystemTime::now()),
             feed_turns: zkillboard.map(|config| {
@@ -557,6 +665,7 @@ impl<S: Sink> Shell<S> {
             sink,
             model: Mutex::new(model),
             rereading: tokio::sync::Mutex::new(()),
+            pasting: tokio::sync::Mutex::new(()),
             wakes: changes::Wakes::default(),
             clipboard_seen: Mutex::default(),
             esi_names: Mutex::default(),
@@ -569,11 +678,13 @@ impl<S: Sink> Shell<S> {
             model.pushed_kills = Some(shared.kills_topic(&model));
             model.updates = shared.updates_topic(&model);
             model.kill_settings = shared.kill_settings();
+            model.eve_logs = shared.eve_logs_topic(&model);
         }
         let tasks = vec![
             tokio::spawn(push_views(shared.clone(), combine_window)),
-            tokio::spawn(presence::push_presence(shared.clone())),
+            tokio::spawn(presence::push_presence(shared.clone(), presence_interval)),
             tokio::spawn(kills::push_kills(shared.clone(), combine_window)),
+            tokio::spawn(waiting_scans::release_waiting_scans(shared.clone())),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
             tokio::spawn(characters::push_login_phase(shared.clone())),
             tokio::spawn(characters::forget_revoked_gate_logins(shared.clone())),
@@ -888,9 +999,11 @@ impl<S: Sink> Shared<S> {
             .filter(|((map, _), _)| *map == id)
             .map(|((_, system), offer)| (*system, offer.sig_ids.clone()))
             .collect();
-        let selected = self.selected(&model, &member);
-        let followed = self.followed_character(&model, &member);
-        let present = presence::present(&self.presence_characters(&model, &member));
+        // From the map as just read, so that a system and who is in it are
+        // always in the same push.
+        let selected = model.selected(&member, Some(&state));
+        let followed = self.followed_character(&model, &member, Some(&state));
+        let present = presence::present(&self.presence_characters(&model, &member, Some(&state)));
         let (mut view, dead_ends) =
             map_view::build(id, &state, selected, followed, &offers, &present);
         model.folding = Some(Folding::new(id, dead_ends, &present));

@@ -1,18 +1,30 @@
-// The window's notices: problems, good news that goes by itself, and a new
-// version of Polarized (#474). One list for the whole window, so `Notices`
-// can be drawn where it fits: next to the undo toast in a corner of the map
-// area, beside the panel (spec #316 §1.8, #447), or in that corner of the
-// window when no map shows.
+// The window's notices: problems, good news that goes by itself, and those
+// that stand in the `installation` topic: a new version of Polarized (#474),
+// and what there is to say about EVE's logs (#541). One list for the whole
+// window, so `Notices` can be drawn where it fits: next to the undo toast in a
+// corner of the map area, beside the panel (spec #316 §1.8, #447), or in that
+// corner of the window when no map shows.
 
-import { events, type NewVersion, type Notice } from "./bindings";
+import { commands, events, type LogNotice, type NewVersion, type Notice } from "./bindings";
+import { logNoticeText } from "./eveLogs";
 import { noticeText } from "./paste";
 
 export interface Shown {
   id: number;
   text: string;
   info: boolean;
-  /** The version of Polarized it announces, if it does. */
-  newVersion?: string;
+  /** Set on a notice that Rust keeps in the `installation` topic. */
+  standing?: Standing;
+}
+
+/** A notice that stays until the topic says otherwise. It has a button, and
+ * Rust remembers that it was dismissed. At most one shows about each thing. */
+export interface Standing {
+  about: "version" | "logs";
+  label: string;
+  /** The button was pressed. */
+  act: () => Promise<unknown>;
+  dismiss: () => Promise<unknown>;
 }
 
 /** How long good news stays up. */
@@ -35,22 +47,54 @@ export class NoticeList {
     this.shown = this.shown.filter((n) => n.id !== id);
   };
 
-  /** Announces the `installation` topic's new version, which stays until the
-   * topic says otherwise: Rust remembers a dismissal. At most one shows. */
+  /** Announces the `installation` topic's new version. */
   announce = (update: NewVersion | null): void => {
-    const announced = this.shown.find((n) => n.newVersion !== undefined);
-    if (announced?.newVersion === update?.version) return;
-    this.shown = this.shown.filter((n) => n !== announced);
-    if (update === null) return;
-    const text = `Polarized ${update.version} is out. You have ${update.running}.`;
-    const id = this.#next++;
-    this.shown = [...this.shown, { id, text, info: true, newVersion: update.version }];
+    if (update === null) return this.#stand("version", null);
+    const { version, running } = update;
+    this.#stand("version", {
+      text: `Polarized ${version} is out. You have ${running}.`,
+      info: true,
+      label: "View release",
+      act: () => commands.openRelease(version),
+      dismiss: () => commands.dismissNewVersion(version),
+    });
   };
+
+  /** Shows the `installation` topic's notice about EVE's logs. */
+  tellOfLogs = (notice: LogNotice | null): void => {
+    if (notice === null) return this.#stand("logs", null);
+    this.#stand("logs", {
+      text: logNoticeText(notice),
+      info: notice.kind === "MacHint",
+      label: "Choose folder…",
+      // The hint also switches reading on, which asks for the folder first.
+      act: () =>
+        notice.kind === "MacHint" ? commands.setLogReading(true) : commands.chooseLogFolder(),
+      dismiss: () => commands.dismissLogNotice(),
+    });
+  };
+
+  /** Has the topic's notice about `about` be `next`, or none. One that is
+   * pushed again keeps its place. */
+  #stand(
+    about: Standing["about"],
+    next: (Pick<Shown, "text" | "info"> & Omit<Standing, "about">) | null,
+  ): void {
+    const last = this.shown.find((n) => n.standing?.about === about);
+    if (last?.text === next?.text) return;
+    this.shown = this.shown.filter((n) => n !== last);
+    if (next === null) return;
+    const { text, info, ...standing } = next;
+    this.shown = [...this.shown, { id: this.#next++, text, info, standing: { about, ...standing } }];
+  }
 
   /** A notice from Rust. The undo toast shows the undoable ones. */
   received = (notice: Notice): void => {
     if (notice.kind === "Undoable") return;
-    this.show(noticeText(notice), notice.kind === "PasteAccepted");
+    // A waiting scan is no problem either: another notice says what became
+    // of it.
+    const info = notice.kind === "PasteAccepted" || notice.kind === "PasteWaiting";
+    this.show(noticeText(notice), info);
   };
 }
 

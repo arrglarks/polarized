@@ -33,6 +33,7 @@
   } from "./characters";
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import { isCommandError } from "./errors";
+  import { jumpSourceText } from "./eveLogs";
   import { FocusFallback } from "./focusFallback";
   import FollowUpQuestion from "./FollowUpQuestion.svelte";
   import MenuPanel from "./MenuPanel.svelte";
@@ -273,6 +274,7 @@
           {#each list as character (character.character_id)}
             {@const expired = gateLoginExpiredText(character)}
             {@const leave = logoutQuestion(character.name)}
+            {@const source = character.jump_source && jumpSourceText(character.jump_source)}
             <li bind:this={rows[character.character_id]} tabindex="-1">
               <span class="name">{character.name}</span>
               <span class="status" class:trouble={needsAttention(character.status)}>
@@ -293,6 +295,12 @@
                   <button class="danger logout" onclick={ask}>Log out…</button>
                 {/snippet}
               </FollowUpQuestion>
+              {#if source}
+                <p class="row-note">{source.text}</p>
+                {#if source.reason}
+                  <p class="row-note muted">{source.reason}</p>
+                {/if}
+              {/if}
               {#if renewing.includes(character.character_id)}
                 <div class="row-note">
                   <p class="muted" role="status">{GATE_LOGIN_WAITING}</p>

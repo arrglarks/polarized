@@ -66,6 +66,71 @@ pub struct Installation {
     /// What this installation does with zKillboard's kills. The kills
     /// themselves are in the [`Kills`] topic.
     pub kills: KillSettings,
+    /// The setting that has jumps mapped from EVE's logs (#541).
+    pub eve_logs: EveLogs,
+}
+
+/// The setting that has jumps mapped from EVE's logs, in the
+/// [`Installation`] topic.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
+pub struct EveLogs {
+    /// Whether they are read, as chosen or by default. Never on a Mac while
+    /// no folder is chosen.
+    pub read: bool,
+    /// What reading them has come to; `null` while they aren't read.
+    pub status: Option<LogStatus>,
+    /// Whether they could be read in the default folders again: the user has
+    /// chosen a folder instead, and this system has some.
+    pub can_use_defaults: bool,
+    /// Whether this is a Mac, where the user can forbid Polarized to read a
+    /// folder.
+    pub on_a_mac: bool,
+    /// What the user is to be told about them; `null` once dismissed or no
+    /// longer true. State rather than a [`Notice`], so that it can't be missed
+    /// before the window listens.
+    pub notice: Option<LogNotice>,
+}
+
+/// A notice about EVE's logs, which offers to choose their folder (N4 of
+/// #541), in [`EveLogs`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum LogNotice {
+    /// The chosen folder `path` can't be read or is gone. Told once, until
+    /// it has worked again.
+    CantRead { path: String },
+    /// Polarized could read the logs on this Mac, if the user chose their
+    /// folder. Told until it is dismissed, once for good.
+    MacHint,
+}
+
+/// What reading EVE's logs has come to, in [`EveLogs`]. A `path` is that of
+/// EVE's `logs` folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum LogStatus {
+    /// It isn't known yet whether there is a folder.
+    Looking,
+    /// None of the default folders is there.
+    NotFound,
+    /// The logs in `path` are read. Of several folders, it is the one with
+    /// the newest Local chat log.
+    Reading { path: String },
+    /// The folder `path` can't be read, or is the chosen one and is gone.
+    CantRead { path: String },
+}
+
+impl From<polarized_eve_logs::LogStatus> for LogStatus {
+    fn from(status: polarized_eve_logs::LogStatus) -> Self {
+        use polarized_eve_logs::LogStatus as Reader;
+        let shown = |path: std::path::PathBuf| path.display().to_string();
+        match status {
+            Reader::Looking => Self::Looking,
+            Reader::NotFound => Self::NotFound,
+            Reader::Reading(path) => Self::Reading { path: shown(path) },
+            Reader::CantRead(path) => Self::CantRead { path: shown(path) },
+        }
+    }
 }
 
 /// The settings for zKillboard's kills, in the [`Installation`] topic
@@ -659,6 +724,14 @@ pub enum Notice {
         /// Known sig IDs that weren't in the scan.
         missing: Vec<String>,
     },
+    /// A scanner paste waits: `character`'s jump to `system_name` is held,
+    /// and that system isn't on the map. A
+    /// [`PasteAccepted`](Self::PasteAccepted) or
+    /// [`PasteIgnored`](Self::PasteIgnored) says what became of it.
+    PasteWaiting {
+        character: String,
+        system_name: String,
+    },
     /// Text that looked like a scanner paste couldn't be used. Nothing
     /// changed. Text that doesn't look like a scan is ignored without one.
     PasteIgnored { reason: String },
@@ -1021,6 +1094,53 @@ pub struct CharacterEntry {
     /// login that proves it to members of gated maps. Only looked for once
     /// it is switched on, or about to be, for a gated map.
     pub gate_login: bool,
+    /// What its jumps are taken from, as far as there is something to say:
+    /// `null` unless it is known to be online, EVE's logs are read and a
+    /// folder with them was found or chosen (N2 of #541).
+    pub jump_source: Option<JumpSource>,
+}
+
+/// What a character's jumps are taken from, in [`CharacterEntry`]. The logs
+/// count only once this character's has shown that it is current (N3 of
+/// #541).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum JumpSource {
+    /// Its Local chat log.
+    Log,
+    Esi {
+        reason: EsiReason,
+    },
+}
+
+/// Why a character's jumps aren't taken from its Local chat log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum EsiReason {
+    /// It has no current one on this computer.
+    NoLog,
+    /// The log missed a jump that ESI saw.
+    MissedJump,
+    /// The log flapped between systems, or ESI contradicted it.
+    Mismatch,
+    /// The log can't be read.
+    Unreadable,
+    /// The log doesn't name systems in a way that is understood.
+    NotUnderstood,
+}
+
+impl From<polarized_eve_logs::Source> for JumpSource {
+    fn from(source: polarized_eve_logs::Source) -> Self {
+        use polarized_eve_logs::{EsiReason as Reason, Source};
+        let reason = match source {
+            Source::Log => return Self::Log,
+            Source::Esi(Reason::NoLog) => EsiReason::NoLog,
+            Source::Esi(Reason::MissedJump) => EsiReason::MissedJump,
+            Source::Esi(Reason::Mismatch) => EsiReason::Mismatch,
+            Source::Esi(Reason::Unreadable) => EsiReason::Unreadable,
+            Source::Esi(Reason::NotUnderstood) => EsiReason::NotUnderstood,
+        };
+        Self::Esi { reason }
+    }
 }
 
 /// A character's switch for one map.
@@ -1307,6 +1427,8 @@ pub struct PresenceEntry {
     /// Logged in to the game.
     pub online: bool,
     /// The system it was last seen in, `null` if not known yet or hidden.
+    /// While one of ours has a held jump to a system that isn't on the map,
+    /// the system it jumped from.
     pub system_id: Option<u32>,
     /// The system's name, for a character listed off the map.
     pub system_name: Option<String>,
@@ -1374,7 +1496,8 @@ pub struct MapView {
     pub picks: u32,
     /// The followed character: of our online characters switched on for
     /// the map, the one that jumped most recently, which the selected
-    /// system follows. Given whether or not a system has been picked by
+    /// system follows. One that has just jumped counts as online even if
+    /// `presence` doesn't say so yet. Given whether or not a system has been picked by
     /// hand. `null` when no character is followed or its system isn't one
     /// of [`MapView::systems`].
     pub followed: Option<FollowedCharacter>,

@@ -162,9 +162,13 @@ export class Harness {
    * `harness.github`, which the app then checks for new versions as it
    * starts; without it the check reaches nothing. `zkillboard`, a
    * `FakeZkillboard` that apps can share, is where the app reads kills;
-   * without it the feed isn't reached. The caller stops it.
+   * without it the feed isn't reached. The caller stops it. `eveLogs: true`
+   * gives the app a Documents folder with an EVE logs folder in it,
+   * `harness.eveLogs`, which a `FakeLog` writes to; without it the app finds
+   * no logs. `logNoticeAfter` (seconds) has the app tell so soon that the
+   * chosen logs folder can't be read.
    */
-  static async start(name, network = null, { recheckAfter = null, release = null, zkillboard = null } = {}) {
+  static async start(name, network = null, { recheckAfter = null, release = null, zkillboard = null, eveLogs = false, logNoticeAfter = null } = {}) {
     const dataDir = mkdtempSync(join(tmpdir(), "polarized-e2e-"));
     const ownNetwork = network === null;
     network ??= mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
@@ -186,6 +190,14 @@ export class Harness {
     const harness = new Harness(name, dataDir, eve, driver, network, ownNetwork, recheckAfter);
     if (release !== null) harness.github = await FakeGitHub.start(release);
     harness.zkillboard = zkillboard;
+    harness.logNoticeAfter = logNoticeAfter;
+    if (eveLogs) {
+      harness.documents = mkdtempSync(join(tmpdir(), "polarized-e2e-documents-"));
+      harness.eveLogs = join(harness.documents, "EVE", "logs");
+      // There from the start: the app looks again only once a minute.
+      mkdirSync(join(harness.eveLogs, "Chatlogs"), { recursive: true });
+    }
+    harness.picked = `${dataDir}-picked.txt`;
     harness.opened = opened;
     harness.recorder = recorder;
     return harness;
@@ -204,6 +216,9 @@ export class Harness {
     this.clipboard = null;
     this.github = null;
     this.zkillboard = null;
+    this.documents = null;
+    this.eveLogs = null;
+    this.logNoticeAfter = null;
   }
 
   /** Starts the app and waits for its first screen. */
@@ -227,6 +242,10 @@ export class Harness {
             ...(this.recheckAfter === null ? [] : ["--e2e-recheck-after", String(this.recheckAfter)]),
             ...(this.github === null ? [] : ["--e2e-github", this.github.url]),
             ...(this.zkillboard === null ? [] : ["--e2e-zkillboard", this.zkillboard.url]),
+            ...(this.documents === null ? [] : ["--e2e-eve-logs", this.documents]),
+            ...(this.logNoticeAfter === null ? [] : ["--e2e-log-notice-after", String(this.logNoticeAfter)]),
+            "--e2e-folder-picker",
+            this.picked,
           ],
         },
       },
@@ -313,6 +332,14 @@ export class Harness {
     );
   }
 
+  /**
+   * From now on the user picks `folder` whenever the app asks for one, or
+   * cancels if it is null, as they do until this is called. No dialog opens.
+   */
+  willPickFolder(folder) {
+    writeFileSync(this.picked, folder ?? "");
+  }
+
   /** The URLs the app has asked the system's default browser to open, in order. */
   openedInBrowser() {
     if (!existsSync(this.opened)) return [];
@@ -337,6 +364,8 @@ export class Harness {
     await this.eve.stop();
     this.github?.stop();
     rmSync(this.dataDir, { recursive: true, force: true });
+    if (this.documents !== null) rmSync(this.documents, { recursive: true, force: true });
+    rmSync(this.picked, { force: true });
     rmSync(this.opened, { force: true });
     rmSync(this.recorder, { force: true });
     if (this.ownNetwork) rmSync(this.network, { recursive: true, force: true });

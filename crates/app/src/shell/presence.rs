@@ -1,8 +1,9 @@
-//! ESI polling, auto-mapping jumps, the `presence` topic and the character
-//! a map's selection follows.
+//! ESI polling, the `presence` topic, what peers are told of our characters,
+//! and the character a map's selection follows.
 
 use super::*;
 
+use polarized_eve_logs::Input;
 use polarized_runtime::{CharacterPresence, Reported, Ship};
 
 impl<S: Sink> Shell<S> {
@@ -36,92 +37,13 @@ impl<S: Sink> Shell<S> {
 }
 
 impl<S: Sink> Shared<S> {
-    /// Polls ESI as at `at`, records each jump in every map its character
-    /// is switched on for, and pushes the `characters` topic if a status
-    /// changed. A respawn isn't a way through space: it is never recorded,
-    /// but the selection still follows it.
+    /// Polls ESI as at `at`, and applies what the characters' jump sources
+    /// make of it.
     pub(super) async fn poll(&self, at: SystemTime) {
         let polled = self.poller.poll(&self.characters, at).await;
-        for jump in polled.jumps.iter().filter(|j| !j.respawned) {
-            for member in self.installation.members() {
-                if !member.is_switched_on(jump.character_id) {
-                    continue;
-                }
-                let (from, to) = (SystemId(jump.from), SystemId(jump.to));
-                let recorded = match member
-                    .record_jump(from, to, timestamp(at), Sde::embedded())
-                    .await
-                {
-                    // Only this installation, the jumper's, asks.
-                    Ok(Some(mapped)) => {
-                        // A new hole, before the character is seen to have
-                        // moved: it would be off the map for a moment, and
-                        // its kill warnings would come and go. Through one
-                        // already on the map, collapsed or not, nothing was
-                        // written, and reading it again would push the view
-                        // twice.
-                        if !mapped.was_connected {
-                            self.map_changed(&member).await;
-                        }
-                        self.ask_after_jump(&member, from, to, timestamp(at), mapped)
-                            .await
-                    }
-                    Ok(None) => Ok(()),
-                    Err(e) => Err(e),
-                };
-                if let Err(e) = recorded {
-                    self.sink.emit(&Notice::BackgroundFailure {
-                        message: format!("a jump couldn't be added to the map: {e}"),
-                    });
-                }
-            }
-        }
-        let list = self.characters.list();
-        let mut model = self.model();
-        for jump in &polled.jumps {
-            model.jumps_seen += 1;
-            let seen = model.jumps_seen;
-            model.last_jump.insert(jump.character_id, seen);
-            // The selection follows the jump again.
-            for member in self.installation.members() {
-                if member.is_switched_on(jump.character_id) {
-                    model.selected.remove(&member.map_id());
-                }
-            }
-        }
-        model.heard.retain(|id, _| list.iter().any(|c| c.id == *id));
-        model
-            .last_jump
-            .retain(|id, _| list.iter().any(|c| c.id == *id));
-        let mut moved = !polled.jumps.is_empty();
-        for c in &list {
-            let Some(presence) = self.poller.presence(c.id) else {
-                continue;
-            };
-            if model
-                .heard
-                .get(&c.id)
-                .is_none_or(|h| h.presence != presence)
-            {
-                model.heard.insert(c.id, Heard { presence, at });
-                moved = true;
-            }
-        }
-        for c in list.iter().filter(|c| c.status == CharacterStatus::Ok) {
-            if !model.heard.get(&c.id).is_some_and(|h| h.presence.online) {
-                continue;
-            }
-            for member in self.installation.members() {
-                if member.is_switched_on(c.id) {
-                    model.saw(member.map_id(), c.id, timestamp(at));
-                }
-            }
-        }
-        let change = Change::Polled {
-            statuses: polled.changed,
-            moved,
-        };
-        self.changed(&model, change);
+        let answers = (polled.answers.into_iter()).map(|a| (a.character_id, Input::EsiAnswer(a)));
+        let jumps = (polled.jumps.into_iter()).map(|j| (j.character_id, Input::EsiJump(j)));
+        self.tell(answers.chain(jumps), polled.changed, at).await;
     }
 
     /// Shares each map's switched-on characters with its peers (the member
@@ -129,8 +51,9 @@ impl<S: Sink> Shared<S> {
     pub(super) fn share_presence(&self, model: &Model) {
         let list = self.characters.list();
         for member in self.installation.members() {
-            let ours = current_presence(&list, model, &member)
-                .map(|(c, presence)| shared_presence(c.id, &c.name, presence))
+            let map = model.maps.get(&member.map_id());
+            let ours = current_presence(&list, model, &member, map)
+                .map(|(c, presence)| shared_presence(c.id, &c.name, &presence))
                 .collect();
             member.set_presence(ours);
         }
@@ -160,7 +83,8 @@ impl<S: Sink> Shared<S> {
                 offline: Vec::new(),
             };
         };
-        let characters = self.presence_characters(model, &member);
+        let map = model.maps.get(&member.map_id());
+        let characters = self.presence_characters(model, &member, map);
         topic::Presence {
             map_id: Some(member.map_id().into()),
             offline: model.offline(member.map_id(), &characters),
@@ -168,16 +92,21 @@ impl<S: Sink> Shared<S> {
         }
     }
 
-    /// The characters the `presence` topic lists for `member`'s map, when
-    /// it is the active map.
-    pub(super) fn presence_characters(&self, model: &Model, member: &Member) -> Vec<PresenceEntry> {
+    /// The characters the `presence` topic lists for `member`'s map, `map`,
+    /// when it is the active map.
+    pub(super) fn presence_characters(
+        &self,
+        model: &Model,
+        member: &Member,
+        map: Option<&MapState>,
+    ) -> Vec<PresenceEntry> {
         let mut characters: Vec<PresenceEntry> = self
             .characters
             .list()
             .into_iter()
             .filter(|c| member.is_switched_on(c.id))
             .filter_map(|c| {
-                let Heard { presence, at } = model.heard.get(&c.id)?;
+                let Heard { presence, at, .. } = model.heard_on(c.id, map)?;
                 Some(PresenceEntry {
                     character_id: CharacterId(c.id),
                     name: c.name,
@@ -191,10 +120,10 @@ impl<S: Sink> Shared<S> {
                         .ship_type_id
                         .and_then(|t| Sde::embedded().type_name(t))
                         .map(str::to_owned),
-                    ship_name: presence.ship_name.clone(),
+                    ship_name: presence.ship_name,
                     location_hidden: false,
                     ship_hidden: false,
-                    last_heard_at: UtcMillis(timestamp(*at).0),
+                    last_heard_at: UtcMillis(timestamp(at).0),
                     stale: c.status != CharacterStatus::Ok,
                 })
             })
@@ -232,24 +161,15 @@ impl<S: Sink> Shared<S> {
         characters
     }
 
-    /// The character `member`'s selection follows, by ID, and its system:
-    /// of our online characters switched on for the map, the one that
-    /// jumped most recently.
-    pub(super) fn followed(&self, model: &Model, member: &Member) -> Option<(u64, SystemId)> {
-        our_systems(model, member)
-            .map(|(id, system)| (model.last_jump.get(&id), Reverse(id), system))
-            .max()
-            .map(|(_, Reverse(id), system)| (id, system))
-    }
-
-    /// The followed character of `member`'s map, named, as its view
+    /// The followed character of `member`'s map, `map`, named, as its view
     /// shows it.
     pub(super) fn followed_character(
         &self,
         model: &Model,
         member: &Member,
+        map: Option<&MapState>,
     ) -> Option<topic::FollowedCharacter> {
-        let (id, system) = self.followed(model, member)?;
+        let (id, system) = model.followed(member, map)?;
         let name = self
             .characters
             .list()
@@ -261,40 +181,86 @@ impl<S: Sink> Shared<S> {
             name,
         })
     }
-
-    /// Whether one of our online characters switched on for `member`'s map
-    /// is in `system`. Other members' presence doesn't count.
-    pub(super) fn has_character_in(
-        &self,
-        model: &Model,
-        member: &Member,
-        system: SystemId,
-    ) -> bool {
-        our_systems(model, member).any(|(_, at)| at == system)
-    }
-
-    /// The selected system of `member`'s map: the one picked by hand, or
-    /// else the system of the character it follows.
-    pub(super) fn selected(&self, model: &Model, member: &Member) -> Option<SystemId> {
-        match model.selected.get(&member.map_id()) {
-            Some(Selection::Picked(system)) => Some(*system),
-            Some(Selection::Cleared) => None,
-            None => self.followed(model, member).map(|(_, system)| system),
-        }
-    }
-
-    /// Clears the selection of `member`'s map if `system`, which left the
-    /// view, is selected.
-    pub(super) fn deselect(&self, model: &mut Model, member: &Member, system: SystemId) {
-        if self.selected(model, member) == Some(system) {
-            model.selected.insert(member.map_id(), Selection::Cleared);
-        }
-    }
 }
 
 impl Model {
+    /// What character `id` was last seen doing, as `map`, one of its maps as
+    /// last read, shows it: while its jump is held and the new system isn't
+    /// on the map, still in the old one (M1 to M3 of #541). `map` is `None`
+    /// until it has arrived.
+    ///
+    /// Everything that depends on where a character is goes through this.
+    /// The map's document alone moves the character too, so whoever changes
+    /// [`maps`](Self::maps) says so (see [`Change::Document`]).
+    fn heard_on(&self, id: u64, map: Option<&MapState>) -> Option<Heard> {
+        let mut heard = self.heard.get(&id)?.clone();
+        if let Some(held) = self.held_off(id, map) {
+            heard.presence.solar_system_id = Some(held.from.0);
+        }
+        Some(heard)
+    }
+
+    /// Where each of our characters that are switched on for `member`'s map,
+    /// `map`, and [playing](Heard::is_playing) is, by character ID: the ones
+    /// whose system is known.
+    fn our_systems<'a>(
+        &'a self,
+        member: &'a Member,
+        map: Option<&'a MapState>,
+    ) -> impl Iterator<Item = (u64, SystemId)> + 'a {
+        let ours = self.heard.keys().filter(|id| member.is_switched_on(**id));
+        ours.filter_map(move |id| Some((*id, self.heard_on(*id, map)?)))
+            .filter(|(_, heard)| heard.is_playing)
+            .filter_map(|(id, heard)| Some((id, SystemId(heard.presence.solar_system_id?))))
+    }
+
+    /// The character that the selection of `member`'s map, `map`, follows, by
+    /// ID, and its system: of our characters that are switched on for the map
+    /// and [playing](Heard::is_playing), the one that jumped most recently. A
+    /// held jump counts from when it was read (M4 of #541).
+    pub(super) fn followed(
+        &self,
+        member: &Member,
+        map: Option<&MapState>,
+    ) -> Option<(u64, SystemId)> {
+        self.our_systems(member, map)
+            .map(|(id, system)| (self.last_jump.get(&id), Reverse(id), system))
+            .max()
+            .map(|(_, Reverse(id), system)| (id, system))
+    }
+
+    /// Whether one of our characters that are switched on for `member`'s map,
+    /// `map`, and [playing](Heard::is_playing) is in `system`. Other members'
+    /// presence doesn't count.
+    pub(super) fn has_character_in(
+        &self,
+        member: &Member,
+        map: Option<&MapState>,
+        system: SystemId,
+    ) -> bool {
+        self.our_systems(member, map).any(|(_, at)| at == system)
+    }
+
+    /// The selected system of `member`'s map, `map`: the one picked by hand,
+    /// or else the system of the character it follows.
+    pub(super) fn selected(&self, member: &Member, map: Option<&MapState>) -> Option<SystemId> {
+        match self.selected.get(&member.map_id()) {
+            Some(Selection::Picked(system)) => Some(*system),
+            Some(Selection::Cleared) => None,
+            None => self.followed(member, map).map(|(_, system)| system),
+        }
+    }
+
+    /// Clears the selection of `member`'s map, now `map`, if `system`, which
+    /// left the view, is selected.
+    pub(super) fn deselect(&mut self, member: &Member, map: &MapState, system: SystemId) {
+        if self.selected(member, Some(map)) == Some(system) {
+            self.selected.insert(member.map_id(), Selection::Cleared);
+        }
+    }
+
     /// Character `id` was online in map `map` at `at`.
-    fn saw(&mut self, map: MapId, id: u64, at: Timestamp) {
+    pub(super) fn saw(&mut self, map: MapId, id: u64, at: Timestamp) {
         let last = self.last_seen.entry((map, id)).or_insert(at);
         *last = at.max(*last);
     }
@@ -334,8 +300,14 @@ impl Model {
     }
 }
 
-/// Those of our characters, `list`, that are switched on for `member`'s map
-/// and whose presence is known and current.
+/// Whether `system` has a card on `map`. A signed home may not have reached
+/// the document yet: no card then.
+pub(super) fn is_drawn(map: &MapState, system: SystemId) -> bool {
+    map.systems.contains_key(&system) && map_view::on_view(map, system)
+}
+
+/// Those of our characters, `list`, that are switched on for `member`'s map,
+/// `map`, and whose presence is known and current.
 ///
 /// That of a character whose login has expired isn't: it is never polled
 /// again, so its last location would read as current for good (#61). One
@@ -344,37 +316,20 @@ pub(super) fn current_presence<'a>(
     list: &'a [polarized_esi::CharacterState],
     model: &'a Model,
     member: &'a Member,
-) -> impl Iterator<
-    Item = (
-        &'a polarized_esi::CharacterState,
-        &'a polarized_esi::Presence,
-    ),
-> {
+    map: Option<&'a MapState>,
+) -> impl Iterator<Item = (&'a polarized_esi::CharacterState, polarized_esi::Presence)> {
     list.iter()
         .filter(|c| member.is_switched_on(c.id))
         .filter(|c| c.status != CharacterStatus::TokenExpired)
-        .filter_map(|c| Some((c, &model.heard.get(&c.id)?.presence)))
-}
-
-/// Where each of our online characters switched on for `member`'s map
-/// is, by character ID: the ones whose system is known.
-pub(super) fn our_systems<'a>(
-    model: &'a Model,
-    member: &'a Member,
-) -> impl Iterator<Item = (u64, SystemId)> + 'a {
-    model
-        .heard
-        .iter()
-        .filter(|(id, heard)| heard.presence.online && member.is_switched_on(**id))
-        .filter_map(|(id, heard)| Some((*id, SystemId(heard.presence.solar_system_id?))))
+        .filter_map(move |c| Some((c, model.heard_on(c.id, map)?.presence)))
 }
 
 /// Pushes `presence` whenever it differs from the last push, at most once
-/// every [`PRESENCE_INTERVAL`].
-pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
+/// every `interval`, unless a held jump was settled.
+pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>, interval: Duration) {
     loop {
         shared.wakes.presence_changed().await;
-        let pushed = {
+        let (pushed, wanted_at_once) = {
             let mut model = shared.model();
             let presence = shared.presence_topic(&model);
             let changed = model.pushed_presence.as_ref() != Some(&presence);
@@ -391,12 +346,13 @@ pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>) {
                 shared.sink.emit(&presence);
                 model.pushed_presence = Some(presence);
             }
-            changed
+            // With the model still locked, so that none is missed.
+            (changed, shared.wakes.presence_wanted_at_once())
         };
         if pushed {
             // A change during the sleep leaves a permit, so the next
             // `presence_changed()` returns at once.
-            tokio::time::sleep(PRESENCE_INTERVAL).await;
+            let _ = tokio::time::timeout(interval, wanted_at_once).await;
         }
     }
 }

@@ -82,8 +82,9 @@ pub use unknown::{
 };
 pub use wormhole::{
     EOL_4H_LIFETIME, Estimate, GateGraph, HoleSpawns, HoleTypeInfo, HoleTypes, LifeStatus, Size,
-    Space, SpawnClass, SystemClasses, TargetClass, classify, connection_size, estimate,
-    hole_type_class, pair_info, should_map_jump, signature_estimate, signature_expires_at,
+    Space, SpawnClass, SystemClasses, TargetClass, can_respawn_in, classify, connection_size,
+    estimate, hole_type_class, pair_info, should_map_jump, signature_estimate,
+    signature_expires_at,
 };
 
 pub mod acl;

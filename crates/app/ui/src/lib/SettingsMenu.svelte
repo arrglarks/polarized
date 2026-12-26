@@ -2,13 +2,16 @@
   // The top bar's Settings panel (#265): preferences of this installation
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
   // share is in the Map menu. Text size, and how the main view is arranged
-  // (#447), apply and are kept at once. The check for new versions (#474)
-  // and zKillboard's kills (#504, #506, #508) are Rust's settings, in the
-  // `installation` topic. The About dialog opens from here too (#367).
+  // (#447), apply and are kept at once. The check for new versions (#474),
+  // zKillboard's kills (#504, #506, #508) and reading EVE's logs (#541) are
+  // Rust's settings, in the `installation` topic. The About dialog opens from
+  // here too (#367).
   import { notificationCorner, panelSide, treeDirection } from "./arrangement";
-  import { switchAtOnce } from "./atOnce";
-  import { commands, type KillsChoice, type KillSettings } from "./bindings";
+  import { switchAsAnswered, switchAtOnce } from "./atOnce";
+  import { commands, type EveLogs, type KillsChoice, type KillSettings } from "./bindings";
   import DisclosureMenu from "./DisclosureMenu.svelte";
+  import { errorMessage } from "./errors";
+  import { logStatusText, permissionText } from "./eveLogs";
   import { rangeText } from "./kills";
   import MenuPanel from "./MenuPanel.svelte";
   import { pressSteps } from "./pressSteps";
@@ -26,6 +29,7 @@
   let {
     updateCheck,
     kills,
+    eveLogs,
     onError,
     onOpenAbout,
   }: {
@@ -33,10 +37,14 @@
     updateCheck: boolean;
     /** The settings for zKillboard's kills, as last pushed. */
     kills: KillSettings;
+    /** The setting for EVE's logs, as last pushed. */
+    eveLogs: EveLogs;
     onError: (e: unknown) => void;
     /** Opens the About dialog; focus goes back to `opener` after it. */
     onOpenAbout: (opener: HTMLElement) => void;
   } = $props();
+
+  const logPermission = $derived(permissionText(eveLogs));
 
   let gear = $state<HTMLButtonElement>();
   let size = $state(loadTextSize());
@@ -72,6 +80,47 @@
     checkbox.focus();
     const on = checkbox.checked;
     void switchAtOnce(checkbox, pushed, () => write(on), onError);
+  }
+
+  let chooseFolder = $state<HTMLButtonElement>();
+  /** Why the last change to EVE's logs was refused, such as for a folder
+   * without chat logs. Shown here, as the panel covers the notices: an
+   * exception to rule 9. */
+  let logRefusal = $state<string | null>(null);
+  const refuseLogs = (e: unknown) => (logRefusal = errorMessage(e));
+
+  /** The checkbox for EVE's logs changed. On a Mac, ticking it can open the
+   * system's dialog for picking a folder, which the user can cancel. */
+  function switchLogs(checkbox: HTMLInputElement) {
+    checkbox.focus();
+    logRefusal = null;
+    const on = checkbox.checked;
+    const write = () => commands.setLogReading(on);
+    void switchAsAnswered(checkbox, () => eveLogs.read, write, refuseLogs);
+  }
+
+  /** "Choose folder…" pressed: the system's dialog opens. Rust's push then
+   * says what is read, and a folder without chat logs is refused. */
+  async function chooseLogFolder() {
+    chooseFolder?.focus();
+    logRefusal = null;
+    try {
+      await commands.chooseLogFolder();
+    } catch (e) {
+      refuseLogs(e);
+    }
+  }
+
+  /** The button goes with the chosen folder, so focus moves on first
+   * (rule 21). */
+  async function useDefaultLogFolders() {
+    chooseFolder?.focus();
+    logRefusal = null;
+    try {
+      await commands.useDefaultLogFolders();
+    } catch (e) {
+      refuseLogs(e);
+    }
   }
 
   const KILLS = {
@@ -214,6 +263,35 @@
           </label>
         </div>
       {/if}
+      <div class="eve-logs">
+        <label class="switch">
+          <input
+            type="checkbox"
+            checked={eveLogs.read}
+            aria-describedby="eve-logs-what eve-logs-status"
+            onchange={(e) => switchLogs(e.currentTarget)}
+          />
+          Map jumps from EVE's logs
+        </label>
+        <small id="eve-logs-what">
+          Reads only system changes from Local chat. CCP doesn't endorse third-party tools.
+        </small>
+        {#if eveLogs.status}
+          <small id="eve-logs-status">
+            {logStatusText(eveLogs.status)}
+            {#if logPermission}<br />{logPermission}{/if}
+          </small>
+        {/if}
+        {#if logRefusal}
+          <p class="trouble" role="alert">{logRefusal}</p>
+        {/if}
+        <div class="folder">
+          <button bind:this={chooseFolder} onclick={chooseLogFolder}>Choose folder…</button>
+          {#if eveLogs.can_use_defaults}
+            <button onclick={useDefaultLogFolders}>Use the default folders</button>
+          {/if}
+        </div>
+      </div>
       <label class="switch">
         <input
           type="checkbox"
@@ -272,9 +350,21 @@
     margin-left: auto;
   }
 
-  .warn-with {
+  .warn-with,
+  .eve-logs {
     display: grid;
     gap: 0.3rem;
+  }
+
+  .trouble {
+    margin: 0;
+    color: var(--danger);
+  }
+
+  .folder {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
 
   .switch {
