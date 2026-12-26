@@ -1035,8 +1035,37 @@ impl Member {
         let _ = tokio::time::timeout_at(deadline, told).await;
     }
 
-    /// Renames the map for every member.
+    /// Whether this member can rename the map: anyone can in a map without
+    /// an owner key; in one with it, the owner and the managers, as for the
+    /// ACL (ADR 0018). Changes come with a [`Status::RolesChanged`] event.
+    pub fn may_rename(&self) -> bool {
+        self.roles_shared().is_none_or(RolesShared::may_sign)
+    }
+
+    /// Renames the map for every member. Refused with
+    /// [`MemberError::RenameNotPermitted`] unless this member
+    /// [may](Self::may_rename).
+    ///
+    /// Only the member's own app enforces that: the name is in the shared
+    /// document, and one that comes from a peer is taken whoever wrote it.
     pub async fn rename(&self, name: MapName) -> Result<(), MemberError> {
+        let member = self.clone();
+        // Checked on the actor, so that a role lost while the edit waited
+        // its turn counts.
+        self.edit(move |doc| {
+            if !member.may_rename() {
+                return Ok(Err(MemberError::RenameNotPermitted));
+            }
+            doc.rename(name).map(Ok)
+        })
+        .await?
+    }
+
+    /// Test fixture: writes the name straight into the document, as a
+    /// modified client, or one from before only the owner and the managers
+    /// could, does. Built only with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub async fn rename_document(&self, name: MapName) -> Result<(), MemberError> {
         self.edit(move |doc| doc.rename(name)).await
     }
 

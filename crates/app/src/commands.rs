@@ -123,7 +123,8 @@ pub async fn edit_acl(
     shell.edit_acl(map_id, edit).await
 }
 
-/// Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes).
+/// Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes). Refused unless
+/// this member may (`may_rename` in the `maps` topic).
 #[tauri::command]
 #[specta::specta]
 pub async fn rename_map(

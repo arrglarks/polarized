@@ -223,11 +223,11 @@ The characters a gated map admits, within its access policy. It is optional and 
 _Avoid_: Character list, allow-list, whitelist, roster
 
 **Owner**:
-The one member of a gated map who chooses its managers. It can also change the ACL and the homes, as a manager can. It starts as the member who created the map and can be handed to a manager.
+The one member of a gated map who chooses its managers. It can also change the ACL and the homes and rename the map, as a manager can. It starts as the member who created the map and can be handed to a manager.
 _Avoid_: Admin, creator (when meaning the current owner), leader
 
 **Manager**:
-A member of a gated map whom the owner allows to change its ACL and its homes. Being a manager grants nothing else: managers edit the rest of the map like any other member.
+A member of a gated map whom the owner allows to change its ACL and its homes and to rename it. Being a manager grants nothing else: managers edit the rest of the map like any other member.
 _Avoid_: Admin, moderator, officer
 
 **Signing key**:

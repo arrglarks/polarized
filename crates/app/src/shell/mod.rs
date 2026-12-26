@@ -809,7 +809,9 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Renames the map `map_id`. Any member can rename a map.
+    /// Renames the map `map_id`. Any member can, except in a map with an
+    /// owner key: there it is refused unless this member is the owner or a
+    /// manager (ADR 0018).
     pub async fn rename_map(&self, map_id: UiMapId, name: String) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let name = MapName::new(name)?;

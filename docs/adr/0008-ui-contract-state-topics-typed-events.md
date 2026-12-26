@@ -82,3 +82,7 @@ Our own characters' systems no longer come from ESI alone. Each has a jump sourc
 `characters` carries each character's `jump_source`, `Log` or `Esi { reason }`, or `null` when there is nothing to say: the character isn't online, or no logs are read. A scan pasted while the jump of its character is held waits for the new system, and the notice event `PasteWaiting { character, system_name }` says so.
 
 The commands are `set_log_reading(on)`, `choose_log_folder`, `use_default_log_folders` and `dismiss_log_notice`. The first two can open the system's dialog for picking a folder, from Rust, and return whether the logs are read now and whether a folder was chosen, as the user can cancel it. A folder without chat logs is refused with an error, and nothing changes.
+
+## Amendment: `maps` says whether this member may rename each map (#511)
+
+In a map with an owner key only the owner and the managers rename the map ([ADR 0018](0018-gated-maps-admit-characters-through-an-acl-signed-by-the-owner-and-managers.md)). So each map in `maps` carries `may_rename`. The Map menu shows the name as a field if it is true, and as text if not. It is in `maps` rather than `active_map_view` because the name is, and because the menu is there before the map has arrived. Every change to a map's signed snapshots already pushes `maps`, so a role that changes shows at once. `rename_map` is refused with `InvalidArgument` when `may_rename` is false.

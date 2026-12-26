@@ -383,6 +383,10 @@ pub struct MapEntry {
     pub refusal: Option<PeerRefusal>,
     /// Whether the map is gated (ADR 0014).
     pub gated: bool,
+    /// Whether this member can rename the map. Any member can, except in a
+    /// map with an owner key: there, only the owner and the managers (ADR
+    /// 0018).
+    pub may_rename: bool,
 }
 
 /// Topic `active_map_peers`: every peer of the active map, by address.
