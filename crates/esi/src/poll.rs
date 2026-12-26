@@ -36,15 +36,19 @@
 //! so often that this never ends costs 12 location + 12 ship + 1 online
 //! requests a minute, at most 50 tokens (750 per 15 minutes, of 1200).
 //!
+//! A failed ship or online status request leaves the location's pace as it is
+//! and is made again later, so it adds nothing to that.
+//!
 //! Early retries (see "Failures") follow a request without an answer. A 5xx
 //! was free. If ESI's answers come too late but still count, every other
 //! request may be a retry, which makes at most 30 requests a minute at the
 //! faster pace: 60 tokens (900 per 15 minutes).
 //!
 //! Failures also count against the error limit, which all characters share.
-//! So after more than 20 unanswered requests in a minute ([`OUTAGE`])
-//! nothing is retried early, and in an outage each character soon fails
-//! once a minute, plus once per logged change.
+//! So after more than 20 unanswered requests in a minute ([`OUTAGE`]) each
+//! further one pauses all polling for its character for a minute, whatever it
+//! asked. In an outage each character soon fails once a minute, plus once per
+//! logged change.
 //!
 //! # Jumps
 //!
@@ -104,25 +108,43 @@
 //!
 //! # Failures
 //!
-//! A failure pauses all polling for the character: for as long as ESI says,
-//! otherwise for [`DEFAULT_RETRY`]. That is a gap, which loses a jump, and
-//! makes ESI look silent about a logged one. So after a server error, a
-//! timeout or a failed connection some requests are retried early:
+//! These pause all polling for the character, which is a gap:
 //!
-//! - the location, after pauses that grow to [`DEFAULT_RETRY`] while it keeps
-//!   failing ([`LOCATION_RETRIES`]). The first retry is on time by the rule
-//!   for gaps, which is as always.
-//! - any request while a logged change is being asked about, after the same
-//!   pauses. The location is then asked for before the online status, so that
-//!   a failure of that can't hold it up. And no pause but ESI's own keeps it
-//!   from being asked in the last 10 s of [`LOGGED_CHANGE_LIMIT`]
-//!   ([`LOGGED_CHANGE_LAST_LOOK`]).
-//! - the ship that settles a docked arrival, once (see "Respawns").
+//! - a 429, or any other failure with a `Retry-After`: for as long as ESI
+//!   says.
+//! - a request that ESI refuses: for [`DEFAULT_RETRY`].
+//! - a location request that gets no answer, which is a server error, a
+//!   timeout or a failed connection. It is retried early, after pauses that
+//!   grow to [`DEFAULT_RETRY`] while it keeps failing ([`LOCATION_RETRIES`]).
+//!   The first retry is on time by the rule for gaps, which is as always.
+//! - any request that gets no answer during an outage (see "ESI's limits"):
+//!   for [`DEFAULT_RETRY`].
+//!
+//! Otherwise a ship or online status request that gets no answer waits
+//! alone, for [`DEFAULT_RETRY`]: the location is still asked for as usual, so
+//! no jump is lost. The character's status says `EsiError` until the request
+//! has been made again.
+//!
+//! - The ship waits as briefly as the location does while a logged change is
+//!   being asked about. The one that settles a docked arrival is asked for at
+//!   once, even if an earlier one failed, and once more soon after (see
+//!   "Respawns"). Until then nothing else is asked.
+//! - A character last known to be online counts as online after one failed
+//!   online status request, but not after a second in a row: it may have
+//!   logged off since. One last known to be offline, or never asked with
+//!   success, doesn't.
+//!
+//! While a logged change is being asked about, the location is asked for
+//! before the online status, so that a slow answer to that can't hold it up.
+//! And no pause but ESI's own keeps the location or the ship from being asked
+//! in the last 10 s of [`LOGGED_CHANGE_LIMIT`] ([`LOGGED_CHANGE_LAST_LOOK`]).
 //!
 //! For a retry to be on time ESI mustn't be waited for too long, so it has
 //! [`FIRST_PATIENCE`] to answer a request that would be retried, and longer
 //! for the retry itself. While it is seen to answer slowly, it has longer at
-//! the first try too.
+//! the first try too. A ship or online status request that hangs is given up
+//! on after [`HURRIED_TIMEOUT`], and no more of them are made in that poll, so
+//! that the next location of every character is on time.
 //!
 //! # Answers
 //!
@@ -195,15 +217,15 @@ const SHIP_RETRY: Duration = Duration::from_millis(2600);
 /// How long after a location request without an answer the location is
 /// asked for again: after the first in a row, the second and so on. Then
 /// [`DEFAULT_RETRY`]. The first leaves the retry on time (see
-/// [`JUMP_GAP_SLACK`]).
+/// [`JUMP_GAP_SLACK`]). The ship waits as long after a logged change.
 const LOCATION_RETRIES: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(8),
     Duration::from_secs(20),
 ];
 /// With more requests than this left unanswered in the last minute, all
-/// characters' together, nothing is retried early: ESI is down, and allows
-/// 100 errors a minute.
+/// characters' together, each more pauses all of its character's requests for
+/// [`DEFAULT_RETRY`]: ESI is down, and allows 100 errors a minute.
 const OUTAGE: usize = 20;
 /// How long ESI has to answer a request that is retried early if it
 /// doesn't: with a second until the next poll that is soon enough for the
@@ -211,7 +233,9 @@ const OUTAGE: usize = 20;
 const FIRST_PATIENCE: Duration = Duration::from_millis(1800);
 /// How long ESI has to answer any other request while some character's
 /// logged change is being asked about, so that one that hangs doesn't take
-/// up the last 10 s of [`LOGGED_CHANGE_LIMIT`].
+/// up the last 10 s of [`LOGGED_CHANGE_LIMIT`]. And how long it has, at any
+/// time, to say what an online character flies or whether it still is
+/// online, so that the next location is on time (see [`JUMP_GAP_SLACK`]).
 const HURRIED_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long ESI has to answer any other request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -354,7 +378,7 @@ struct Health {
     /// The error limit is (nearly) used up: nothing is asked before this.
     paused_until: Option<SystemTime>,
     /// When the requests of the last minute were made that got no answer
-    /// ([`Failure::NoAnswer`] and the like).
+    /// ([`Failure::NoAnswer`]).
     unanswered: Vec<SystemTime>,
     /// Its last answer took longer than [`FIRST_PATIENCE`].
     slow: bool,
@@ -363,16 +387,20 @@ struct Health {
 }
 
 impl Health {
-    /// Notes a request made at `now` that got no answer. Returns whether
-    /// another may be made early: not during an outage.
-    fn went_unanswered(&mut self, now: SystemTime) -> bool {
+    /// Notes a request made at `now` that got no answer.
+    fn went_unanswered(&mut self, now: SystemTime) {
         self.unanswered.retain(|at| now < *at + DEFAULT_RETRY);
         self.unanswered.push(now);
-        self.unanswered.len() <= OUTAGE
+    }
+
+    /// Whether ESI was down when a request last went unanswered.
+    fn is_outage(&self) -> bool {
+        self.unanswered.len() > OUTAGE
     }
 }
 
-/// After a failure, a character is left alone for a while.
+/// After a failure, a character or one of its requests is left alone for a
+/// while.
 #[derive(Clone, Copy)]
 struct Pause {
     since: SystemTime,
@@ -383,7 +411,7 @@ struct Pause {
 
 impl Pause {
     /// Whether it is over at `now`. One that ESI didn't ask for makes way
-    /// for a [last look](Track::last_look).
+    /// for a [last look](Cached::last_look).
     fn is_over(&self, now: SystemTime, last_look: Option<SystemTime>) -> bool {
         let last_look = last_look.filter(|at| !self.told && self.since < *at);
         now >= last_look.map_or(self.until, |at| at.min(self.until))
@@ -394,8 +422,6 @@ impl Pause {
 struct Track {
     online: Cached<Online>,
     location: Cached<Location>,
-    /// When the location was last asked for, answered or not.
-    location_asked: Option<SystemTime>,
     ship: Cached<Ship>,
     /// The ship has been asked since the location last changed system.
     ship_is_current: bool,
@@ -403,10 +429,9 @@ struct Track {
     /// asked after it, to tell whether it was a respawn, and the time by
     /// which that answer must be asked for it to count.
     unsettled: Option<(Jump, SystemTime)>,
-    /// After a 429 or a failure, this character waits.
+    /// Nothing is asked about the character: ESI said so or refused a
+    /// request, the location got no answer, or there is an outage.
     pause: Option<Pause>,
-    /// How many polls in a row have failed for want of an answer.
-    failures: usize,
 }
 
 struct Cached<T> {
@@ -414,6 +439,13 @@ struct Cached<T> {
     etag: Option<String>,
     expires: Option<SystemTime>,
     fetched: Option<SystemTime>,
+    /// When it was last asked, answered or not.
+    asked: Option<SystemTime>,
+    /// How many times in a row it got no answer.
+    failures: usize,
+    /// After one of those only this waits. Never set for the location, whose
+    /// failure pauses the whole character.
+    pause: Option<Pause>,
 }
 
 impl<T> Default for Cached<T> {
@@ -423,15 +455,82 @@ impl<T> Default for Cached<T> {
             etag: None,
             expires: None,
             fetched: None,
+            asked: None,
+            failures: 0,
+            pause: None,
         }
     }
 }
 
 impl<T> Cached<T> {
-    /// Whether it may be asked again at `now`: its cache has expired and at
-    /// least `interval` has passed since it was last asked.
+    /// Whether it may be asked again at `now`: it isn't paused, its cache has
+    /// expired and at least `interval` has passed since it was last answered.
     fn due(&self, now: SystemTime, interval: Duration) -> bool {
-        self.expires.is_none_or(|e| now >= e) && self.fetched.is_none_or(|f| now >= f + interval)
+        self.waits_until(now).is_none()
+            && self.expires.is_none_or(|e| now >= e)
+            && self.fetched.is_none_or(|f| now >= f + interval)
+    }
+
+    /// When its own pause ends, if that is after `now`.
+    fn waits_until(&self, now: SystemTime) -> Option<SystemTime> {
+        self.pause.map(|p| p.until).filter(|until| now < *until)
+    }
+
+    /// Has it wait for `wait`, unless `asked`, its request at `now`, went
+    /// otherwise than without an answer, or ESI is down: that concerns the
+    /// whole character.
+    fn wait_alone(
+        &mut self,
+        asked: Result<bool, Failure>,
+        now: SystemTime,
+        wait: Duration,
+        health: &Health,
+    ) -> Result<bool, Failure> {
+        match asked {
+            Err(Failure::NoAnswer) if !health.is_outage() => {
+                self.pause(now, wait);
+                Ok(false)
+            }
+            asked => asked,
+        }
+    }
+
+    fn pause(&mut self, since: SystemTime, wait: Duration) {
+        self.pause = Some(Pause {
+            since,
+            until: since + wait,
+            told: false,
+        });
+    }
+
+    /// How long to wait after a request without an answer, if it is retried
+    /// early.
+    fn early_retry(&self) -> Duration {
+        let nth = self.failures.saturating_sub(1);
+        LOCATION_RETRIES
+            .get(nth)
+            .map_or(DEFAULT_RETRY, |wait| *wait)
+    }
+
+    /// When it must be asked whatever failed before, so that ESI isn't taken
+    /// for silent about `change`. `None` once it has been.
+    fn last_look(&self, change: LoggedChange) -> Option<SystemTime> {
+        let from = change.at + LOGGED_CHANGE_LAST_LOOK;
+        if self.asked.is_some_and(|asked| asked >= from) {
+            return None;
+        }
+        Some(self.expires.map_or(from, |e| e.max(from)))
+    }
+
+    /// Ends its own pause at `now` if the [last look](Self::last_look) is due.
+    /// If that fails, it is retried like a first time.
+    fn take_last_look(&mut self, now: SystemTime, change: LoggedChange) {
+        let last_look = self.last_look(change);
+        if self.waits_until(now).is_some() && self.pause.is_some_and(|p| p.is_over(now, last_look))
+        {
+            self.pause = None;
+            self.failures = 0;
+        }
     }
 
     /// Whether, at `now`, it was last asked on time: no more than
@@ -481,13 +580,9 @@ enum Failure {
     /// `Retry-After`.
     ToldToWait(Duration),
     /// A server error, or no usable answer at all, and no word on how long
-    /// to wait.
+    /// to wait. Ends the poll only for the location or during an outage (see
+    /// [`Cached::wait_alone`]).
     NoAnswer,
-    /// [`NoAnswer`](Self::NoAnswer) to where the character is.
-    NoLocation,
-    /// [`NoAnswer`](Self::NoAnswer) to what the character flies, with time
-    /// to ask once more and settle a docked arrival.
-    NoShip,
     /// ESI refused the request: try this character again later.
     Refused,
 }
@@ -559,16 +654,20 @@ impl Poller {
                 (CharacterStatus::TokenExpired, _) => continue,
                 (_, Some(pause)) => {
                     let logged = self.logged_change(id, now);
-                    if !pause.is_over(now, logged.and_then(|c| track.last_look(c))) {
+                    if !pause.is_over(now, logged.and_then(|c| track.location.last_look(c))) {
                         continue;
                     }
                     if now < pause.until {
                         // A look before its time gets a retry of its own.
-                        track.failures = 0;
+                        track.location.failures = 0;
                     }
                 }
-                // No access token could be had.
-                (CharacterStatus::EsiError { retry_at }, None) if retry_at > millis(now) => {
+                // No access token could be had, unless it is the status of a
+                // request that waits alone.
+                (CharacterStatus::EsiError { retry_at }, None)
+                    if retry_at > millis(now)
+                        && track.retry_at(now).map(millis) != Some(retry_at) =>
+                {
                     continue;
                 }
                 _ => {}
@@ -579,17 +678,19 @@ impl Poller {
                 .await;
             let status = match result {
                 Ok(()) => {
-                    track.failures = 0;
                     let presence = track.presence();
+                    let online = presence.online;
                     let mut all = self.lock_presence();
-                    if all.get(&id) != Some(&presence) {
-                        all.insert(id, presence.clone());
+                    if track.online.value.is_some() && all.get(&id) != Some(&presence) {
+                        all.insert(id, presence);
                         polled.changed = true;
                     }
-                    if presence.online {
-                        CharacterStatus::Ok
-                    } else {
-                        CharacterStatus::Offline
+                    match track.retry_at(now) {
+                        Some(retry_at) => CharacterStatus::EsiError {
+                            retry_at: millis(retry_at),
+                        },
+                        None if online => CharacterStatus::Ok,
+                        None => CharacterStatus::Offline,
                     }
                 }
                 Err(Failure::Token) => {
@@ -598,17 +699,12 @@ impl Poller {
                 }
                 Err(Failure::ToldToWait(wait)) => track.pause(now, wait, true),
                 Err(Failure::Refused) => track.pause(now, DEFAULT_RETRY, false),
-                Err(failure @ (Failure::NoAnswer | Failure::NoLocation | Failure::NoShip)) => {
-                    let may_retry = health.went_unanswered(now);
-                    let location_waits = matches!(failure, Failure::NoLocation)
-                        || self.logged_change(id, now).is_some();
-                    let wait = match failure {
-                        Failure::NoShip => SHIP_RETRY,
-                        _ if may_retry && location_waits => (LOCATION_RETRIES.get(track.failures))
-                            .map_or(DEFAULT_RETRY, |wait| *wait),
-                        _ => DEFAULT_RETRY,
+                Err(Failure::NoAnswer) => {
+                    let wait = if health.is_outage() {
+                        DEFAULT_RETRY
+                    } else {
+                        track.location.early_retry()
                     };
-                    track.failures += 1;
                     track.pause(now, wait, false)
                 }
                 Err(Failure::ErrorLimited(wait)) => {
@@ -646,11 +742,16 @@ impl Poller {
         health: &mut Health,
         polled: &mut Polled,
     ) -> Result<(), Failure> {
-        let online_due = track.online.due(now, ONLINE_INTERVAL);
-        let is_online = |track: &Track| track.online.value.as_ref().is_some_and(|o| o.online);
+        if track.awaits_ship(now) {
+            return Ok(());
+        }
+        // One request that hangs is enough for a poll: what doesn't decide
+        // whether the location can be asked is left for the next.
+        let online_due =
+            track.online.due(now, ONLINE_INTERVAL) && !(track.is_online() && health.timed_out);
         // ESI may say "offline" for a minute after the character logged in.
         let logged = self.logged_change(id, now);
-        if !online_due && !is_online(track) && logged.is_none() {
+        if !online_due && !track.is_online() && logged.is_none() {
             return Ok(());
         }
         let token = characters
@@ -663,20 +764,25 @@ impl Poller {
             token: token.secret(),
             now,
             health,
-            first_try: track.failures == 0,
             pace: logged.is_some(),
             hurry: self.lock_logged().values().any(|c| c.is_recent(now)),
             answers: &mut polled.answers,
         };
+        if track.is_online() || logged.is_some() {
+            // First, as the ship mustn't be read late.
+            polled.jumps.extend(track.settle(&mut ask).await?);
+            if track.awaits_ship(now) {
+                return Ok(());
+            }
+        }
         // After a logged change the online status has to wait: without it
         // the location can still be asked for.
         if online_due && logged.is_none() {
             track.ask_online(&mut ask).await?;
         }
-        if !is_online(track) && logged.is_none() {
+        if !track.is_online() && logged.is_none() {
             return Ok(());
         }
-        polled.jumps.extend(track.settle(&mut ask).await?);
         let docked = track.location.value.as_ref().is_some_and(Location::docked);
         let interval = if docked {
             DOCKED_LOCATION_INTERVAL
@@ -709,18 +815,28 @@ impl Poller {
                     seen_at: now,
                 };
                 if after.docked() && can_respawn_in(SystemId(after.solar_system_id)) {
+                    // The arrival needs the ship now, whatever failed before.
+                    track.ship.pause = None;
                     let askable = track.ship.expires.map_or(now, |e| e.max(now));
                     track.unsettled = Some((jump, askable + JUMP_GAP_SLACK));
                     polled.jumps.extend(track.settle(&mut ask).await?);
+                    if track.awaits_ship(now) {
+                        return Ok(());
+                    }
                 } else {
                     polled.jumps.push(jump);
                 }
             }
         }
+        if let Some(change) = logged {
+            track.ship.take_last_look(now, change);
+        }
         let pace = logged.map_or(SHIP_INTERVAL, |_| LOGGED_CHANGE_SHIP_INTERVAL);
-        if track.ship.due(now, pace) {
-            let timeout = ask.patience(ask.pace);
-            track.ask_ship(&mut ask, timeout).await?;
+        if track.ship.due(now, pace) && !ask.health.timed_out {
+            let timeout = ask.brief_patience(ask.pace, track.ship.failures);
+            let asked = track.ask_ship(&mut ask, timeout).await;
+            let wait = track.ship_retry(ask.pace);
+            track.ship.wait_alone(asked, now, wait, ask.health)?;
         }
         if let Some(change) = logged
             && change.is_named(&track.location)
@@ -765,21 +881,47 @@ impl Track {
         }
     }
 
-    /// When the location must be asked for whatever failed before, so that
-    /// ESI isn't taken for silent about `change`. `None` once it has been.
-    fn last_look(&self, change: LoggedChange) -> Option<SystemTime> {
-        let from = change.at + LOGGED_CHANGE_LAST_LOOK;
-        if self.location_asked.is_some_and(|asked| asked >= from) {
-            return None;
-        }
-        Some(self.location.expires.map_or(from, |e| e.max(from)))
+    /// When the first of the requests that wait alone is made again, if that
+    /// is after `now`. The ship is only asked for while the character is
+    /// online.
+    fn retry_at(&self, now: SystemTime) -> Option<SystemTime> {
+        let ship = self.ship.waits_until(now).filter(|_| self.is_online());
+        self.online.waits_until(now).into_iter().chain(ship).min()
     }
 
-    /// Asks whether the character is online. Returns whether it asked, as
-    /// [`Ask::fetch`] does.
+    /// Whether the character counts as online: ESI last said so, and at most
+    /// one request since got no answer. After a second it may have logged off
+    /// minutes ago.
+    fn is_online(&self) -> bool {
+        self.online.failures < 2 && self.online.value.as_ref().is_some_and(|o| o.online)
+    }
+
+    /// Whether at `now` a docked arrival waits for the ship to be retried.
+    /// Nothing else is asked until then: it could hold the retry up, and a
+    /// location might show the next jump before this one is settled.
+    fn awaits_ship(&self, now: SystemTime) -> bool {
+        self.unsettled.is_some() && self.ship.waits_until(now).is_some()
+    }
+
+    /// How long the ship waits after a request without an answer.
+    fn ship_retry(&self, pace: bool) -> Duration {
+        if pace {
+            self.ship.early_retry()
+        } else {
+            DEFAULT_RETRY
+        }
+    }
+
+    /// Asks whether the character is online. If it gets no answer only that
+    /// waits.
     async fn ask_online(&mut self, ask: &mut Ask<'_>) -> Result<bool, Failure> {
-        let timeout = ask.patience(ask.pace);
-        ask.fetch("online", &mut self.online, timeout).await
+        let timeout = if self.is_online() {
+            ask.brief_patience(false, self.online.failures)
+        } else {
+            ask.patience(false, self.online.failures)
+        };
+        let asked = ask.fetch("online", &mut self.online, timeout).await;
+        (self.online).wait_alone(asked, ask.now, DEFAULT_RETRY, ask.health)
     }
 
     /// Asks for the location and reports the answer. Returns whether it
@@ -787,13 +929,8 @@ impl Track {
     async fn ask_location(&mut self, ask: &mut Ask<'_>) -> Result<bool, Failure> {
         let system = |t: &Self| t.location.value.as_ref().map(|l| l.solar_system_id);
         let before = system(self);
-        let timeout = ask.patience(true);
-        self.location_asked = Some(ask.now);
-        let asked = ask.fetch("location", &mut self.location, timeout).await;
-        let asked = asked.map_err(|failure| match failure {
-            Failure::NoAnswer => Failure::NoLocation,
-            failure => failure,
-        })?;
+        let timeout = ask.patience(true, self.location.failures);
+        let asked = ask.fetch("location", &mut self.location, timeout).await?;
         if asked {
             self.ship_is_current &= system(self) == before;
             ask.answers.extend(self.answer(ask.id));
@@ -852,14 +989,18 @@ impl Track {
         let timeout = if can_retry {
             FIRST_PATIENCE
         } else {
-            ask.patience(false)
+            ask.patience(false, self.ship.failures)
         };
         let asked = self.ask_ship(ask, timeout).await;
-        let asked = asked.map_err(|failure| match failure {
-            Failure::NoAnswer if can_retry => Failure::NoShip,
-            failure => failure,
-        })?;
-        if !asked {
+        if let Err(Failure::NoAnswer) = asked {
+            if can_retry {
+                self.ship.pause(ask.now, SHIP_RETRY);
+                return Ok(None);
+            }
+            self.unsettled = None;
+        }
+        let wait = self.ship_retry(ask.pace);
+        if !self.ship.wait_alone(asked, ask.now, wait, ask.health)? {
             return Ok(None);
         }
         self.unsettled = None;
@@ -891,10 +1032,8 @@ struct Ask<'a> {
     token: &'a str,
     now: SystemTime,
     health: &'a mut Health,
-    /// The last poll of the character didn't fail for want of an answer.
-    first_try: bool,
-    /// The character's log named a new system, so whatever fails is retried
-    /// early.
+    /// The character's log named a new system, so the ship is retried early
+    /// too.
     pace: bool,
     /// Some character's log did.
     hurry: bool,
@@ -903,14 +1042,14 @@ struct Ask<'a> {
 }
 
 impl Ask<'_> {
-    /// How long ESI has to answer the next request, which is `retried`
-    /// early or not.
+    /// How long ESI has to answer the next request, which got no answer the
+    /// last `failures` times and is `retried` early or not.
     ///
     /// An ESI that is slow gets its time at the first try too, or half of
     /// all requests would fail. But once one has timed out, the other
     /// characters don't wait as long again.
-    fn patience(&self, retried: bool) -> Duration {
-        let first = self.first_try && !self.health.slow;
+    fn patience(&self, retried: bool, failures: usize) -> Duration {
+        let first = failures == 0 && !self.health.slow;
         if retried && (first || self.health.timed_out) {
             FIRST_PATIENCE
         } else if self.hurry {
@@ -918,6 +1057,12 @@ impl Ask<'_> {
         } else {
             REQUEST_TIMEOUT
         }
+    }
+
+    /// As [`patience`](Self::patience), for a request that mustn't hold up
+    /// the next one for the location: that would leave a gap in polling.
+    fn brief_patience(&self, retried: bool, failures: usize) -> Duration {
+        self.patience(retried, failures).min(HURRIED_TIMEOUT)
     }
 
     /// Asks `/characters/{id}/{route}` and updates `cached`. Returns
@@ -932,6 +1077,29 @@ impl Ask<'_> {
             // Few errors left: ask again once the window resets.
             return Ok(false);
         }
+        cached.asked = Some(self.now);
+        let asked = self.request(route, cached, timeout).await;
+        match asked {
+            Ok(()) => {
+                cached.failures = 0;
+                cached.pause = None;
+            }
+            Err(Failure::NoAnswer) => {
+                cached.failures += 1;
+                self.health.went_unanswered(self.now);
+            }
+            Err(_) => {}
+        }
+        asked.map(|()| true)
+    }
+
+    /// The request of [`fetch`](Self::fetch).
+    async fn request<T: DeserializeOwned>(
+        &mut self,
+        route: &str,
+        cached: &mut Cached<T>,
+        timeout: Duration,
+    ) -> Result<(), Failure> {
         let url = self
             .poller
             .config
@@ -982,7 +1150,7 @@ impl Ask<'_> {
         self.health.slow = asked.elapsed() > FIRST_PATIENCE;
         cached.fetched = Some(self.now);
         cached.expires = cache_time(&headers).map(|t| self.now + t);
-        Ok(true)
+        Ok(())
     }
 
     fn no_answer(&mut self, e: &reqwest::Error) -> Failure {
