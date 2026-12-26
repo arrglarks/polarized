@@ -103,11 +103,10 @@ impl<S: Sink> Shared<S> {
             _ => return,
         };
         // Stored first: it never shows twice, even if Polarized is killed.
-        // Unless the user has chosen anew meanwhile.
-        let chosen = folder.clone();
+        // The user may choose anew meanwhile.
         let stored = (self.installation)
             .update_settings(move |s| {
-                if s.eve_logs_folder == Some(chosen) {
+                if s.eve_logs_folder == Some(folder) {
                     s.log_folder_trouble_told = unreadable;
                 }
             })
@@ -119,10 +118,8 @@ impl<S: Sink> Shared<S> {
             model.log_notices.folder = None;
             return;
         }
-        let settings = self.installation.settings();
-        if settings.eve_logs_folder == Some(folder)
-            && settings.log_folder_trouble_told == unreadable
-        {
+        let has_started_over = model.log_notices.folder.is_none();
+        if !has_started_over {
             model.log_notices.unreadable = unreadable;
             self.push_eve_logs(&mut model);
         }

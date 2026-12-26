@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EveLogs } from "./bindings";
-import { logStatusText, permissionText } from "./eveLogs";
+import { logNoticeText, logStatusText, permissionText } from "./eveLogs";
 
 /** N1 of #541. */
 describe("what Settings says about EVE's logs", () => {
@@ -29,6 +29,7 @@ describe("what Settings says about EVE's logs", () => {
       status: { kind: "CantRead", path: "/Users/arr/Documents/EVE/logs" },
       folder_chosen: true,
       on_a_mac: true,
+      notice: null,
     };
     expect(permissionText(logs)).toBe(
       "Check that Polarized may read it: System Settings > Privacy & Security > Files and Folders.",
@@ -36,5 +37,20 @@ describe("what Settings says about EVE's logs", () => {
     expect(permissionText({ ...logs, on_a_mac: false })).toBeNull();
     expect(permissionText({ ...logs, status: { kind: "Looking" } })).toBeNull();
     expect(permissionText({ ...logs, read: false, status: null })).toBeNull();
+  });
+});
+
+/** N4 of #541. */
+describe("the notices about EVE's logs", () => {
+  it("name the folder that can't be read, and what happens then", () => {
+    expect(logNoticeText({ kind: "CantRead", path: "/mnt/games/EVE/logs" })).toBe(
+      "Can't read EVE's logs in /mnt/games/EVE/logs. Jumps come from EVE's servers.",
+    );
+  });
+
+  it("tell a Mac user what reading the logs is good for", () => {
+    expect(logNoticeText({ kind: "MacHint" })).toBe(
+      "Polarized can map jumps within a second by reading EVE's logs.",
+    );
   });
 });

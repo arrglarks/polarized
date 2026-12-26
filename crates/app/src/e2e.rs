@@ -22,6 +22,8 @@
 //!   Without it the feed is at a closed local port.
 //! - `--e2e-eve-logs <dir>`: the user's Documents folder, as on Linux: EVE's
 //!   logs are in `EVE/logs` in it. Without it they are looked for nowhere.
+//! - `--e2e-log-notice-after <secs>`: a chosen logs folder is told about once
+//!   it has been unreadable for `<secs>` seconds, instead of 10.
 //! - `--e2e-folder-picker <file>`: asked for a folder, the user picks the one
 //!   whose path is in `<file>` at that moment, without a dialog, or cancels if
 //!   there is none. Without it they always cancel.
@@ -74,6 +76,15 @@ fn url_after(option: &str, value: Option<String>) -> url::Url {
     url::Url::parse(&value).unwrap_or_else(|e| panic!("{option} {value:?}: {e}"))
 }
 
+/// The number of seconds given to `option`.
+fn seconds_after(option: &str, value: Option<String>) -> Duration {
+    let value = value.unwrap_or_default();
+    let secs = value.parse().ok().filter(|&secs: &u64| secs > 0);
+    Duration::from_secs(
+        secs.unwrap_or_else(|| panic!("{option} {value:?}: not a number of seconds")),
+    )
+}
+
 /// Picks the folder whose path is in this file.
 struct PresetPicker(Option<PathBuf>);
 
@@ -96,6 +107,7 @@ pub struct Overrides {
     pub zkillboard: Option<url::Url>,
     pub eve_logs: Option<PathBuf>,
     pub folder_picker: Option<PathBuf>,
+    pub log_notice_after: Option<Duration>,
     pub alerts: bool,
 }
 
@@ -120,16 +132,10 @@ impl Overrides {
                 }
                 "--e2e-alerts" => overrides.alerts = true,
                 "--e2e-recheck-after" => {
-                    let value = args.next().unwrap_or_default();
-                    let secs: u64 =
-                        value
-                            .parse()
-                            .ok()
-                            .filter(|&secs| secs > 0)
-                            .unwrap_or_else(|| {
-                                panic!("--e2e-recheck-after {value:?}: not a number of seconds")
-                            });
-                    overrides.recheck_after = Some(Duration::from_secs(secs));
+                    overrides.recheck_after = Some(seconds_after(&arg, args.next()));
+                }
+                "--e2e-log-notice-after" => {
+                    overrides.log_notice_after = Some(seconds_after(&arg, args.next()));
                 }
                 _ => {}
             }
@@ -188,6 +194,13 @@ impl Overrides {
     /// What picks a folder for the user: never a dialog.
     pub fn folder_picker(&self) -> Arc<dyn FolderPicker> {
         Arc::new(PresetPicker(self.folder_picker.clone()))
+    }
+
+    /// How long a chosen logs folder is unreadable before that is told: as
+    /// asked, else as in production.
+    pub fn log_notice_after(&self) -> Duration {
+        self.log_notice_after
+            .unwrap_or(crate::shell::LOG_NOTICE_AFTER)
     }
 
     /// The local test network, if one was given, with Tor shown as ready.
