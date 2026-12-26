@@ -122,6 +122,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::remove_home,
             commands::pin_system,
             commands::unpin_system,
+            commands::remove_system,
             commands::set_label,
             commands::set_notes,
             commands::connect,

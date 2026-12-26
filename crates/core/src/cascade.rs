@@ -721,6 +721,22 @@ pub fn is_shown(state: &MapState, c: &Connection) -> bool {
     c.removed_at.is_none() && !removed(c.id.low()) && !removed(c.id.high())
 }
 
+/// Whether `system` stands alone on the map: it isn't removed, a home or
+/// pinned, and no connection at it is shown. Such a system can be removed by
+/// itself (#582): nothing else takes it off the view.
+pub fn stands_alone(state: &MapState, system: SystemId) -> bool {
+    let home = state.homes.as_ref().is_some_and(|h| h.contains(system));
+    !home
+        && state
+            .systems
+            .get(&system)
+            .is_some_and(|s| s.removed_at.is_none() && !s.pinned)
+        && !state
+            .connections
+            .values()
+            .any(|c| (c.id.low() == system || c.id.high() == system) && is_shown(state, c))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Walk {
     /// Over open connections only.

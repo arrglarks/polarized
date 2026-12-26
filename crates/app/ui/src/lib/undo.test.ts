@@ -40,6 +40,10 @@ describe("undoText", () => {
     );
   });
 
+  test("a system removed by itself is named", () => {
+    expect(undoText({ kind: "RemovedSystem", system: "Jita" })).toBe("Removed Jita");
+  });
+
   test("an Unpin that took the system off the view names it", () => {
     expect(undoText({ kind: "Unpinned", system: "Jita" })).toBe("Unpinned Jita");
   });

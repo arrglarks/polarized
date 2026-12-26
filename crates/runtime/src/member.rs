@@ -12,7 +12,7 @@ use polarized_core::{
     Removal, Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup,
     SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses,
     SystemId, TargetClass, Timestamp, Unpinned, cascade_removal, merge, missing_cascade,
-    parse_scan, should_map_jump, signature_cascade,
+    parse_scan, should_map_jump, signature_cascade, stands_alone,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, KillNews, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES,
@@ -1161,6 +1161,33 @@ impl Member {
     /// has started a new epoch.
     pub async fn undo_unpin(&self, unpinned: Unpinned) -> Result<(), MemberError> {
         self.edit(move |doc| doc.undo_unpin(&unpinned)).await
+    }
+
+    /// Removes `system`, which must be on the map, by itself: it is marked
+    /// removed and keeps its signatures, as in a cascade removal (ADR 0011).
+    /// `None`, writing nothing, unless it [`stands_alone`] on the map as it
+    /// is when the edit runs, so a connection a peer added is never hidden.
+    /// Returns what was written, for [`Member::undo_removal`].
+    pub async fn remove_system(
+        &self,
+        system: SystemId,
+        at: Timestamp,
+    ) -> Result<Option<Removed>, MemberError> {
+        self.edit(move |doc| {
+            let state = read(doc)?;
+            if !state.systems.contains_key(&system) {
+                return Err(EditError::UnknownSystem(system));
+            }
+            if !stands_alone(&state, system) {
+                return Ok(None);
+            }
+            let removal = Removal {
+                systems: BTreeSet::from([system]),
+                ..Removal::default()
+            };
+            doc.remove(&removal, at).map(Some)
+        })
+        .await
     }
 
     /// Sets the label of a system on the map, leaving its notes and pin.

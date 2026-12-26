@@ -41,7 +41,7 @@ pub use cascade::{
     AddedConnection, AddedFrom, AddedSystem, Cascade, CascadeError, Mark, Marked, MissingCascade,
     PasteScope, Removal, Removed, ReplacedEol, cascade_removal, cascade_removal_from, claimed_by,
     conflict_cascade, conflict_losers, founded_on, is_shown, missing_cascade, reached_from_homes,
-    repoint_cascade, retirement_cascade, signature_cascade, sparing_signatures,
+    repoint_cascade, retirement_cascade, signature_cascade, sparing_signatures, stands_alone,
 };
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,

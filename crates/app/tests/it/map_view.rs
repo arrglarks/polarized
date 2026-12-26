@@ -298,6 +298,7 @@ async fn every_edit_naming_a_system_static_data_doesnt_know_is_refused_alike() {
         ("remove_home", shell.remove_home(id.clone(), bad).await),
         ("pin_system", shell.pin_system(id.clone(), bad).await),
         ("unpin_system", shell.unpin_system(id.clone(), bad).await),
+        ("remove_system", shell.remove_system(id.clone(), bad).await),
         ("set_label", shell.set_label(id.clone(), bad, None).await),
         ("set_notes", shell.set_notes(id.clone(), bad, None).await),
         ("connect", shell.connect(id.clone(), JITA, bad).await),
