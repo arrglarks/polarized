@@ -118,7 +118,9 @@ struct FakeState {
 }
 
 impl FakeFiles {
-    /// Makes every read of `path`, a file or a folder, fail.
+    /// Makes every read of `path`, a file or a folder, fail. The error says
+    /// more than a real one: the path, with a character's ID in it, and what
+    /// is in the file. So a test can tell whether it gets out (V1 of #541).
     pub fn lock(&self, path: &Path) {
         self.state().locked.insert(path.into());
     }
@@ -167,7 +169,12 @@ impl FakeFiles {
             .wait_while(self.state(), |state| state.hanging.contains(path))
             .expect("no test panics while holding it");
         if state.locked.contains(path) {
-            return Err(io::Error::other("the client has it locked"));
+            let content = fs::read(path).unwrap_or_default();
+            let units: Vec<_> = (content.as_chunks().0.iter())
+                .map(|unit| u16::from_le_bytes(*unit))
+                .collect();
+            let content = String::from_utf16_lossy(&units);
+            return Err(io::Error::other(format!("{path:?} is locked: {content}")));
         }
         Ok(())
     }

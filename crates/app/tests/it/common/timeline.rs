@@ -79,11 +79,16 @@ impl Timeline {
             ..options
         };
         let login = sso_login(&self.sso, self.keychain.clone());
-        let data = self.dir.path().join("data");
+        let data = self.data();
         released(&data).await;
         Shell::open_with(data, Recorder::default(), login, options)
             .await
             .unwrap()
+    }
+
+    /// The installation's data directory.
+    pub fn data(&self) -> PathBuf {
+        self.dir.path().join("data")
     }
 
     /// EVE's `logs` folder, which has no chat log at first.
@@ -143,6 +148,12 @@ impl Timeline {
     /// The character's log names `system` now.
     pub fn log(&self, id: u64, system: &str) {
         self.logs.borrow()[&id].arrive(self.now(), system);
+    }
+
+    /// `sender`, a player or the client, writes `text` in the character's
+    /// Local now.
+    pub fn say(&self, id: u64, sender: &str, text: &str) {
+        self.logs.borrow()[&id].line(self.now(), sender, text);
     }
 
     /// The file the character's client writes to.
