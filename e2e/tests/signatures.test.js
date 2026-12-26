@@ -58,6 +58,15 @@ function rowFields(browser, sig) {
   }, sig);
 }
 
+/** Waits until no offer to remove signatures matches `selector` (asking the
+ * page, as `waitForCardGone` does: #580). */
+async function waitForOfferGone(browser, selector = ".offer", timeout = 10000) {
+  await browser.waitUntil(
+    () => browser.execute((selector) => document.querySelector(selector) === null, selector),
+    { timeout, timeoutMsg: `${selector} never went` },
+  );
+}
+
 /** Picks `name` in the kind picker in `scope`, a row or the Add box. */
 async function pickKind(scope, name) {
   await (await scope.$(".kind-toggle")).click();
@@ -104,7 +113,7 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
   await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123", {
     timeoutMsg: "DEF-456 was never removed",
   });
-  await offer.waitForExist({ reverse: true });
+  await waitForOfferGone(browser);
   // Nothing it took was claimed: deleted at once, with an undo (#338).
   const toast = await browser.$(".toast");
   await waitForText(browser, toast, /Deleted signature DEF-456/);
@@ -174,7 +183,7 @@ appTest("an offer to remove signatures is dismissed or times out, changing nothi
   }
   /** Waits for `selector`'s offer to go, and checks that nothing else did. */
   async function gone(selector, timeout = 10000) {
-    await (await browser.$(selector)).waitForExist({ reverse: true, timeout });
+    await waitForOfferGone(browser, selector, timeout);
     assert.deepEqual(await listed(browser), ["DEF-456", "ABC-123"], "a signature went too");
     assert.deepEqual(await struck(browser), [], "a row is still struck through");
     assert.equal(await browser.$(".toast").isExisting(), false, "dismissing an offer has an undo");
@@ -207,7 +216,7 @@ appTest("an offer to remove signatures is dismissed or times out, changing nothi
   await gone(jita);
   await waitForFocus(browser, `${AMARR}: Dismiss the offer for Amarr`);
   await browser.keys("Escape");
-  await (await browser.$(amarr)).waitForExist({ reverse: true });
+  await waitForOfferGone(browser, amarr);
   await waitForFocus(browser, "canvas");
 
   // A later scan without it offers again. While the window is out of focus
@@ -286,7 +295,7 @@ appTest("the offer's removal question opens in the popup and holds it", "removal
   await ask();
   await focusOn(browser, ".offer .dismiss");
   await browser.keys("Enter");
-  await offer.waitForExist({ reverse: true });
+  await waitForOfferGone(browser);
   await waitForFocus(browser, "canvas");
   await browser.waitUntil(async () => !(await removing()), {
     timeoutMsg: "the preview outlived its question",
@@ -301,7 +310,7 @@ appTest("the offer's removal question opens in the popup and holds it", "removal
   await waitForFocus(browser, `${JITA}: Remove`);
   await browser.keys("Enter");
   await waitForCardGone(browser, J164417);
-  await offer.waitForExist({ reverse: true });
+  await waitForOfferGone(browser);
   await waitForFocus(browser, "canvas");
   assert.deepEqual(await listed(browser), ["ABC-123"]);
   await waitForText(browser, await browser.$(".toast"), /Removed 1 system/);
