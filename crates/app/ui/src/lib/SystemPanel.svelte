@@ -46,6 +46,12 @@
     () => homeToggle,
     () => pinToggle,
   );
+  let removeButton = $state<HTMLButtonElement>();
+  keepFocusWhenHidden(
+    () => card.can_remove,
+    () => removeButton,
+    () => pinToggle,
+  );
 
   let labelEditing = $state(false);
   let notesEditing = $state(false);
@@ -65,11 +71,12 @@
   }
 
   /**
-   * Runs a home or pin toggle. Its button stays, relabelled, so focus stays
-   * on it; but Remove home or Unpin can take the system off the view and
-   * close the panel, and then focus goes to the canvas (rule 21).
+   * Runs a home or pin toggle, or Remove system. A toggle's button stays,
+   * relabelled, so focus stays on it; but Remove home, Unpin or Remove
+   * system can take the system off the view and close the panel, and then
+   * focus goes to the canvas (rule 21).
    */
-  async function toggle(edit: () => Promise<unknown>) {
+  async function act(edit: () => Promise<unknown>) {
     fallback.leaving(panel, { openerContainer: canvas() });
     if (!(await run(edit))) fallback.cancel();
   }
@@ -104,7 +111,7 @@
       <button
         bind:this={homeToggle}
         onclick={() =>
-          toggle(() =>
+          act(() =>
             card.home
               ? commands.removeHome(mapId, card.id)
               : commands.addHome(mapId, card.id),
@@ -116,7 +123,7 @@
     <button
       bind:this={pinToggle}
       onclick={() =>
-        toggle(() =>
+        act(() =>
           card.pinned
             ? commands.unpinSystem(mapId, card.id)
             : commands.pinSystem(mapId, card.id),
@@ -124,6 +131,16 @@
     >
       {card.pinned ? "Unpin" : "Pin"}
     </button>
+    <!-- Only for a system nothing else keeps on the map (#582). -->
+    {#if card.can_remove}
+      <button
+        class="danger"
+        bind:this={removeButton}
+        onclick={() => act(() => commands.removeSystem(mapId, card.id))}
+      >
+        Remove system
+      </button>
+    {/if}
   </div>
 
   <SignaturePanel

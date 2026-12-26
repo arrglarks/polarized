@@ -10,7 +10,8 @@ use polarized_runtime::{
     check_lead_to, claimants, claimed_by, classify, conflict_cascade, entry_of, eve_scout_actor,
     hole_type_matches, is_claimed, is_conflicting, is_listed, is_shown, merged_connection,
     merged_twin, missing_cascade, narrow_connection, narrow_signature, open_connections,
-    repoint_cascade, signature_cascade, signature_expires_at, sparing_signatures, unknown_systems,
+    repoint_cascade, signature_cascade, signature_expires_at, sparing_signatures, stands_alone,
+    unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -55,6 +56,7 @@ pub(crate) fn build(
             card.notes = s.notes.clone();
             card.home = homes.contains(&s.id);
             card.pinned = s.pinned;
+            card.can_remove = stands_alone(state, s.id);
             card.signatures = state
                 .signatures
                 .values()
@@ -979,6 +981,7 @@ fn card(id: SystemId) -> SystemCard {
         pinned: false,
         hub: false,
         import_only: false,
+        can_remove: false,
         signatures: Vec::new(),
         offered_for_removal: None,
     };
@@ -1144,6 +1147,28 @@ mod tests {
         let v = view(&doc, None);
         assert_eq!(shown(&v), [C.0, B.0, HOME.0], "B and C are islands");
         assert!(links(&v).is_empty());
+    }
+
+    #[test]
+    fn only_a_system_that_stands_alone_can_be_removed() {
+        let can_remove = |doc: &MapDocument| -> Vec<u32> {
+            let v = view(doc, None);
+            let ids = v.systems.iter().filter(|s| s.can_remove).map(|s| s.id);
+            ids.collect()
+        };
+        let mut doc = chain();
+        assert_eq!(can_remove(&doc), [0; 0], "every system is connected");
+
+        doc.mark_connection_removed(id(A, B), T).unwrap();
+        doc.mark_connection_removed(id(B, C), T).unwrap();
+        doc.mark_connection_removed(id(A, HOME), T).unwrap();
+        doc.set_pinned(A, true).unwrap();
+        assert_eq!(can_remove(&doc), [C.0, B.0], "not the home or the pin");
+
+        doc.set_pinned(A, false).unwrap();
+        doc.add_connection(B, C, Timestamp(2_000)).unwrap();
+        doc.mark_collapsed(id(B, C), Timestamp(2_000)).unwrap();
+        assert_eq!(can_remove(&doc), [A.0], "a collapsed connection is shown");
     }
 
     #[test]

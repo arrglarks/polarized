@@ -93,6 +93,31 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Removes `system` by itself. Refused unless it stands alone: a home, a
+    /// pin or a shown connection keeps it on the map. The selection is
+    /// cleared if it was selected, and the removal gets the undo toast
+    /// (#582).
+    pub async fn remove_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = args::known_system(system)?;
+        let name = map_view::system_name(system);
+        // Read before the edit: once it is written, nothing here may fail.
+        let before = member.state().await?;
+        let removed = member.remove_system(system, now()).await?.ok_or_else(|| {
+            CommandError::new(
+                ErrorKind::InvalidArgument,
+                format!("{name} is a home, pinned or connected, so it stays on the map"),
+            )
+        })?;
+        let id = member.map_id();
+        let mut model = self.model();
+        model.deselect(&member, &before, system);
+        let action = UndoAction::RemovedSystem { system: name };
+        model.keep_for_undo(self.sink(), id, action, undo::Undoable::Removal(removed));
+        self.shared.changed(&model, Change::Shown(id));
+        Ok(())
+    }
+
     /// Sets the label of `system`, which must be on the map, leaving its
     /// notes. Text is trimmed, and blank text clears it.
     pub async fn set_label(

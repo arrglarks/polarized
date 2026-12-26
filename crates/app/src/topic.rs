@@ -821,6 +821,9 @@ pub enum UndoAction {
     /// An Unpin took the system named `system` off the view: "Unpinned
     /// Jita".
     Unpinned { system: String },
+    /// The system named `system`, which stood alone, was removed by itself
+    /// (#582): "Removed Jita".
+    RemovedSystem { system: String },
     /// Unclaimed signatures deleted at once, by the × on a row or a paste
     /// offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
     DeletedSignatures { sig_ids: Vec<String> },
@@ -1765,6 +1768,9 @@ pub struct SystemCard {
     /// view shows at it is imported, and it isn't a home, a pin or a hub.
     /// Dimmed with the imports (spec #131 §12.2).
     pub import_only: bool,
+    /// Whether `remove_system` takes it off the view: it isn't a home or
+    /// pinned, and no connection at it is shown (#582).
+    pub can_remove: bool,
     /// The system's signatures, ordered by sig ID.
     pub signatures: Vec<SignatureLine>,
     /// The signatures the last scan pasted here didn't contain, offered for

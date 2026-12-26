@@ -49,7 +49,7 @@ Taking a connection off the map together with everything beyond it that no home 
 _Avoid_: Cascade delete, prune, subtree (what it takes need not be a tree)
 
 **Removed**:
-The state of a system or connection that a cascade removal took off the map. It is hidden from view, comes back if it is added again, and is left out at the next re-base.
+The state of a system or connection that a cascade removal took off the map, or of a system a member removed by itself because it had no connections left and was neither a home nor pinned. It is hidden from view, comes back if it is added again, and is left out at the next re-base.
 _Avoid_: Deleted, hidden, pruned (pruning is what the re-base does to it)
 
 **Wormhole**:
