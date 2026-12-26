@@ -264,14 +264,16 @@ impl<S: Sink> Shared<S> {
     /// The setting is read here, with the model locked, so that the last push
     /// always says what it is.
     pub(super) fn eve_logs_topic(&self, model: &Model) -> topic::EveLogs {
+        let os = self.log_places.os;
         let read = self.reads_logs();
         // Not read for the first time yet.
         let status = || model.log_status.clone().unwrap_or(LogStatus::Looking);
         topic::EveLogs {
             read,
             status: read.then(|| status().into()),
-            folder_chosen: self.installation.settings().eve_logs_folder.is_some(),
-            on_a_mac: self.log_places.os == Os::MacOs,
+            can_use_defaults: self.installation.settings().eve_logs_folder.is_some()
+                && os.has_default_folders(),
+            on_a_mac: os == Os::MacOs,
             notice: self.log_notice(model),
         }
     }

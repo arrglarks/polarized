@@ -305,7 +305,8 @@ async fn choosing_a_folder_from_the_hint_switches_the_setting_on() {
     time.picker.pick(time.eve_logs());
     assert!(shell.set_log_reading(true).await.unwrap());
     let chosen = shell.get_installation().eve_logs;
-    assert!(chosen.read && chosen.folder_chosen);
+    assert!(chosen.read);
+    assert!(!chosen.can_use_defaults, "a Mac has none");
     assert_eq!(chosen.notice, None);
 
     // Not when it is switched off either: a folder is chosen.

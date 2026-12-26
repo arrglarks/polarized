@@ -811,13 +811,13 @@ export type EveLogs = {
 	/**  What reading them has come to; `null` while they aren't read. */
 	status: LogStatus | null,
 	/**
-	 *  Whether the user has chosen the folder, also while it isn't read.
-	 *  Otherwise the logs are in the default folders.
+	 *  Whether they could be read in the default folders again: the user has
+	 *  chosen a folder instead, and this system has some.
 	 */
-	folder_chosen: boolean,
+	can_use_defaults: boolean,
 	/**
-	 *  Whether this is a Mac: it has no default folders, and the user can
-	 *  forbid Polarized to read a folder.
+	 *  Whether this is a Mac, where the user can forbid Polarized to read a
+	 *  folder.
 	 */
 	on_a_mac: boolean,
 	/**

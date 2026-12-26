@@ -286,7 +286,7 @@
         {/if}
         <div class="folder">
           <button bind:this={chooseFolder} onclick={chooseLogFolder}>Choose folder…</button>
-          {#if eveLogs.folder_chosen && !eveLogs.on_a_mac}
+          {#if eveLogs.can_use_defaults}
             <button onclick={useDefaultLogFolders}>Use the default folders</button>
           {/if}
         </div>

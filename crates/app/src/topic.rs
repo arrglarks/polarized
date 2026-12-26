@@ -79,11 +79,11 @@ pub struct EveLogs {
     pub read: bool,
     /// What reading them has come to; `null` while they aren't read.
     pub status: Option<LogStatus>,
-    /// Whether the user has chosen the folder, also while it isn't read.
-    /// Otherwise the logs are in the default folders.
-    pub folder_chosen: bool,
-    /// Whether this is a Mac: it has no default folders, and the user can
-    /// forbid Polarized to read a folder.
+    /// Whether they could be read in the default folders again: the user has
+    /// chosen a folder instead, and this system has some.
+    pub can_use_defaults: bool,
+    /// Whether this is a Mac, where the user can forbid Polarized to read a
+    /// folder.
     pub on_a_mac: bool,
     /// What the user is to be told about them; `null` once dismissed or no
     /// longer true. State rather than a [`Notice`], so that it can't be missed

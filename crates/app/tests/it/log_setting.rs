@@ -91,7 +91,7 @@ async fn switched_off_during_a_hold_no_file_is_opened_and_esi_settles_the_jump()
         EveLogs {
             read: false,
             status: None,
-            folder_chosen: false,
+            can_use_defaults: false,
             on_a_mac: false,
             notice: None,
         }
@@ -218,7 +218,7 @@ async fn on_a_mac_nothing_is_read_or_asked_before_the_user_chooses_a_folder() {
         EveLogs {
             read: false,
             status: None,
-            folder_chosen: false,
+            can_use_defaults: false,
             on_a_mac: true,
             notice: Some(LogNotice::MacHint),
         }
@@ -298,7 +298,7 @@ async fn only_the_chosen_folder_is_read_until_the_defaults_are_used_again() {
     let time = Timeline::new().await;
     let (shell, _) = arr_at_home(&time).await;
     let in_default = time.log_path(ARR);
-    assert!(!eve_logs(&shell).folder_chosen);
+    assert!(!eve_logs(&shell).can_use_defaults);
 
     let games = time.eve_logs_in("Games");
     time.picker.pick(&games);
@@ -308,7 +308,7 @@ async fn only_the_chosen_folder_is_read_until_the_defaults_are_used_again() {
         [Some(time.eve_logs())],
         "where they were read"
     );
-    assert!(eve_logs(&shell).folder_chosen);
+    assert!(eve_logs(&shell).can_use_defaults);
     time.run_to(&shell, 6).await;
     let reads = time.files.reads(&in_default).len();
     time.log(ARR, "J105443");
@@ -326,7 +326,7 @@ async fn only_the_chosen_folder_is_read_until_the_defaults_are_used_again() {
     assert_eq!(connections(&shell).await, vec![(J214534, J123555)]);
 
     shell.use_default_log_folders().await.unwrap();
-    assert!(!eve_logs(&shell).folder_chosen);
+    assert!(!eve_logs(&shell).can_use_defaults);
     time.run_to(&shell, 22).await;
     assert_eq!(status(&shell), reading(&time));
     assert_eq!(connections(&shell).await, vec![(J214534, J123555)]);
