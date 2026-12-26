@@ -44,7 +44,8 @@ impl<S: Sink> Shell<S> {
     /// Returns whether the logs are read now: not if the user cancelled that.
     pub async fn set_log_reading(&self, on: bool) -> Result<bool, CommandError> {
         if on && !self.shared.has_folder() {
-            self.choose_log_folder().await?;
+            self.pick_log_folder(|s| s.read_eve_logs = Some(true))
+                .await?;
         } else {
             self.shared
                 .change_log_setting(move |s| s.read_eve_logs = Some(on))
@@ -55,13 +56,21 @@ impl<S: Sink> Shell<S> {
 
     /// Asks the user for EVE's logs folder, in the system's dialog, and from
     /// the next [`read_logs_at`](Self::read_logs_at) on reads the logs there
-    /// and nowhere else (F6 of #541). It is stored, and reading is switched
-    /// on if it was off. A folder without chat logs is an error, and nothing
-    /// changes (F7).
+    /// and nowhere else (F6 of #541), unless reading is off. A folder without
+    /// chat logs is an error, and nothing changes (F7).
     ///
     /// Returns whether a folder was chosen. If the user cancels, or is being
     /// asked already, nothing changes.
     pub async fn choose_log_folder(&self) -> Result<bool, CommandError> {
+        self.pick_log_folder(|_| {}).await
+    }
+
+    /// [`choose_log_folder`](Self::choose_log_folder), and makes `change` with
+    /// it if a folder is chosen.
+    async fn pick_log_folder(
+        &self,
+        change: impl FnOnce(&mut Settings) + Send + 'static,
+    ) -> Result<bool, CommandError> {
         let shared = &self.shared;
         let Ok(_picking) = shared.picking_folder.try_lock() else {
             return Ok(false);
@@ -70,15 +79,12 @@ impl<S: Sink> Shell<S> {
             return Ok(false);
         };
         let folder = shared.eve_logs_in(picked).await?;
-        let by_default = shared.log_places.os.reads_logs_by_default();
         shared
             .change_log_setting(move |s| {
                 s.eve_logs_folder = Some(folder);
                 // It works: its chat logs were found just now.
                 s.log_folder_trouble_told = false;
-                if !s.read_eve_logs.unwrap_or(by_default) {
-                    s.read_eve_logs = Some(true);
-                }
+                change(s);
             })
             .await?;
         Ok(true)

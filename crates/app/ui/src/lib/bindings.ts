@@ -79,8 +79,8 @@ export const commands = {
 	setLogReading: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("set_log_reading", { on }, options),
 	/**
 	 *  Asks the user for EVE's logs folder, in the system's dialog, and reads
-	 *  the logs there. Returns whether they chose one: if they cancelled,
-	 *  nothing has changed. A folder without chat logs is refused, with a message
+	 *  the logs there, unless reading them is off. Returns whether they chose
+	 *  one: if they cancelled, nothing has changed. A folder without chat logs is refused, with a message
 	 *  saying what to choose.
 	 */
 	chooseLogFolder: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("choose_log_folder", undefined, options),

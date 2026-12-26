@@ -67,7 +67,9 @@ export class NoticeList {
       text: logNoticeText(notice),
       info: notice.kind === "MacHint",
       label: "Choose folder…",
-      act: () => commands.chooseLogFolder(),
+      // The hint also switches reading on, which asks for the folder first.
+      act: () =>
+        notice.kind === "MacHint" ? commands.setLogReading(true) : commands.chooseLogFolder(),
       dismiss: () => commands.dismissLogNotice(),
     });
   };

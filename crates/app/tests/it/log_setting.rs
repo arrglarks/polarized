@@ -361,19 +361,28 @@ async fn a_cancelled_picker_changes_nothing() {
     shell.shutdown().await;
 }
 
-/// N4: who chooses a folder wants it read.
+/// F6, V3: who has switched reading off, or on a Mac not on yet, only says
+/// where to read once it is on.
 #[tokio::test]
-async fn choosing_a_folder_switches_reading_on() {
-    let time = Timeline::new().await;
+async fn choosing_a_folder_does_not_switch_reading_on() {
     for os in [Os::Linux, Os::MacOs] {
+        let time = Timeline::new().await;
         let shell = time.open_on(os, OpenOptions::default()).await;
-        shell.set_log_reading(false).await.unwrap();
+        if os == Os::Linux {
+            shell.set_log_reading(false).await.unwrap();
+        }
         time.picker.pick(time.eve_logs());
         assert!(shell.choose_log_folder().await.unwrap());
-        assert!(reads_logs(&shell), "{os:?}");
+        assert!(!reads_logs(&shell), "{os:?}");
+        let asked = time.files.asked();
+        time.run_to(&shell, time.secs() + 5).await;
+        assert_eq!(time.files.asked(), asked, "{os:?}");
+
+        assert!(shell.set_log_reading(true).await.unwrap());
         time.run_to(&shell, time.secs() + 1).await;
         assert_eq!(status(&shell), reading(&time));
-        quit(shell).await;
+        assert_eq!(time.picker.opened().len(), 1, "without asking again");
+        shell.shutdown().await;
     }
 }
 

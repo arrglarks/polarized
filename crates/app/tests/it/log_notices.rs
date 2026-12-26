@@ -287,7 +287,7 @@ async fn windows_and_linux_never_show_the_hint() {
     }
 }
 
-/// N4 (F3): its button.
+/// N4 (F3): its button does what ticking the setting does.
 #[tokio::test]
 async fn choosing_a_folder_from_the_hint_switches_the_setting_on() {
     let time = Timeline::new().await;
@@ -298,12 +298,12 @@ async fn choosing_a_folder_from_the_hint_switches_the_setting_on() {
     let before = shell.get_installation().eve_logs;
     assert_eq!(before.notice, Some(LogNotice::MacHint));
     time.picker.cancel();
-    assert!(!shell.choose_log_folder().await.unwrap());
+    assert!(!shell.set_log_reading(true).await.unwrap());
     run_for(&time, &shell, 5).await;
     assert_eq!(shell.get_installation().eve_logs, before);
 
     time.picker.pick(time.eve_logs());
-    assert!(shell.choose_log_folder().await.unwrap());
+    assert!(shell.set_log_reading(true).await.unwrap());
     let chosen = shell.get_installation().eve_logs;
     assert!(chosen.read && chosen.folder_chosen);
     assert_eq!(chosen.notice, None);

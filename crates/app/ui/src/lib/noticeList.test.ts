@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { commands } from "./bindings";
 import { INFO_MS, NoticeList, type Shown } from "./noticeList.svelte";
 
 /** What the user sees of each notice. */
 const seen = (shown: Shown[]) => shown.map((n) => ({ text: n.text, info: n.info, button: n.standing?.label }));
 
 describe("NoticeList", () => {
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   test("a problem stays until dismissed", () => {
     vi.useFakeTimers();
@@ -103,6 +107,18 @@ describe("NoticeList", () => {
         button: "Choose folder…",
       },
     ]);
+  });
+
+  test("only the hint's button switches reading on, as ticking the setting does", async () => {
+    const tick = vi.spyOn(commands, "setLogReading").mockResolvedValue(true);
+    const choose = vi.spyOn(commands, "chooseLogFolder").mockResolvedValue(true);
+    const list = new NoticeList();
+    list.tellOfLogs({ kind: "CantRead", path: "/games/EVE/logs" });
+    await list.shown[0].standing?.act();
+    expect([tick.mock.calls, choose.mock.calls]).toEqual([[], [[]]]);
+    list.tellOfLogs({ kind: "MacHint" });
+    await list.shown[0].standing?.act();
+    expect([tick.mock.calls, choose.mock.calls]).toEqual([[[true]], [[]]]);
   });
 
   test("the notices about EVE's logs and a new version come and go on their own", () => {
