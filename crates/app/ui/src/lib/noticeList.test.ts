@@ -23,6 +23,15 @@ describe("NoticeList", () => {
     expect(list.shown.map((n) => n.text)).toEqual(["Couldn't save"]);
   });
 
+  test("a waiting scan's notice goes by itself, as another says what became of it", () => {
+    vi.useFakeTimers();
+    const list = new NoticeList();
+    list.received({ kind: "PasteWaiting", character: "Arr", system_name: "Jita" });
+    list.received({ kind: "PasteIgnored", reason: "Jita isn't on the map" });
+    vi.advanceTimersByTime(INFO_MS);
+    expect(list.shown.map((n) => n.text)).toEqual(["Scan ignored: Jita isn't on the map"]);
+  });
+
   test("an undoable action is left to the undo toast", () => {
     const list = new NoticeList();
     list.received({

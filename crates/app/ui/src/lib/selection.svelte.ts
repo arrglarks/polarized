@@ -28,6 +28,12 @@ export class Selection {
     return view.selected;
   }
 
+  /** Resolves once Rust has answered every pick so far, so that what is sent
+   * then comes after them. */
+  async settled(): Promise<void> {
+    await this.#answered;
+  }
+
   /** Selects `system`, or none. `command` tells Rust, and returns the count
    * of picks with this one. It is called once Rust has answered the picks
    * before it, as Rust can finish commands sent together in any order, and

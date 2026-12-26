@@ -50,7 +50,10 @@ export class NoticeList {
   /** A notice from Rust. The undo toast shows the undoable ones. */
   received = (notice: Notice): void => {
     if (notice.kind === "Undoable") return;
-    this.show(noticeText(notice), notice.kind === "PasteAccepted");
+    // A waiting scan is no problem either: another notice says what became
+    // of it.
+    const info = notice.kind === "PasteAccepted" || notice.kind === "PasteWaiting";
+    this.show(noticeText(notice), info);
   };
 }
 
