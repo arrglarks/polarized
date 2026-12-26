@@ -75,7 +75,7 @@ pub struct OpenOptions {
     /// Where to look for EVE's `logs` folders, which the characters' Local
     /// chat logs are read from. Nowhere unless given, as if on Linux: so no
     /// test reads the developer's own logs.
-    pub eve_logs: LogPlaces,
+    pub log_places: LogPlaces,
     /// How the files in them are read. From the disk unless given; tests
     /// give trouble with it.
     pub log_files: Arc<dyn LogFiles>,
@@ -98,7 +98,7 @@ impl Default for OpenOptions {
             releases: ReleasesConfig::github(),
             zkillboard: None,
             kill_spread: None,
-            eve_logs: LogPlaces {
+            log_places: LogPlaces {
                 os: Os::Linux,
                 home: None,
                 documents: None,
@@ -592,7 +592,7 @@ impl<S: Sink> Shell<S> {
             releases,
             zkillboard,
             kill_spread,
-            eve_logs,
+            log_places,
             log_files,
             folder_picker,
             log_notice_after,
@@ -643,7 +643,7 @@ impl<S: Sink> Shell<S> {
             installation,
             characters,
             poller,
-            log_places: eve_logs,
+            log_places,
             log_files,
             folder_picker,
             picking_folder: tokio::sync::Mutex::new(()),

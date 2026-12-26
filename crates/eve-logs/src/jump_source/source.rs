@@ -18,7 +18,7 @@ const LAST_WORD: Duration = Duration::from_secs(10);
 /// How long the log gets to name a system that ESI has named first.
 const LOG_PATIENCE: Duration = Duration::from_secs(10);
 /// How long the log may give trouble before ESI becomes the source.
-const TROUBLE_PATIENCE: Duration = Duration::from_secs(10);
+pub const TROUBLE_PATIENCE: Duration = Duration::from_secs(10);
 /// How long the log must name no other system to become the source again
 /// while ESI is silent.
 const QUIET: Duration = Duration::from_secs(30);

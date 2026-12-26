@@ -21,6 +21,7 @@ use self::held::Held;
 #[cfg(feature = "replay")]
 pub(crate) use self::log::FLAPPING;
 use self::log::Log;
+pub use self::source::TROUBLE_PATIENCE;
 use crate::log_reader::{LogNews, Place};
 
 /// Decides where one character is and which of its changes of system are

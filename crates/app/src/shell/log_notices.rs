@@ -10,6 +10,8 @@
 
 use super::*;
 
+use polarized_eve_logs::TROUBLE_PATIENCE;
+
 use crate::topic::LogNotice;
 
 /// How long the chosen folder must have been unreadable without a break to
@@ -17,7 +19,7 @@ use crate::topic::LogNotice;
 /// long without a break: one on a network share can be gone for a moment, or
 /// answer now and then. As long as it takes for ESI to become the jump source,
 /// which is what the notice says.
-pub const LOG_NOTICE_AFTER: Duration = Duration::from_secs(10);
+pub const LOG_NOTICE_AFTER: Duration = TROUBLE_PATIENCE;
 
 /// What the notices about EVE's logs depend on besides the settings.
 #[derive(Debug, Default)]

@@ -183,7 +183,7 @@ impl Overrides {
 
     /// Where to look for EVE's logs: in the folder given, if one was, and
     /// never where the user's own are.
-    pub fn eve_logs(&self) -> LogPlaces {
+    pub fn log_places(&self) -> LogPlaces {
         LogPlaces {
             os: Os::Linux,
             home: None,

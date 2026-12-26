@@ -69,7 +69,7 @@ impl Timeline {
     /// The same as on `os`.
     pub async fn open_on(&self, os: Os, options: OpenOptions) -> Shell<Recorder> {
         let options = OpenOptions {
-            eve_logs: LogPlaces {
+            log_places: LogPlaces {
                 os,
                 home: None,
                 documents: Some(self.dir.path().join("Documents")),
