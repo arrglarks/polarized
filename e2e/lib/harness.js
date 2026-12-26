@@ -166,9 +166,10 @@ export class Harness {
    * gives the app a Documents folder with an EVE logs folder in it,
    * `harness.eveLogs`, which a `FakeLog` writes to; without it the app finds
    * no logs. `logNoticeAfter` (seconds) has the app tell so soon that the
-   * chosen logs folder can't be read.
+   * chosen logs folder can't be read. `darkSystem: true` gives the app a
+   * system set to dark; otherwise it is light.
    */
-  static async start(name, network = null, { recheckAfter = null, release = null, zkillboard = null, eveLogs = false, logNoticeAfter = null } = {}) {
+  static async start(name, network = null, { recheckAfter = null, release = null, zkillboard = null, eveLogs = false, logNoticeAfter = null, darkSystem = false } = {}) {
     const dataDir = mkdtempSync(join(tmpdir(), "polarized-e2e-"));
     const ownNetwork = network === null;
     network ??= mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
@@ -181,7 +182,12 @@ export class Harness {
     chmodSync(recorder, 0o755);
     let driver;
     try {
-      driver = await startDriver({ ...process.env, BROWSER: recorder });
+      driver = await startDriver({
+        ...process.env,
+        BROWSER: recorder,
+        // What WebKitGTK takes the system's appearance from.
+        GTK_THEME: darkSystem ? "Adwaita:dark" : "Adwaita",
+      });
     } catch (e) {
       // Nothing else will stop it, and it would keep the run alive.
       await eve.stop();

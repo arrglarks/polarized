@@ -17,12 +17,19 @@ function propsIn(block: string): Record<string, string> {
   return props;
 }
 
+/** What the dark theme overrides when the system is dark. */
+const darkBySystem = propsIn(
+  appCss.match(
+    /@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{([^}]*)\}/,
+  )?.[1] ?? "",
+);
+/** What it overrides when Dark is picked (#574). */
+const darkByPick = propsIn(appCss.match(/^:root\[data-theme="dark"\]\s*\{([^}]*)\}/m)?.[1] ?? "");
+
 /** Each theme's custom properties: light is `:root`, dark overrides it. */
 function themes(): Record<"light" | "dark", Record<string, string>> {
   const light = propsIn(appCss.match(/^:root\s*\{([^}]*)\}/m)?.[1] ?? "");
-  const dark = propsIn(
-    appCss.match(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root\s*\{([^}]*)\}/)?.[1] ?? "",
-  );
+  const dark = darkBySystem;
   return { light, dark: { ...light, ...dark } };
 }
 
@@ -52,6 +59,11 @@ function hexIn(theme: Record<string, string>, name: string): string {
   expect(value, `${name} is not a #rrggbb colour`).toMatch(/^#[0-9a-f]{6}$/i);
   return value;
 }
+
+test("the dark theme is the same whether the system or the user picks it", () => {
+  expect(darkBySystem).toHaveProperty("--bg");
+  expect(darkByPick).toEqual(darkBySystem);
+});
 
 describe.each(["light", "dark"] as const)("the %s theme", (name) => {
   const theme = themes()[name];

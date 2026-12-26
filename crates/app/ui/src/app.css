@@ -54,8 +54,12 @@
   font-size: calc(15px * var(--text-size, 1));
 }
 
+/* The dark theme, twice: when the system is dark and Light isn't picked, and
+   when Dark is (`lib/theme.ts`). CSS can't share one block between a media
+   query and a selector, so change both; classPalette.test.ts checks that
+   they match. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #11161f;
     --surface: #1a212d;
     --text: #e6e9ef;
@@ -69,6 +73,26 @@
     --class-edge: transparent;
     --class-ring-shade: 0%;
   }
+}
+
+:root[data-theme="dark"] {
+  --bg: #11161f;
+  --surface: #1a212d;
+  --text: #e6e9ef;
+  --muted: #98a2b3;
+  --border: #2e3747;
+  --accent: #4b9be6;
+  --accent-text: #0b1220;
+  --danger: #f2827a;
+  --eol-4h: #f0a640;
+  --eol-1h: #ff6a3d;
+  --class-edge: transparent;
+  --class-ring-shade: 0%;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 /* Each life state's colour (#130), in one place: a state with a colour

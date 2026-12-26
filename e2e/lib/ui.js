@@ -629,7 +629,7 @@ export async function setTextSize(browser, percent) {
 }
 
 /** What the Settings panel saves, by its key in the webview's storage. */
-const SETTINGS = ["textSize", "panelSide", "notificationCorner", "treeDirection"];
+const SETTINGS = ["textSize", "theme", "panelSide", "notificationCorner", "treeDirection"];
 
 /** Runs `body`, then puts the settings back: tests share what is saved. */
 export async function restoringSettings(app, body) {

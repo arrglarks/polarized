@@ -1,6 +1,7 @@
 // #265: the Settings panel and text size. The size applies at once, is kept
 // across restarts and leaves the map's cards alone; at 200% in the smallest
-// window nothing is cut off.
+// window nothing is cut off. #574: the theme, which follows the system until
+// Light or Dark is picked.
 
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste } from "../lib/scans.js";
@@ -20,6 +21,7 @@ import {
   openMapMenu,
   openNetwork,
   openSettings,
+  pickSetting,
   pressesLikeMacWebKit,
   pressMapButton,
   resetPanelWidth,
@@ -123,6 +125,69 @@ appTest("text size steps from 50% to 200%, and is kept", "text-size", async (app
     assert.equal(await fontSize(browser, "header button"), 15);
   });
 });
+
+/** The page's background, and the one its native controls go by. */
+function backgrounds(browser) {
+  return browser.execute(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "Canvas";
+    document.body.append(probe);
+    const native = getComputedStyle(probe).color;
+    probe.remove();
+    return { page: getComputedStyle(document.body).backgroundColor, native };
+  });
+}
+
+/** Checks that the whole UI is in the light or the dark theme. */
+async function assertTheme(browser, name, when) {
+  const { page, native } = await backgrounds(browser);
+  assert.equal(page, name === "light" ? "rgb(246, 247, 249)" : "rgb(17, 22, 31)", `the page is ${name} ${when}`);
+  if (name === "light") assert.equal(native, "rgb(255, 255, 255)", `native controls are light ${when}`);
+  else assert.notEqual(native, "rgb(255, 255, 255)", `native controls are dark ${when}`);
+}
+
+for (const system of ["light", "dark"]) {
+  const other = system === "light" ? "dark" : "light";
+  const [System, Other] = [system, other].map((t) => t[0].toUpperCase() + t.slice(1));
+  appTest(
+    `on a ${system} system, the theme follows it until one is picked, which is kept`,
+    `theme-${system}-system`,
+    async (app, browser) => {
+      await restoringSettings(app, async () => {
+        await assertTheme(browser, system, "at first");
+        await pickSetting(browser, "Theme", Other);
+        await assertTheme(browser, other, `once ${Other} is picked`);
+        await openSettings(browser);
+        await app.shot(other);
+
+        // The webview writes it down within a second.
+        await browser.pause(1500);
+        browser = await app.restart();
+        await assertTheme(browser, other, "after a restart");
+
+        // From the keyboard: Tab goes from the text size to the options.
+        const panel = await openSettings(browser);
+        const larger = await panel.$("button[aria-label='Increase text size']");
+        const chosen = () =>
+          browser.execute(
+            () => document.querySelector("[role=radiogroup][aria-label=Theme] [aria-checked=true]").textContent,
+          );
+        assert.equal(await chosen(), Other);
+        await browser.execute((el) => el.focus(), larger);
+        await browser.keys("Tab");
+        await browser.keys("Enter");
+        assert.equal(await chosen(), "System");
+        await assertTheme(browser, system, "once System is picked");
+        await app.shot(system);
+        await (await gear(browser)).click();
+
+        await pickSetting(browser, "Theme", System);
+        await assertTheme(browser, system, `once ${System} is picked`);
+      });
+    },
+    { darkSystem: system === "dark" },
+  );
+}
 
 appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", async (app, browser) => {
   await restoringSettings(app, async () => {
