@@ -5,7 +5,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { appTest } from "../lib/harness.js";
-import { assert, openSettings, waitForNotice, waitForText } from "../lib/ui.js";
+import { assert, openSettings, waitForText } from "../lib/ui.js";
 
 appTest(
   "the chosen folder of EVE's logs is kept, whatever comes after",
@@ -32,8 +32,8 @@ appTest(
     // Refused.
     app.willPickFolder(app.documents);
     await press("Choose folder…");
-    await waitForNotice(browser, `${app.documents} has no chat logs. Choose EVE's logs folder`);
-    await says(`Reading ${logs}`, CHOSEN);
+    const refusal = `${app.documents} has no chat logs\\. Choose EVE's logs folder, such as Documents/EVE/logs\\.`;
+    await says(`Reading ${logs}\\s+${refusal}`, CHOSEN);
     await app.shot("refused");
 
     // Off and on.

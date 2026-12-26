@@ -10,6 +10,7 @@
   import { switchAsAnswered, switchAtOnce } from "./atOnce";
   import { commands, type EveLogs, type KillsChoice, type KillSettings } from "./bindings";
   import DisclosureMenu from "./DisclosureMenu.svelte";
+  import { errorMessage } from "./errors";
   import { logStatusText, permissionText } from "./eveLogs";
   import { rangeText } from "./kills";
   import MenuPanel from "./MenuPanel.svelte";
@@ -82,24 +83,30 @@
   }
 
   let chooseFolder = $state<HTMLButtonElement>();
+  /** Why the last change to EVE's logs was refused, such as for a folder
+   * without chat logs. Shown here, as the panel can cover the notices. */
+  let logRefusal = $state<string | null>(null);
+  const refuseLogs = (e: unknown) => (logRefusal = errorMessage(e));
 
   /** The checkbox for EVE's logs changed. On a Mac, ticking it can open the
    * system's dialog for picking a folder, which the user can cancel. */
   function switchLogs(checkbox: HTMLInputElement) {
     checkbox.focus();
+    logRefusal = null;
     const on = checkbox.checked;
     const write = () => commands.setLogReading(on);
-    void switchAsAnswered(checkbox, () => eveLogs.read, write, onError);
+    void switchAsAnswered(checkbox, () => eveLogs.read, write, refuseLogs);
   }
 
   /** "Choose folder…" pressed: the system's dialog opens. Rust's push then
    * says what is read, and a folder without chat logs is refused. */
   async function chooseLogFolder() {
     chooseFolder?.focus();
+    logRefusal = null;
     try {
       await commands.chooseLogFolder();
     } catch (e) {
-      onError(e);
+      refuseLogs(e);
     }
   }
 
@@ -107,10 +114,11 @@
    * (rule 21). */
   async function useDefaultLogFolders() {
     chooseFolder?.focus();
+    logRefusal = null;
     try {
       await commands.useDefaultLogFolders();
     } catch (e) {
-      onError(e);
+      refuseLogs(e);
     }
   }
 
@@ -273,6 +281,9 @@
             {#if logPermission}<br />{logPermission}{/if}
           </small>
         {/if}
+        {#if logRefusal}
+          <p class="trouble" role="alert">{logRefusal}</p>
+        {/if}
         <div class="folder">
           <button bind:this={chooseFolder} onclick={chooseLogFolder}>Choose folder…</button>
           {#if eveLogs.folder_chosen && !eveLogs.on_a_mac}
@@ -342,6 +353,11 @@
   .eve-logs {
     display: grid;
     gap: 0.3rem;
+  }
+
+  .trouble {
+    margin: 0;
+    color: var(--danger);
   }
 
   .folder {
