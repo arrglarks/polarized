@@ -1767,10 +1767,21 @@ pub struct SystemCard {
     pub import_only: bool,
     /// The system's signatures, ordered by sig ID.
     pub signatures: Vec<SignatureLine>,
-    /// Sig IDs the last scan pasted here didn't contain, offered for removal
-    /// until the user removes them or the system's signatures next change.
-    /// Empty when there is no offer.
-    pub offered_for_removal: Vec<String>,
+    /// The signatures the last scan pasted here didn't contain, offered for
+    /// removal until the user removes them, the offer is dismissed or times
+    /// out (`dismiss_removal_offer(map_id, system_id, offer)`), or the
+    /// system's signatures next change. `null` when there is no offer.
+    pub offered_for_removal: Option<RemovalOffer>,
+}
+
+/// An offer to remove the signatures a scan of a system didn't contain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RemovalOffer {
+    /// Tells it from the system's earlier offers: each scan that misses
+    /// signatures makes a new one, even if it misses the same.
+    pub id: u32,
+    /// Never empty.
+    pub sig_ids: Vec<String>,
 }
 
 /// A signature in a system.

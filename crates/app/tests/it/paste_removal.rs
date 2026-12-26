@@ -254,6 +254,57 @@ async fn with_no_missing_signature_claimed_remove_deletes_them_at_once() {
     shell.shutdown().await;
 }
 
+/// The question about an offer sits in the offer's popup, so it goes with it.
+#[tokio::test]
+async fn dismissing_the_offer_drops_its_removals_preview_but_no_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = map(tmp.path(), &[(HOME, A), (A, B)]).await;
+    claim(&shell, &id, A, B, "AAA-111").await;
+    let scan = "CCC-333\tCosmic Signature\tWormhole\tUnstable Wormhole\t100.0%\t4.21 AU";
+    shell
+        .paste_scan(id.clone(), Some(A), scan.into())
+        .await
+        .unwrap();
+    let asked = view(&shell).await;
+    let card = asked.systems.iter().find(|s| s.id == A).unwrap();
+    let offer = card.offered_for_removal.clone().unwrap();
+    assert_eq!(offer.sig_ids, ids(&["AAA-111"]));
+    shell
+        .remove_signatures(id.clone(), A, offer.sig_ids.clone())
+        .await
+        .unwrap();
+    assert!(view(&shell).await.removal.is_some());
+
+    shell
+        .dismiss_removal_offer(id.clone(), A, offer.id)
+        .await
+        .unwrap();
+
+    let after = view(&shell).await;
+    assert_eq!(after.removal, None);
+    assert_eq!(shown(&after), shown(&asked));
+    assert_eq!(signatures(&after, A), ids(&["AAA-111", "CCC-333"]));
+
+    // The same removal, asked from the signature's own row, stays.
+    shell
+        .paste_scan(id.clone(), Some(A), scan.into())
+        .await
+        .unwrap();
+    let asked = view(&shell).await;
+    let card = asked.systems.iter().find(|s| s.id == A).unwrap();
+    let offer = card.offered_for_removal.clone().unwrap();
+    shell
+        .remove_signature(id.clone(), A, "AAA-111".into())
+        .await
+        .unwrap();
+    shell
+        .dismiss_removal_offer(id.clone(), A, offer.id)
+        .await
+        .unwrap();
+    assert!(view(&shell).await.removal.is_some());
+    shell.shutdown().await;
+}
+
 /// AAA-111 leads to B, which HOME reaches another way; BBB-222 leads to C,
 /// a dead end; CCC-333 is unclaimed. Remove previews all three.
 async fn split_offer(dir: &Path) -> (Shell<Recorder>, UiMapId, Vec<String>) {

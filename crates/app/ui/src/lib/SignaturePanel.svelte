@@ -1,7 +1,6 @@
 <script lang="ts">
   // The selected system's signatures, sorted into sections by signature kind
-  // (#360): the offer to remove the ones a scan didn't contain, and adding,
-  // editing and removing them by hand. A row edits in place (spec #316
+  // (#360), and adding, editing and removing them by hand. A row edits in place (spec #316
   // §16.2): its kind, picked from its icon and sig ID (#350, #364), applies
   // at once and its name is an editable field.
   import {
@@ -17,7 +16,6 @@
   import { farEndText } from "./farEnd";
   import { FocusFallback, firstOf, focusIfLost } from "./focusFallback";
   import type { Outline } from "./flow";
-  import { offerText } from "./paste";
   import { closingSurface } from "./closingSurface";
   import { inSections } from "./kindSections";
   import { holdsDraft, keepDraft } from "./signatureSection";
@@ -169,7 +167,6 @@
   // Rust's push deletes the rows; by now the DOM shows them gone.
   $effect(() => {
     void card.signatures;
-    void card.offered_for_removal;
     fallback.settle();
   });
 
@@ -194,14 +191,6 @@
   ) {
     fallback.leaving(origin, { ...places, container: heading });
     if (!(await run(edit))) fallback.cancel();
-  }
-
-  /** The offer's Remove. With nothing it takes claimed, Rust deletes them
-   * at once with one undo; otherwise it previews the cascade removal, and
-   * its question takes the button's place. */
-  function remove(event: Event, ids: string[]) {
-    const offer = (event.currentTarget as HTMLElement).closest<HTMLElement>(".offer");
-    if (offer) deleting(offer, {}, () => commands.removeSignatures(mapId, card.id, ids));
   }
 
   /** The × on a row. A claimed signature previews its cascade removal,
@@ -234,24 +223,6 @@
     <button bind:this={addButton} onclick={startAdd} aria-expanded={adding}>Add</button>
   </header>
   <p class="visually-hidden" role="status">{announced}</p>
-
-  {#if card.offered_for_removal.length > 0}
-    <div class="offer" role="alert">
-      <p>{offerText(card.offered_for_removal.length)}</p>
-      <p class="ids">{card.offered_for_removal.join(", ")}</p>
-      <RemovalQuestion
-        trigger={{ kind: "Paste", system: card.id }}
-        fallback={() => heading}
-        onOpen={() => fallback.cancel()}
-      >
-        {#snippet control()}
-          <button class="danger" onclick={(e) => remove(e, card.offered_for_removal)}>
-            Remove
-          </button>
-        {/snippet}
-      </RemovalQuestion>
-    </div>
-  {/if}
 
   {#if adding}
     <StagedFormBox
@@ -298,7 +269,7 @@
       <li
         bind:this={rows[sig.sig_id]}
         data-section={section}
-        class:missing={card.offered_for_removal.includes(sig.sig_id)}
+        class:missing={card.offered_for_removal?.sig_ids.includes(sig.sig_id)}
         class:expired={isExpired(sig, clock.now)}
         onmouseenter={() => outline(sig)}
         onmouseleave={() => onOutline(null)}
@@ -420,30 +391,6 @@
     font-size: 0.9rem;
   }
 
-  .offer {
-    display: grid;
-    gap: 0.3rem;
-    padding: 0.5rem 0.6rem;
-    border: 1px solid var(--border);
-    border-left: 4px solid var(--accent);
-    border-radius: 6px;
-    background: var(--bg);
-    font-size: 0.9rem;
-  }
-
-  .offer p {
-    margin: 0;
-  }
-
-  .offer .ids {
-    color: var(--muted);
-    font-family: ui-monospace, monospace;
-  }
-
-  .offer button {
-    justify-self: start;
-  }
-
   ul {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -469,6 +416,7 @@
     font-size: 0.85rem;
   }
 
+  /* Offered for removal (`RemovalOffers`). */
   li.missing strong {
     text-decoration: line-through;
     color: var(--muted);

@@ -8,17 +8,16 @@
   // inside it dismisses it. However it closes, Rust drops the record.
   import { onMount, tick } from "svelte";
   import { commands, events, type MapId, type Notice } from "./bindings";
+  import { Countdown } from "./countdown.svelte";
   import { errorMessage } from "./errors";
   import { FocusFallback, canvas, nearestContainer, type Places } from "./focusFallback";
   import { markHandled, shortcutFires } from "./shortcuts";
+  import TimeLeft from "./TimeLeft.svelte";
   import {
-    holdTimer,
     isUndoShortcut,
     onMac,
     undoText,
     UNDO_MS,
-    type HoldReason,
-    type HoldTimer,
   } from "./undo";
 
   type Undoable = Extract<Notice, { kind: "Undoable" }>;
@@ -26,9 +25,8 @@
   let { mapId, onError }: { mapId: MapId; onError: (message: string) => void } = $props();
 
   let shown = $state.raw<Undoable | null>(null);
-  let held = $state<Record<HoldReason, boolean>>({ pointer: false, focus: false });
   let toast = $state<HTMLElement>();
-  let timer: HoldTimer | null = null;
+  const countdown = new Countdown();
   /** Where focus goes if the toast had it when it closed (rule 21). */
   let places: Places = {};
   const fallback = new FocusFallback();
@@ -36,13 +34,11 @@
 
   /** Shows `notice`'s toast, replacing any older one (one undo slot). */
   async function open(notice: Undoable) {
-    timer?.stop();
     // An older toast that had focus closes like any other (rule 21).
     if (toast) fallback.leaving(toast, places);
     places = acting();
-    held = { pointer: false, focus: false };
     shown = notice;
-    timer = holdTimer(UNDO_MS, dismiss);
+    countdown.start(UNDO_MS, dismiss);
     await tick();
     fallback.settle();
   }
@@ -66,8 +62,7 @@
   }
 
   async function close() {
-    timer?.stop();
-    timer = null;
+    countdown.stop();
     if (toast) fallback.leaving(toast, places);
     shown = null;
     await tick();
@@ -89,12 +84,6 @@
   const undo = () => closeWith(commands.undo);
   const dismiss = () => closeWith(commands.forgetUndo);
 
-  function hold(reason: HoldReason, on: boolean) {
-    held[reason] = on;
-    if (on) timer?.hold(reason);
-    else timer?.release(reason);
-  }
-
   /** Cmd/Ctrl+Z anywhere the shortcut filter lets it through. */
   function windowKeydown(e: KeyboardEvent) {
     if (!shown || !isUndoShortcut(e, mac) || !shortcutFires(e)) return;
@@ -108,10 +97,6 @@
     void dismiss();
   }
 
-  function focusout(e: FocusEvent) {
-    if (!toast?.contains(e.relatedTarget as Node | null)) hold("focus", false);
-  }
-
   onMount(() => {
     let stop: (() => void) | undefined;
     let stopped = false;
@@ -123,7 +108,7 @@
     return () => {
       stopped = true;
       stop?.();
-      timer?.stop();
+      countdown.stop();
     };
   });
 </script>
@@ -140,20 +125,13 @@
     <div
       class="toast"
       bind:this={toast}
-      onmouseenter={() => hold("pointer", true)}
-      onmouseleave={() => hold("pointer", false)}
-      onfocusin={() => hold("focus", true)}
-      onfocusout={focusout}
+      {@attach countdown.heldInside}
       onkeydown={keydown}
     >
       <span>{undoText(shown.action)}</span>
       <button onclick={undo}>Undo</button>
       <button class="icon" onclick={dismiss} aria-label="Dismiss">×</button>
-      <div
-        class="time"
-        class:held={held.pointer || held.focus}
-        style:animation-duration="{UNDO_MS}ms"
-      ></div>
+      <TimeLeft ms={UNDO_MS} held={countdown.held} />
     </div>
   {/key}
 {/if}
@@ -198,30 +176,6 @@
     span {
       flex-basis: 100%;
       overflow-wrap: anywhere;
-    }
-  }
-
-  /* The time left: it shrinks to nothing over 15 s, paused while held. */
-  .time {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 3px;
-    width: 100%;
-    background: var(--accent);
-    transform-origin: left;
-    animation-name: run-out;
-    animation-timing-function: linear;
-    animation-fill-mode: forwards;
-  }
-
-  .time.held {
-    animation-play-state: paused;
-  }
-
-  @keyframes run-out {
-    to {
-      transform: scaleX(0);
     }
   }
 

@@ -293,6 +293,12 @@ export const commands = {
 	 *  claiming nothing.
 	 */
 	dismissSignaturePrompt: (mapId: MapId, connection: string, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_signature_prompt", { mapId, connection, systemId }, options),
+	/**
+	 *  Dismisses the offer to remove the signatures a scan of `system_id`
+	 *  didn't contain, removing none. `offer` is its ID: dismissing one that a
+	 *  newer scan has replaced does nothing.
+	 */
+	dismissRemovalOffer: (mapId: MapId, systemId: number, offer: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_removal_offer", { mapId, systemId, offer }, options),
 	/**  Records that a connection was seen at end-of-life `stage` just now. */
 	reportEol: (mapId: MapId, connection: string, stage: EolStage, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_eol", { mapId, connection, stage }, options),
 	/**  Clears a connection's EOL report, whoever made it (#113). */
@@ -1975,6 +1981,17 @@ export type RemovalChoice =
 /**  A paste's offer: "All missing" or "Only the N taking no systems". */
 ({ Paste: PasteScope }) & { Keep?: never };
 
+/**  An offer to remove the signatures a scan of a system didn't contain. */
+export type RemovalOffer = {
+	/**
+	 *  Tells it from the system's earlier offers: each scan that misses
+	 *  signatures makes a new one, even if it misses the same.
+	 */
+	id: number,
+	/**  Never empty. */
+	sig_ids: string[],
+};
+
 /**
  *  What a cascade removal would take, worked out from the map as it is now.
  *  It is re-worked on every push, so it stays true to the map until the
@@ -2306,11 +2323,12 @@ export type SystemCard = {
 	/**  The system's signatures, ordered by sig ID. */
 	signatures: SignatureLine[],
 	/**
-	 *  Sig IDs the last scan pasted here didn't contain, offered for removal
-	 *  until the user removes them or the system's signatures next change.
-	 *  Empty when there is no offer.
+	 *  The signatures the last scan pasted here didn't contain, offered for
+	 *  removal until the user removes them, the offer is dismissed or times
+	 *  out (`dismiss_removal_offer(map_id, system_id, offer)`), or the
+	 *  system's signatures next change. `null` when there is no offer.
 	 */
-	offered_for_removal: string[],
+	offered_for_removal: RemovalOffer | null,
 };
 
 /**  A system found by [`search_systems`](crate::Shell::search_systems). */

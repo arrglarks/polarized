@@ -25,7 +25,7 @@ function card(id: number): SystemCard {
     hub: id === THERA || id === TURNUR,
     import_only: false,
     signatures: [],
-    offered_for_removal: [],
+    offered_for_removal: null,
   };
 }
 

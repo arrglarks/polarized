@@ -58,6 +58,7 @@
   import { provideRemovalHost } from "./removal";
   import UndoToast from "./UndoToast.svelte";
   import Notices from "./Notices.svelte";
+  import RemovalOffers from "./RemovalOffers.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
   import { CANVAS_ID, canvas, FocusFallback, focusOnceShown } from "./focusFallback";
   import { keepFocusWhenHidden } from "./leavingControl.svelte";
@@ -541,9 +542,10 @@
   >
     <!-- Over the map area, beside the panel and never over it, with nothing
          over anything else. The stack is one column in the corner picked in
-         Settings (#447): the signature prompts, the kill warnings, the
-         notices, then the undo toast nearest the corner (spec #316 §1.8, §14.4), so in a top corner
-         it runs upwards. -->
+         Settings (#447): the signature prompts, the offers to remove
+         signatures a scan didn't contain (#576), the kill warnings, the
+         notices, then the undo toast nearest the corner (spec #316 §1.8,
+         §14.4), so in a top corner it runs upwards. -->
     <div
       class="over-map {corner} controls-{controlsCorner}"
       class:low={canvasHeight < LOW_CANVAS}
@@ -551,6 +553,7 @@
     >
       <div class="stack">
         <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
+        <RemovalOffers mapId={view.map_id} systems={view.systems} {onError} />
         <KillWarnings warnings={killWarnings} onCentre={centreOnSystem} {onError} />
         <Notices />
         <UndoToast mapId={view.map_id} {onError} />
@@ -915,10 +918,11 @@
     pointer-events: auto;
   }
 
-  /* The same gap between whichever of them show. Three children are always
+  /* The same gap between whichever of them show. Four children are always
      there: the notices' list, kept while empty so its live region is
-     ready, takes no gap then; the live regions of the kill warnings and
-     the undo toast are absolutely positioned, so they take none either. */
+     ready, takes no gap then; the live regions of the offers, the kill
+     warnings and the undo toast are absolutely positioned, so they take
+     none either. */
   .stack > :global(*:not(:first-child):not(:empty)) {
     margin-top: 0.5rem;
   }

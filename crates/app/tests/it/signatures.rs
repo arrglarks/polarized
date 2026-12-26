@@ -55,6 +55,12 @@ fn sig_ids(card: &SystemCard) -> Vec<&str> {
     card.signatures.iter().map(|s| s.sig_id.as_str()).collect()
 }
 
+/// The sig IDs `card` offers for removal; none without an offer.
+fn offered(card: &SystemCard) -> Vec<String> {
+    let offer = card.offered_for_removal.as_ref();
+    offer.map(|o| o.sig_ids.clone()).unwrap_or_default()
+}
+
 fn notices(shell: &Shell<Recorder>) -> Vec<Notice> {
     shell.sink().all::<Notice>()
 }
@@ -161,7 +167,7 @@ async fn pasting_a_scan_adds_its_signatures_and_names_the_system() {
     );
     assert!(card.signatures[0].expires_at.is_some());
     assert_eq!(sig_ids(&card), ["ABC-123", "DEF-456", "GHI-789"]);
-    assert!(card.offered_for_removal.is_empty());
+    assert_eq!(card.offered_for_removal, None);
     assert!(
         self::card(&shell, J105443).await.signatures.is_empty(),
         "only the system pasted into"
@@ -203,16 +209,16 @@ async fn a_smaller_scan_offers_the_rest_and_removing_takes_exactly_those() {
         "not blanked"
     );
     assert_eq!(card.signatures[1].group, SignatureGroup::Relic);
-    assert_eq!(card.offered_for_removal, ["GHI-789"]);
+    assert_eq!(offered(&card), ["GHI-789"]);
 
     shell
-        .remove_signatures(id.clone(), J123555, card.offered_for_removal.clone())
+        .remove_signatures(id.clone(), J123555, offered(&card))
         .await
         .unwrap();
 
     let card = self::card(&shell, J123555).await;
     assert_eq!(sig_ids(&card), ["ABC-123", "DEF-456"]);
-    assert!(card.offered_for_removal.is_empty(), "the offer is gone");
+    assert_eq!(card.offered_for_removal, None, "the offer is gone");
     shell.shutdown().await;
 }
 
@@ -236,7 +242,7 @@ async fn an_ignored_offer_keeps_the_signatures_until_the_system_changes() {
         .await
         .unwrap();
     let card = card(&shell, J123555).await;
-    assert_eq!(card.offered_for_removal, ["GHI-789"]);
+    assert_eq!(offered(&card), ["GHI-789"]);
     assert_eq!(sig_ids(&card), ["ABC-123", "DEF-456", "GHI-789"]);
 
     // The next change to the system's signatures withdraws it.
@@ -252,8 +258,82 @@ async fn an_ignored_offer_keeps_the_signatures_until_the_system_changes() {
         .await
         .unwrap();
     let card = self::card(&shell, J123555).await;
-    assert!(card.offered_for_removal.is_empty());
+    assert_eq!(card.offered_for_removal, None);
     assert_eq!(sig_ids(&card), ["ABC-123", "DEF-456", "GHI-789", "JKL-012"]);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn dismissing_an_offer_removes_nothing_and_a_later_scan_offers_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = with_map(tmp.path()).await;
+    for system in [J123555, J105443] {
+        for scan in [FULL_SCAN, SMALLER_SCAN] {
+            shell
+                .paste_scan(id.clone(), Some(system), scan.into())
+                .await
+                .unwrap();
+        }
+    }
+    let before = card(&shell, J123555).await;
+    let offer = before.offered_for_removal.clone().unwrap();
+    shell.sink().clear();
+
+    shell
+        .dismiss_removal_offer(id.clone(), J123555, offer.id)
+        .await
+        .unwrap();
+
+    let after = card(&shell, J123555).await;
+    assert_eq!(
+        after,
+        SystemCard {
+            offered_for_removal: None,
+            ..before
+        },
+        "only the offer is gone"
+    );
+    assert_eq!(notices(&shell), [], "nothing to undo");
+    assert_eq!(
+        offered(&card(&shell, J105443).await),
+        ["GHI-789"],
+        "the other system's offer stays"
+    );
+
+    shell
+        .paste_scan(id.clone(), Some(J123555), SMALLER_SCAN.into())
+        .await
+        .unwrap();
+    assert_eq!(offered(&card(&shell, J123555).await), ["GHI-789"]);
+    shell.shutdown().await;
+}
+
+/// A popup can time out just as a new scan replaces its offer.
+#[tokio::test]
+async fn dismissing_an_offer_that_a_newer_scan_replaced_leaves_the_newer_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = with_map(tmp.path()).await;
+    let mut offers = Vec::new();
+    for scan in [FULL_SCAN, SMALLER_SCAN, SMALLER_SCAN] {
+        shell
+            .paste_scan(id.clone(), Some(J123555), scan.into())
+            .await
+            .unwrap();
+        offers.extend(card(&shell, J123555).await.offered_for_removal);
+    }
+    let [older, newer] = &offers[..] else {
+        panic!("one offer per smaller scan: {offers:?}");
+    };
+
+    shell
+        .dismiss_removal_offer(id.clone(), J123555, older.id)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        card(&shell, J123555).await.offered_for_removal.as_ref(),
+        Some(newer)
+    );
     shell.shutdown().await;
 }
 

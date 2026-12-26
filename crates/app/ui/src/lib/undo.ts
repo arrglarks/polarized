@@ -53,8 +53,9 @@ export function onMac(): boolean {
   return /Mac/.test(navigator.platform || navigator.userAgent);
 }
 
-/** Why the toast is held: the pointer is over it, or focus is inside it. */
-export type HoldReason = "pointer" | "focus";
+/** Why a popup is held: the pointer is over it, focus is inside it, the
+ * window doesn't have focus, or a follow-up question in it is open. */
+export type HoldReason = "pointer" | "focus" | "window" | "question";
 
 export type HoldTimer = {
   /** Pauses the countdown for `reason`. */

@@ -1,18 +1,22 @@
 // #43: a probe scan pasted into the selected system adds its signatures; a
-// later scan missing one offers to remove it.
+// later scan missing one offers to remove it, in a popup over the map (#576).
 
 import { appTest } from "../lib/harness.js";
-import { FULL_SCAN, SMALLER_SCAN, paste } from "../lib/scans.js";
+import { FULL_SCAN, SMALLER_SCAN, paste, wormholeScan } from "../lib/scans.js";
 import {
   assert,
   createMap,
   hasClass,
+  leadToFromRow,
   mapMenuToggle,
+  pressesLikeMacWebKit,
   resetPanelWidth,
   searchAndPick,
   signatureLine,
   signatureRow,
   waitForCard,
+  waitForCardGone,
+  waitForConnection,
   waitForNotice,
   waitForPanel,
   waitForText,
@@ -20,6 +24,8 @@ import {
 } from "../lib/ui.js";
 
 const JITA = 30000142;
+const J164417 = 31000355;
+const AMARR = 30002187;
 
 /** The signature IDs the panel lists. */
 function listed(browser) {
@@ -85,9 +91,10 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
 
   await paste(browser, SMALLER_SCAN);
   await waitForNotice(browser, "1 not in the scan");
-  const offer = await signatures.$(".offer");
+  const offer = await browser.$(".stack .offer");
   await offer.waitForDisplayed();
-  assert.match(await offer.getText(), /1 signature wasn't in this scan — remove it\?/);
+  assert.equal(await browser.$("aside .offer").isExisting(), false, "the panel shows an offer");
+  assert.match(await offer.getText(), /1 signature in Jita wasn't in this scan — remove it\?/);
   assert.match(await offer.getText(), /DEF-456/);
   await app.shot("removal-offer");
 
@@ -101,6 +108,196 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
   // Nothing it took was claimed: deleted at once, with an undo (#338).
   const toast = await browser.$(".toast");
   await waitForText(browser, toast, /Deleted signature DEF-456/);
+  await app.shot("removed");
+});
+
+/** Makes the window lose or gain focus, as far as the page can tell: under
+ * test there is no other window to give it to. */
+function setWindowFocus(browser, on) {
+  return browser.execute((on) => {
+    document.hasFocus = () => on;
+    window.dispatchEvent(new Event(on ? "focus" : "blur"));
+  }, on);
+}
+
+/** Where focus is, as the offers' tests tell it. */
+function focusPlace(browser) {
+  return browser.execute(() => {
+    const el = document.activeElement;
+    if (el === null || el === document.body) return "body";
+    if (el.id === "map-canvas") return "canvas";
+    const system = el.closest(".offer")?.dataset.system;
+    const label = el.getAttribute("aria-label") ?? el.textContent.trim();
+    return system ? `${system}: ${label}` : label;
+  });
+}
+
+function waitForFocus(browser, place) {
+  let last;
+  return waitUntil(
+    browser,
+    async () => (last = await focusPlace(browser)) === place,
+    () => `focus never went to ${place}; last: ${last}`,
+  );
+}
+
+/** Focuses `selector`'s element from the page, as Tab would. */
+const focusOn = (browser, selector) =>
+  browser.execute((s) => document.querySelector(s).focus(), selector);
+
+/** The sig IDs struck through as offered for removal. */
+const struck = (browser) =>
+  browser.execute(() =>
+    [...document.querySelectorAll("section[aria-label=Signatures] li.missing strong")].map((e) =>
+      e.textContent.trim(),
+    ),
+  );
+
+// #576: the offer goes by its × or Esc, and by itself, without a change to
+// the map. Its time doesn't run while the window is out of focus.
+appTest("an offer to remove signatures is dismissed or times out, changing nothing", "removal-offer", async (app, browser) => {
+  await createMap(browser, "Offers");
+  await searchAndPick(browser, "Add a home", "Jita");
+  await searchAndPick(browser, "Pin a system", "Amarr");
+  await setWindowFocus(browser, true);
+  const jita = `.offer[data-system="${JITA}"]`;
+  const amarr = `.offer[data-system="${AMARR}"]`;
+  /** Scans `system` with DEF-456, then without it. */
+  async function missOne(system, name) {
+    await (await waitForCard(browser, system)).click();
+    await waitForPanel(browser, `System ${name}`);
+    await paste(browser, FULL_SCAN);
+    await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123", {
+      timeoutMsg: `${name}'s signatures never showed`,
+    });
+    await paste(browser, SMALLER_SCAN);
+  }
+  /** Waits for `selector`'s offer to go, and checks that nothing else did. */
+  async function gone(selector, timeout = 10000) {
+    await (await browser.$(selector)).waitForExist({ reverse: true, timeout });
+    assert.deepEqual(await listed(browser), ["DEF-456", "ABC-123"], "a signature went too");
+    assert.deepEqual(await struck(browser), [], "a row is still struck through");
+    assert.equal(await browser.$(".toast").isExisting(), false, "dismissing an offer has an undo");
+  }
+
+  // One per system. Neither takes focus as it appears.
+  await missOne(AMARR, "Amarr");
+  await (await browser.$(amarr)).waitForDisplayed();
+  await missOne(JITA, "Jita");
+  await (await browser.$(jita)).waitForDisplayed();
+  assert.deepEqual(await struck(browser), ["DEF-456"]);
+  assert.equal(
+    await browser.execute(() => document.activeElement?.closest(".offer") != null),
+    false,
+    "an offer took focus",
+  );
+  await browser.pause(500); // The screenshot shows what is painted.
+  await app.shot("two-offers");
+
+  // × by keyboard, then Esc: focus goes to the other offer, then the canvas.
+  await focusOn(browser, `${jita} .dismiss`);
+  await browser.keys("Enter");
+  await gone(jita);
+  await waitForFocus(browser, `${AMARR}: Dismiss`);
+  await browser.keys("Escape");
+  await (await browser.$(amarr)).waitForExist({ reverse: true });
+  await waitForFocus(browser, "canvas");
+
+  // A later scan without it offers again. While the window is out of focus
+  // the offer outlasts its 15 s; back in focus, it goes by itself.
+  await setWindowFocus(browser, false);
+  await paste(browser, SMALLER_SCAN);
+  await (await browser.$(jita)).waitForDisplayed();
+  await browser.pause(17000);
+  assert.ok(await browser.$(jita).isDisplayed(), "it timed out while the window was out of focus");
+  await setWindowFocus(browser, true);
+  await gone(jita, 30000);
+
+  // By mouse, with presses that leave focus on body.
+  await pressesLikeMacWebKit(browser);
+  await paste(browser, SMALLER_SCAN);
+  await (await browser.$(`${jita} .dismiss`)).click();
+  await gone(jita);
+  await waitForFocus(browser, "canvas");
+});
+
+// #576: with a claimed signature missing, Remove asks in the popup, which
+// then waits for the answer.
+appTest("the offer's removal question opens in the popup and holds it", "removal-offer-question", async (app, browser) => {
+  await createMap(browser, "Questions");
+  await searchAndPick(browser, "Add a home", "Jita");
+  await (await waitForCard(browser, JITA)).click();
+  await waitForPanel(browser, "System Jita");
+  await setWindowFocus(browser, true);
+  await paste(browser, wormholeScan("ABC-123", "DEF-456"));
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,DEF-456", {
+    timeoutMsg: "the signatures never showed",
+  });
+  await leadToFromRow(browser, "DEF-456", "J164417");
+  await waitForCard(browser, J164417);
+  await waitForConnection(browser, JITA, J164417, { via: { system: JITA, sig: "DEF-456" } });
+  await paste(browser, wormholeScan("ABC-123"));
+  const offer = await browser.$(".offer");
+  await offer.waitForDisplayed();
+  const question = await offer.$(".ask[role=group]");
+  /** Whether the popup's time stands still. */
+  const held = () =>
+    browser.execute(
+      () => getComputedStyle(document.querySelector(".offer .time")).animationPlayState === "paused",
+    );
+  const waitForHeld = (want, why) =>
+    browser.waitUntil(async () => (await held()) === want, { timeoutMsg: why });
+  const removing = () =>
+    browser.execute(() => document.querySelector(".svelte-flow__node.removing") !== null);
+  async function ask() {
+    await focusOn(browser, ".offer .danger");
+    await browser.keys("Enter");
+    await question.waitForDisplayed({ timeoutMsg: "Remove opened no question in the popup" });
+    await waitForFocus(browser, `${JITA}: Cancel`);
+    await browser.waitUntil(removing, { timeoutMsg: "the map never showed the preview" });
+  }
+
+  await waitForHeld(false, "its time never ran");
+  await ask();
+  await waitForText(browser, question, /Remove 1 system\?/);
+  await browser.pause(500); // The screenshot shows what is painted.
+  await app.shot("asking");
+  // Focus leaves the popup, and the question still holds it.
+  await focusOn(browser, "#map-canvas");
+  await waitForFocus(browser, "canvas");
+  assert.ok(await held(), "the time runs while the question is open");
+  await focusOn(browser, ".offer .ask button");
+  // Esc cancels the question alone; focus goes back to Remove.
+  await browser.keys("Escape");
+  await question.waitForExist({ reverse: true });
+  await waitForFocus(browser, `${JITA}: Remove`);
+  assert.ok(await offer.isDisplayed(), "Esc in the question dismissed the offer too");
+  await focusOn(browser, "#map-canvas");
+  await waitForHeld(false, "its time never ran on after the question");
+
+  // × takes the open question and its preview along.
+  await ask();
+  await focusOn(browser, ".offer .dismiss");
+  await browser.keys("Enter");
+  await offer.waitForExist({ reverse: true });
+  await waitForFocus(browser, "canvas");
+  await browser.waitUntil(async () => !(await removing()), {
+    timeoutMsg: "the preview outlived its question",
+  });
+  assert.deepEqual(await listed(browser), ["ABC-123", "DEF-456"]);
+
+  // Confirming removes what it takes, with an undo.
+  await paste(browser, wormholeScan("ABC-123"));
+  await offer.waitForDisplayed();
+  await ask();
+  await browser.keys("Tab");
+  await waitForFocus(browser, `${JITA}: Remove`);
+  await browser.keys("Enter");
+  await waitForCardGone(browser, J164417);
+  await offer.waitForExist({ reverse: true });
+  await waitForFocus(browser, "canvas");
+  assert.deepEqual(await listed(browser), ["ABC-123"]);
+  await waitForText(browser, await browser.$(".toast"), /Removed 1 system/);
   await app.shot("removed");
 });
 
@@ -391,7 +588,7 @@ appTest("a signature's sig ID opens its kind picker", "signature-id-kind", async
 
   // A scan without it offers it for removal: its sig ID is struck through.
   await paste(browser, SMALLER_SCAN);
-  await (await signatures.$(".offer")).waitForDisplayed();
+  await (await browser.$(".offer")).waitForDisplayed();
   const look = await browser.execute(() =>
     [...document.querySelectorAll("section[aria-label=Signatures] li.missing strong")].map((id) => {
       const style = getComputedStyle(id);
@@ -408,7 +605,6 @@ appTest("a signature's sig ID opens its kind picker", "signature-id-kind", async
 // swaps, opening the Add box commits it too, and a draft in the Add box is
 // never dropped.
 appTest("a signature row edits its name and kind in place", "signature-row", async (app, browser) => {
-  const AMARR = 30002187;
   await createMap(browser, "Rows");
   await searchAndPick(browser, "Add a home", "Jita");
   await searchAndPick(browser, "Pin a system", "Amarr");
