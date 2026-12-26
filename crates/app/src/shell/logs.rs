@@ -5,10 +5,7 @@
 
 use super::*;
 
-use polarized_eve_logs::{
-    Arrival, Input, LineKind, LogFolders, LogNews, LogStatus, NotEveLogs, Os, Place,
-    eve_logs_picked,
-};
+use polarized_eve_logs::{Input, LogFolders, LogStatus, NotEveLogs, Os, Place, eve_logs_picked};
 use polarized_runtime::Settings;
 use tokio::sync::oneshot;
 
@@ -136,7 +133,8 @@ impl<S: Sink> Shared<S> {
             self.push_eve_logs(&mut model);
         }
         for (id, news) in &news {
-            let system = match new_place(news) {
+            // E2.
+            let system = match news.new_place() {
                 Some(Place::System(system)) => Some(system.0),
                 // ESI alone can say where that is (C5).
                 Some(Place::Unusable) => None,
@@ -178,12 +176,7 @@ impl<S: Sink> Shared<S> {
             Some(LogStatus::Reading(path) | LogStatus::CantRead(path)) => Some(path),
             Some(LogStatus::Looking | LogStatus::NotFound) | None => None,
         };
-        let usual = || {
-            let mut folder = self.log_places.documents.clone()?;
-            folder.extend(["EVE", "logs"]);
-            Some(folder)
-        };
-        chosen.map(PathBuf::from).or_else(read).or_else(usual)
+        (chosen.map(PathBuf::from).or_else(read)).or_else(|| self.log_places.usual_folder())
     }
 
     /// The path of EVE's `logs` folder, given the folder that the user
@@ -281,18 +274,5 @@ impl<S: Sink> Shared<S> {
             on_a_mac: self.log_places.os == Os::MacOs,
             notice: self.log_notice(model),
         }
-    }
-}
-
-/// Where a new line of a log puts its character, for ESI to be asked about
-/// (E2 of #541).
-fn new_place(news: &LogNews) -> Option<Place> {
-    match news {
-        LogNews::Arrived(Arrival {
-            place,
-            kind: LineKind::StartsFile | LineKind::Next,
-            ..
-        }) => Some(*place),
-        _ => None,
     }
 }

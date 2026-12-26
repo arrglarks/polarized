@@ -188,7 +188,7 @@ impl JumpSource {
     }
 
     /// How many changes of system the log named too soon after the one
-    /// before (C4).
+    /// before (C4). For the developer tool `replay-logs`.
     pub fn flapping_changes(&self) -> usize {
         self.log.flapping_changes
     }

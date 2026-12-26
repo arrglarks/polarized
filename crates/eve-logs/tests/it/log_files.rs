@@ -6,13 +6,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use polarized_core::SystemId;
 use polarized_eve_logs::fake::{FakeFiles, FakeLog};
-use polarized_eve_logs::{Arrival, LineKind, LogNews, LogReader, Place};
+use polarized_eve_logs::{LineKind, LogNews, LogReader};
 
 use crate::common::{A, ARR, B, C};
+use crate::logs::{arrived, at, reader_in};
 
 const BEE: u64 = 2112625429;
 
@@ -21,19 +21,6 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 /// The channel ID of a chat channel a player made.
 const PLAYER_CHANNEL: &str = "player_-71234567";
-
-/// 2026-08-27 19:25:20 UTC, and `secs` later.
-fn at(secs: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(1_787_858_720 + secs)
-}
-
-fn arrived(secs: u64, system: SystemId, kind: LineKind) -> LogNews {
-    LogNews::Arrived(Arrival {
-        place: Place::System(system),
-        at: at(secs),
-        kind,
-    })
-}
 
 /// An EVE logs folder that a reader follows Arr's log in.
 struct Setup {
@@ -48,7 +35,7 @@ impl Setup {
         let logs = tempfile::tempdir().unwrap();
         fs::create_dir(logs.path().join("Chatlogs")).unwrap();
         let files = Arc::new(FakeFiles::default());
-        let reader = LogReader::with_files(vec![logs.path().into()], files.clone());
+        let reader = reader_in(vec![logs.path().into()], files.clone());
         Self {
             logs,
             files,
@@ -167,7 +154,7 @@ fn the_newest_local_file_of_all_folders_is_followed() {
     second.arr_logs_in(60).arrive(at(61), "J105443");
     let folders = [&first, &second].map(|setup| setup.logs.path().into());
 
-    let mut reader = LogReader::new(folders.to_vec());
+    let mut reader = reader_in(folders.to_vec(), Arc::new(polarized_eve_logs::Disk));
     let of_arr = |news| vec![(ARR, news)];
     let old = arrived(61, B, LineKind::Old);
     assert_eq!(reader.read(&[ARR], at(90)), of_arr(old));

@@ -5,16 +5,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_core::SystemId;
 use polarized_eve_logs::fake::{FakeFiles, FakeLog};
 use polarized_eve_logs::{
-    Arrival, LineKind, LogFolders, LogNews, LogPlaces, LogReader, LogStatus, NotEveLogs, Os, Place,
-    eve_logs_picked,
+    LineKind, LogFolders, LogNews, LogPlaces, LogReader, LogStatus, NotEveLogs, Os, eve_logs_picked,
 };
 
 use crate::common::{A, ARR, B, C};
+use crate::logs::{arrived, at};
 
 const BEE: u64 = 2112625429;
 
@@ -188,19 +186,6 @@ fn without_base_folders_nothing_is_found() {
     }
 }
 
-/// 2026-08-27 19:25:20 UTC, and `secs` later.
-fn at(secs: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(1_787_858_720 + secs)
-}
-
-fn arrived(secs: u64, system: SystemId, kind: LineKind) -> LogNews {
-    LogNews::Arrived(Arrival {
-        place: Place::System(system),
-        at: at(secs),
-        kind,
-    })
-}
-
 /// A reader that can be told where to look, and the files it reads.
 struct Setup {
     home: Home,
@@ -214,7 +199,7 @@ impl Setup {
         let files = Arc::new(FakeFiles::default());
         Self {
             home: Home::new(),
-            reader: LogReader::with_files(Vec::new(), files.clone()),
+            reader: LogReader::new(files.clone()),
             files,
         }
     }

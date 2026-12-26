@@ -18,8 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::jump_source::FLAPPING;
 use crate::log_reader::{ChatLog, Session};
 use crate::{
-    Disk, FileStatus, Input, JumpSource, LineKind, LogFiles, LogNews, LogReader, Outcome, Place,
-    Settlement,
+    Disk, FileStatus, Input, JumpSource, LineKind, LogFiles, LogFolders, LogNews, LogReader,
+    Outcome, Place, Settlement,
 };
 
 /// What a replay found.
@@ -109,7 +109,8 @@ impl Counts {
         /// Long enough to settle what is held when the last log ends.
         const AFTERWARDS: Duration = Duration::from_secs(3600);
 
-        let mut reader = LogReader::with_files(vec![logs.into()], past.clone());
+        let mut reader = LogReader::new(past.clone());
+        reader.look_in(LogFolders::Given(vec![logs.into()]));
         let mut looked_at = UNIX_EPOCH;
         // Only what is new since the reader's first look counts from its
         // start (J2), so there is nothing yet.

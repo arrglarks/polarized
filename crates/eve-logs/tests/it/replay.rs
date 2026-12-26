@@ -4,19 +4,15 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use polarized_eve_logs::fake::{FakeFiles, FakeLog};
 use polarized_eve_logs::replay::{Counts, replay, run};
 
 use crate::common::ARR;
+use crate::logs::at;
 
 const BEE: u64 = 2112625429;
-
-/// 2026-08-27 19:25:20 UTC, and `secs` later.
-fn at(secs: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(1_787_858_720 + secs)
-}
 
 /// Every file in `logs` with its content and when it was last written.
 fn files_in(logs: &Path) -> Vec<(String, Vec<u8>, SystemTime)> {

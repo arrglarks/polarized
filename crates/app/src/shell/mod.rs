@@ -609,7 +609,7 @@ impl<S: Sink> Shell<S> {
             folder_picker,
             log_notice_after,
         } = options;
-        let log_reader = LogReader::with_files(Vec::new(), log_files.clone());
+        let log_reader = LogReader::new(log_files.clone());
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
         // be handed to the gate services once the installation is open.
