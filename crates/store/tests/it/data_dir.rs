@@ -107,6 +107,7 @@ fn settings_with_the_removed_eol_threshold_still_open_and_ignore_it() {
             kill_sound_off: false,
             kill_notification_off: false,
             read_eve_logs: None,
+            eve_logs_folder: None,
         }
     );
 }
@@ -127,6 +128,28 @@ fn settings_from_before_the_update_check_open_with_it_on() {
     assert_eq!(settings.dismissed_version, None);
     assert_eq!(settings.kills, None);
     assert_eq!(settings.read_eve_logs, None);
+    assert_eq!(settings.eve_logs_folder, None);
+}
+
+/// F3 and F6 of #541: only the path is stored.
+#[test]
+fn the_chosen_folder_of_eves_logs_is_kept_until_the_defaults_are_used_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = || fs::read_to_string(tmp.path().join("installation.json")).unwrap();
+    let choose = |folder: Option<&str>| {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        let folder = folder.map(Into::into);
+        dir.update_installation(|record| record.settings.eve_logs_folder = folder)
+            .unwrap();
+    };
+    choose(Some("/mnt/games/EVE/logs"));
+    assert!(file().contains(r#""eve_logs_folder": "/mnt/games/EVE/logs""#));
+    let settings = DataDir::open(tmp.path()).unwrap().installation().settings;
+    let folder = settings.eve_logs_folder.unwrap();
+    assert_eq!(folder, "/mnt/games/EVE/logs");
+
+    choose(None);
+    assert!(!file().contains("eve_logs"), "{}", file());
 }
 
 /// S113 of #541.

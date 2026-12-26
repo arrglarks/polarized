@@ -545,7 +545,7 @@ fn jump_source_shown(
 ) -> Option<topic::JumpSource> {
     let heard = model.heard.get(&character.id)?;
     let is_online = heard.presence.online && character.status != CharacterStatus::TokenExpired;
-    let has_folder = match model.eve_logs.as_ref()?.status.as_ref()? {
+    let has_folder = match model.eve_logs.status.as_ref()? {
         topic::LogStatus::Reading { .. } | topic::LogStatus::CantRead { .. } => true,
         topic::LogStatus::Looking | topic::LogStatus::NotFound => false,
     };

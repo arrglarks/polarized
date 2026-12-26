@@ -2,12 +2,14 @@
 //! about it. S, F, N and V numbers are those of #541.
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
-use crate::common::Recorder;
 use crate::common::timeline::Timeline;
+use crate::common::{Recorder, eventually};
 use polarized_app::topic::{EveLogs, Installation, LogStatus, UiMapId};
-use polarized_app::{OpenOptions, Shell};
+use polarized_app::{ErrorKind, OpenOptions, Shell};
 use polarized_eve_logs::Os;
+use polarized_eve_logs::fake::FakeLog;
 
 const ARR: u64 = 2112625428;
 const J123555: u32 = 31000709;
@@ -16,7 +18,7 @@ const J214534: u32 = 31000100;
 const JITA: u32 = 30000142;
 
 /// What Settings shows. Every push so far says the same as the topic.
-fn eve_logs(shell: &Shell<Recorder>) -> Option<EveLogs> {
+fn eve_logs(shell: &Shell<Recorder>) -> EveLogs {
     let now = shell.get_installation().eve_logs;
     if let Some(pushed) = shell.sink().last::<Installation>() {
         assert_eq!(pushed.eve_logs, now);
@@ -25,17 +27,28 @@ fn eve_logs(shell: &Shell<Recorder>) -> Option<EveLogs> {
 }
 
 fn reads_logs(shell: &Shell<Recorder>) -> bool {
-    eve_logs(shell).unwrap().read
+    eve_logs(shell).read
 }
 
 fn status(shell: &Shell<Recorder>) -> Option<LogStatus> {
-    eve_logs(shell).unwrap().status
+    eve_logs(shell).status
 }
 
-/// That the logs in the folder of `time` are read.
+/// That the logs in the default folder are read.
 fn reading(time: &Timeline) -> Option<LogStatus> {
-    let path = time.eve_logs().display().to_string();
+    reading_in(&time.eve_logs())
+}
+
+/// That those in `logs` are.
+fn reading_in(logs: &Path) -> Option<LogStatus> {
+    let path = logs.display().to_string();
     Some(LogStatus::Reading { path })
+}
+
+/// That those in `logs` can't be.
+fn cannot_read(logs: &Path) -> Option<LogStatus> {
+    let path = logs.display().to_string();
+    Some(LogStatus::CantRead { path })
 }
 
 /// Quits, so that the installation can be opened again.
@@ -75,10 +88,12 @@ async fn switched_off_during_a_hold_no_file_is_opened_and_esi_settles_the_jump()
     shell.set_log_reading(false).await.unwrap();
     assert_eq!(
         eve_logs(&shell),
-        Some(EveLogs {
+        EveLogs {
             read: false,
-            status: None
-        })
+            status: None,
+            folder_chosen: false,
+            on_a_mac: false,
+        }
     );
     let asked = time.files.asked();
     time.run_to(&shell, 15).await;
@@ -185,12 +200,290 @@ async fn the_default_applies_until_the_user_chooses_and_the_choice_is_kept() {
     shell.shutdown().await;
 }
 
-/// F3: a Mac has no default folder, and until the user can choose one there
-/// is nothing to switch on.
+/// Opens as on a Mac, whose Documents folder has EVE's logs.
+async fn open_on_a_mac(time: &Timeline) -> Shell<Recorder> {
+    time.open_on(Os::MacOs, OpenOptions::default()).await
+}
+
+/// S101 (F3, V3).
 #[tokio::test]
-async fn on_a_mac_there_is_no_setting_yet() {
+async fn on_a_mac_nothing_is_read_or_asked_before_the_user_chooses_a_folder() {
     let time = Timeline::new().await;
-    let shell = time.open_on(Os::MacOs, OpenOptions::default()).await;
-    assert_eq!(eve_logs(&shell), None);
+    let shell = open_on_a_mac(&time).await;
+    time.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    time.run_to(&shell, 70).await;
+    assert_eq!(
+        eve_logs(&shell),
+        EveLogs {
+            read: false,
+            status: None,
+            folder_chosen: false,
+            on_a_mac: true,
+        }
+    );
+    assert_eq!(time.files.asked(), 0);
+    assert_eq!(time.picker.opened(), Vec::<Option<PathBuf>>::new());
+    shell.shutdown().await;
+}
+
+/// S102 (F3).
+#[tokio::test]
+async fn on_a_mac_ticking_asks_for_the_folder_once() {
+    let time = Timeline::new().await;
+    let shell = open_on_a_mac(&time).await;
+
+    time.picker.cancel();
+    assert!(!shell.set_log_reading(true).await.unwrap());
+    assert!(!reads_logs(&shell));
+    time.run_to(&shell, 5).await;
+    assert_eq!(time.files.asked(), 0, "V3: also after a cancelled one");
+
+    time.picker.pick(time.eve_logs());
+    assert!(shell.set_log_reading(true).await.unwrap());
+    assert!(reads_logs(&shell));
+    time.run_to(&shell, 6).await;
+    assert_eq!(status(&shell), reading(&time));
+    let documents_logs = Some(time.eve_logs());
+    let opened = [documents_logs.clone(), documents_logs];
+    assert_eq!(time.picker.opened(), opened);
+
+    assert!(!shell.set_log_reading(false).await.unwrap());
+    assert!(!reads_logs(&shell));
+    assert!(shell.set_log_reading(true).await.unwrap());
+    time.run_to(&shell, 7).await;
+    assert_eq!(status(&shell), reading(&time));
+    assert_eq!(time.picker.opened(), opened, "without a picker");
+    shell.shutdown().await;
+}
+
+/// S103 (F7): what each folder stands for is tested with the log reader.
+#[tokio::test]
+async fn a_folder_without_chat_logs_is_refused_and_the_earlier_choice_stays() {
+    let time = Timeline::new().await;
+    let shell = time.open().await;
+    let logs = time.eve_logs_in("Games");
+    time.picker.pick(logs.parent().unwrap());
+    assert!(shell.choose_log_folder().await.unwrap());
+    time.run_to(&shell, 1).await;
+    assert_eq!(status(&shell), reading_in(&logs));
+
+    let wrong = logs.join("Gamelogs");
+    fs::create_dir(&wrong).unwrap();
+    time.picker.pick(&wrong);
+    let refused = shell.choose_log_folder().await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::InvalidArgument);
+    let message = format!(
+        "{} has no chat logs. Choose EVE's logs folder, such as Documents/EVE/logs.",
+        wrong.display()
+    );
+    assert_eq!(refused.message, message);
+
+    time.files.lock(&time.eve_logs().join("Chatlogs"));
+    time.picker.pick(time.eve_logs());
+    let refused = shell.choose_log_folder().await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Storage);
+    let message = format!("Can't read {}.", time.eve_logs().display());
+    assert_eq!(refused.message, message);
+
+    time.run_to(&shell, 5).await;
+    assert_eq!(status(&shell), reading_in(&logs));
+    shell.shutdown().await;
+}
+
+/// S104 (F6).
+#[tokio::test]
+async fn only_the_chosen_folder_is_read_until_the_defaults_are_used_again() {
+    let time = Timeline::new().await;
+    let (shell, _) = arr_at_home(&time).await;
+    let in_default = time.log_path(ARR);
+    assert!(!eve_logs(&shell).folder_chosen);
+
+    let games = time.eve_logs_in("Games");
+    time.picker.pick(&games);
+    assert!(shell.choose_log_folder().await.unwrap());
+    assert_eq!(
+        time.picker.opened(),
+        [Some(time.eve_logs())],
+        "where they were read"
+    );
+    assert!(eve_logs(&shell).folder_chosen);
+    time.run_to(&shell, 6).await;
+    let reads = time.files.reads(&in_default).len();
+    time.log(ARR, "J105443");
+    time.run_to(&shell, 11).await;
+    assert_eq!(status(&shell), reading_in(&games));
+    assert_eq!(connections(&shell).await, vec![], "nobody reads that log");
+    assert_eq!(time.files.reads(&in_default).len(), reads);
+
+    // J2: what is there already is no jump, and what comes then is.
+    time.start_log_in(&games, ARR);
+    time.log(ARR, "J123555");
+    time.run_to(&shell, 20).await;
+    time.log(ARR, "J214534");
+    time.run_to(&shell, 21).await;
+    assert_eq!(connections(&shell).await, vec![(J214534, J123555)]);
+
+    shell.use_default_log_folders().await.unwrap();
+    assert!(!eve_logs(&shell).folder_chosen);
+    time.run_to(&shell, 22).await;
+    assert_eq!(status(&shell), reading(&time));
+    assert_eq!(connections(&shell).await, vec![(J214534, J123555)]);
+    shell.shutdown().await;
+}
+
+/// F6: also when another one was chosen before, or none is read.
+#[tokio::test]
+async fn a_cancelled_picker_changes_nothing() {
+    let time = Timeline::new().await;
+    let shell = time.open().await;
+    time.run_to(&shell, 1).await;
+    let games = time.eve_logs_in("Games");
+    for chosen in [None, Some(&games)] {
+        if let Some(folder) = chosen {
+            time.picker.pick(folder);
+            assert!(shell.choose_log_folder().await.unwrap());
+            time.run_to(&shell, 2).await;
+        }
+        for on in [true, false] {
+            shell.set_log_reading(on).await.unwrap();
+            time.run_to(&shell, 3).await;
+            let before = eve_logs(&shell);
+            shell.sink().clear();
+            time.picker.cancel();
+            assert!(!shell.choose_log_folder().await.unwrap());
+            time.run_to(&shell, 4).await;
+            assert_eq!(eve_logs(&shell), before);
+            assert_eq!(shell.sink().all::<Installation>(), []);
+        }
+    }
+    shell.shutdown().await;
+}
+
+/// N4: who chooses a folder wants it read.
+#[tokio::test]
+async fn choosing_a_folder_switches_reading_on() {
+    let time = Timeline::new().await;
+    for os in [Os::Linux, Os::MacOs] {
+        let shell = time.open_on(os, OpenOptions::default()).await;
+        shell.set_log_reading(false).await.unwrap();
+        time.picker.pick(time.eve_logs());
+        assert!(shell.choose_log_folder().await.unwrap());
+        assert!(reads_logs(&shell), "{os:?}");
+        time.run_to(&shell, time.secs() + 1).await;
+        assert_eq!(status(&shell), reading(&time));
+        quit(shell).await;
+    }
+}
+
+/// S113 (F2): choosing a folder isn't choosing whether logs are read, where
+/// they are by default.
+#[tokio::test]
+async fn choosing_a_folder_leaves_the_default_for_reading_alone() {
+    let time = Timeline::new().await;
+    let shell = time.open().await;
+    time.picker.pick(time.eve_logs());
+    assert!(shell.choose_log_folder().await.unwrap());
+    shell.use_default_log_folders().await.unwrap();
+    assert!(reads_logs(&shell));
+    quit(shell).await;
+
+    // The other default is that of another system here.
+    let shell = open_on_a_mac(&time).await;
+    assert!(!reads_logs(&shell));
+    shell.shutdown().await;
+}
+
+/// N1 and N4: Polarized doesn't fall back to the default folders.
+#[tokio::test]
+async fn a_chosen_folder_that_is_gone_is_told_and_read_again_once_it_is_back() {
+    let time = Timeline::new().await;
+    let shell = time.open().await;
+    let games = time.eve_logs_in("Games");
+    time.picker.pick(&games);
+    assert!(shell.choose_log_folder().await.unwrap());
+    time.run_to(&shell, 1).await;
+    assert_eq!(status(&shell), reading_in(&games));
+
+    fs::remove_dir_all(&games).unwrap();
+    time.run_to(&shell, 5).await;
+    assert_eq!(status(&shell), cannot_read(&games));
+    quit(shell).await;
+
+    let shell = time.open().await;
+    time.run_to(&shell, 70).await;
+    assert_eq!(status(&shell), cannot_read(&games), "after a restart too");
+
+    time.eve_logs_in("Games");
+    time.run_to(&shell, 73).await;
+    assert_eq!(status(&shell), reading_in(&games));
+    shell.shutdown().await;
+}
+
+/// The dialog is the system's, so the window behind it can be used where it
+/// isn't kept from that.
+#[tokio::test]
+async fn while_the_picker_is_open_no_other_is_opened_and_the_app_goes_on() {
+    let time = Timeline::new().await;
+    let (shell, _) = arr_at_home(&time).await;
+    let games = time.eve_logs_in("Games");
+    let choosing = async { shell.choose_log_folder().await.unwrap() };
+    let meanwhile = async {
+        eventually("the picker opens", || async {
+            (time.picker.opened().len() == 1).then_some(())
+        })
+        .await;
+        assert!(!shell.choose_log_folder().await.unwrap());
+        time.log(ARR, "J105443");
+        time.run_to(&shell, 11).await;
+        assert_eq!(connections(&shell).await, vec![(J105443, J123555)]);
+        assert_eq!(time.picker.opened().len(), 1);
+        time.picker.pick(&games);
+    };
+    assert!(tokio::join!(choosing, meanwhile).0);
+    time.run_to(&shell, 12).await;
+    assert_eq!(status(&shell), reading_in(&games));
+    shell.shutdown().await;
+}
+
+/// C8 and J2: what the log in the new folder ends with, here another system,
+/// settles nothing.
+#[tokio::test]
+async fn a_jump_held_when_the_folder_changes_is_settled_by_esi() {
+    let time = Timeline::new().await;
+    let games = time.eve_logs_in("Games");
+    FakeLog::start(&games, ARR, "Somebody", time.now()).arrive(time.now(), "J214534");
+    let (shell, _) = arr_at_home(&time).await;
+    time.log(ARR, "Jita");
+    time.run_to(&shell, 6).await;
+
+    time.picker.pick(&games);
+    assert!(shell.choose_log_folder().await.unwrap());
+    time.run_to(&shell, 9).await;
+    assert_eq!(status(&shell), reading_in(&games));
+    assert_eq!(connections(&shell).await, vec![], "still held");
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = JITA);
+    time.run_to(&shell, 25).await;
+    assert_eq!(connections(&shell).await, vec![(JITA, J123555)]);
+    time.run_to(&shell, 70).await;
+    assert_eq!(connections(&shell).await, vec![(JITA, J123555)]);
+    shell.shutdown().await;
+}
+
+/// C8 and H4: 30 s after it was read, not after the folder changed.
+#[tokio::test]
+async fn a_jump_held_when_the_folder_changes_is_mapped_after_30_s_of_silence() {
+    let time = Timeline::new().await;
+    let (shell, _) = arr_at_home(&time).await;
+    time.log(ARR, "Jita");
+    time.sso.set_routes_down(&["location", "online", "ship"]);
+    time.run_to(&shell, 20).await;
+    let games = time.eve_logs_in("Games");
+    time.picker.pick(&games);
+    assert!(shell.choose_log_folder().await.unwrap());
+    time.run_to(&shell, 34).await;
+    assert_eq!(connections(&shell).await, vec![]);
+    time.run_to(&shell, 36).await;
+    assert_eq!(connections(&shell).await, vec![(JITA, J123555)]);
     shell.shutdown().await;
 }

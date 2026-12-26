@@ -70,6 +70,9 @@ pub struct OpenOptions {
     /// How the files in them are read. From the disk unless given; tests
     /// give trouble with it.
     pub log_files: Arc<dyn LogFiles>,
+    /// Asks the user for the folder of EVE's logs. Always cancelled unless
+    /// given.
+    pub folder_picker: Arc<dyn FolderPicker>,
 }
 
 impl Default for OpenOptions {
@@ -88,6 +91,7 @@ impl Default for OpenOptions {
                 documents: None,
             },
             log_files: Arc::new(Disk),
+            folder_picker: Arc::new(NoFolderPicker),
         }
     }
 }
@@ -123,6 +127,7 @@ use self::changes::{Change, Reread, RosterChange};
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
+use crate::folder_picker::{FolderPicker, NoFolderPicker};
 use crate::kill_warnings::KillWarnings;
 use crate::map_view;
 use crate::topic::{
@@ -214,6 +219,10 @@ struct Shared<S> {
     poller: Arc<Poller>,
     /// Where EVE keeps its logs on this computer.
     log_places: LogPlaces,
+    log_files: Arc<dyn LogFiles>,
+    folder_picker: Arc<dyn FolderPicker>,
+    /// Held while the user is asked for a folder.
+    picking_folder: tokio::sync::Mutex<()>,
     /// Reads the characters' Local chat logs. Held from reading until the
     /// outcomes are applied, and only by who reads (see [`logs`]). Taken
     /// before `jump_sources`.
@@ -282,7 +291,7 @@ struct Model {
     /// and while they aren't read.
     log_status: Option<LogStatus>,
     /// The setting for EVE's logs, as last pushed.
-    eve_logs: Option<topic::EveLogs>,
+    eve_logs: topic::EveLogs,
     /// Each map's selected system, where it was picked by hand: where
     /// scanner pastes go. A map that isn't here follows its characters (see
     /// [`Shared::followed`]). A UI idea, not part of the map, so it
@@ -567,8 +576,9 @@ impl<S: Sink> Shell<S> {
             kill_spread,
             eve_logs,
             log_files,
+            folder_picker,
         } = options;
-        let log_reader = LogReader::with_files(Vec::new(), log_files);
+        let log_reader = LogReader::with_files(Vec::new(), log_files.clone());
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
         // be handed to the gate services once the installation is open.
@@ -615,6 +625,9 @@ impl<S: Sink> Shell<S> {
             characters,
             poller,
             log_places: eve_logs,
+            log_files,
+            folder_picker,
+            picking_folder: tokio::sync::Mutex::new(()),
             log_reader: Arc::new(tokio::sync::Mutex::new(log_reader)),
             jump_sources: tokio::sync::Mutex::default(),
             eve_scout: Feed::new(eve_scout, Sde::embedded()),

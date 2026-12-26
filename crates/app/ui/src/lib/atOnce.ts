@@ -28,6 +28,17 @@ export function switchAtOnce(
   return writeAtOnce(write, onError, () => (control.checked = pushed()));
 }
 
+/** `switchAtOnce` for a switch that can ask the user something first:
+ * `write` says whether it is on now, which it isn't if they cancelled. */
+export function switchAsAnswered(
+  control: { checked: boolean },
+  pushed: () => boolean,
+  write: () => Promise<boolean>,
+  onError: (e: unknown) => void,
+): Promise<boolean> {
+  return switchAtOnce(control, pushed, async () => (control.checked = await write()), onError);
+}
+
 async function writeAtOnce(
   write: () => Promise<unknown>,
   onError: (e: unknown) => void,

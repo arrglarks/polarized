@@ -241,7 +241,8 @@ fn a_line_counts_once_it_is_complete() {
     assert_eq!(read(&mut reader, 11), vec![arrived(10, B, LineKind::Next)]);
 }
 
-/// J2: what is in a folder that appears later may be old.
+/// J2: what is in a folder that appears later may be old. Until then the log
+/// can't be read (N3): nobody gives a folder where there was none.
 #[test]
 fn a_folder_that_appears_later_is_read_from_its_end() {
     let logs = tempfile::tempdir().unwrap();

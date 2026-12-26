@@ -8,6 +8,7 @@ use crate::common::timeline::Timeline;
 use crate::common::{FakeClipboard, Recorder, eventually, invite, offline_login, open_on_network};
 use polarized_app::topic::{CharacterId, MapView, Notice, UiMapId};
 use polarized_app::{Clipboard, Network, OpenOptions, Shell, TorStatus};
+use polarized_eve_logs::fake::FakeLog;
 use polarized_runtime::MemoryNetwork;
 use tokio::sync::watch;
 
@@ -191,6 +192,37 @@ async fn a_scan_still_waits_when_reading_the_logs_is_switched_off() {
     let told = notices_reach(&shell, 2).await;
     assert_eq!(told, [waiting(), accepted(&home, 2, &[])]);
     shell.shutdown().await;
+}
+
+/// C8 and J2: Arr's log in the folder chosen during the hold is an old one,
+/// so ESI still settles the jump, or its silence does after 30 s.
+#[tokio::test]
+async fn a_scan_still_waits_when_another_folder_is_chosen() {
+    for is_esi_silent in [false, true] {
+        let setup = Setup::new().await;
+        let time = &setup.time;
+        let games = time.eve_logs_in("Games");
+        FakeLog::start(&games, ARR, "Arr", time.now()).arrive(time.now(), "J105443");
+        let (shell, home) = setup.arr_held().await;
+        ctrl_v(&shell, &home, J123555, SCAN).await;
+
+        time.picker.pick(&games);
+        assert!(shell.choose_log_folder().await.unwrap());
+        time.run_to(&shell, 9).await;
+        assert_eq!(notices(&shell), [waiting()]);
+        if is_esi_silent {
+            time.sso.set_routes_down(&["location", "online", "ship"]);
+            time.run_to(&shell, 36).await;
+        } else {
+            time.sso
+                .update_character(ARR, |arr| arr.solar_system_id = JITA);
+            time.run_to(&shell, 18).await;
+        }
+
+        let told = notices_reach(&shell, 2).await;
+        assert_eq!(told, [waiting(), accepted(&home, 2, &[])]);
+        shell.shutdown().await;
+    }
 }
 
 /// S85 (P2).

@@ -22,6 +22,9 @@
 //!   Without it the feed is at a closed local port.
 //! - `--e2e-eve-logs <dir>`: the user's Documents folder, as on Linux: EVE's
 //!   logs are in `EVE/logs` in it. Without it they are looked for nowhere.
+//! - `--e2e-folder-picker <file>`: asked for a folder, the user picks the one
+//!   whose path is in `<file>` at that moment, without a dialog, or cancels if
+//!   there is none. Without it they always cancel.
 //! - `--e2e-alerts`: play the sound of a kill warning and send its desktop
 //!   notification, to check them by hand with the fakes. Without it there
 //!   is only the notice, so that the tests disturb nobody.
@@ -34,7 +37,7 @@
 
 mod transport;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -46,7 +49,7 @@ use polarized_zkillboard::ZkillboardConfig;
 
 use polarized_esi::fake::{HttpBrowser, MemoryKeychain, esi_config_at, sso_config_at};
 
-use crate::{Login, Network};
+use crate::{FolderPicker, Login, Network};
 
 #[cfg(not(debug_assertions))]
 compile_error!("the `e2e` feature is for end-to-end tests of debug builds only");
@@ -71,6 +74,17 @@ fn url_after(option: &str, value: Option<String>) -> url::Url {
     url::Url::parse(&value).unwrap_or_else(|e| panic!("{option} {value:?}: {e}"))
 }
 
+/// Picks the folder whose path is in this file.
+struct PresetPicker(Option<PathBuf>);
+
+impl FolderPicker for PresetPicker {
+    fn pick_folder(&self, _: &str, _: Option<&Path>) -> Result<Option<PathBuf>, String> {
+        let file = self.0.as_ref();
+        let answer = file.and_then(|file| std::fs::read_to_string(file).ok());
+        Ok(answer.filter(|path| !path.is_empty()).map(PathBuf::from))
+    }
+}
+
 /// What the command line asked to override.
 #[derive(Debug, Default)]
 pub struct Overrides {
@@ -81,6 +95,7 @@ pub struct Overrides {
     pub github: Option<url::Url>,
     pub zkillboard: Option<url::Url>,
     pub eve_logs: Option<PathBuf>,
+    pub folder_picker: Option<PathBuf>,
     pub alerts: bool,
 }
 
@@ -100,6 +115,9 @@ impl Overrides {
                     overrides.zkillboard = Some(url_after(&arg, args.next()));
                 }
                 "--e2e-eve-logs" => overrides.eve_logs = args.next().map(PathBuf::from),
+                "--e2e-folder-picker" => {
+                    overrides.folder_picker = args.next().map(PathBuf::from);
+                }
                 "--e2e-alerts" => overrides.alerts = true,
                 "--e2e-recheck-after" => {
                     let value = args.next().unwrap_or_default();
@@ -165,6 +183,11 @@ impl Overrides {
             home: None,
             documents: self.eve_logs.clone(),
         }
+    }
+
+    /// What picks a folder for the user: never a dialog.
+    pub fn folder_picker(&self) -> Arc<dyn FolderPicker> {
+        Arc::new(PresetPicker(self.folder_picker.clone()))
     }
 
     /// The local test network, if one was given, with Tor shown as ready.

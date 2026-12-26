@@ -10,7 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use polarized_core::SystemId;
 use polarized_eve_logs::fake::{FakeFiles, FakeLog};
 use polarized_eve_logs::{
-    Arrival, LineKind, LogFolders, LogNews, LogPlaces, LogReader, LogStatus, Os, Place,
+    Arrival, LineKind, LogFolders, LogNews, LogPlaces, LogReader, LogStatus, NotEveLogs, Os, Place,
+    eve_logs_picked,
 };
 
 use crate::common::{A, ARR, B, C};
@@ -408,4 +409,69 @@ fn in_other_folders_every_log_is_an_old_one() {
     setup.look_in_the_default_folders();
     let old = arrived(101, A, LineKind::Old);
     assert_eq!(setup.read(113), vec![LogNews::Gone, old]);
+}
+
+/// S103 (F7): the logs folder, the one it is in or the one in it.
+#[test]
+fn the_user_may_pick_any_of_three_folders() {
+    let home = Home::new();
+    let logs = home.eve_logs_in("Documents");
+    for picked in ["EVE", "EVE/logs", "EVE/logs/Chatlogs"] {
+        let picked = home.path("Documents").join(picked);
+        let found = eve_logs_picked(&picked, Arc::new(FakeFiles::default()));
+        assert_eq!(found, Ok(logs.clone()), "{picked:?}");
+    }
+}
+
+/// S103 (F7).
+#[test]
+fn a_folder_without_chat_logs_is_none_of_eves() {
+    let home = Home::new();
+    home.eve_logs_in("Documents");
+    fs::create_dir(home.path("Documents/EVE/logs/Gamelogs")).unwrap();
+    fs::create_dir(home.path("Pictures")).unwrap();
+    fs::write(home.path("Pictures/Chatlogs"), "a file").unwrap();
+    for picked in [
+        "Documents",
+        "Documents/EVE/logs/Gamelogs",
+        "Pictures",
+        "gone",
+    ] {
+        let found = eve_logs_picked(&home.path(picked), Arc::new(FakeFiles::default()));
+        assert_eq!(found, Err(NotEveLogs::NoChatLogs), "{picked}");
+    }
+}
+
+/// F7: a folder that can't be read is no use either, but for another reason.
+/// Nor can the user wait for one that never answers.
+#[test]
+fn picking_a_folder_that_cannot_be_read_says_so() {
+    let home = Home::new();
+    let logs = home.eve_logs_in("Documents");
+    let files = Arc::new(FakeFiles::default());
+    files.lock(&logs.join("Chatlogs"));
+    let found = eve_logs_picked(&logs, files.clone());
+    assert_eq!(found, Err(NotEveLogs::CantRead));
+
+    files.unlock(&logs.join("Chatlogs"));
+    files.hang(&logs.join("Chatlogs"));
+    assert_eq!(
+        eve_logs_picked(&logs, files.clone()),
+        Err(NotEveLogs::CantRead)
+    );
+    files.answer_again(&logs.join("Chatlogs"));
+}
+
+/// F3: on a Mac, looking at anything but the folder that was picked and what
+/// is in it would bring up a question for permission.
+#[test]
+fn only_what_is_in_the_picked_folder_is_looked_at() {
+    let home = Home::new();
+    home.eve_logs_in("Documents");
+    let files = Arc::new(FakeFiles::default());
+    let picked = home.path("Documents/EVE/other");
+    fs::create_dir(&picked).unwrap();
+    let found = eve_logs_picked(&picked, files.clone());
+    assert_eq!(found, Err(NotEveLogs::NoChatLogs));
+    assert_eq!(files.asked(), 2, "Chatlogs and logs/Chatlogs in it");
 }

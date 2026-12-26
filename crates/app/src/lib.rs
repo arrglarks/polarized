@@ -36,6 +36,7 @@
 //! `esi-location.read_online.v1`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
@@ -47,6 +48,7 @@ mod commands;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod error;
+mod folder_picker;
 mod kill_warnings;
 mod map_view;
 mod shell;
@@ -55,6 +57,7 @@ pub mod topic;
 pub use alerts::{Alerter, DesktopNotification, SystemAlerter};
 pub use clipboard::{CLIPBOARD_POLL, Clipboard, SystemClipboard};
 pub use error::{CommandError, ErrorKind};
+pub use folder_picker::{FolderPicker, SystemFolderPicker};
 pub use polarized_gate::EsiAffiliations;
 pub use polarized_net_arti::TorStatus;
 pub use shell::{
@@ -91,6 +94,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_kill_sound,
             commands::set_kill_notification,
             commands::set_log_reading,
+            commands::choose_log_folder,
+            commands::use_default_log_folders,
             commands::dismiss_new_version,
             commands::open_release,
             commands::get_about,
@@ -200,13 +205,15 @@ struct Setup {
     zkillboard: polarized_zkillboard::ZkillboardConfig,
     /// Where to look for EVE's logs.
     eve_logs: polarized_eve_logs::LogPlaces,
+    /// Asks the user for the folder of EVE's logs.
+    folder_picker: Arc<dyn FolderPicker>,
     /// Whether kill warnings make a sound and send desktop notifications.
     alerts: bool,
 }
 
 /// The OS data directory, the real EVE SSO and ESI, and Tor.
 #[cfg(not(feature = "e2e"))]
-async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
+async fn setup(os_data_dir: PathBuf, app: tauri::AppHandle) -> std::io::Result<Setup> {
     let (network, tor) = tor(&os_data_dir);
     Ok(Setup {
         data_dir: os_data_dir,
@@ -218,13 +225,14 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         releases: polarized_releases::ReleasesConfig::github(),
         zkillboard: polarized_zkillboard::ZkillboardConfig::zkillboard(),
         eve_logs: polarized_eve_logs::LogPlaces::of_this_computer(),
+        folder_picker: Arc::new(SystemFolderPicker::new(app)),
         alerts: true,
     })
 }
 
 /// As without the `e2e` feature, unless the command line overrides them.
 #[cfg(feature = "e2e")]
-async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
+async fn setup(os_data_dir: PathBuf, _: tauri::AppHandle) -> std::io::Result<Setup> {
     let overrides = e2e::Overrides::from_args();
     let login = overrides.login().unwrap_or_else(Login::system);
     let data_dir = overrides.data_dir.clone().unwrap_or(os_data_dir);
@@ -242,18 +250,19 @@ async fn setup(os_data_dir: PathBuf) -> std::io::Result<Setup> {
         releases: overrides.releases(),
         zkillboard: overrides.zkillboard(),
         eve_logs: overrides.eve_logs(),
+        folder_picker: overrides.folder_picker(),
         alerts: overrides.alerts,
     })
 }
 
 /// The Tor client, if the app uses Tor.
-type Tor = Option<std::sync::Arc<polarized_net_arti::ArtiTransport>>;
+type Tor = Option<Arc<polarized_net_arti::ArtiTransport>>;
 
 /// The Tor client in `<data_dir>/tor`, not started yet. This can't fail: if
 /// Tor can't start, the maps work offline and the `installation` topic says
 /// Tor failed while it retries.
 fn tor(data_dir: &Path) -> (Network, Tor) {
-    let arti = std::sync::Arc::new(polarized_net_arti::ArtiTransport::open(
+    let arti = Arc::new(polarized_net_arti::ArtiTransport::open(
         &data_dir.join("tor"),
     ));
     let network = Network {
@@ -316,8 +325,9 @@ pub fn run() {
                     releases,
                     zkillboard,
                     eve_logs,
+                    folder_picker,
                     alerts,
-                } = setup(os_data_dir).await?;
+                } = setup(os_data_dir, handle.clone()).await?;
                 let options = OpenOptions {
                     network,
                     recheck,
@@ -325,6 +335,7 @@ pub fn run() {
                     releases,
                     zkillboard: Some(zkillboard),
                     eve_logs,
+                    folder_picker,
                     ..OpenOptions::default()
                 };
                 let shell = Shell::open_with(data_dir, handle, login, options).await?;

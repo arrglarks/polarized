@@ -25,5 +25,5 @@ pub mod replay;
 pub use jump_source::{EsiReason, Input, JumpSource, Outcome, Settlement, Source};
 pub use log_reader::{
     Arrival, Disk, FileStatus, LineKind, LogFiles, LogFolders, LogNews, LogPlaces, LogReader,
-    LogStatus, Os, Place,
+    LogStatus, NotEveLogs, Os, Place, eve_logs_picked,
 };

@@ -29,7 +29,7 @@ use self::files::Listing;
 #[cfg(feature = "replay")]
 pub(crate) use self::files::Session;
 use self::places::is_missing;
-pub use self::places::{LogPlaces, Os};
+pub use self::places::{LogPlaces, NotEveLogs, Os, eve_logs_picked};
 use self::worker::Worker;
 
 /// How often the folders are listed for new files. They can hold tens of
@@ -102,7 +102,7 @@ struct Folder {
 enum FolderState {
     NotListedYet,
     Listed,
-    /// It isn't there, which is no trouble for a default folder.
+    /// It isn't there, which is trouble only if it was given.
     Missing,
     /// Listing it failed or hasn't returned.
     InTrouble,

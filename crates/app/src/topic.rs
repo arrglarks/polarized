@@ -66,19 +66,25 @@ pub struct Installation {
     /// What this installation does with zKillboard's kills. The kills
     /// themselves are in the [`Kills`] topic.
     pub kills: KillSettings,
-    /// The setting that has jumps mapped from EVE's logs (#541), or `null`
-    /// on a system that has no default folder to read them in.
-    pub eve_logs: Option<EveLogs>,
+    /// The setting that has jumps mapped from EVE's logs (#541).
+    pub eve_logs: EveLogs,
 }
 
 /// The setting that has jumps mapped from EVE's logs, in the
 /// [`Installation`] topic.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
 pub struct EveLogs {
-    /// Whether they are read, as chosen or by default.
+    /// Whether they are read, as chosen or by default. Never on a Mac while
+    /// no folder is chosen.
     pub read: bool,
     /// What reading them has come to; `null` while they aren't read.
     pub status: Option<LogStatus>,
+    /// Whether the user has chosen the folder, also while it isn't read.
+    /// Otherwise the logs are in the default folders.
+    pub folder_chosen: bool,
+    /// Whether this is a Mac: it has no default folders, and the user can
+    /// forbid Polarized to read a folder.
+    pub on_a_mac: bool,
 }
 
 /// What reading EVE's logs has come to, in [`EveLogs`]. A `path` is that of
@@ -93,7 +99,7 @@ pub enum LogStatus {
     /// The logs in `path` are read. Of several folders, it is the one with
     /// the newest Local chat log.
     Reading { path: String },
-    /// The folder `path` can't be read.
+    /// The folder `path` can't be read, or is the chosen one and is gone.
     CantRead { path: String },
 }
 

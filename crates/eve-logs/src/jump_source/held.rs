@@ -29,8 +29,10 @@ impl JumpSource {
     pub(super) fn settle_by_esi(&mut self) -> Option<Outcome> {
         let held = self.held?;
         let answer = self.esi.last?;
-        // A new file may have moved the log on without settling it (J2).
-        let has_left = self.source == Source::Log && self.log.last != Some(held.to);
+        // A new file may have moved the log on without settling it (J2). An
+        // old log, in a folder chosen since, says nothing about now.
+        let has_left =
+            self.source == Source::Log && self.log.is_current && self.log.last != Some(held.to);
         if self.esi.location() != Some(held.to) || has_left {
             return None;
         }

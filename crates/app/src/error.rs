@@ -50,6 +50,8 @@ pub enum ErrorKind {
     EsiUnreachable,
     /// The system's default browser couldn't be opened.
     Browser,
+    /// The system's dialog for picking a folder couldn't be opened.
+    FolderPicker,
 }
 
 impl CommandError {

@@ -2,7 +2,7 @@
  * Words for reading EVE's logs, in Settings (N1 of #541) and in the
  * Characters menu (N2 and N3).
  */
-import type { EsiReason, JumpSource, LogStatus } from "./bindings";
+import type { EsiReason, EveLogs, JumpSource, LogStatus } from "./bindings";
 
 /** What reading the logs has come to, such as "Reading /home/arr/…". */
 export function logStatusText(status: LogStatus): string {
@@ -41,4 +41,11 @@ function reasonText(reason: EsiReason): string {
     case "NotUnderstood":
       return "Polarized can't read system changes in this chat log. The game's language may not be supported.";
   }
+}
+
+/** Where the user can allow Polarized to read the folder, if it can't be
+ * read and this is a Mac. Null otherwise. */
+export function permissionText(logs: EveLogs): string | null {
+  if (!logs.on_a_mac || logs.status?.kind !== "CantRead") return null;
+  return "Check that Polarized may read it: System Settings > Privacy & Security > Files and Folders.";
 }
