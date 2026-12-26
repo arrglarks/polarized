@@ -3545,6 +3545,212 @@ async fn a_token_lapses_on_time_while_its_peer_is_slowed_down() {
     a.installation.shutdown().await.unwrap();
 }
 
+// --- A member that is disconnecting still hears that it was refused (#562) ---
+
+/// A, with ARR switched on for a map whose ACL is on, connected to a peer
+/// driven by hand that shows a token for BEE.
+async fn driven_peer(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member, FakePeer) {
+    let (a, map_a, _b) = gated_map(network, dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    let tokens = vec![token(&a.esi, BEE, TOKEN_LIFETIME)];
+    let peer = FakePeer::connect_with(network, &map_a, "fake", tokens).await;
+    wait_for_peer(&map_a, &peer.addr, Kind::Connected).await;
+    (a, map_a, peer)
+}
+
+/// Lets everything there is to do happen: with the clock paused, time only
+/// moves on once every task waits.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_member_that_switches_its_last_character_off_for_a_new_acl_still_learns_who_refused_it() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, mut peer) = driven_peer(&network, &dirs).await;
+    let manager = outside_manager(&map_a, true).await;
+    let mut status = map_a.status();
+
+    // A gets the ACL that takes ARR off, and has switched ARR off before the
+    // peer's `GateDrop` comes.
+    let entries = with_roles(&map_a, &manager, 9, true, vec![BEE]).to_entries();
+    peer.send_msg(&PeerMsg::Roles { entries }).await;
+    assert_eq!(
+        next_switched_off(&mut status).await,
+        (ARR, OffReason::NotAdmitted, true)
+    );
+    settle().await;
+    let gate_drop = PeerMsg::GateDrop(GateReason::NotAdmitted);
+    let _ = polarized_net::write_msg(&mut peer.writer, &gate_drop).await;
+    let addr = peer.addr.clone();
+    drop(peer);
+
+    settle().await;
+    assert_eq!(
+        refused(&map_a, &addr),
+        Some(RefusalReason::OurCharactersRefused(GateReason::NotAdmitted))
+    );
+    a.installation.shutdown().await.unwrap();
+}
+
+/// Whether `peer` is sent a `GateDrop` before the member hangs up.
+async fn hears_gate_drop(peer: &mut FakePeer) -> Option<GateReason> {
+    loop {
+        match peer.reader.read().await {
+            Ok(PeerMsg::GateDrop(reason)) => return Some(reason),
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_switches_off_for_a_new_acl_before_its_gate_drop_is_out_still_gets_it() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, mut peer) = driven_peer(&network, &dirs).await;
+    let tokens = vec![token(&a.esi, CEE, TOKEN_LIFETIME)];
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    let other = FakePeer::connect_with(&network, &map_a, "other", tokens).await;
+    wait_for_peer(&map_a, &other.addr, Kind::Connected).await;
+
+    let mut status = map_a.status();
+
+    // A's network task waits for the disk, to end another peer's session. So
+    // the session sends the new ACL, but isn't told yet to drop the peer.
+    let stall = map_a.stall_files().await;
+    drop(other);
+    for _ in 0..1_000 {
+        tokio::task::yield_now().await;
+    }
+    let signing = tokio::spawn({
+        let map_a = map_a.clone();
+        async move { map_a.sign_acl(true, vec![ARR, CEE]).await }
+    });
+    while !signing.is_finished() && map_a.admits(BEE) {
+        tokio::task::yield_now().await;
+    }
+    peer.send_msg(&PeerMsg::GateForget { character_id: BEE })
+        .await;
+
+    let not_admitted = GateReason::NotAdmitted;
+    assert_eq!(hears_gate_drop(&mut peer).await, Some(not_admitted));
+    drop(stall);
+    signing.await.unwrap().unwrap();
+    eventually("A to forget the peer", || async {
+        !map_a.known_peers().contains(&peer.addr)
+    })
+    .await;
+    assert_eq!(drops(&mut status), [not_admitted]);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_disk_does_not_lose_the_gate_drop_of_a_peer_that_has_hung_up() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, mut peer) = driven_peer(&network, &dirs).await;
+    let manager = outside_manager(&map_a, true).await;
+    settle().await;
+
+    // A takes long to save the new ACL, and finds out meanwhile, on its next
+    // write, that the peer has hung up.
+    let stall = map_a.stall_files().await;
+    let entries = with_roles(&map_a, &manager, 9, true, vec![BEE]).to_entries();
+    peer.send_msg(&PeerMsg::Roles { entries }).await;
+    peer.send_msg(&PeerMsg::GateDrop(GateReason::NotAdmitted))
+        .await;
+    let addr = peer.addr.clone();
+    drop(peer);
+    map_a.set_presence(vec![online(ARR)]);
+    // (The clock doesn't move on by itself during file I/O.)
+    for _ in 0..30 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+    }
+    drop(stall);
+
+    wait_for_refusal(
+        &map_a,
+        &addr,
+        RefusalReason::OurCharactersRefused(GateReason::NotAdmitted),
+    )
+    .await;
+    a.installation.shutdown().await.unwrap();
+}
+
+/// A dials B over a connection on which bytes take a second.
+async fn slow_connection(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member, Node, Member) {
+    let (a, map_a, b) = gated_map(network, dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    let addr_b = address(&map_b).await;
+    a.transport.set_latency(Duration::from_secs(1));
+    b.transport.set_blocked(true);
+    b.transport.cut();
+    wait_for_peer(&map_a, &addr_b, Kind::Unreachable).await;
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+    converge(&[&map_a, &map_b]).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    (a, map_a, b, map_b)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_member_that_is_disconnecting_takes_no_more_edits() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = slow_connection(&network, &dirs).await;
+    let addr_b = address(&map_b).await;
+    let before = systems(&map_a).await;
+
+    // B's edit is on its way when A, which has switched off, hears nothing
+    // but B's last words.
+    map_a.set_switch(ARR, false).await.unwrap();
+    add_system(&map_b, 31000002).await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(common::peer_is(&map_a, &addr_b, Kind::Connected));
+    wait_for_peer(&map_a, &addr_b, Kind::Unreachable).await;
+    assert_eq!(systems(&map_a).await, before);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_member_back_with_a_character_while_it_is_disconnecting_reconnects_at_once() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b, map_b) = slow_connection(&network, &dirs).await;
+    let addr_b = address(&map_b).await;
+
+    map_a.set_switch(ARR, false).await.unwrap();
+    settle().await;
+    assert!(common::peer_is(&map_a, &addr_b, Kind::Connected));
+    map_a.set_switch(ARR, true).await.unwrap();
+    let on = tokio::time::Instant::now();
+    wait_for_peer(&map_a, &addr_b, Kind::Unreachable).await;
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+    assert!(on.elapsed() < REDIAL_INTERVAL / 2, "{:?}", on.elapsed());
+    add_system(&map_b, 31000002).await;
+    converge(&[&map_a, &map_b]).await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_never_answers_a_goodbye_is_given_up_on_within_seconds() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, peer) = driven_peer(&network, &dirs).await;
+
+    map_a.set_switch(ARR, false).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(common::peer_is(&map_a, &peer.addr, Kind::Unreachable));
+    a.installation.shutdown().await.unwrap();
+}
+
 // --- Only the owner and the managers change the homes (ADR 0018, #465) ---
 
 const HOME: SystemId = SystemId(31000001);

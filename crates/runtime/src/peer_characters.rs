@@ -444,9 +444,14 @@ impl PeerCharacters {
         due
     }
 
-    /// The peer switched `id` off.
+    /// The peer switched `id` off. If the ACL in force had left it none, that
+    /// is a drop: it may have switched off for that ACL (#562).
     pub fn switched_off(&self, id: u64) -> Answer {
         self.take_in(|state| {
+            state.take_out(BTreeMap::new());
+            if state.gone.is_some() {
+                return;
+            }
             for check in &state.checks {
                 if let Some(check) = check.upgrade() {
                     lock(&check).insert(id, Since::SwitchedOff);
@@ -1336,6 +1341,16 @@ mod tests {
             assert_eq!(answer.gone, Some(Gone::SwitchedOff));
             assert_eq!(shown(&answer), []);
         }
+    }
+
+    #[test]
+    fn switching_the_last_character_off_once_the_acl_took_it_off_is_a_drop() {
+        // The network task hasn't taken the new ACL in yet (#562).
+        let (acl, peer) = live([BEE]);
+        acl.take_off(BEE);
+        let answer = peer.switched_off(BEE);
+        assert!(answer.changed);
+        assert_eq!(reason(&answer), Some(GateReason::NotAdmitted));
     }
 
     #[tokio::test(start_paused = true)]
