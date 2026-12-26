@@ -90,6 +90,7 @@
         (v) => {
           installation = v;
           notices.announce(v.updates.new_version);
+          notices.tellOfLogs(v.eve_logs.notice);
         },
         failed,
       ),

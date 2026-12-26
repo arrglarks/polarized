@@ -165,9 +165,10 @@ export class Harness {
    * without it the feed isn't reached. The caller stops it. `eveLogs: true`
    * gives the app a Documents folder with an EVE logs folder in it,
    * `harness.eveLogs`, which a `FakeLog` writes to; without it the app finds
-   * no logs.
+   * no logs. `logNoticeAfter` (seconds) has the app tell so soon that the
+   * chosen logs folder can't be read.
    */
-  static async start(name, network = null, { recheckAfter = null, release = null, zkillboard = null, eveLogs = false } = {}) {
+  static async start(name, network = null, { recheckAfter = null, release = null, zkillboard = null, eveLogs = false, logNoticeAfter = null } = {}) {
     const dataDir = mkdtempSync(join(tmpdir(), "polarized-e2e-"));
     const ownNetwork = network === null;
     network ??= mkdtempSync(join(tmpdir(), "polarized-e2e-net-"));
@@ -189,6 +190,7 @@ export class Harness {
     const harness = new Harness(name, dataDir, eve, driver, network, ownNetwork, recheckAfter);
     if (release !== null) harness.github = await FakeGitHub.start(release);
     harness.zkillboard = zkillboard;
+    harness.logNoticeAfter = logNoticeAfter;
     if (eveLogs) {
       harness.documents = mkdtempSync(join(tmpdir(), "polarized-e2e-documents-"));
       harness.eveLogs = join(harness.documents, "EVE", "logs");
@@ -216,6 +218,7 @@ export class Harness {
     this.zkillboard = null;
     this.documents = null;
     this.eveLogs = null;
+    this.logNoticeAfter = null;
   }
 
   /** Starts the app and waits for its first screen. */
@@ -240,6 +243,7 @@ export class Harness {
             ...(this.github === null ? [] : ["--e2e-github", this.github.url]),
             ...(this.zkillboard === null ? [] : ["--e2e-zkillboard", this.zkillboard.url]),
             ...(this.documents === null ? [] : ["--e2e-eve-logs", this.documents]),
+            ...(this.logNoticeAfter === null ? [] : ["--e2e-log-notice-after", String(this.logNoticeAfter)]),
             "--e2e-folder-picker",
             this.picked,
           ],
