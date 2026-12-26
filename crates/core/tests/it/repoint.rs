@@ -1046,3 +1046,126 @@ fn undoing_a_re_point_back_onto_a_hole_it_was_moved_off_leaves_that_hole_claimin
     assert_eq!(state.connections[&second].removed_at, None);
     assert_eq!(founded_on(&state, &c.abc), Some(second));
 }
+
+const Z: SystemId = SystemId(31000006);
+
+/// Asserts that ABC-123 leads only to `target`, over a shown hole founded on
+/// it, and that its first hole, to T, is still removed.
+fn assert_leads_only_to(c: &Chain, target: SystemId) {
+    let state = c.doc.state().unwrap();
+    let hole = ConnectionId::founded(S, target, c.abc).unwrap();
+    let claiming: Vec<_> = state
+        .connections
+        .values()
+        .filter(|h| h.removed_at.is_none())
+        .filter(|h| h.wormhole_in(S).and_then(|w| w.sig_id) == Some(c.abc.sig_id))
+        .map(|h| h.id)
+        .collect();
+    assert_eq!(claiming, [hole]);
+    assert!(on_map(&c.doc, target));
+    assert!(state.connections[&c.founded].removed_at.is_some());
+}
+
+fn repoint_at(c: &mut Chain, repoint: Repoint, at: i64) -> Removed {
+    c.doc
+        .repoint_founding(&c.abc, repoint, t(at))
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn undoing_a_re_point_leaves_the_signature_where_it_was_re_pointed_since() {
+    let mut c = chain();
+    let removed = repoint_to(&mut c, X);
+    repoint_at(&mut c, to(Z), 9_100);
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_leads_only_to(&c, Z);
+    assert!(!on_map(&c.doc, X), "the later re-point took X");
+    assert!(on_map(&c.doc, T) && on_map(&c.doc, U), "the rest is undone");
+}
+
+#[test]
+fn undoing_a_re_point_leaves_a_later_re_point_back_to_the_same_system() {
+    // Re-pointing away and back leaves the new hole just as the first
+    // re-point did, its mark cleared, but it is another member's choice.
+    for removed_before in [false, true] {
+        let mut c = chain();
+        if removed_before {
+            repoint_at(&mut c, to(X), 4_000);
+            repoint_at(&mut c, to(T), 5_000);
+        }
+        let mut b = second_member(&mut c);
+        let removed = repoint_to(&mut c, X);
+        sync(&mut c.doc, &mut b);
+        for (target, at) in [(Z, 9_100), (X, 9_200)] {
+            b.repoint_founding(&c.abc, to(target), t(at))
+                .unwrap()
+                .unwrap();
+        }
+        sync(&mut c.doc, &mut b);
+
+        c.doc.undo_removal(&removed).unwrap();
+
+        assert_leads_only_to(&c, X);
+    }
+}
+
+#[test]
+fn undoing_a_re_point_leaves_the_same_system_named_again_after_unknown() {
+    let mut c = chain();
+    let removed = repoint_to(&mut c, X);
+    repoint_at(&mut c, Repoint::Unknown, 9_100);
+    c.doc.name_unknown_system(&c.abc, X, t(9_200)).unwrap();
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_leads_only_to(&c, X);
+}
+
+#[test]
+fn undoing_a_re_point_leaves_a_later_one_back_onto_a_hole_its_removed_end_hid() {
+    let mut c = chain();
+    c.doc.add_system(X, t(4_000)).unwrap();
+    let hidden = ConnectionId::founded(S, X, c.abc).unwrap();
+    c.doc.add_connection_by_id(hidden, t(4_000)).unwrap();
+    c.doc.mark_system_removed(X, t(5_000)).unwrap();
+    let removed = repoint_to(&mut c, X);
+    repoint_at(&mut c, to(Z), 9_100);
+    repoint_at(&mut c, to(X), 9_200);
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_leads_only_to(&c, X);
+}
+
+#[test]
+fn undoing_a_re_point_leaves_the_old_hole_removed_once_the_new_one_is() {
+    let mut c = chain();
+    let removed = repoint_to(&mut c, X);
+    let new = ConnectionId::founded(S, X, c.abc).unwrap();
+    c.doc.mark_connection_removed(new, t(9_100)).unwrap();
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    let state = c.doc.state().unwrap();
+    assert!(state.connections[&c.founded].removed_at.is_some());
+    assert_eq!(state.connections[&new].removed_at, Some(t(9_100)));
+}
+
+#[test]
+fn undoing_a_re_point_works_once_a_later_one_is_undone() {
+    let mut c = chain();
+    let first = repoint_to(&mut c, X);
+    let later = repoint_at(&mut c, to(Z), 9_100);
+    c.doc.undo_removal(&later).unwrap();
+    assert_leads_only_to(&c, X);
+
+    c.doc.undo_removal(&first).unwrap();
+
+    let state = c.doc.state().unwrap();
+    assert_eq!(founded_on(&state, &c.abc), Some(c.founded));
+    assert_eq!(state.connections[&c.founded].removed_at, None);
+    assert!(!on_map(&c.doc, X));
+}

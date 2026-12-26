@@ -4,8 +4,8 @@
 
 use polarized_core::{
     ActorId, ConnectionId, EditError, EolStage, HoleType, Homes, MapDocument, MapId, MapName,
-    MapState, MassState, PeerSyncState, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
-    SystemId, Timestamp, founded_on, is_claimed, merged_twin, unknown_systems,
+    MapState, MassState, PeerSyncState, Repoint, ScanGroup, SigId, Signature, SignatureGroup,
+    SignatureKey, SystemId, Timestamp, founded_on, is_claimed, merged_twin, unknown_systems,
 };
 
 const S: SystemId = SystemId(31000002);
@@ -337,4 +337,29 @@ fn a_claimed_or_missing_signature_and_an_end_without_a_founding_one_are_refused(
         }
     );
     assert_eq!(c.doc.heads(), heads, "nothing written");
+}
+
+#[test]
+fn undoing_a_switch_leaves_a_later_re_point_of_the_new_signature() {
+    const X: SystemId = SystemId(31000005);
+    let mut c = chain();
+    let (new, removed) = c
+        .doc
+        .switch_founding(c.old, S, Some(c.right.sig_id), t(9_000))
+        .unwrap();
+    for (target, at) in [(X, 9_100), (T, 9_200)] {
+        let repoint = Repoint::To { target, onto: None };
+        c.doc
+            .repoint_founding(&c.right, repoint, t(at))
+            .unwrap()
+            .unwrap();
+    }
+
+    c.doc.undo_removal(&removed.unwrap()).unwrap();
+
+    let state = c.doc.state().unwrap();
+    assert_eq!(state.connections[&new].removed_at, None);
+    assert_eq!(founded_on(&state, &c.right), Some(new));
+    assert_eq!(state.connections[&c.old].removed_at, Some(t(9_000)));
+    assert!(!is_claimed(&state, &c.wrong), "still unknown");
 }
