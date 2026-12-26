@@ -1,8 +1,8 @@
 <script lang="ts">
   // The selected system's signatures, sorted into sections by signature kind
-  // (#360), and adding, editing and removing them by hand. A row edits in place (spec #316
-  // §16.2): its kind, picked from its icon and sig ID (#350, #364), applies
-  // at once and its name is an editable field.
+  // (#360), and adding, editing and removing them by hand. A row edits in
+  // place (spec #316 §16.2): its kind, picked from its icon and sig ID
+  // (#350, #364), applies at once and its name is an editable field.
   import {
     commands,
     type MapId,

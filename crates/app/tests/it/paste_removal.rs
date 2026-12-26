@@ -7,8 +7,8 @@ use std::path::Path;
 
 use crate::common::{Recorder, offline_login};
 use polarized_app::topic::{
-    MapView, PastePreview, PasteScope, RemovalChoice, RemovalPreview, RemovalTrigger, ScanGroup,
-    SignatureGroup, UiMapId,
+    MapView, PastePreview, PasteScope, RemovalChoice, RemovalOffer, RemovalPreview, RemovalTrigger,
+    ScanGroup, SignatureGroup, UiMapId,
 };
 use polarized_app::{ErrorKind, Shell};
 
@@ -254,23 +254,28 @@ async fn with_no_missing_signature_claimed_remove_deletes_them_at_once() {
     shell.shutdown().await;
 }
 
+/// Pastes a scan of A with wormhole signatures `present`, and returns the
+/// offer to remove those it didn't contain.
+async fn scan(shell: &Shell<Recorder>, id: &UiMapId, present: &[&str]) -> RemovalOffer {
+    let line = |sig| format!("{sig}\tCosmic Signature\tWormhole\tUnstable Wormhole\t100.0%\t4 AU");
+    let text = present.iter().map(line).collect::<Vec<_>>().join("\n");
+    shell.paste_scan(id.clone(), Some(A), text).await.unwrap();
+    let systems = view(shell).await.systems;
+    let card = systems.into_iter().find(|s| s.id == A).unwrap();
+    card.offered_for_removal.unwrap()
+}
+
 /// The question about an offer sits in the offer's popup, so it goes with it.
 #[tokio::test]
 async fn dismissing_the_offer_drops_its_removals_preview_but_no_other() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = map(tmp.path(), &[(HOME, A), (A, B)]).await;
     claim(&shell, &id, A, B, "AAA-111").await;
-    let scan = "CCC-333\tCosmic Signature\tWormhole\tUnstable Wormhole\t100.0%\t4.21 AU";
-    shell
-        .paste_scan(id.clone(), Some(A), scan.into())
-        .await
-        .unwrap();
-    let asked = view(&shell).await;
-    let card = asked.systems.iter().find(|s| s.id == A).unwrap();
-    let offer = card.offered_for_removal.clone().unwrap();
+    let offer = scan(&shell, &id, &["CCC-333"]).await;
     assert_eq!(offer.sig_ids, ids(&["AAA-111"]));
+    let before = view(&shell).await;
     shell
-        .remove_signatures(id.clone(), A, offer.sig_ids.clone())
+        .remove_signatures(id.clone(), A, offer.sig_ids)
         .await
         .unwrap();
     assert!(view(&shell).await.removal.is_some());
@@ -282,17 +287,11 @@ async fn dismissing_the_offer_drops_its_removals_preview_but_no_other() {
 
     let after = view(&shell).await;
     assert_eq!(after.removal, None);
-    assert_eq!(shown(&after), shown(&asked));
+    assert_eq!(shown(&after), shown(&before));
     assert_eq!(signatures(&after, A), ids(&["AAA-111", "CCC-333"]));
 
     // The same removal, asked from the signature's own row, stays.
-    shell
-        .paste_scan(id.clone(), Some(A), scan.into())
-        .await
-        .unwrap();
-    let asked = view(&shell).await;
-    let card = asked.systems.iter().find(|s| s.id == A).unwrap();
-    let offer = card.offered_for_removal.clone().unwrap();
+    let offer = scan(&shell, &id, &["CCC-333"]).await;
     shell
         .remove_signature(id.clone(), A, "AAA-111".into())
         .await
@@ -302,6 +301,26 @@ async fn dismissing_the_offer_drops_its_removals_preview_but_no_other() {
         .await
         .unwrap();
     assert!(view(&shell).await.removal.is_some());
+    shell.shutdown().await;
+}
+
+/// Confirming it would remove a signature the latest scan did contain.
+#[tokio::test]
+async fn a_newer_scan_drops_the_preview_of_the_older_offers_removal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = map(tmp.path(), &[(HOME, A), (A, B)]).await;
+    claim(&shell, &id, A, B, "AAA-111").await;
+    let older = scan(&shell, &id, &["CCC-333"]).await;
+    shell
+        .remove_signatures(id.clone(), A, older.sig_ids)
+        .await
+        .unwrap();
+    assert!(view(&shell).await.removal.is_some());
+
+    let newer = scan(&shell, &id, &["AAA-111"]).await;
+
+    assert_eq!(newer.sig_ids, ids(&["CCC-333"]));
+    assert_eq!(view(&shell).await.removal, None);
     shell.shutdown().await;
 }
 

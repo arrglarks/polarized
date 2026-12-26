@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { holdTimer, isUndoShortcut, UNDO_MS, undoText } from "./undo";
+import { describe, expect, test } from "vitest";
+import { isUndoShortcut, undoText } from "./undo";
 
 describe("undoText", () => {
   test("a cascade removal names the systems it took", () => {
@@ -95,66 +95,5 @@ describe("isUndoShortcut", () => {
     expect(isUndoShortcut(key({ ctrlKey: true, altKey: true }), false)).toBe(false);
     expect(isUndoShortcut(key({ key: "y", ctrlKey: true }), false)).toBe(false);
     expect(isUndoShortcut(key({}), false)).toBe(false);
-  });
-});
-
-describe("holdTimer", () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
-  test("the toast shows for about 15 s", () => {
-    expect(UNDO_MS).toBe(15_000);
-    const expired = vi.fn();
-    holdTimer(UNDO_MS, expired);
-    vi.advanceTimersByTime(14_999);
-    expect(expired).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(expired).toHaveBeenCalledOnce();
-  });
-
-  test("it stays while held, then runs out what was left", () => {
-    const expired = vi.fn();
-    const timer = holdTimer(UNDO_MS, expired);
-    vi.advanceTimersByTime(10_000);
-    timer.hold("pointer");
-    vi.advanceTimersByTime(60_000);
-    expect(expired).not.toHaveBeenCalled();
-    timer.release("pointer");
-    vi.advanceTimersByTime(4_999);
-    expect(expired).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(expired).toHaveBeenCalledOnce();
-  });
-
-  test("it stays until both the pointer and focus have left", () => {
-    const expired = vi.fn();
-    const timer = holdTimer(UNDO_MS, expired);
-    timer.hold("pointer");
-    timer.hold("focus");
-    timer.release("pointer");
-    vi.advanceTimersByTime(60_000);
-    expect(expired).not.toHaveBeenCalled();
-    timer.release("focus");
-    vi.advanceTimersByTime(UNDO_MS);
-    expect(expired).toHaveBeenCalledOnce();
-  });
-
-  test("holding twice for the same reason needs one release", () => {
-    const expired = vi.fn();
-    const timer = holdTimer(UNDO_MS, expired);
-    timer.hold("focus");
-    timer.hold("focus");
-    timer.release("focus");
-    vi.advanceTimersByTime(UNDO_MS);
-    expect(expired).toHaveBeenCalledOnce();
-  });
-
-  test("a stopped timer never runs out", () => {
-    const expired = vi.fn();
-    const timer = holdTimer(UNDO_MS, expired);
-    timer.stop();
-    timer.release("pointer");
-    vi.advanceTimersByTime(60_000);
-    expect(expired).not.toHaveBeenCalled();
   });
 });

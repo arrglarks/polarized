@@ -55,16 +55,18 @@
     fallback.settle();
   });
 
-  // Read out once, as a scan's offer appears.
-  let announced = $state("");
+  // Read out once, as a scan's offer appears. A newer one can say the same:
+  // it is drawn anew, which is what a live region reads.
+  let announced = $state.raw({ text: "" });
   let before = new Set<number>();
   $effect(() => {
     const fresh = offers.filter(({ offer }) => !before.has(offer.id));
     before = new Set(offers.map(({ offer }) => offer.id));
     untrack(() => {
       if (fresh.length > 0) {
-        announced = fresh.map(({ name, offer }) => offerText(name, offer.sig_ids.length)).join(" ");
-      } else if (offers.length === 0) announced = "";
+        const texts = fresh.map(({ name, offer }) => offerText(name, offer.sig_ids.length));
+        announced = { text: texts.join(" ") };
+      } else if (offers.length === 0) announced = { text: "" };
     });
   });
 </script>
@@ -85,7 +87,9 @@
   </ul>
 {/if}
 <!-- Present before any offer, so that each is announced as it comes. -->
-<div class="visually-hidden" aria-live="polite">{announced}</div>
+<div class="visually-hidden" aria-live="polite">
+  {#key announced}<span>{announced.text}</span>{/key}
+</div>
 
 <style>
   .offers {

@@ -9,7 +9,7 @@
   // changes nothing on the map. A newer scan's offer starts the time again.
   import { onDestroy, untrack } from "svelte";
   import { commands, type MapId, type RemovalOffer, type RemovalTrigger } from "./bindings";
-  import { Countdown } from "./countdown.svelte";
+  import { Countdown, POPUP_MS } from "./countdown.svelte";
   import type { Focusable } from "./focusFallback";
   import { isUnhandledEsc } from "./keys";
   import { offerText } from "./paste";
@@ -17,7 +17,6 @@
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import { markHandled } from "./shortcuts";
   import TimeLeft from "./TimeLeft.svelte";
-  import { UNDO_MS } from "./undo";
 
   let {
     mapId,
@@ -48,7 +47,7 @@
   const id = $derived(offer.id);
   $effect(() => {
     const shown = id;
-    untrack(() => countdown.start(UNDO_MS, () => dismiss(shown)));
+    untrack(() => countdown.start(() => dismiss(shown)));
   });
   onDestroy(() => countdown.stop());
 
@@ -80,7 +79,11 @@
 <li class="offer" data-system={system} {@attach countdown.heldInside} onkeydown={keydown}>
   <div class="head">
     <p>{offerText(name, offer.sig_ids.length)}</p>
-    <button class="icon dismiss" onclick={() => dismiss(id)} aria-label="Dismiss">×</button>
+    <button
+      class="icon dismiss"
+      onclick={() => dismiss(id)}
+      aria-label="Dismiss the offer for {name}">×</button
+    >
   </div>
   <p class="ids">{offer.sig_ids.join(", ")}</p>
   <RemovalQuestion {trigger} {fallback}>
@@ -89,7 +92,7 @@
     {/snippet}
   </RemovalQuestion>
   {#key id}
-    <TimeLeft ms={UNDO_MS} held={countdown.held} />
+    <TimeLeft ms={POPUP_MS} held={countdown.held} />
   {/key}
 </li>
 

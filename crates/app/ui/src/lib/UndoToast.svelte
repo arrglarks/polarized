@@ -8,17 +8,12 @@
   // inside it dismisses it. However it closes, Rust drops the record.
   import { onMount, tick } from "svelte";
   import { commands, events, type MapId, type Notice } from "./bindings";
-  import { Countdown } from "./countdown.svelte";
+  import { Countdown, POPUP_MS } from "./countdown.svelte";
   import { errorMessage } from "./errors";
   import { FocusFallback, canvas, nearestContainer, type Places } from "./focusFallback";
   import { markHandled, shortcutFires } from "./shortcuts";
   import TimeLeft from "./TimeLeft.svelte";
-  import {
-    isUndoShortcut,
-    onMac,
-    undoText,
-    UNDO_MS,
-  } from "./undo";
+  import { isUndoShortcut, onMac, undoText } from "./undo";
 
   type Undoable = Extract<Notice, { kind: "Undoable" }>;
 
@@ -38,7 +33,7 @@
     if (toast) fallback.leaving(toast, places);
     places = acting();
     shown = notice;
-    countdown.start(UNDO_MS, dismiss);
+    countdown.start(dismiss);
     await tick();
     fallback.settle();
   }
@@ -131,7 +126,7 @@
       <span>{undoText(shown.action)}</span>
       <button onclick={undo}>Undo</button>
       <button class="icon" onclick={dismiss} aria-label="Dismiss">×</button>
-      <TimeLeft ms={UNDO_MS} held={countdown.held} />
+      <TimeLeft ms={POPUP_MS} held={countdown.held} />
     </div>
   {/key}
 {/if}

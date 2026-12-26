@@ -996,7 +996,7 @@ impl<S: Sink> Shared<S> {
         let homes_shown = HomesShown::of(&member);
         let state = member.state().await?;
         let mut model = self.model();
-        // An offer lasts until its system's signatures change.
+        // A change to its system's signatures withdraws an offer.
         model.offers.retain(|(map, system), offer| {
             *map != id || offer.signatures == paste::signatures_of(&state, *system)
         });

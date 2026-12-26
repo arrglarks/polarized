@@ -191,6 +191,13 @@ appTest("an offer to remove signatures is dismissed or times out, changing nothi
     false,
     "an offer took focus",
   );
+  const announced = await browser.execute(() =>
+    [...document.querySelectorAll(".stack > [aria-live]")].map((el) => el.textContent.trim()),
+  );
+  assert.ok(
+    announced.includes("1 signature in Jita wasn't in this scan — remove it?"),
+    `the offer wasn't announced: ${announced}`,
+  );
   await browser.pause(500); // The screenshot shows what is painted.
   await app.shot("two-offers");
 
@@ -198,7 +205,7 @@ appTest("an offer to remove signatures is dismissed or times out, changing nothi
   await focusOn(browser, `${jita} .dismiss`);
   await browser.keys("Enter");
   await gone(jita);
-  await waitForFocus(browser, `${AMARR}: Dismiss`);
+  await waitForFocus(browser, `${AMARR}: Dismiss the offer for Amarr`);
   await browser.keys("Escape");
   await (await browser.$(amarr)).waitForExist({ reverse: true });
   await waitForFocus(browser, "canvas");

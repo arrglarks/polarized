@@ -85,12 +85,7 @@ impl<S: Sink> Shell<S> {
         if model.offers.get(&(id, system)).map(|o| o.id) != Some(offer) {
             return Ok(());
         }
-        model.offers.remove(&(id, system));
-        if let Some(removal::PendingRemoval::Paste { system: asked, .. }) = model.removals.get(&id)
-            && *asked == system
-        {
-            model.removals.remove(&id);
-        }
+        model.withdraw_offer(id, system);
         self.shared.changed(&model, Change::Shown(id));
         Ok(())
     }
@@ -157,6 +152,20 @@ impl<S: Sink> Shell<S> {
         &self,
     ) -> MutexGuard<'_, Option<std::sync::mpsc::Sender<ClipboardRequest>>> {
         self.clipboard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Model {
+    /// Withdraws the offer to remove signatures of `system` in map `map`,
+    /// if there is one, with the preview of its removal: that would take
+    /// what is no longer offered.
+    fn withdraw_offer(&mut self, map: MapId, system: SystemId) {
+        self.offers.remove(&(map, system));
+        if let Some(removal::PendingRemoval::Paste { system: asked, .. }) = self.removals.get(&map)
+            && *asked == system
+        {
+            self.removals.remove(&map);
+        }
     }
 }
 
@@ -265,9 +274,8 @@ impl<S: Sink> Shared<S> {
         self.ask_after_paste(member, system, at).await?;
         let id = member.map_id();
         let mut model = self.model();
-        if applied.missing.is_empty() {
-            model.offers.remove(&(id, system));
-        } else {
+        model.withdraw_offer(id, system);
+        if !applied.missing.is_empty() {
             model.offer_ids = model.offer_ids.wrapping_add(1);
             let offer = Offer {
                 id: model.offer_ids,
