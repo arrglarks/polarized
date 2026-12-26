@@ -227,6 +227,14 @@ pub async fn use_default_log_folders(shell: AppShell<'_>) -> Result<(), CommandE
     shell.use_default_log_folders().await
 }
 
+/// Takes the notice about EVE's logs away: the hint for a Mac for good, and
+/// the one about the chosen folder until that has worked again.
+#[tauri::command]
+#[specta::specta]
+pub async fn dismiss_log_notice(shell: AppShell<'_>) -> Result<(), CommandError> {
+    shell.dismiss_log_notice().await
+}
+
 /// Never announces `version` of Polarized, or one before it, again.
 #[tauri::command]
 #[specta::specta]

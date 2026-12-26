@@ -74,6 +74,8 @@ impl<S: Sink> Shell<S> {
         shared
             .change_log_setting(move |s| {
                 s.eve_logs_folder = Some(folder);
+                // It works: its chat logs were found just now.
+                s.log_folder_trouble_told = false;
                 if !s.read_eve_logs.unwrap_or(by_default) {
                     s.read_eve_logs = Some(true);
                 }
@@ -124,6 +126,7 @@ impl<S: Sink> Shared<S> {
             if self.log_folders() == read_in {
                 model.log_status = status;
             }
+            self.note_who_is_online(&mut model);
             self.push_eve_logs(&mut model);
         }
         for (id, news) in &news {
@@ -133,6 +136,8 @@ impl<S: Sink> Shared<S> {
         }
         // Whatever was read, or wasn't: time passes for every character.
         self.tick_jump_sources(at).await;
+        // Last, as it can write to the disk, which jumps needn't wait for.
+        self.follow_chosen_folder(at).await;
     }
 
     /// Asks the user for a folder. `None` if they cancel.
@@ -207,6 +212,7 @@ impl<S: Sink> Shared<S> {
         if self.log_folders() != folders {
             model.log_status = None;
         }
+        model.log_notices.start_over();
         self.push_eve_logs(&mut model);
         Ok(())
     }
@@ -240,7 +246,7 @@ impl<S: Sink> Shared<S> {
     /// changed: by the setting or by what reading them came to. The
     /// `characters` topic too, if it names jump sources now or doesn't any
     /// more.
-    fn push_eve_logs(&self, model: &mut Model) {
+    pub(super) fn push_eve_logs(&self, model: &mut Model) {
         let eve_logs = self.eve_logs_topic(model);
         if model.eve_logs != eve_logs {
             let shown_before = self.jump_sources_shown(model);
@@ -263,6 +269,7 @@ impl<S: Sink> Shared<S> {
             status: read.then(|| status().into()),
             folder_chosen: self.installation.settings().eve_logs_folder.is_some(),
             on_a_mac: self.log_places.os == Os::MacOs,
+            notice: self.log_notice(model),
         }
     }
 }

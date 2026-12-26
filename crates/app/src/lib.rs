@@ -37,6 +37,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
@@ -61,8 +62,8 @@ pub use folder_picker::{FolderPicker, SystemFolderPicker};
 pub use polarized_gate::EsiAffiliations;
 pub use polarized_net_arti::TorStatus;
 pub use shell::{
-    ALERT_WINDOW, COMBINE_WINDOW, INVITE_TIMEOUT, LOG_TICK, Login, Network, OpenOptions, POLL_TICK,
-    PRESENCE_INTERVAL, Shell, Sink, UiEvent,
+    ALERT_WINDOW, COMBINE_WINDOW, INVITE_TIMEOUT, LOG_NOTICE_AFTER, LOG_TICK, Login, Network,
+    OpenOptions, POLL_TICK, PRESENCE_INTERVAL, Shell, Sink, UiEvent,
 };
 
 /// Every command and event the UI can use.
@@ -96,6 +97,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_log_reading,
             commands::choose_log_folder,
             commands::use_default_log_folders,
+            commands::dismiss_log_notice,
             commands::dismiss_new_version,
             commands::open_release,
             commands::get_about,
@@ -207,6 +209,8 @@ struct Setup {
     eve_logs: polarized_eve_logs::LogPlaces,
     /// Asks the user for the folder of EVE's logs.
     folder_picker: Arc<dyn FolderPicker>,
+    /// How long that folder is unreadable before the user is told.
+    log_notice_after: Duration,
     /// Whether kill warnings make a sound and send desktop notifications.
     alerts: bool,
 }
@@ -226,6 +230,7 @@ async fn setup(os_data_dir: PathBuf, app: tauri::AppHandle) -> std::io::Result<S
         zkillboard: polarized_zkillboard::ZkillboardConfig::zkillboard(),
         eve_logs: polarized_eve_logs::LogPlaces::of_this_computer(),
         folder_picker: Arc::new(SystemFolderPicker::new(app)),
+        log_notice_after: shell::LOG_NOTICE_AFTER,
         alerts: true,
     })
 }
@@ -251,6 +256,7 @@ async fn setup(os_data_dir: PathBuf, _: tauri::AppHandle) -> std::io::Result<Set
         zkillboard: overrides.zkillboard(),
         eve_logs: overrides.eve_logs(),
         folder_picker: overrides.folder_picker(),
+        log_notice_after: overrides.log_notice_after(),
         alerts: overrides.alerts,
     })
 }
@@ -326,6 +332,7 @@ pub fn run() {
                     zkillboard,
                     eve_logs,
                     folder_picker,
+                    log_notice_after,
                     alerts,
                 } = setup(os_data_dir, handle.clone()).await?;
                 let options = OpenOptions {
@@ -336,6 +343,7 @@ pub fn run() {
                     zkillboard: Some(zkillboard),
                     eve_logs,
                     folder_picker,
+                    log_notice_after,
                     ..OpenOptions::default()
                 };
                 let shell = Shell::open_with(data_dir, handle, login, options).await?;

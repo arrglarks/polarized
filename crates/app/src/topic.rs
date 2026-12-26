@@ -85,6 +85,23 @@ pub struct EveLogs {
     /// Whether this is a Mac: it has no default folders, and the user can
     /// forbid Polarized to read a folder.
     pub on_a_mac: bool,
+    /// What the user is to be told about them; `null` once dismissed or no
+    /// longer true. State rather than a [`Notice`], so that it can't be missed
+    /// before the window listens.
+    pub notice: Option<LogNotice>,
+}
+
+/// A notice about EVE's logs, which offers to choose their folder (N4 of
+/// #541), in [`EveLogs`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum LogNotice {
+    /// The chosen folder `path` can't be read or is gone. Told once, until
+    /// it has worked again.
+    CantRead { path: String },
+    /// Polarized could read the logs on this Mac, if the user chose their
+    /// folder. Told until it is dismissed, once for good.
+    MacHint,
 }
 
 /// What reading EVE's logs has come to, in [`EveLogs`]. A `path` is that of

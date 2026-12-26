@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::common::timeline::Timeline;
 use crate::common::{Recorder, eventually};
-use polarized_app::topic::{EveLogs, Installation, LogStatus, UiMapId};
+use polarized_app::topic::{EveLogs, Installation, LogNotice, LogStatus, UiMapId};
 use polarized_app::{ErrorKind, OpenOptions, Shell};
 use polarized_eve_logs::Os;
 use polarized_eve_logs::fake::FakeLog;
@@ -93,6 +93,7 @@ async fn switched_off_during_a_hold_no_file_is_opened_and_esi_settles_the_jump()
             status: None,
             folder_chosen: false,
             on_a_mac: false,
+            notice: None,
         }
     );
     let asked = time.files.asked();
@@ -219,6 +220,7 @@ async fn on_a_mac_nothing_is_read_or_asked_before_the_user_chooses_a_folder() {
             status: None,
             folder_chosen: false,
             on_a_mac: true,
+            notice: Some(LogNotice::MacHint),
         }
     );
     assert_eq!(time.files.asked(), 0);
