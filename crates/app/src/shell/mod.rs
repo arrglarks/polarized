@@ -3,14 +3,17 @@
 //!
 //! This module holds the shell itself, the maps and the active map view.
 //! The rest is split by concern: which topics each change pushes
-//! (`changes`), map edits (`edits`), the selected system,
-//! scanner pastes and the clipboard (`paste`), the scans that wait for a held
-//! jump (`waiting_scans`), cascade removals and their
-//! preview (`removal`), characters, their logins and
-//! switches (`characters`), gated maps' policy picker and invite preview
-//! (`gate`), names from ESI for the Network menu (`names`), ESI polling and the `presence` topic
-//! (`presence`), reading EVE's logs (`logs`), EVE-Scout's feed (`eve_scout`), zKillboard's kills (`kills`), the alerts for kill warnings (`alerts`), signature prompts (`prompts`), sharing maps: Tor status, invites, joining, leaving and
-//! peers (`sharing`), and the check for new versions (`updates`).
+//! (`changes`), map edits (`edits`), the selected system, scanner pastes and
+//! the clipboard (`paste`), the scans that wait for a held jump
+//! (`waiting_scans`), cascade removals and their preview (`removal`),
+//! characters, their logins and switches (`characters`), gated maps' policy
+//! picker and invite preview (`gate`), names from ESI for the Network menu
+//! (`names`), ESI polling and the `presence` topic (`presence`), reading
+//! EVE's logs (`logs`), what the characters' logs and ESI come to
+//! (`jump_sources`), EVE-Scout's feed (`eve_scout`), zKillboard's kills
+//! (`kills`), the alerts for kill warnings (`alerts`), signature prompts
+//! (`prompts`), sharing maps: Tor status, invites, joining, leaving and peers
+//! (`sharing`), and the check for new versions (`updates`).
 
 mod acl;
 mod alerts;
@@ -19,6 +22,7 @@ mod characters;
 mod edits;
 mod eve_scout;
 mod gate;
+mod jump_sources;
 mod kills;
 mod log_notices;
 mod logs;
@@ -48,6 +52,9 @@ pub struct OpenOptions {
     /// combined. [`COMBINE_WINDOW`] unless given; tests that can't rely on
     /// timing lengthen it.
     pub combine_window: Duration,
+    /// How often `presence` is pushed at most. [`PRESENCE_INTERVAL`] unless
+    /// given, and lengthened by tests in the same way.
+    pub presence_interval: Duration,
     /// How often gated maps re-check their characters and their peers'.
     /// [`RecheckTiming::Standard`] unless given; only the end-to-end tests
     /// shorten it.
@@ -68,16 +75,15 @@ pub struct OpenOptions {
     /// Where to look for EVE's `logs` folders, which the characters' Local
     /// chat logs are read from. Nowhere unless given, as if on Linux: so no
     /// test reads the developer's own logs.
-    pub eve_logs: LogPlaces,
+    pub log_places: LogPlaces,
     /// How the files in them are read. From the disk unless given; tests
     /// give trouble with it.
     pub log_files: Arc<dyn LogFiles>,
     /// Asks the user for the folder of EVE's logs. Always cancelled unless
     /// given.
     pub folder_picker: Arc<dyn FolderPicker>,
-    /// How long that folder must have been unreadable for a notice, and
-    /// readable for another one. [`LOG_NOTICE_AFTER`] unless given; only the
-    /// end-to-end tests shorten it.
+    /// What to use for [`LOG_NOTICE_AFTER`]. Only the end-to-end tests shorten
+    /// it.
     pub log_notice_after: Duration,
 }
 
@@ -86,12 +92,13 @@ impl Default for OpenOptions {
         Self {
             network: Network::offline(),
             combine_window: COMBINE_WINDOW,
+            presence_interval: PRESENCE_INTERVAL,
             recheck: RecheckTiming::Standard,
             eve_scout: EveScoutConfig::eve_scout(),
             releases: ReleasesConfig::github(),
             zkillboard: None,
             kill_spread: None,
-            eve_logs: LogPlaces {
+            log_places: LogPlaces {
                 os: Os::Linux,
                 home: None,
                 documents: None,
@@ -131,6 +138,7 @@ use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
 use self::changes::{Change, Reread, RosterChange};
+use self::jump_sources::{HeldJump, LastJump};
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
@@ -152,7 +160,8 @@ pub const POLL_TICK: Duration = Duration::from_secs(1);
 /// and combined into one push (ADR 0008).
 pub const COMBINE_WINDOW: Duration = Duration::from_millis(100);
 
-/// The `presence` topic is pushed at most this often (ADR 0008).
+/// The `presence` topic is pushed at most this often, unless a held jump was
+/// settled (ADR 0008).
 pub const PRESENCE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// An event the UI receives: a topic or a [`Notice`].
@@ -326,9 +335,9 @@ struct Model {
     waiting_scans: Vec<waiting_scans::WaitingScan>,
     /// How many scans have had to wait, in any map.
     scans_waited: u64,
-    /// When each character last jumped or respawned, as a count of those
-    /// seen: higher is more recent.
-    last_jump: BTreeMap<u64, u64>,
+    /// When each character last jumped or respawned.
+    last_jump: BTreeMap<u64, LastJump>,
+    /// How many times any did.
     jumps_seen: u64,
     /// Each map as last read, for its roster (ADR 0017) and to tell what a
     /// change to it changed.
@@ -435,14 +444,10 @@ enum Selection {
 struct Heard {
     presence: polarized_esi::Presence,
     at: SystemTime,
-}
-
-/// A character's change of system that may have been a respawn, not settled
-/// yet.
-#[derive(Debug, Clone, Copy)]
-struct HeldJump {
-    from: SystemId,
-    to: SystemId,
+    /// Whether the selection can follow it and scans can be its: it is
+    /// online, or has jumped since ESI last said that it isn't. That answer
+    /// can be 60 s old, and no offline character jumps (J6 of #541).
+    is_playing: bool,
 }
 
 /// An offer to remove the signatures a scan didn't contain. It lasts until
@@ -581,17 +586,18 @@ impl<S: Sink> Shell<S> {
         let OpenOptions {
             network,
             combine_window,
+            presence_interval,
             recheck,
             eve_scout,
             releases,
             zkillboard,
             kill_spread,
-            eve_logs,
+            log_places,
             log_files,
             folder_picker,
             log_notice_after,
         } = options;
-        let log_reader = LogReader::with_files(Vec::new(), log_files.clone());
+        let log_reader = LogReader::new(log_files.clone());
         let poller = Arc::new(Poller::new(login.esi));
         // The characters are listed in installation data, so they can only
         // be handed to the gate services once the installation is open.
@@ -637,7 +643,7 @@ impl<S: Sink> Shell<S> {
             installation,
             characters,
             poller,
-            log_places: eve_logs,
+            log_places,
             log_files,
             folder_picker,
             picking_folder: tokio::sync::Mutex::new(()),
@@ -676,7 +682,7 @@ impl<S: Sink> Shell<S> {
         }
         let tasks = vec![
             tokio::spawn(push_views(shared.clone(), combine_window)),
-            tokio::spawn(presence::push_presence(shared.clone())),
+            tokio::spawn(presence::push_presence(shared.clone(), presence_interval)),
             tokio::spawn(kills::push_kills(shared.clone(), combine_window)),
             tokio::spawn(waiting_scans::release_waiting_scans(shared.clone())),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
@@ -995,7 +1001,7 @@ impl<S: Sink> Shared<S> {
             .collect();
         // From the map as just read, so that a system and who is in it are
         // always in the same push.
-        let selected = self.selected(&model, &member, Some(&state));
+        let selected = model.selected(&member, Some(&state));
         let followed = self.followed_character(&model, &member, Some(&state));
         let present = presence::present(&self.presence_characters(&model, &member, Some(&state)));
         let (mut view, dead_ends) =

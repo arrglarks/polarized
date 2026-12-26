@@ -415,6 +415,37 @@ async fn a_scan_goes_to_a_character_that_jumped_since_the_held_jump() {
     shell.shutdown().await;
 }
 
+/// P4 with J6: Bee has just logged in to EVE, so ESI still calls it offline.
+#[tokio::test]
+async fn a_scan_follows_the_jump_of_a_character_esi_shows_offline() {
+    let setup = Setup::new().await;
+    let time = &setup.time;
+    let (shell, home) = setup.arr_at_home().await;
+    time.start_log(BEE);
+    time.log(BEE, "J123555");
+    time.log_in(&shell, BEE, "Bee", J123555).await;
+    time.sso.update_character(BEE, |bee| bee.online = false);
+    time.run_to(&shell, 10).await;
+
+    time.log(BEE, "J105443");
+    time.run_to(&shell, 11).await;
+    ctrl_v(&shell, &home, J123555, SCAN).await;
+    let ids = sig_ids(&shell, J105443).await.unwrap();
+    assert_eq!(ids, ["ABC-123", "DEF-456"]);
+    assert_eq!(sig_ids(&shell, J123555).await, Some(vec![]));
+
+    time.run_to(&shell, 20).await;
+    time.log(BEE, "Jita");
+    time.run_to(&shell, 21).await;
+    ctrl_v(&shell, &home, J105443, SCAN).await;
+    let bee_waits = Notice::PasteWaiting {
+        character: "Bee".into(),
+        system_name: "Jita".into(),
+    };
+    assert_eq!(notices(&shell).last(), Some(&bee_waits));
+    shell.shutdown().await;
+}
+
 /// S92 (P5, M5).
 #[tokio::test]
 async fn a_system_clicked_during_the_hold_takes_scans_at_once_and_stays_selected() {

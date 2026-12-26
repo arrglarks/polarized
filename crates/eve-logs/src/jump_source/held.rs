@@ -4,12 +4,12 @@
 use std::time::SystemTime;
 
 use polarized_core::SystemId;
-use polarized_esi::CAPSULE_TYPE_IDS;
+use polarized_esi::LocationAnswer;
 
 use super::{JumpSource, Outcome, Settlement, Source};
 
-/// The change of system being held. There is at most one: the next logged
-/// change settles it (H6).
+/// The change of system being held. There is at most one: the next to be held
+/// settles it, if nothing else has (see [`JumpSource::settle_early`]).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Held {
     pub(super) from: SystemId,
@@ -42,25 +42,32 @@ impl JumpSource {
         if answer.asked_at < since {
             return None;
         }
-        if !answer.docked {
-            return self.settle_as_jump();
-        }
-        let ship = answer.ship.filter(|ship| ship.asked_at >= since)?;
-        // Clones wake up docked, in a capsule (H2).
-        if CAPSULE_TYPE_IDS.contains(&ship.type_id) {
+        let ship = answer.ship.filter(|ship| ship.asked_at >= since);
+        // H2.
+        if (LocationAnswer { ship, ..answer }).is_respawn()? {
             self.settle(Settlement::Respawned)
         } else {
             self.settle_as_jump()
         }
     }
 
-    /// Settles the held jump after 30 s in which ESI was silent about it
-    /// (H4).
+    /// Settles the held jump, about which ESI was silent (H4).
     pub(super) fn settle_by_silence(&mut self) -> Option<Outcome> {
         if self.held?.from_dock {
             self.settle(Settlement::Respawned)
         } else {
             self.settle_as_jump()
+        }
+    }
+
+    /// Settles the held jump, if there is one, before its 30 s are over, as
+    /// another is to be held: by what ESI has said about it so far.
+    pub(super) fn settle_early(&mut self) -> Option<Outcome> {
+        let held = self.held?;
+        if self.esi_names_another(held.to, held.read_at) {
+            self.settle(Settlement::Dropped)
+        } else {
+            self.settle_by_silence()
         }
     }
 

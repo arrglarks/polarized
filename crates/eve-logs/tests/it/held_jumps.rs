@@ -48,8 +48,8 @@ fn a_held_change_is_a_jump_if_esi_says_docked_in_a_ship() {
     assert_eq!(answer(&mut arr, 15, in_a_heron), vec![was_a_jump(A, K, 10)]);
 }
 
-/// S37, S38. Thera is the only J-space system one can respawn in. A pilot in
-/// a capsule who jumps and docks before ESI sees them in space is taken for
+/// S37, S38. Thera is the only J-space system one can respawn in. A character
+/// in a capsule that jumps and docks before ESI sees it in space is taken for
 /// a respawn too: accepted (S72, X3).
 #[test]
 fn a_held_change_is_a_respawn_if_esi_says_docked_in_a_capsule() {

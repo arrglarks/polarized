@@ -2,22 +2,24 @@
 //! #541). Who doesn't use the logs gets no other.
 //!
 //! - The chosen folder can't be read or is gone. It shows once, and not again
-//!   until the folder has worked, restarts included: that it was shown is in
-//!   the installation's settings. A folder on a network share can be gone for
-//!   a moment, or answer now and then, so neither trouble nor working counts
-//!   until it has lasted a while ([`LOG_NOTICE_AFTER`]).
+//!   until the folder has worked ([`LOG_NOTICE_AFTER`] says what that means),
+//!   restarts included: that it was shown is in the installation's settings.
 //! - On a Mac, where nothing is read until a folder is chosen, there is
 //!   something to choose. It shows from when a character is first seen online,
 //!   at every start until it is dismissed.
 
 use super::*;
 
+use polarized_eve_logs::TROUBLE_PATIENCE;
+
 use crate::topic::LogNotice;
 
 /// How long the chosen folder must have been unreadable without a break to
-/// be told about, and readable without one to have worked again. As long as
-/// it takes for ESI to become the jump source, which is what the notice says.
-pub const LOG_NOTICE_AFTER: Duration = Duration::from_secs(10);
+/// be told about. And a folder **has worked** once it has been readable for as
+/// long without a break: one on a network share can be gone for a moment, or
+/// answer now and then. As long as it takes for ESI to become the jump source,
+/// which is what the notice says.
+pub const LOG_NOTICE_AFTER: Duration = TROUBLE_PATIENCE;
 
 /// What the notices about EVE's logs depend on besides the settings.
 #[derive(Debug, Default)]

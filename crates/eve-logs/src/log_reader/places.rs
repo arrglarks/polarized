@@ -72,14 +72,20 @@ impl LogPlaces {
         }
     }
 
+    /// Where EVE keeps its `logs` folder on Windows and a Mac. It may not be
+    /// there: this looks at nothing.
+    pub fn usual_folder(&self) -> Option<PathBuf> {
+        self.documents.as_deref().map(logs_in)
+    }
+
     /// The default folders: EVE's `logs` folder in every known place where
     /// there is one with chat logs, each once. Always empty on a Mac, where
     /// looking would have the system ask the user for permission (F3).
     pub fn folders(&self, files: &dyn LogFiles) -> Vec<PathBuf> {
         let mut seen = BTreeSet::new();
-        let mut folders = self.documents_folders(files);
-        folders.retain_mut(|folder| {
-            folder.extend(["EVE", "logs"]);
+        let documents = self.documents_folders(files);
+        let mut folders: Vec<_> = documents.iter().map(|folder| logs_in(folder)).collect();
+        folders.retain(|folder| {
             match files.resolve(&folder.join("Chatlogs")) {
                 Ok(resolved) => seen.insert(resolved),
                 // One that is there and can't be read is for the user to
@@ -105,6 +111,11 @@ impl LogPlaces {
             }
         }
     }
+}
+
+/// EVE's `logs` folder in the Documents folder `documents`.
+fn logs_in(documents: &Path) -> PathBuf {
+    documents.join("EVE").join("logs")
 }
 
 /// Why a folder that the user picked can't be used (F7).

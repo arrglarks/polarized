@@ -86,7 +86,7 @@ The EVE client writes each chat channel to a file, and in the one for Local it n
 
 **What CCP says.** CCP approves no third-party tool, Polarized included, so you use it at your own risk. It has no published rule for or against reading chat logs, but it openly tolerates tools that do: its developer site lists one that follows them live ([#527](https://github.com/arrglarks/polarized/issues/527) has the sources).
 
-**Switching it on or off.** Untick **Map jumps from EVE's logs** in Settings, and Polarized opens none of these files or folders any more. On Windows and Linux it is on by default. On a Mac it is off, and Polarized looks for no logs until you choose EVE's `logs` folder, normally `Documents/EVE/logs`: ticking the setting asks you for it.
+**Switching it on or off.** Untick **Map jumps from EVE's logs** in Settings, and Polarized opens none of these files or folders any more. On Windows and Linux it is on by default. On a Mac it is off, and Polarized looks for no logs until you tick it, which asks you for EVE's `logs` folder, normally `Documents/EVE/logs`.
 
 **Languages.** Polarized knows how the client words an arrival in each of its eight languages. For French, Spanish, Japanese and Korean that hasn't been confirmed by a real log yet. If you play in one of them, please [open an issue](https://github.com/arrglarks/polarized/issues/new) with the line that your client writes to Local when you change systems. Send only that line: the rest of the file has other players' messages in it.
 

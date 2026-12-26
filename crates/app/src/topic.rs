@@ -79,11 +79,11 @@ pub struct EveLogs {
     pub read: bool,
     /// What reading them has come to; `null` while they aren't read.
     pub status: Option<LogStatus>,
-    /// Whether the user has chosen the folder, also while it isn't read.
-    /// Otherwise the logs are in the default folders.
-    pub folder_chosen: bool,
-    /// Whether this is a Mac: it has no default folders, and the user can
-    /// forbid Polarized to read a folder.
+    /// Whether they could be read in the default folders again: the user has
+    /// chosen a folder instead, and this system has some.
+    pub can_use_defaults: bool,
+    /// Whether this is a Mac, where the user can forbid Polarized to read a
+    /// folder.
     pub on_a_mac: bool,
     /// What the user is to be told about them; `null` once dismissed or no
     /// longer true. State rather than a [`Notice`], so that it can't be missed
@@ -1496,7 +1496,8 @@ pub struct MapView {
     pub picks: u32,
     /// The followed character: of our online characters switched on for
     /// the map, the one that jumped most recently, which the selected
-    /// system follows. Given whether or not a system has been picked by
+    /// system follows. One that has just jumped counts as online even if
+    /// `presence` doesn't say so yet. Given whether or not a system has been picked by
     /// hand. `null` when no character is followed or its system isn't one
     /// of [`MapView::systems`].
     pub followed: Option<FollowedCharacter>,

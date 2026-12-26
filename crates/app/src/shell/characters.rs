@@ -406,6 +406,7 @@ impl<S: Sink> Shell<S> {
         let checked = Change::Polled {
             statuses: true,
             moved: false,
+            settled: false,
         };
         self.shared.changed(&self.model(), checked);
         self.check_all_gated(&self.character_ids()).await;

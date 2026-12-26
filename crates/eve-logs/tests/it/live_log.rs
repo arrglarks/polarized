@@ -7,24 +7,17 @@ use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_core::SystemId;
 use polarized_eve_logs::fake::{FakeLog, utf16};
-use polarized_eve_logs::{Arrival, LineKind, LogNews, LogReader, Place};
+use polarized_eve_logs::{LineKind, LogNews};
 
 use crate::common::{A, ARR, B, C};
-
-/// 2026-08-27 19:25:20 UTC, and `secs` later.
-fn at(secs: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(1_787_858_720 + secs)
-}
+use crate::logs::{self, at, reader_of};
 
 /// The news that Arr arrived in `system`.
 fn arrived(secs: u64, system: SystemId, kind: LineKind) -> (u64, LogNews) {
-    let place = Place::System(system);
-    let at = at(secs);
-    (ARR, LogNews::Arrived(Arrival { place, at, kind }))
+    (ARR, logs::arrived(secs, system, kind))
 }
 
 /// Tells [`stand_in_for_the_client`] which file to write to.
@@ -114,7 +107,7 @@ fn each_line_another_process_adds_to_an_open_log_is_found_at_the_next_read() {
     let logs = tempfile::tempdir().unwrap();
     let log = FakeLog::start(logs.path(), ARR, "Arr Glarks", at(0));
     log.arrive(at(1), "J123555");
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     let mut client = Client::open(log.path());
     let old = arrived(1, A, LineKind::Old);
     assert_eq!(reader.read(&[ARR], at(2)), vec![old]);
@@ -140,7 +133,7 @@ fn a_log_windows_has_locked_is_trouble_until_it_gives_the_missed_lines() {
     let logs = tempfile::tempdir().unwrap();
     let log = FakeLog::start(logs.path(), ARR, "Arr Glarks", at(0));
     log.arrive(at(1), "J123555");
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     reader.read(&[ARR], at(2));
 
     log.arrive(at(10), "J105443");
@@ -184,7 +177,7 @@ fn a_file_windows_marks_as_online_only_is_not_opened() {
         .and_then(|mut file| file.write_all(&bytes))
         .unwrap();
 
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     let old = arrived(1, A, LineKind::Old);
     assert_eq!(reader.read(&[ARR], at(90)), vec![old]);
 }

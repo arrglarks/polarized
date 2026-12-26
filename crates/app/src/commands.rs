@@ -210,9 +210,9 @@ pub async fn set_log_reading(shell: AppShell<'_>, on: bool) -> Result<bool, Comm
 }
 
 /// Asks the user for EVE's logs folder, in the system's dialog, and reads
-/// the logs there. Returns whether they chose one: if they cancelled,
-/// nothing has changed. A folder without chat logs is refused, with a message
-/// saying what to choose.
+/// the logs there, unless reading them is off. Returns whether they chose
+/// one: if they cancelled, nothing has changed. A folder without chat logs is
+/// refused, with a message saying what to choose.
 #[tauri::command]
 #[specta::specta]
 pub async fn choose_log_folder(shell: AppShell<'_>) -> Result<bool, CommandError> {

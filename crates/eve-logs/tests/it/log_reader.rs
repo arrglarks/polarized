@@ -5,18 +5,12 @@
 //! [`FakeLog`], which that test checks against the same text.
 
 use std::fs;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use polarized_core::SystemId;
 use polarized_eve_logs::fake::{FakeLog, utf16};
-use polarized_eve_logs::{Arrival, LineKind, LogNews, LogReader, Place};
+use polarized_eve_logs::{LineKind, LogNews, LogReader};
 
 use crate::common::{A, ARR, B, C};
-
-/// 2026-08-27 19:25:20 UTC, and `secs` later.
-fn at(secs: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(1_787_858_720 + secs)
-}
+use crate::logs::{arrived, at, reader_of};
 
 /// What an English client writes from Arr's login in J123555 to a jump into
 /// J105443, with an invented player's line between them.
@@ -36,14 +30,6 @@ fn in_utf16(text: &str) -> Vec<u8> {
     text.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
 
-fn arrived(secs: u64, system: SystemId, kind: LineKind) -> LogNews {
-    LogNews::Arrived(Arrival {
-        place: Place::System(system),
-        at: at(secs),
-        kind,
-    })
-}
-
 /// What `reader` tells about Arr at `secs`.
 fn read(reader: &mut LogReader, secs: u64) -> Vec<LogNews> {
     let told = reader.read(&[ARR], at(secs));
@@ -60,7 +46,7 @@ fn read(reader: &mut LogReader, secs: u64) -> Vec<LogNews> {
 #[test]
 fn arrivals_are_read_from_a_local_file() {
     let logs = tempfile::tempdir().unwrap();
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     let chatlogs = logs.path().join("Chatlogs");
     fs::create_dir(&chatlogs).unwrap();
     assert_eq!(read(&mut reader, 0), vec![], "no file yet");
@@ -101,7 +87,7 @@ fn an_old_file_gives_its_last_arrival_and_then_what_is_added() {
     log.arrive(at(60), "J105443");
     log.line(at(61), "Zed Zapper", "o7");
 
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     assert_eq!(read(&mut reader, 3600), vec![arrived(60, B, LineKind::Old)]);
 
     log.arrive(at(3601), "J214534");
@@ -116,7 +102,7 @@ fn an_old_file_gives_its_last_arrival_and_then_what_is_added() {
 fn the_first_arrival_starts_a_file_even_if_the_file_was_there_before() {
     let logs = tempfile::tempdir().unwrap();
     let log = FakeLog::start(logs.path(), ARR, "Arr Glarks", at(0));
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     assert_eq!(read(&mut reader, 0), vec![]);
 
     log.arrive(at(1), "J123555");
@@ -132,7 +118,7 @@ fn the_first_arrival_starts_a_file_even_if_the_file_was_there_before() {
 fn a_new_file_in_which_nothing_is_recognised_is_told_once() {
     let logs = tempfile::tempdir().unwrap();
     fs::create_dir(logs.path().join("Chatlogs")).unwrap();
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     read(&mut reader, 0);
 
     let log = FakeLog::start(logs.path(), ARR, "Arr Glarks", at(1));
@@ -167,7 +153,7 @@ fn an_old_file_in_which_nothing_is_recognised_is_told_once_it_is_written_to() {
         "Sistema di EVE",
         "Canale cambiato in Locale : J123555",
     );
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     assert_eq!(read(&mut reader, 3600), vec![]);
     assert_eq!(read(&mut reader, 3601), vec![]);
 
@@ -188,7 +174,7 @@ fn a_newer_file_is_followed_once_the_old_one_is_read() {
     let logs = tempfile::tempdir().unwrap();
     let old = FakeLog::start(logs.path(), ARR, "Arr Glarks", at(0));
     old.arrive(at(1), "J123555");
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     read(&mut reader, 5);
 
     old.arrive(at(6), "J105443");
@@ -219,7 +205,7 @@ fn another_channels_file_is_not_the_characters_log() {
     );
     fleet.arrive(at(3), "J105443");
 
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     assert_eq!(read(&mut reader, 5), vec![arrived(1, A, LineKind::Old)]);
 }
 
@@ -229,7 +215,7 @@ fn a_line_counts_once_it_is_complete() {
     let logs = tempfile::tempdir().unwrap();
     let log = FakeLog::start(logs.path(), ARR, "Arr Glarks", at(0));
     log.arrive(at(1), "J123555");
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     read(&mut reader, 2);
 
     let line =
@@ -246,7 +232,7 @@ fn a_line_counts_once_it_is_complete() {
 #[test]
 fn a_folder_that_appears_later_is_read_from_its_end() {
     let logs = tempfile::tempdir().unwrap();
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     let trouble = vec![LogNews::Trouble];
     assert_eq!(read(&mut reader, 0), trouble, "no Chatlogs folder");
 
@@ -264,7 +250,7 @@ fn each_character_asked_for_is_followed_in_its_own_file() {
     let logs = tempfile::tempdir().unwrap();
     let chatlogs = logs.path().join("Chatlogs");
     fs::create_dir(&chatlogs).unwrap();
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     assert_eq!(reader.read(&[ARR], at(0)), vec![]);
 
     let bee = FakeLog::start(logs.path(), BEE, "Bee Pilot", at(1));

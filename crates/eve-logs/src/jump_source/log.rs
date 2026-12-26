@@ -68,7 +68,7 @@ pub(super) struct NewLine {
 /// A system the log named.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Step {
-    system: SystemId,
+    pub(super) system: SystemId,
     kind: StepKind,
 }
 
@@ -264,8 +264,13 @@ impl JumpSource {
         at: SystemTime,
         now: SystemTime,
     ) -> Vec<Outcome> {
-        // It went on from where it was held, so it was there (H6).
-        let mut outcomes = Vec::from_iter(self.settle_as_jump());
+        let mut outcomes = Vec::new();
+        if self.held.is_some_and(|held| held.to == from) {
+            // It went on from where it was held, so it was there (H6). But a
+            // log that flapped, or started anew elsewhere, had left there
+            // already: that hold is still ESI's to settle (C8).
+            outcomes.extend(self.settle_as_jump());
+        }
         // ESI may have seen where it was in between (C3).
         let (missed, jumps) = self.esi.log_names(to);
         outcomes.extend(jumps);
@@ -284,6 +289,7 @@ impl JumpSource {
         if was_unknown {
             outcomes.push(Outcome::Respawned { to });
         } else if can_respawn_in(to) && should_map_jump(from, to, Sde::embedded()) {
+            outcomes.extend(self.settle_early());
             self.held = Some(Held {
                 from,
                 to,

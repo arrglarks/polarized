@@ -5,10 +5,7 @@
 
 use super::*;
 
-use polarized_eve_logs::{
-    Arrival, Input, LineKind, LogFolders, LogNews, LogStatus, NotEveLogs, Os, Place,
-    eve_logs_picked,
-};
+use polarized_eve_logs::{Input, LogFolders, LogStatus, NotEveLogs, Os, Place, eve_logs_picked};
 use polarized_runtime::Settings;
 use tokio::sync::oneshot;
 
@@ -44,7 +41,8 @@ impl<S: Sink> Shell<S> {
     /// Returns whether the logs are read now: not if the user cancelled that.
     pub async fn set_log_reading(&self, on: bool) -> Result<bool, CommandError> {
         if on && !self.shared.has_folder() {
-            self.choose_log_folder().await?;
+            self.pick_log_folder(|s| s.read_eve_logs = Some(true))
+                .await?;
         } else {
             self.shared
                 .change_log_setting(move |s| s.read_eve_logs = Some(on))
@@ -55,13 +53,21 @@ impl<S: Sink> Shell<S> {
 
     /// Asks the user for EVE's logs folder, in the system's dialog, and from
     /// the next [`read_logs_at`](Self::read_logs_at) on reads the logs there
-    /// and nowhere else (F6 of #541). It is stored, and reading is switched
-    /// on if it was off. A folder without chat logs is an error, and nothing
-    /// changes (F7).
+    /// and nowhere else (F6 of #541), unless reading is off. A folder without
+    /// chat logs is an error, and nothing changes (F7).
     ///
     /// Returns whether a folder was chosen. If the user cancels, or is being
     /// asked already, nothing changes.
     pub async fn choose_log_folder(&self) -> Result<bool, CommandError> {
+        self.pick_log_folder(|_| {}).await
+    }
+
+    /// [`choose_log_folder`](Self::choose_log_folder), and makes `change` with
+    /// it if a folder is chosen.
+    async fn pick_log_folder(
+        &self,
+        change: impl FnOnce(&mut Settings) + Send + 'static,
+    ) -> Result<bool, CommandError> {
         let shared = &self.shared;
         let Ok(_picking) = shared.picking_folder.try_lock() else {
             return Ok(false);
@@ -70,15 +76,12 @@ impl<S: Sink> Shell<S> {
             return Ok(false);
         };
         let folder = shared.eve_logs_in(picked).await?;
-        let by_default = shared.log_places.os.reads_logs_by_default();
         shared
             .change_log_setting(move |s| {
                 s.eve_logs_folder = Some(folder);
                 // It works: its chat logs were found just now.
                 s.log_folder_trouble_told = false;
-                if !s.read_eve_logs.unwrap_or(by_default) {
-                    s.read_eve_logs = Some(true);
-                }
+                change(s);
             })
             .await?;
         Ok(true)
@@ -130,9 +133,14 @@ impl<S: Sink> Shared<S> {
             self.push_eve_logs(&mut model);
         }
         for (id, news) in &news {
-            if let Some(system) = names_system_now(news) {
-                self.poller.ask_soon(*id, system.0, at);
-            }
+            // E2.
+            let system = match news.new_place() {
+                Some(Place::System(system)) => Some(system.0),
+                // ESI alone can say where that is (C5).
+                Some(Place::Unusable) => None,
+                Some(Place::Unknown) | None => continue,
+            };
+            self.poller.ask_soon(*id, system, at);
         }
         // Whatever was read, or wasn't: time passes for every character.
         self.tick_jump_sources(at).await;
@@ -168,12 +176,7 @@ impl<S: Sink> Shared<S> {
             Some(LogStatus::Reading(path) | LogStatus::CantRead(path)) => Some(path),
             Some(LogStatus::Looking | LogStatus::NotFound) | None => None,
         };
-        let usual = || {
-            let mut folder = self.log_places.documents.clone()?;
-            folder.extend(["EVE", "logs"]);
-            Some(folder)
-        };
-        chosen.map(PathBuf::from).or_else(read).or_else(usual)
+        (chosen.map(PathBuf::from).or_else(read)).or_else(|| self.log_places.usual_folder())
     }
 
     /// The path of EVE's `logs` folder, given the folder that the user
@@ -261,28 +264,17 @@ impl<S: Sink> Shared<S> {
     /// The setting is read here, with the model locked, so that the last push
     /// always says what it is.
     pub(super) fn eve_logs_topic(&self, model: &Model) -> topic::EveLogs {
+        let os = self.log_places.os;
         let read = self.reads_logs();
         // Not read for the first time yet.
         let status = || model.log_status.clone().unwrap_or(LogStatus::Looking);
         topic::EveLogs {
             read,
             status: read.then(|| status().into()),
-            folder_chosen: self.installation.settings().eve_logs_folder.is_some(),
-            on_a_mac: self.log_places.os == Os::MacOs,
+            can_use_defaults: self.installation.settings().eve_logs_folder.is_some()
+                && os.has_default_folders(),
+            on_a_mac: os == Os::MacOs,
             notice: self.log_notice(model),
         }
-    }
-}
-
-/// The system a new line of a log puts its character in, for ESI to be asked
-/// about (E2 of #541).
-fn names_system_now(news: &LogNews) -> Option<SystemId> {
-    match news {
-        LogNews::Arrived(Arrival {
-            place: Place::System(system),
-            kind: LineKind::StartsFile | LineKind::Next,
-            ..
-        }) => Some(*system),
-        _ => None,
     }
 }

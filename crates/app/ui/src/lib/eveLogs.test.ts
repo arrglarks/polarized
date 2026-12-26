@@ -27,7 +27,7 @@ describe("what Settings says about EVE's logs", () => {
     const logs: EveLogs = {
       read: true,
       status: { kind: "CantRead", path: "/Users/arr/Documents/EVE/logs" },
-      folder_chosen: true,
+      can_use_defaults: false,
       on_a_mac: true,
       notice: null,
     };

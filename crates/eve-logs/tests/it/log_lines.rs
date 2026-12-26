@@ -12,9 +12,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use polarized_core::SystemId;
 use polarized_eve_logs::fake::{FakeLog, utf16};
-use polarized_eve_logs::{Arrival, LineKind, LogNews, LogReader, Place};
+use polarized_eve_logs::{Arrival, LineKind, LogNews, Place};
 
 use crate::common::ARR;
+use crate::logs::reader_of;
 
 const JITA: Place = Place::System(SystemId(30000142));
 const AMARR: Place = Place::System(SystemId(30002187));
@@ -29,7 +30,7 @@ fn at(secs: u64) -> SystemTime {
 fn read(lines: &[&str]) -> Vec<LogNews> {
     let logs = tempfile::tempdir().unwrap();
     fs::create_dir(logs.path().join("Chatlogs")).unwrap();
-    let mut reader = LogReader::new(vec![logs.path().into()]);
+    let mut reader = reader_of(logs.path());
     assert_eq!(reader.read(&[ARR], at(0)), vec![], "no file yet");
 
     let log = FakeLog::start(logs.path(), ARR, "Arr Glarks", at(0));

@@ -9,10 +9,10 @@ use crate::common::timeline::Timeline;
 use crate::common::{
     Recorder, eventually, invite, log_in_with_gate, offline_login, open_on_network, switch_on,
 };
-use polarized_app::Shell;
 use polarized_app::topic::{
     ActiveMapView, CharacterId, Kills, MapView, PolicyIds, Presence, PresenceEntry, UiMapId,
 };
+use polarized_app::{OpenOptions, Shell};
 use polarized_esi::fake::FakeCharacter;
 
 const ARR: u64 = 2112625428;
@@ -154,6 +154,37 @@ async fn nothing_moves_while_a_jump_is_held_and_then_all_of_it_arrives_at_once()
     }
     shell.shutdown().await;
     peer.shutdown().await;
+}
+
+/// S78 (M1): Arr's marker comes with its new system, although `presence` was
+/// pushed just before for another reason and would have to wait.
+#[tokio::test]
+async fn a_character_is_shown_in_its_new_system_as_soon_as_its_jump_settles() {
+    let time = Timeline::new().await;
+    let options = OpenOptions {
+        presence_interval: Duration::from_secs(3600),
+        ..OpenOptions::default()
+    };
+    let shell = time.open_with(options).await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(home, J123555).await.unwrap();
+    eventually("a push, which begins the interval", || async {
+        shell.sink().last::<Presence>()
+    })
+    .await;
+    time.start_log(ARR);
+    time.log(ARR, "J123555");
+    time.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    time.run_to(&shell, 5).await;
+    time.log(ARR, "Jita");
+    time.run_to(&shell, 12).await;
+    assert_eq!(shell.sink().all::<Presence>().len(), 1);
+
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = JITA);
+    time.run_to(&shell, 18).await;
+    arr_shows_in(&shell, JITA).await;
+    shell.shutdown().await;
 }
 
 /// S79 (M1): a pod death or a clone jump.

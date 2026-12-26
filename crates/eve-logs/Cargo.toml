@@ -21,7 +21,7 @@ required-features = ["replay"]
 
 [dependencies]
 polarized-core = { path = "../core" }
-# Only its types: what the poller reports.
+# What the poller reports, and which of it is a respawn.
 polarized-esi = { path = "../esi" }
 # Tells which system a name in a log stands for.
 polarized-sde = { path = "../sde" }

@@ -175,7 +175,7 @@ The system in the active map that pasted signatures go into. It follows the jump
 _Avoid_: Current system, focused system
 
 **Followed character**:
-The character the **selected system** follows: of your online characters switched on for the map, the one that jumped or respawned most recently. Picking a system by hand doesn't change which character is followed.
+The character the **selected system** follows: of your online characters switched on for the map, the one that jumped or respawned most recently. One that jumps counts as online even if ESI, whose answer can be a minute old, still says otherwise. Picking a system by hand doesn't change which character is followed.
 _Avoid_: Active character, main character
 
 **Jump**:

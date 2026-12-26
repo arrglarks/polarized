@@ -57,7 +57,7 @@ impl<S: Sink> Shell<S> {
             return Ok(());
         }
         let mut model = self.model();
-        self.shared.deselect(&mut model, &member, &state, system);
+        model.deselect(&member, &state, system);
         self.shared.changed(&model, Change::Shown(member.map_id()));
         Ok(())
     }
@@ -84,7 +84,7 @@ impl<S: Sink> Shell<S> {
         }
         let id = member.map_id();
         let mut model = self.model();
-        self.shared.deselect(&mut model, &member, &state, system);
+        model.deselect(&member, &state, system);
         let action = topic::UndoAction::Unpinned {
             system: map_view::system_name(system),
         };

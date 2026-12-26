@@ -382,7 +382,7 @@ impl<S: Sink> Shell<S> {
         if model.removals.get(&id) == Some(&pending) {
             model.removals.remove(&id);
         }
-        if let Some(selected) = self.shared.selected(&model, &member, state.as_ref())
+        if let Some(selected) = model.selected(&member, state.as_ref())
             && removed.marked_system(selected)
         {
             model.selected.insert(id, Selection::Cleared);

@@ -1,6 +1,8 @@
-// #556: the user is told once that the chosen folder of EVE's logs is gone,
-// also when Polarized is restarted, and can choose another from the notice
-// (S117 of #541). The dialog is the system's: its answer is preset here.
+// #556: the user is told that the chosen folder of EVE's logs is gone, and can
+// choose another from the notice (S117 of #541). The dialog is the system's:
+// its answer is preset here. That it is told once, restarts included, is for
+// `log_notices.rs`, where time is stepped: here "no notice" could only mean
+// "not yet".
 
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +20,7 @@ async function waitForStatus(browser, status) {
 }
 
 appTest(
-  "a chosen folder of EVE's logs that is gone is told once, and another can be chosen there",
+  "a chosen folder of EVE's logs that is gone is told, and another can be chosen there",
   "log-notice",
   async (app, browser) => {
     const cannotRead = (logs) => `Can't read EVE's logs in ${logs}. Jumps come from EVE's servers.`;
@@ -37,7 +39,7 @@ appTest(
 
     const before = await focused(browser);
     rmSync(games, { recursive: true });
-    let notice = await waitForNotice(browser, cannotRead(games));
+    const notice = await waitForNotice(browser, cannotRead(games));
     assert.equal(await focused(browser), before, "the notice takes no focus");
     assert.equal(await noticeCount(browser), 1);
     await app.shot("gone");
@@ -57,13 +59,11 @@ appTest(
     assert.notEqual(await focused(browser), "body", "focus moved on");
     await waitForStatus(browser, `Reading ${other}`);
 
-    // Another folder, so it is told again, and not after a restart.
+    // Another folder, so it is told again.
     rmSync(other, { recursive: true });
-    notice = await waitForNotice(browser, cannotRead(other));
+    await waitForNotice(browser, cannotRead(other));
     browser = await app.restart();
     await waitForStatus(browser, `Can't read ${other}`);
-    await browser.pause(3000);
-    assert.equal(await noticeCount(browser), 0, "it was told before the restart");
   },
   { eveLogs: true, logNoticeAfter: 1 },
 );

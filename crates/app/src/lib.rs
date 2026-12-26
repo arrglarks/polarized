@@ -23,8 +23,8 @@
 //! `store` or `core`'s storage, on `sde` for static data, which it resolves
 //! into the topics (`map_view.rs`) so the UI holds none, on `esi` for
 //! characters, on `eve-logs` to read their Local chat logs and for what counts
-//! as their jumps, on `eve-scout` for EVE-Scout's feed, on `zkillboard` for zKillboard's, and on `releases`
-//! for the check for new versions.
+//! as their jumps, on `eve-scout` for EVE-Scout's feed, on `zkillboard` for
+//! zKillboard's, and on `releases` for the check for new versions.
 //!
 //! # EVE SSO client ID
 //!
@@ -206,7 +206,7 @@ struct Setup {
     /// Where zKillboard's feed is.
     zkillboard: polarized_zkillboard::ZkillboardConfig,
     /// Where to look for EVE's logs.
-    eve_logs: polarized_eve_logs::LogPlaces,
+    log_places: polarized_eve_logs::LogPlaces,
     /// Asks the user for the folder of EVE's logs.
     folder_picker: Arc<dyn FolderPicker>,
     /// How long that folder is unreadable before the user is told.
@@ -228,7 +228,7 @@ async fn setup(os_data_dir: PathBuf, app: tauri::AppHandle) -> std::io::Result<S
         eve_scout: polarized_eve_scout::EveScoutConfig::eve_scout(),
         releases: polarized_releases::ReleasesConfig::github(),
         zkillboard: polarized_zkillboard::ZkillboardConfig::zkillboard(),
-        eve_logs: polarized_eve_logs::LogPlaces::of_this_computer(),
+        log_places: polarized_eve_logs::LogPlaces::of_this_computer(),
         folder_picker: Arc::new(SystemFolderPicker::new(app)),
         log_notice_after: shell::LOG_NOTICE_AFTER,
         alerts: true,
@@ -254,7 +254,7 @@ async fn setup(os_data_dir: PathBuf, _: tauri::AppHandle) -> std::io::Result<Set
         eve_scout: e2e::eve_scout(),
         releases: overrides.releases(),
         zkillboard: overrides.zkillboard(),
-        eve_logs: overrides.eve_logs(),
+        log_places: overrides.log_places(),
         folder_picker: overrides.folder_picker(),
         log_notice_after: overrides.log_notice_after(),
         alerts: overrides.alerts,
@@ -330,7 +330,7 @@ pub fn run() {
                     eve_scout,
                     releases,
                     zkillboard,
-                    eve_logs,
+                    log_places,
                     folder_picker,
                     log_notice_after,
                     alerts,
@@ -341,7 +341,7 @@ pub fn run() {
                     eve_scout,
                     releases,
                     zkillboard: Some(zkillboard),
-                    eve_logs,
+                    log_places,
                     folder_picker,
                     log_notice_after,
                     ..OpenOptions::default()

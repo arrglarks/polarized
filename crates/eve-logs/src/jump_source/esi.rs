@@ -7,7 +7,7 @@ use polarized_core::{Space, SystemId, classify};
 use polarized_esi::{Jump, LocationAnswer};
 
 use super::log::StepKind;
-use super::{JumpSource, Outcome, Source};
+use super::{Input, JumpSource, Outcome, Source};
 
 /// How long the jump that goes with a change of system can take to come: the
 /// poller may have to ask for the ship first, which takes some 10 s.
@@ -37,13 +37,15 @@ pub(super) struct EsiChange {
     pub(super) asked_at: SystemTime,
     /// When the answer came.
     pub(super) heard_at: SystemTime,
-    /// Where the log had the character by then, if ESI was behind it: that
-    /// is where the character went on from.
+    /// Where the log had the character before the change, if ESI didn't see
+    /// it there: that is where the character went on from.
     logged_in: Option<SystemId>,
     /// The poller's jump, once it has come. It never does after a gap in
     /// polling.
     jump: Option<Jump>,
     teller: Teller,
+    /// The lines of the log that are being heard get to this system.
+    is_in_lines: bool,
 }
 
 /// Whose jump a change is that ESI saw.
@@ -88,14 +90,34 @@ impl Esi {
         self.undecided().map(|change| change.from)
     }
 
+    /// The log's lines among `inputs` are heard next.
+    pub(super) fn expect(&mut self, inputs: &[Input]) {
+        for change in &mut self.changes {
+            change.is_in_lines = inputs.iter().any(|input| input.may_name(change.to));
+        }
+    }
+
     /// The log names `to` as the character's new system. The change to it,
     /// if ESI has already seen that, is the log's to tell. What ESI saw
     /// before that, or all of it, the log has missed: returns the last
     /// system among those, and the jumps to tell.
+    ///
+    /// But if ESI hasn't seen `to`, and lines read together with this one
+    /// get to where ESI has the character, the log only has to catch up (J1).
     pub(super) fn log_names(&mut self, to: SystemId) -> (Option<SystemId>, Vec<Outcome>) {
         let named = (self.changes.iter()).position(|c| c.is_undecided() && c.to == to);
         if let Some(named) = named {
             self.changes[named].teller = Teller::Log;
+        } else if self
+            .changes
+            .iter()
+            .any(|c| c.is_undecided() && c.is_in_lines)
+        {
+            let next = self.changes.iter_mut().find(|c| c.is_undecided());
+            if let Some(next) = next {
+                next.logged_in = Some(to);
+            }
+            return (None, Vec::new());
         }
         let missed = named.unwrap_or(self.changes.len());
         let last = self.changes[..missed].iter().rfind(|c| c.is_undecided());
@@ -248,6 +270,7 @@ impl JumpSource {
             logged_in,
             jump: None,
             teller,
+            is_in_lines: false,
         });
         outcomes
     }

@@ -9,7 +9,6 @@
 use super::*;
 
 use polarized_esi::CharacterState;
-use polarized_eve_logs::Settlement;
 
 /// A scan that waits for the system that a held jump leads to. In memory
 /// only (P3 of #541).
@@ -56,26 +55,18 @@ impl WaitingScan {
 }
 
 impl Model {
-    /// `character`'s held jump to `system` turned out as `how`, and has been
-    /// recorded if it was a jump. The scans that wait for it don't wait any
-    /// longer.
-    pub(super) fn jump_settled(&mut self, character: u64, system: SystemId, how: Settlement) {
-        self.held.remove(&character);
-        let waiting = (self.waiting_scans.iter_mut())
-            .filter(|scan| (scan.character, scan.system) == (character, system));
-        for scan in waiting {
-            scan.give_up(how == Settlement::Dropped);
-        }
-    }
-
-    /// Forgets the held jumps of characters that aren't `listed` any more, as
-    /// nothing settles them now. The scans that wait for one don't wait any
-    /// longer either.
-    pub(super) fn forget_held_jumps(&mut self, listed: impl Fn(u64) -> bool) {
-        self.held.retain(|id, _| listed(*id));
+    /// The held jumps that `is_over` picks, by character and the system each
+    /// leads to, aren't held any more, and have been recorded if they are to
+    /// be. The scans that wait for one don't wait any longer.
+    /// `contradicted` says whether ESI has the character elsewhere.
+    pub(super) fn stop_waiting_for(
+        &mut self,
+        is_over: impl Fn(u64, SystemId) -> bool,
+        contradicted: bool,
+    ) {
         for scan in &mut self.waiting_scans {
-            if !listed(scan.character) {
-                scan.give_up(false);
+            if is_over(scan.character, scan.system) {
+                scan.give_up(contradicted);
             }
         }
     }
@@ -108,7 +99,7 @@ impl<S: Sink> Shared<S> {
         if model.selected.contains_key(&member.map_id()) {
             return None;
         }
-        let (id, _) = self.followed(model, member, Some(state))?;
+        let (id, _) = model.followed(member, Some(state))?;
         let jump = model.held_off(id, Some(state))?;
         let character = self.characters.list().into_iter().find(|c| c.id == id)?;
         Some((character, jump))

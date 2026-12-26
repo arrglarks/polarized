@@ -48,3 +48,38 @@ async fn esi_is_asked_soon_after_a_logged_change() {
         shell.shutdown().await;
     }
 }
+
+/// C5 with E2: only ESI can tell where a name leads that Polarized doesn't
+/// know. It is asked for 30 s, as nothing says when it has caught up, and Arr
+/// is online by then.
+#[tokio::test]
+async fn esi_is_asked_soon_after_a_change_to_a_system_with_an_unusable_name() {
+    let time = Timeline::new().await;
+    let shell = time.open().await;
+    let home = shell.create_map("Home".into()).await.unwrap();
+    shell.add_home(home, J123555).await.unwrap();
+    time.start_log(ARR);
+    time.log(ARR, "J123555");
+    time.log_in(&shell, ARR, "Arr Glarks", J123555).await;
+    time.sso.update_character(ARR, |arr| arr.online = false);
+    time.run_to(&shell, 7).await;
+    asked(&time);
+
+    time.log(ARR, "Nowhere");
+    time.run_to(&shell, 8).await;
+    assert_eq!(asked(&time), ["location", "ship"]);
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = J105443);
+    time.run_to(&shell, 13).await;
+    assert_eq!(asked(&time), ["location", "ship"]);
+    let shown = shell.get_active_map_view().await.unwrap().map.unwrap();
+    let connections: Vec<_> = shown.connections.iter().map(|c| (c.a, c.b)).collect();
+    assert_eq!(connections, [(J105443, J123555)]);
+    assert_eq!(shown.selected, Some(J105443));
+
+    time.run_to(&shell, 37).await;
+    assert_eq!(asked(&time).len(), 8, "at 18, 23, 28 and 33 s");
+    time.run_to(&shell, 50).await;
+    assert_eq!(asked(&time), Vec::<String>::new());
+    shell.shutdown().await;
+}

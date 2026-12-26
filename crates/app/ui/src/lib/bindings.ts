@@ -79,9 +79,9 @@ export const commands = {
 	setLogReading: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("set_log_reading", { on }, options),
 	/**
 	 *  Asks the user for EVE's logs folder, in the system's dialog, and reads
-	 *  the logs there. Returns whether they chose one: if they cancelled,
-	 *  nothing has changed. A folder without chat logs is refused, with a message
-	 *  saying what to choose.
+	 *  the logs there, unless reading them is off. Returns whether they chose
+	 *  one: if they cancelled, nothing has changed. A folder without chat logs is
+	 *  refused, with a message saying what to choose.
 	 */
 	chooseLogFolder: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("choose_log_folder", undefined, options),
 	/**
@@ -811,13 +811,13 @@ export type EveLogs = {
 	/**  What reading them has come to; `null` while they aren't read. */
 	status: LogStatus | null,
 	/**
-	 *  Whether the user has chosen the folder, also while it isn't read.
-	 *  Otherwise the logs are in the default folders.
+	 *  Whether they could be read in the default folders again: the user has
+	 *  chosen a folder instead, and this system has some.
 	 */
-	folder_chosen: boolean,
+	can_use_defaults: boolean,
 	/**
-	 *  Whether this is a Mac: it has no default folders, and the user can
-	 *  forbid Polarized to read a folder.
+	 *  Whether this is a Mac, where the user can forbid Polarized to read a
+	 *  folder.
 	 */
 	on_a_mac: boolean,
 	/**
@@ -1444,7 +1444,8 @@ export type MapView = {
 	/**
 	 *  The followed character: of our online characters switched on for
 	 *  the map, the one that jumped most recently, which the selected
-	 *  system follows. Given whether or not a system has been picked by
+	 *  system follows. One that has just jumped counts as online even if
+	 *  `presence` doesn't say so yet. Given whether or not a system has been picked by
 	 *  hand. `null` when no character is followed or its system isn't one
 	 *  of [`MapView::systems`].
 	 */
