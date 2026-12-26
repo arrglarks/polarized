@@ -158,10 +158,10 @@ for (const system of ["light", "dark"]) {
         await pickSetting(browser, "Theme", Other);
         await assertTheme(browser, other, `once ${Other} is picked`);
         await openSettings(browser);
-        await app.shot(other);
 
         // The webview writes it down within a second.
         await browser.pause(1500);
+        await app.shot(other);
         browser = await app.restart();
         await assertTheme(browser, other, "after a restart");
 
