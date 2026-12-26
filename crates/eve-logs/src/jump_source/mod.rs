@@ -104,8 +104,8 @@ pub enum Settlement {
     Jumped { at: SystemTime },
     /// It was a respawn: nothing is mapped.
     Respawned,
-    /// ESI says that the character isn't there (H5): nothing is mapped, and
-    /// the character is where ESI says.
+    /// ESI says that the character isn't there (H5): nothing is mapped. If
+    /// the log still has it there, it is where ESI says now.
     Dropped,
 }
 

@@ -8,8 +8,8 @@ use polarized_esi::CAPSULE_TYPE_IDS;
 
 use super::{JumpSource, Outcome, Settlement, Source};
 
-/// The change of system being held. There is at most one: the next logged
-/// change settles it (H6).
+/// The change of system being held. There is at most one: the next to be held
+/// settles it, if nothing else has (see [`JumpSource::settle_early`]).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Held {
     pub(super) from: SystemId,
@@ -54,13 +54,23 @@ impl JumpSource {
         }
     }
 
-    /// Settles the held jump after 30 s in which ESI was silent about it
-    /// (H4).
+    /// Settles the held jump, about which ESI was silent (H4).
     pub(super) fn settle_by_silence(&mut self) -> Option<Outcome> {
         if self.held?.from_dock {
             self.settle(Settlement::Respawned)
         } else {
             self.settle_as_jump()
+        }
+    }
+
+    /// Settles the held jump, if there is one, before its 30 s are over, as
+    /// another is to be held: by what ESI has said about it so far.
+    pub(super) fn settle_early(&mut self) -> Option<Outcome> {
+        let held = self.held?;
+        if self.esi_names_another(held.to, held.read_at) {
+            self.settle(Settlement::Dropped)
+        } else {
+            self.settle_by_silence()
         }
     }
 

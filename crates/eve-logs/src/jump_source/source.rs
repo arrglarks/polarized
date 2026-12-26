@@ -91,9 +91,13 @@ impl JumpSource {
             }
             outcomes.extend(self.settle(Settlement::Dropped));
             // If ESI gets there after all, that is news.
-            self.log.ahead.clear();
-            // C2 applies with it, even if a new file has started since.
-            logged = logged.map(|(system, _)| (system, held.read_at));
+            self.log.ahead.retain(|step| step.system != held.to);
+            if let Some((system, since)) = &mut logged
+                && *system == held.to
+            {
+                // C2 applies with it, even if a new file has started since.
+                *since = held.read_at;
+            }
         } else if self.esi.undecided().is_some() {
             // The log still has time to name where ESI has seen it (C3).
             return outcomes;
@@ -115,7 +119,13 @@ impl JumpSource {
     /// `system`: asked in the last 10 s of the 30 since then, or later, it
     /// names another one.
     fn esi_contradicts(&self, system: SystemId, since: SystemTime) -> bool {
-        self.esi_answered_since(since + LONGEST_DISAGREEMENT - LAST_WORD)
+        self.esi_names_another(system, since + LONGEST_DISAGREEMENT - LAST_WORD)
+    }
+
+    /// Whether ESI, asked at `since` or later, names another system than
+    /// `system`.
+    pub(super) fn esi_names_another(&self, system: SystemId, since: SystemTime) -> bool {
+        self.esi_answered_since(since)
             && self.esi.location().is_some_and(|esi| {
                 // The log says "Unknown" in Abyssal deadspace, which is no
                 // disagreement (J4).

@@ -10,7 +10,7 @@ use polarized_esi::LocationAnswer;
 use polarized_eve_logs::{EsiReason, Input, JumpSource, LogNews, Outcome, Place, Source};
 
 use crate::common::{
-    A, B, C, K, already_logged, answer, arr_in_a, at, docked, esi_jump, held, in_space, jumped,
+    A, B, C, K, L, already_logged, answer, arr_in_a, at, docked, esi_jump, held, in_space, jumped,
     log, logged, logged_in, ship, wait, was_a_jump, was_a_respawn, was_dropped,
 };
 
@@ -522,6 +522,50 @@ fn a_flapping_log_never_gets_its_held_jump_mapped() {
     assert_eq!(wait(&mut arr, 39), vec![]);
     assert_eq!(wait(&mut arr, 40), vec![was_dropped(A, K)]);
     assert_eq!(arr.location(), Some(A));
+}
+
+/// C8, H6: a flapping log that ESI agrees with again has left the system of
+/// its held jump, so what it names next says nothing about that. ESI never
+/// names it.
+#[test]
+fn a_later_jump_does_not_settle_the_held_one_of_a_log_that_flapped() {
+    let mut arr = arr_in_a();
+    assert_eq!(log(&mut arr, 5, K), vec![held(A, K)]);
+    assert_eq!(log(&mut arr, 7, A), vec![]);
+    assert_eq!(log(&mut arr, 15, B), vec![]);
+    assert_eq!(esi_sees(&mut arr, 17, A, B), vec![jumped(A, B, 17)]);
+    assert_eq!(arr.source(), Source::Log);
+
+    assert_eq!(log(&mut arr, 27, C), vec![jumped(B, C, 27)]);
+    // ESI is behind the log, which is no reason to doubt that jump.
+    esi_says(&mut arr, 30, B);
+    assert_eq!(wait(&mut arr, 34), vec![]);
+    assert_eq!(wait(&mut arr, 35), vec![was_dropped(A, K)]);
+    assert_eq!((arr.location(), arr.source()), (Some(C), Source::Log));
+    assert_eq!(esi_sees(&mut arr, 36, B, C), vec![], "the log's jump");
+    assert_eq!(wait(&mut arr, 100), vec![]);
+    assert_eq!((arr.location(), arr.source()), (Some(C), Source::Log));
+}
+
+/// C8, H6: the same, but the next change has to be held too. Only one can
+/// be, and ESI has said that Arr isn't in K.
+#[test]
+fn a_later_held_jump_replaces_that_of_a_log_that_flapped() {
+    for next in [K, L] {
+        let mut arr = arr_in_a();
+        log(&mut arr, 5, K);
+        log(&mut arr, 7, A);
+        esi_says(&mut arr, 10, A);
+        assert_eq!(log(&mut arr, 15, A), vec![]);
+        assert_eq!(arr.source(), Source::Log);
+
+        let replaced = vec![was_dropped(A, K), held(A, next)];
+        assert_eq!(log(&mut arr, 20, next), replaced);
+        let settled = vec![was_a_jump(A, next, 20)];
+        assert_eq!(esi_sees(&mut arr, 25, A, next), settled);
+        assert_eq!(wait(&mut arr, 100), vec![]);
+        assert_eq!((arr.location(), arr.source()), (Some(next), Source::Log));
+    }
 }
 
 /// S60 with C7: also if the log has become the source again by then, as it
