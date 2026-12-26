@@ -206,6 +206,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          # Not the screenshots of CI's end-to-end tests, from the same run.
+          pattern: polarized-*
           merge-multiple: true
       - name: Attach the bundles to a draft release
         env:
