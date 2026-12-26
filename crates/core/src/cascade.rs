@@ -536,7 +536,12 @@ pub struct Removed {
     /// was claimed onto a connection already on the map, and for any other
     /// removal. If its mark has been written since, undo leaves the old
     /// hole removed (#569).
-    pub new_hole: Option<NewHole>,
+    pub new_hole: Option<ConnectionId>,
+    /// The document just after an edit that has an old hole, to tell what
+    /// has been written since: whether the new hole was removed, even if it
+    /// was added again, and whether another connection claimed a signature
+    /// the old hole would claim again (#572). `None` for any other removal.
+    pub after: Option<Heads>,
     /// Claims it cleared (choosing "Unknown" for a founding signature, spec
     /// #100 §8.2, or switching it, #397): each connection with the signature its end gave up.
     /// Undo writes each back where the end is still empty.
@@ -557,16 +562,6 @@ pub struct Removed {
     /// §8.3) that were absent or removed before. Undo marks each removed
     /// again, unless it has been used since (#114).
     pub added_systems: Vec<AddedSystem>,
-}
-
-/// The hole an edit moved a founding signature onto, or put in the place of
-/// the one it was on.
-#[derive(Debug, Clone, PartialEq)]
-pub struct NewHole {
-    pub connection: ConnectionId,
-    /// The document just after the edit, to tell whether the hole has been
-    /// removed since, even if it was added again.
-    pub after: Heads,
 }
 
 /// A connection's EOL report that a claim replaced with its signature's.

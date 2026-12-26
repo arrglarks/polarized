@@ -3,14 +3,16 @@
 //! same two systems.
 
 use polarized_core::{
-    ActorId, ConnectionId, EditError, EolStage, HoleType, Homes, MapDocument, MapId, MapName,
-    MapState, MassState, PeerSyncState, Repoint, ScanGroup, SigId, Signature, SignatureGroup,
-    SignatureKey, SystemId, Timestamp, founded_on, is_claimed, merged_twin, unknown_systems,
+    ActorId, ConnectionChoice, ConnectionId, EditError, EolStage, HoleType, Homes, MapDocument,
+    MapId, MapName, MapState, MassState, PeerSyncState, Repoint, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, SystemId, Timestamp, Wormhole, claimants, founded_on, is_claimed,
+    merged_twin, unknown_systems,
 };
 
 const S: SystemId = SystemId(31000002);
 const T: SystemId = SystemId(31000003);
 const U: SystemId = SystemId(31000004);
+const X: SystemId = SystemId(31000005);
 
 fn t(millis: i64) -> Timestamp {
     Timestamp::from_unix_millis(millis)
@@ -341,7 +343,6 @@ fn a_claimed_or_missing_signature_and_an_end_without_a_founding_one_are_refused(
 
 #[test]
 fn undoing_a_switch_leaves_a_later_re_point_of_the_new_signature() {
-    const X: SystemId = SystemId(31000005);
     let mut c = chain();
     let (new, removed) = c
         .doc
@@ -362,4 +363,61 @@ fn undoing_a_switch_leaves_a_later_re_point_of_the_new_signature() {
     assert_eq!(founded_on(&state, &c.right), Some(new));
     assert_eq!(state.connections[&c.old].removed_at, Some(t(9_000)));
     assert!(!is_claimed(&state, &c.wrong), "still unknown");
+}
+
+#[test]
+fn undoing_a_switch_leaves_the_old_signature_where_it_was_named_since() {
+    for to in [Some("XYZ-789"), None] {
+        let mut c = chain();
+        let to = to.map(|s| SigId::parse(s).unwrap());
+        let (new, removed) = c.doc.switch_founding(c.old, S, to, t(9_000)).unwrap();
+        let named = c.doc.name_unknown_system(&c.wrong, X, t(9_100)).unwrap();
+
+        c.doc.undo_removal(&removed.unwrap()).unwrap();
+
+        let state = c.doc.state().unwrap();
+        assert_eq!(claimants(&state, &c.wrong), [named]);
+        assert_eq!(claimants(&state, &c.far), [new], "the switch stands");
+        assert_eq!(state.connections[&c.old].removed_at, Some(t(9_000)));
+    }
+}
+
+#[test]
+fn undoing_a_switch_leaves_the_far_signature_where_it_was_moved_since() {
+    let mut c = chain();
+    let (_, removed) = c
+        .doc
+        .switch_founding(c.old, S, Some(c.right.sig_id), t(9_000))
+        .unwrap();
+    c.doc
+        .lead_to(&c.far, X, ConnectionChoice::Decide, t(9_100))
+        .unwrap();
+
+    c.doc.undo_removal(&removed.unwrap()).unwrap();
+
+    let state = c.doc.state().unwrap();
+    assert_eq!(claimants(&state, &c.wrong), [c.old], "the switch is undone");
+    let moved = ConnectionId::founded(T, X, c.far).unwrap();
+    assert_eq!(claimants(&state, &c.far), [moved]);
+}
+
+#[test]
+fn undoing_a_switch_works_when_another_connection_claimed_the_old_signature_before() {
+    let mut c = chain();
+    c.doc.add_system(X, t(4_000)).unwrap();
+    let other = c.doc.add_connection(S, X, t(4_000)).unwrap();
+    let claim = Wormhole {
+        sig_id: Some(c.wrong.sig_id),
+        hole_type: None,
+    };
+    c.doc.force_wormhole(other, S, &claim).unwrap();
+    let before = c.doc.state().unwrap();
+
+    let (_, removed) = c
+        .doc
+        .switch_founding(c.old, S, Some(c.right.sig_id), t(9_000))
+        .unwrap();
+    c.doc.undo_removal(&removed.unwrap()).unwrap();
+
+    assert_same_view(&c.doc.state().unwrap(), &before);
 }
