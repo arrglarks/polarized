@@ -173,6 +173,26 @@ async fn a_scan_pasted_during_a_held_jump_goes_into_its_new_system_once_mapped()
     shell.shutdown().await;
 }
 
+/// S84 with S99 (C8): the hold outlasts the log, and so does the scan.
+#[tokio::test]
+async fn a_scan_still_waits_when_reading_the_logs_is_switched_off() {
+    let setup = Setup::new().await;
+    let time = &setup.time;
+    let (shell, home) = setup.arr_held().await;
+    ctrl_v(&shell, &home, J123555, SCAN).await;
+
+    shell.set_log_reading(false).await.unwrap();
+    time.run_to(&shell, 12).await;
+    assert_eq!(notices(&shell), [waiting()]);
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = JITA);
+    time.run_to(&shell, 18).await;
+
+    let told = notices_reach(&shell, 2).await;
+    assert_eq!(told, [waiting(), accepted(&home, 2, &[])]);
+    shell.shutdown().await;
+}
+
 /// S85 (P2).
 #[tokio::test]
 async fn a_waiting_scan_is_ignored_if_the_held_jump_was_a_respawn() {
