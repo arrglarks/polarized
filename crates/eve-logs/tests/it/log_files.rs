@@ -195,6 +195,15 @@ fn only_the_start_of_another_channels_file_is_read_and_only_once() {
     assert_eq!(setup.files.reads(fleet.path()), vec![512]);
 }
 
+/// So those 512 bytes hold nothing that players wrote, as the README says.
+#[test]
+fn a_files_first_message_comes_after_the_part_that_is_read_of_every_channel() {
+    let setup = Setup::new();
+    // Nothing in a header is shorter than one character.
+    let log = FakeLog::start_channel(setup.logs.path(), ARR, "A", at(0), "A", "a");
+    assert!(fs::read(log.path()).unwrap().len() >= 512);
+}
+
 /// S17 (R10, C6).
 #[test]
 fn a_locked_file_is_trouble_until_it_gives_the_missed_lines() {

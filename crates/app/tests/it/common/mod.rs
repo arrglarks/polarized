@@ -21,12 +21,14 @@ use tokio::sync::watch;
 /// A push: when it arrived, its event name and the event.
 pub type Push = (Instant, &'static str, Box<dyn Any + Send>);
 
-/// Records every push, in order, with when it arrived.
+/// Records every push, in order, with when it arrived, and all of them as the
+/// JSON that the UI gets.
 #[derive(Default)]
-pub struct Recorder(pub Mutex<Vec<Push>>);
+pub struct Recorder(pub Mutex<Vec<Push>>, Mutex<String>);
 
 impl Sink for Recorder {
     fn emit<E: UiEvent>(&self, event: &E) {
+        *self.1.lock().unwrap() += &serde_json::to_string(event).unwrap();
         self.0
             .lock()
             .unwrap()
@@ -54,6 +56,11 @@ impl Recorder {
     /// The last push of `E`, if any.
     pub fn last<E: UiEvent>(&self) -> Option<E> {
         self.all::<E>().pop()
+    }
+
+    /// Every push ever, forgotten ones too, as JSON.
+    pub fn json(&self) -> String {
+        self.1.lock().unwrap().clone()
     }
 
     /// Forgets every push so far.
