@@ -1,9 +1,11 @@
 <script lang="ts">
   // The top bar's Map menu (spec #316 §5, #265). First this map: its name,
   // edited in place, the shared switch "Import EVE-Scout connections" with
-  // when it last changed, Copy invite and Leave map…. Any member renames the
-  // map or flips the switch for everyone; Rust retires and restores the
-  // imports. Switching it on applies at once; switching it off asks first
+  // when it last changed, Copy invite and Leave map…. Any member flips the
+  // switch for everyone; Rust retires and restores the imports. Any member
+  // renames the map too, except in one with an owner key: there only the
+  // owner and the managers do, and the others see the name as text (ADR
+  // 0018). Switching it on applies at once; switching it off asks first
   // (rule 10c), and has no undo. The owner of a gated map is asked again
   // before leaving, when Rust says so (#406). Then other maps: create or
   // join one.
@@ -14,6 +16,7 @@
   import EditableField from "./EditableField.svelte";
   import { switchText } from "./eveScout";
   import FollowUpQuestion from "./FollowUpQuestion.svelte";
+  import { keepFocusWhenHidden } from "./leavingControl.svelte";
   import { renameWith } from "./mapName";
   import MenuPanel from "./MenuPanel.svelte";
   import { leaveAnywayQuestion } from "./ownership";
@@ -38,6 +41,7 @@
 
   const id = $props.id();
   let toggleButton = $state<HTMLButtonElement>();
+  let nameField = $state<HTMLDivElement>();
   let copying = $state(false);
   /** What Rust asked after Leave map, while it is asked. */
   let leaveAnyway = $state.raw<{ message: string; detail: string } | null>(null);
@@ -47,6 +51,22 @@
   const pushedOn = () => eveScoutImport?.on ?? true;
 
   onMount(() => useClock());
+
+  // The name field goes when this member may no longer rename the map. The
+  // toggle is the control before it, and harmless to what you go on typing:
+  // a space on the checkbox after it would switch EVE-Scout off.
+  keepFocusWhenHidden(
+    () => map.may_rename,
+    () => nameField,
+    () => toggleButton,
+  );
+
+  /** Writes the map's name, unless this member may no longer: some webviews
+   * tell a focused field that it lost focus as it is taken away, which
+   * commits it, and its draft is to be dropped. */
+  async function rename(mapId: string, name: string) {
+    if (map.may_rename) await commands.renameMap(mapId, name);
+  }
 
   /** The checkbox changed: on applies at once, off asks first. */
   async function change(checkbox: HTMLInputElement, ask: () => void) {
@@ -106,12 +126,21 @@
     <MenuPanel label="Map {map.name}" name="map-panel" width="20rem">
       <section aria-label="This map">
         {#key mapId}
-          <EditableField
-            label="Map name"
-            value={map.name}
-            unavailable={map.arrived ? null : "It can be renamed once the map has arrived."}
-            onCommit={renameWith((name) => commands.renameMap(mapId, name))}
-          />
+          {#if map.may_rename}
+            <div bind:this={nameField}>
+              <EditableField
+                label="Map name"
+                value={map.name}
+                unavailable={map.arrived ? null : "It can be renamed once the map has arrived."}
+                onCommit={renameWith((name) => rename(mapId, name))}
+              />
+            </div>
+          {:else}
+            <dl>
+              <dt>Map name</dt>
+              <dd>{map.name}</dd>
+            </dl>
+          {/if}
         {/key}
         <FollowUpQuestion
           message="Switch off EVE-Scout for everyone?"
@@ -189,6 +218,25 @@
 </DisclosureMenu>
 
 <style>
+  /* The name as text, looking as the field in its place does. */
+  dl {
+    display: grid;
+    gap: 0.2rem;
+    margin: 0;
+  }
+
+  dt {
+    color: var(--muted);
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  dd {
+    margin: 0;
+    padding: 0.3rem calc(0.5rem + 1px);
+  }
+
   .switch {
     display: flex;
     align-items: center;

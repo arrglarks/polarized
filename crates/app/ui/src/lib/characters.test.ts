@@ -70,6 +70,7 @@ describe("switchRows", () => {
     last_synced_at: null,
     refusal: null,
     gated: false,
+    may_rename: true,
   });
   const maps =[entry("a", "Corp", false), entry("b", "Home", true)];
 

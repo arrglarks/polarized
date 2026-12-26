@@ -148,6 +148,10 @@
 //! from before this. In a map without an owner key the homes are in the
 //! document and any member edits them.
 //!
+//! The same members rename the map ([`Member::rename`],
+//! [`Member::may_rename`]), but only their own app enforces that: the name
+//! stays in the document, unsigned.
+//!
 //! One module, `peer_characters`, decides which of a peer's characters
 //! pass, what is shown for each ([`Member::peer_gate_characters`]) and when
 //! the peer is dropped, from the handshake's check until the session has
@@ -1121,6 +1125,9 @@ pub enum MemberError {
     /// In a map with an owner key, this member can't change the homes.
     /// Nothing was written.
     Homes(HomesRefused),
+    /// In a map with an owner key, this member can't rename the map: it is
+    /// neither the owner nor a manager. Nothing was written.
+    RenameNotPermitted,
 }
 
 fn too_many_characters(f: &mut fmt::Formatter<'_>, max: usize) -> fmt::Result {
@@ -1138,6 +1145,9 @@ impl fmt::Display for MemberError {
             Self::Read(e) => e.fmt(f),
             Self::Store(e) => write!(f, "the change couldn't be saved: {e}"),
             Self::Homes(e) => e.fmt(f),
+            Self::RenameNotPermitted => {
+                f.write_str("only the map's owner or a manager can rename it")
+            }
         }
     }
 }
@@ -1149,7 +1159,7 @@ impl std::error::Error for MemberError {
             Self::Read(e) => Some(e),
             Self::Store(e) => Some(e),
             Self::Homes(e) => Some(e),
-            Self::Stopped => None,
+            Self::Stopped | Self::RenameNotPermitted => None,
         }
     }
 }

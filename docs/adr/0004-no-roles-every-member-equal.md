@@ -21,4 +21,8 @@ A gated map now has an **owner** and **managers**, each holding a signing key fo
 
 ## Amendment: a gated map's homes are signed too (ADR 0018)
 
-In a gated map with an owner key, only the owner and the managers can add or remove homes ([#465](https://github.com/arrglarks/polarized/issues/465)). The homes are the one exception to "every member can edit the whole map" and to unsigned edits. No change to the document is rejected, for the reason given at the top: the homes are a signed list kept outside it, and updated peers ignore the document's own homes once such a list counts. Every other edit stays open to every member and unsigned. In maps without an owner key, any member still edits the homes.
+In a gated map with an owner key, only the owner and the managers can add or remove homes ([#465](https://github.com/arrglarks/polarized/issues/465)). The homes are the one exception to unsigned edits and, with the name (below), to "every member can edit the whole map". No change to the document is rejected, for the reason given at the top: the homes are a signed list kept outside it, and updated peers ignore the document's own homes once such a list counts. Every other edit but the name's stays open to every member, and all of them stay unsigned. In maps without an owner key, any member still edits the homes.
+
+## Amendment: only the owner and the managers rename a gated map (ADR 0018)
+
+In a gated map with an owner key, only the owner and the managers can rename the map ([#511](https://github.com/arrglarks/polarized/issues/511)). This is a second exception to "every member can edit the whole map", but not to unsigned edits: the name stays in the shared document, and only the member's own app refuses the rename. Peers take any name that reaches them, so an old or modified client can still change it. In maps without an owner key, any member still renames the map.

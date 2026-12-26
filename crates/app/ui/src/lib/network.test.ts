@@ -17,6 +17,7 @@ function entry(over: Partial<MapEntry> = {}): MapEntry {
     last_synced_at: null,
     refusal: null,
     gated: false,
+    may_rename: true,
     ...over,
   };
 }

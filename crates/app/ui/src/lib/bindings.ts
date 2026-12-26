@@ -44,7 +44,10 @@ export const commands = {
 	 *  manager, and sends the newly signed ACL to every peer (ADR 0018).
 	 */
 	editAcl: (mapId: MapId, edit: UiAclEdit, options?: InvokeOptions) => __TAURI_INVOKE<AclEditOutcome>("edit_acl", { mapId, edit }, options),
-	/**  Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes). */
+	/**
+	 *  Renames the map `map_id` to `name` (1 to 64 UTF-8 bytes). Refused unless
+	 *  this member may (`may_rename` in the `maps` topic).
+	 */
 	renameMap: (mapId: MapId, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_map", { mapId, name }, options),
 	/**
 	 *  Turns the EVE-Scout import on or off for everyone on the map `map_id`
@@ -1370,6 +1373,12 @@ export type MapEntry = {
 	refusal: PeerRefusal | null,
 	/**  Whether the map is gated (ADR 0014). */
 	gated: boolean,
+	/**
+	 *  Whether this member can rename the map. Any member can, except in a
+	 *  map with an owner key: there, only the owner and the managers (ADR
+	 *  0018).
+	 */
+	may_rename: boolean,
 };
 
 /**

@@ -3796,6 +3796,19 @@ async fn make_managers(owner: &Member, managers: &[&Member]) {
     }
 }
 
+/// Waits until every member sees that the ownership chain forked.
+async fn wait_for_fork(members: &[&Member]) {
+    eventually("the fork to show", || async {
+        members.iter().all(|m| {
+            matches!(
+                m.roles().unwrap().ownership(),
+                polarized_core::Ownership::Forked(_)
+            )
+        })
+    })
+    .await;
+}
+
 fn is_not_permitted<T>(result: Result<T, MemberError>) -> bool {
     matches!(result, Err(MemberError::Homes(HomesRefused::NotPermitted)))
 }
@@ -4095,15 +4108,7 @@ async fn while_ownership_is_forked_the_managers_and_the_fork_point_key_edit_home
         .fork_ownership(map_b.own_signing_key().unwrap())
         .await
         .unwrap();
-    eventually("B and C to see the fork", || async {
-        [&map_b, &map_c].iter().all(|m| {
-            matches!(
-                m.roles().unwrap().ownership(),
-                polarized_core::Ownership::Forked(_)
-            )
-        })
-    })
-    .await;
+    wait_for_fork(&[&map_b, &map_c]).await;
 
     wait_for_homes(&[&map_a, &map_b, &map_c], &[HOME]).await;
     map_b.add_home(SECOND, Timestamp(2)).await.unwrap();
@@ -4292,6 +4297,125 @@ async fn an_inflated_version_blocks_home_edits_only_until_its_manager_is_removed
     assert_eq!(map_a.remove_home(SECOND).await.unwrap(), Ok(()));
     assert_eq!(homes(&map_a).await, [HOME, THIRD]);
     a.installation.shutdown().await.unwrap();
+}
+
+// --- Only the owner and the managers rename the map (ADR 0018, #511) ---
+
+/// Waits until every member's map is called `expected`.
+async fn wait_for_name(members: &[&Member], expected: &str) {
+    eventually(&format!("the map to be called {expected}"), || async {
+        for member in members {
+            if member.state().await.unwrap().meta.name != name(expected) {
+                return false;
+            }
+        }
+        true
+    })
+    .await;
+}
+
+/// Renames the map as `member`, which must be refused and write nothing.
+async fn assert_cannot_rename(member: &Member) {
+    assert!(!member.may_rename());
+    let before = member.state().await.unwrap();
+    let mut status = member.status();
+    let refused = member.rename(name("Not theirs to name")).await;
+    assert!(matches!(refused, Err(MemberError::RenameNotPermitted)));
+    assert!(member.state().await.unwrap() == before);
+    while let Ok(status) = status.try_recv() {
+        assert!(!matches!(status, Status::Changed { .. }), "{status:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_owner_and_a_manager_rename_the_map_and_any_other_member_is_refused() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    assert!(map_a.may_rename());
+    map_a.rename(name("By the owner")).await.unwrap();
+    wait_for_name(&[&map_a, &map_b], "By the owner").await;
+    converge(&[&map_a, &map_b]).await;
+    assert_cannot_rename(&map_b).await;
+
+    make_managers(&map_a, &[&map_b]).await;
+    assert!(map_b.may_rename());
+    map_b.rename(name("By a manager")).await.unwrap();
+    wait_for_name(&[&map_a, &map_b], "By a manager").await;
+    converge(&[&map_a, &map_b]).await;
+
+    map_a.sign_managers(vec![]).await.unwrap();
+    eventually("B to stop being a manager", || async {
+        !map_b.may_rename()
+    })
+    .await;
+    assert_cannot_rename(&map_b).await;
+    wait_for_name(&[&map_a, &map_b], "By a manager").await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn while_ownership_is_forked_the_managers_and_the_fork_point_key_rename_the_map() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    let c = Node::open(&network, &dirs, "c").await;
+    let map_c = join(&c, &map_a, &[CEE]).await;
+    converge(&[&map_a, &map_b, &map_c]).await;
+    make_managers(&map_a, &[&map_b]).await;
+    map_a
+        .fork_ownership(map_b.own_signing_key().unwrap())
+        .await
+        .unwrap();
+    wait_for_fork(&[&map_a, &map_b, &map_c]).await;
+
+    map_b.rename(name("By a manager")).await.unwrap();
+    wait_for_name(&[&map_a, &map_b, &map_c], "By a manager").await;
+    map_a.rename(name("By the fork point")).await.unwrap();
+    wait_for_name(&[&map_a, &map_b, &map_c], "By the fork point").await;
+    converge(&[&map_a, &map_b, &map_c]).await;
+    assert_cannot_rename(&map_c).await;
+    for node in [a, b, c] {
+        node.installation.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_name_an_old_client_writes_without_a_role_still_syncs() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    assert!(!map_b.may_rename());
+
+    map_b.rename_document(name("By anyone")).await.unwrap();
+    wait_for_name(&[&map_a, &map_b], "By anyone").await;
+
+    // The owner can put it right.
+    map_a.rename(name("By the owner")).await.unwrap();
+    wait_for_name(&[&map_a, &map_b], "By the owner").await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn in_a_gated_map_without_an_owner_key_any_member_renames_it() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = old_gated_map(&network, &dirs).await;
+    let b = Node::open(&network, &dirs, "b").await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    assert!(map_a.may_rename() && map_b.may_rename());
+    map_b.rename(name("By any member")).await.unwrap();
+    wait_for_name(&[&map_a, &map_b], "By any member").await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
 }
 
 // Kills (ADR 0019)

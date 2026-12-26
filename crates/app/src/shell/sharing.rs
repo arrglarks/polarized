@@ -197,9 +197,11 @@ impl<S: Sink> Shared<S> {
                     last_synced_at: None,
                     refusal: None,
                     gated: false,
+                    may_rename: false,
                 };
                 if let Some(member) = self.installation.member(id) {
                     entry.gated = member.policy().is_some();
+                    entry.may_rename = member.may_rename();
                     let peers = member.peers();
                     entry.known_peers = count(member.known_peers().len());
                     entry.reachable_peers = count(

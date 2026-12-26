@@ -9,7 +9,8 @@ use crate::common::{
     Recorder, eventually, invite, log_in_with_gate, open_on_network, sso_login, switch_on,
 };
 use polarized_app::topic::{
-    ActiveMapPeers, ActiveMapView, LeaveOutcome, OwnershipControls, PolicyIds, RoleMember, UiMapId,
+    ActiveMapPeers, ActiveMapView, LeaveOutcome, Maps, OwnershipControls, PolicyIds, RoleMember,
+    UiMapId,
 };
 use polarized_app::{ErrorKind, Shell};
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
@@ -330,6 +331,50 @@ async fn the_view_says_live_whether_this_member_may_edit_the_homes() {
     wait_for_view(&b, true, &[]).await;
     b.add_home(open, JITA).await.unwrap();
     wait_for_view(&b, true, &[JITA]).await;
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+/// Waits until the `maps` topic last pushed to `shell`'s UI calls `map`
+/// `name` and says whether this member may rename it.
+async fn wait_for_entry(shell: &Shell<Recorder>, map: &UiMapId, name: &str, may_rename: bool) {
+    eventually(&format!("{name} with may_rename {may_rename}"), || async {
+        let maps = shell.sink().last::<Maps>()?.maps;
+        let entry = maps.into_iter().find(|m| m.map_id == *map)?;
+        (entry.name == name && entry.may_rename == may_rename).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_maps_topic_says_live_whether_this_member_may_rename_the_map() {
+    let setup = Setup::new().await;
+    let (a_dir, b_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, map) = setup.owner(&a_dir).await;
+    let b = setup.member(&b_dir, &a, &map).await;
+    wait_for_entry(&a, &map, "Night Ops", true).await;
+    wait_for_entry(&b, &map, "Night Ops", false).await;
+    let refused = b.rename_map(map.clone(), "Day Ops".into()).await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::InvalidArgument);
+    assert_eq!(
+        refused.message,
+        "only the map's owner or a manager can rename it"
+    );
+    wait_for_entry(&b, &map, "Night Ops", false).await;
+
+    let bee = candidate(&a, "Bee Joiner");
+    a.add_manager(map.clone(), bee.key.clone()).await.unwrap();
+    wait_for_entry(&b, &map, "Night Ops", true).await;
+    b.rename_map(map.clone(), "Day Ops".into()).await.unwrap();
+    wait_for_entry(&a, &map, "Day Ops", true).await;
+
+    a.remove_manager(map.clone(), bee.key).await.unwrap();
+    wait_for_entry(&b, &map, "Day Ops", false).await;
+
+    // In a map without an owner key any member may.
+    let open = b.create_map("Open".into()).await.unwrap();
+    wait_for_entry(&b, &open, "Open", true).await;
     a.shutdown().await;
     b.shutdown().await;
 }

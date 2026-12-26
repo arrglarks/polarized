@@ -27,6 +27,7 @@ function map(reachable: number, known: number): MapEntry {
     last_synced_at: null,
     refusal: null,
     gated: false,
+    may_rename: true,
   };
 }
 
@@ -218,6 +219,7 @@ describe("waitingTroubleText", () => {
     last_synced_at: null,
     refusal,
     gated: true,
+    may_rename: false,
   });
 
   it("says a gated map with no character switched on can't sync, over any refusal", () => {

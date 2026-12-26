@@ -164,7 +164,9 @@ impl From<MemberError> for CommandError {
                 | EditError::Conflicting(_)
                 | EditError::Abyssal(_),
             ) => Self::new(ErrorKind::InvalidArgument, e),
-            MemberError::Homes(_) => Self::new(ErrorKind::InvalidArgument, e),
+            MemberError::Homes(_) | MemberError::RenameNotPermitted => {
+                Self::new(ErrorKind::InvalidArgument, e)
+            }
             MemberError::Edit(_) | MemberError::Read(_) => Self::new(ErrorKind::Map, e),
         }
     }
