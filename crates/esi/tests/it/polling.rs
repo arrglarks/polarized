@@ -1445,23 +1445,91 @@ async fn ship_requests_that_hang_for_every_character_leave_the_locations_on_time
     assert_eq!(fleet.iter().filter(|(id, _)| ok(id)).count(), 4);
 }
 
-/// Without its online status Arr counts as what it was last known to be. But
-/// after a second failure that is too long ago to go by.
+/// Without its online status Arr counts as online for as long as it was last
+/// known to be.
 #[tokio::test]
-async fn an_online_status_that_keeps_failing_does_not_keep_the_location_asked_for() {
+async fn jumps_are_reported_however_long_the_online_status_keeps_failing() {
     let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
     setup.poll_at(0).await;
     setup.sso.set_routes_down(&["online"]);
 
-    let asked = setup.asked_between(1, 239).await;
-    assert_eq!(times_of("online", &asked), [60, 120, 180]);
-    assert_eq!(locations(asked).last(), Some(&115));
+    let mut from = JITA;
+    for minute in 1..=10 {
+        let asked = setup.asked_between(60 * minute, 60 * minute + 54).await;
+        assert_eq!(times_of("online", &asked), [60 * minute]);
+        let every_5_s: Vec<_> = (0..11).map(|n| 60 * minute + 5 * n).collect();
+        assert_eq!(locations(asked), every_5_s);
 
-    // It moved on unseen, which is a gap.
+        let to = if from == J1 { J2 } else { J1 };
+        setup.sso.update_character(ARR, |p| p.solar_system_id = to);
+        let at = 60 * minute + 55;
+        assert_eq!(
+            setup.poll_at(at).await,
+            vec![setup.jump(at, from, to, false)]
+        );
+        assert!(setup.poller.presence(ARR).unwrap().online);
+        assert_eq!(
+            setup.status(ARR),
+            CharacterStatus::EsiError {
+                retry_at: setup.millis_at(60 * minute + 60)
+            }
+        );
+        from = to;
+    }
+}
+
+/// Arr logs off while its online status can't be read. Once it can, Arr is
+/// offline as ever: where it is asked for only after the next login, and a
+/// change of system in between is a gap.
+#[tokio::test]
+async fn a_character_found_offline_after_its_online_status_failed_has_no_jump_made_up() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+    setup.sso.set_routes_down(&["online"]);
+    setup.asked_between(1, 199).await;
+    setup.sso.update_character(ARR, |p| p.online = false);
+    setup.asked_between(200, 239).await;
+
     setup.sso.set_routes_down(&[]);
-    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
-    assert_eq!(setup.poll_at(240).await, vec![]);
+    let asked = setup.asked_between(240, 299).await;
+    assert_eq!(asked, vec![(240, "online".into())]);
+    assert_eq!(setup.status(ARR), CharacterStatus::Offline);
+    assert!(!setup.poller.presence(ARR).unwrap().online);
+
+    setup.sso.update_character(ARR, |p| {
+        p.online = true;
+        p.solar_system_id = J1;
+    });
+    for secs in 300..=320 {
+        assert_eq!(setup.poll_at(secs).await, vec![]);
+    }
     assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+}
+
+/// Arr logs off and on again, and none of it shows in its online status.
+/// It is where it was, and only what it does next is a jump.
+#[tokio::test]
+async fn a_login_unseen_while_the_online_status_failed_makes_no_jump() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+    setup.sso.set_routes_down(&["online"]);
+    for secs in 1..240 {
+        setup
+            .sso
+            .update_character(ARR, |p| p.online = !(100..200).contains(&secs));
+        assert_eq!(setup.poll_at(secs).await, vec![]);
+    }
+
+    setup.sso.set_routes_down(&[]);
+    for secs in 240..260 {
+        assert_eq!(setup.poll_at(secs).await, vec![]);
+    }
+    assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+    setup.sso.update_character(ARR, |p| p.solar_system_id = J1);
+    assert_eq!(
+        setup.poll_at(260).await,
+        vec![setup.jump(260, JITA, J1, false)]
+    );
 }
 
 #[tokio::test]
