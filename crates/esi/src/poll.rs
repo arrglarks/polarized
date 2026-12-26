@@ -37,7 +37,9 @@
 //! requests a minute, at most 50 tokens (750 per 15 minutes, of 1200).
 //!
 //! A failed ship or online status request leaves the location's pace as it is
-//! and is made again later, so it adds nothing to that.
+//! and is made again later, so it adds nothing to that. A character that logs
+//! off while its online status can't be read costs as much as an online one
+//! until it can.
 //!
 //! Early retries (see "Failures") follow a request without an answer. A 5xx
 //! was free. If ESI's answers come too late but still count, every other
@@ -129,10 +131,12 @@
 //!   being asked about. The one that settles a docked arrival is asked for at
 //!   once, even if an earlier one failed, and once more soon after (see
 //!   "Respawns"). Until then nothing else is asked.
-//! - A character last known to be online counts as online after one failed
-//!   online status request, but not after a second in a row: it may have
-//!   logged off since. One last known to be offline, or never asked with
-//!   success, doesn't.
+//! - While its online status can't be read, a character counts as what ESI
+//!   last said, however long that lasts. One last known to be online may have
+//!   logged off since: it is still asked for its location, as otherwise all
+//!   its jumps would be lost. One last known to be offline, or never asked
+//!   with success, isn't. Once ESI says it is offline, that ends, and what
+//!   comes after the next login follows a gap.
 //!
 //! While a logged change is being asked about, the location is asked for
 //! before the online status, so that a slow answer to that can't hold it up.
@@ -266,6 +270,7 @@ impl EsiConfig {
 /// Where a character is and in what, as last polled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Presence {
+    /// What ESI said when it last answered, `false` until then.
     pub online: bool,
     /// The last system ESI reported, `None` until it has been asked.
     pub solar_system_id: Option<u32>,
@@ -889,11 +894,10 @@ impl Track {
         self.online.waits_until(now).into_iter().chain(ship).min()
     }
 
-    /// Whether the character counts as online: ESI last said so, and at most
-    /// one request since got no answer. After a second it may have logged off
-    /// minutes ago.
+    /// Whether the character counts as online: ESI said so when it last
+    /// answered, however long ago that was.
     fn is_online(&self) -> bool {
-        self.online.failures < 2 && self.online.value.as_ref().is_some_and(|o| o.online)
+        self.online.value.as_ref().is_some_and(|o| o.online)
     }
 
     /// Whether at `now` a docked arrival waits for the ship to be retried.
@@ -1016,7 +1020,7 @@ impl Track {
         let location = self.location.value.as_ref();
         let ship = self.ship.value.as_ref();
         Presence {
-            online: self.online.value.as_ref().is_some_and(|o| o.online),
+            online: self.is_online(),
             solar_system_id: location.map(|l| l.solar_system_id),
             docked: location.is_some_and(Location::docked),
             ship_type_id: ship.map(|s| s.ship_type_id),
