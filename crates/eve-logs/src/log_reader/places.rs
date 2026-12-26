@@ -6,8 +6,10 @@ use std::collections::BTreeSet;
 use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::LogFiles;
+use super::worker::Worker;
 
 /// The most that is read of Steam's list of libraries, in bytes.
 const LIBRARY_LIST_BYTES: u64 = 1 << 20;
@@ -97,6 +99,46 @@ impl LogPlaces {
             }
         }
     }
+}
+
+/// Why a folder that the user picked can't be used (F7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotEveLogs {
+    /// There is no folder of chat logs where one would be.
+    NoChatLogs,
+    /// There is one, but listing it failed or didn't return.
+    CantRead,
+}
+
+/// EVE's `logs` folder, given the folder that the user picked: `EVE`, `logs`
+/// or `Chatlogs` (F7). Nothing outside `picked` is looked at, as a Mac would
+/// ask the user for permission. Reads files, so it can take a while, but not
+/// for ever.
+pub fn eve_logs_picked(picked: &Path, files: Arc<dyn LogFiles>) -> Result<PathBuf, NotEveLogs> {
+    let picked = picked.to_owned();
+    let mut worker = Worker::default();
+    worker.start(move || Ok(logs_folder(&picked, &*files)));
+    match worker.take() {
+        Some(Ok(found)) => found,
+        // Too late, or it panicked.
+        None | Some(Err(_)) => Err(NotEveLogs::CantRead),
+    }
+}
+
+fn logs_folder(picked: &Path, files: &dyn LogFiles) -> Result<PathBuf, NotEveLogs> {
+    let is_chatlogs =
+        (picked.file_name()).is_some_and(|name| name.eq_ignore_ascii_case("Chatlogs"));
+    let parent = picked.parent().filter(|_| is_chatlogs);
+    let folders = [Some(picked.to_owned()), Some(picked.join("logs"))];
+    let folders = folders.into_iter().chain([parent.map(Path::to_owned)]);
+    for logs in folders.flatten() {
+        match files.list(&logs.join("Chatlogs")) {
+            Ok(_) => return Ok(logs),
+            Err(error) if is_missing(&error) => {}
+            Err(_) => return Err(NotEveLogs::CantRead),
+        }
+    }
+    Err(NotEveLogs::NoChatLogs)
 }
 
 /// Whether `error` says that there is nothing at a path.
