@@ -195,6 +195,7 @@ export class Harness {
       // There from the start: the app looks again only once a minute.
       mkdirSync(join(harness.eveLogs, "Chatlogs"), { recursive: true });
     }
+    harness.picked = `${dataDir}-picked.txt`;
     harness.opened = opened;
     harness.recorder = recorder;
     return harness;
@@ -239,6 +240,8 @@ export class Harness {
             ...(this.github === null ? [] : ["--e2e-github", this.github.url]),
             ...(this.zkillboard === null ? [] : ["--e2e-zkillboard", this.zkillboard.url]),
             ...(this.documents === null ? [] : ["--e2e-eve-logs", this.documents]),
+            "--e2e-folder-picker",
+            this.picked,
           ],
         },
       },
@@ -325,6 +328,14 @@ export class Harness {
     );
   }
 
+  /**
+   * From now on the user picks `folder` whenever the app asks for one, or
+   * cancels if it is null, as they do until this is called. No dialog opens.
+   */
+  willPickFolder(folder) {
+    writeFileSync(this.picked, folder ?? "");
+  }
+
   /** The URLs the app has asked the system's default browser to open, in order. */
   openedInBrowser() {
     if (!existsSync(this.opened)) return [];
@@ -350,6 +361,7 @@ export class Harness {
     this.github?.stop();
     rmSync(this.dataDir, { recursive: true, force: true });
     if (this.documents !== null) rmSync(this.documents, { recursive: true, force: true });
+    rmSync(this.picked, { force: true });
     rmSync(this.opened, { force: true });
     rmSync(this.recorder, { force: true });
     if (this.ownNetwork) rmSync(this.network, { recursive: true, force: true });

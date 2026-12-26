@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { logStatusText } from "./eveLogs";
+import type { EveLogs } from "./bindings";
+import { logStatusText, permissionText } from "./eveLogs";
 
 /** N1 of #541. */
 describe("what Settings says about EVE's logs", () => {
@@ -20,5 +21,20 @@ describe("what Settings says about EVE's logs", () => {
     expect(logStatusText({ kind: "CantRead", path })).toBe(
       "Can't read C:\\Users\\Arr\\Documents\\EVE\\logs",
     );
+  });
+
+  it("points to the Mac's settings, where the user can allow reading the folder", () => {
+    const logs: EveLogs = {
+      read: true,
+      status: { kind: "CantRead", path: "/Users/arr/Documents/EVE/logs" },
+      folder_chosen: true,
+      on_a_mac: true,
+    };
+    expect(permissionText(logs)).toBe(
+      "Check that Polarized may read it: System Settings > Privacy & Security > Files and Folders.",
+    );
+    expect(permissionText({ ...logs, on_a_mac: false })).toBeNull();
+    expect(permissionText({ ...logs, status: { kind: "Looking" } })).toBeNull();
+    expect(permissionText({ ...logs, read: false, status: null })).toBeNull();
   });
 });

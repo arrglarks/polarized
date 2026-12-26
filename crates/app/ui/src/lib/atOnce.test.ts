@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { changeAtOnce, switchAtOnce } from "./atOnce";
+import { changeAtOnce, switchAsAnswered, switchAtOnce } from "./atOnce";
 
 describe("changeAtOnce", () => {
   test("an accepted change writes once and leaves the control on the choice", async () => {
@@ -59,5 +59,35 @@ describe("switchAtOnce", () => {
     const done = await switchAtOnce(checkbox, () => false, () => Promise.resolve(), vi.fn());
     expect(done).toBe(true);
     expect(checkbox.checked).toBe(true);
+  });
+});
+
+/** F3 of #541: ticking can ask the user something first. */
+describe("switchAsAnswered", () => {
+  test("a switch that was cancelled goes back, with nothing to show", async () => {
+    const checkbox = { checked: true };
+    const onError = vi.fn();
+
+    await switchAsAnswered(checkbox, () => false, () => Promise.resolve(false), onError);
+
+    expect(checkbox.checked).toBe(false);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  test("a switch that was made stays, whether or not it has been pushed yet", async () => {
+    const checkbox = { checked: true };
+    await switchAsAnswered(checkbox, () => false, () => Promise.resolve(true), vi.fn());
+    expect(checkbox.checked).toBe(true);
+  });
+
+  test("a refused switch shows why and goes back to the pushed state", async () => {
+    const checkbox = { checked: true };
+    const refusal = { kind: "InvalidArgument", message: "/tmp has no chat logs." };
+    const onError = vi.fn();
+
+    await switchAsAnswered(checkbox, () => false, () => Promise.reject(refusal), onError);
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(refusal);
+    expect(checkbox.checked).toBe(false);
   });
 });

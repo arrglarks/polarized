@@ -186,17 +186,20 @@ fn a_line_counts_once_it_is_complete() {
     assert_eq!(read(&mut reader, 11), vec![arrived(10, B, LineKind::Next)]);
 }
 
-/// J2: what is in a folder that appears later may be old.
+/// J2: what is in a folder that appears later may be old. Until then the log
+/// can't be read (N3): nobody gives a folder where there was none.
 #[test]
 fn a_folder_that_appears_later_is_read_from_its_end() {
     let logs = tempfile::tempdir().unwrap();
     let mut reader = LogReader::new(vec![logs.path().into()]);
-    assert_eq!(read(&mut reader, 0), vec![], "no Chatlogs folder");
+    let trouble = vec![LogNews::Trouble];
+    assert_eq!(read(&mut reader, 0), trouble, "no Chatlogs folder");
 
     let log = FakeLog::start(logs.path(), ARR, "Arr Glarks", at(0));
     log.arrive(at(1), "J123555");
     log.arrive(at(60), "J105443");
-    assert_eq!(read(&mut reader, 90), vec![arrived(60, B, LineKind::Old)]);
+    let old = arrived(60, B, LineKind::Old);
+    assert_eq!(read(&mut reader, 90), vec![LogNews::TroubleOver, old]);
 }
 
 /// R3, and each character has a log of its own.

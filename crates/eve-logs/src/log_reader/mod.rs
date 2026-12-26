@@ -29,7 +29,7 @@ use self::files::Listing;
 #[cfg(feature = "replay")]
 pub(crate) use self::files::Session;
 use self::places::is_missing;
-pub use self::places::{LogPlaces, Os};
+pub use self::places::{LogPlaces, NotEveLogs, Os, eve_logs_picked};
 use self::worker::Worker;
 
 /// How often the folders are listed for new files. They can hold tens of
@@ -101,7 +101,7 @@ struct Folder {
 enum FolderState {
     NotListedYet,
     Listed,
-    /// It isn't there, which is no trouble.
+    /// It isn't there, which is trouble only if it was given.
     Missing,
     /// Listing it failed or hasn't returned.
     InTrouble,
@@ -305,8 +305,12 @@ impl LogReader {
             listings.extend(folder.finish_listing());
         }
         let listings = Arc::new(listings);
-        let is_folder_in_trouble =
-            (self.folders.iter()).any(|folder| folder.state == FolderState::InTrouble);
+        let is_given = matches!(self.look_in, LogFolders::Given(_));
+        let is_folder_in_trouble = (self.folders.iter()).any(|folder| match folder.state {
+            FolderState::InTrouble => true,
+            FolderState::Missing => is_given,
+            FolderState::NotListedYet | FolderState::Listed => false,
+        });
 
         self.characters.retain(|id, _| characters.contains(id));
         let mut rounds: BTreeMap<u64, Vec<Round>> = BTreeMap::new();

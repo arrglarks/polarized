@@ -71,8 +71,24 @@ export const commands = {
 	setKillSound: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_sound", { on }, options),
 	/**  Switches the desktop notification for a kill warning on or off. */
 	setKillNotification: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_notification", { on }, options),
-	/**  Chooses whether jumps are mapped from EVE's logs (#541). */
-	setLogReading: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_log_reading", { on }, options),
+	/**
+	 *  Chooses whether jumps are mapped from EVE's logs (#541). On a Mac it asks
+	 *  for the logs folder first if none is chosen. Returns whether the logs are
+	 *  read now: not if the user cancelled that.
+	 */
+	setLogReading: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("set_log_reading", { on }, options),
+	/**
+	 *  Asks the user for EVE's logs folder, in the system's dialog, and reads
+	 *  the logs there. Returns whether they chose one: if they cancelled,
+	 *  nothing has changed. A folder without chat logs is refused, with a message
+	 *  saying what to choose.
+	 */
+	chooseLogFolder: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("choose_log_folder", undefined, options),
+	/**
+	 *  Forgets the folder that the user chose, and reads EVE's logs in the
+	 *  default ones again.
+	 */
+	useDefaultLogFolders: (options?: InvokeOptions) => __TAURI_INVOKE<null>("use_default_log_folders", undefined, options),
 	/**  Never announces `version` of Polarized, or one before it, again. */
 	dismissNewVersion: (version: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_new_version", { version }, options),
 	/**  Opens the page of `version`'s release in the system's default browser. */
@@ -740,7 +756,9 @@ export type ErrorKind =
  */
 "EsiUnreachable" | 
 /**  The system's default browser couldn't be opened. */
-"Browser";
+"Browser" | 
+/**  The system's dialog for picking a folder couldn't be opened. */
+"FolderPicker";
 
 /**
  *  A connection's estimate as absolute times. Before `eol4h_at` it is
@@ -761,10 +779,23 @@ export type EstimateTimes = {
  *  [`Installation`] topic.
  */
 export type EveLogs = {
-	/**  Whether they are read, as chosen or by default. */
+	/**
+	 *  Whether they are read, as chosen or by default. Never on a Mac while
+	 *  no folder is chosen.
+	 */
 	read: boolean,
 	/**  What reading them has come to; `null` while they aren't read. */
 	status: LogStatus | null,
+	/**
+	 *  Whether the user has chosen the folder, also while it isn't read.
+	 *  Otherwise the logs are in the default folders.
+	 */
+	folder_chosen: boolean,
+	/**
+	 *  Whether this is a Mac: it has no default folders, and the user can
+	 *  forbid Polarized to read a folder.
+	 */
+	on_a_mac: boolean,
 };
 
 /**
@@ -984,11 +1015,8 @@ export type Installation = {
 	 *  themselves are in the [`Kills`] topic.
 	 */
 	kills: KillSettings,
-	/**
-	 *  The setting that has jumps mapped from EVE's logs (#541), or `null`
-	 *  on a system that has no default folder to read them in.
-	 */
-	eve_logs: EveLogs | null,
+	/**  The setting that has jumps mapped from EVE's logs (#541). */
+	eve_logs: EveLogs,
 };
 
 /**  What a pasted invite is for, shown in the join dialog before joining. */
@@ -1243,7 +1271,7 @@ export type LogStatus =
  *  the newest Local chat log.
  */
 { kind: "Reading"; path: string } | 
-/**  The folder `path` can't be read. */
+/**  The folder `path` can't be read, or is the chosen one and is gone. */
 { kind: "CantRead"; path: string };
 
 /**  How far a character's login has got, in the [`Characters`] topic. */
