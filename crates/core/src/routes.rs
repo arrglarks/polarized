@@ -166,7 +166,7 @@ pub enum Note {
     /// they came in by (R5).
     GateLock,
     /// It enters this Pochven Home system by gate, which needs standing (R6).
-    Standing(SystemId),
+    PochvenStanding(SystemId),
 }
 
 impl Route<'_> {
@@ -186,7 +186,7 @@ impl Route<'_> {
             && by_gate(last)
             && POCHVEN_HOMES.contains(&last.system)
         {
-            notes.push(Note::Standing(last.system));
+            notes.push(Note::PochvenStanding(last.system));
         }
         notes
     }
@@ -221,7 +221,7 @@ impl Routes {
         let connections: Vec<Candidate> = shown_connections(state)
             .filter_map(|c| Candidate::new(c, data, settings))
             .collect();
-        let links = best_links(&connections, at);
+        let leading = best_connections(&connections, at);
 
         let stop = |key: StopKey| Stop {
             system: key.system,
@@ -229,7 +229,7 @@ impl Routes {
         };
         let first = StopKey {
             system: start,
-            home_by_gate: false,
+            pochven_home_by_gate: false,
         };
         let mut stops = vec![stop(first)];
         let mut index = HashMap::from([(first, 0)]);
@@ -237,20 +237,20 @@ impl Routes {
         let mut ways: Vec<Vec<Way>> = Vec::new();
         while let Some(&from) = queue.get(ways.len()) {
             let gates = data.gate_neighbours(from.system).map(|to| (to, None));
-            let holes = links.get(&from.system).into_iter().flatten();
+            let holes = leading.get(&from.system).into_iter().flatten();
             let mut out = Vec::new();
             if from == first || !from.is_end() {
-                for (to, link) in gates.chain(holes.map(|&(to, link)| (to, Some(link)))) {
+                for (to, through) in gates.chain(holes.map(|&(to, through)| (to, Some(through)))) {
                     let key = StopKey {
                         system: to,
-                        home_by_gate: link.is_none() && POCHVEN_HOMES.contains(&to),
+                        pochven_home_by_gate: through.is_none() && POCHVEN_HOMES.contains(&to),
                     };
                     let to = *index.entry(key).or_insert_with(|| {
                         stops.push(stop(key));
                         queue.push(key);
                         stops.len() - 1
                     });
-                    out.push(Way { to, link });
+                    out.push(Way { to, through });
                 }
             }
             ways.push(out);
@@ -295,10 +295,10 @@ impl Routes {
     fn best(&self, search: &[Option<Reached>], system: SystemId) -> Option<(usize, Reached)> {
         [false, true]
             .into_iter()
-            .filter_map(|home_by_gate| {
+            .filter_map(|pochven_home_by_gate| {
                 let stop = *self.index.get(&StopKey {
                     system,
-                    home_by_gate,
+                    pochven_home_by_gate,
                 })?;
                 Some((stop, search[stop]?))
             })
@@ -308,20 +308,20 @@ impl Routes {
     /// The route `search` found to `stop`.
     fn route(&self, search: &[Option<Reached>], mut stop: usize) -> Option<Route<'_>> {
         let mut steps = Vec::new();
-        while let Some(hop) = search[stop]?.last {
+        while let Some(jump) = search[stop]?.last {
             let Stop { system, security } = self.stops[stop];
             steps.push(Step {
                 system,
                 security,
-                entered: match hop.link {
+                entered: match jump.through {
                     None => Entered::Gate,
-                    Some(link) => Entered::Connection {
-                        connection: &self.connections[link.connection].connection,
-                        doubtful: link.doubtful,
+                    Some(through) => Entered::Connection {
+                        connection: &self.connections[through.connection].connection,
+                        doubtful: through.doubtful,
                     },
                 },
             });
-            stop = hop.from;
+            stop = jump.from;
         }
         steps.reverse();
         Some(Route {
@@ -409,9 +409,9 @@ impl Candidate {
     }
 }
 
-/// The connection a jump takes, by its place among the candidates.
+/// The connection a jump goes through, by its place among the candidates.
 #[derive(Debug, Clone, Copy)]
-struct Link {
+struct Through {
     connection: usize,
     doubtful: bool,
 }
@@ -420,44 +420,44 @@ struct Link {
 /// systems the one that isn't doubtful if there is one, then the better mass
 /// state, then the one that lasts longest, then the lower ID (R10). The best
 /// of all is doubtful only when every one is, so it serves both searches.
-fn best_links(
+fn best_connections(
     connections: &[Candidate],
     at: Timestamp,
-) -> HashMap<SystemId, Vec<(SystemId, Link)>> {
-    let rank = |link: &Link| {
-        let candidate = &connections[link.connection];
+) -> HashMap<SystemId, Vec<(SystemId, Through)>> {
+    let rank = |through: &Through| {
+        let candidate = &connections[through.connection];
         let mass = candidate.connection.mass.as_ref().map(|r| r.value);
         // Candidates are in ID order.
         (
-            link.doubtful,
+            through.doubtful,
             mass,
             Reverse(candidate.gone_at),
-            link.connection,
+            through.connection,
         )
     };
-    let mut best: HashMap<(SystemId, SystemId), Link> = HashMap::new();
+    let mut best: HashMap<(SystemId, SystemId), Through> = HashMap::new();
     for (connection, candidate) in connections.iter().enumerate() {
         let doubtful = match candidate.standing_at(at) {
             Standing::CountedOn => false,
             Standing::Doubtful => true,
             Standing::Unusable => continue,
         };
-        let link = Link {
+        let through = Through {
             connection,
             doubtful,
         };
         let id = candidate.connection.id;
-        let so_far = best.entry((id.low(), id.high())).or_insert(link);
-        if rank(&link) < rank(so_far) {
-            *so_far = link;
+        let so_far = best.entry((id.low(), id.high())).or_insert(through);
+        if rank(&through) < rank(so_far) {
+            *so_far = through;
         }
     }
-    let mut links: HashMap<SystemId, Vec<(SystemId, Link)>> = HashMap::new();
-    for ((low, high), link) in best {
-        links.entry(low).or_default().push((high, link));
-        links.entry(high).or_default().push((low, link));
+    let mut leading: HashMap<SystemId, Vec<(SystemId, Through)>> = HashMap::new();
+    for ((low, high), through) in best {
+        leading.entry(low).or_default().push((high, through));
+        leading.entry(high).or_default().push((low, through));
     }
-    links
+    leading
 }
 
 /// What tells two stops of a search apart: the system, and whether it is a
@@ -466,13 +466,13 @@ fn best_links(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct StopKey {
     system: SystemId,
-    home_by_gate: bool,
+    pochven_home_by_gate: bool,
 }
 
 impl StopKey {
     /// Whether a route that comes here ends here.
     fn is_end(self) -> bool {
-        self.home_by_gate || self.system == ZARZAKH
+        self.pochven_home_by_gate || self.system == ZARZAKH
     }
 }
 
@@ -483,11 +483,11 @@ struct Stop {
     security: Security,
 }
 
-/// A jump from one stop to another, by gate if it has no link.
+/// A jump from one stop to another, by gate if it goes through no connection.
 #[derive(Debug, Clone, Copy)]
 struct Way {
     to: usize,
-    link: Option<Link>,
+    through: Option<Through>,
 }
 
 /// The best way found to a stop.
@@ -495,15 +495,15 @@ struct Way {
 struct Reached {
     cost: Cost,
     /// The jump into it. `None` for the start.
-    last: Option<Hop>,
+    last: Option<LastJump>,
 }
 
 /// The last jump of a way to a stop.
 #[derive(Debug, Clone, Copy)]
-struct Hop {
+struct LastJump {
     from: usize,
     from_system: SystemId,
-    link: Option<Link>,
+    through: Option<Through>,
 }
 
 impl Reached {
@@ -511,7 +511,7 @@ impl Reached {
     /// tie-break is the lower ID of the system before it (R9), and so on back
     /// to the start.
     fn rank(&self) -> (Cost, Option<SystemId>) {
-        (self.cost, self.last.map(|hop| hop.from_system))
+        (self.cost, self.last.map(|jump| jump.from_system))
     }
 }
 
@@ -541,7 +541,12 @@ struct Ties {
 
 impl Cost {
     /// The cost with one more jump, into a system of this security.
-    fn and_jump(self, preference: Preference, security: Security, link: Option<Link>) -> Self {
+    fn and_jump(
+        self,
+        preference: Preference,
+        security: Security,
+        through: Option<Through>,
+    ) -> Self {
         let unsafe_system = match preference {
             Preference::Shorter => Preference::Safer.unwanted(security),
             Preference::Safer | Preference::LessSecure => 0,
@@ -553,8 +558,8 @@ impl Cost {
             },
             ties: Ties {
                 unsafe_systems: self.ties.unsafe_systems + unsafe_system,
-                doubtful: self.ties.doubtful + u32::from(link.is_some_and(|l| l.doubtful)),
-                connections: self.ties.connections + u32::from(link.is_some()),
+                doubtful: self.ties.doubtful + u32::from(through.is_some_and(|t| t.doubtful)),
+                connections: self.ties.connections + u32::from(through.is_some()),
             },
         }
     }
@@ -583,15 +588,15 @@ fn search(
             continue;
         }
         for way in &ways[from] {
-            if !doubtful && way.link.is_some_and(|link| link.doubtful) {
+            if !doubtful && way.through.is_some_and(|through| through.doubtful) {
                 continue;
             }
             let reached = Reached {
-                cost: cost.and_jump(preference, stops[way.to].security, way.link),
-                last: Some(Hop {
+                cost: cost.and_jump(preference, stops[way.to].security, way.through),
+                last: Some(LastJump {
                     from,
                     from_system: stops[from].system,
-                    link: way.link,
+                    through: way.through,
                 }),
             };
             let so_far = &mut best[way.to];

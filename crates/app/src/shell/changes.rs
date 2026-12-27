@@ -132,8 +132,9 @@ pub(super) struct PartsChanged {
 }
 
 /// Wakes the tasks that push `active_map_view`, `presence`, `kills` and
-/// `destinations`, and the one that lets waiting scans go. Only [`Shared::changed`] does, except
-/// for a scan that has just begun to wait; the tasks wait here.
+/// `destinations`, and the one that lets waiting scans go. Only
+/// [`Shared::changed`] does, except for a scan that has just begun to wait;
+/// the tasks wait here.
 #[derive(Default)]
 pub(super) struct Wakes {
     view: Notify,

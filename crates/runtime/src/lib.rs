@@ -312,9 +312,9 @@ pub use polarized_core::{
     founded_in, founded_on, hole_type_class, hole_type_matches, import_on, is_claimed,
     is_conflicting, is_listed, is_shown, jump_candidates, jumps_from, listed_as,
     looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
-    narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade,
-    signature_cascade, signature_estimate, signature_expires_at, sparing_signatures, stands_alone,
-    unknown_systems,
+    narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade, shown_as,
+    shown_connections, signature_cascade, signature_estimate, signature_expires_at,
+    sparing_signatures, stands_alone, unknown_systems,
 };
 pub use polarized_core::{Acl, InvalidSnapshot};
 pub use polarized_net::{

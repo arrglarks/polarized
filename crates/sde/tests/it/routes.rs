@@ -128,7 +128,7 @@ fn a_pochven_home_system_needs_standing_only_by_gate() {
     let routes = find(J111613, Preference::Shorter, &state);
     let kino = routes.to(KINO).main.unwrap();
     assert_eq!(kino.jumps(), 2);
-    assert_eq!(kino.notes(), [Note::Standing(KINO)]);
+    assert_eq!(kino.notes(), [Note::PochvenStanding(KINO)]);
 
     // J111613 leads to Kino itself.
     let state = map(&[(J111613, KINO)]);

@@ -476,7 +476,7 @@ fn full_route(state: &MapState, route: &Route<'_>) -> FullRoute {
 fn route_note(note: Note) -> RouteNote {
     match note {
         Note::GateLock => RouteNote::GateLock,
-        Note::Standing(home) => RouteNote::Standing {
+        Note::PochvenStanding(home) => RouteNote::Standing {
             system_name: map_view::system_name(home),
         },
     }

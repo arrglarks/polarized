@@ -2,9 +2,10 @@
 //!
 //! The installation keeps one in-memory [`UndoRecord`]: what its latest
 //! undoable action wrote, as an [`Undoable`]. Nothing goes into the
-//! document. An action outside the map belongs to the map that was shown. Each undoable action replaces the record through
+//! document. Each undoable action replaces the record through
 //! [`Model::keep_for_undo`], which sends a [`Notice::Undoable`] with its
-//! map, token and wording; the UI's Undo calls [`Shell::undo`] with them.
+//! map, token and wording; the UI's Undo calls [`Shell::undo`] with them. An
+//! action outside the map belongs to the map that was shown.
 //! An ordinary edit leaves the record. It is dropped when the toast closes
 //! ([`Shell::forget_undo`]), by a newer undoable action, a switch of the
 //! active map ([`Model::set_active`]), leaving its map

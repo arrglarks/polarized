@@ -755,7 +755,7 @@ fn a_pochven_home_system_is_entered_by_gate_only_as_the_destination() {
         assert_eq!(routes.to(D).main.unwrap().notes(), []);
         let route = routes.to(home).main.unwrap();
         assert_eq!(route.jumps(), 1);
-        assert_eq!(route.notes(), [Note::Standing(home)]);
+        assert_eq!(route.notes(), [Note::PochvenStanding(home)]);
     }
 }
 

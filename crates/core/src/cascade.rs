@@ -197,7 +197,7 @@ pub fn retirement_cascade(state: &MapState, start: ConnectionId) -> Result<Casca
     let starts = with_merged_twins(state, [start]);
     let graph = Graph::new(state, &starts)?;
     let ends: BTreeSet<SystemId> = starts.iter().flat_map(|c| [c.low(), c.high()]).collect();
-    let home = |s: SystemId| state.homes.as_ref().is_some_and(|h| h.contains(s));
+    let home = |s: SystemId| state.is_home(s);
     let pinned = |s: SystemId| state.systems.get(&s).is_some_and(|s| s.pinned);
     let bare: BTreeSet<SystemId> = ends
         .iter()
@@ -733,8 +733,7 @@ pub fn is_shown(state: &MapState, c: &Connection) -> bool {
 /// pinned, and no connection at it is shown. Such a system can be removed by
 /// itself (#582): nothing else takes it off the view.
 pub fn stands_alone(state: &MapState, system: SystemId) -> bool {
-    let home = state.homes.as_ref().is_some_and(|h| h.contains(system));
-    !home
+    !state.is_home(system)
         && state
             .systems
             .get(&system)

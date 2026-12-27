@@ -59,7 +59,7 @@ pub use eve_scout::{
 };
 pub use hole::{
     founded_in, is_listed, listed_as, merged_connection, merged_twin, open_connections,
-    same_connection, with_merged_twin, with_merged_twins,
+    same_connection, shown_as, shown_connections, with_merged_twin, with_merged_twins,
 };
 pub use jumps::jumps_from;
 pub use kill::{Kill, KillmailId, RECENT_KILL};
