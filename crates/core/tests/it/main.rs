@@ -19,5 +19,6 @@ mod repoint;
 mod report_undo;
 mod role_snapshots;
 mod roster;
+mod routes;
 mod snapshot_bytes;
 mod switch_founding;

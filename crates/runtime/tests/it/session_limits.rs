@@ -486,8 +486,8 @@ async fn a_peer_still_hears_that_its_change_arrived_when_the_answer_was_held_bac
 struct NoGates;
 
 impl GateGraph for NoGates {
-    fn are_gate_neighbours(&self, _: SystemId, _: SystemId) -> bool {
-        false
+    fn gate_neighbours(&self, _: SystemId) -> impl Iterator<Item = SystemId> {
+        std::iter::empty()
     }
 }
 

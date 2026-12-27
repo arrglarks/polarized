@@ -20,9 +20,13 @@ pub fn merged_twin(state: &MapState, id: &ConnectionId) -> Option<ConnectionId> 
     let shown = |id: &ConnectionId| state.connections.get(id).filter(|c| is_shown(state, c));
     let this = shown(id)?;
     let bare = shown(&ConnectionId::new(id.low(), id.high()).ok()?)?;
-    let mut keyed = state.connections.values().filter(|c| {
-        c.id.founding_signature().is_some() && c.id.same_pair(id) && is_shown(state, c)
-    });
+    // A pair's entries are next to each other, the bare one first.
+    let mut keyed = state
+        .connections
+        .range(bare.id..)
+        .map(|(_, c)| c)
+        .take_while(|c| c.id.same_pair(id))
+        .filter(|c| c.id.founding_signature().is_some() && is_shown(state, c));
     let only = keyed.next()?;
     if keyed.next().is_some() || !agree(bare, only) {
         return None;
@@ -94,6 +98,22 @@ pub fn listed_as(state: &MapState, id: ConnectionId) -> ConnectionId {
 /// of a merged connection, which is listed under its twin ([`listed_as`]).
 pub fn is_listed(state: &MapState, id: &ConnectionId) -> bool {
     listed_as(state, *id) == *id
+}
+
+/// Every connection the view shows, as it shows it: not removed, and one
+/// recorded as two entries once, as [`merged_connection`] of the two. In ID
+/// order.
+pub(crate) fn shown_connections(state: &MapState) -> impl Iterator<Item = Connection> {
+    state
+        .connections
+        .values()
+        .filter(|c| is_shown(state, c) && is_listed(state, &c.id))
+        .map(
+            |c| match merged_twin(state, &c.id).and_then(|twin| state.connections.get(&twin)) {
+                Some(twin) => merged_connection(c, twin),
+                None => c.clone(),
+            },
+        )
 }
 
 /// The connections between `system` and `target` that "Leads to" from a

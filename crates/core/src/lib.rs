@@ -70,6 +70,9 @@ pub use narrowing::{
 };
 pub use policy::{AccessPolicy, InvalidAccessPolicy};
 pub use roster::RosterEntry;
+pub use routes::{
+    Entered, Note, Preference, Route, RouteSettings, Routes, RoutesTo, Security, Step,
+};
 pub use scan::{
     ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,
 };
@@ -82,8 +85,8 @@ pub use unknown::{
 };
 pub use wormhole::{
     EOL_4H_LIFETIME, Estimate, GateGraph, HoleSpawns, HoleTypeInfo, HoleTypes, LifeStatus, Size,
-    Space, SpawnClass, SystemClasses, TargetClass, can_respawn_in, classify, connection_size,
-    estimate, hole_type_class, pair_info, should_map_jump, signature_estimate,
+    Space, SpawnClass, SystemClasses, SystemSecurity, TargetClass, can_respawn_in, classify,
+    connection_size, estimate, hole_type_class, pair_info, should_map_jump, signature_estimate,
     signature_expires_at,
 };
 
@@ -101,6 +104,7 @@ pub mod map;
 pub mod narrowing;
 pub mod policy;
 pub mod roster;
+pub mod routes;
 pub mod scan;
 pub mod signature;
 pub mod system;

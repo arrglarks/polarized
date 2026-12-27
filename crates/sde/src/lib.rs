@@ -8,9 +8,9 @@
 //! `data/static.tsv` and embedded in this crate, so the app never downloads
 //! static data. [`Sde::embedded`] parses it once, on first use.
 //!
-//! [`Sde`] implements `core`'s [`GateGraph`], [`HoleTypes`], [`HoleSpawns`]
-//! and [`SystemClasses`]. The licence
-//! notices for the bundled data are in [`NOTICES`].
+//! [`Sde`] implements `core`'s [`GateGraph`], [`SystemSecurity`],
+//! [`HoleTypes`], [`HoleSpawns`] and [`SystemClasses`]. The licence notices for
+//! the bundled data are in [`NOTICES`].
 //!
 //! # Data format
 //!
@@ -49,7 +49,7 @@ use std::time::Duration;
 
 use polarized_core::{
     GateGraph, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, SpawnClass, SystemClasses, SystemId,
-    TargetClass,
+    SystemSecurity, TargetClass,
 };
 
 /// The notices for the bundled data and icons, which the app's About dialog
@@ -169,10 +169,12 @@ pub struct Sde {
     /// Every system's names in the client's languages, each with an index into
     /// `systems`, sorted by name.
     client_names: Vec<(String, usize)>,
-    /// Gate pairs `(low, high)`, sorted.
+    /// Each gate as `(from, to)` from both of its ends, sorted.
     gates: Vec<(u32, u32)>,
     /// Sorted by code.
     hole_types: Vec<HoleTypeData>,
+    /// The [`code_key`] of each of `hole_types`, in the same order.
+    hole_type_keys: Vec<u64>,
     /// IDs of the types that can die with their English names, sorted by ID.
     type_names: Vec<(u32, String)>,
 }
@@ -261,7 +263,7 @@ impl Sde {
                         if neighbour <= id {
                             return Err(err(format!("gate neighbour {neighbour} not above {id}")));
                         }
-                        gates.push((id, neighbour));
+                        gates.extend([(id, neighbour), (neighbour, id)]);
                     }
                     for name in [name].into_iter().chain(translated) {
                         if !name.is_empty() {
@@ -300,7 +302,8 @@ impl Sde {
             });
         }
         gates.sort_unstable();
-        hole_types.sort_by(|a, b| a.code.as_str().cmp(b.code.as_str()));
+        hole_types.sort_by_key(|h| code_key(&h.code));
+        let hole_type_keys = hole_types.iter().map(|h| code_key(&h.code)).collect();
         type_names.sort_unstable();
         let mut names: Vec<(String, usize)> = systems
             .iter()
@@ -323,6 +326,7 @@ impl Sde {
             client_names,
             gates,
             hole_types,
+            hole_type_keys,
             type_names,
         })
     }
@@ -377,8 +381,8 @@ impl Sde {
 
     /// The wormhole type with this code, including K162.
     pub fn hole_type(&self, code: &HoleType) -> Option<&HoleTypeData> {
-        self.hole_types
-            .binary_search_by(|h| h.code.as_str().cmp(code.as_str()))
+        self.hole_type_keys
+            .binary_search(&code_key(code))
             .ok()
             .map(|i| &self.hole_types[i])
     }
@@ -395,9 +399,18 @@ impl Sde {
 }
 
 impl GateGraph for Sde {
-    fn are_gate_neighbours(&self, a: SystemId, b: SystemId) -> bool {
-        let pair = (a.0.min(b.0), a.0.max(b.0));
-        self.gates.binary_search(&pair).is_ok()
+    fn gate_neighbours(&self, system: SystemId) -> impl Iterator<Item = SystemId> {
+        let first = self.gates.partition_point(|&(from, _)| from < system.0);
+        self.gates[first..]
+            .iter()
+            .take_while(move |&&(from, _)| from == system.0)
+            .map(|&(_, to)| SystemId(to))
+    }
+}
+
+impl SystemSecurity for Sde {
+    fn security_of(&self, system: SystemId) -> Option<f64> {
+        self.system(system).map(|s| s.security)
     }
 }
 
@@ -436,6 +449,17 @@ impl HoleTypes for Sde {
             .max()
             .unwrap_or_default()
     }
+}
+
+/// A hole type's code as a number that sorts as the code does. Narrowing a
+/// connection looks every type up, so finding one has to be quick.
+fn code_key(code: &HoleType) -> u64 {
+    // A code has at most eight bytes, so none are lost.
+    let mut key = [0; 8];
+    for (to, from) in key.iter_mut().zip(code.as_str().bytes()) {
+        *to = from;
+    }
+    u64::from_be_bytes(key)
 }
 
 /// `core`'s class for an SDE `wormholeClassID`.
@@ -604,6 +628,10 @@ s\t31002318\tJ111613\t-0.99\t5\tcataclysmic-variable:5\tE175\t\t\t\t\t\t\t\t
     #[test]
     fn gates_join_both_ways() {
         let sde = sample();
+        let neighbours = |id| sde.gate_neighbours(SystemId(id)).collect::<Vec<_>>();
+        assert_eq!(neighbours(30_000_142), [SystemId(30_000_144)]);
+        assert_eq!(neighbours(30_000_144), [SystemId(30_000_142)]);
+        assert_eq!(neighbours(31_000_005), []);
         assert!(sde.are_gate_neighbours(SystemId(30_000_142), SystemId(30_000_144)));
         assert!(sde.are_gate_neighbours(SystemId(30_000_144), SystemId(30_000_142)));
         assert!(!sde.are_gate_neighbours(SystemId(30_000_142), SystemId(31_000_005)));
