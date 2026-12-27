@@ -8,11 +8,12 @@
   import { tick } from "svelte";
   import type { MapId, SignatureLine } from "./bindings";
   import ClassTag from "./ClassTag.svelte";
-  import { firstOf, focusIfLost, heldControl } from "./focusFallback";
+  import { firstOf } from "./focusFallback";
   import LeadsToSearch from "./LeadsToSearch.svelte";
+  import { keepFocusAfter } from "./leavingControl.svelte";
   import { closesPanel } from "./sidePanel";
   import { markHandled } from "./shortcuts";
-  import type { WormholeRow } from "./systemWormholes";
+  import type { ListedWormhole } from "./systemWormholes";
 
   let {
     mapId,
@@ -27,20 +28,20 @@
     /** The wormhole's signature there; without one, where it leads can't be
      * changed. */
     sig: SignatureLine | null;
-    far: WormholeRow["far"];
+    far: ListedWormhole["far"];
     /** Runs an edit, showing its error if it fails. */
     run: (edit: () => Promise<unknown>) => Promise<boolean>;
   } = $props();
 
   /** "Change" was pressed: the search shows, though the system is known. */
   let changing = $state(false);
-  /** The signature, while it can be told where it leads. */
-  const teller = $derived(sig?.can_lead_to ? sig : null);
-  const searching = $derived(teller !== null && (far === null || changing));
+  /** The signature, while where it leads can be changed. */
+  const changeable = $derived(sig?.can_lead_to ? sig : null);
+  const searching = $derived(changeable !== null && (far === null || changing));
 
   // "Change" goes with the signature: the next one starts afresh.
   $effect(() => {
-    if (teller === null) changing = false;
+    if (changeable === null) changing = false;
   });
 
   let place: HTMLElement;
@@ -69,26 +70,21 @@
 
   // An answer, or a push, swaps the search and the system: focus on what
   // went goes to what came.
-  let held: unknown = null;
-  $effect.pre(() => {
-    void searching;
-    held = place ? heldControl(place) : null;
-  });
-  $effect(() => {
-    void searching;
-    if (held instanceof Element && !held.isConnected) focusIfLost(control);
-    held = null;
-  });
+  keepFocusAfter(
+    () => searching,
+    () => place,
+    () => control,
+  );
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="leads-to" class:named={!searching} bind:this={place} onkeydown={keydown}>
-  {#if teller && searching}
+  {#if changeable && searching}
     <LeadsToSearch
       {mapId}
       {system}
-      sigId={teller.sig_id}
-      founding={teller.far_end?.founding ?? false}
+      sigId={changeable.sig_id}
+      founding={changeable.far_end?.founding ?? false}
       {run}
       onDone={() => (changing = false)}
       fallback={() => control}
@@ -98,7 +94,7 @@
       {#if far.class}<ClassTag cls={far.class} />{/if}
       {far.home ? "⌂ " : ""}{far.name}{far.label ? ` ${far.label}` : ""}
     </span>
-    {#if teller}
+    {#if changeable}
       <button type="button" class="link" bind:this={changeButton} onclick={change}>Change</button>
     {/if}
   {:else}

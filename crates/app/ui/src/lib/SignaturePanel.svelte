@@ -352,7 +352,7 @@
             onKind={(kind) => setKind(sigId, kind)}
             onClaim={(claim) => openRow.claim(claim)}
             {onSelectSystem}
-            onLeading={() => openRow.leading()}
+            onLeadsTo={() => openRow.followSignature()}
             {onError}
             afterRemoval={() => {
               const to = openRow.after(slot);

@@ -25,14 +25,15 @@
   import { checkedText } from "./eveScout";
   import EveScoutSource from "./EveScoutSource.svelte";
   import FieldWarning from "./FieldWarning.svelte";
-  import { focusIfLost, heldControl, type Focusable } from "./focusFallback";
+  import type { Focusable } from "./focusFallback";
   import KindIcon from "./KindIcon.svelte";
   import KindPicker from "./KindPicker.svelte";
   import LeadsToField from "./LeadsToField.svelte";
+  import { keepFocusAfter } from "./leavingControl.svelte";
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import { closesOnEsc } from "./sidePanel";
   import { kindOf, type SignatureKind } from "./signatureKind";
-  import { missingFrom, type WormholeRow } from "./systemWormholes";
+  import { missingFrom, type ListedWormhole } from "./systemWormholes";
   import Toggles from "./Toggles.svelte";
   import type { Shown } from "./unknown";
   import ValueSelect from "./ValueSelect.svelte";
@@ -73,7 +74,7 @@
     onKind,
     onClaim,
     onSelectSystem,
-    onLeading,
+    onLeadsTo,
     onError,
     afterRemoval,
     editing = $bindable(false),
@@ -81,7 +82,7 @@
     mapId: MapId;
     /** The system the row is in. */
     system: number;
-    row: WormholeRow;
+    row: ListedWormhole;
     /** The classes that can be set by hand, from the view (`MapView.classes`). */
     classes: string[];
     /** The sizes that can be set by hand, from the view (`MapView.sizes`). */
@@ -105,8 +106,8 @@
     onClaim: (claim: Claim) => Promise<unknown>;
     /** Selects a system, showing its panel. */
     onSelectSystem: (system: number) => void;
-    /** Where it leads is about to be changed. */
-    onLeading: () => void;
+    /** "Leads to" is about to be changed. */
+    onLeadsTo: () => void;
     /** Shows a refused at-once change in the notices. */
     onError: (e: unknown) => void;
     /** Where focus goes once its removal took the row. */
@@ -117,10 +118,10 @@
 
   const id = $props.id();
   const sig = $derived(row.sig);
-  const edits = $derived(wormholeEdits(mapId, row.hole));
-  const collapsed = $derived(row.hole.kind === "connection" && row.hole.line.collapsed);
+  const edits = $derived(wormholeEdits(mapId, row.onMap));
+  const collapsed = $derived(row.onMap.kind === "connection" && row.onMap.line.collapsed);
   /** The EVE-Scout entry it is imported from, if it is. */
-  const entry = $derived(row.hole.kind === "connection" ? row.hole.line.eve_scout_entry : null);
+  const entry = $derived(row.onMap.kind === "connection" ? row.onMap.line.eve_scout_entry : null);
   /** Which of its fields are being edited. */
   const fieldsEditing = $state({ name: false, near: false, far: false, firstSeen: false });
   $effect(() => {
@@ -131,9 +132,9 @@
     editing = false;
   });
   /** What the line ends in. */
-  const brief = $derived(row.line && shortState(row.line, clock.now));
+  const brief = $derived(row.lifeline && shortState(row.lifeline, clock.now));
   /** The same in full, as the wormhole's own panel says it. */
-  const inFull = $derived((row.line && connectionLabel(row.line, clock.now)) || undefined);
+  const inFull = $derived((row.lifeline && connectionLabel(row.lifeline, clock.now)) || undefined);
   const gone = $derived(brief?.life === "expired" || brief?.life === "collapsed");
   /** Why it has a ⚠ and what its dot stands for (W9, W10), as their tooltips
    * and the button's description; empty without one. */
@@ -143,14 +144,14 @@
   const about = $derived([warned, toFill].filter(Boolean).join(" "));
   /** What removes it: its signature, or the connection of one with none. */
   const removal = $derived.by((): RemovalTrigger => {
-    if (sig === null && row.hole.kind === "connection") {
-      return { kind: "Connection", connection: row.hole.line.id };
+    if (sig === null && row.onMap.kind === "connection") {
+      return { kind: "Connection", connection: row.onMap.line.id };
     }
     return { kind: "Signature", system, sig_id: row.sigId ?? "" };
   });
   /** Runs an edit of where it leads. */
-  function leadingRun(edit: () => Promise<unknown>): Promise<boolean> {
-    onLeading();
+  function changeLeadsTo(edit: () => Promise<unknown>): Promise<boolean> {
+    onLeadsTo();
     return run(edit);
   }
 
@@ -178,16 +179,11 @@
   // A push can take a control away with focus on it: Collapsed once it is
   // marked, a warning's Clear, the conflict fix once it is settled. The row's
   // button is the nearest thing left (rule 21).
-  let held: unknown = null;
-  $effect.pre(() => {
-    void row;
-    held = fields ? heldControl(fields) : null;
-  });
-  $effect(() => {
-    void row;
-    if (held instanceof Element && !held.isConnected) focusIfLost(button);
-    held = null;
-  });
+  keepFocusAfter(
+    () => row,
+    () => fields,
+    () => button,
+  );
 </script>
 
 {#snippet shown(value: Shown)}
@@ -214,8 +210,8 @@
     <strong class:offered class:none={row.sigId === null}>{row.sigId ?? "no sig"}</strong>
     <span class="type">{#if row.holeType}{@render shown(row.holeType)}{:else}—{/if}</span>
     <span class="to">
-      {#if row.hole.kind === "conflict"}
-        <span class="name">{claimantsText(row.hole.claimants)}</span>
+      {#if row.onMap.kind === "conflict"}
+        <span class="name">{claimantsText(row.onMap.claimants)}</span>
       {:else}
         {#if row.class?.inferred}
           <!-- As on a ghost card: a bare .class-tag, toned down, so the class
@@ -244,13 +240,13 @@
 
   {#if open}
     <div class="opened" role="group" aria-label="Wormhole {row.sigId ?? `to ${row.far?.name}`}" bind:this={fields}>
-      {#if sig && row.hole.kind === "conflict"}
+      {#if sig && row.onMap.kind === "conflict"}
         <div class="wide"><ConflictFix {mapId} {system} {sig} /></div>
       {:else}
         <span class="label">Leads to</span>
-        <LeadsToField {mapId} {system} {sig} far={row.far} run={leadingRun} />
-        {#if row.hole.kind === "unknown" && edits?.setClass}
-          {@const { unknown } = row.hole}
+        <LeadsToField {mapId} {system} {sig} far={row.far} run={changeLeadsTo} />
+        {#if row.onMap.kind === "unknown" && edits?.setClass}
+          {@const { unknown } = row.onMap}
           {@const { setClass } = edits}
           <span class="label" aria-hidden="true">Class</span>
           <div class="control">
@@ -277,12 +273,12 @@
         {/if}
         <!-- One side component for a connection and an unknown system: a hole
              type being typed stays when the one becomes the other. -->
-        {#if edits && (row.hole.kind === "connection" || row.hole.kind === "unknown")}
-          <span class="label tall" aria-hidden={row.hole.kind === "connection"}>This side</span>
+        {#if edits && (row.onMap.kind === "connection" || row.onMap.kind === "unknown")}
+          <span class="label tall" aria-hidden={row.onMap.kind === "connection"}>This side</span>
           <WormholeSide
             {mapId}
             side="this side"
-            wormhole={row.hole.kind === "connection" ? row.hole.near : row.hole.unknown}
+            wormhole={row.onMap.kind === "connection" ? row.onMap.near : row.onMap.unknown}
             edits={edits.near}
             {run}
             {onClaim}
@@ -294,12 +290,12 @@
           <span class="label">This side</span>
           <code>{row.sigId}</code>
         {/if}
-        {#if row.hole.kind === "connection" && edits?.far}
+        {#if row.onMap.kind === "connection" && edits?.far}
           <span class="label tall" aria-hidden="true">Far side</span>
           <WormholeSide
             {mapId}
             side="the far side"
-            wormhole={row.hole.far}
+            wormhole={row.onMap.far}
             edits={edits.far}
             systemName={row.far?.name}
             {run}
@@ -309,26 +305,26 @@
             bind:editing={fieldsEditing.far}
           />
         {/if}
-        {#if row.line && edits && !collapsed}
-          {@const { line } = row}
-          {@const { eol, mass } = line.reported}
+        {#if row.lifeline && edits && !collapsed}
+          {@const { lifeline } = row}
+          {@const { eol, mass } = lifeline.reported}
           {@const { setSize, setEol, setMass } = edits}
           <span class="label" aria-hidden="true">Size</span>
           <div class="control">
             <Toggles
               label="Size"
               options={sizes.map((value) => ({ value, text: value }))}
-              value={line.size}
-              inferred={line.size_inferred}
-              disabled={line.size_given}
-              describedBy={line.size_given ? `${id}-size-given` : undefined}
+              value={lifeline.size}
+              inferred={lifeline.size_inferred}
+              disabled={lifeline.size_given}
+              describedBy={lifeline.size_given ? `${id}-size-given` : undefined}
               onPick={(size) => run(() => setSize(size))}
             />
-            {#if line.size_given}{@render given("size")}{/if}
-            {#if line.overridden_size !== null}
+            {#if lifeline.size_given}{@render given("size")}{/if}
+            {#if lifeline.overridden_size !== null}
               <FieldWarning
-                text={overriddenText("Size", line.overridden_size, line.size)}
-                clear={line.overridden_size}
+                text={overriddenText("Size", lifeline.overridden_size, lifeline.size)}
+                clear={lifeline.overridden_size}
                 onClear={() => run(() => setSize(null))}
               />
             {/if}
@@ -358,7 +354,7 @@
             {#if mass}<small>{reportedText(when(mass.at))}</small>{/if}
           </div>
         {/if}
-        {#if row.line && edits}
+        {#if row.lifeline && edits}
           {@const { setFirstSeen } = edits}
           <span class="label" aria-hidden={setFirstSeen !== null}>First seen</span>
           {#if setFirstSeen}
@@ -367,13 +363,13 @@
                 label="First seen"
                 labelHidden
                 type="datetime-local"
-                value={toLocalInput(row.line.first_seen)}
+                value={toLocalInput(row.lifeline.first_seen)}
                 onCommit={(text) => setFirstSeen(firstSeenAt(text))}
                 bind:editing={fieldsEditing.firstSeen}
               />
             </div>
           {:else}
-            <span>{when(row.line.first_seen)}</span>
+            <span>{when(row.lifeline.first_seen)}</span>
           {/if}
         {/if}
         {#if entry !== null}

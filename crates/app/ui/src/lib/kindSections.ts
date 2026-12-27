@@ -3,7 +3,7 @@
 // by signature kind.
 
 import type { SignatureLine } from "./bindings";
-import type { WormholeRow } from "./systemWormholes";
+import type { ListedWormhole } from "./systemWormholes";
 
 export type SectionName = "Unknown" | "Wormholes" | "Other Signatures" | "Anomalies";
 
@@ -16,7 +16,7 @@ export type ListedRow = {
   section: SectionName;
   /** How many rows its section has, on the section's first row; else `null`. */
   count: number | null;
-} & ({ wormhole: WormholeRow; sig: null } | { wormhole: null; sig: SignatureLine });
+} & ({ wormhole: ListedWormhole; sig: null } | { wormhole: null; sig: SignatureLine });
 
 function sectionOf({ scan_group, group }: SignatureLine): SectionName {
   if (scan_group === "Anomaly") return "Anomalies";
@@ -28,7 +28,7 @@ function sectionOf({ scan_group, group }: SignatureLine): SectionName {
  * and a section with none has no row. */
 export function inSections(
   signatures: readonly SignatureLine[],
-  wormholes: readonly WormholeRow[],
+  wormholes: readonly ListedWormhole[],
 ): ListedRow[] {
   const holes = new Set(wormholes.map((w) => w.sigId));
   const others = signatures.filter((s) => !holes.has(s.sig_id));

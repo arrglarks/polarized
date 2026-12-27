@@ -1,15 +1,15 @@
 import { describe, expect, test } from "vitest";
 import type { ScanGroup, SignatureGroup, SignatureLine } from "./bindings";
 import { inSections } from "./kindSections";
-import type { WormholeRow } from "./systemWormholes";
+import type { ListedWormhole } from "./systemWormholes";
 
 const sig = (sig_id: string, scan_group: ScanGroup, group: SignatureGroup) =>
   ({ sig_id, scan_group, group }) as SignatureLine;
 
-const wormhole = (sig: SignatureLine) => ({ key: sig.sig_id, sigId: sig.sig_id, sig }) as WormholeRow;
+const wormhole = (sig: SignatureLine) => ({ key: sig.sig_id, sigId: sig.sig_id, sig }) as ListedWormhole;
 
 /** Each section's heading, then its rows, as the panel lists them. */
-const listed = (signatures: SignatureLine[], wormholes: WormholeRow[] = []) =>
+const listed = (signatures: SignatureLine[], wormholes: ListedWormhole[] = []) =>
   inSections(signatures, wormholes).flatMap(({ key, section, count }) =>
     count === null ? [key] : [`${section} (${count})`, key],
   );
@@ -65,7 +65,7 @@ describe("inSections", () => {
 
   test("a wormhole with no signature counts among the wormholes", () => {
     const hole = sig("AAA-001", "Signature", "Wormhole");
-    const unsigned = { key: "1:2", sigId: null, sig: null } as WormholeRow;
+    const unsigned = { key: "1:2", sigId: null, sig: null } as ListedWormhole;
     expect(listed([hole], [unsigned, wormhole(hole)])).toEqual(["Wormholes (2)", "1:2", "AAA-001"]);
     expect(listed([], [unsigned])).toEqual(["Wormholes (1)", "1:2"]);
   });

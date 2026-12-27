@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { OpenRow, type RowFocus } from "./openRow.svelte";
-import type { WormholeRow } from "./systemWormholes";
+import type { ListedWormhole } from "./systemWormholes";
 
 const AMARR = 30002187;
 const DODIXIE = 30002659;
@@ -8,17 +8,17 @@ const [ABC, DEF, GHI] = ["ABC-123", "DEF-456", "GHI-789"];
 
 /** An unknown system's row, or with a connection the row of that. */
 function rowOf(sigId: string | null, connection?: string, far = AMARR) {
-  const hole = connection
+  const onMap = connection
     ? { kind: "connection", line: { id: connection }, far: { system: far } }
     : { kind: "unknown" };
-  return { key: sigId ?? connection, sigId, hole } as WormholeRow;
+  return { key: sigId ?? connection, sigId, onMap } as ListedWormhole;
 }
 /** A connection's row, with the signature claimed for it here, if any. */
 const jumped = (connection: string, sigId: string | null = null) => rowOf(sigId, connection);
 
 /** "c1 ABC-123", or the one there is. */
-function name({ sigId, hole }: WormholeRow): string {
-  return [hole.kind === "connection" && hole.line.id, sigId].filter(Boolean).join(" ");
+function name({ sigId, onMap }: ListedWormhole): string {
+  return [onMap.kind === "connection" && onMap.line.id, sigId].filter(Boolean).join(" ");
 }
 
 /** An answer the test gives when it likes. */
@@ -37,8 +37,8 @@ const settled = () => new Promise((resolve) => setTimeout(resolve));
 
 /** A section with these rows; a sig ID alone is an unknown system's. Every
  * commit lands and focus is outside the list, unless a test says otherwise. */
-function setUp(...start: (string | WormholeRow)[]) {
-  const asRows = (rows: (string | WormholeRow)[]) => rows.map((r) => (typeof r === "string" ? rowOf(r) : r));
+function setUp(...start: (string | ListedWormhole)[]) {
+  const asRows = (rows: (string | ListedWormhole)[]) => rows.map((r) => (typeof r === "string" ? rowOf(r) : r));
   let latest = asRows(start);
   /** The row focus is in. */
   const page = { focus: null as string | null };
@@ -60,7 +60,7 @@ function setUp(...start: (string | WormholeRow)[]) {
     seen,
     fields,
     /** Rust pushes these rows. */
-    push(...next: (string | WormholeRow)[]) {
+    push(...next: (string | ListedWormhole)[]) {
       latest = asRows(next);
       row.rowsChanged();
     },
@@ -256,7 +256,7 @@ describe("the open row follows its wormhole", () => {
   test("told where a claimed signature leads, it stays with that and not the connection", async () => {
     const { row, open, push } = setUp(jumped("c1", ABC), DEF);
     await row.press(ABC);
-    row.leading();
+    row.followSignature();
     push(jumped("c1"), jumped("c2", ABC), DEF);
     expect(open()).toBe("c2 ABC-123");
     push(jumped("c1"), ABC, DEF);
@@ -266,7 +266,7 @@ describe("the open row follows its wormhole", () => {
   test("taking the signature away afterwards stays with the connection", async () => {
     const { row, open, push } = setUp(jumped("c1", ABC));
     await row.press(ABC);
-    row.leading();
+    row.followSignature();
     await row.claim(async () => null);
     push(jumped("c1"), ABC);
     expect(open()).toBe("c1");
@@ -275,7 +275,7 @@ describe("the open row follows its wormhole", () => {
   test("a claim that starts to conflict, and is settled", async () => {
     const { row, open, push } = setUp(jumped("c1", ABC));
     await row.press(ABC);
-    push({ ...rowOf(ABC), hole: { kind: "conflict", claimants: [] } });
+    push({ ...rowOf(ABC), onMap: { kind: "conflict", claimants: [] } });
     expect(open()).toBe("ABC-123");
     push(jumped("c1"), jumped("c2", ABC));
     expect(open()).toBe("c2 ABC-123");
@@ -291,10 +291,10 @@ describe("the open row follows its wormhole", () => {
   });
 
   test("a field its new state doesn't have commits first", async () => {
-    const conflict: WormholeRow = { ...rowOf(ABC), hole: { kind: "conflict", claimants: [] } };
-    const removed: WormholeRow = { ...rowOf(ABC), hole: { kind: "removed" } };
+    const conflict: ListedWormhole = { ...rowOf(ABC), onMap: { kind: "conflict", claimants: [] } };
+    const removed: ListedWormhole = { ...rowOf(ABC), onMap: { kind: "removed" } };
     // Its hole type, and a connection's far side.
-    const losing: [WormholeRow, WormholeRow][] = [
+    const losing: [ListedWormhole, ListedWormhole][] = [
       [rowOf(ABC), conflict],
       [jumped("c1", ABC), conflict],
       [jumped("c1", ABC), removed],
