@@ -6,7 +6,7 @@ import type { WormholeRow } from "./systemWormholes";
 const sig = (sig_id: string, scan_group: ScanGroup, group: SignatureGroup) =>
   ({ sig_id, scan_group, group }) as SignatureLine;
 
-const wormhole = (sig: SignatureLine) => ({ key: sig.sig_id, sig }) as WormholeRow;
+const wormhole = (sig: SignatureLine) => ({ key: sig.sig_id, sigId: sig.sig_id, sig }) as WormholeRow;
 
 /** Each section's heading, then its rows, as the panel lists them. */
 const listed = (signatures: SignatureLine[], wormholes: WormholeRow[] = []) =>
@@ -61,6 +61,13 @@ describe("inSections", () => {
       "AAA-002",
     ]);
     expect(listed([gas, site])).toEqual(["Other Signatures (2)", "AAA-001", "AAA-002"]);
+  });
+
+  test("a wormhole with no signature counts among the wormholes", () => {
+    const hole = sig("AAA-001", "Signature", "Wormhole");
+    const unsigned = { key: "1:2", sigId: null, sig: null } as WormholeRow;
+    expect(listed([hole], [unsigned, wormhole(hole)])).toEqual(["Wormholes (2)", "1:2", "AAA-001"]);
+    expect(listed([], [unsigned])).toEqual(["Wormholes (1)", "1:2"]);
   });
 
   test("an anomaly is one whatever its group", () => {

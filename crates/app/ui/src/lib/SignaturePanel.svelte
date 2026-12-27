@@ -97,12 +97,11 @@
 
   const id = $props.id();
 
-  /** Whether each row's name is being edited, by sig ID. */
-  let namesEditing = $state<Record<string, boolean>>({});
+  /** Whether a field in each row is being edited, by the row's slot. */
+  let rowsEditing = $state<Record<string, boolean>>({});
 
   $effect(() => {
-    editing =
-      card.signatures.some((s) => namesEditing[s.sig_id]) || (adding && holdsDraft(added));
+    editing = listed.some((r) => rowsEditing[r.slot]) || (adding && holdsDraft(added));
   });
 
   // Each row's name commits with the panel, as any field in it does. A
@@ -118,29 +117,38 @@
   }
 
   const wormholes = $derived(systemWormholes(card, view));
-  /** Every row in section order. One list, so a row that changes section
-   * moves there with what is typed or open in it, instead of being made
-   * anew: only becoming a wormhole, or no longer being one, changes what
-   * the row is. */
-  const listed = $derived(inSections(card.signatures, wormholes));
 
-  /** Each row's element, by its key. */
-  const rows: Record<string, HTMLElement> = $state({});
-  /** The name of each row that isn't a wormhole, by sig ID. */
-  const names: Record<string, { commit: () => Promise<boolean> }> = $state({});
-  /** Each wormhole's row, by its key. */
-  const holes: Record<string, WormholeRow> = $state({});
-
-  // Which wormhole's row is open. The rules for that are all in `OpenRow`.
+  // Which wormhole's row is open, and how it follows its wormhole. The rules
+  // for that are all in `OpenRow`.
   const openRow = new OpenRow({
-    keys: () => wormholes.map((w) => w.key),
-    commit: async (key) => (await holes[key]?.commit()) ?? true,
-    holdsFocus: (key) => !!rows[key] && heldControl(rows[key]) !== null,
+    rows: () => wormholes,
+    commit: async (slot) => (await holes[slot]?.commit()) ?? true,
+    holdsFocus: (slot) => !!rows[slot] && heldControl(rows[slot]) !== null,
     moveFocus: (to) => void tick().then(() => focusIfLost(placeOf(to))),
+    claimSignature: (connection, system, sigId) =>
+      commands.claimSignature(mapId, connection, system, sigId),
   });
 
+  /** Every row in section order, each by its slot. One list, so a row that
+   * changes section moves there with what is typed or open in it, instead of
+   * being made anew: only becoming a wormhole, or no longer being one,
+   * changes what the row is. */
+  const listed = $derived(
+    inSections(card.signatures, openRow.rows).map((row) => ({
+      ...row,
+      slot: openRow.slotOf(row.key),
+    })),
+  );
+
+  /** Each row's element, by its slot. */
+  const rows: Record<string, HTMLElement> = $state({});
+  /** The name of each row that isn't a wormhole, by its slot. */
+  const names: Record<string, { commit: () => Promise<boolean> }> = $state({});
+  /** Each wormhole's row, by its slot. */
+  const holes: Record<string, WormholeRow> = $state({});
+
   function placeOf(to: RowFocus): HTMLElement | null | undefined {
-    return to.kind === "row" ? mainControl(rows[to.key]) : heading;
+    return to.kind === "row" ? mainControl(rows[to.slot]) : heading;
   }
 
   /** A row's control that focus goes to when a row beside it goes: the
@@ -149,41 +157,56 @@
     return row?.querySelector<HTMLElement>("button.line, button.remove") ?? null;
   }
 
-  // Before the page is updated for changed rows. Moving a row in the page
-  // drops focus from it: put it back, or on the row's kind (a wormhole's
-  // button) if the new kind took the focused control away. If a peer took
-  // the row, focus goes to one beside it (rule 21).
+  // Before the page is updated for changed rows. Apart from the effect below,
+  // which reads what this one changes: that one has to run once, while focus
+  // is still where it was.
+  $effect.pre(() => {
+    void card.signatures;
+    void wormholes;
+    untrack(() => {
+      // The name being typed in a row goes with it when a scan or a peer
+      // makes it a wormhole's: it commits first (rule 5).
+      for (const { slot, wormhole } of listed) {
+        if (wormhole && rowsEditing[slot]) void names[slot]?.commit();
+      }
+      openRow.rowsChanged();
+    });
+  });
+
+  /** The row open on the page as it is, to tell that it closes. */
+  let wasOpen: string | null = null;
+  $effect(() => {
+    wasOpen = openRow.slot;
+  });
+
+  // Moving a row in the page drops focus from it: put it back, or on the
+  // row's kind (a wormhole's button) if the new kind took the focused control
+  // away. If a peer took the row, focus goes to one beside it (rule 21).
   let list: HTMLElement;
   let held: {
     control: HTMLElement;
     row: HTMLElement;
-    section?: string;
     beside: ReturnType<typeof neighbours>;
   } | null = null;
   $effect.pre(() => {
     void listed;
     const control = document.activeElement;
     const row = list?.contains(control) ? control?.closest("li") : null;
+    // Its wormhole left the section: focus in it doesn't follow the signature
+    // to another one (spec #585 W17).
+    const left = untrack(
+      () => wasOpen !== null && openRow.slot === null && row === rows[wasOpen],
+    );
     held =
-      row && control instanceof HTMLElement
-        ? { control, row, section: row.dataset.section, beside: neighbours(row) }
+      row && control instanceof HTMLElement && !left
+        ? { control, row, beside: neighbours(row) }
         : null;
-    untrack(() => {
-      // The name being typed in a row goes with it when a scan or a peer
-      // makes it a wormhole's: it commits first (rule 5).
-      for (const { key } of wormholes) if (namesEditing[key]) void names[key]?.commit();
-      const open = openRow.key;
-      openRow.rowsChanged();
-      // Its wormhole left the section: focus in it doesn't follow the
-      // signature to another one (spec #585 W17).
-      if (open !== null && openRow.key === null && row === rows[open]) held = null;
-    });
   });
   $effect(() => {
     void listed;
     if (held && !held.row.isConnected) {
       focusIfLost(held.beside.next, held.beside.previous, heading);
-    } else if (held && held.row.dataset.section !== held.section) {
+    } else if (held) {
       focusIfLost(held.control, held.row.querySelector<HTMLElement>(".line, .kind-toggle"));
     }
     held = null;
@@ -278,16 +301,15 @@
   {/if}
 
   <ul bind:this={list}>
-    {#each listed as { key, section, count, wormhole, sig } (key)}
+    {#each listed as { slot, section, count, wormhole, sig } (slot)}
       {#if count !== null}
         <li class="section"><h4>{section} ({count})</h4></li>
       {/if}
-      {@const sigId = (wormhole?.sig ?? sig)?.sig_id ?? ""}
+      {@const sigId = (wormhole ? wormhole.sigId : sig?.sig_id) ?? ""}
       {@const offered = card.offered_for_removal?.sig_ids.includes(sigId) ?? false}
       {@const outline = wormhole?.outline ?? null}
       <li
-        bind:this={rows[key]}
-        data-section={section}
+        bind:this={rows[slot]}
         class:missing={offered}
         onmouseenter={() => onOutline(outline)}
         onmouseleave={() => onOutline(null)}
@@ -299,18 +321,21 @@
             {mapId}
             system={card.id}
             row={wormhole}
-            open={openRow.key === key}
+            open={openRow.slot === slot}
             {offered}
             {run}
-            onPress={() => openRow.press(key)}
+            onPress={() => openRow.press(slot)}
             onEsc={() => openRow.close()}
             onKind={(kind) => setKind(sigId, kind)}
+            onClaim={(system, claimed) => openRow.claim(system, claimed)}
+            onLeading={() => openRow.leading()}
+            {onError}
             afterRemoval={() => {
-              const to = openRow.after(key);
+              const to = openRow.after(slot);
               return firstOf(() => placeOf(to));
             }}
-            bind:editing={() => namesEditing[key] ?? false, (v) => (namesEditing[key] = v)}
-            bind:this={holes[key]}
+            bind:editing={() => rowsEditing[slot] ?? false, (v) => (rowsEditing[slot] = v)}
+            bind:this={holes[slot]}
           />
         {:else if sig}
           <div class="row">
@@ -327,8 +352,8 @@
               placeholder="Name"
               value={sig.name}
               onCommit={(v) => commands.setSignatureName(mapId, card.id, sig.sig_id, v)}
-              bind:editing={() => namesEditing[key] ?? false, (v) => (namesEditing[key] = v)}
-              bind:this={names[key]}
+              bind:editing={() => rowsEditing[slot] ?? false, (v) => (rowsEditing[slot] = v)}
+              bind:this={names[slot]}
             />
             <button
               class="icon danger remove"

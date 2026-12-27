@@ -22,9 +22,11 @@
     run,
   }: {
     mapId: MapId;
-    /** The system the wormhole's signature is in. */
+    /** The system the row is in. */
     system: number;
-    sig: SignatureLine;
+    /** The wormhole's signature there; without one, where it leads can't be
+     * changed. */
+    sig: SignatureLine | null;
     far: WormholeRow["far"];
     /** Runs an edit, showing its error if it fails. */
     run: (edit: () => Promise<unknown>) => Promise<boolean>;
@@ -32,7 +34,14 @@
 
   /** "Change" was pressed: the search shows, though the system is known. */
   let changing = $state(false);
-  const searching = $derived(sig.can_lead_to && (far === null || changing));
+  /** The signature, while it can be told where it leads. */
+  const teller = $derived(sig?.can_lead_to ? sig : null);
+  const searching = $derived(teller !== null && (far === null || changing));
+
+  // "Change" goes with the signature: the next one starts afresh.
+  $effect(() => {
+    if (teller === null) changing = false;
+  });
 
   let place: HTMLElement;
   let changeButton = $state<HTMLButtonElement>();
@@ -74,12 +83,12 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="leads-to" class:named={!searching} bind:this={place} onkeydown={keydown}>
-  {#if searching}
+  {#if teller && searching}
     <LeadsToSearch
       {mapId}
       {system}
-      sigId={sig.sig_id}
-      founding={sig.far_end?.founding ?? false}
+      sigId={teller.sig_id}
+      founding={teller.far_end?.founding ?? false}
       {run}
       onDone={() => (changing = false)}
       fallback={() => control}
@@ -89,7 +98,7 @@
       {#if far.class}<ClassTag cls={far.class} />{/if}
       {far.home ? "⌂ " : ""}{far.name}{far.label ? ` ${far.label}` : ""}
     </span>
-    {#if sig.can_lead_to}
+    {#if teller}
       <button type="button" class="link" bind:this={changeButton} onclick={change}>Change</button>
     {/if}
   {:else}
