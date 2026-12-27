@@ -53,10 +53,15 @@
     editing?: boolean;
   } = $props();
 
+  /** The slot of the row hovered or holding focus, whichever came last. Its
+   * wormhole is what the map outlines, also once another connection takes the
+   * place of the row's (W12). */
+  let pointedAt = $state<string | null>(null);
+
   /** Focus leaving a row clears its outline, unless it stays in the row. */
   function rowFocusOut(event: FocusEvent) {
     const row = event.currentTarget as HTMLElement;
-    if (!row.contains(event.relatedTarget as Node | null)) onOutline(null);
+    if (!row.contains(event.relatedTarget as Node | null)) pointedAt = null;
   }
 
   /** The Add box's fields, as it opens. */
@@ -139,6 +144,9 @@
       slot: openRow.slotOf(row.key),
     })),
   );
+
+  const outline = $derived(listed.find((r) => r.slot === pointedAt)?.wormhole?.outline ?? null);
+  $effect(() => onOutline(outline));
 
   /** Each row's element, by its slot. */
   const rows: Record<string, HTMLElement> = $state({});
@@ -307,13 +315,12 @@
       {/if}
       {@const sigId = (wormhole ? wormhole.sigId : sig?.sig_id) ?? ""}
       {@const offered = card.offered_for_removal?.sig_ids.includes(sigId) ?? false}
-      {@const outline = wormhole?.outline ?? null}
       <li
         bind:this={rows[slot]}
         class:missing={offered}
-        onmouseenter={() => onOutline(outline)}
-        onmouseleave={() => onOutline(null)}
-        onfocusin={() => onOutline(outline)}
+        onmouseenter={() => (pointedAt = slot)}
+        onmouseleave={() => (pointedAt = null)}
+        onfocusin={() => (pointedAt = slot)}
         onfocusout={rowFocusOut}
       >
         {#if wormhole}
