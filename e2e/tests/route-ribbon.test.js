@@ -147,6 +147,9 @@ appTest("the ribbon works by keyboard alone, and says when there is no route", "
   await focusOn(browser, await destinationLine(browser, AMARR));
   await browser.keys("Enter");
   await waitForRibbon(browser, MAIN);
+  // Past the line's own icon.
+  await browser.keys("Tab");
+  await waitForFocus(browser, "Make Amarr a private destination");
   await browser.keys("Tab");
   await waitForFocus(browser, MAIN.link);
   await browser.keys("Enter");
