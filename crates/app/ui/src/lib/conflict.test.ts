@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Claimant, ConnectionLine, WormholeLine } from "./bindings";
-import { conflictText, isConflicted, keepArgument, NEITHER } from "./conflict";
+import { claimantsText, conflictText, isConflicted, keepArgument, NEITHER } from "./conflict";
 
 function claimant(id: number, name: string, label: string | null = null): Claimant {
   return {
@@ -8,6 +8,10 @@ function claimant(id: number, name: string, label: string | null = null): Claima
     system: { id, name, class: null, label, home: false },
   };
 }
+
+test("a conflicting claim's row asks which system it is (#588)", () => {
+  expect(claimantsText([claimant(1, "J211936"), claimant(2, "J105934")])).toBe("J211936 or J105934?");
+});
 
 describe("conflictText", () => {
   test("asks which of two systems the sig leads to", () => {

@@ -150,9 +150,7 @@
   }
 </script>
 
-<!-- While it asks, a disclosure menu it is in (Leads to) stays open on an
-     outside press: the user may be looking at the preview on the map. -->
-<div class="removal" bind:this={place} data-holds-open={question.asking || undefined}>
+<div class="removal" bind:this={place}>
   <FollowUpQuestion
     bind:this={follow}
     {question}

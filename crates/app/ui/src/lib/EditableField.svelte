@@ -82,6 +82,10 @@
   $effect(() => {
     editing = field.editing;
   });
+  // A field that has gone holds nothing back.
+  $effect(() => () => {
+    editing = false;
+  });
 
   // A closing surface (a menu, a side panel) commits the field first, and
   // stays open with the error if that fails (rule 5).

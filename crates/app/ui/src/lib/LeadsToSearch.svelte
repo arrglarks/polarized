@@ -104,50 +104,42 @@
   onAnswered={onDone}
 >
   {#snippet control()}
-    <!-- While it asks which hole, a Leads to menu stays open on an outside
-         press: the user may be looking at the holes on the map. -->
-    <div class="which" data-holds-open={which.asking || undefined}>
-      <FollowUpQuestion
-        bind:this={follow}
-        question={which}
-        message={choosing ? whichHoleQuestion(choosing.target.name) : ""}
-        onAnswered={() => chosen === "Done" && onDone?.()}
-        fallback={afterwards}
-      >
-        {#snippet control()}
-          <SystemSearch
-            label="Leads to"
-            quickPicks
-            search={(q) => commands.searchLeadsTo(mapId, system, q)}
-            onPick={name}
-          />
-          {#if founding}
-            <button class="unknown" onclick={unknown}>Unknown</button>
-          {/if}
-        {/snippet}
-        {#snippet answers(answer)}
-          <div class="options" role="listbox" aria-label="Holes">
-            {#each choosing?.choices ?? [] as choice, i (i)}
-              <button
-                type="button"
-                class="option"
-                role="option"
-                aria-selected="false"
-                onclick={() => answer(() => choose(choice.pick))}>{choice.label}</button
-              >
-            {/each}
-          </div>
-        {/snippet}
-      </FollowUpQuestion>
-    </div>
+    <FollowUpQuestion
+      bind:this={follow}
+      question={which}
+      message={choosing ? whichHoleQuestion(choosing.target.name) : ""}
+      onAnswered={() => chosen === "Done" && onDone?.()}
+      fallback={afterwards}
+    >
+      {#snippet control()}
+        <SystemSearch
+          label="Leads to"
+          quickPicks
+          search={(q) => commands.searchLeadsTo(mapId, system, q)}
+          onPick={name}
+        />
+        {#if founding}
+          <button class="unknown" onclick={unknown}>Unknown</button>
+        {/if}
+      {/snippet}
+      {#snippet answers(answer)}
+        <div class="options" role="listbox" aria-label="Holes">
+          {#each choosing?.choices ?? [] as choice, i (i)}
+            <button
+              type="button"
+              class="option"
+              role="option"
+              aria-selected="false"
+              onclick={() => answer(() => choose(choice.pick))}>{choice.label}</button
+            >
+          {/each}
+        </div>
+      {/snippet}
+    </FollowUpQuestion>
   {/snippet}
 </RemovalQuestion>
 
 <style>
-  .which {
-    display: contents;
-  }
-
   .unknown {
     justify-self: start;
   }

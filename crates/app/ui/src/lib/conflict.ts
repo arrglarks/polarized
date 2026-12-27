@@ -32,12 +32,18 @@ export function claimantName(c: Claimant): string {
   return [c.system.name, c.system.label].filter((p) => p !== null).join(" ");
 }
 
-/** "Conflict: leads to J1 or J2?", or "J1, J2 or J3" with more. */
-export function conflictText(claimants: Claimant[]): string {
+/** "J1 or J2?", or "J1, J2 or J3?" with more: where a conflicting claim's
+ * row says it leads. */
+export function claimantsText(claimants: Claimant[]): string {
   const names = claimants.map(claimantName);
   const last = names.pop();
   const head = names.join(", ");
-  return `Conflict: leads to ${head ? `${head} or ` : ""}${last ?? ""}?`;
+  return `${head ? `${head} or ` : ""}${last ?? ""}?`;
+}
+
+/** "Conflict: leads to J1 or J2?" */
+export function conflictText(claimants: Claimant[]): string {
+  return `Conflict: leads to ${claimantsText(claimants)}`;
 }
 
 /** Whether a connection's line carries the conflict warning. */

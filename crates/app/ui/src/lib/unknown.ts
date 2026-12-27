@@ -51,23 +51,6 @@ function plain(text: string): Shown {
 }
 
 /**
- * What an unclaimed signature's row lists of its wormhole (#260), so it can
- * still be read once its ghost is gone (expired): only what is known, the
- * hole type, `→ <class>` and size, in plain text (Rust sends entered and
- * inferred alike). `null` when nothing is known, so the row has no second
- * line.
- */
-export function rowKnown(
-  sig: Pick<SignatureLine, "hole_type" | "class" | "size">,
-): string | null {
-  const head = [sig.hole_type, sig.class === null ? null : `→ ${sig.class}`]
-    .filter((p) => p !== null)
-    .join(" ");
-  const text = [head || null, sig.size].filter((p) => p !== null).join(" · ");
-  return text === "" ? null : text;
-}
-
-/**
  * Whether a signature (an unknown system, or a row in a signature list) is
  * expired at `now`: Rust works out when (spec #100 §2) and sends it as
  * `expires_at`, `null` for one that can't expire; the UI only compares it
