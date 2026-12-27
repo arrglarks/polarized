@@ -24,7 +24,9 @@ use tauri_specta::Event;
 
 mod destinations;
 
-pub use destinations::{Destination, Destinations, RouteCounts, RoutePreference, RouteStart};
+pub use destinations::{
+    Destination, Destinations, RouteCounts, RoutePreference, RouteSettings, RouteStart,
+};
 
 /// A map ID as the UI sends and sees it: 32 lowercase hex digits, as text.
 /// Whatever the UI sends is only checked when a command parses it into a
@@ -70,6 +72,9 @@ pub struct Installation {
     /// What this installation does with zKillboard's kills. The kills
     /// themselves are in the [`Kills`] topic.
     pub kills: KillSettings,
+    /// The settings routes are chosen by. The routes themselves are in the
+    /// [`Destinations`] topic.
+    pub routes: RouteSettings,
     /// The setting that has jumps mapped from EVE's logs (#541).
     pub eve_logs: EveLogs,
 }

@@ -8,6 +8,7 @@ mod gated;
 mod homes;
 mod private;
 mod pushes;
+mod settings;
 mod start;
 
 use std::cell::Cell;

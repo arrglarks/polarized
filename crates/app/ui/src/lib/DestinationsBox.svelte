@@ -8,6 +8,8 @@
   import DestinationLine from "./DestinationLine.svelte";
   import { startText } from "./destinations";
   import { keepFocusInList } from "./leavingControl.svelte";
+  import { pressesInOrder } from "./pressSteps";
+  import { nextPreference, preferenceText, PREFERENCE } from "./routeSettings";
   import { closesOnEsc, reportingRun } from "./sidePanel";
   import SystemSearch from "./SystemSearch.svelte";
 
@@ -16,6 +18,26 @@
     onError,
   }: { destinations: Destinations; onError: (e: unknown) => void } = $props();
   const start = $derived(startText(destinations));
+  const preference = $derived(preferenceText(destinations.preference));
+
+  const preferencePresses = pressesInOrder(
+    () => destinations.preference,
+    commands.setRoutePreference,
+    (e) => onError(e),
+  );
+  // Settings changes it too, so presses count from each push.
+  $effect(() => {
+    void destinations;
+    preferencePresses.pushCame();
+  });
+
+  /** The link keeps focus, which a click doesn't give a button in WebKit on
+   * macOS. */
+  function pressPreference(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+    event.currentTarget.focus();
+    void preferencePresses.press(nextPreference);
+  }
+
   const run = reportingRun((e) => onError(e));
 
   // "+" opens a search that adds a private destination (L8). It stays open
@@ -57,6 +79,12 @@
     <!-- Focus lands here from code, when the last line goes (B8). -->
     <h2 id="destinations-heading" tabindex="-1" bind:this={heading}>Destinations</h2>
     <button
+      class="link"
+      aria-label="{PREFERENCE.label}: {preference}"
+      title="Switch between shorter, safer and less secure routes"
+      onclick={pressPreference}>{preference}</button
+    >
+    <button
       class="icon"
       aria-label={ADD}
       title={ADD}
@@ -97,13 +125,15 @@
 
   header {
     display: flex;
+    /* Only in a box narrowed by large text. */
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
+    gap: 0 0.6rem;
     padding: 0.35rem var(--side);
   }
 
-  header button {
+  header .icon {
     padding-inline: min(0.4rem, 6px);
   }
 

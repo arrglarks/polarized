@@ -38,3 +38,8 @@ export async function waitForDestinations(browser, start, ...lines) {
 export function privateIcon(browser, system) {
   return browser.$(`${BOX} li[data-system="${system}"] button.private`);
 }
+
+/** The heading's link with which routes are preferred. */
+export function preferenceLink(browser) {
+  return browser.$(BOX).$("header button.link");
+}

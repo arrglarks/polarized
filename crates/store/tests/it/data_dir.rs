@@ -107,6 +107,7 @@ fn settings_with_the_removed_eol_threshold_still_open_and_ignore_it() {
             kill_warning_range: None,
             kill_sound_off: false,
             kill_notification_off: false,
+            route_preference: None,
             read_eve_logs: None,
             eve_logs_folder: None,
             log_folder_trouble_told: false,
