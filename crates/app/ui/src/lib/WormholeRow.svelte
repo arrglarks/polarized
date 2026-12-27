@@ -5,7 +5,14 @@
   and what a row says comes from `systemWormholes.ts`.
 -->
 <script lang="ts">
-  import { commands, type MapId, type RemovalTrigger } from "./bindings";
+  import {
+    commands,
+    type EolStage,
+    type MapId,
+    type MassState,
+    type RemovalTrigger,
+    type Size,
+  } from "./bindings";
   import { inferredClassColour } from "./classColour";
   import ClassTag from "./ClassTag.svelte";
   import { clock } from "./clock.svelte";
@@ -13,6 +20,7 @@
   import { claimantsText, conflictText } from "./conflict";
   import ConflictFix from "./ConflictFix.svelte";
   import EditableField from "./EditableField.svelte";
+  import FieldWarning from "./FieldWarning.svelte";
   import { focusIfLost, heldControl, type Focusable } from "./focusFallback";
   import KindIcon from "./KindIcon.svelte";
   import KindPicker from "./KindPicker.svelte";
@@ -22,13 +30,34 @@
   import { kindOf, type SignatureKind } from "./signatureKind";
   import SignatureSelect from "./SignatureSelect.svelte";
   import type { WormholeRow } from "./systemWormholes";
+  import Toggles from "./Toggles.svelte";
   import type { Shown } from "./unknown";
-  import { connectionLabel, eolStageText, shortState } from "./wormhole";
+  import ValueSelect from "./ValueSelect.svelte";
+  import {
+    connectionLabel,
+    eolStageText,
+    MASS_LEFT,
+    overriddenText,
+    reportedText,
+    shortState,
+  } from "./wormhole";
+  import { wormholeEdits } from "./wormholeEdits";
+
+  const EOLS: { value: EolStage; text: string; name: string }[] = [
+    { value: "Eol4h", text: "4h", name: eolStageText("Eol4h") },
+    { value: "Eol1h", text: "1h", name: eolStageText("Eol1h") },
+  ];
+  const MASSES: { value: MassState; text: string; name: string }[] = [
+    { value: "Reduced", text: MASS_LEFT.Reduced, name: "Mass reduced" },
+    { value: "Critical", text: MASS_LEFT.Critical, name: "Mass critical" },
+  ];
 
   let {
     mapId,
     system,
     row,
+    classes,
+    sizes,
     open,
     offered,
     run,
@@ -45,6 +74,10 @@
     /** The system the row is in. */
     system: number;
     row: WormholeRow;
+    /** The classes that can be set by hand, from the view (`MapView.classes`). */
+    classes: string[];
+    /** The sizes that can be set by hand, from the view (`MapView.sizes`). */
+    sizes: Size[];
     /** Whether its fields show. */
     open: boolean;
     /** Its signature is offered for removal (`RemovalOffers`). */
@@ -70,7 +103,10 @@
     editing?: boolean;
   } = $props();
 
+  const id = $props.id();
   const sig = $derived(row.sig);
+  const edits = $derived(wormholeEdits(mapId, row.hole));
+  const collapsed = $derived(row.hole.kind === "connection" && row.hole.line.collapsed);
   /** What the line ends in. */
   const brief = $derived(row.line && shortState(row.line, clock.now));
   /** The same in full, as the wormhole's own panel says it. */
@@ -110,9 +146,9 @@
     onPress();
   }
 
-  // A push can take a control away with focus on it: Clear EOL once the
-  // report is cleared, the conflict fix once it is settled. The row's button
-  // is the nearest thing left (rule 21).
+  // A push can take a control away with focus on it: Collapsed once it is
+  // marked, a warning's Clear, the conflict fix once it is settled. The row's
+  // button is the nearest thing left (rule 21).
   let held: unknown = null;
   $effect.pre(() => {
     void row;
@@ -127,6 +163,11 @@
 
 {#snippet shown(value: Shown)}
   {#if value.inferred}<i class="inferred">{value.text}</i>{:else}{value.text}{/if}
+{/snippet}
+
+<!-- Why a field can't be set by hand (rule 32). -->
+{#snippet given(field: "class" | "size")}
+  <small id="{id}-{field}-given">from its type</small>
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -184,6 +225,32 @@
       {:else}
         <span class="label">Leads to</span>
         <LeadsToField {mapId} {system} {sig} far={row.far} run={leadingRun} />
+        {#if row.hole.kind === "unknown" && edits?.setClass}
+          {@const { unknown } = row.hole}
+          {@const { setClass } = edits}
+          <span class="label" aria-hidden="true">Class</span>
+          <div class="control">
+            <ValueSelect
+              label="Class"
+              labelHidden
+              describedBy={unknown.class_given ? `${id}-class-given` : undefined}
+              value={unknown.class}
+              inferred={unknown.class_inferred}
+              given={unknown.class_given}
+              options={classes}
+              onChange={setClass}
+              {onError}
+            />
+            {#if unknown.class_given}{@render given("class")}{/if}
+            {#if unknown.overridden_class !== null}
+              <FieldWarning
+                text={overriddenText("Class", unknown.overridden_class, unknown.class)}
+                clear={unknown.overridden_class}
+                onClear={() => run(() => setClass(null))}
+              />
+            {/if}
+          </div>
+        {/if}
         <span class="label" aria-hidden={row.hole.kind === "connection"}>This side</span>
         {#if row.hole.kind === "connection"}
           <SignatureSelect
@@ -199,21 +266,53 @@
           <span class="label">Far side</span>
           <code>{row.hole.far.sig_id}</code>
         {/if}
-        {#if row.line?.size}
-          <span class="label">Size</span>
-          <span>{@render shown({ text: row.line.size, inferred: row.line.size_inferred })}</span>
-        {/if}
-        {#if sig?.eol_reported}
-          <!-- Offered here too, as an unknown system its report expired
-               can't be opened on the map (#113). -->
-          <div class="wide eol">
-            {eolStageText(sig.eol_reported.stage)} reported
-            {when(sig.eol_reported.at)}
-            <button
-              type="button"
-              onclick={() => run(() => commands.clearSignatureEol(mapId, system, sig.sig_id))}
-              aria-label="Clear EOL on {sig.sig_id}">Clear EOL</button
-            >
+        {#if row.line && edits && !collapsed}
+          {@const { line } = row}
+          {@const { eol, mass } = line.reported}
+          {@const { setSize, setEol, setMass } = edits}
+          <span class="label" aria-hidden="true">Size</span>
+          <div class="control">
+            <Toggles
+              label="Size"
+              options={sizes.map((value) => ({ value, text: value }))}
+              value={line.size}
+              inferred={line.size_inferred}
+              disabled={line.size_given}
+              describedBy={line.size_given ? `${id}-size-given` : undefined}
+              onPick={(size) => run(() => setSize(size))}
+            />
+            {#if line.size_given}{@render given("size")}{/if}
+            {#if line.overridden_size !== null}
+              <FieldWarning
+                text={overriddenText("Size", line.overridden_size, line.size)}
+                clear={line.overridden_size}
+                onClear={() => run(() => setSize(null))}
+              />
+            {/if}
+          </div>
+          <!-- An unknown system that its report expired can't be opened on
+               the map, so this is where that is cleared (#113). -->
+          <span class="label" aria-hidden="true">EOL</span>
+          <div class="control">
+            <Toggles
+              label="EOL"
+              options={EOLS}
+              value={eol?.stage ?? null}
+              badNews
+              onPick={(stage) => run(() => setEol(stage))}
+            />
+            {#if eol}<small>{reportedText(when(eol.at), eol.by_eve_scout)}</small>{/if}
+          </div>
+          <span class="label" aria-hidden="true">Mass left</span>
+          <div class="control">
+            <Toggles
+              label="Mass left"
+              options={MASSES}
+              value={mass?.mass ?? null}
+              badNews
+              onPick={(left) => run(() => setMass(left))}
+            />
+            {#if mass}<small>{reportedText(when(mass.at))}</small>{/if}
           </div>
         {/if}
       {/if}
@@ -245,6 +344,10 @@
            an undo (Rust decides which). A connection with no signature here
            always asks. -->
       <div class="wide ends">
+        {#if edits?.markCollapsed && !collapsed}
+          {@const { markCollapsed } = edits}
+          <button type="button" class="danger" onclick={() => run(markCollapsed)}>Collapsed</button>
+        {/if}
         <RemovalQuestion trigger={removal} fallback={afterRemoval}>
           {#snippet control()}
             {#if removal.kind === "Connection"}
@@ -388,19 +491,32 @@
     grid-column: 1 / -1;
   }
 
-  .eol {
-    color: var(--muted);
+  /* A control, what is said about it beside it, and its warning under it. */
+  .control {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem 0.5rem;
   }
 
-  .eol > button {
-    padding: 0.1rem 0.5rem;
-    color: var(--text);
+  .control > :global(.warn) {
+    flex-basis: 100%;
+  }
+
+  .control :global(select) {
+    padding-block: 0.1rem;
+  }
+
+  small {
+    color: var(--muted);
+    font-size: 0.75rem;
   }
 
   .ends {
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
+    gap: 0.4rem;
   }
 
   /* Narrow for its text (as MapView's own rules): the system and the state
@@ -440,6 +556,10 @@
 
     .wide {
       grid-column: 1;
+    }
+
+    .control > :global(.toggles > button) {
+      padding-inline: 0.25rem;
     }
   }
 </style>

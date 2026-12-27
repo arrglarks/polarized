@@ -408,6 +408,63 @@ export async function waitForLeadsTo(browser, sig, expected, timeout = 10000) {
   );
 }
 
+/** Waits until a wormhole's line says this. Read from the page, as WebDriver
+ * leaves a name out that may be cut off. */
+export async function waitForLine(browser, sig, pattern) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute((el) => el.innerText.replace(/\s+/g, " ").trim(), await wormholeButton(browser, sig));
+      return pattern.test(last);
+    },
+    () => `${sig}'s line never matched ${pattern}; last: "${last}"`,
+  );
+}
+
+/** What has focus: "row ABC-123" for a wormhole's button, or else the
+ * control's label or text. */
+export function focused(browser) {
+  return browser.execute(() => {
+    const el = document.activeElement;
+    if (el === null || el === document.body) return "body";
+    if (el.matches("button.line")) return `row ${el.querySelector("strong").textContent.trim()}`;
+    return (
+      el.getAttribute("aria-label") ??
+      el.closest("label")?.querySelector(".label")?.textContent.trim() ??
+      el.textContent.trim()
+    );
+  });
+}
+
+export async function waitForFocus(browser, want) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => (last = await focused(browser)) === want,
+    () => `focus never went to ${want}; last: ${last}`,
+  );
+}
+
+/** Runs one of Rust's commands on the active map, as another control or
+ * member would. */
+export function invoke(browser, command, args) {
+  return browser.execute(
+    async (command, args) => {
+      const { invoke } = window.__TAURI_INTERNALS__;
+      const { active_map: mapId } = await invoke("get_installation");
+      await invoke(command, { mapId, ...args });
+    },
+    command,
+    args,
+  );
+}
+
+/** Puts focus on `element`, as Tab would. */
+export function focusOn(browser, element) {
+  return browser.execute((el) => el.focus(), element);
+}
+
 /** Names the system a wormhole leads to from its row's "Leads to". */
 export async function leadToFromRow(browser, sig, system) {
   const row = await openLeadsTo(browser, sig);
