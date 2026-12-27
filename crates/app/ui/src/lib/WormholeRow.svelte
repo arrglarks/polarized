@@ -5,7 +5,14 @@
   and what a row says comes from `systemWormholes.ts`.
 -->
 <script lang="ts">
-  import { commands, type EolStage, type MapId, type MassState, type Size } from "./bindings";
+  import {
+    commands,
+    type EolStage,
+    type MapId,
+    type MassState,
+    type RemovalTrigger,
+    type Size,
+  } from "./bindings";
   import { inferredClassColour } from "./classColour";
   import ClassTag from "./ClassTag.svelte";
   import { clock } from "./clock.svelte";
@@ -21,6 +28,7 @@
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import { closesOnEsc } from "./sidePanel";
   import { kindOf, type SignatureKind } from "./signatureKind";
+  import SignatureSelect from "./SignatureSelect.svelte";
   import type { WormholeRow } from "./systemWormholes";
   import Toggles from "./Toggles.svelte";
   import type { Shown } from "./unknown";
@@ -53,10 +61,12 @@
     open,
     offered,
     run,
-    onError,
     onPress,
     onEsc,
     onKind,
+    onClaim,
+    onLeading,
+    onError,
     afterRemoval,
     editing = $bindable(false),
   }: {
@@ -74,14 +84,19 @@
     offered: boolean;
     /** Runs an edit, reporting a refused one; says whether it worked. */
     run: (edit: () => Promise<unknown>) => Promise<boolean>;
-    /** Reports a refused at-once change in the notices. */
-    onError: (e: unknown) => void;
     /** The row's button was pressed. */
     onPress: () => void;
     /** Esc in the opened row that nothing in it handled (W19). */
     onEsc: () => void;
     /** Writes its signature's kind at once. */
     onKind: (kind: SignatureKind) => void;
+    /** Claims a signature for its connection's end in a system, or with
+     * `null` un-claims the one there. The row stays open through it. */
+    onClaim: (system: number, sigId: string | null) => Promise<unknown>;
+    /** Where it leads is about to be changed. */
+    onLeading: () => void;
+    /** Shows a refused at-once change in the notices. */
+    onError: (e: unknown) => void;
     /** Where focus goes once its removal took the row. */
     afterRemoval: () => Focusable;
     /** Whether a field in it is being edited, so the panel's swap waits. */
@@ -97,6 +112,19 @@
   /** The same in full, as the wormhole's own panel says it. */
   const inFull = $derived((row.line && connectionLabel(row.line, clock.now)) || undefined);
   const gone = $derived(brief?.life === "expired" || brief?.life === "collapsed");
+  /** What removes it: its signature, or the connection of one with none. */
+  const removal = $derived.by((): RemovalTrigger => {
+    if (sig === null && row.hole.kind === "connection") {
+      return { kind: "Connection", connection: row.hole.line.id };
+    }
+    return { kind: "Signature", system, sig_id: row.sigId ?? "" };
+  });
+  /** Runs an edit of where it leads. */
+  function leadingRun(edit: () => Promise<unknown>): Promise<boolean> {
+    onLeading();
+    return run(edit);
+  }
+
   const when = (ms: number) => new Date(ms).toLocaleString();
 
   const commitFields = innerSurface();
@@ -153,7 +181,7 @@
     onclick={press}
   >
     <KindIcon kind="Wormhole" />
-    <strong class:offered>{sig.sig_id}</strong>
+    <strong class:offered class:none={row.sigId === null}>{row.sigId ?? "no sig"}</strong>
     <span class="type">{#if row.holeType}{@render shown(row.holeType)}{:else}—{/if}</span>
     <span class="to">
       {#if row.hole.kind === "conflict"}
@@ -191,12 +219,12 @@
   </button>
 
   {#if open}
-    <div class="opened" role="group" aria-label="Wormhole {sig.sig_id}" bind:this={fields}>
-      {#if row.hole.kind === "conflict"}
+    <div class="opened" role="group" aria-label="Wormhole {row.sigId ?? `to ${row.far?.name}`}" bind:this={fields}>
+      {#if sig && row.hole.kind === "conflict"}
         <div class="wide"><ConflictFix {mapId} {system} {sig} /></div>
       {:else}
         <span class="label">Leads to</span>
-        <LeadsToField {mapId} {system} {sig} far={row.far} {run} />
+        <LeadsToField {mapId} {system} {sig} far={row.far} run={leadingRun} />
         {#if row.hole.kind === "unknown" && edits?.setClass}
           {@const { unknown } = row.hole}
           {@const { setClass } = edits}
@@ -222,6 +250,17 @@
               />
             {/if}
           </div>
+        {/if}
+        <span class="label" aria-hidden={row.hole.kind === "connection"}>This side</span>
+        {#if row.hole.kind === "connection"}
+          <SignatureSelect
+            label="Signature on this side"
+            wormhole={row.hole.near}
+            onClaim={(sigId) => onClaim(system, sigId)}
+            {onError}
+          />
+        {:else}
+          <code>{row.sigId}</code>
         {/if}
         {#if row.hole.kind === "connection" && row.hole.far.sig_id !== null}
           <span class="label">Far side</span>
@@ -279,41 +318,54 @@
       {/if}
 
       <!-- Each control below has its own name, signature included. -->
-      <span class="label" aria-hidden="true">Name</span>
-      <EditableField
-        label="Name of {sig.sig_id}"
-        labelHidden
-        placeholder="Name"
-        value={sig.name}
-        onCommit={(v) => commands.setSignatureName(mapId, system, sig.sig_id, v)}
-        bind:editing
-      />
-      <span class="label" aria-hidden="true">Kind</span>
-      <KindPicker
-        label="Kind of {sig.sig_id}"
-        kind={kindOf(sig.scan_group, sig.group)}
-        named
-        onPick={onKind}
-      />
+      {#if sig}
+        <span class="label" aria-hidden="true">Name</span>
+        <!-- One field for each signature: what is typed is that one's name. -->
+        {#key sig.sig_id}
+          <EditableField
+            label="Name of {sig.sig_id}"
+            labelHidden
+            placeholder="Name"
+            value={sig.name}
+            onCommit={(v) => commands.setSignatureName(mapId, system, sig.sig_id, v)}
+            bind:editing
+          />
+        {/key}
+        <span class="label" aria-hidden="true">Kind</span>
+        <KindPicker
+          label="Kind of {sig.sig_id}"
+          kind={kindOf(sig.scan_group, sig.group)}
+          named
+          onPick={onKind}
+        />
+      {/if}
       <!-- A claimed signature previews its cascade removal, and its question
            takes the button's place; an unclaimed one is deleted at once with
-           an undo (Rust decides which). -->
+           an undo (Rust decides which). A connection with no signature here
+           always asks. -->
       <div class="wide ends">
         {#if edits?.markCollapsed && !collapsed}
           {@const { markCollapsed } = edits}
           <button type="button" class="danger" onclick={() => run(markCollapsed)}>Collapsed</button>
         {/if}
-        <RemovalQuestion
-          trigger={{ kind: "Signature", system, sig_id: sig.sig_id }}
-          fallback={afterRemoval}
-        >
+        <RemovalQuestion trigger={removal} fallback={afterRemoval}>
           {#snippet control()}
-            <button
-              type="button"
-              class="danger"
-              onclick={() => run(() => commands.removeSignature(mapId, system, sig.sig_id))}
-              aria-label="Remove {sig.sig_id}">Remove</button
-            >
+            {#if removal.kind === "Connection"}
+              {@const { connection } = removal}
+              <button
+                type="button"
+                class="danger"
+                onclick={() => run(() => commands.previewConnectionRemoval(mapId, connection, null))}
+                >Remove…</button
+              >
+            {:else if sig}
+              <button
+                type="button"
+                class="danger"
+                onclick={() => run(() => commands.removeSignature(mapId, system, sig.sig_id))}
+                aria-label="Remove {sig.sig_id}">Remove</button
+              >
+            {/if}
           {/snippet}
         </RemovalQuestion>
       </div>
@@ -366,6 +418,13 @@
 
   strong.offered {
     text-decoration: line-through;
+    color: var(--muted);
+  }
+
+  /* No signature is known for it here. */
+  strong.none {
+    font-family: inherit;
+    font-weight: normal;
     color: var(--muted);
   }
 

@@ -19,7 +19,9 @@ import {
   openWormhole,
   resetPanelWidth,
   restoringSettings,
+  searchAndPick,
   setTextSize,
+  waitForConnection,
   waitForFocus,
   waitForGhosts,
   waitForLeadsTo,
@@ -199,6 +201,28 @@ appTest("a connection's EOL and mass are toggled on and off from its row", "worm
   assert.equal(await focused(browser), "EOL 1h", "clearing it moved focus");
   assert.doesNotMatch(await besideStrip(browser, "EOL"), /reported/);
   assert.equal(await (await browser.$(".toast")).isExisting(), false, "clearing has an undo toast");
+});
+
+appTest("a connection with no signature here is toggled from its row too", "wormhole-toggles-no-signature", async (app, browser) => {
+  await createMap(browser, "No signature");
+  await addHome(browser, "Jita", JITA);
+  await (await card(browser, JITA)).click();
+  await waitForPanel(browser, "System Jita");
+  await searchAndPick(browser, "Connect to a system", "Sentinel MZ", await browser.$("aside"));
+  await waitForConnection(browser, JITA, SENTINEL_MZ);
+  await openWormhole(browser, "no sig");
+  await press(browser, "L");
+  await waitForStrip(browser, "Size", ["S", "M", "L on", "XL"]);
+  await press(browser, "EOL 4h");
+  await waitForStrip(browser, "EOL", ["EOL 4h on", "EOL 1h"]);
+  await press(browser, "Mass reduced");
+  await waitForLine(browser, "no sig", /L · (4h|3h) · <50%$/);
+  await press(browser, "Mass reduced");
+  await press(browser, "EOL 4h");
+  await waitForLine(browser, "no sig", /L$/);
+  await press(browser, "Collapsed");
+  await waitForLine(browser, "no sig", /collapsed$/);
+  await waitForStrip(browser, "Size", null);
 });
 
 appTest("a connection's size is set from its row, and Collapsed marks it", "wormhole-size", async (app, browser) => {

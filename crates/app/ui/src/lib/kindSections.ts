@@ -30,7 +30,7 @@ export function inSections(
   signatures: readonly SignatureLine[],
   wormholes: readonly WormholeRow[],
 ): ListedRow[] {
-  const holes = new Set(wormholes.map((w) => w.sig.sig_id));
+  const holes = new Set(wormholes.map((w) => w.sigId));
   const others = signatures.filter((s) => !holes.has(s.sig_id));
   const of = (section: SectionName): ListedRow[] =>
     others
