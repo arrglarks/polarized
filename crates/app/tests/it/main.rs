@@ -31,6 +31,7 @@ mod log_privacy;
 mod log_setting;
 mod logged_jumps;
 mod map_view;
+mod occupied_systems;
 mod ownership;
 mod paste_removal;
 mod peer_presence;

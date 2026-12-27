@@ -295,6 +295,9 @@ pub struct Member {
     /// actor.
     switches: Arc<Mutex<Switches>>,
     net: Arc<NetShared>,
+    /// The system this handle's edits add first, and when: see
+    /// [`Member::adding`].
+    adds: Option<(SystemId, Timestamp)>,
 }
 
 /// Which characters are switched on for one map (from its `map.json`).
@@ -1139,6 +1142,20 @@ impl Member {
             .map(Some)
     }
 
+    /// A handle for editing `system` when it may not be on the map: each
+    /// edit made through it first adds `system`, with `at` as its
+    /// `added_at`, or restores it if it is removed (ADR 0011), in the same
+    /// commit. One that changes nothing else adds nothing (see
+    /// [`MapDocument::adding`]), except a [scan](Member::apply_scan).
+    ///
+    /// Only for edits in a system itself: its label, notes and signatures.
+    pub fn adding(&self, system: SystemId, at: Timestamp) -> Self {
+        Self {
+            adds: Some((system, at)),
+            ..self.clone()
+        }
+    }
+
     /// Pins `system`, first adding it to the map if it isn't there
     /// (or restoring it if removed).
     pub async fn pin_system(&self, system: SystemId, at: Timestamp) -> Result<(), MemberError> {
@@ -1662,16 +1679,23 @@ impl Member {
     /// (a known group or name is never blanked). Known signatures that aren't
     /// in the paste are only returned in [`ScanApplied::missing`]: removing
     /// them is the caller's decision. A paste with no usable line changes
-    /// nothing and comes back as [`UnusableScan`].
+    /// nothing and comes back as [`UnusableScan`]. Any other counts as an
+    /// edit for [`Member::adding`], even if it finds nothing new.
     pub async fn apply_scan(
         &self,
         system: SystemId,
         text: String,
         at: Timestamp,
     ) -> Result<Result<ScanApplied, UnusableScan>, MemberError> {
-        self.edit(move |doc| {
-            let state = read(doc)?;
-            if !state.systems.contains_key(&system) {
+        // It adds the system itself: `edit` would take that back after a
+        // scan that writes nothing.
+        let adds = self.adds.filter(|(added, _)| *added == system);
+        let member = Self {
+            adds: None,
+            ..self.clone()
+        };
+        let apply = move |doc: &mut MapDocument| {
+            if adds.is_none() && !read(doc)?.systems.contains_key(&system) {
                 return Err(EditError::UnknownSystem(system));
             }
             let scan = parse_scan(&text);
@@ -1680,6 +1704,10 @@ impl Member {
                     skipped: scan.skipped,
                 }));
             }
+            if let Some((_, added_at)) = adds {
+                doc.add_system(system, added_at)?;
+            }
+            let state = read(doc)?;
             let existing: Vec<Signature> = state
                 .signatures
                 .into_values()
@@ -1711,8 +1739,8 @@ impl Member {
                 updated: ids(diff.updated),
                 missing: diff.missing,
             }))
-        })
-        .await
+        };
+        member.edit(apply).await
     }
 
     pub(crate) async fn edit<T: Send + 'static>(
@@ -1720,8 +1748,12 @@ impl Member {
         f: impl FnOnce(&mut MapDocument) -> Result<T, EditError> + Send + 'static,
     ) -> Result<T, MemberError> {
         let (tx, rx) = oneshot::channel();
+        let adds = self.adds;
         let job = move |doc: &mut MapDocument| -> Reply {
-            let outcome = f(doc);
+            let outcome = match adds {
+                Some((system, at)) => doc.adding(system, at, f),
+                None => f(doc),
+            };
             Box::new(move |persisted: Result<(), MemberError>| {
                 let result = persisted.and(outcome.map_err(MemberError::Edit));
                 let _ = tx.send(result);
@@ -2080,6 +2112,7 @@ pub(crate) fn spawn(
         status: status.clone(),
         switches: Arc::new(Mutex::new(Switches::of(record))),
         net: net.clone(),
+        adds: None,
     };
     let mut actor = Actor {
         doc,

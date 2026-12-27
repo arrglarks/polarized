@@ -191,7 +191,9 @@ impl<S: Sink> Shared<S> {
             feed: self.kill_feed(model),
             systems: match self.active_map(model) {
                 Some((member, state)) if !self.kills_off() => {
-                    systems_kills(&member.kills().borrow(), state, model.kills_at)
+                    let present = self.present(model, &member, Some(state));
+                    let drawn = map_view::drawn(state, &present);
+                    systems_kills(&member.kills().borrow(), &drawn, model.kills_at)
                 }
                 // Left, not arrived yet, or switched off.
                 _ => Vec::new(),
@@ -242,8 +244,9 @@ impl<S: Sink> Shared<S> {
             .filter(|(_, presence)| presence.online)
             .filter_map(|(c, presence)| Some((c.id, SystemId(presence.solar_system_id?))));
         let mut in_range = kill_warnings::in_range(state, characters, settings.warning_range);
-        // The system of a character that isn't on the map isn't either.
-        in_range.retain(|system, _| map_view::on_view(state, *system));
+        // A character can be in a system that isn't on the view.
+        let present = self.present(model, &member, Some(state));
+        in_range.retain(|system, _| map_view::on_view(state, &present, *system));
         kill_warnings::nearby(&in_range, member.kills().borrow().iter(), now)
     }
 
@@ -323,16 +326,13 @@ fn reading_state(state: &FeedState, latest_at: Option<UtcMillis>) -> KillFeedSta
 }
 
 /// The recent ones at `at` of `kills`, by system, for the systems the view
-/// of `state` draws. With no `at`, nothing has aged yet.
+/// has `drawn`. With no `at`, nothing has aged yet.
 fn systems_kills(
     kills: &Kills,
-    state: &MapState,
+    drawn: &BTreeSet<SystemId>,
     at: Option<Timestamp>,
 ) -> Vec<topic::SystemKills> {
     let mut systems: BTreeMap<SystemId, topic::SystemKills> = BTreeMap::new();
-    let drawn: BTreeSet<SystemId> = (state.systems.keys().copied())
-        .filter(|id| map_view::on_view(state, *id))
-        .collect();
     // The latest first. A kill can be too old and still held, until the
     // next tick.
     let recent = |kill: &Kill| at.is_none_or(|at| kill.is_recent_at(at));

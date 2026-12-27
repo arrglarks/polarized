@@ -213,7 +213,7 @@ impl Model {
     pub(super) fn held_off(&self, id: u64, map: Option<&MapState>) -> Option<HeldJump> {
         let held = *self.held.get(&id)?;
         let is_there = self.heard.get(&id)?.presence.solar_system_id == Some(held.to.0);
-        let is_on_map = map.is_some_and(|map| presence::is_drawn(map, held.to));
+        let is_on_map = map.is_some_and(|map| presence::is_on_map(map, held.to));
         (is_there && !is_on_map).then_some(held)
     }
 

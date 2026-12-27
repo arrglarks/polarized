@@ -232,7 +232,8 @@ impl<S: Sink> Shell<S> {
             system_id: args::known_system(system)?,
             sig_id: SigId::parse(&sig_id)?,
         };
-        let delete = member.remove_signatures(key.system_id, vec![key.sig_id], now());
+        let editing = self.shared.editing_in(&member, key.system_id);
+        let delete = editing.remove_signatures(key.system_id, vec![key.sig_id], now());
         self.preview_or_delete(&member, PendingRemoval::Signature { key }, delete)
             .await
     }
@@ -252,7 +253,8 @@ impl<S: Sink> Shell<S> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
         let sig_ids = args::sig_ids(&sig_ids)?;
-        let delete = member.remove_signatures(system, sig_ids.iter().cloned().collect(), now());
+        let editing = self.shared.editing_in(&member, system);
+        let delete = editing.remove_signatures(system, sig_ids.iter().cloned().collect(), now());
         let pending = PendingRemoval::Paste {
             system,
             sig_ids,
@@ -359,7 +361,7 @@ impl<S: Sink> Shell<S> {
     /// everything it takes removed and deletes the signatures it deletes.
     /// Refused, writing nothing, if the map no longer offers `choice`, so a
     /// peer's edit since the preview can't swap it for another. If the
-    /// selected system is removed, the selection is cleared. What was
+    /// selected system leaves the view, the selection is cleared. What was
     /// written is kept for undo, and a [`Notice::Undoable`] carries its
     /// token (see [`Shell::undo`]). One that marked nothing but deleted
     /// signatures reads "Deleted signature ABC-123"; one that wrote nothing
@@ -384,6 +386,7 @@ impl<S: Sink> Shell<S> {
         }
         if let Some(selected) = model.selected(&member, state.as_ref())
             && removed.marked_system(selected)
+            && !(self.shared).gives_card(&model, &member, state.as_ref(), selected)
         {
             model.selected.insert(id, Selection::Cleared);
         }

@@ -356,9 +356,9 @@ struct Model {
     /// The systems that alerted since the last sound and desktop
     /// notification, by ID (see [`alerts`]).
     alerting: BTreeMap<u32, topic::KillWarning>,
-    /// The dead ends of the view last built, to tell when presence changes
-    /// which of them have cards of their own (#400).
-    folding: Option<Folding>,
+    /// The cards that the view last built has only from presence, to tell
+    /// when presence changes which those are (#400, #607).
+    presence_cards: Option<PresenceCards>,
     /// What the view last built took from its map's signed snapshots, to
     /// tell when a change to them changes the view.
     homes_shown: Option<(MapId, HomesShown)>,
@@ -405,30 +405,33 @@ impl HomesShown {
     }
 }
 
-/// A map view's dead ends (spec #131 §12.3), as it was built.
+/// The cards a map view has only because an online character is in the
+/// system, as it was built.
 #[derive(Debug)]
-struct Folding {
+struct PresenceCards {
     map: MapId,
-    /// Each dead end, grouped or not.
-    dead_ends: BTreeSet<SystemId>,
-    /// The dead ends kept out of their group by an online character.
-    unfolded: BTreeSet<SystemId>,
+    without_presence: map_view::WithoutPresence,
+    cards: BTreeSet<SystemId>,
 }
 
-impl Folding {
-    fn new(map: MapId, dead_ends: BTreeSet<SystemId>, present: &BTreeSet<SystemId>) -> Self {
-        let unfolded = dead_ends.intersection(present).copied().collect();
+impl PresenceCards {
+    fn new(
+        map: MapId,
+        without_presence: map_view::WithoutPresence,
+        present: &BTreeSet<SystemId>,
+    ) -> Self {
+        let cards = without_presence.cards_from(present);
         Self {
             map,
-            dead_ends,
-            unfolded,
+            without_presence,
+            cards,
         }
     }
 
-    /// Whether the view of the active map `active` keeps other dead ends
-    /// out of their groups than online characters in `present` do now.
+    /// Whether the view of the active map `active` has other such cards
+    /// than online characters in `present` give it now.
     fn is_outdated(&self, active: Option<MapId>, present: &BTreeSet<SystemId>) -> bool {
-        active == Some(self.map) && !self.dead_ends.intersection(present).eq(&self.unfolded)
+        active == Some(self.map) && self.without_presence.cards_from(present) != self.cards
     }
 }
 
@@ -538,7 +541,7 @@ impl Model {
             pushed_kills: _,
             kill_warnings: _,
             alerting: _,
-            folding,
+            presence_cards,
             homes_shown,
             offers,
             offer_ids: _,
@@ -554,7 +557,7 @@ impl Model {
         selected.remove(&id);
         maps.remove(&id);
         last_seen.retain(|(map, _), _| *map != id);
-        folding.take_if(|folding| folding.map == id);
+        presence_cards.take_if(|cards| cards.map == id);
         homes_shown.take_if(|(map, _)| *map == id);
         offers.retain(|(map, _), _| *map != id);
         removals.remove(&id);
@@ -996,6 +999,7 @@ impl<S: Sink> Shared<S> {
         let homes_shown = HomesShown::of(&member);
         let state = member.state().await?;
         let mut model = self.model();
+        self.wakes.view_came();
         // A change to its system's signatures withdraws an offer.
         model.offers.retain(|(map, system), offer| {
             *map != id || offer.signatures == paste::signatures_of(&state, *system)
@@ -1016,10 +1020,10 @@ impl<S: Sink> Shared<S> {
         // always in the same push.
         let selected = model.selected(&member, Some(&state));
         let followed = self.followed_character(&model, &member, Some(&state));
-        let present = presence::present(&self.presence_characters(&model, &member, Some(&state)));
-        let (mut view, dead_ends) =
+        let present = self.present(&model, &member, Some(&state));
+        let (mut view, without_presence) =
             map_view::build(id, &state, selected, followed, &offers, &present);
-        model.folding = Some(Folding::new(id, dead_ends, &present));
+        model.presence_cards = Some(PresenceCards::new(id, without_presence, &present));
         view.picks = model.picks;
         view.may_edit_homes = homes_shown.may_edit;
         model.homes_shown = Some((id, homes_shown));
@@ -1040,7 +1044,11 @@ impl<S: Sink> Shared<S> {
     /// was being read (a newer push follows then).
     async fn push_view(&self) {
         let active = self.model().active;
-        let Ok(view) = self.view(active).await else {
+        let view = self.view(active).await;
+        if !matches!(view, Ok(topic::ActiveMapView { map: Some(_) })) {
+            self.wakes.view_came();
+        }
+        let Ok(view) = view else {
             return;
         };
         let model = self.model();

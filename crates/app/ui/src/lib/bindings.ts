@@ -506,7 +506,7 @@ export type ActiveMapPeers = {
 
 /**
  *  Topic `active_map_view`: the active map's whole view model, rebuilt from
- *  the map on every change. Everything shown is already resolved through
+ *  the map, and from who is where, on every change. Everything shown is already resolved through
  *  static data, so the UI holds none. Changes are combined: the first in a
  *  burst is pushed at once and the rest within 100 ms go out as one push.
  */
@@ -1442,9 +1442,10 @@ export type MapView = {
 	 */
 	may_edit_homes: boolean,
 	/**
-	 *  The systems shown, ordered by ID: every home, every pinned system and
-	 *  every system with a connection. A system that is none of these stays
-	 *  in the map but isn't shown.
+	 *  The systems shown, ordered by ID: every home, every pinned system,
+	 *  every system with a connection, and every J-space system with an
+	 *  online character in it, whether or not the map has it (#607). A system
+	 *  that is none of these stays in the map but isn't shown.
 	 */
 	systems: SystemCard[],
 	/**  Every connection, ordered by ID, collapsed ones included. */
@@ -2334,8 +2335,9 @@ export type SystemCard = {
 	 */
 	import_only: boolean,
 	/**
-	 *  Whether `remove_system` takes it off the view: it isn't a home or
-	 *  pinned, and no connection at it is shown (#582).
+	 *  Whether `remove_system` can remove it: it is on the map, isn't a home
+	 *  or pinned, and no connection at it is shown (#582). An online
+	 *  character in it keeps its card even then (#607).
 	 */
 	can_remove: boolean,
 	/**  The system's signatures, ordered by sig ID. */

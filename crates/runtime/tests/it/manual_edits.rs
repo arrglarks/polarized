@@ -180,3 +180,76 @@ async fn label_and_notes_are_written_separately_and_an_unchanged_value_writes_no
     );
     installation.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn an_edit_in_a_system_that_is_not_on_the_map_can_add_it_in_the_same_commit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    let mut status = member.status();
+    let scan = "ABC-123\tCosmic Signature\t\t\t12.5%\t18.04 AU\n";
+
+    let applied = (member.adding(A, Timestamp(5)))
+        .apply_scan(A, scan.into(), Timestamp(5))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(applied.added.len(), 1);
+    assert!(status.try_recv().is_ok());
+    assert!(status.try_recv().is_err(), "one edit, one Changed");
+    let state = member.state().await.unwrap();
+    assert_eq!(state.systems[&A].added_at, Timestamp(5));
+    assert_eq!(state.signatures.len(), 1);
+
+    // Removed, it is restored the same way, with what it had.
+    let removed = member.remove_system(A, Timestamp(6)).await.unwrap();
+    assert!(removed.is_some(), "it stood alone");
+    (member.adding(A, Timestamp(7)))
+        .set_label(A, Some("Staging".into()))
+        .await
+        .unwrap();
+    let state = member.state().await.unwrap();
+    assert_eq!(state.systems[&A].removed_at, None);
+    assert_eq!(state.systems[&A].added_at, Timestamp(5));
+    assert_eq!(state.systems[&A].label.as_deref(), Some("Staging"));
+    assert_eq!(state.signatures.len(), 1);
+
+    // By a scan too, even one that finds nothing new.
+    member.remove_system(A, Timestamp(8)).await.unwrap();
+    let applied = (member.adding(A, Timestamp(9)))
+        .apply_scan(A, scan.into(), Timestamp(9))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((applied.added, applied.updated), (vec![], vec![]));
+    let state = member.state().await.unwrap();
+    assert_eq!(state.systems[&A].removed_at, None);
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_edit_that_changes_nothing_or_is_refused_adds_no_system() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    member.pin_system(B, Timestamp(1)).await.unwrap();
+    let heads = member.heads().await.unwrap();
+    let adding = member.adding(A, Timestamp(5));
+
+    adding.set_label(A, None).await.unwrap();
+    let unusable = adding
+        .apply_scan(A, "nothing".into(), Timestamp(5))
+        .await
+        .unwrap();
+    assert!(unusable.is_err());
+    let elsewhere = adding.set_label(C, Some("Staging".into())).await;
+    assert!(matches!(
+        elsewhere,
+        Err(MemberError::Edit(EditError::UnknownSystem(C)))
+    ));
+
+    assert_eq!(member.heads().await.unwrap(), heads);
+    let state = member.state().await.unwrap();
+    assert!(state.systems[&B].pinned, "what was there before stays");
+    assert_eq!(state.systems.len(), 1);
+    installation.shutdown().await.unwrap();
+}

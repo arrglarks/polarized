@@ -39,7 +39,7 @@ pub(super) enum Change {
     Renamed,
     /// What this installation shows on the map changed, but not the map
     /// itself: its selection, an offer, the removal preview, a prompt, or
-    /// which dead ends are kept out of their groups.
+    /// which systems have a card because a character is in them.
     Shown(MapId),
     /// The map's document was read again after an edit, made here or
     /// synced. A character whose jump is held moves if its new system is on
@@ -119,6 +119,11 @@ pub(super) enum RosterChange {
 #[derive(Default)]
 pub(super) struct Wakes {
     view: Notify,
+    /// The view pusher was woken, and hasn't read the model since. The
+    /// presence pusher then doesn't wake it for the same change, which would
+    /// push the view twice. It may be false while a view is coming, at the
+    /// cost of such a second push, but never true while none is.
+    view_coming: AtomicBool,
     presence: Notify,
     presence_at_once: Notify,
     kills: Notify,
@@ -129,6 +134,23 @@ impl Wakes {
     /// Waits until the active map or its contents may have changed.
     pub(super) async fn view_changed(&self) {
         self.view.notified().await;
+    }
+
+    fn wake_view(&self) {
+        self.view_coming.store(true, Ordering::SeqCst);
+        self.view.notify_one();
+    }
+
+    /// Whether a view will be pushed that is still to be built from the
+    /// model, which the caller has locked: it needs no other wake.
+    pub(super) fn view_is_coming(&self) -> bool {
+        self.view_coming.load(Ordering::SeqCst)
+    }
+
+    /// A view is being built from the model, which the caller has locked, or
+    /// can't be built at all.
+    pub(super) fn view_came(&self) {
+        self.view_coming.store(false, Ordering::SeqCst);
     }
 
     /// Waits until the `presence` topic may have changed.
@@ -169,7 +191,7 @@ impl<S: Sink> Shared<S> {
                 self.push_maps(model);
                 self.push_active_map_peers(model);
                 self.push_characters(model);
-                self.wakes.view.notify_one();
+                self.wakes.wake_view();
                 self.wakes.kills.notify_one();
                 self.our_presence_changed(model);
             }
@@ -177,7 +199,7 @@ impl<S: Sink> Shared<S> {
                 self.push_installation(model);
                 self.push_maps(model);
                 self.push_active_map_peers(model);
-                self.wakes.view.notify_one();
+                self.wakes.wake_view();
                 // What is shared with peers doesn't change, only what is
                 // shown.
                 self.wakes.presence.notify_one();
@@ -209,7 +231,13 @@ impl<S: Sink> Shared<S> {
                 self.push_installation(model);
                 self.wakes.kills.notify_one();
             }
-            Change::Roster | Change::PeersPresence => self.wakes.presence.notify_one(),
+            Change::Roster => self.wakes.presence.notify_one(),
+            Change::PeersPresence => {
+                // Which decides whether the view changes too.
+                self.wakes.presence.notify_one();
+                // Which systems the view draws may have changed.
+                self.wakes.kills.notify_one();
+            }
             Change::Peers(map) => self.push_peers_of(model, map),
             Change::Roles(map) => {
                 self.push_peers_of(model, map);
@@ -229,7 +257,7 @@ impl<S: Sink> Shared<S> {
                     Some(map) => self.push_peers_of(model, map),
                     None => self.push_active_map_peers(model),
                 }
-                self.wakes.view.notify_one();
+                self.wakes.wake_view();
                 // A gated map gets no kills without a character, and only
                 // one that is switched on gets kill warnings.
                 self.wakes.kills.notify_one();
@@ -246,7 +274,7 @@ impl<S: Sink> Shared<S> {
                     self.push_characters(model);
                 }
                 if moved {
-                    self.wakes.view.notify_one();
+                    self.wakes.wake_view();
                 }
                 if statuses || moved {
                     // Kill warnings are about where characters are, as long
@@ -306,7 +334,7 @@ impl<S: Sink> Shared<S> {
     /// view is pushed.
     fn wake_view_of(&self, model: &Model, map: MapId) {
         if model.active == Some(map) {
-            self.wakes.view.notify_one();
+            self.wakes.wake_view();
         }
     }
 
