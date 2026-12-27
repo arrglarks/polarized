@@ -1,20 +1,16 @@
 <!--
-  One side of a wormhole in its opened row (spec #585 W15, W21, W23): its
+  The wormhole on one side of an opened row (spec #585 W15, W21, W23): its
   signature, its hole type, and on this side the hole types it can still be
   and what its type says. The warnings about it sit under them, on the side
   they are about.
 -->
 <script lang="ts">
   import type { MapId, UnknownSystem, WormholeLine } from "./bindings";
-  import { claimedTooText } from "./conflict";
   import type { Claim } from "./connectionClaims.svelte";
-  import FieldWarning from "./FieldWarning.svelte";
-  import HoleTypeFacts from "./HoleTypeFacts.svelte";
   import HoleTypeField from "./HoleTypeField.svelte";
-  import PossibleTypes from "./PossibleTypes.svelte";
   import SignatureSelect from "./SignatureSelect.svelte";
-  import { NO_TYPE_FITS, overriddenText } from "./wormhole";
   import type { SideEdits } from "./wormholeEdits";
+  import WormholeNotes from "./WormholeNotes.svelte";
 
   let {
     mapId,
@@ -49,9 +45,9 @@
     editing?: boolean;
   } = $props();
 
-  /** The wormhole as a connection's: only that claims a signature, and has
-   * its hole type's facts. */
+  /** The wormhole as a connection's: only that claims a signature. */
   const end = $derived("claimable" in wormhole ? wormhole : null);
+  const { clearClass } = $derived(edits);
 
   // The hole type field, so a possible type can replace what is typed in it.
   let holeType = $state<HoleTypeField>();
@@ -85,41 +81,21 @@
       />
     </div>
   </div>
-  {#if side === "this side"}
-    <!-- A pick is the ordinary hole type edit, and replaces typed text
-         (rule 8). -->
-    <PossibleTypes
-      possible={wormhole.possible_hole_types ?? []}
-      label="Possible hole types on this side"
-      onPick={(code) => holeType?.replace(code)}
-    />
-  {/if}
-  {#if wormhole.no_type_fits}
-    <FieldWarning text={NO_TYPE_FITS} />
-  {/if}
-  {#if end?.overridden_class && edits.clearClass}
-    {@const { clearClass } = edits}
-    <FieldWarning
-      text={overriddenText("Class", end.overridden_class, end.class)}
-      clear={end.overridden_class}
-      onClear={() => run(clearClass)}
-    />
-  {/if}
-  {#if end?.conflict && end.sig_id !== null}
-    <p class="conflict" role="alert">
-      ⚠ {claimedTooText(end.sig_id)}
-      <!-- On this side the row says so itself, unless the signature has gone
-           from the system: then there is no row to fix it on. -->
-      {#if side === "the far side"}
-        <button type="button" class="link" onclick={() => onSelectSystem(end.system)}>
-          Fix it on its row in {systemName}
-        </button>
-      {/if}
-    </p>
-  {/if}
-  {#if side === "this side" && end?.details}
-    <HoleTypeFacts details={end.details} />
-  {/if}
+  <!-- On this side the row says itself how to fix a conflicting claim, unless
+       the signature has gone from the system: then there is no row for it. -->
+  <WormholeNotes
+    {wormhole}
+    types={side === "this side"
+      ? {
+          label: "Possible hole types on this side",
+          onPick: (code) => holeType?.replace(code),
+        }
+      : null}
+    onClearClass={clearClass && (() => run(clearClass))}
+    fix={side === "the far side" && end
+      ? { systemName, onFollow: () => onSelectSystem(end.system) }
+      : null}
+  />
 </div>
 
 <style>
@@ -143,11 +119,5 @@
   .type {
     flex: 0 1 6.5rem;
     min-width: 4rem;
-  }
-
-  .conflict {
-    margin: 0;
-    color: var(--danger);
-    font-size: 0.85rem;
   }
 </style>
