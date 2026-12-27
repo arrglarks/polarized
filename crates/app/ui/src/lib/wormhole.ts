@@ -107,6 +107,40 @@ export function lineLabel(
   return mark === "" && size === null && rest === "" ? null : { mark, size, rest };
 }
 
+/** Mass left, as a wormhole's row says it. */
+const MASS_LEFT: Record<MassState, string> = { Reduced: "<50%", Critical: "<10%" };
+
+/** Time left at end of life: whole hours, or minutes under an hour. */
+function timeLeft(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}h` : `${minutes}m`;
+}
+
+/**
+ * How a wormhole's closed row ends in the System panel (spec #585 W8): its
+ * size, the time left at end of life and its mass, as `L · 3h · <50%`, short
+ * enough to leave the far system's name its room. An expired or collapsed
+ * one says only that. `life` gives the colour. The tooltip says it in full,
+ * with `connectionLabel`. An unknown system also expires at its own
+ * `expires_at`, which it has with no estimate too.
+ */
+export function shortState(
+  line: Lifeline & { size_inferred: boolean; expires_at?: number },
+  now: number,
+): { life: LifeState; size: Shown | null; rest: string } {
+  const gone = line.expires_at !== undefined && now >= line.expires_at;
+  const life = gone ? "expired" : lifeState(line, now);
+  if (life === "expired" || life === "collapsed") return { life, size: null, rest: life };
+  const parts: string[] = [];
+  if (line.estimate !== null && (life === "eol4h" || life === "eol1h")) {
+    parts.push(timeLeft(line.estimate.expires_at - now));
+  }
+  const mass = line.reported.mass;
+  if (mass !== null) parts.push(MASS_LEFT[mass.mass]);
+  const size = line.size === null ? null : { text: line.size, inferred: line.size_inferred };
+  return { life, size, rest: parts.join(" · ") };
+}
+
 /** A hole type's lifetime, as `24h` or `4h 30m`. */
 export function lifetimeText(minutes: number): string {
   const h = Math.floor(minutes / 60);
