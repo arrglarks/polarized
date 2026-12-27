@@ -214,9 +214,8 @@ fn undoing_a_re_point_brings_the_old_hole_back_and_removes_the_new_one() {
 
 #[test]
 fn after_undoing_a_re_point_unknown_still_brings_the_unknown_system_back() {
-    // The new hole undo removes gives up the signature: left claiming it,
-    // removed, it would keep the signature claimed once the old hole's
-    // claim is cleared, and the unknown system could never come back.
+    // The new hole undo removes gives up the signature: shown again later,
+    // it doesn't claim it.
     let mut c = chain();
     let removed = c
         .doc
@@ -826,7 +825,7 @@ fn claim_far_end(doc: &mut MapDocument, sig: SignatureKey) {
 fn undoing_a_re_point_gives_up_a_claim_on_the_new_hole_s_far_end() {
     let mut c = chain();
     let removed = repoint_to(&mut c, X);
-    // First seen before undo's mark, so the claim wouldn't lapse on read.
+    // First seen before undo's mark, so it isn't a new sighting.
     let yyy = key(X, "YYY-111");
     c.doc.upsert_signature(&wormhole_sig(yyy, 8_000)).unwrap();
     claim_far_end(&mut c.doc, yyy);
@@ -835,6 +834,12 @@ fn undoing_a_re_point_gives_up_a_claim_on_the_new_hole_s_far_end() {
 
     let state = c.doc.state().unwrap();
     assert!(unknown_systems(&state).any(|sig| sig.key() == yyy));
+    let new = ConnectionId::founded(S, X, c.abc).unwrap();
+    assert_eq!(
+        state.connections[&new].wormhole_in(X).unwrap().sig_id,
+        None,
+        "given up, not only lapsed"
+    );
     assert!(on_map(&c.doc, X), "the claim was a use");
 }
 
@@ -989,7 +994,7 @@ fn undoing_a_re_point_onto_a_removed_hole_leaves_its_old_far_end_claim_to_anothe
 
 #[test]
 fn undoing_a_re_point_onto_a_removed_hole_leaves_its_old_far_end_claim_to_a_removed_one() {
-    // A removed connection still claims its signatures (ADR 0011).
+    // A removed connection's stored claim counts here (ADR 0011).
     let BroughtBack {
         mut c,
         yyy,

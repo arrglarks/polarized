@@ -6,10 +6,11 @@
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, ConnectionChoice, ConnectionId, HoleType, HoleTypeInfo, HoleTypes, Homes, LedTo,
-    MapDocument, MapId, MapName, PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, SystemClasses, SystemId, TargetClass, Timestamp, cascade_removal,
-    claimants, is_claimed, is_conflicting, signature_cascade, unknown_systems,
+    ActorId, ConnectionChoice, ConnectionId, EolStage, HoleType, HoleTypeInfo, HoleTypes, Homes,
+    LedTo, MapDocument, MapId, MapName, MassState, PeerSyncState, Removal, Removed, ScanGroup,
+    SigId, Signature, SignatureGroup, SignatureKey, SystemClasses, SystemId, TargetClass,
+    Timestamp, cascade_removal, claimants, is_claimed, is_conflicting, signature_cascade,
+    unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -257,4 +258,68 @@ fn the_signature_a_loop_keeps_at_the_far_end_is_an_unknown_system() {
     c.doc.undo_removal(&removed).unwrap();
     assert!(!is_unknown(&c.doc, c.def));
     assert_eq!(claimed_for(&c.doc, c.def), [c.hj]);
+}
+
+#[test]
+fn a_jump_leaves_a_signature_claimed_by_a_connection_it_shows_again() {
+    // Hidden only by an end's mark, as concurrent edits can leave it, a
+    // connection shows again once the jump puts that end back.
+    let k = SystemId(31000004);
+    for (to, removed_end) in [(X, J), (k, k)] {
+        let (mut c, _) = removed_chain();
+        c.doc.add_system(J, t(5_000)).unwrap();
+        c.doc.add_system(k, t(5_000)).unwrap();
+        let xyz = key(k, "XYZ-789");
+        c.doc.upsert_signature(&wormhole_sig(xyz, 5_000)).unwrap();
+        let jk = c.doc.name_unknown_system(&xyz, J, t(5_000)).unwrap();
+        c.doc.claim_signature(jk, &c.def).unwrap();
+        c.doc.mark_system_removed(removed_end, t(5_500)).unwrap();
+        assert!(is_unknown(&c.doc, c.def));
+
+        c.doc.map_jump(J, to, t(6_000), &NoData).unwrap();
+
+        assert_eq!(claimed_for(&c.doc, c.def), [jk], "jump to {to}");
+    }
+}
+
+#[test]
+fn clearing_a_report_clears_the_copy_a_hidden_twin_carried_but_no_later_one() {
+    // DEF-456 was reported before H – J claimed it. H – J is removed and
+    // jumped again, which adds the pair's bare connection: the two would
+    // show as one if the removal were undone.
+    for reported_since in [false, true] {
+        let mut c = chain();
+        c.doc.unclaim_signature(c.hj, J).unwrap();
+        c.doc
+            .report_signature_eol(&c.def, EolStage::Eol4h, t(2_600))
+            .unwrap();
+        c.doc
+            .report_signature_mass(&c.def, MassState::Reduced, t(2_600))
+            .unwrap();
+        c.doc.claim_signature(c.hj, &c.def).unwrap();
+        let cascade = cascade_removal(&c.doc.state().unwrap(), c.hj, None).unwrap();
+        c.doc
+            .remove(&cascade.removing_signature(c.abc), t(4_000))
+            .unwrap();
+        c.doc.add_system(J, t(5_000)).unwrap();
+        let bare = c.doc.add_connection(H, J, t(5_000)).unwrap();
+        if reported_since {
+            c.doc
+                .report_signature_eol(&c.def, EolStage::Eol1h, t(5_500))
+                .unwrap();
+            c.doc
+                .report_signature_mass(&c.def, MassState::Critical, t(5_500))
+                .unwrap();
+        }
+
+        c.doc.clear_eol(bare).unwrap();
+        c.doc.clear_mass(bare).unwrap();
+
+        let sig = c.doc.state().unwrap().signatures[&c.def].clone();
+        assert_eq!(
+            (sig.eol.is_some(), sig.mass.is_some()),
+            (reported_since, reported_since),
+            "a report on the unknown system it has become is its own"
+        );
+    }
 }

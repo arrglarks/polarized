@@ -109,7 +109,7 @@ Pointing a founding signature at a different system, onto a new hole or onto an 
 _Avoid_: Re-target, re-link
 
 **Conflicting claim**:
-A wormhole signature that members, without seeing each other's edits, have claimed for more than one connection still on the map. The map shows it to every member until one of them keeps one claim or none.
+A wormhole signature claimed for more than one connection still on the map: members claimed it without seeing each other's edits, or undo brought a removed connection back after its signature was claimed for another. The map shows it to every member until one of them keeps one claim or none.
 _Avoid_: Duplicate claim, double claim
 
 ## Wormhole state

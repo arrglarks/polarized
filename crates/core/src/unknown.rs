@@ -31,12 +31,14 @@ pub fn is_claimed(state: &MapState, key: &SignatureKey) -> bool {
 /// then the two are a conflicting claim ([`is_conflicting`]).
 ///
 /// The exception is a signature removed EVE-Scout imports left behind, still
-/// as the import wrote it ([`left_by_imports`]): they keep claiming it, so
-/// turning the import off doesn't fill the hub with unknown systems.
+/// as the import wrote it ([`left_by_imports`], and no size set by hand):
+/// they keep claiming it, so turning the import off doesn't fill the hub
+/// with unknown systems.
 pub fn holds_claim(state: &MapState, c: &Connection, key: &SignatureKey) -> bool {
     stores_claim(state, c, key)
         && (is_shown(state, c)
-            || (state.signatures.get(key)).is_some_and(|sig| left_by_imports(state, sig)))
+            || (state.signatures.get(key))
+                .is_some_and(|sig| sig.size.is_none() && left_by_imports(state, sig)))
 }
 
 /// Whether the map has `key` stored as claimed by connection `c`, shown or
@@ -49,28 +51,25 @@ pub(crate) fn stores_claim(state: &MapState, c: &Connection, key: &SignatureKey)
     let stored = c
         .wormhole_in(key.system_id)
         .is_some_and(|w| w.sig_id == Some(key.sig_id));
-    stored && !added_since_hidden(state, c, key)
+    let new_sighting = || {
+        let added_at = state.signatures.get(key).map(|sig| sig.created_at);
+        hidden_at(state, c).is_some_and(|at| added_at.is_some_and(|added| added > at))
+    };
+    stored && !new_sighting()
 }
 
-/// Whether signature `key` was added after the earliest mark that hides
-/// connection `c`, its own or an end's. Never for a shown one.
-fn added_since_hidden(state: &MapState, c: &Connection, key: &SignatureKey) -> bool {
-    if is_shown(state, c) {
-        return false;
-    }
+/// When connection `c` was hidden: the earliest mark that hides it, its own
+/// or an end's. `None` for a shown one.
+pub(crate) fn hidden_at(state: &MapState, c: &Connection) -> Option<Timestamp> {
     let system_mark = |id: SystemId| state.systems.get(&id).and_then(|s| s.removed_at);
-    let hidden_at = [
+    [
         c.removed_at,
         system_mark(c.id.low()),
         system_mark(c.id.high()),
     ]
     .into_iter()
     .flatten()
-    .min();
-    match (hidden_at, state.signatures.get(key)) {
-        (Some(hidden_at), Some(sig)) => sig.created_at > hidden_at,
-        _ => false,
-    }
+    .min()
 }
 
 /// The connections on the map that claim signature `key` through their

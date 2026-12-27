@@ -101,7 +101,7 @@ use crate::roster::RosterEntry;
 use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
-use crate::unknown::{holds_claim, jump_candidates, stores_claim};
+use crate::unknown::{hidden_at, holds_claim, jump_candidates, stores_claim};
 use crate::wormhole::{HoleTypes, Size, Space, SystemClasses, TargetClass, classify};
 
 const NAME: &str = "name";
@@ -274,7 +274,7 @@ pub enum EditError {
         system: SystemId,
     },
     /// Another connection already claims the signature, perhaps a removed
-    /// one (spec #100 §6.3).
+    /// import ([`holds_claim`]).
     AlreadyClaimed {
         signature: SignatureKey,
         by: ConnectionId,
@@ -974,10 +974,10 @@ impl MapDocument {
     ///
     /// A signature claimed at either end keeps the report it carried into
     /// the connection when claimed; that copy is cleared too, so un-claiming
-    /// or claiming it again doesn't bring the report back. Only while the
-    /// claim holds: a signature pasted again after the connection was
-    /// hidden is a new sighting, and keeps its own report. A claim made
-    /// concurrently with the clear may keep its signature's copy.
+    /// or claiming it again doesn't bring the report back. A signature a
+    /// removed entry has stored as claimed keeps a report made since that
+    /// was hidden, and so does one pasted again since, a new sighting: it is
+    /// the report of an unknown system. A claim made concurrently with the clear may keep its signature's copy.
     pub fn clear_eol(&mut self, id: ConnectionId) -> Result<(), EditError> {
         self.clear_report(id, ReportField::Eol)
     }
@@ -1289,9 +1289,8 @@ impl MapDocument {
     /// Returns the connection that took its place and what was written, for
     /// [`MapDocument::undo_removal`]: `None` if `to` is the signature it
     /// has, as nothing is written then. Refused if that end holds no
-    /// founding signature ([`EditError::NotFounding`]), and for a `to` any
-    /// connection claims, removed ones included
-    /// ([`EditError::AlreadyClaimed`]).
+    /// founding signature ([`EditError::NotFounding`]), and for a `to` a
+    /// connection claims ([`EditError::AlreadyClaimed`]).
     pub fn switch_founding(
         &mut self,
         id: ConnectionId,
@@ -1674,8 +1673,8 @@ impl MapDocument {
         };
         // One the edit removed gets its claim back only if undo brought it
         // back. Any other does only while it is shown or hidden as it was:
-        // hidden since, it would go on claiming the signature out of sight,
-        // and shown again since, it is a new hole.
+        // hidden since, it would claim the signature once shown again, and
+        // shown again since, it is a new hole.
         let gets_back = |id: &ConnectionId| {
             let c = &present.connections[id];
             let marked = |m: &Mark| m.target == Marked::Connection(*id);
@@ -2540,10 +2539,13 @@ impl MapDocument {
             });
         }
         self.add_system(from, at)?;
+        self.add_system(to, at)?;
+        // With both ends back, as either's mark may have hidden a connection
+        // that claims one of the signatures (ADR 0011).
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
         let connection = if let [only] = jump_candidates(&state, from, to, at, data).as_slice() {
             self.name_unknown_system(only, to, at)?
         } else {
-            self.add_system(to, at)?;
             self.add_connection(from, to, at)?
         };
         Ok(MappedJump {
@@ -2997,7 +2999,15 @@ impl MapDocument {
                     system_id: system,
                     sig_id,
                 };
-                if holds_claim(&state, connection, &key) {
+                let reported_at = state.signatures.get(&key).and_then(|sig| match field {
+                    ReportField::Eol => sig.eol.as_ref().map(|r| r.at),
+                    ReportField::Mass => sig.mass.as_ref().map(|r| r.at),
+                });
+                // Reported since the connection was hidden, it is the
+                // signature's own.
+                let carried = hidden_at(&state, connection)
+                    .is_none_or(|hidden_at| reported_at.is_some_and(|at| at <= hidden_at));
+                if stores_claim(&state, connection, &key) && carried {
                     let copy = format!("{}/{field}", signature_entity(&key));
                     self.put_opt(&signatures, &copy, None);
                 }

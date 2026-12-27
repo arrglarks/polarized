@@ -720,7 +720,7 @@ fn adding_a_removed_connection_again_writes_it_as_a_new_hole() {
     doc.mark_collapsed(conn, t(4_000)).unwrap();
     doc.mark_connection_removed(conn, t(5_000)).unwrap();
 
-    // While removed it keeps its fields, so it still claims its signatures.
+    // While removed it keeps its fields, its claims among them.
     let removed = doc.state().unwrap().connections[&conn].clone();
     assert_eq!(
         removed.wormhole_in(HOME),

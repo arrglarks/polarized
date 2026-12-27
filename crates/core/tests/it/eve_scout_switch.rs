@@ -8,7 +8,7 @@ use std::time::Duration;
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
     ImportSwitch, MapDocument, MapId, MapName, PeerSyncState, Repoint, Retire, SigId, Signature,
-    SignatureKey, Skip, System, SystemId, Timestamp, claimants, import_on, is_claimed,
+    SignatureKey, Size, Skip, System, SystemId, Timestamp, claimants, import_on, is_claimed,
     unknown_systems,
 };
 
@@ -431,6 +431,8 @@ fn a_hub_signature_the_switch_leaves_is_an_unknown_system_only_once_a_member_edi
         ..edited
     })
     .unwrap();
-
     assert_eq!(unknown(&a), [e2.hub_key()]);
+
+    a.set_signature_size(&e1.hub_key(), Some(Size::M)).unwrap();
+    assert_eq!(unknown(&a), [e1.hub_key(), e2.hub_key()]);
 }
