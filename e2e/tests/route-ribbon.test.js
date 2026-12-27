@@ -9,6 +9,7 @@ import {
   RIBBON,
   destinationLine,
   destinationsButton,
+  FOLD,
   legs,
   privateIcon,
   square,
@@ -180,6 +181,13 @@ appTest("a picked route shows in a ribbon, with its doubtful second route", "rou
     await (await destinationsButton(browser)).click();
     await waitForRouteOnMap(browser, {});
     await (await destinationsButton(browser)).click();
+    await waitForRouteOnMap(browser, DOUBTFUL_ON_MAP);
+    // Folding the box hides the ribbon too, and the pick stays.
+    await (await browser.$(FOLD)).click();
+    await waitForRibbon(browser, null);
+    await waitForRouteOnMap(browser, {});
+    await (await browser.$(FOLD)).click();
+    await waitForRibbon(browser, DOUBTFUL);
     await waitForRouteOnMap(browser, DOUBTFUL_ON_MAP);
     assert.deepEqual(await placed(browser), before, "showing a route moved the map");
     for (const theme of ["Light", "Dark"]) {
@@ -354,21 +362,26 @@ appTest("the ribbon has room beside the box or below it", "route-ribbon-room", a
     // The undo toast would cover both in the smallest window. It runs out.
     await (await browser.$(".toast")).waitForExist({ reverse: true, timeout: 30000 });
 
+    const resize = async (width, height) => {
+      await browser.setWindowSize(width, height);
+      await browser.waitUntil(
+        async () => (await browser.execute(() => `${innerWidth}x${innerHeight}`)) === `${width}x${height}`,
+        { timeoutMsg: `the window never was ${width}x${height}` },
+      );
+    };
     const found = [];
     for (const [percent, width, height] of [[100, 1200, 800], [100, 640, 480], [200, 1200, 800], [200, 640, 480]]) {
       for (const side of ["Left", "Right"]) {
-        await browser.setWindowSize(1200, 800);
+        // Settings moves as the window does, and a press on it would miss.
+        await resize(1200, 800);
         await setTextSize(browser, percent);
         await pickSetting(browser, "Side panel", side);
-        await browser.setWindowSize(width, height);
-        await browser.waitUntil(async () => (await browser.execute(() => innerWidth)) === width, {
-          timeoutMsg: `the window never was ${width} wide`,
-        });
+        await resize(width, height);
         await browser.pause(1000);
         const name = `${percent}% ${width}x${height}, panel ${side}`;
         await app.shot(name.replace(/[ ,%]+/g, "-"));
         const all = [BOX, "aside", ".svelte-flow__controls", ".toolbar"];
-        const [whole, scrolled, map, ...others] = await boxes(browser, RIBBON, ".beside", ".canvas", ...all);
+        const [whole, scrolled, map, ...others] = await boxes(browser, RIBBON, ".corners", ".canvas", ...all);
         // Below the box it scrolls with it: what of it shows.
         const ribbon = { ...whole, bottom: Math.min(whole.bottom, scrolled.bottom) };
         if (ribbon.right > map.right || ribbon.bottom > map.bottom) found.push(`past the map: ${name}`);
@@ -390,7 +403,7 @@ appTest("the ribbon has room beside the box or below it", "route-ribbon-room", a
         );
         for (const label of covered) found.push(`${name}: “${label}” can't be pressed`);
         await browser.execute((box, ribbon) => {
-          for (const s of [".beside", `${box} ul`, ribbon]) document.querySelector(s).scrollTop = 0;
+          for (const s of [".corners", `${box} .body`, ribbon]) document.querySelector(s).scrollTop = 0;
         }, BOX, RIBBON);
       }
     }

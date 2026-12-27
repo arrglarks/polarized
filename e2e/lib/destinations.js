@@ -12,6 +12,62 @@ export function destinationsButton(browser) {
   return browser.$("button.destinations-toggle");
 }
 
+/** The heading's button, which folds the box to one line and unfolds it, by CSS. */
+export const FOLD = `${BOX} h2 button`;
+
+/** Waits until the box is folded to its heading, or shows its list, and
+ * tells assistive technology which. */
+export async function waitForFolded(browser, folded) {
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        (box, button, folded) =>
+          document.querySelector(button)?.getAttribute("aria-expanded") === String(!folded) &&
+          (document.querySelector(`${box} ul`) === null) === folded,
+        BOX,
+        FOLD,
+        folded,
+      ),
+    { timeoutMsg: `the box was never ${folded ? "folded" : "unfolded"}` },
+  );
+}
+
+/** Shows a stand-in list of `n` destinations, longer than any window. With
+ * `jumps`, the first one is picked, and its route is that long, with many
+ * legs and both notes. */
+export async function showMany(browser, n, jumps = null) {
+  await browser.execute(async (n, jumps) => {
+    const { invoke } = window.__TAURI_INTERNALS__;
+    const topic = await invoke("get_destinations");
+    const list = [...Array(n).keys()].map((i) => ({
+      ...topic.list[0],
+      system_id: i + 1,
+      system_name: `S${i + 1}`,
+      is_start: false,
+      main: { jumps: i + 1, high_sec: i % 3, low_sec: i % 4, null_sec: i % 5, j_space: i % 6 },
+      doubtful: i % 7 === 0 ? { jumps: i, high_sec: 0, low_sec: 0, null_sec: 0, j_space: i } : null,
+    }));
+    const hole = { kind: "Connection", size: "M", mass: null, doubtful: false, estimate: null };
+    const systems = [...Array((jumps ?? 0) + 1).keys()].map((i) => ({
+      system_id: i + 1001,
+      system_name: `R${i + 1}`,
+      region: "The Forge",
+      security: "0.9",
+      class: "HS",
+      space: "HighSec",
+      entered:
+        i === 0 ? null : i % 5 === 0 ? { ...hole, id: `stand-in-${i}`, sig_id: "ABC-123" } : { kind: "Gate" },
+    }));
+    const notes = [{ kind: "GateLock" }, { kind: "Standing", system_name: "R2" }];
+    const picked = jumps === null ? null : { system_id: 1, main: { systems, notes }, doubtful: null };
+    await invoke("plugin:event|emit", { event: "destinations", payload: { ...topic, list, picked } });
+  }, n, jumps);
+  await browser.waitUntil(async () => (await browser.$$(`${BOX} li`).length) === n, {
+    timeoutMsg: "the stand-in list never showed",
+  });
+  await (await browser.$(RIBBON)).waitForExist({ reverse: jumps === null });
+}
+
 /** What the box says as it is read out: where routes start, or `null`, then
  * a sentence for each line. `null` while the box is closed. */
 export function destinations(browser) {

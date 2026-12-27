@@ -2,8 +2,11 @@
 // panel's side, the notifications' corner and the tree's direction. Each
 // applies at once, is kept across restarts and never changes another.
 
+import { push, pushDeadEnds, raiseAll, unfoldDeadEnds } from "../lib/corners.js";
+import { BOX, destinationsButton } from "../lib/destinations.js";
 import { appTest } from "../lib/harness.js";
-import { FULL_SCAN, paste, SMALLER_SCAN } from "../lib/scans.js";
+import { paste, SMALLER_SCAN } from "../lib/scans.js";
+import { waitForWritten } from "../lib/storage.js";
 import {
   addHome,
   assert,
@@ -22,7 +25,6 @@ import {
   restoringSettings,
   searchAndPick,
   setTextSize,
-  signatureRow,
   switchTo,
   viewport,
   waitForCard,
@@ -30,7 +32,6 @@ import {
   waitForNotice,
   waitForPanel,
   waitForSwitcher,
-  waitForText,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -70,15 +71,6 @@ function assertStayed(now, before, when) {
   assert.ok(off < 0.6, `the card moved ${off.toFixed(1)} px ${when}`);
 }
 
-/** Pushes an event to the UI as Rust does. */
-function push(browser, event, payload) {
-  return browser.execute(
-    (event, payload) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event, payload }),
-    event,
-    payload,
-  );
-}
-
 appTest("each setting is picked by keyboard, and kept", "arrangement", async (app, browser) => {
   await restoringSettings(app, async () => {
     let settings = await openSettings(browser);
@@ -116,8 +108,11 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
     await settings.waitForExist({ reverse: true });
     assert.ok(await (await gear(browser)).isFocused(), "Esc gave focus back to the gear");
 
-    // The webview writes it down within a second.
-    await browser.pause(1500);
+    await waitForWritten(browser, {
+      panelSide: "left",
+      notificationCorner: "top-left",
+      treeDirection: "top-to-bottom",
+    });
     browser = await app.restart();
     settings = await openSettings(browser);
     assert.deepEqual(await picked(browser), all, "kept across a restart");
@@ -127,7 +122,11 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
       localStorage.setItem("polarized.notificationCorner", "");
       localStorage.removeItem("polarized.treeDirection");
     });
-    await browser.pause(1500);
+    await waitForWritten(browser, {
+      panelSide: "middle",
+      notificationCorner: "",
+      treeDirection: null,
+    });
     browser = await app.restart();
     await openSettings(browser);
     assert.deepEqual(await picked(browser), defaults, "what isn't an option gives the default");
@@ -268,25 +267,6 @@ appTest("a left panel narrowed by a smaller window doesn't move the cards", "pan
   });
 });
 
-/** Raises a prompt, a notice and the undo toast, held, in a map with Jita open. */
-async function raiseAll(browser) {
-  await paste(browser, FULL_SCAN);
-  await (await browser.$("section.prompt")).waitForDisplayed();
-  await waitForGhosts(browser, [`${JITA}/ABC-123`]);
-  await (await (await signatureRow(browser, "DEF-456")).$("button[aria-label='Remove DEF-456']")).click();
-  await waitForText(browser, await browser.$(".toast"), /Deleted signature DEF-456/);
-  await holdToast(browser);
-  await push(browser, "notice", { kind: "BackgroundFailure", message: "A stand-in problem" });
-  await waitForNotice(browser, "A stand-in problem");
-}
-
-/** The active map's view, with Amarr as an EVE-Scout hub whose dead end is
- * J214534: the feed can't be reached in e2e. */
-async function withDeadEnds(browser, hub, deadEnd) {
-  const { map } = await browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_active_map_view"));
-  return { map: { ...map, dead_ends: [{ hub, systems: [deadEnd], hs: 0, ls: 0, ns: 0, wh: 1 }] } };
-}
-
 appTest("prompts, notices and the toast stack in each corner, clear of the rest", "corners", async (app, browser) => {
   await restoringSettings(app, async () => {
     await createMap(browser, "Corners");
@@ -294,13 +274,9 @@ appTest("prompts, notices and the toast stack in each corner, clear of the rest"
     await (await card(browser, JITA)).click();
     await searchAndPick(browser, "Connect to a system", "J214534", await panel(browser));
     await waitForCard(browser, J214534);
-    await raiseAll(browser);
+    await raiseAll(browser, JITA);
 
-    await push(browser, "active-map-view", await withDeadEnds(browser, JITA, J214534));
-    const group = await browser.$(".svelte-flow__node-deadEnds");
-    await group.waitForDisplayed();
-    await browser.execute((el) => el.dispatchEvent(new MouseEvent("click", { bubbles: true })), group);
-    await (await browser.$(".folds button")).waitForDisplayed();
+    await unfoldDeadEnds(browser, JITA, J214534);
     await holdToast(browser);
 
     for (const side of ["Right", "Left"]) {
@@ -310,7 +286,7 @@ appTest("prompts, notices and the toast stack in each corner, clear of the rest"
         await holdToast(browser);
         await browser.pause(150);
         const name = `${corner} with the panel ${side}`;
-        const [prompt, notice, toast, aside, controls, folds, map] = await boxes(
+        const [prompt, notice, toast, aside, controls, folds, destinations, map] = await boxes(
           browser,
           "section.prompt",
           ".notices li:last-child",
@@ -318,21 +294,24 @@ appTest("prompts, notices and the toast stack in each corner, clear of the rest"
           "aside",
           ".svelte-flow__controls",
           ".folds button",
+          BOX,
           ".canvas",
         );
         await app.shot(`${corner}-${side}`.replace(" ", "-"));
         const order = corner.startsWith("Top") ? [toast, notice, prompt] : [prompt, notice, toast];
         assert.ok(order[0].bottom <= order[1].top && order[1].bottom <= order[2].top, `order: ${name}`);
-        const all = { prompt, notice, toast, panel: aside, controls, folds };
+        const all = { prompt, notice, toast, panel: aside, controls, folds, destinations };
         const names = Object.keys(all);
         for (const [i, a] of names.entries()) {
           for (const b of names.slice(i + 1)) {
             assert.ok(!overlap(all[a], all[b]), `the ${a} is over the ${b}: ${name}`);
           }
         }
-        // All against the corner's side, the toast nearest the corner.
+        // All against the corner's side, or top left the Destinations box's
+        // (#618), the toast nearest the corner.
+        const left = corner === "Top left" ? destinations.right + 10 : map.left;
         for (const box of [prompt, notice, toast]) {
-          if (corner.endsWith("left")) assert.ok(box.left - map.left < 20, `left: ${name}`);
+          if (corner.endsWith("left")) assert.ok(box.left - left < 20, `left: ${name}`);
           else assert.ok(map.right - box.right < 20, `right: ${name}`);
         }
         if (corner.startsWith("Top")) assert.ok(toast.top - map.top < 20, `top: ${name}`);
@@ -342,7 +321,7 @@ appTest("prompts, notices and the toast stack in each corner, clear of the rest"
       }
     }
 
-    // With the width for a toast beside the fold button, but not for a
+    // Without the box, and with the width for a toast beside the fold button, but not for a
     // whole notice, the toast alone still has the corner.
     await pickSetting(browser, "Side panel", "Right");
     await pickSetting(browser, "Notifications", "Top right");
@@ -353,9 +332,10 @@ appTest("prompts, notices and the toast stack in each corner, clear of the rest"
       }
     }
     // Rust's push after that has no dead ends.
-    await push(browser, "active-map-view", await withDeadEnds(browser, JITA, J214534));
+    await pushDeadEnds(browser, JITA, J214534);
     await (await browser.$(".folds button")).waitForDisplayed();
     await holdToast(browser);
+    await (await destinationsButton(browser)).click();
     await browser.setWindowSize(960, 800);
     await browser.waitUntil(async () => (await browser.execute(() => innerWidth)) === 960);
     await browser.pause(150);
@@ -539,12 +519,8 @@ appTest("at 200% in the smallest window, every arrangement is in reach", "arrang
     await (await card(browser, JITA)).click();
     await searchAndPick(browser, "Connect to a system", "J214534", await panel(browser));
     await waitForCard(browser, J214534);
-    await raiseAll(browser);
-    await push(browser, "active-map-view", await withDeadEnds(browser, JITA, J214534));
-    const group = await browser.$(".svelte-flow__node-deadEnds");
-    await group.waitForDisplayed();
-    await browser.execute((el) => el.dispatchEvent(new MouseEvent("click", { bubbles: true })), group);
-    await (await browser.$(".folds button")).waitForDisplayed();
+    await raiseAll(browser, JITA);
+    await unfoldDeadEnds(browser, JITA, J214534);
     await holdToast(browser);
     await setTextSize(browser, 200);
     const resize = async (width, height) => {
@@ -573,7 +549,7 @@ appTest("at 200% in the smallest window, every arrangement is in reach", "arrang
           // scrolled to.
           const covered = await browser.execute(() =>
             [...document.querySelectorAll(
-              ".canvas .prompt button, .canvas .notices button, .toast button, .folds button, .svelte-flow__controls button",
+              ".canvas .prompt button, .canvas .notices button, .toast button, .folds button, .places button, .svelte-flow__controls button",
             )]
               .filter((button) => {
                 button.scrollIntoView({ block: "nearest" });

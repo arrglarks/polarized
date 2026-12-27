@@ -95,7 +95,8 @@
   li {
     display: flex;
     align-items: center;
-    padding-right: 0.4rem;
+    /* On Linux the list's scrollbar takes the presses on this much of it. */
+    padding-right: max(0.4rem, 17px);
   }
 
   li:hover {
@@ -169,7 +170,7 @@
 
   .note {
     color: var(--muted);
-    white-space: nowrap;
+    text-align: right;
   }
 
   .sorts {
