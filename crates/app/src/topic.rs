@@ -842,6 +842,10 @@ pub enum UndoAction {
     /// Collapsed, seen in game (#336), on `connection`, by its ends' names
     /// ("Jita → J123456"): "Marked Jita → J123456 collapsed".
     MarkedCollapsed { connection: String },
+    /// The system named `system` was taken off this installation's own
+    /// destinations, and its line went with it (#619): "Removed private
+    /// destination Jita".
+    RemovedPrivateDestination { system: String },
 }
 
 /// The corporations and alliances of a gated map's access policy, as the UI

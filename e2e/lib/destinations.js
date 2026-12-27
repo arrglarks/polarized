@@ -33,3 +33,8 @@ export async function waitForDestinations(browser, start, ...lines) {
     { timeout: 20000 },
   );
 }
+
+/** The icon on `system`'s line that puts it on the private list or takes it off. */
+export function privateIcon(browser, system) {
+  return browser.$(`${BOX} li[data-system="${system}"] button.private`);
+}

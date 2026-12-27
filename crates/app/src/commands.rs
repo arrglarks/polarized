@@ -316,6 +316,27 @@ pub fn get_destinations(shell: AppShell<'_>) -> topic::Destinations {
     shell.get_destinations()
 }
 
+/// Puts `system` on this installation's own Destinations list, which every
+/// map shows and no peer sees. Refused past 100.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_private_destination(shell: AppShell<'_>, system: u32) -> Result<(), CommandError> {
+    shell.add_private_destination(system).await
+}
+
+/// Takes `system` off this installation's own Destinations list. With
+/// `offer_undo`, the removal gets the undo toast if the system's line leaves
+/// the list with it.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_private_destination(
+    shell: AppShell<'_>,
+    system: u32,
+    offer_undo: bool,
+) -> Result<(), CommandError> {
+    shell.remove_private_destination(system, offer_undo).await
+}
+
 /// Takes away the kill warning about `system`: its notice stays away until
 /// the system would alert again (spec #382 §8.5).
 #[tauri::command]

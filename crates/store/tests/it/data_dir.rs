@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 
 use polarized_store::{
@@ -110,6 +111,7 @@ fn settings_with_the_removed_eol_threshold_still_open_and_ignore_it() {
             eve_logs_folder: None,
             log_folder_trouble_told: false,
             mac_log_hint_dismissed: false,
+            private_destinations: BTreeSet::new(),
         }
     );
 }

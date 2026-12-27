@@ -243,7 +243,7 @@ fn what_players_write_is_never_logged() {
 }
 
 /// Every change ever made to the map stored under `dir`, uncompressed.
-fn map_history(dir: &Path) -> Vec<u8> {
+pub fn map_history(dir: &Path) -> Vec<u8> {
     let mut map = Automerge::new();
     for (path, content) in files(dir) {
         if path.extension() == Some(OsStr::new("am")) {
@@ -263,20 +263,20 @@ fn map_history(dir: &Path) -> Vec<u8> {
 /// The in-memory network as one installation uses it, which keeps all that
 /// this one sends.
 #[derive(Clone)]
-struct Tapped {
+pub struct Tapped {
     transport: MemoryTransport,
     sent: Arc<Mutex<Vec<u8>>>,
 }
 
 impl Tapped {
-    fn new(network: &MemoryNetwork) -> Self {
+    pub fn new(network: &MemoryNetwork) -> Self {
         Self {
             transport: network.transport(),
             sent: Arc::default(),
         }
     }
 
-    fn sent(&self) -> Vec<u8> {
+    pub fn sent(&self) -> Vec<u8> {
         self.sent.lock().unwrap().clone()
     }
 

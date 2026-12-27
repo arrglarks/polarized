@@ -689,6 +689,7 @@ impl<S: Sink> Shell<S> {
             let mut model = shared.model();
             model.pushed_presence = Some(shared.presence_topic(&model));
             model.pushed_kills = Some(shared.kills_topic(&model));
+            model.destinations.private = shared.installation.settings().private_destinations;
             model.destinations.pushed = Some(shared.destinations_topic(&model, now()));
             model.updates = shared.updates_topic(&model);
             model.kill_settings = shared.kill_settings();

@@ -24,6 +24,7 @@
     eveScout,
     kills,
     mayEditHomes,
+    privateDestination,
     onClose,
     onError,
     onOutline,
@@ -42,6 +43,8 @@
     /** Whether this member can add and remove homes (ADR 0018); if not, the
      * home toggle isn't shown. */
     mayEditHomes: boolean;
+    /** Whether it is on this installation's own Destinations list. */
+    privateDestination: boolean;
     onClose: () => void;
     onError: (e: unknown) => void;
     onOutline: (outline: Outline | null) => void;
@@ -146,6 +149,18 @@
         )}
     >
       {card.pinned ? "Unpin" : "Pin"}
+    </button>
+    <!-- For the private list only, and with no undo toast: pressing it again
+         undoes it (spec #614 L12). -->
+    <button
+      onclick={() =>
+        run(() =>
+          privateDestination
+            ? commands.removePrivateDestination(card.id, false)
+            : commands.addPrivateDestination(card.id),
+        )}
+    >
+      {privateDestination ? "Remove destination" : "Make destination"}
     </button>
     <!-- Only for a system nothing else keeps on the map (#582). -->
     {#if card.can_remove}
