@@ -4,8 +4,8 @@
 
 use polarized_core::{
     ActorId, ConnectionChoice, ConnectionId, EolStage, Homes, LedTo, MapDocument, MapId, MapName,
-    PeerSyncState, Removal, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId,
-    Timestamp, is_claimed, signature_cascade, unknown_systems,
+    MassState, PeerSyncState, Removal, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
+    SystemId, Timestamp, is_claimed, signature_cascade, unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -446,6 +446,65 @@ fn undoing_a_removal_leaves_an_eol_report_cleared_meanwhile_cleared() {
     assert_eq!(state.connections[&founded].eol, None);
     assert_eq!(
         state.signatures[&abc].eol, None,
+        "un-claimed later, it would bring the cleared report back"
+    );
+}
+
+#[test]
+fn clearing_the_removed_holes_mass_leaves_the_report_on_the_signature_pasted_again() {
+    let Removed {
+        mut doc,
+        abc,
+        founded,
+        ..
+    } = removed_chain();
+    doc.upsert_signature(&wormhole_sig(abc, 5_000)).unwrap();
+    doc.report_signature_mass(&abc, MassState::Reduced, t(6_000))
+        .unwrap();
+
+    // The removed hole's claim on ABC-123 lapsed: the report there is the
+    // new sighting's, not the hole's.
+    doc.clear_mass(founded).unwrap();
+
+    assert!(doc.state().unwrap().signatures[&abc].mass.is_some());
+}
+
+#[test]
+fn undoing_a_removal_leaves_a_mass_report_cleared_meanwhile_cleared() {
+    let mut doc = MapDocument::create(
+        MapId([4; 16]),
+        MapName::new("Chain".into()).unwrap(),
+        ActorId(vec![1; 16]),
+    );
+    doc.add_system(H, t(1_000)).unwrap();
+    doc.set_homes(&Homes::new(H)).unwrap();
+    doc.add_system(S, t(1_000)).unwrap();
+    doc.add_connection(H, S, t(1_000)).unwrap();
+    let abc = key(S, "ABC-123");
+    doc.upsert_signature(&wormhole_sig(abc, 2_000)).unwrap();
+    doc.report_signature_mass(&abc, MassState::Reduced, t(2_500))
+        .unwrap();
+    // The report goes onto the hole, and the signature keeps a copy.
+    let founded = doc.name_unknown_system(&abc, T, t(3_000)).unwrap();
+    let cascade = signature_cascade(&doc.state().unwrap(), &abc).unwrap();
+    let removed = doc
+        .remove(
+            &Removal {
+                systems: cascade.systems,
+                connections: cascade.connections,
+                signatures: [abc].into(),
+            },
+            t(4_000),
+        )
+        .unwrap();
+
+    doc.clear_mass(founded).unwrap();
+    doc.undo_removal(&removed).unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.connections[&founded].mass, None);
+    assert_eq!(
+        state.signatures[&abc].mass, None,
         "un-claimed later, it would bring the cleared report back"
     );
 }
