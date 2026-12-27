@@ -669,6 +669,7 @@
       <SystemPanel
         mapId={view.map_id}
         {card}
+        {view}
         kills={systemKills.get(card.id)}
         mayEditHomes={view.may_edit_homes}
         onClose={() => openPanel.close()}

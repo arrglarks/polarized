@@ -12,6 +12,7 @@ import {
   lineLabel,
   massText,
   overriddenText,
+  shortState,
   toLocalInput,
   warningMark,
 } from "./wormhole";
@@ -234,5 +235,64 @@ describe("warnings (#261)", () => {
     expect(warningMark({ conflict: true, warning: false })).toBe("⚠");
     expect(warningMark({ conflict: false, warning: true })).toBe("⚠");
     expect(warningMark({ conflict: true, warning: true })).toBe("⚠");
+  });
+});
+
+// #588 (spec #585 W8): what a closed wormhole row ends in.
+describe("shortState", () => {
+  const MIN = 60 * 1000;
+  /** What it reads as, without its style. */
+  const text = (l: Parameters<typeof shortState>[0], now: number) => {
+    const { size, rest } = shortState(l, now);
+    return [size?.text, rest].filter(Boolean).join(" · ");
+  };
+  const crit = { eol: null, mass: { mass: "Critical" as const, at: T0 }, collapsed: null };
+  const reduced = { eol: null, mass: { mass: "Reduced" as const, at: T0 }, collapsed: null };
+
+  test("a fresh hole shows its size alone, and one nothing is known of nothing", () => {
+    expect(shortState(line({ size: "L" }), T0)).toEqual({
+      life: "fresh",
+      size: { text: "L", inferred: false },
+      rest: "",
+    });
+    expect(shortState(line({ estimate: null }), T0)).toEqual({ life: "unknown", size: null, rest: "" });
+  });
+
+  test("time left shows at end of life only: whole hours, or minutes under an hour", () => {
+    const l = line({ size: "L" });
+    expect(text(l, T0 + 20 * H - 1)).toBe("L");
+    expect(text(l, T0 + 20 * H)).toBe("L · 4h");
+    expect(text(l, T0 + 20 * H + 1)).toBe("L · 3h");
+    expect(text(l, T0 + 23 * H)).toBe("L · 1h");
+    expect(text(l, T0 + 23 * H + 1)).toBe("L · 59m");
+    expect(text(l, T0 + 24 * H - MIN)).toBe("L · 1m");
+    expect(text(l, T0 + 24 * H - 1)).toBe("L · 0m");
+    expect(shortState(l, T0 + 20 * H).life).toBe("eol4h");
+    expect(shortState(l, T0 + 23 * H).life).toBe("eol1h");
+  });
+
+  test("mass comes last, by how much is left", () => {
+    expect(text(line({ size: "L", reported: reduced }), T0 + 20 * H + 1)).toBe("L · 3h · <50%");
+    expect(text(line({ reported: crit }), T0)).toBe("<10%");
+  });
+
+  test("an expired or collapsed hole says only that", () => {
+    const expired = shortState(line({ size: "L", reported: crit }), T0 + 24 * H);
+    expect(expired).toEqual({ life: "expired", size: null, rest: "expired" });
+    const collapsed = shortState(line({ collapsed: true, estimate: null, reported: crit }), T0);
+    expect(collapsed).toEqual({ life: "collapsed", size: null, rest: "collapsed" });
+  });
+
+  test("an unknown system expires when Rust says, with no estimate too", () => {
+    const unknown = { ...line({ size: "L", estimate: null }), expires_at: T0 + 48 * H };
+    expect(text(unknown, T0 + 48 * H - 1)).toBe("L");
+    expect(shortState(unknown, T0 + 48 * H)).toEqual({ life: "expired", size: null, rest: "expired" });
+  });
+
+  test("an inferred size is marked as one", () => {
+    expect(shortState(line({ size: "XL", size_inferred: true }), T0).size).toEqual({
+      text: "XL",
+      inferred: true,
+    });
   });
 });

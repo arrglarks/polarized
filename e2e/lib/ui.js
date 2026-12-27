@@ -330,15 +330,16 @@ export async function resetPanelWidth(browser) {
 }
 
 /**
- * Whether what shows on a signature's line (kind icon with sig ID, name,
- * marks, Leads to, remove) is on one line, in that order and inside the
- * panel; and the width of its name field (#363).
+ * Whether what shows on a signature's line (kind icon with sig ID, name and
+ * remove; or a wormhole's icon, sig ID, hole type, system and state) is on
+ * one line, in that order and inside the panel; and the width of its name,
+ * a wormhole's being its system's (#363, #588).
  */
 export async function signatureLine(browser, sig) {
   return browser.execute((li) => {
-    const row = li.querySelector(".row");
+    const row = li.querySelector(".row, .line");
     const parts = [
-      ...row.querySelectorAll(".kind-toggle, input, .expired-mark, .warn-mark, .leads-to-toggle, .remove"),
+      ...(row.matches(".line") ? row.children : row.querySelectorAll(".kind-toggle, input, .remove")),
     ].map((e) => e.getBoundingClientRect());
     const box = row.getBoundingClientRect();
     const middle = (r) => r.y + r.height / 2;
@@ -349,23 +350,65 @@ export async function signatureLine(browser, sig) {
           r.right <= box.right + 1 &&
           (i === 0 || r.left >= parts[i - 1].right),
       ),
-      nameWidth: row.querySelector("input").getBoundingClientRect().width,
+      nameWidth: row.querySelector("input, .name").getBoundingClientRect().width,
     };
   }, await signatureRow(browser, sig));
 }
 
-/**
- * Opens "Leads to" on a signature's row in the open system panel, and
- * returns the row.
- */
-export async function openLeadsTo(browser, sig) {
+/** The button that a wormhole's row in the open system panel is. */
+export async function wormholeButton(browser, sig) {
+  return (await signatureRow(browser, sig)).$("button.line");
+}
+
+/** Opens a wormhole's row in the open system panel if it is closed, and
+ * returns the row. */
+export async function openWormhole(browser, sig) {
+  const button = await wormholeButton(browser, sig);
+  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
   const row = await signatureRow(browser, sig);
-  const toggle = await row.$("button=Leads to");
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await (await row.$("[role=group]")).waitForDisplayed({ timeoutMsg: `${sig}'s row never opened` });
   return row;
 }
 
-/** Names the system a signature leads to from its row's "Leads to". */
+/**
+ * Opens a wormhole's row and the "Leads to" search in it, behind "Change"
+ * once it is known where the hole leads, and returns the row.
+ */
+export async function openLeadsTo(browser, sig) {
+  const row = await openWormhole(browser, sig);
+  const change = await row.$("button=Change");
+  if (await change.isExisting()) await change.click();
+  await (await row.$('input[placeholder="Leads to"]')).waitForDisplayed();
+  return row;
+}
+
+/**
+ * Waits until a wormhole's line in the open system panel says it leads to
+ * `expected`: a system's name, "?", or for a conflicting claim a pattern for
+ * its question. What else the row says, a search or a question, doesn't
+ * count.
+ */
+export async function waitForLeadsTo(browser, sig, expected, timeout = 10000) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute(
+        (sig) =>
+          [...document.querySelectorAll("section[aria-label=Signatures] button.line")]
+            .find((line) => line.querySelector("strong").textContent.trim() === sig)
+            ?.querySelector(".name")
+            .textContent.trim() ?? null,
+        sig,
+      );
+      return typeof expected === "string" ? last === expected : last !== null && expected.test(last);
+    },
+    () => `${sig} never led to ${expected}; last: ${last}`,
+    { timeout },
+  );
+}
+
+/** Names the system a wormhole leads to from its row's "Leads to". */
 export async function leadToFromRow(browser, sig, system) {
   const row = await openLeadsTo(browser, sig);
   await searchAndPick(browser, "Leads to", system, row);

@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { commands, type MapId, type SystemCard, type SystemKills } from "./bindings";
+  import {
+    commands,
+    type MapId,
+    type MapView,
+    type SystemCard,
+    type SystemKills,
+  } from "./bindings";
   import EditableField from "./EditableField.svelte";
   import type { Outline } from "./flow";
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
@@ -13,6 +19,7 @@
   let {
     mapId,
     card,
+    view,
     kills,
     mayEditHomes,
     onClose,
@@ -23,6 +30,8 @@
   }: {
     mapId: MapId;
     card: SystemCard;
+    /** The map's view, for the system's wormholes. */
+    view: MapView;
     /** Its recent kills, if it had any. */
     kills: SystemKills | undefined;
     /** Whether this member can add and remove homes (ADR 0018); if not, the
@@ -146,6 +155,7 @@
   <SignaturePanel
     {mapId}
     {card}
+    {view}
     {run}
     {onError}
     {onOutline}

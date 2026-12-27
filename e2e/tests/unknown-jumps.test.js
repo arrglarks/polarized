@@ -14,10 +14,10 @@ import {
   createMap,
   fitView,
   openCharacters,
-  signatureRow,
   waitForCard,
   waitForConnection,
   waitForGhosts,
+  waitForLeadsTo,
   waitForNotice,
   waitForText,
 } from "../lib/ui.js";
@@ -84,6 +84,6 @@ appTest("a jump resolves its only candidate, or asks which signature", "unknown-
   await waitForGhosts(browser, [`${J214534}/DEF-456`]);
   await (await card(browser, J214534)).click();
   await (await browser.$("aside[aria-label='System J214534']")).waitForDisplayed();
-  await waitForText(browser, await signatureRow(browser, "GHI-789"), /→ J120335/);
+  await waitForLeadsTo(browser, "GHI-789", "J120335");
   await app.shot("claimed");
 });
