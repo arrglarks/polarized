@@ -40,6 +40,14 @@ _Avoid_: Edge, link, jump
 How far a system is from a character on a map: the fewest open connections between the character's current system and that system, 0 for the system it is in. Stargates don't count. A system that open connections don't reach, or any system while the character is somewhere not on the map, has no distance.
 _Avoid_: Range (that is the **warning range**), hops, distance in light years
 
+**Route**:
+A way from one system to another over stargates and open connections, mixed freely. Its length is counted in jumps, so it can be shorter than the system's **jumps away**, which leaves stargates out.
+_Avoid_: Path, autopilot route (that is the EVE client's own, which knows no connections)
+
+**Destination**:
+A system on the Destinations list, which shows whether each one is on the map, whether a **route** leads there and how long it is. A map's homes are destinations for every member. So are its **map-wide destinations**, which can be added and removed by whoever may do that with its homes. A **private destination** belongs to one installation, which has it on every map.
+_Avoid_: Watchlist (EVE's own is for fleet members), waypoint, target
+
 **Imported connection**:
 A connection a map took from an outside source, today EVE-Scout, and that still carries that source. It is removed, with everything beyond it that no home still reaches, once it expires or its source stops listing it. In every other way it is an ordinary connection.
 _Avoid_: EVE-Scout connection, overlay, external connection
