@@ -1,6 +1,7 @@
 // #620: whether routes are shorter, safer or less secure is chosen with the
 // link in the Destinations box's heading or in Settings. Both show the same
 // choice, and the counts follow it.
+// #621: which connections routes may use is chosen in Settings.
 
 import { appTest } from "../lib/harness.js";
 import { preferenceLink, waitForDestinations } from "../lib/destinations.js";
@@ -83,4 +84,67 @@ appTest("which routes are preferred is chosen in the box and in Settings", "dest
   await (await card(browser, JITA)).click();
   await shows(safer);
   await waitForPreference(browser, "Safer");
+});
+
+/** Each setting for routes: its options, with the picked one in brackets. */
+function routeChoices(browser) {
+  return browser.execute(() =>
+    [...document.querySelectorAll(".settings-panel [role=radiogroup]")]
+      .filter((group) => /routes/i.test(group.getAttribute("aria-label")))
+      .map((group) => {
+        const chips = [...group.querySelectorAll("[role=radio]")].map((chip) =>
+          chip.getAttribute("aria-checked") === "true" ? `[${chip.textContent}]` : chip.textContent,
+        );
+        return `${group.getAttribute("aria-label")}: ${chips.join(", ")}`;
+      }),
+  );
+}
+
+appTest("which connections routes may use is chosen in Settings", "route-connections", async (app, browser) => {
+  await createMap(browser, "Holes");
+  await addHome(browser, "Jita", JITA);
+  await searchAndPick(browser, "Add a home", "Amarr");
+  await waitForCard(browser, AMARR);
+  await searchAndPick(browser, "Pin a system", "J214534");
+  await waitForCard(browser, J214534);
+  // Both of size M, as every hole from high-sec to a C1 is.
+  await invoke(browser, "connect", { a: JITA, b: J214534 });
+  await invoke(browser, "connect", { a: J214534, b: AMARR });
+  await fitView(browser);
+  await (await card(browser, JITA)).click();
+  await waitForPanel(browser, "System Jita");
+  const shows = (line) => waitForDestinations(browser, null, "Jita, you are here", `Amarr, ${line}`);
+  const [throughHoles, byGate] = ["2 jumps, 1 J-space", "11 jumps, 1 low-sec"];
+  await shows(throughHoles);
+
+  await openSettings(browser);
+  assert.deepEqual(await routeChoices(browser), [
+    "Routes: [Shorter], Safer, Less secure",
+    "Routes use end-of-life connections: None, [EOL 4h], EOL 4h and 1h",
+    "Routes use low-mass connections: None, [Reduced], Reduced and critical",
+    "Smallest hole for routes: [Any], M, L, XL",
+  ]);
+  await (await gear(browser)).click();
+
+  await pickSetting(browser, "Smallest hole for routes", "L");
+  await shows(byGate);
+  await pickSetting(browser, "Smallest hole for routes", "M");
+  await shows(throughHoles);
+
+  await pickSetting(browser, "Smallest hole for routes", "XL");
+  await pickSetting(browser, "Routes use end-of-life connections", "EOL 4h and 1h");
+  await pickSetting(browser, "Routes use low-mass connections", "None");
+  await shows(byGate);
+
+  browser = await app.restart();
+  await waitForCard(browser, JITA);
+  await (await card(browser, JITA)).click();
+  await shows(byGate);
+  await openSettings(browser);
+  assert.deepEqual(await routeChoices(browser), [
+    "Routes: [Shorter], Safer, Less secure",
+    "Routes use end-of-life connections: None, EOL 4h, [EOL 4h and 1h]",
+    "Routes use low-mass connections: [None], Reduced, Reduced and critical",
+    "Smallest hole for routes: Any, M, L, [XL]",
+  ]);
 });
