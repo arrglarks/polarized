@@ -12,6 +12,7 @@
     type WormholeLine,
   } from "./bindings";
   import { clock } from "./clock.svelte";
+  import { claimedTooText } from "./conflict";
   import EditableField from "./EditableField.svelte";
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
   import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
@@ -173,9 +174,9 @@
           onClear={() => run(() => commands.setSignatureClass(mapId, w.system, sigId, null))}
         />
       {/if}
-      {#if w.conflict}
+      {#if w.conflict && w.sig_id !== null}
         <p class="conflict" role="alert">
-          ⚠ {w.sig_id} is claimed by another connection too.
+          ⚠ {claimedTooText(w.sig_id)}
           <button type="button" class="link" onclick={() => onSelectSystem(w.system)}>
             Fix it on its row in {nameOf(w.system)}
           </button>
