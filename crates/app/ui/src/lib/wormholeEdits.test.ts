@@ -43,6 +43,7 @@ describe("a connection's edits write to the connection", () => {
     await edits.setEol(null);
     await edits.setMass("Reduced");
     await edits.setMass(null);
+    await edits.setFirstSeen!(1_700_000_000_000);
     await edits.markCollapsed!();
     const to = { mapId: MAP, connection: "c1" };
     expect(sent).toEqual([
@@ -52,6 +53,7 @@ describe("a connection's edits write to the connection", () => {
       ["clear_eol", to],
       ["report_mass", { ...to, mass: "Reduced" }],
       ["clear_mass", to],
+      ["set_first_seen", { ...to, at: 1_700_000_000_000 }],
       ["mark_collapsed", to],
     ]);
   });
@@ -61,7 +63,7 @@ describe("a connection's edits write to the connection", () => {
   });
 });
 
-test("an unknown system's edits write to its signature, and it can't be collapsed", async () => {
+test("an unknown system's edits write to its signature, and it has no first seen or collapse to set", async () => {
   const edits = wormholeEdits(MAP, unknown)!;
   await edits.setClass!("C3");
   await edits.setClass!(null);
@@ -82,6 +84,7 @@ test("an unknown system's edits write to its signature, and it can't be collapse
     ["report_signature_mass", { ...to, mass: "Critical" }],
     ["clear_signature_mass", to],
   ]);
+  expect(edits.setFirstSeen).toBeNull();
   expect(edits.markCollapsed).toBeNull();
 });
 

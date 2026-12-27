@@ -521,8 +521,7 @@ appTest("in a narrow panel a wormhole takes two lines, and only its system is cu
     const connection = connectionId(JITA, J214534, { system: JITA, sig: "ABC-123" });
     await invoke(browser, "set_hole_type", { connection, systemId: J214534, holeType: "N110" });
     await invoke(browser, "report_eol", { connection, stage: "Eol4h" });
-    await invoke(browser, "report_mass", { connection, mass: "Reduced" });
-    await waitForLine(browser, "ABC-123", /<50%$/);
+    await waitForLine(browser, "ABC-123", /M · [34]h$/);
     // Its ⚠ takes room too.
     await pickKind(browser, "ABC-123", "Gas");
     await waitForMarks(browser, "ABC-123", { warned: "Its kind is Gas, but it leads to J214534." });

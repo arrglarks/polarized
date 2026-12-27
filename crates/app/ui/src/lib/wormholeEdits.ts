@@ -11,6 +11,7 @@ import {
   type MapId,
   type MassState,
   type Size,
+  type UtcMillis,
   type WormholeLine,
 } from "./bindings";
 import type { Hole } from "./systemWormholes";
@@ -47,6 +48,9 @@ export interface WormholeEdits {
   setEol: (stage: EolStage | null) => Promise<unknown>;
   /** Reports its mass left, seen now. */
   setMass: (mass: MassState | null) => Promise<unknown>;
+  /** Sets when it was first seen, in Unix ms. An unknown system's is when its
+   * signature was added, which can't be changed. */
+  setFirstSeen: ((at: UtcMillis) => Promise<unknown>) | null;
   /** Marks it collapsed. An unknown system can't be. */
   markCollapsed: (() => Promise<unknown>) | null;
 }
@@ -71,6 +75,7 @@ export function wormholeEdits(mapId: MapId, hole: Hole): WormholeEdits | null {
         setSize: (size) => commands.setConnectionSize(mapId, id, size),
         setEol: (stage) => (stage ? commands.reportEol(mapId, id, stage) : commands.clearEol(mapId, id)),
         setMass: (mass) => (mass ? commands.reportMass(mapId, id, mass) : commands.clearMass(mapId, id)),
+        setFirstSeen: (at) => commands.setFirstSeen(mapId, id, at),
         markCollapsed: () => commands.markCollapsed(mapId, id),
       };
     }
@@ -94,6 +99,7 @@ export function wormholeEdits(mapId: MapId, hole: Hole): WormholeEdits | null {
           mass
             ? commands.reportSignatureMass(mapId, system, sig, mass)
             : commands.clearSignatureMass(mapId, system, sig),
+        setFirstSeen: null,
         markCollapsed: null,
       };
     }

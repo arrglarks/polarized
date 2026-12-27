@@ -8,6 +8,7 @@
   import {
     commands,
     type EolStage,
+    type EveScoutState,
     type MapId,
     type MassState,
     type RemovalTrigger,
@@ -20,6 +21,8 @@
   import { claimantsText } from "./conflict";
   import ConflictFix from "./ConflictFix.svelte";
   import EditableField from "./EditableField.svelte";
+  import { checkedText } from "./eveScout";
+  import EveScoutSource from "./EveScoutSource.svelte";
   import FieldWarning from "./FieldWarning.svelte";
   import { focusIfLost, heldControl, type Focusable } from "./focusFallback";
   import KindIcon from "./KindIcon.svelte";
@@ -35,10 +38,12 @@
   import {
     connectionLabel,
     eolStageText,
+    firstSeenAt,
     MASS_LEFT,
     overriddenText,
     reportedText,
     shortState,
+    toLocalInput,
   } from "./wormhole";
   import { wormholeEdits } from "./wormholeEdits";
   import WormholeSide from "./WormholeSide.svelte";
@@ -58,6 +63,7 @@
     row,
     classes,
     sizes,
+    eveScout,
     open,
     offered,
     run,
@@ -79,6 +85,8 @@
     classes: string[];
     /** The sizes that can be set by hand, from the view (`MapView.sizes`). */
     sizes: Size[];
+    /** How fresh EVE-Scout's feed is here: an import's Checked. */
+    eveScout: EveScoutState;
     /** Whether its fields show. */
     open: boolean;
     /** Its signature is offered for removal (`RemovalOffers`). */
@@ -110,8 +118,10 @@
   const sig = $derived(row.sig);
   const edits = $derived(wormholeEdits(mapId, row.hole));
   const collapsed = $derived(row.hole.kind === "connection" && row.hole.line.collapsed);
+  /** The EVE-Scout entry it is imported from, if it is. */
+  const entry = $derived(row.hole.kind === "connection" ? row.hole.line.eve_scout_entry : null);
   /** Which of its fields are being edited. */
-  const fieldsEditing = $state({ name: false, near: false, far: false });
+  const fieldsEditing = $state({ name: false, near: false, far: false, firstSeen: false });
   $effect(() => {
     editing = Object.values(fieldsEditing).some(Boolean);
   });
@@ -215,7 +225,7 @@
         {:else if row.class}
           <ClassTag cls={row.class.text} />
         {/if}
-        <span class="name">{row.far?.name ?? "?"}</span>
+        <span class="name" class:unknown={row.far === null}>{row.far?.name ?? "?"}</span>
       {/if}
     </span>
     <span class="state">
@@ -225,8 +235,8 @@
           >{#if brief.size}{@render shown(brief.size)}{#if brief.rest}{" · "}{/if}{/if}{brief.rest}</span
         >
       {/if}
+      <span class="dot" class:on={toFill} title={toFill || undefined} aria-hidden="true"></span>
     </span>
-    <span class="dot" class:on={toFill} title={toFill || undefined} aria-hidden="true"></span>
   </button>
   <!-- Out of the button, or it would be in its name too. -->
   <span id="{id}-about" hidden>{about}</span>
@@ -347,6 +357,30 @@
             {#if mass}<small>{reportedText(when(mass.at))}</small>{/if}
           </div>
         {/if}
+        {#if row.line && edits}
+          {@const { setFirstSeen } = edits}
+          <span class="label" aria-hidden={setFirstSeen !== null}>First seen</span>
+          {#if setFirstSeen}
+            <div class="date">
+              <EditableField
+                label="First seen"
+                labelHidden
+                type="datetime-local"
+                value={toLocalInput(row.line.first_seen)}
+                onCommit={(text) => setFirstSeen(firstSeenAt(text))}
+                bind:editing={fieldsEditing.firstSeen}
+              />
+            </div>
+          {:else}
+            <span>{when(row.line.first_seen)}</span>
+          {/if}
+        {/if}
+        {#if entry !== null}
+          <span class="label">Source</span>
+          <EveScoutSource {entry} {onError} />
+          <span class="label">Checked</span>
+          <span>{checkedText(eveScout, clock.now)}</span>
+        {/if}
       {/if}
 
       <!-- Each control below has its own name, signature included. -->
@@ -417,12 +451,13 @@
 
   /* The columns line up down the list: all but the system's and the state's
      are of a set width. The system's gives way first, by cutting its name
-     off; its class never is. */
+     off; its class never is. Once no more than a letter or two of the name
+     would be left, what doesn't fit goes on a line of its own instead. */
   .line {
-    display: grid;
-    grid-template-columns: 1.15rem 3.75rem 2.35rem minmax(min-content, 1fr) auto 0.5rem;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.25rem;
+    gap: 0 0.25rem;
     width: 100%;
     padding: 0.28rem 0.2rem;
     border: none;
@@ -447,6 +482,8 @@
   }
 
   strong {
+    flex: none;
+    width: 3.75rem;
     font-family: ui-monospace, monospace;
     white-space: nowrap;
   }
@@ -464,31 +501,43 @@
   }
 
   .type {
+    flex: none;
+    width: 2.35rem;
     color: var(--muted);
     white-space: nowrap;
   }
 
   .to {
     display: flex;
+    flex: 1 1 0;
     align-items: baseline;
     gap: 0.25rem;
+    min-width: min-content;
   }
 
   .to > :global(.class-tag) {
     flex: none;
   }
 
-  /* No width of its own, so it takes what the others leave. */
+  /* It takes what the others leave. */
   .name {
     flex: 1 1 0;
     width: 0;
-    min-width: 0;
+    min-width: 2em;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .name.unknown {
+    min-width: min-content;
+  }
+
   .state {
+    display: flex;
+    align-items: baseline;
+    gap: 0.25rem;
+    margin-left: auto;
     color: var(--muted);
     font-size: 0.78rem;
     white-space: nowrap;
@@ -504,6 +553,8 @@
 
   /* Something is still to fill in. Without that it keeps its column. */
   .dot {
+    flex: none;
+    align-self: center;
     width: 0.5rem;
     height: 0.5rem;
     border-radius: 50%;
@@ -571,13 +622,19 @@
     gap: 0.4rem;
   }
 
+  /* A date can't wrap: without room for it beside its name, it goes under
+     that. */
+  @container (max-width: 18rem) {
+    .date {
+      grid-column: 1 / -1;
+    }
+  }
+
   /* Narrow for its text (as MapView's own rules): the system and the state
      go on a line of their own, and each field under its name. */
   @container (max-width: 14rem) {
     .line {
       position: relative;
-      display: flex;
-      flex-wrap: wrap;
       gap: 0 0.15rem;
       padding-inline: 0.1rem;
       font-size: 0.7rem;
@@ -590,15 +647,19 @@
       flex-basis: 100%;
     }
 
+    strong,
+    .type {
+      width: auto;
+    }
+
     .to {
       order: 2;
-      flex: 1 1 0;
-      min-width: min-content;
     }
 
     /* Closer together, to fit beside the class with a ⚠ too. */
     .state {
       order: 2;
+      gap: 0.1rem;
       font-size: 0.65rem;
       word-spacing: -0.2em;
     }
@@ -622,6 +683,7 @@
       padding-top: 0;
     }
 
+    .date,
     .wide {
       grid-column: 1;
     }
