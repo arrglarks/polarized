@@ -226,6 +226,8 @@ appTest("a wormhole's row stays open as its far side's founding signature is swi
   // From Jita, where no signature is known for it.
   await select(browser, "Jita", JITA);
   await openWormhole(browser, "no sig");
+  await setType(browser, NEAR, "K162");
+  await waitForLine(browser, "no sig", /^no sig K162 C2 J164417/);
   const pick = await browser.$(await control(browser, FAR_SIG));
   assert.equal(await pick.getValue(), "YYY-888");
   await focusOn(browser, pick);
