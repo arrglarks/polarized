@@ -142,11 +142,12 @@
     else rest.cancel();
   }
 
-  /** Cancel, Esc, or the question went with its control: Rust drops the
-   * preview, unless it is already another's or gone. */
+  /** Cancel, Esc, or the question went with its control, or the control now
+   * removes something else: Rust drops the preview asked about, unless it is
+   * already another's or gone. */
   function cancelled() {
     picked = null;
-    if (preview) commands.cancelRemoval(host.mapId).catch(host.onError);
+    if (shown && sameTrigger(shown.trigger, host.removal?.trigger)) commands.cancelRemoval(host.mapId).catch(host.onError);
   }
 </script>
 

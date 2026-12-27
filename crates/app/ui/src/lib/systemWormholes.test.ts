@@ -82,7 +82,7 @@ function rowsOf(
   return systemWormholes(jita, { systems, connections, unknowns });
 }
 
-describe("which signatures have a row", () => {
+describe("which wormholes have a row", () => {
   test("an unclaimed Wormhole-group signature has one, expired or not", () => {
     const rows = rowsOf([sig("ABC-123", { unknown: true }), sig("DEF-456", { unknown: true, expires_at: 1 })], {
       unknowns: [unknown("ABC-123"), unknown("DEF-456")],
@@ -141,6 +141,64 @@ describe("which signatures have a row", () => {
   test("a wormhole signature that only a removed connection claims keeps its row", () => {
     expect(rowsOf([sig("ABC-123")])).toMatchObject([
       { key: "ABC-123", hole: { kind: "removed" }, holeType: null, far: null, line: null },
+    ]);
+  });
+
+  test("a connection with no signature here has one, whichever end is here", () => {
+    const jumped = connection(end(JITA, { inferred_hole_type: "K162" }), end(J1, { sig_id: "ZZZ-999" }));
+    const other = connection(end(J2, { sig_id: "ZZZ-998" }), end(JITA), { warning: true });
+    expect(rowsOf([], { connections: [jumped, other] })).toMatchObject([
+      {
+        key: jumped.id,
+        sigId: null,
+        sig: null,
+        hole: { kind: "connection", near: { system: JITA }, far: { system: J1 } },
+        holeType: { text: "K162", inferred: true },
+        class: { text: "C3", inferred: false },
+        far: { id: J1, name: "J211936", home: true },
+        line: jumped,
+        warning: false,
+        outline: { connection: jumped.id, system: J1 },
+      },
+      { key: other.id, far: { name: "J105934" }, warning: true, outline: { system: J2 } },
+    ]);
+  });
+
+  test("so has one whose claimed signature isn't in the system", () => {
+    const connections = [
+      connection(end(JITA, { sig_id: "DEF-456" }), end(J1)),
+      connection(end(JITA, { sig_id: "DEF-456" }), end(J2)),
+    ];
+    expect(rowsOf([sig("ABC-123", { unknown: true })], { connections, unknowns: [unknown("ABC-123")] })).toMatchObject([
+      { key: "ABC-123", sigId: "ABC-123" },
+      { key: connections[0].id, sigId: "DEF-456", sig: null, far: { name: "J211936" } },
+      { key: connections[1].id, sigId: "DEF-456", sig: null, far: { name: "J105934" } },
+    ]);
+  });
+
+  test("open connections with no signature come first, then rows with one, then collapsed ones with none", () => {
+    const to = (system: number, near: Partial<WormholeLine>, over: Partial<ConnectionLine> = {}) =>
+      connection(end(JITA, near), end(system), over);
+    const connections = [
+      to(J1, {}, { id: "1:collapsed", collapsed: true }),
+      to(J1, {}, { id: "2:open" }),
+      to(J1, { sig_id: "ABC-123" }, { id: "3:claimed", collapsed: true }),
+      to(J2, {}, { id: "4:open" }),
+      to(J2, { sig_id: "BBB-222" }, { id: "5:deleted" }),
+      to(J2, {}, { id: "6:collapsed", collapsed: true }),
+    ];
+    const signatures = [
+      sig("ABC-123", { far_end: claimedFor(J1, "J211936") }),
+      sig("DEF-456", { unknown: true, expires_at: 1 }),
+    ];
+    expect(rowsOf(signatures, { connections, unknowns: [unknown("DEF-456")] }).map((r) => r.key)).toEqual([
+      "2:open",
+      "4:open",
+      "ABC-123",
+      "5:deleted",
+      "DEF-456",
+      "1:collapsed",
+      "6:collapsed",
     ]);
   });
 

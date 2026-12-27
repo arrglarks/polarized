@@ -24,6 +24,7 @@ import {
   waitForConnection,
   waitForGhosts,
   waitForLeadsTo,
+  waitForNotice,
   waitForPanel,
   waitForText,
   waitUntil,
@@ -129,6 +130,29 @@ async function waitForFocus(browser, want) {
   );
 }
 
+/** Waits until the map outlines exactly these connections and systems. */
+async function waitForOutline(browser, ...want) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute(() =>
+        [...document.querySelectorAll(":is(.svelte-flow__edge, .svelte-flow__node).outlined")].map((e) => e.dataset.id),
+      );
+      return last.sort().join() === want.sort().join();
+    },
+    () => `the map never outlined ${want.join() || "nothing"}; last: ${last}`,
+  );
+}
+
+/** Waits until the map does, or doesn't, show a removal asked about. */
+function waitForRemovalShown(browser, shown) {
+  return browser.waitUntil(
+    async () => (await browser.execute(() => document.querySelector(".svelte-flow__edge.removing") !== null)) === shown,
+    { timeoutMsg: `the map ${shown ? "never showed" : "kept showing"} what the removal takes` },
+  );
+}
+
 const focusOn = (browser, element) => browser.execute((el) => el.focus(), element);
 const nameField = async (browser, sig) => (await signatureRow(browser, sig)).$(".field input");
 
@@ -227,18 +251,7 @@ appTest("a wormhole's row stays open as where it leads changes", "wormhole-row-l
   await app.shot("named");
 
   // Its connection and far system are outlined while it has focus.
-  const outlined = () =>
-    browser.execute(() =>
-      [...document.querySelectorAll(":is(.svelte-flow__edge, .svelte-flow__node).outlined")].map((e) => e.dataset.id).sort(),
-    );
-  const outlineIs = async (...want) => {
-    let last;
-    await waitUntil(
-      browser,
-      async () => (last = await outlined()).join() === want.sort().join(),
-      () => `the map never outlined ${want.join() || "nothing"}; last: ${last}`,
-    );
-  };
+  const outlineIs = (...want) => waitForOutline(browser, ...want);
   const id = connectionId(JITA, J214534, { system: JITA, sig: "ABC-123" });
   const title = await browser.$("aside h2");
   await title.moveTo(); // Off the row, where the pointer picked the system.
@@ -288,6 +301,140 @@ appTest("a wormhole's row stays open as where it leads changes", "wormhole-row-l
   await waitForLeadsTo(browser, "ABC-123", "Amarr");
   await waitForOpen(browser, "ABC-123");
   await waitForFocus(browser, "Change");
+});
+
+appTest("a connection with no signature is listed, and claims one in its row", "wormhole-row-claims", async (app, browser) => {
+  await createMap(browser, "Claims");
+  await addHome(browser, "Jita", JITA);
+  await (await card(browser, JITA)).click();
+  await waitForPanel(browser, "System Jita");
+  await searchAndPick(browser, "Connect to a system", "J214534", await browser.$("aside"));
+  await waitForConnection(browser, JITA, J214534);
+  await waitForSections(browser, ["Wormholes (1)", "no sig"]);
+  await paste(browser, wormholeScan("ABC-123", "GHI-789"));
+  await waitForSections(browser, ["Wormholes (3)", "no sig", "ABC-123", "GHI-789"]);
+  await waitForText(browser, await browser.$(`${SIGNATURES} h3`), /^Signatures \(2\)$/);
+  await waitForLine(browser, "no sig", /^no sig — C1 J214534 M$/);
+  await resetPanelWidth(browser);
+
+  const bare = connectionId(JITA, J214534);
+  await focusOn(browser, await wormholeButton(browser, "GHI-789"));
+  await waitForOutline(browser);
+  await focusOn(browser, await wormholeButton(browser, "no sig"));
+  await waitForOutline(browser, bare, String(J214534));
+  await focusOn(browser, await wormholeButton(browser, "GHI-789"));
+  await waitForOutline(browser);
+  await (await wormholeButton(browser, "no sig")).moveTo();
+  await waitForOutline(browser, bare, String(J214534));
+
+  // Opened, it says where it leads. That can't be changed, and there is no
+  // signature to name.
+  const fields = await (await openWormhole(browser, "no sig")).$("[role=group]");
+  const pick = await fields.$("select[aria-label='Signature on this side']");
+  assert.equal(await pick.getValue(), "");
+  assert.match(await fields.getText(), /Leads to\s+C1\s+J214534/);
+  assert.doesNotMatch(await fields.getText(), /Change|Name|Kind/);
+  await app.shot("no-signature");
+
+  // Its removal asks in the button's place, as the Connection panel's does.
+  await focusOn(browser, await fields.$("button=Remove…"));
+  await browser.keys("Enter");
+  const question = await fields.$(".ask[role=group]");
+  await question.waitForDisplayed();
+  await waitForText(browser, question, /Remove /);
+  assert.equal(await (await fields.$("button=Remove…")).isExisting(), false, "Remove… stayed");
+  await waitForFocus(browser, "Cancel");
+  await app.shot("asking");
+  await browser.keys("Escape");
+  await question.waitForExist({ reverse: true });
+  await waitForFocus(browser, "Remove…");
+
+  // A claim takes the question away, and the removal it showed on the map.
+  await browser.keys("Enter");
+  await question.waitForDisplayed();
+  await waitForRemovalShown(browser, true);
+  await focusOn(browser, pick);
+  await pick.selectByVisibleText("ABC-123");
+  await waitForSections(browser, ["Wormholes (2)", "ABC-123", "GHI-789"]);
+  await waitForGhosts(browser, [`${JITA}/GHI-789`]);
+  await waitForOpen(browser, "ABC-123");
+  await waitForFocus(browser, "Signature on this side");
+  await question.waitForExist({ reverse: true });
+  await waitForRemovalShown(browser, false);
+  assert.equal(await pick.getValue(), "ABC-123", "the picker was made anew");
+  await app.shot("claimed");
+
+  // Another one, which has a row already; then none again.
+  await pick.selectByVisibleText("GHI-789");
+  await waitForGhosts(browser, [`${JITA}/ABC-123`]);
+  await waitForOpen(browser, "GHI-789");
+  await waitForLine(browser, "GHI-789", /J214534 M$/);
+  await waitForLine(browser, "ABC-123", /\?$/);
+  await waitForFocus(browser, "Signature on this side");
+  await pick.selectByVisibleText("none");
+  await waitForSections(browser, ["Wormholes (3)", "no sig", "ABC-123", "GHI-789"]);
+  await waitForOpen(browser, "no sig");
+  await waitForFocus(browser, "Signature on this side");
+
+  // A refused pick goes back: XYZ-999 is gone, as when a peer has just
+  // removed it.
+  await browser.execute((el) => el.append(new Option("XYZ-999", "XYZ-999")), pick);
+  await pick.selectByVisibleText("XYZ-999");
+  await waitForNotice(browser, "signature XYZ-999 isn't in system");
+  await browser.waitUntil(async () => (await pick.getValue()) === "", {
+    timeoutMsg: "the picker kept showing the refused signature",
+  });
+  await waitForOpen(browser, "no sig");
+
+  // Collapsed with no signature, it goes last.
+  await invoke(browser, "mark_collapsed", { connection: bare });
+  await waitForSections(browser, ["Wormholes (3)", "ABC-123", "GHI-789", "no sig"]);
+  await waitForOpen(browser, "no sig");
+
+  // Removed: the row goes, and focus to the one before it.
+  await focusOn(browser, await fields.$("button=Remove…"));
+  await browser.keys("Enter");
+  await question.waitForDisplayed();
+  await (await question.$("button=Remove")).click();
+  await waitForConnection(browser, JITA, J214534, { gone: true });
+  await waitForSections(browser, ["Wormholes (2)", "ABC-123", "GHI-789"]);
+  await waitForOpen(browser);
+  await waitForFocus(browser, "row GHI-789");
+});
+
+appTest("a wormhole's row follows a switch of its founding signature", "wormhole-row-switch", async (app, browser) => {
+  await startWith(browser, "Switch", wormholeScan("ABC-123", "GHI-789"));
+  await waitForSections(browser, ["Wormholes (2)", "ABC-123", "GHI-789"]);
+  await leadToFromRow(browser, "ABC-123", "J214534");
+  await waitForLeadsTo(browser, "ABC-123", "J214534");
+  await waitForOpen(browser, "ABC-123");
+  const pick = await (await signatureRow(browser, "ABC-123")).$("select[aria-label='Signature on this side']");
+  await focusOn(browser, pick);
+
+  // The other signature founds the connection that takes its place.
+  await pick.selectByVisibleText("GHI-789");
+  await waitForConnection(browser, JITA, J214534, { via: { system: JITA, sig: "GHI-789" } });
+  await waitForGhosts(browser, [`${JITA}/ABC-123`]);
+  await waitForSections(browser, ["Wormholes (2)", "ABC-123", "GHI-789"]);
+  await waitForOpen(browser, "GHI-789");
+  await waitForLine(browser, "GHI-789", /J214534 M$/);
+  await waitForFocus(browser, "Signature on this side");
+  assert.equal(await pick.getValue(), "GHI-789", "the picker was made anew");
+  await app.shot("switched");
+
+  // To none: the pair's bare connection.
+  await pick.selectByVisibleText("none");
+  await waitForConnection(browser, JITA, J214534);
+  await waitForSections(browser, ["Wormholes (3)", "no sig", "ABC-123", "GHI-789"]);
+  await waitForOpen(browser, "no sig");
+  await waitForFocus(browser, "Signature on this side");
+  await app.shot("switched-to-none");
+
+  // Every row still opens by its own button.
+  await openWormhole(browser, "ABC-123");
+  await waitForOpen(browser, "ABC-123");
+  await openWormhole(browser, "GHI-789");
+  await waitForOpen(browser, "GHI-789");
 });
 
 appTest("a wormhole's row goes with its wormhole, and only then", "wormhole-row-leaves", async (app, browser) => {

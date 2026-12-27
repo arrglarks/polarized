@@ -267,3 +267,40 @@ async fn switching_the_founding_signature_in_the_connection_panel_is_at_once_and
     assert_eq!(v.unknowns.len(), 1);
     shell.shutdown().await;
 }
+
+/// Un-claiming can leave a jump's connection as one with the hole a
+/// signature founded (ADR 0010), which the view then lists it under.
+#[tokio::test]
+async fn unclaiming_says_which_connection_it_is_then_shown_as() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+    shell
+        .add_signature(
+            id.clone(),
+            A,
+            "XYZ-789".into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+    let pick = |connection: String, sig: Option<&str>| {
+        shell.claim_signature(id.clone(), connection, A, sig.map(Into::into))
+    };
+    let between = |v: &MapView| {
+        let ids = v.connections.iter().map(|c| c.id.clone());
+        ids.filter(|id| id.starts_with(&format!("{}:{}", A.min(B), A.max(B))))
+            .collect::<Vec<_>>()
+    };
+    let bare = pick(founded(B), None).await.unwrap().unwrap();
+    assert_eq!(pick(bare.clone(), Some("XYZ-789")).await.unwrap(), None);
+    assert_eq!(lead(&shell, &id, B).await, LeadsTo::Done);
+    assert_eq!(between(&view(&shell).await), [bare.clone(), founded(B)]);
+
+    let shown_as = pick(bare, None).await.unwrap();
+
+    assert_eq!(shown_as, Some(founded(B)));
+    assert_eq!(between(&view(&shell).await), [founded(B)]);
+    shell.shutdown().await;
+}

@@ -286,8 +286,9 @@ export const commands = {
 	 *  ID, as in `ConnectionLine::id`), carrying over what was seen on it.
 	 *  `null` or blank un-claims the sig claimed at that end.
 	 *  On a founding signature's side it switches that signature: another
-	 *  connection takes `connection`'s place, whose ID is returned. `null` when
-	 *  `connection` keeps its ID.
+	 *  connection takes `connection`'s place, whose ID is returned. Un-claiming
+	 *  can also make the view show `connection` as one with another (ADR 0010),
+	 *  whose ID is then returned. `null` when `connection` keeps its ID.
 	 */
 	claimSignature: (mapId: MapId, connection: string, systemId: number, sigId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("claim_signature", { mapId, connection, systemId, sigId }, options),
 	/**

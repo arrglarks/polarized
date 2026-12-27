@@ -31,6 +31,7 @@ import {
   waitForCard,
   waitForGhosts,
   waitForSwitcher,
+  wormholeButton,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -300,10 +301,16 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
           await look(`system-search-${typed}`);
           await search.clearValue();
         }
-        await browser.execute(() => document.querySelector("aside button.line").click());
-        await (await aside.$("[role=group][aria-label='Wormhole ABC-123']")).waitForDisplayed();
-        await browser.execute(() => document.querySelector("aside button.line").scrollIntoView());
-        await look("system-wormhole");
+        for (const [sig, group, as] of [
+          ["no sig", "Wormhole to Amarr", "connection"],
+          ["ABC-123", "Wormhole ABC-123", "wormhole"],
+        ]) {
+          const line = await wormholeButton(browser, sig);
+          await browser.execute((el) => el.click(), line);
+          await (await aside.$(`[role=group][aria-label='${group}']`)).waitForDisplayed();
+          await browser.execute((el) => el.scrollIntoView(), line);
+          await look(`system-${as}`);
+        }
         await pressed("Kind of ABC-123: Wormhole", "wormhole-kinds");
         await pressed("Add", "add");
         await pressed("Kind: Unknown", "kinds");

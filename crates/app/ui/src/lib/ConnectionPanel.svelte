@@ -11,7 +11,6 @@
     type Size,
     type WormholeLine,
   } from "./bindings";
-  import { changeAtOnce } from "./atOnce";
   import { clock } from "./clock.svelte";
   import EditableField from "./EditableField.svelte";
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
@@ -21,6 +20,7 @@
   import PossibleTypes from "./PossibleTypes.svelte";
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import SeenInGame from "./SeenInGame.svelte";
+  import SignatureSelect from "./SignatureSelect.svelte";
   import ValueSelect from "./ValueSelect.svelte";
   import ClassTag from "./ClassTag.svelte";
   import {
@@ -90,18 +90,6 @@
     return commands.setHoleType(mapId, line.id, w.system, code);
   }
 
-  // Picking a sig claims it for this end at once; "none" un-claims the one
-  // there. A refused pick goes back to the claimed sig (rule 9).
-  function claim(select: HTMLSelectElement, i: number) {
-    const sig = select.value;
-    changeAtOnce(
-      select,
-      () => wormholes[i].sig_id ?? "",
-      () => onClaim(wormholes[i].system, sig || null),
-      onError,
-    );
-  }
-
   // The pair's size set by hand (#256): `null` clears it.
   function setSize(value: Size | null) {
     return commands.setConnectionSize(mapId, line.id, value);
@@ -146,15 +134,12 @@
       <div class="fields">
         <label>
           Sig
-          <select value={w.sig_id ?? ""} onchange={(e) => claim(e.currentTarget, i)}>
-            <option value="">none</option>
-            {#if w.sig_id}
-              <option value={w.sig_id}>{w.sig_id}</option>
-            {/if}
-            {#each w.claimable as sig (sig)}
-              <option value={sig}>{sig}</option>
-            {/each}
-          </select>
+          <SignatureSelect
+            label="Sig"
+            wormhole={w}
+            onClaim={(sigId) => onClaim(w.system, sigId)}
+            {onError}
+          />
         </label>
         <!-- An inferred type (#259) is the placeholder: typing overrides it. -->
         <div class="type">
@@ -373,13 +358,6 @@
 
   .type {
     width: 6.5rem;
-  }
-
-  select {
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
   }
 
   .facts {
