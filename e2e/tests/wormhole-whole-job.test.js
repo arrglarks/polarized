@@ -355,10 +355,15 @@ appTest("a wormhole is reached and edited with the keyboard alone", "wormhole-ke
   await waitForPanel(browser, "System Jita");
   await browser.keys("Escape");
   await waitForPanel(browser, null);
-  assert.equal(
-    await browser.execute(() => document.activeElement.closest(".svelte-flow__node")?.dataset.id),
-    String(JITA),
-    "focus didn't go back to the system's card",
+  // Focus goes to the system's card, once the panel has gone.
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute(() => document.activeElement.closest(".svelte-flow__node")?.dataset.id ?? null);
+      return last === String(JITA);
+    },
+    () => `focus didn't go back to the system's card; last: ${last}`,
   );
 });
 
