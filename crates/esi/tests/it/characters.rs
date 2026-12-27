@@ -4,9 +4,10 @@
 use std::net::TcpListener;
 use std::sync::Arc;
 
-use polarized_esi::fake::{FakeSso, MemoryKeychain, PromptingKeychain};
+use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, PromptingKeychain};
 use polarized_esi::{
     CharacterState, CharacterStatus, Characters, Keychain, KeychainError, LoginError, LoginPhase,
+    Poller,
 };
 
 struct Setup {
@@ -61,7 +62,7 @@ async fn logging_in_lists_the_character_as_ok_and_keeps_its_refresh_token_in_the
 }
 
 #[tokio::test]
-async fn the_browser_is_sent_to_sso_with_pkce_and_the_location_scopes() {
+async fn the_browser_is_sent_to_sso_with_pkce_the_location_scopes_and_public_data() {
     let setup = Setup::new().await;
     let characters = setup.characters(vec![]);
     setup.sso.will_log_in(1, "A");
@@ -75,7 +76,8 @@ async fn the_browser_is_sent_to_sso_with_pkce_and_the_location_scopes() {
     assert_eq!(query["code_challenge_method"], "S256");
     assert_eq!(
         query["scope"],
-        "esi-location.read_location.v1 esi-location.read_ship_type.v1 esi-location.read_online.v1"
+        "esi-location.read_location.v1 esi-location.read_ship_type.v1 \
+         esi-location.read_online.v1 publicData"
     );
     assert!(query["redirect_uri"].starts_with("http://localhost:"));
     assert!(query["redirect_uri"].ends_with("/callback"));
@@ -126,6 +128,34 @@ async fn known_characters_with_working_refresh_tokens_check_ok() {
         characters.list(),
         vec![state(7, "Seven", CharacterStatus::Ok)]
     );
+}
+
+#[tokio::test]
+async fn a_character_logged_in_before_public_data_was_asked_for_needs_no_new_login() {
+    let setup = Setup::new().await;
+    let location_scopes = [
+        "esi-location.read_location.v1",
+        "esi-location.read_ship_type.v1",
+        "esi-location.read_online.v1",
+    ];
+    let old_login = setup.sso.logged_in_before(7, "Seven", &location_scopes);
+    setup.keychain.save(7, &old_login).unwrap();
+    setup
+        .sso
+        .set_character(7, FakeCharacter::in_space(31000001));
+    let characters = setup.characters(vec![(7, "Seven".into())]);
+
+    characters.check_all().await;
+    let polled = Poller::new(setup.sso.esi_config())
+        .poll(&characters, std::time::SystemTime::now())
+        .await;
+
+    assert_eq!(
+        characters.list(),
+        vec![state(7, "Seven", CharacterStatus::Ok)]
+    );
+    assert_eq!(polled.answers[0].solar_system_id, 31000001);
+    assert!(setup.sso.opened_urls().is_empty(), "no login was asked for");
 }
 
 #[tokio::test]
