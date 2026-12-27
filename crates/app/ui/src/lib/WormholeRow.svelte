@@ -10,9 +10,10 @@
   import ClassTag from "./ClassTag.svelte";
   import { clock } from "./clock.svelte";
   import { innerSurface } from "./closingSurface";
-  import { claimantsText, conflictText } from "./conflict";
+  import { claimantsText } from "./conflict";
   import ConflictFix from "./ConflictFix.svelte";
   import EditableField from "./EditableField.svelte";
+  import FieldWarning from "./FieldWarning.svelte";
   import { focusIfLost, heldControl, type Focusable } from "./focusFallback";
   import KindIcon from "./KindIcon.svelte";
   import KindPicker from "./KindPicker.svelte";
@@ -21,7 +22,7 @@
   import { closesOnEsc } from "./sidePanel";
   import { kindOf, type SignatureKind } from "./signatureKind";
   import SignatureSelect from "./SignatureSelect.svelte";
-  import type { WormholeRow } from "./systemWormholes";
+  import { missingFrom, type WormholeRow } from "./systemWormholes";
   import type { Shown } from "./unknown";
   import { connectionLabel, eolStageText, shortState } from "./wormhole";
 
@@ -70,12 +71,19 @@
     editing?: boolean;
   } = $props();
 
+  const id = $props.id();
   const sig = $derived(row.sig);
   /** What the line ends in. */
   const brief = $derived(row.line && shortState(row.line, clock.now));
   /** The same in full, as the wormhole's own panel says it. */
   const inFull = $derived((row.line && connectionLabel(row.line, clock.now)) || undefined);
   const gone = $derived(brief?.life === "expired" || brief?.life === "collapsed");
+  /** Why it has a ⚠ and what its dot stands for (W9, W10), as their tooltips
+   * and the button's description; empty without one. */
+  const warned = $derived(row.warnings.join(" "));
+  const missing = $derived(missingFrom(row, clock.now).join(", "));
+  const toFill = $derived(missing && `Missing: ${missing}`);
+  const about = $derived([warned, toFill].filter(Boolean).join(" "));
   /** What removes it: its signature, or the connection of one with none. */
   const removal = $derived.by((): RemovalTrigger => {
     if (sig === null && row.hole.kind === "connection") {
@@ -136,6 +144,7 @@
     class="line"
     class:gone
     aria-expanded={open}
+    aria-describedby={about ? `${id}-about` : undefined}
     bind:this={button}
     onclick={press}
   >
@@ -159,23 +168,17 @@
       {/if}
     </span>
     <span class="state">
-      {#if row.warning}
-        <!-- Facts about its wormhole that can't all be true (#261): the panel
-             the row leads to says which. -->
-        <span
-          class="warn-mark"
-          title={row.hole.kind === "conflict"
-            ? conflictText(row.hole.claimants)
-            : "The facts about this wormhole can't all be true"}>⚠</span
-        >
-      {/if}
+      {#if warned}<span class="warn-mark" title={warned} aria-hidden="true">⚠</span>{/if}
       {#if brief}
         <span class="life-{brief.life}" title={inFull}
           >{#if brief.size}{@render shown(brief.size)}{#if brief.rest}{" · "}{/if}{/if}{brief.rest}</span
         >
       {/if}
     </span>
+    <span class="dot" class:on={toFill} title={toFill || undefined} aria-hidden="true"></span>
   </button>
+  <!-- Out of the button, or it would be in its name too. -->
+  <span id="{id}-about" hidden>{about}</span>
 
   {#if open}
     <div class="opened" role="group" aria-label="Wormhole {row.sigId ?? `to ${row.far?.name}`}" bind:this={fields}>
@@ -239,6 +242,9 @@
           named
           onPick={onKind}
         />
+        {#if row.kindWarning}
+          <div class="under"><FieldWarning text={row.kindWarning} /></div>
+        {/if}
       {/if}
       <!-- A claimed signature previews its cascade removal, and its question
            takes the button's place; an unclaimed one is deleted at once with
@@ -282,7 +288,7 @@
      off; its class never is. */
   .line {
     display: grid;
-    grid-template-columns: 1.15rem 3.75rem 2.35rem minmax(min-content, 1fr) auto;
+    grid-template-columns: 1.15rem 3.75rem 2.35rem minmax(min-content, 1fr) auto 0.5rem;
     align-items: center;
     gap: 0.25rem;
     width: 100%;
@@ -364,6 +370,17 @@
     color: var(--danger);
   }
 
+  /* Something is still to fill in. Without that it keeps its column. */
+  .dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+  }
+
+  .dot.on {
+    background: var(--eol-4h);
+  }
+
   /* An inferred value: italic with a dotted underline (#258). */
   .inferred {
     text-decoration: underline dotted;
@@ -388,6 +405,11 @@
     grid-column: 1 / -1;
   }
 
+  /* What is said of the control above it. */
+  .under {
+    grid-column: 2;
+  }
+
   .eol {
     color: var(--muted);
   }
@@ -407,6 +429,7 @@
      go on a line of their own, and each field under its name. */
   @container (max-width: 14rem) {
     .line {
+      position: relative;
       display: flex;
       flex-wrap: wrap;
       gap: 0 0.15rem;
@@ -427,9 +450,20 @@
       min-width: min-content;
     }
 
+    /* Closer together, to fit beside the class with a ⚠ too. */
     .state {
       order: 2;
       font-size: 0.65rem;
+      word-spacing: -0.2em;
+    }
+
+    /* At the end of the first line, which has no room to give it. */
+    .dot {
+      position: absolute;
+      top: 0.65rem;
+      right: 0.1rem;
+      width: 0.35rem;
+      height: 0.35rem;
     }
 
     .opened {
@@ -438,7 +472,8 @@
       padding-inline: 0.1rem;
     }
 
-    .wide {
+    .wide,
+    .under {
       grid-column: 1;
     }
   }

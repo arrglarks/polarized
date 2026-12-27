@@ -347,7 +347,10 @@ describe("what a wormhole's row still misses", () => {
   });
 
   test("nothing from a collapsed or an expired one", () => {
-    const bare = [{ sig_id: null, hole_type: null }, { sig_id: null, claimable: ["YYY-888"] }] as const;
+    const bare: [Partial<WormholeLine>, Partial<WormholeLine>] = [
+      { sig_id: null, hole_type: null },
+      { sig_id: null, claimable: ["YYY-888"] },
+    ];
     expect(missingFromHole(...bare, { size: null, collapsed: true, estimate: null })).toEqual([]);
     expect(missingFromHole(...bare, { size: null }, 8_999)).not.toEqual([]);
     expect(missingFromHole(...bare, { size: null }, 9_000)).toEqual([]);
