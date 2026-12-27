@@ -23,9 +23,12 @@ import {
   cutOff,
   focusOn,
   holdToast,
+  invoke,
+  outOfReach,
   panel,
   pickSetting,
   pressesLikeMacWebKit,
+  resize,
   restoringSettings,
   searchAndPick,
   setTextSize,
@@ -74,11 +77,14 @@ appTest("the box folds by its heading, and comes back as it was left", "destinat
     await (await browser.$(BOX)).waitForExist({ reverse: true });
     await waitForWritten(browser, { destinationsOpen: "false", destinationsFolded: "true" });
     browser = await app.restart();
-    // The box comes with the first destinations, so give them time.
     await browser.waitUntil(async () => (await (await destinationsButton(browser)).getText()) === "Destinations", {
       timeoutMsg: "the box wasn't closed after a restart",
     });
-    await browser.pause(1000);
+    // The box would come with the destinations, which the panel shows too.
+    await waitForCard(browser, JITA);
+    await (await card(browser, JITA)).click();
+    await invoke(browser, "add_private_destination", { system: JITA });
+    await (await (await panel(browser)).$("button=Remove destination")).waitForExist();
     assert.ok(!(await (await browser.$(BOX)).isExisting()), "the box opened by itself");
 
     // Folded as it was, for it is kept apart from being closed.
@@ -94,8 +100,8 @@ appTest("the box folds by its heading, and comes back as it was left", "destinat
  * a control that a press in its middle doesn't reach once it is scrolled
  * to, and a list whose last line can't be scrolled to.
  */
-function clashes(browser) {
-  return browser.execute((box, ribbon) => {
+async function clashes(browser) {
+  const over = await browser.execute((box, ribbon) => {
     const problems = [];
     /** Where any of `el` shows, in px: what scrolls around it cuts it off. */
     const shown = (el) => {
@@ -129,22 +135,19 @@ function clashes(browser) {
     for (const [i, a] of all.entries()) {
       for (const b of all.slice(i + 1)) if (over(a, b)) problems.push(`the ${a.name} is over the ${b.name}`);
     }
-
-    const inReach = (el) => {
-      el.scrollIntoView({ block: "nearest" });
-      const r = el.getBoundingClientRect();
-      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-    };
-    const controls = [".prompt button", ".notices button", ".toast button", ".folds button"];
-    for (const el of document.querySelectorAll([...controls, `${box} button`, `${ribbon} button`, ".svelte-flow__controls button"])) {
-      const label = el.getAttribute("aria-label") ?? el.textContent.trim();
-      if (!inReach(el)) problems.push(`“${label}” can't be pressed`);
-    }
-    const last = document.querySelector(`${box} li:last-child .name`);
-    if (last && !inReach(last)) problems.push("the last line can't be scrolled to");
-    for (const el of document.querySelectorAll(`.corners, .stack, ${box} .body, ${ribbon}`)) el.scrollTop = 0;
     return problems;
   }, BOX, RIBBON);
+  const controls = [".prompt", ".notices", ".toast", ".folds", BOX, RIBBON, ".svelte-flow__controls"];
+  const covered = await outOfReach(browser, controls.map((within) => `${within} button`).join(", "));
+  const last = await outOfReach(browser, `${BOX} li:last-child .name`);
+  await browser.execute((scrolled) => {
+    for (const el of document.querySelectorAll(scrolled)) el.scrollTop = 0;
+  }, `.corners, .stack, ${BOX} .body, ${RIBBON}`);
+  return [
+    ...over,
+    ...covered.map((label) => `“${label}” can't be pressed`),
+    ...last.map(() => "the last line can't be scrolled to"),
+  ];
 }
 
 /** Runs the check with the box open with a long list, then with a long route
@@ -158,23 +161,16 @@ async function checkCorners(app, browser, { sizes, corners = CORNERS, percent = 
   await raiseAll(browser, JITA);
   await unfoldDeadEnds(browser, JITA, J214534);
   await setTextSize(browser, percent);
-  const resize = async (width, height) => {
-    await browser.setWindowSize(width, height);
-    await browser.waitUntil(
-      async () => (await browser.execute(() => `${innerWidth}x${innerHeight}`)) === `${width}x${height}`,
-      { timeoutMsg: `the window never was ${width}x${height}` },
-    );
-  };
 
   const found = [];
   for (const side of ["Right", "Left"]) {
     for (const corner of corners) {
-      await resize(1200, 860);
+      await resize(browser, 1200, 860);
       await pickSetting(browser, "Side panel", side);
       await pickSetting(browser, "Notifications", corner);
       await holdToast(browser);
       for (const [width, height] of sizes) {
-        await resize(width, height);
+        await resize(browser, width, height);
         for (const box of ["open", "with route", "folded", "closed"]) {
           if (box === "open") await showMany(browser, 40);
           else if (box === "with route") await showMany(browser, 40, 45);

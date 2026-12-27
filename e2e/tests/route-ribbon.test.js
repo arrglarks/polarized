@@ -6,12 +6,15 @@
 import { appTest } from "../lib/harness.js";
 import {
   BOX,
-  RIBBON,
   destinationLine,
   destinationsButton,
   FOLD,
   legs,
+  plus,
   privateIcon,
+  RIBBON,
+  search,
+  SELECT,
   square,
   waitForDestinations,
   waitForLegs,
@@ -29,13 +32,15 @@ import {
   createMap,
   cutOff,
   fitView,
-  focusOn,
   focused,
+  focusOn,
   invoke,
   offCentre,
+  outOfReach,
   overlap,
   pickSetting,
   pressesLikeMacWebKit,
+  resize,
   restoringSettings,
   setTextSize,
   waitForCard,
@@ -258,16 +263,16 @@ appTest("the ribbon works by keyboard alone, and says when there is no route", "
   await waitForRibbon(browser, MAIN);
   await browser.keys("Enter");
   await waitForRibbon(browser, null);
-  // With nothing picked, Esc leaves the box and the side panel alone.
+  // With nothing picked, Esc leaves the box and the side panel alone, and
+  // focus on the line, which the next key then picks again.
   await browser.keys("Escape");
-  await browser.pause(300);
+  await browser.keys("Enter");
+  await waitForRibbon(browser, MAIN);
   assert.ok(await (await browser.$(BOX)).isDisplayed(), "Esc closed the box");
   await waitForPanel(browser, "System Jita");
 
   // It follows the start. A focused square stays focused while its system is
   // on the route, and then hands focus to the ribbon's ×.
-  await browser.keys("Enter");
-  await waitForRibbon(browser, MAIN);
   await focusOn(browser, await square(browser, 0));
   await invoke(browser, "select_system", { systemId: PERIMETER });
   await waitForRibbon(browser, {
@@ -286,7 +291,7 @@ appTest("the ribbon works by keyboard alone, and says when there is no route", "
   await waitForFocus(browser, "Close");
   await app.shot("here");
   await invoke(browser, "select_system", { systemId: null });
-  await waitForRibbon(browser, { says: "Amarr: Select a system to see routes.", link: null, systems: 0 });
+  await waitForRibbon(browser, { says: `Amarr: ${SELECT}`, link: null, systems: 0 });
 
   // Once its destination is off the list the ribbon goes, and focus with it
   // to the box.
@@ -313,7 +318,6 @@ appTest("a picked line that goes takes the ribbon with it, and focus to the next
   for (const system of [AMARR, DODIXIE, HEK]) {
     await invoke(browser, "add_private_destination", { system });
   }
-  const SELECT = "Select a system to see routes.";
   await waitForDestinations(browser, SELECT, "Amarr", "Dodixie", "Hek");
   const pick = async (system, name) => {
     await (await destinationLine(browser, system)).click();
@@ -323,13 +327,12 @@ appTest("a picked line that goes takes the ribbon with it, and focus to the next
 
   // Esc in the search closes that, not the ribbon.
   await pick(DODIXIE, "Dodixie");
-  const add = 'button[aria-label="Add a private destination"]';
-  await (await browser.$(`${BOX} ${add}`)).click();
-  const search = await browser.$(`${BOX} input`);
-  await search.waitForExist();
-  await browser.waitUntil(() => search.isFocused(), { timeoutMsg: "the search never had focus" });
+  await (await plus(browser)).click();
+  const input = await search(browser);
+  await input.waitForExist();
+  await browser.waitUntil(() => input.isFocused(), { timeoutMsg: "the search never had focus" });
   await browser.keys("Escape");
-  await search.waitForExist({ reverse: true });
+  await input.waitForExist({ reverse: true });
   await waitForRibbon(browser, { says: `Dodixie: ${SELECT}`, link: null, systems: 0 });
 
   // By itself, while its line has focus.
@@ -362,21 +365,14 @@ appTest("the ribbon has room beside the box or below it", "route-ribbon-room", a
     // The undo toast would cover both in the smallest window. It runs out.
     await (await browser.$(".toast")).waitForExist({ reverse: true, timeout: 30000 });
 
-    const resize = async (width, height) => {
-      await browser.setWindowSize(width, height);
-      await browser.waitUntil(
-        async () => (await browser.execute(() => `${innerWidth}x${innerHeight}`)) === `${width}x${height}`,
-        { timeoutMsg: `the window never was ${width}x${height}` },
-      );
-    };
     const found = [];
     for (const [percent, width, height] of [[100, 1200, 800], [100, 640, 480], [200, 1200, 800], [200, 640, 480]]) {
       for (const side of ["Left", "Right"]) {
         // Settings moves as the window does, and a press on it would miss.
-        await resize(1200, 800);
+        await resize(browser, 1200, 800);
         await setTextSize(browser, percent);
         await pickSetting(browser, "Side panel", side);
-        await resize(width, height);
+        await resize(browser, width, height);
         await browser.pause(1000);
         const name = `${percent}% ${width}x${height}, panel ${side}`;
         await app.shot(name.replace(/[ ,%]+/g, "-"));
@@ -389,19 +385,7 @@ appTest("the ribbon has room beside the box or below it", "route-ribbon-room", a
           if (overlap(ribbon, other)) found.push(`over ${all[i]}: ${name}`);
         }
         for (const problem of await cutOff(browser)) found.push(`${name}: ${problem}`);
-        // What a press on each control gets, once it is scrolled to.
-        const covered = await browser.execute((box, ribbon) =>
-          [...document.querySelectorAll(`${box} button, ${ribbon} button`)]
-            .filter((button) => {
-              button.scrollIntoView({ block: "nearest" });
-              const r = button.getBoundingClientRect();
-              return !button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-            })
-            .map((button) => button.getAttribute("aria-label") ?? button.textContent.trim()),
-          BOX,
-          RIBBON,
-        );
-        for (const label of covered) found.push(`${name}: “${label}” can't be pressed`);
+        for (const label of await outOfReach(browser, `${BOX} button, ${RIBBON} button`)) found.push(`${name}: “${label}” can't be pressed`);
         await browser.execute((box, ribbon) => {
           for (const s of [".corners", `${box} .body`, ribbon]) document.querySelector(s).scrollTop = 0;
         }, BOX, RIBBON);

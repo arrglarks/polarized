@@ -68,6 +68,9 @@ export async function showMany(browser, n, jumps = null) {
   await (await browser.$(RIBBON)).waitForExist({ reverse: jumps === null });
 }
 
+/** What the box says instead of a start while there is none. */
+export const SELECT = "Select a system to see routes.";
+
 /** What the box says as it is read out: where routes start, or `null`, then
  * a sentence for each line. `null` while the box is closed. */
 export function destinations(browser) {

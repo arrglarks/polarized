@@ -10,6 +10,7 @@ import {
   mapWideMark,
   press,
   privateIcon,
+  SELECT,
   waitForDestinations,
 } from "../lib/destinations.js";
 import {
@@ -42,7 +43,6 @@ import {
 const JITA = 30000142;
 const AMARR = 30002187;
 const DODIXIE = 30002659;
-const SELECT = "Select a system to see routes.";
 const MAP = "Kept destinations";
 
 // 52, its map-wide part.

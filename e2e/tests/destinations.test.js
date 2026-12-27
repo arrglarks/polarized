@@ -5,7 +5,7 @@
 // controls.
 
 import { appTest } from "../lib/harness.js";
-import { BOX, destinationsButton, FOLD, showMany, waitForDestinations } from "../lib/destinations.js";
+import { BOX, destinationsButton, FOLD, SELECT, showMany, waitForDestinations } from "../lib/destinations.js";
 import { paste, wormholeScan } from "../lib/scans.js";
 import {
   addHome,
@@ -36,7 +36,6 @@ const PILOT = 90000002;
 const JITA = 30000142;
 const MAURASI = 30000140;
 const J214534 = 31000100;
-const SELECT = "Select a system to see routes.";
 
 appTest("the box says how far each home is from the selected system", "destinations", async (app, browser) => {
   await createMap(browser, "Homes");
@@ -125,9 +124,8 @@ appTest("the toolbar opens and closes the box, and Esc doesn't", "destinations-t
       await focusOn(browser, focus);
       await browser.keys("Escape");
     }
-    await browser.pause(300);
-    assert.ok(await box.isDisplayed(), "Esc closed the box");
 
+    // Had Esc closed the box, this would open it.
     await button.click();
     await box.waitForExist({ reverse: true });
     assert.equal(await button.getText(), "Destinations");

@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { waitUntil } from "./ui.js";
+import { waitUntil } from "./waitUntil.js";
 
 // WebKitGTK's, in the app's data folder: `--e2e-data-dir` doesn't move it.
 const FILE = join(

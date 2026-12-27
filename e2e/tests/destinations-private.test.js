@@ -8,13 +8,14 @@ import { join } from "node:path";
 import { appTest } from "../lib/harness.js";
 import {
   ADD,
-  BOX,
   addWithPlus,
+  BOX,
   mapWideIcon,
   plus,
   press,
   privateIcon,
   search,
+  SELECT,
   waitForDestinations,
 } from "../lib/destinations.js";
 import {
@@ -41,7 +42,6 @@ const JITA = 30000142;
 const AMARR = 30002187;
 const DODIXIE = 30002659;
 const HEK = 30002053;
-const SELECT = "Select a system to see routes.";
 
 /** Types into the open search, and waits for its hits. */
 async function typeAndWait(browser, text) {

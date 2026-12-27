@@ -5,19 +5,9 @@
 import assert from "node:assert/strict";
 import { paste, wormholeScan } from "./scans.js";
 import { waitForWritten } from "./storage.js";
+import { waitUntil } from "./waitUntil.js";
 
-/**
- * `browser.waitUntil` with a message made when it gives up, so that it can
- * say what was there last.
- */
-export async function waitUntil(browser, check, message, options = {}) {
-  try {
-    await browser.waitUntil(check, options);
-  } catch (e) {
-    if (e.code !== "WAIT_UNTIL_TIMEOUT") throw e;
-    throw new Error(message(), { cause: e });
-  }
-}
+export { waitUntil };
 
 /**
  * Makes mouse presses on buttons leave focus on body, as the Mac's WebKit
@@ -194,6 +184,31 @@ export function boxes(browser, ...selectors) {
 /** Whether two boxes from `boxes` overlap. */
 export function overlap(a, b) {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+/** Gives the window this size, in px, and waits until the page has it. */
+export async function resize(browser, width, height) {
+  await browser.setWindowSize(width, height);
+  await browser.waitUntil(
+    async () => (await browser.execute(() => `${innerWidth}x${innerHeight}`)) === `${width}x${height}`,
+    { timeoutMsg: `the window never was ${width}x${height}` },
+  );
+}
+
+/** What each element `selector` matches is called, if a press in its middle
+ * goes to something else even once it is scrolled to. It stays scrolled. */
+export function outOfReach(browser, selector) {
+  return browser.execute(
+    (selector) =>
+      [...document.querySelectorAll(selector)]
+        .filter((el) => {
+          el.scrollIntoView({ block: "nearest" });
+          const r = el.getBoundingClientRect();
+          return !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        })
+        .map((el) => el.getAttribute("aria-label") ?? el.textContent.trim()),
+    selector,
+  );
 }
 
 /** A system's card on the map, by system ID. */
@@ -867,10 +882,12 @@ export async function restoringSettings(app, body) {
     await app.browser
       ?.execute((keys) => keys.forEach((k) => localStorage.removeItem(`polarized.${k}`)), SETTINGS)
       .catch(() => {});
-    await app.browser?.pause(1000);
-    // Longer on a busy machine: the next test would start with them.
+    // The next test would start with them. Only said, as throwing it would
+    // hide why `body` failed.
     const gone = Object.fromEntries(SETTINGS.map((k) => [k, null]));
-    if (app.browser) await waitForWritten(app.browser, gone).catch(() => {});
+    if (app.browser) {
+      await waitForWritten(app.browser, gone).catch((e) => console.error("settings are left behind:", e));
+    }
   }
 }
 

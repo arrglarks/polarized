@@ -19,10 +19,12 @@ import {
   holdToast,
   narrowPanel,
   openSettings,
+  outOfReach,
   overlap,
   panel,
   pickSetting,
   resetPanelWidth,
+  resize,
   restoringSettings,
   searchAndPick,
   setTextSize,
@@ -545,43 +547,24 @@ appTest("at 200% in the smallest window, every arrangement is in reach", "arrang
     await unfoldDeadEnds(browser, JITA, J214534);
     await holdToast(browser);
     await setTextSize(browser, 200);
-    const resize = async (width, height) => {
-      await browser.setWindowSize(width, height);
-      await browser.waitUntil(
-        async () => (await browser.execute(() => `${innerWidth}x${innerHeight}`)) === `${width}x${height}`,
-        { timeoutMsg: `the window never was ${width}x${height}` },
-      );
-    };
 
     const found = [];
     for (const direction of ["Top to bottom", "Left to right"]) {
       for (const side of ["Left", "Right"]) {
         for (const corner of CORNERS) {
-          await resize(1200, 860);
+          await resize(browser, 1200, 860);
           await pickSetting(browser, "Tree direction", direction);
           await pickSetting(browser, "Side panel", side);
           await pickSetting(browser, "Notifications", corner);
-          await resize(640, 480);
+          await resize(browser, 640, 480);
           await holdToast(browser);
           await browser.pause(150);
           const name = `${direction}, ${side}, ${corner}`;
           await app.shot(name.replace(/[ ,]+/g, "-"));
           for (const problem of await cutOff(browser)) found.push(`${name}: ${problem}`);
-          // What a press in the middle of each control gets, once it is
-          // scrolled to.
-          const covered = await browser.execute(() =>
-            [...document.querySelectorAll(
-              ".canvas .prompt button, .canvas .notices button, .toast button, .folds button, .places button, .svelte-flow__controls button",
-            )]
-              .filter((button) => {
-                button.scrollIntoView({ block: "nearest" });
-                const r = button.getBoundingClientRect();
-                const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-                return !button.contains(hit);
-              })
-              .map((button) => button.getAttribute("aria-label") ?? button.textContent.trim()),
-          );
-          for (const label of covered) found.push(`${name}: “${label}” can't be pressed`);
+          const controls =
+            ".canvas .prompt button, .canvas .notices button, .toast button, .folds button, .places button, .svelte-flow__controls button";
+          for (const label of await outOfReach(browser, controls)) found.push(`${name}: “${label}” can't be pressed`);
         }
       }
     }
