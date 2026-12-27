@@ -201,7 +201,7 @@
           {@const { unknown } = row.hole}
           {@const { setClass } = edits}
           <span class="label" aria-hidden="true">Class</span>
-          <div class="field">
+          <div class="control">
             <ValueSelect
               label="Class"
               labelHidden
@@ -232,7 +232,7 @@
           {@const { eol, mass } = line.reported}
           {@const { setSize, setEol, setMass } = edits}
           <span class="label" aria-hidden="true">Size</span>
-          <div class="field">
+          <div class="control">
             <Toggles
               label="Size"
               options={sizes.map((value) => ({ value, text: value }))}
@@ -254,7 +254,7 @@
           <!-- An unknown system that its report expired can't be opened on
                the map, so this is where that is cleared (#113). -->
           <span class="label" aria-hidden="true">EOL</span>
-          <div class="field">
+          <div class="control">
             <Toggles
               label="EOL"
               options={EOLS}
@@ -265,7 +265,7 @@
             {#if eol}<small>{reportedText(when(eol.at), eol.by_eve_scout)}</small>{/if}
           </div>
           <span class="label" aria-hidden="true">Mass left</span>
-          <div class="field">
+          <div class="control">
             <Toggles
               label="Mass left"
               options={MASSES}
@@ -433,18 +433,18 @@
   }
 
   /* A control, what is said about it beside it, and its warning under it. */
-  .field {
+  .control {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.2rem 0.5rem;
   }
 
-  .field > :global(.warn) {
+  .control > :global(.warn) {
     flex-basis: 100%;
   }
 
-  .field :global(select) {
+  .control :global(select) {
     padding-block: 0.1rem;
   }
 
@@ -499,7 +499,7 @@
       grid-column: 1;
     }
 
-    .field > :global(.toggles > button) {
+    .control > :global(.toggles > button) {
       padding-inline: 0.25rem;
     }
   }
