@@ -56,6 +56,7 @@
   import { setOpenConnection } from "./openConnection";
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
   import { markHandled, shortcutFires } from "./shortcuts";
+  import { PickedRoute } from "./pickedRoute.svelte";
   import { placePresence } from "./presence";
   import type { Committable } from "./sidePanel";
   import PresenceCounts from "./PresenceCounts.svelte";
@@ -241,6 +242,13 @@
     subscribe(events.destinations, commands.getDestinations, (v) => (destinations = v), onError),
   );
   const shownDestinations = $derived(destinationsOf(destinations, view.map_id));
+  // The picked destination's route: which of its two is shown, and the
+  // system pointed at in the ribbon.
+  const route = new PickedRoute({
+    topic: () => shownDestinations,
+    pick: commands.pickDestination,
+    onError: (e) => onError(e),
+  });
 
   // The connection and far system a hovered signature row outlines.
   let outline = $state<Outline | null>(null);
@@ -572,7 +580,12 @@
     >
       <div class="destinations" bind:offsetHeight={destinationsHeight}>
         {#if destinationsState.open && shownDestinations}
-          <DestinationsBox destinations={shownDestinations} />
+          <DestinationsBox
+            destinations={shownDestinations}
+            {route}
+            hasCard={(system) => cardOf(fold, system) !== null}
+            onCentre={centreOnSystem}
+          />
         {/if}
       </div>
       <div class="stack">
@@ -923,10 +936,6 @@
 
   .over-map.low.controls-bottom-right > .destinations:not(:empty) {
     padding-right: var(--controls-width);
-  }
-
-  .destinations > :global(*) {
-    pointer-events: auto;
   }
 
   .stack {

@@ -161,6 +161,12 @@ export const commands = {
 	/**  The `destinations` topic's current value. */
 	getDestinations: (options?: InvokeOptions) => __TAURI_INVOKE<Destinations>("get_destinations", undefined, options),
 	/**
+	 *  Picks `system`, one of the active map's destinations, whose routes the
+	 *  `destinations` topic then has in full, or none. It is no edit and names
+	 *  no map: another active map ends it.
+	 */
+	pickDestination: (system: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("pick_destination", { system }, options),
+	/**
 	 *  Takes away the kill warning about `system`: its notice stays away until
 	 *  the system would alert again (spec #382 §8.5).
 	 */
@@ -788,6 +794,11 @@ export type Destinations = {
 	 *  jumps, then those with none. Ties by name.
 	 */
 	list: Destination[],
+	/**
+	 *  The destination whose route is shown, one of `list`, or `null`. The
+	 *  only one with its routes in full.
+	 */
+	picked: PickedDestination | null,
 };
 
 /**  A corporation or alliance, named if ESI could say. */
@@ -1011,6 +1022,15 @@ export type FollowedCharacter = {
 	/**  Its system, as in [`SystemCard::id`]. */
 	system: number,
 	name: string,
+};
+
+/**  A route, system by system. */
+export type FullRoute = {
+	/**
+	 *  The start, then every system entered, the destination last. Only the
+	 *  start when that is the destination.
+	 */
+	systems: RouteSystem[],
 };
 
 /**  One of a peer's gate characters, named if ESI could say. */
@@ -1914,6 +1934,19 @@ export type PeersGate = {
 	acl: PeersAcl | null,
 };
 
+/**
+ *  The destination the member picked, in the [`Destinations`] topic. It stays
+ *  picked while the start moves, without a route too.
+ */
+export type PickedDestination = {
+	/**  As in [`Destination::system_id`]. */
+	system_id: number,
+	/**  The route [`Destination::main`] counts. */
+	main: FullRoute | null,
+	/**  The route [`Destination::doubtful`] counts. */
+	doubtful: FullRoute | null,
+};
+
 /**  A corporation or alliance with its name, as EVE reports it. */
 export type PolicyEntity = {
 	id: number,
@@ -2195,6 +2228,22 @@ export type RoleMember = {
 	you: boolean,
 };
 
+/**  A connection a route goes through. */
+export type RouteConnection = {
+	/**  As in [`ConnectionLine::id`](super::ConnectionLine::id). */
+	id: string,
+	/**  The signature to warp to, in the system before, if known. */
+	sig_id: string | null,
+	/**  As in [`ConnectionLine::size`](super::ConnectionLine::size). */
+	size: Size | null,
+	/**  The reported mass state. */
+	mass: MassState | null,
+	/**  Whether this member's settings would rather not count on it. */
+	doubtful: boolean,
+	/**  As in [`ConnectionLine::estimate`](super::ConnectionLine::estimate). */
+	estimate: EstimateTimes | null,
+};
+
 /**
  *  How long a route is, and through which space it goes. The start isn't
  *  counted, the destination is.
@@ -2210,6 +2259,11 @@ export type RouteCounts = {
 	j_space: number,
 };
 
+/**  How a route enters a system from the one before it. */
+export type RouteEntry = { kind: "Gate" } | {
+	kind: "Connection",
+} & RouteConnection;
+
 /**  Which routes the member prefers. None of them refuses a system. */
 export type RoutePreference = 
 /**  The fewest jumps. */
@@ -2218,6 +2272,11 @@ export type RoutePreference =
 "Safer" | 
 /**  Through as little high-sec and null-sec as there can be. */
 "LessSecure";
+
+/**  The kind of space a system on a route is in. */
+export type RouteSpace = "HighSec" | "LowSec" | "NullSec" | 
+/**  Thera included. */
+"JSpace";
 
 /**  Where routes start, in the [`Destinations`] topic. */
 export type RouteStart = {
@@ -2229,6 +2288,25 @@ export type RouteStart = {
 	 *  card on the map.
 	 */
 	character: string | null,
+};
+
+/**  A system on a [`FullRoute`]. */
+export type RouteSystem = {
+	/**  As in [`SystemCard::id`](super::SystemCard::id). */
+	system_id: number,
+	system_name: string,
+	region: string | null,
+	/**
+	 *  Its security status as EVE shows it, such as `0.9` or `-1.0`. `null`
+	 *  when static data doesn't know the system.
+	 */
+	security: string | null,
+	/**  As in [`SystemCard::class`](super::SystemCard::class). */
+	class: string | null,
+	/**  What it counts as in [`RouteCounts`], where the route enters it. */
+	space: RouteSpace,
+	/**  How the route enters it, or `null` for the start. */
+	entered: RouteEntry | null,
 };
 
 /**  The probe scanner's top-level category. */

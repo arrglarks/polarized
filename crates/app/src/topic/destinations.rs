@@ -5,7 +5,7 @@ use serde::Serialize;
 use specta::Type;
 use tauri_specta::Event;
 
-use super::UiMapId;
+use super::{EstimateTimes, MassState, Size, UiMapId};
 
 /// Topic `destinations`: the active map's Destinations list, with the routes
 /// to each from the selected system. Apart from
@@ -30,6 +30,9 @@ pub struct Destinations {
     /// by the main route's jumps, those with only a doubtful route by its
     /// jumps, then those with none. Ties by name.
     pub list: Vec<Destination>,
+    /// The destination whose route is shown, one of `list`, or `null`. The
+    /// only one with its routes in full.
+    pub picked: Option<PickedDestination>,
 }
 
 /// Where routes start, in the [`Destinations`] topic.
@@ -103,4 +106,77 @@ pub struct RouteCounts {
     pub null_sec: u32,
     /// Thera included.
     pub j_space: u32,
+}
+
+/// The destination the member picked, in the [`Destinations`] topic. It stays
+/// picked while the start moves, without a route too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PickedDestination {
+    /// As in [`Destination::system_id`].
+    pub system_id: u32,
+    /// The route [`Destination::main`] counts.
+    pub main: Option<FullRoute>,
+    /// The route [`Destination::doubtful`] counts.
+    pub doubtful: Option<FullRoute>,
+}
+
+/// A route, system by system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct FullRoute {
+    /// The start, then every system entered, the destination last. Only the
+    /// start when that is the destination.
+    pub systems: Vec<RouteSystem>,
+}
+
+/// A system on a [`FullRoute`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RouteSystem {
+    /// As in [`SystemCard::id`](super::SystemCard::id).
+    pub system_id: u32,
+    pub system_name: String,
+    pub region: Option<String>,
+    /// Its security status as EVE shows it, such as `0.9` or `-1.0`. `null`
+    /// when static data doesn't know the system.
+    pub security: Option<String>,
+    /// As in [`SystemCard::class`](super::SystemCard::class).
+    pub class: Option<String>,
+    /// What it counts as in [`RouteCounts`], where the route enters it.
+    pub space: RouteSpace,
+    /// How the route enters it, or `null` for the start.
+    pub entered: Option<RouteEntry>,
+}
+
+/// The kind of space a system on a route is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum RouteSpace {
+    HighSec,
+    LowSec,
+    NullSec,
+    /// Thera included.
+    JSpace,
+}
+
+/// How a route enters a system from the one before it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum RouteEntry {
+    Gate,
+    Connection(RouteConnection),
+}
+
+/// A connection a route goes through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RouteConnection {
+    /// As in [`ConnectionLine::id`](super::ConnectionLine::id).
+    pub id: String,
+    /// The signature to warp to, in the system before, if known.
+    pub sig_id: Option<String>,
+    /// As in [`ConnectionLine::size`](super::ConnectionLine::size).
+    pub size: Option<Size>,
+    /// The reported mass state.
+    pub mass: Option<MassState>,
+    /// Whether this member's settings would rather not count on it.
+    pub doubtful: bool,
+    /// As in [`ConnectionLine::estimate`](super::ConnectionLine::estimate).
+    pub estimate: Option<EstimateTimes>,
 }

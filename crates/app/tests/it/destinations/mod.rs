@@ -5,6 +5,7 @@
 
 mod gated;
 mod homes;
+mod picked;
 mod pushes;
 mod start;
 

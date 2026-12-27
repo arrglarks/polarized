@@ -489,7 +489,8 @@ export function focused(browser) {
   return browser.execute(() => {
     const el = document.activeElement;
     if (el === null || el === document.body) return "body";
-    if (el.matches("button.line")) return `row ${el.querySelector("strong").textContent.trim()}`;
+    const sig = el.matches("button.line") ? el.querySelector("strong") : null;
+    if (sig) return `row ${sig.textContent.trim()}`;
     return (
       el.getAttribute("aria-label") ??
       el.closest("label")?.querySelector(".label")?.textContent.trim() ??

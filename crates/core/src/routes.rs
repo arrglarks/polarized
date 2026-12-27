@@ -105,7 +105,8 @@ pub enum Security {
 }
 
 impl Security {
-    fn of(status: Option<f64>) -> Self {
+    /// What a system of security status `status` counts as.
+    pub fn of(status: Option<f64>) -> Self {
         match status {
             Some(status) if status >= 0.45 => Self::High,
             Some(status) if status > 0.0 => Self::Low,

@@ -74,6 +74,7 @@ async fn each_home_says_how_far_it_is_and_through_which_space() {
                 ..home(TAMA, "Tama")
             },
         ],
+        picked: None,
     };
     pushed(&shell, "each home's line", |d| *d == expected).await;
     assert_eq!(shell.get_destinations(), expected);

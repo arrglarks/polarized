@@ -1,7 +1,8 @@
 <script lang="ts">
   // One destination (L4): how far it is, its name, the unwanted space on the
   // way, and why it is on the list. What a pointer shows as colours and
-  // short counts is read out in words.
+  // short counts is read out in words. Pressing it picks it, or ends its
+  // pick (B1).
   import type { Destination, Destinations } from "./bindings";
   import ClassTag from "./ClassTag.svelte";
   import { classColour } from "./classColour";
@@ -10,12 +11,28 @@
   let {
     destination,
     destinations,
-  }: { destination: Destination; destinations: Destinations } = $props();
+    picked,
+    onPress,
+  }: {
+    destination: Destination;
+    destinations: Destinations;
+    /** Whether its route is shown. */
+    picked: boolean;
+    onPress: () => void;
+  } = $props();
   const parts = $derived(lineParts(destination, destinations));
 </script>
 
-<li data-system={destination.system_id}>
-  <div class="line">
+<li data-system={destination.system_id} class:picked>
+  <button
+    class="line"
+    aria-expanded={picked}
+    onclick={(event) => {
+      // WebKit doesn't focus a clicked button: Esc then closes the route.
+      event.currentTarget.focus();
+      onPress();
+    }}
+  >
     <span class="visually-hidden">{lineText(destination, destinations)}</span>
     <span class="shown" aria-hidden="true">
       {#if parts.main !== null}
@@ -37,7 +54,7 @@
       {/each}
       {#if parts.note !== null}<span class="note">{parts.note}</span>{/if}
     </span>
-  </div>
+  </button>
   <!-- Beside the line, not in it: what the line does when it is pressed is
        not what these do. -->
   <div class="sorts">
@@ -52,12 +69,28 @@
     padding-right: 0.6rem;
   }
 
+  li:hover {
+    background: var(--bg);
+  }
+
+  li.picked {
+    background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  }
+
   .line {
     /* What is visually hidden in it scrolls with it. */
     position: relative;
     flex: 1;
     min-width: 0;
     padding: 0.15rem 0.4rem 0.15rem 0.6rem;
+    border: none;
+    background: none;
+    text-align: left;
+  }
+
+  /* Inside the line, as the list cuts off what is outside it. */
+  .line:focus-visible {
+    outline-offset: -2px;
   }
 
   .shown {

@@ -100,9 +100,12 @@ In a map with an owner key only the owner and the managers rename the map ([ADR 
 - `preference`: whether the counts are for shorter, safer or less secure routes.
 - `may_edit_map_wide`: whether this member may edit map-wide destinations, by the same check as for homes.
 - `list`: one line per destination in the order they are shown, with its label, whether it is on the map, whether it is a home, map-wide or private, and whether it is the start. For the main route and the better doubtful one it has the jumps and how many systems of each kind of space they enter.
+- `picked`: the destination whose route the member looks at, or `null`, with its main and its doubtful route in full. Each is its systems in order from the start: name, region, security, class and kind of space, and how the system is entered. That is by gate, or through a connection with its ID, the signature to warp to, its size, mass state and estimate as absolute times, and whether it is doubtful. No other destination has its routes in full.
 
 Which connections a route may use, which route is best and the order of the list are decided in Rust, in `core`'s routes and the shell. The UI only words them.
 
 It is apart from `active_map_view`, so a route never lays the map out again. The two are pushed apart, so for a moment the start can differ from the view's `selected`. That is why the topic carries its own start: the box always shows it with the counts that belong to it. The start can also be off the map, where `selected` is `null`, and it changes neither `selected` nor where a paste goes.
 
 The whole list is worked out anew on a new start, an edit to the map or its homes, a new role and another active map, whether the box is open or not. It is pushed only when it differs from the last push, with bursts combined as for `active_map_view`. Its command is `get_destinations`.
+
+`pick_destination(system or none)` picks a destination of the active map. The pick is in Rust's memory only, as the routes in full come from there. It stays while the start moves, without a route too, and ends when it is closed, its destination leaves the list or another map becomes active. It isn't an edit, so it names no map. Which of the two routes is shown is the UI's own.

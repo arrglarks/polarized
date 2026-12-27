@@ -1,30 +1,172 @@
 <script lang="ts">
   // The Destinations list (spec #614 §6): how far each destination is from
-  // where the routes start. It is part of the main view, so Esc doesn't
-  // close it (B8). Its place over the map is MapView's to give; a list too
-  // long for that scrolls, and the rest of the box stays.
+  // where the routes start, and beside it the picked one's route (§7). It is
+  // part of the main view, so Esc doesn't close it (B8). Its place over the
+  // map is MapView's to give; a list too long for that scrolls, and the rest
+  // of the box stays.
   import type { Destinations } from "./bindings";
   import DestinationLine from "./DestinationLine.svelte";
   import { startText } from "./destinations";
+  import { FocusFallback, firstOf } from "./focusFallback";
+  import type { PickedRoute } from "./pickedRoute.svelte";
+  import RouteRibbon from "./RouteRibbon.svelte";
+  import { closesOnEsc } from "./sidePanel";
 
-  let { destinations }: { destinations: Destinations } = $props();
+  let {
+    destinations,
+    route,
+    hasCard,
+    onCentre,
+  }: {
+    destinations: Destinations;
+    route: PickedRoute;
+    /** Whether the map can be centred on a system. */
+    hasCard: (system: number) => boolean;
+    /** Centres the map on a system, without selecting it. */
+    onCentre: (system: number) => void;
+  } = $props();
   const start = $derived(startText(destinations));
+  const picked = $derived(route.line);
+
+  let root = $state<HTMLElement>();
+  let heading = $state<HTMLElement>();
+
+  function lineOf(system: number | string | undefined): HTMLElement | null {
+    return root?.querySelector<HTMLElement>(`li[data-system="${system}"] > .line`) ?? null;
+  }
+
+  /** Closes the ribbon, with focus on its line (B8). */
+  function closeRibbon() {
+    firstOf(() => lineOf(picked?.system_id), () => heading).focus();
+    void route.close();
+  }
+
+  const closeRoute = closesOnEsc(() => void route.close());
+
+  // Lines and squares also go or change places by themselves. If focus was
+  // in one that goes, it moves on (ADR 0016 rule 21); in one that only
+  // moved, it stays.
+  const fallback = new FocusFallback();
+  let focused: HTMLElement | null = null;
+  $effect.pre(() => {
+    void destinations;
+    void route.shown;
+    const active = document.activeElement;
+    focused = active instanceof HTMLElement && root?.contains(active) ? active : null;
+    if (!focused) return;
+    const line = focused.closest<HTMLElement>("li[data-system]");
+    const beside = (li: Element | null | undefined) =>
+      lineOf((li as HTMLElement | null | undefined)?.dataset.system);
+    // From the ribbon to its ×, or if it goes too, to its line.
+    const system = picked?.system_id;
+    fallback.leaving(focused, {
+      next: beside(line?.nextElementSibling),
+      previous: beside(line?.previousElementSibling),
+      container: firstOf(
+        () => (line ? null : root?.querySelector<HTMLElement>(".ribbon button.icon")),
+        () => lineOf(system),
+        () => heading,
+      ),
+    });
+  });
+  $effect(() => {
+    void destinations;
+    void route.shown;
+    fallback.settle();
+    fallback.cancel();
+    if (focused?.isConnected && document.activeElement === document.body) focused.focus();
+  });
 </script>
 
-<section aria-labelledby="destinations-heading">
-  <header>
-    <h2 id="destinations-heading">Destinations</h2>
-  </header>
-  {#if start !== null}<p>{start}</p>{/if}
-  <ul>
-    {#each destinations.list as destination (destination.system_id)}
-      <DestinationLine {destination} {destinations} />
-    {/each}
-  </ul>
-</section>
+<div class="beside" class:with-route={picked !== null} bind:this={root}>
+  <div class="column">
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <section
+      class="box"
+      aria-labelledby="destinations-heading"
+      onkeydown={picked ? closeRoute : undefined}
+    >
+      <header>
+        <h2 id="destinations-heading" tabindex="-1" bind:this={heading}>Destinations</h2>
+      </header>
+      {#if start !== null}<p>{start}</p>{/if}
+      <ul>
+        {#each destinations.list as destination (destination.system_id)}
+          <DestinationLine
+            {destination}
+            {destinations}
+            picked={destination.system_id === picked?.system_id}
+            onPress={() => route.press(destination.system_id)}
+          />
+        {/each}
+      </ul>
+    </section>
+  </div>
+  {#if picked}
+    <div class="column">
+      <RouteRibbon
+        line={picked}
+        start={destinations.start}
+        {route}
+        {hasCard}
+        {onCentre}
+        onClose={closeRibbon}
+      />
+    </div>
+  {/if}
+</div>
 
 <style>
+  /* The box and the ribbon, side by side, or one above the other where there
+     isn't the width. Each takes the height it needs, of what there is. */
+  .beside {
+    display: flex;
+    gap: 10px;
+    min-height: 0;
+    pointer-events: none;
+  }
+
+  .column {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .column:first-child {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
+  /* One above the other they scroll as one, so that neither is squeezed
+     away where the map area is low too. */
+  @container (max-width: 35rem) {
+    .beside {
+      flex-direction: column;
+    }
+
+    .column:first-child {
+      flex-shrink: 1;
+    }
+
+    .with-route {
+      overflow: hidden auto;
+      overscroll-behavior: contain;
+    }
+
+    .with-route > .column {
+      flex-shrink: 0;
+    }
+
+    .with-route ul {
+      max-height: 8.5rem;
+      overscroll-behavior: auto;
+    }
+  }
+
   section {
+    pointer-events: auto;
     display: flex;
     flex-direction: column;
     width: 17rem;
