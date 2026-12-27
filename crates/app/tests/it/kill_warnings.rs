@@ -13,8 +13,8 @@ use std::time::{Duration, SystemTime};
 use crate::common::kill_world::{J150625, KillWorld, MINUTE, SECOND};
 use crate::common::{Recorder, eventually, sso_login};
 use polarized_app::topic::{
-    CharacterId, Installation, Isk, KillLine, KillWarning, KillmailId, Kills, KillsChoice,
-    RemovalChoice, UiMapId,
+    CharacterId, EolStage, Installation, Isk, KillLine, KillWarning, KillmailId, Kills,
+    KillsChoice, MassState, RemovalChoice, RouteEol, RouteMass, SmallestHole, UiMapId,
 };
 use polarized_app::{Alerter, DesktopNotification, ErrorKind, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
@@ -523,6 +523,34 @@ async fn warnings_and_their_range_are_settings_that_survive_a_restart() {
     let settings = shell.get_installation().kills;
     assert_eq!(settings.choice, KillsChoice::Show);
     assert_eq!(settings.warning_range, 1);
+    shell.shutdown().await;
+}
+
+/// Routes through the chain may count on none of its connections, but that
+/// is for routes alone (spec #614, C6).
+#[tokio::test]
+async fn the_settings_for_routes_change_neither_warnings_nor_jumps_away() {
+    let setup = Setup::new().await;
+    let (shell, map) = setup.with_arr().await;
+    let first = format!("{J105443}:{J150625}");
+    (shell.report_eol(map.clone(), first.clone(), EolStage::Eol4h))
+        .await
+        .unwrap();
+    (shell.report_mass(map, first, MassState::Reduced))
+        .await
+        .unwrap();
+    setup.kill(&shell, AMARR, Duration::ZERO).await;
+    warns(&shell, &[(AMARR, 2, "Arr", 1)]).await;
+
+    shell.set_route_eol(RouteEol::None).await.unwrap();
+    shell.set_route_mass(RouteMass::None).await.unwrap();
+    (shell.set_smallest_route_hole(SmallestHole::Xl))
+        .await
+        .unwrap();
+
+    // Worked out anew, with a kill that came after them.
+    setup.kill(&shell, HEK, Duration::ZERO).await;
+    warns(&shell, &[(AMARR, 2, "Arr", 1), (HEK, 3, "Arr", 1)]).await;
     shell.shutdown().await;
 }
 

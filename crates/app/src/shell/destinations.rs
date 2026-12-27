@@ -12,8 +12,8 @@
 
 use super::*;
 use crate::topic::{
-    Destination, Destinations, FullRoute, PickedDestination, RouteCounts, RouteEntry,
-    RoutePreference, RouteSpace, RouteStart, RouteSystem, UndoAction,
+    Destination, Destinations, FullRoute, PickedDestination, RouteCounts, RouteEntry, RouteEol,
+    RouteMass, RoutePreference, RouteSpace, RouteStart, RouteSystem, SmallestHole, UndoAction,
 };
 
 use polarized_runtime::{
@@ -207,19 +207,43 @@ impl<S: Sink> Shell<S> {
         &self,
         preference: RoutePreference,
     ) -> Result<(), CommandError> {
-        self.shared
-            .installation
-            .update_settings(move |s| s.route_preference = Some(preference.into()))
-            .await?;
-        self.route_settings_changed();
-        Ok(())
+        self.set_for_routes(move |s| s.route_preference = Some(preference.into()))
+            .await
     }
 
-    fn route_settings_changed(&self) {
+    /// Chooses which connections near their end of life routes count on, on
+    /// every map.
+    pub async fn set_route_eol(&self, eol: RouteEol) -> Result<(), CommandError> {
+        self.set_for_routes(move |s| s.route_eol = Some(eol.into()))
+            .await
+    }
+
+    /// Chooses which connections low on mass routes count on, on every map.
+    pub async fn set_route_mass(&self, mass: RouteMass) -> Result<(), CommandError> {
+        self.set_for_routes(move |s| s.route_mass = Some(mass.into()))
+            .await
+    }
+
+    /// Chooses the smallest hole routes may go through, on every map.
+    pub async fn set_smallest_route_hole(
+        &self,
+        smallest: SmallestHole,
+    ) -> Result<(), CommandError> {
+        self.set_for_routes(move |s| s.route_smallest_hole = Some(smallest.into()))
+            .await
+    }
+
+    /// Keeps a setting that routes are chosen by, and works them out anew.
+    async fn set_for_routes(
+        &self,
+        set: impl FnOnce(&mut Settings) + Send + 'static,
+    ) -> Result<(), CommandError> {
+        self.shared.installation.update_settings(set).await?;
         let mut model = self.model();
         // Read with the model locked, as the settings for kills are.
         model.route_settings = self.shared.route_settings().into();
         self.shared.changed(&model, Change::RouteSettings);
+        Ok(())
     }
 }
 

@@ -211,6 +211,33 @@ pub async fn set_route_preference(
     shell.set_route_preference(preference).await
 }
 
+/// Chooses which connections near their end of life routes count on (#621).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_route_eol(shell: AppShell<'_>, eol: topic::RouteEol) -> Result<(), CommandError> {
+    shell.set_route_eol(eol).await
+}
+
+/// Chooses which connections low on mass routes count on (#621).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_route_mass(
+    shell: AppShell<'_>,
+    mass: topic::RouteMass,
+) -> Result<(), CommandError> {
+    shell.set_route_mass(mass).await
+}
+
+/// Chooses the smallest hole routes may go through (#621).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_smallest_route_hole(
+    shell: AppShell<'_>,
+    smallest: topic::SmallestHole,
+) -> Result<(), CommandError> {
+    shell.set_smallest_route_hole(smallest).await
+}
+
 /// Chooses whether jumps are mapped from EVE's logs (#541). On a Mac it asks
 /// for the logs folder first if none is chosen. Returns whether the logs are
 /// read now: not if the user cancelled that.

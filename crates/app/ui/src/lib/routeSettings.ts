@@ -1,16 +1,47 @@
 // The settings routes are chosen by (spec #614, L13), which Rust keeps: the
 // `installation` topic has them for Settings, and the `destinations` topic
 // the preference that its counts are for.
-import type { RoutePreference } from "./bindings";
+import type { RouteEol, RouteMass, RoutePreference, SmallestHole } from "./bindings";
 import type { ChoiceSetting } from "./choice.svelte";
 
+/** What Settings shows of a setting that Rust keeps. */
+type Shown<T extends string> = Pick<ChoiceSetting<T>, "label" | "options">;
+
 /** In the order the link in the Destinations box's heading takes them. */
-export const PREFERENCE: Pick<ChoiceSetting<RoutePreference>, "label" | "options"> = {
+export const PREFERENCE: Shown<RoutePreference> = {
   label: "Routes",
   options: [
     { value: "Shorter", label: "Shorter" },
     { value: "Safer", label: "Safer" },
     { value: "LessSecure", label: "Less secure" },
+  ],
+};
+
+export const EOL: Shown<RouteEol> = {
+  label: "Routes use end-of-life connections",
+  options: [
+    { value: "None", label: "None" },
+    { value: "Eol4h", label: "EOL 4h" },
+    { value: "Eol1h", label: "EOL 4h and 1h" },
+  ],
+};
+
+export const MASS: Shown<RouteMass> = {
+  label: "Routes use low-mass connections",
+  options: [
+    { value: "None", label: "None" },
+    { value: "Reduced", label: "Reduced" },
+    { value: "Critical", label: "Reduced and critical" },
+  ],
+};
+
+export const SMALLEST_HOLE: Shown<SmallestHole> = {
+  label: "Smallest hole for routes",
+  options: [
+    { value: "Any", label: "Any" },
+    { value: "M", label: "M" },
+    { value: "L", label: "L" },
+    { value: "XL", label: "XL" },
   ],
 };
 
