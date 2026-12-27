@@ -6,7 +6,7 @@ use polarized_core::{
     ActorId, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError, EolStage,
     HoleType, Homes, MapDocument, MapId, MapName, MassState, PeerSyncState, Removal, Removed,
     Repoint, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, System, SystemId,
-    Timestamp, founded_on, is_claimed, repoint_cascade, unknown_systems,
+    Timestamp, Wormhole, founded_on, is_claimed, repoint_cascade, unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -1026,9 +1026,9 @@ fn undoing_a_re_point_onto_a_hole_hidden_only_by_its_removed_end_leaves_the_hole
 }
 
 #[test]
-fn undoing_a_re_point_back_onto_a_hole_it_was_moved_off_leaves_that_hole_claiming_it() {
-    // ABC-123's first hole held it beside the second before the re-point
-    // back, removed, so it holds it again.
+fn undoing_a_re_point_back_onto_a_hole_it_was_moved_off_leaves_that_hole_without_it() {
+    // ABC-123's first hole gave it up when it was moved to the second, so
+    // only the second claims it again.
     let mut c = chain();
     c.doc
         .repoint_founding(&c.abc, to(X), t(5_000))
@@ -1041,7 +1041,7 @@ fn undoing_a_re_point_back_onto_a_hole_it_was_moved_off_leaves_that_hole_claimin
     let state = c.doc.state().unwrap();
     let first = &state.connections[&c.founded];
     assert_eq!(first.removed_at, Some(t(5_000)));
-    assert_eq!(first.wormhole_in(S).unwrap().sig_id, Some(c.abc.sig_id));
+    assert_eq!(first.wormhole_in(S).unwrap().sig_id, None);
     let second = ConnectionId::founded(S, X, c.abc).unwrap();
     assert_eq!(state.connections[&second].removed_at, None);
     assert_eq!(founded_on(&state, &c.abc), Some(second));
@@ -1234,5 +1234,204 @@ fn assert_leads_only_to_first(c: &Chain) {
         polarized_core::claimants(&state, &c.abc),
         [c.founded],
         "its first hole alone claims it"
+    );
+}
+
+fn sig_in_s(doc: &MapDocument, hole: ConnectionId) -> Option<SigId> {
+    doc.state().unwrap().connections[&hole]
+        .wormhole_in(S)
+        .unwrap()
+        .sig_id
+}
+
+fn assert_unknown(doc: &MapDocument, key: &SignatureKey) {
+    let state = doc.state().unwrap();
+    assert!(!is_claimed(&state, key));
+    assert!(unknown_systems(&state).any(|sig| sig.key() == *key));
+}
+
+#[test]
+fn unknown_after_re_points_brings_the_unknown_system_back() {
+    for targets in [&[X][..], &[X, Z], &[X, T, X]] {
+        let mut c = chain();
+        for (target, at) in targets.iter().zip(9_000..) {
+            repoint_at(&mut c, to(*target), at);
+        }
+
+        repoint_at(&mut c, Repoint::Unknown, 9_100);
+
+        assert_unknown(&c.doc, &c.abc);
+        let named = c.doc.name_unknown_system(&c.abc, Z, t(9_200)).unwrap();
+        assert_eq!(founded_on(&c.doc.state().unwrap(), &c.abc), Some(named));
+    }
+}
+
+#[test]
+fn undoing_unknown_and_then_the_re_point_before_it_brings_each_hole_back_claiming_it() {
+    let mut c = chain();
+    let re_point = repoint_to(&mut c, X);
+    let unknown = repoint_at(&mut c, Repoint::Unknown, 9_100);
+    let second = ConnectionId::founded(S, X, c.abc).unwrap();
+
+    c.doc.undo_removal(&unknown).unwrap();
+
+    assert_leads_only_to(&c, X);
+    assert_eq!(sig_in_s(&c.doc, c.founded), None);
+
+    c.doc.undo_removal(&re_point).unwrap();
+
+    assert_leads_only_to_first(&c);
+    let state = c.doc.state().unwrap();
+    assert!(state.connections[&second].removed_at.is_some());
+}
+
+#[test]
+fn undoing_a_re_point_leaves_the_signature_unknown_once_it_was_set_so() {
+    let mut c = chain();
+    let removed = repoint_to(&mut c, X);
+    repoint_at(&mut c, Repoint::Unknown, 9_100);
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_unknown(&c.doc, &c.abc);
+    let state = c.doc.state().unwrap();
+    assert!(state.connections[&c.founded].removed_at.is_some());
+}
+
+#[test]
+fn un_claiming_after_a_re_point_onto_an_open_hole_brings_the_unknown_system_back() {
+    let mut c = chain();
+    let (open, removed) = repoint_onto_open(&mut c);
+
+    c.doc.unclaim_signature(open, S).unwrap();
+
+    assert_unknown(&c.doc, &c.abc);
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_leads_only_to_first(&c);
+}
+
+#[test]
+fn a_signature_re_pointed_onto_an_open_hole_can_be_led_to_another_open_hole() {
+    let mut c = chain();
+    repoint_onto_open(&mut c);
+    c.doc.add_system(Z, t(4_000)).unwrap();
+    let other = c.doc.add_connection(S, Z, t(4_000)).unwrap();
+
+    let led = c
+        .doc
+        .lead_to(&c.abc, Z, ConnectionChoice::Decide, t(9_100))
+        .unwrap();
+
+    assert_eq!(led, polarized_core::LedTo::Claimed(other));
+    assert_eq!(
+        polarized_core::claimants(&c.doc.state().unwrap(), &c.abc),
+        [other]
+    );
+}
+
+#[test]
+fn switching_a_re_pointed_hole_to_another_signature_leaves_the_first_unknown() {
+    let mut c = chain();
+    repoint_to(&mut c, X);
+    let def = key(S, "DEF-456");
+    c.doc.upsert_signature(&wormhole_sig(def, 2_000)).unwrap();
+    let second = ConnectionId::founded(S, X, c.abc).unwrap();
+
+    c.doc
+        .switch_founding(second, S, Some(def.sig_id), t(9_100))
+        .unwrap();
+
+    assert_unknown(&c.doc, &c.abc);
+}
+
+#[test]
+fn keeping_neither_of_two_members_re_points_brings_the_unknown_system_back() {
+    let mut c = chain();
+    let mut b = second_member(&mut c);
+    repoint_to(&mut c, X);
+    b.repoint_founding(&c.abc, to(Z), t(9_100))
+        .unwrap()
+        .unwrap();
+    sync(&mut c.doc, &mut b);
+    assert!(polarized_core::is_conflicting(
+        &c.doc.state().unwrap(),
+        &c.abc
+    ));
+
+    c.doc
+        .resolve_conflict(&c.abc, None, t(9_200))
+        .unwrap()
+        .unwrap();
+
+    assert_unknown(&c.doc, &c.abc);
+}
+
+#[test]
+fn re_pointing_a_merged_hole_makes_both_entries_give_the_signature_up() {
+    let mut c = chain();
+    let bare = c.doc.add_connection(S, T, t(3_500)).unwrap();
+    let claim = Wormhole {
+        sig_id: Some(c.abc.sig_id),
+        hole_type: None,
+    };
+    c.doc.force_wormhole(bare, S, &claim).unwrap();
+
+    let removed = repoint_to(&mut c, X);
+
+    for entry in [c.founded, bare] {
+        assert_eq!(sig_in_s(&c.doc, entry), None, "{entry}");
+    }
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    for entry in [c.founded, bare] {
+        assert_eq!(sig_in_s(&c.doc, entry), Some(c.abc.sig_id), "{entry}");
+    }
+}
+
+/// ABC-123 re-pointed from T to X by an earlier version, which left the
+/// removed S – T claiming it.
+fn re_pointed_by_an_earlier_version() -> Chain {
+    let mut c = chain();
+    repoint_to(&mut c, X);
+    let claim = Wormhole {
+        sig_id: Some(c.abc.sig_id),
+        hole_type: None,
+    };
+    c.doc.force_wormhole(c.founded, S, &claim).unwrap();
+    c
+}
+
+#[test]
+fn unknown_makes_hidden_holes_give_the_signature_up_and_undo_gives_it_back_to_them() {
+    let mut c = re_pointed_by_an_earlier_version();
+
+    let removed = repoint_at(&mut c, Repoint::Unknown, 9_100);
+
+    assert_unknown(&c.doc, &c.abc);
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    assert_leads_only_to(&c, X);
+    assert_eq!(sig_in_s(&c.doc, c.founded), Some(c.abc.sig_id));
+}
+
+#[test]
+fn undoing_unknown_gives_nothing_back_to_a_hidden_hole_shown_again_since() {
+    // Added again, S – T is a new hole: claiming ABC-123 beside S – X would
+    // be a conflict nobody made.
+    let mut c = re_pointed_by_an_earlier_version();
+    let removed = repoint_at(&mut c, Repoint::Unknown, 9_100);
+    c.doc.add_system(T, t(9_200)).unwrap();
+    c.doc.add_connection_by_id(c.founded, t(9_200)).unwrap();
+
+    c.doc.undo_removal(&removed).unwrap();
+
+    let second = ConnectionId::founded(S, X, c.abc).unwrap();
+    assert_eq!(
+        polarized_core::claimants(&c.doc.state().unwrap(), &c.abc),
+        [second]
     );
 }

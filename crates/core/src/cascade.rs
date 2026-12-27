@@ -542,9 +542,13 @@ pub struct Removed {
     /// was added again, and whether another connection claimed a signature
     /// the old hole would claim again (#572). `None` for any other removal.
     pub after: Option<Heads>,
-    /// Claims it cleared (choosing "Unknown" for a founding signature, spec
-    /// #100 §8.2, or switching it, #397): each connection with the signature its end gave up.
-    /// Undo writes each back where the end is still empty.
+    /// Claims it cleared: each connection with the signature its end gave
+    /// up. They are the old hole's when a founding signature is re-pointed,
+    /// set to "Unknown" (which also clears those of hidden connections,
+    /// #597) or switched (#397), and the losers' when a conflicting claim is
+    /// fixed. Undo writes each back where the end is still empty, unless
+    /// the signature or the connection has moved on since
+    /// ([`MapDocument::undo_removal`](crate::MapDocument::undo_removal)).
     pub cleared_claims: Vec<(ConnectionId, SignatureKey)>,
     /// Claims it wrote onto a connection already on the map (re-pointing a
     /// founding signature onto an open end, §8.1). Undo clears each where
