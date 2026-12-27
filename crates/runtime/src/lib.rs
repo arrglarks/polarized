@@ -320,7 +320,8 @@ pub use polarized_net::{
     Transport,
 };
 pub use polarized_store::{
-    Character, KillsChoice, MAX_WARNING_RANGE, PresenceShown, Settings, ShipShown, StoreError,
+    Character, KillsChoice, MAX_WARNING_RANGE, PresenceShown, RouteEol, RouteMass, Settings,
+    ShipShown, SmallestHole, StoreError,
 };
 pub use presence::{
     MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,

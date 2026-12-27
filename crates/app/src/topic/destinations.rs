@@ -49,17 +49,30 @@ pub struct RouteStart {
 /// The settings routes are chosen by, in the
 /// [`Installation`](super::Installation) topic: what the user chose, or the
 /// default until they do.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 pub struct RouteSettings {
     /// As [`Destinations::preference`], which is the one its counts are for.
     pub preference: RoutePreference,
+    pub eol: RouteEol,
+    pub mass: RouteMass,
+    pub smallest_hole: SmallestHole,
 }
 
 impl From<polarized_runtime::RouteSettings> for RouteSettings {
     fn from(settings: polarized_runtime::RouteSettings) -> Self {
         Self {
             preference: settings.preference.into(),
+            eol: settings.eol.into(),
+            mass: settings.mass.into(),
+            smallest_hole: settings.smallest_hole.into(),
         }
+    }
+}
+
+/// What they are until the user chooses, which the settings decide.
+impl Default for RouteSettings {
+    fn default() -> Self {
+        polarized_runtime::RouteSettings::default().into()
     }
 }
 
@@ -94,10 +107,102 @@ impl From<RoutePreference> for polarized_runtime::Preference {
     }
 }
 
-/// What it is until the user chooses, which the settings decide.
-impl Default for RoutePreference {
-    fn default() -> Self {
-        polarized_runtime::Preference::default().into()
+/// Which connections near their end of life routes count on. The others are
+/// doubtful.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum RouteEol {
+    None,
+    /// Those at EOL 4h.
+    Eol4h,
+    /// Those at EOL 1h too.
+    Eol1h,
+}
+
+impl From<Option<polarized_runtime::EolStage>> for RouteEol {
+    fn from(value: Option<polarized_runtime::EolStage>) -> Self {
+        use polarized_runtime::EolStage as Runtime;
+        match value {
+            None => Self::None,
+            Some(Runtime::Eol4h) => Self::Eol4h,
+            Some(Runtime::Eol1h) => Self::Eol1h,
+        }
+    }
+}
+
+impl From<RouteEol> for polarized_runtime::RouteEol {
+    fn from(choice: RouteEol) -> Self {
+        match choice {
+            RouteEol::None => Self::None,
+            RouteEol::Eol4h => Self::Eol4h,
+            RouteEol::Eol1h => Self::Eol1h,
+        }
+    }
+}
+
+/// Which connections low on mass routes count on. The others are doubtful.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum RouteMass {
+    None,
+    /// Those with reduced mass.
+    Reduced,
+    /// Those with critical mass too.
+    Critical,
+}
+
+impl From<Option<polarized_runtime::MassState>> for RouteMass {
+    fn from(value: Option<polarized_runtime::MassState>) -> Self {
+        use polarized_runtime::MassState as Runtime;
+        match value {
+            None => Self::None,
+            Some(Runtime::Reduced) => Self::Reduced,
+            Some(Runtime::Critical) => Self::Critical,
+        }
+    }
+}
+
+impl From<RouteMass> for polarized_runtime::RouteMass {
+    fn from(choice: RouteMass) -> Self {
+        match choice {
+            RouteMass::None => Self::None,
+            RouteMass::Reduced => Self::Reduced,
+            RouteMass::Critical => Self::Critical,
+        }
+    }
+}
+
+/// The smallest hole routes may go through. A connection known to be smaller
+/// is never used, and one of unknown size is doubtful.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum SmallestHole {
+    /// Size plays no part, known or not.
+    Any,
+    M,
+    L,
+    #[serde(rename = "XL")]
+    Xl,
+}
+
+impl From<Option<polarized_runtime::Size>> for SmallestHole {
+    fn from(value: Option<polarized_runtime::Size>) -> Self {
+        use polarized_runtime::Size as Runtime;
+        match value {
+            // S is never set: every known size is at least that.
+            None | Some(Runtime::S) => Self::Any,
+            Some(Runtime::M) => Self::M,
+            Some(Runtime::L) => Self::L,
+            Some(Runtime::Xl) => Self::Xl,
+        }
+    }
+}
+
+impl From<SmallestHole> for polarized_runtime::SmallestHole {
+    fn from(choice: SmallestHole) -> Self {
+        match choice {
+            SmallestHole::Any => Self::Any,
+            SmallestHole::M => Self::M,
+            SmallestHole::L => Self::L,
+            SmallestHole::Xl => Self::Xl,
+        }
     }
 }
 

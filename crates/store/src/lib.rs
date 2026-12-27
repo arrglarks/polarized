@@ -49,7 +49,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use polarized_core::{MapId, Preference, RouteSettings, SystemId};
+use polarized_core::{EolStage, MapId, MassState, Preference, RouteSettings, Size, SystemId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -155,6 +155,30 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub route_preference: Option<Preference>,
+    /// Which connections near their end of life the user chose to have
+    /// routes count on, as with `route_preference`.
+    #[serde(
+        default,
+        deserialize_with = "known_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub route_eol: Option<RouteEol>,
+    /// Which connections low on mass the user chose to have routes count on,
+    /// as with `route_preference`.
+    #[serde(
+        default,
+        deserialize_with = "known_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub route_mass: Option<RouteMass>,
+    /// The smallest hole the user chose for routes, as with
+    /// `route_preference`.
+    #[serde(
+        default,
+        deserialize_with = "known_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub route_smallest_hole: Option<SmallestHole>,
     /// Whether the user chose to have jumps mapped from EVE's logs (#541),
     /// or `None` if they never did, as with `kills`. The default depends on
     /// the operating system, so it is for the app to say.
@@ -208,7 +232,9 @@ impl Settings {
         let default = RouteSettings::default();
         RouteSettings {
             preference: self.route_preference.unwrap_or(default.preference),
-            ..default
+            eol: self.route_eol.map_or(default.eol, Into::into),
+            mass: self.route_mass.map_or(default.mass, Into::into),
+            smallest_hole: (self.route_smallest_hole).map_or(default.smallest_hole, Into::into),
         }
     }
 }
@@ -224,6 +250,70 @@ pub enum KillsChoice {
     /// It shows them, and warns of those near a character.
     #[default]
     ShowAndWarn,
+}
+
+/// Which connections near their end of life routes count on (spec #614, L13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteEol {
+    None,
+    /// Those at EOL 4h.
+    Eol4h,
+    /// Those at EOL 1h too.
+    Eol1h,
+}
+
+impl From<RouteEol> for Option<EolStage> {
+    fn from(eol: RouteEol) -> Self {
+        match eol {
+            RouteEol::None => None,
+            RouteEol::Eol4h => Some(EolStage::Eol4h),
+            RouteEol::Eol1h => Some(EolStage::Eol1h),
+        }
+    }
+}
+
+/// Which connections low on mass routes count on (spec #614, L13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteMass {
+    None,
+    /// Those with reduced mass.
+    Reduced,
+    /// Those with critical mass too.
+    Critical,
+}
+
+impl From<RouteMass> for Option<MassState> {
+    fn from(mass: RouteMass) -> Self {
+        match mass {
+            RouteMass::None => None,
+            RouteMass::Reduced => Some(MassState::Reduced),
+            RouteMass::Critical => Some(MassState::Critical),
+        }
+    }
+}
+
+/// The smallest hole a route may go through (spec #614, L13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmallestHole {
+    /// Size plays no part, known or not.
+    Any,
+    M,
+    L,
+    Xl,
+}
+
+impl From<SmallestHole> for Option<Size> {
+    fn from(smallest: SmallestHole) -> Self {
+        match smallest {
+            SmallestHole::Any => None,
+            SmallestHole::M => Some(Size::M),
+            SmallestHole::L => Some(Size::L),
+            SmallestHole::Xl => Some(Size::Xl),
+        }
+    }
 }
 
 /// Reads a choice between a few values. One this version doesn't know, from
