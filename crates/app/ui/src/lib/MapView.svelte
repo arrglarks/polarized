@@ -27,7 +27,7 @@
   import ConnectionPathLine from "./ConnectionPath.svelte";
   import ConnectionPanel from "./ConnectionPanel.svelte";
   import { cardKey } from "./cardKeys";
-  import { destinationsOf } from "./destinations";
+  import { destinationsOf, isPrivateDestination } from "./destinations";
   import DestinationsBox from "./DestinationsBox.svelte";
   import { destinationsState } from "./destinationsState.svelte";
   import {
@@ -697,6 +697,7 @@
         {eveScout}
         kills={systemKills.get(card.id)}
         mayEditHomes={view.may_edit_homes}
+        privateDestination={isPrivateDestination(shownDestinations, card.id)}
         onClose={() => openPanel.close()}
         {onError}
         onOutline={(o) => (outline = o)}

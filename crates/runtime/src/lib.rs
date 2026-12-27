@@ -531,12 +531,13 @@ impl Installation {
         self.installation_record().settings
     }
 
-    /// Changes the installation's settings with `change` and writes them to
-    /// disk before returning. If the write fails, the settings are unchanged.
-    pub async fn update_settings(
+    /// Changes the installation's settings with `change`, writes them to disk
+    /// and gives what `change` returned. If the write fails, the settings are
+    /// unchanged.
+    pub async fn update_settings<T: Send + 'static>(
         &self,
-        change: impl FnOnce(&mut Settings) + Send + 'static,
-    ) -> Result<(), SettingsError> {
+        change: impl FnOnce(&mut Settings) -> T + Send + 'static,
+    ) -> Result<T, SettingsError> {
         self.update_record(move |record| change(&mut record.settings))
             .await
     }
@@ -575,19 +576,19 @@ impl Installation {
         }
     }
 
-    async fn update_record(
+    async fn update_record<T: Send + 'static>(
         &self,
-        change: impl FnOnce(&mut InstallationRecord) + Send + 'static,
-    ) -> Result<(), SettingsError> {
+        change: impl FnOnce(&mut InstallationRecord) -> T + Send + 'static,
+    ) -> Result<T, SettingsError> {
         let dir = self
             .lock()
             .data_dir
             .clone()
             .ok_or(SettingsError::ShutDown)?;
-        tokio::task::spawn_blocking(move || dir.update_installation(change))
+        let changed = tokio::task::spawn_blocking(move || dir.update_installation(change))
             .await
             .expect("writing installation.json panicked")?;
-        Ok(())
+        Ok(changed)
     }
 
     /// Creates a new map named `name`, with a fresh random map ID, map secret,

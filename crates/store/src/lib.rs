@@ -42,13 +42,14 @@
 //!
 //! This crate stores bytes and records; it never interprets a map document.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use polarized_core::{EolStage, MapId, MassState, Preference, RouteSettings, Size};
+use polarized_core::{EolStage, MapId, MassState, Preference, RouteSettings, Size, SystemId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -203,6 +204,11 @@ pub struct Settings {
     /// EVE's logs (#541).
     #[serde(default)]
     pub mac_log_hint_dismissed: bool,
+    /// The private destinations (spec #614, D7): systems on this
+    /// installation's Destinations list, whichever map is shown. One may be
+    /// a system this version doesn't know.
+    #[serde(default)]
+    pub private_destinations: BTreeSet<SystemId>,
 }
 
 /// The widest warning range there is, in jumps.
@@ -372,21 +378,22 @@ impl DataDir {
         self.lock_installation().clone()
     }
 
-    /// Changes `installation.json` with `change` and writes it. If the write
-    /// fails, nothing changes, on disk or in [`DataDir::installation`].
-    pub fn update_installation(
+    /// Changes `installation.json` with `change`, writes it and gives what
+    /// `change` returned. If the write fails, nothing changes, on disk or in
+    /// [`DataDir::installation`].
+    pub fn update_installation<T>(
         &self,
-        change: impl FnOnce(&mut InstallationRecord),
-    ) -> Result<(), StoreError> {
+        change: impl FnOnce(&mut InstallationRecord) -> T,
+    ) -> Result<T, StoreError> {
         let mut current = self.lock_installation();
         let mut record = current.clone();
-        change(&mut record);
+        let changed = change(&mut record);
         record.format_version = FORMAT_VERSION;
         if record != *current {
             write_json(&self.root.join(INSTALLATION_FILE), &record, Access::Normal)?;
             *current = record;
         }
-        Ok(())
+        Ok(changed)
     }
 
     fn lock_installation(&self) -> std::sync::MutexGuard<'_, InstallationRecord> {

@@ -3,11 +3,15 @@
   // where the routes start. It is part of the main view, so Esc doesn't
   // close it (B8). Its place over the map is MapView's to give; a list too
   // long for that scrolls, and the rest of the box stays.
+  import { tick } from "svelte";
   import { commands, type Destinations } from "./bindings";
   import DestinationLine from "./DestinationLine.svelte";
   import { startText } from "./destinations";
+  import { keepFocusInList } from "./leavingControl.svelte";
   import { pressesInOrder } from "./pressSteps";
   import { nextPreference, preferenceText, PREFERENCE } from "./routeSettings";
+  import { closesOnEsc, reportingRun } from "./sidePanel";
+  import SystemSearch from "./SystemSearch.svelte";
 
   let {
     destinations,
@@ -33,22 +37,73 @@
     event.currentTarget.focus();
     void preferencePresses.press(nextPreference);
   }
+
+  const run = reportingRun((e) => onError(e));
+
+  // "+" opens a search that adds a private destination (L8). It stays open
+  // after a pick, for the next one.
+  const ADD = "Add a private destination";
+  let adding = $state(false);
+  let addButton: HTMLButtonElement;
+  let search = $state<HTMLElement>();
+
+  async function toggleAdding() {
+    if (adding) return stopAdding();
+    adding = true;
+    await tick();
+    search?.querySelector("input")?.focus();
+  }
+
+  function stopAdding() {
+    // First, so that focus isn't in the search as it goes.
+    addButton.focus();
+    adding = false;
+  }
+
+  const searchKeydown = closesOnEsc(stopAdding);
+
+  // To the same icon of another line. Every line has it, and pressing it
+  // changes nothing for anyone else.
+  let list = $state<HTMLElement>();
+  let heading: HTMLElement;
+  keepFocusInList(
+    () => destinations.list,
+    () => list,
+    (line) => line.querySelector<HTMLElement>("button.private"),
+    () => heading,
+  );
 </script>
 
 <section aria-labelledby="destinations-heading">
   <header>
-    <h2 id="destinations-heading">Destinations</h2>
+    <!-- Focus lands here from code, when the last line goes (B8). -->
+    <h2 id="destinations-heading" tabindex="-1" bind:this={heading}>Destinations</h2>
     <button
       class="link"
       aria-label="{PREFERENCE.label}: {preference}"
       title="Switch between shorter, safer and less secure routes"
       onclick={pressPreference}>{preference}</button
     >
+    <button
+      class="icon"
+      aria-label={ADD}
+      title={ADD}
+      aria-expanded={adding}
+      onclick={toggleAdding}
+      bind:this={addButton}>+</button
+    >
   </header>
+  {#if adding}
+    <!-- Esc that the search has no more use for closes it. -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="add" onkeydown={searchKeydown} bind:this={search}>
+      <SystemSearch label={ADD} onPick={(hit) => run(() => commands.addPrivateDestination(hit.id))} />
+    </div>
+  {/if}
   {#if start !== null}<p>{start}</p>{/if}
-  <ul>
+  <ul bind:this={list}>
     {#each destinations.list as destination (destination.system_id)}
-      <DestinationLine {destination} {destinations} />
+      <DestinationLine {destination} {destinations} {onError} />
     {/each}
   </ul>
 </section>
@@ -64,6 +119,8 @@
     border-radius: 6px;
     background: var(--surface);
     font-size: 0.867rem;
+    /* No more than at 100%, so that large text has the width. */
+    --side: min(0.6rem, 9px);
   }
 
   header {
@@ -71,8 +128,13 @@
     /* Only in a box narrowed by large text. */
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 0 0.6rem;
-    padding: 0.35rem 0.6rem;
+    padding: 0.35rem var(--side);
+  }
+
+  header .icon {
+    padding-inline: min(0.4rem, 6px);
   }
 
   h2 {
@@ -81,9 +143,13 @@
     font-size: inherit;
   }
 
+  .add {
+    padding: 0 var(--side) 0.4rem;
+  }
+
   p {
     margin: 0;
-    padding: 0 0.6rem 0.4rem;
+    padding: 0 var(--side) 0.4rem;
     color: var(--muted);
     overflow-wrap: break-word;
   }

@@ -58,6 +58,21 @@ export function lineParts(
   };
 }
 
+/** What pressing a line's private icon does: the verb, and what it acts on. */
+export function privateToggleText({
+  system_name,
+  private: isPrivate,
+}: Pick<Destination, "system_name" | "private">): string {
+  return isPrivate
+    ? `Remove private destination ${system_name}`
+    : `Make ${system_name} a private destination`;
+}
+
+/** Whether `system` is a private destination, by the topic last pushed. */
+export function isPrivateDestination(topic: Destinations | null, system: number): boolean {
+  return topic?.list.some((line) => line.system_id === system && line.private) ?? false;
+}
+
 /** A line in full, to be read out. */
 export function lineText(
   destination: Destination,

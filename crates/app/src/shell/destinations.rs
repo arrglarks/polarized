@@ -1,7 +1,7 @@
 //! The Destinations list and the routes to each system on it (spec #614):
 //! the `destinations` topic. What a route may use and which one is best is
 //! [`Routes`]' to decide. Here is which systems are listed
-//! ([`Shared::listed`]), where routes start ([`Shared::route_start`]) and by
+//! ([`listed`]), where routes start ([`Shared::route_start`]) and by
 //! which settings they are chosen ([`Shared::route_settings`]). The rule
 //! numbers are the spec's.
 //!
@@ -12,10 +12,13 @@
 use super::*;
 use crate::topic::{
     Destination, Destinations, RouteCounts, RouteEol, RouteMass, RoutePreference, RouteStart,
-    SmallestHole,
+    SmallestHole, UndoAction,
 };
 
 use polarized_runtime::{Route, RouteSettings, Routes, Security, Settings, Space, classify};
+
+/// The most private destinations there can be (D8).
+const MAX_PRIVATE_DESTINATIONS: usize = 100;
 
 /// How often [`Shell::start_ageing_routes`] checks.
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -23,6 +26,8 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 /// What the Destinations list needs to remember, in memory only.
 #[derive(Debug, Default)]
 pub(super) struct Kept {
+    /// The private destinations, as the installation's settings have them.
+    pub(super) private: BTreeSet<SystemId>,
     /// The `destinations` topic as last pushed.
     pushed: Option<Destinations>,
     /// The routes last searched for a push, to ask whether time has changed
@@ -65,6 +70,57 @@ impl<S: Sink> Shell<S> {
                 tokio::time::sleep(CHECK_INTERVAL).await;
             }
         }));
+    }
+
+    /// Puts `system` on this installation's own list, which every map shows
+    /// (D7). One that is on it already stays as it is. Refused once there are
+    /// [`MAX_PRIVATE_DESTINATIONS`].
+    pub async fn add_private_destination(&self, system: u32) -> Result<(), CommandError> {
+        let system = args::known_system(system)?;
+        let add = move |settings: &mut Settings| {
+            let private = &mut settings.private_destinations;
+            let room = private.len() < MAX_PRIVATE_DESTINATIONS || private.contains(&system);
+            if room {
+                private.insert(system);
+            }
+            room
+        };
+        if !self.shared.installation.update_settings(add).await? {
+            return Err(CommandError::new(
+                ErrorKind::InvalidArgument,
+                format!(
+                    "you can have at most {MAX_PRIVATE_DESTINATIONS} private destinations; \
+                     remove one first"
+                ),
+            ));
+        }
+        self.shared.private_destinations_changed(&mut self.model());
+        Ok(())
+    }
+
+    /// Takes `system` off this installation's own list. If its line leaves
+    /// the active map's list with that, and `offer_undo` says that the caller
+    /// wants one, the removal gets the undo toast (L9).
+    pub async fn remove_private_destination(
+        &self,
+        system: u32,
+        offer_undo: bool,
+    ) -> Result<(), CommandError> {
+        let system = args::known_system(system)?;
+        let remove = move |settings: &mut Settings| settings.private_destinations.remove(&system);
+        if !self.shared.installation.update_settings(remove).await? {
+            return Ok(());
+        }
+        let mut model = self.model();
+        self.shared.private_destinations_changed(&mut model);
+        if let Some(map) = self.shared.gone_from(&model, system).filter(|_| offer_undo) {
+            let action = UndoAction::RemovedPrivateDestination {
+                system: map_view::system_name(system),
+            };
+            let undoable = undo::Undoable::PrivateDestination(system);
+            model.keep_for_undo(self.sink(), map, action, undoable);
+        }
+        Ok(())
     }
 
     /// Chooses which routes are preferred, on every map.
@@ -113,6 +169,36 @@ impl<S: Sink> Shell<S> {
 }
 
 impl<S: Sink> Shared<S> {
+    /// Undoes the removal of `system` from this installation's own list. It
+    /// isn't held to the limit, and one that is listed again stays as it is
+    /// (L10).
+    pub(super) async fn put_back_private_destination(
+        &self,
+        system: SystemId,
+    ) -> Result<(), CommandError> {
+        let put_back = move |settings: &mut Settings| settings.private_destinations.insert(system);
+        self.installation.update_settings(put_back).await?;
+        self.private_destinations_changed(&mut self.model());
+        Ok(())
+    }
+
+    /// The active map, if `system` has no line on its list now that it was
+    /// taken off for one reason: it isn't there for another. An undo of that
+    /// belongs to this map.
+    fn gone_from(&self, model: &Model, system: SystemId) -> Option<MapId> {
+        let (member, state) = self.active_map(model)?;
+        let gone = !listed(model, state).contains_key(&system);
+        gone.then(|| member.map_id())
+    }
+
+    /// The installation's settings have other private destinations now.
+    fn private_destinations_changed(&self, model: &mut Model) {
+        // Read with the model locked, so that the last push always says what
+        // the settings do.
+        model.destinations.private = self.installation.settings().private_destinations;
+        self.changed(model, Change::Destinations);
+    }
+
     fn age_routes(&self, at: Timestamp) {
         let mut model = self.model();
         model.destinations.checked_at = Some(at);
@@ -175,18 +261,9 @@ impl<S: Sink> Shared<S> {
                 doubtful: to.doubtful.as_ref().map(RouteCounts::from),
             }
         };
-        topic.list = self.listed(state).into_iter().map(line).collect();
+        topic.list = listed(model, state).into_iter().map(line).collect();
         topic.list.sort_by_cached_key(place);
         (topic, routes)
-    }
-
-    /// The systems on the list for the map `state`, each once (D1).
-    fn listed(&self, state: &MapState) -> BTreeMap<SystemId, Sorts> {
-        let mut listed: BTreeMap<SystemId, Sorts> = BTreeMap::new();
-        for home in state.homes.iter().flat_map(|homes| homes.as_slice()) {
-            listed.entry(*home).or_default().home = true;
-        }
-        listed
     }
 
     /// By which settings routes are chosen.
@@ -220,6 +297,21 @@ impl<S: Sink> Shared<S> {
             character,
         })
     }
+}
+
+/// The systems on `model`'s list for the map `state`, each once (D1).
+fn listed(model: &Model, state: &MapState) -> BTreeMap<SystemId, Sorts> {
+    let mut listed: BTreeMap<SystemId, Sorts> = BTreeMap::new();
+    for home in state.homes.iter().flat_map(|homes| homes.as_slice()) {
+        listed.entry(*home).or_default().home = true;
+    }
+    for system in &model.destinations.private {
+        // One that this version doesn't know isn't shown (D5).
+        if Sde::embedded().system(*system).is_some() {
+            listed.entry(*system).or_default().private = true;
+        }
+    }
+    listed
 }
 
 impl From<&Route<'_>> for RouteCounts {
