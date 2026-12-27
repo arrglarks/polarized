@@ -9,6 +9,7 @@ const AMARR = 30002187;
 
 const route = (...systems: number[]): FullRoute => ({
   systems: systems.map((system_id) => ({ system_id }) as RouteSystem),
+  notes: [],
 });
 const counts = (route: FullRoute | null) =>
   route && ({ jumps: route.systems.length - 1 } as RouteCounts);

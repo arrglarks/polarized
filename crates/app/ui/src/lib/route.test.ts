@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Destination, Destinations, RouteCounts, RouteSystem } from "./bindings";
-import { ribbonText, squareColour, switchText, systemText } from "./route";
+import type { Destination, Destinations, RouteConnection, RouteCounts, RouteSystem } from "./bindings";
+import { connectionText, legsOf, noteText, ribbonText, squareColour, switchText, systemText } from "./route";
 
 function system(changes: Partial<RouteSystem> = {}): RouteSystem {
   return {
@@ -118,6 +118,73 @@ describe("the ribbon", () => {
     );
     expect(switchText({ jumps: jumps(11), doubtful: false })).toBe(
       "Show 11 jumps without a doubtful connection",
+    );
+  });
+});
+
+describe("a route's legs", () => {
+  const gate = (system_name: string) => system({ system_name });
+  const hole = (system_name: string) => system({ system_name, entered: wormhole(false) });
+  const jita = system({ system_name: "Jita", entered: null });
+  /** Each leg as how it goes and where to. */
+  const legs = (...systems: RouteSystem[]) =>
+    legsOf(systems).map((leg) => [leg.kind === "gates" ? leg.text : leg.connection.id, leg.to]);
+
+  it("are one for gates in a row and one for each connection", () => {
+    expect(legs(jita, gate("Perimeter"), gate("Urlen"), hole("J105443"), hole("Rens"), gate("Frarn"))).toEqual([
+      ["2 gates", "Urlen"],
+      ["30000144:31000007", "J105443"],
+      ["30000144:31000007", "Rens"],
+      ["1 gate", "Frarn"],
+    ]);
+  });
+
+  it("are none when the start is the destination", () => {
+    expect(legs(jita)).toEqual([]);
+  });
+});
+
+describe("a connection to fly through", () => {
+  const H = 60 * 60 * 1000;
+  const T0 = Date.UTC(2026, 11, 27, 12);
+  const estimate = { eol4h_at: T0 + 20 * H, eol1h_at: T0 + 23 * H, expires_at: T0 + 24 * H };
+  const text = (changes: Partial<RouteConnection>, now = T0) =>
+    connectionText(
+      { id: "1:2", sig_id: "ABC-123", size: null, mass: null, doubtful: false, estimate, ...changes },
+      now,
+    );
+
+  it("has the signature to warp to, or says that there is none", () => {
+    expect(text({})).toEqual({ sig: "ABC-123", life: "fresh", state: "" });
+    expect(text({ sig_id: null, estimate: null })).toEqual({ sig: "No sig", life: "unknown", state: "" });
+  });
+
+  it("has its size and mass", () => {
+    expect(text({ size: "L" }).state).toBe("L");
+    expect(text({ size: "L", mass: "Reduced" }).state).toBe("L · reduced");
+    expect(text({ mass: "Critical" }).state).toBe("crit");
+  });
+
+  it("counts down once it is at end of life", () => {
+    const at = (now: number) => {
+      const { life, state } = text({ size: "M", mass: "Critical" }, now);
+      return [life, state];
+    };
+    expect(at(T0 + 20 * H - 1)).toEqual(["fresh", "M · crit"]);
+    expect(at(T0 + 20 * H)).toEqual(["eol4h", "M · EOL · 4h 00m · crit"]);
+    expect(at(T0 + 23.5 * H)).toEqual(["eol1h", "M · EOL · 30m 00s · crit"]);
+    expect(at(T0 + 23.5 * H + 1000)).toEqual(["eol1h", "M · EOL · 29m 59s · crit"]);
+    expect(at(T0 + 24 * H)).toEqual(["expired", "M · likely expired · crit"]);
+  });
+});
+
+describe("a route's notes", () => {
+  it("say what to know before flying it", () => {
+    expect(noteText({ kind: "GateLock" })).toBe(
+      "You may be locked to the gate you came into Zarzakh by.",
+    );
+    expect(noteText({ kind: "Standing", system_name: "Kino" })).toBe(
+      "Kino needs standing to enter by gate.",
     );
   });
 });

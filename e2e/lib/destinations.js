@@ -91,6 +91,28 @@ export async function waitForRibbon(browser, wanted) {
   );
 }
 
+/** The ribbon's legs, as it says them. */
+export function legs(browser) {
+  return browser.execute(
+    (legs) =>
+      [...document.querySelectorAll(legs)].map((li) => li.textContent.replace(/\s+/g, " ").trim()),
+    `${RIBBON} .legs li`,
+  );
+}
+
+/** Waits until the ribbon has exactly these legs, each a pattern. */
+export async function waitForLegs(browser, ...wanted) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await legs(browser);
+      return last.length === wanted.length && wanted.every((want, i) => want.test(last[i]));
+    },
+    () => `the ribbon never had the legs ${wanted.join(", ")}; last: ${JSON.stringify(last)}`,
+  );
+}
+
 /** The square of the `n`th system on the route, the start being 0. */
 export function square(browser, n) {
   return browser.$(`${RIBBON} ol li:nth-child(${n + 1}) button`);

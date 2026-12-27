@@ -12,12 +12,12 @@
 
 use super::*;
 use crate::topic::{
-    Destination, Destinations, FullRoute, PickedDestination, RouteCounts, RouteEntry,
+    Destination, Destinations, FullRoute, PickedDestination, RouteCounts, RouteEntry, RouteNote,
     RoutePreference, RouteSpace, RouteStart, RouteSystem, UndoAction,
 };
 
 use polarized_runtime::{
-    Entered, Route, RouteSettings, Routes, RoutesTo, Security, Settings, Space, TargetClass,
+    Entered, Note, Route, RouteSettings, Routes, RoutesTo, Security, Settings, Space, TargetClass,
     classify,
 };
 
@@ -364,7 +364,8 @@ fn space(system: SystemId, security: Security) -> RouteSpace {
     }
 }
 
-/// `route`, found on the map `state`, with every system on it (T2).
+/// `route`, found on the map `state`, with every system on it and its notes
+/// (T2).
 fn full_route(state: &MapState, route: &Route<'_>) -> FullRoute {
     let mut systems = vec![route_system(route.start, None)];
     let mut from = route.start;
@@ -381,7 +382,19 @@ fn full_route(state: &MapState, route: &Route<'_>) -> FullRoute {
         systems.push(route_system(step.system, Some(entered)));
         from = step.system;
     }
-    FullRoute { systems }
+    FullRoute {
+        systems,
+        notes: route.notes().into_iter().map(route_note).collect(),
+    }
+}
+
+fn route_note(note: Note) -> RouteNote {
+    match note {
+        Note::GateLock => RouteNote::GateLock,
+        Note::Standing(home) => RouteNote::Standing {
+            system_name: map_view::system_name(home),
+        },
+    }
 }
 
 /// `id` as a system on a route that enters it as `entered` says.

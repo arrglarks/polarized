@@ -160,6 +160,20 @@ pub struct FullRoute {
     /// The start, then every system entered, the destination last. Only the
     /// start when that is the destination.
     pub systems: Vec<RouteSystem>,
+    /// What to know before flying it.
+    pub notes: Vec<RouteNote>,
+}
+
+/// Something to know before flying a [`FullRoute`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum RouteNote {
+    /// It leaves Zarzakh by gate, and the pilot may be locked to the one
+    /// they came in by.
+    GateLock,
+    /// It ends by entering this Pochven Home system by gate, which needs
+    /// standing.
+    Standing { system_name: String },
 }
 
 /// A system on a [`FullRoute`].

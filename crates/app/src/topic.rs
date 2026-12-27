@@ -26,7 +26,7 @@ mod destinations;
 
 pub use destinations::{
     Destination, Destinations, FullRoute, PickedDestination, RouteConnection, RouteCounts,
-    RouteEntry, RoutePreference, RouteSettings, RouteSpace, RouteStart, RouteSystem,
+    RouteEntry, RouteNote, RoutePreference, RouteSettings, RouteSpace, RouteStart, RouteSystem,
 };
 
 /// A map ID as the UI sends and sees it: 32 lowercase hex digits, as text.

@@ -1044,6 +1044,8 @@ export type FullRoute = {
 	 *  start when that is the destination.
 	 */
 	systems: RouteSystem[],
+	/**  What to know before flying it. */
+	notes: RouteNote[],
 };
 
 /**  One of a peer's gate characters, named if ESI could say. */
@@ -2281,6 +2283,19 @@ export type RouteCounts = {
 export type RouteEntry = { kind: "Gate" } | {
 	kind: "Connection",
 } & RouteConnection;
+
+/**  Something to know before flying a [`FullRoute`]. */
+export type RouteNote = 
+/**
+ *  It leaves Zarzakh by gate, and the pilot may be locked to the one
+ *  they came in by.
+ */
+{ kind: "GateLock" } | 
+/**
+ *  It ends by entering this Pochven Home system by gate, which needs
+ *  standing.
+ */
+{ kind: "Standing"; system_name: string };
 
 /**  Which routes the member prefers. None of them refuses a system. */
 export type RoutePreference = 

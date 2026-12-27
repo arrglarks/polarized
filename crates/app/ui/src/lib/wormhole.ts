@@ -20,7 +20,7 @@ import type { Shown } from "./unknown";
 export type Lifeline = {
   collapsed?: boolean;
   estimate: EstimateTimes | null;
-  reported: { mass: MassReport | null };
+  reported: { mass: Pick<MassReport, "mass"> | null };
   /** The biggest ships it lets through, if known (`null` when collapsed). */
   size: Size | null;
 };

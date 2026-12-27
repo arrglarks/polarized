@@ -1,16 +1,18 @@
 // #624: a picked destination's route shows in a ribbon beside the
-// Destinations box: a square per system, a link to the doubtful route and
-// back, and a click on a square to centre the map on its system. It follows
-// the start, and works by keyboard alone.
+// Destinations box: a square per system, its legs in words (#625), a link to
+// the doubtful route and back, and a click on a square to centre the map on
+// its system. It follows the start, and works by keyboard alone.
 
 import { appTest } from "../lib/harness.js";
 import {
   BOX,
   RIBBON,
   destinationLine,
+  legs,
   privateIcon,
   square,
   waitForDestinations,
+  waitForLegs,
   waitForLineFocus,
   waitForPointed,
   waitForRibbon,
@@ -80,6 +82,21 @@ async function setUp(browser) {
   );
 }
 
+/** Gives the critical connection its signature in Jita, and reports it at
+ * EOL 1h. */
+async function scanTheWayIn(browser) {
+  const connection = connectionId(JITA, J214534);
+  await invoke(browser, "add_signature", {
+    systemId: JITA,
+    sigId: "ABC-123",
+    scanGroup: "Signature",
+    group: "Wormhole",
+    name: null,
+  });
+  await invoke(browser, "claim_signature", { connection, systemId: JITA, sigId: "ABC-123" });
+  await invoke(browser, "report_eol", { connection, stage: "Eol1h" });
+}
+
 /** Which squares are circles with a mark, and which marks are in the warning
  * colour, by place on the route. */
 function holes(browser) {
@@ -90,7 +107,7 @@ function holes(browser) {
     const colour = getComputedStyle(warning).color;
     warning.remove();
     const found = { round: [], warned: [] };
-    [...document.querySelectorAll(`${ribbon} ol li`)].forEach((li, i) => {
+    [...document.querySelectorAll(`${ribbon} ol:not(.legs) li`)].forEach((li, i) => {
       const mark = getComputedStyle(li, "::before");
       if (getComputedStyle(li.querySelector("button")).borderRadius === "50%") found.round.push(i);
       if (mark.content !== "none" && mark.backgroundColor === colour) found.warned.push(i);
@@ -102,9 +119,11 @@ function holes(browser) {
 appTest("a picked route shows in a ribbon, with its doubtful second route", "route-ribbon", async (app, browser) => {
   await restoringSettings(app, async () => {
     await setUp(browser);
+    await scanTheWayIn(browser);
 
     await (await destinationLine(browser, AMARR)).click();
     await waitForRibbon(browser, MAIN);
+    await waitForLegs(browser, /^11 gates → Amarr$/);
     assert.deepEqual(await holes(browser), { round: [], warned: [] });
     await (await square(browser, 1)).moveTo();
     await waitForPointed(browser, "Ikuchi (0.9), The Forge");
@@ -114,6 +133,15 @@ appTest("a picked route shows in a ribbon, with its doubtful second route", "rou
 
     await (await browser.$(`${RIBBON} header .link`)).click();
     await waitForRibbon(browser, DOUBTFUL);
+    await waitForLegs(
+      browser,
+      /^ABC-123 · M · EOL · (1h 00m|5\dm \d\ds) · crit → J214534$/,
+      /^No sig · M → Amarr$/,
+    );
+    const [counting] = await legs(browser);
+    await browser.waitUntil(async () => (await legs(browser))[0] !== counting, {
+      timeoutMsg: "the time left never counted down",
+    });
     assert.deepEqual(await holes(browser), { round: [1, 2], warned: [1] });
     await (await square(browser, 1)).moveTo();
     await waitForPointed(browser, HOLE);

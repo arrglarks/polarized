@@ -1,12 +1,14 @@
 <script lang="ts">
   // The picked destination's route (spec #614 §7), beside the Destinations
-  // box: from and to, the jumps, and a square for each system on the way. A
-  // system entered through a connection is a circle with a mark before it.
+  // box: from and to, the jumps, a square for each system on the way, and the
+  // legs in words. A system entered through a connection is a circle with a
+  // mark before it.
   // Which of two routes it shows, and the system pointed at, are the
   // `PickedRoute`'s, where the map reads them too.
   import { onMount } from "svelte";
   import type { Destination, Destinations } from "./bindings";
   import type { PickedRoute } from "./pickedRoute.svelte";
+  import RouteLegs from "./RouteLegs.svelte";
   import { ribbonText, squareColour, switchText, systemText } from "./route";
   import { closesOnEsc } from "./sidePanel";
 
@@ -91,6 +93,7 @@
     </ol>
     <!-- Read out as the square's own name. -->
     <p class="pointed" aria-hidden="true">{pointed ? systemText(pointed) : ""}</p>
+    {#if route.shown}<RouteLegs route={route.shown} />{/if}
   {/if}
 </section>
 

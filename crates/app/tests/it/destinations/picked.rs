@@ -3,8 +3,8 @@
 
 use super::*;
 use polarized_app::topic::{
-    ActiveMapView, EolStage, FullRoute, PickedDestination, RouteConnection, RouteEntry, RouteSpace,
-    RouteSystem, ScanGroup, SignatureGroup, Size,
+    ActiveMapView, EolStage, FullRoute, PickedDestination, RouteConnection, RouteEntry, RouteNote,
+    RouteSpace, RouteSystem, ScanGroup, SignatureGroup, Size,
 };
 
 /// The picked destination and, for its main and its doubtful route, the
@@ -113,6 +113,7 @@ async fn the_picked_destination_has_both_its_routes_in_full() {
         system_id: PERIMETER,
         main: Some(FullRoute {
             systems: vec![start.clone(), jita, perimeter.clone()],
+            notes: vec![],
         }),
         doubtful: Some(FullRoute {
             systems: vec![
@@ -130,6 +131,7 @@ async fn the_picked_destination_has_both_its_routes_in_full() {
                     ..perimeter
                 },
             ],
+            notes: vec![],
         }),
     };
     assert_eq!(shown.picked, Some(expected));
@@ -145,6 +147,45 @@ async fn the_picked_destination_has_both_its_routes_in_full() {
         matches!(entered, Some(RouteEntry::Connection(c)) if c.sig_id.as_deref() == Some("XYZ-789"))
     })
     .await;
+    shell.shutdown().await;
+}
+
+// T2: which routes have which notes is tested in `core`.
+#[tokio::test]
+async fn a_route_in_full_has_what_to_know_before_flying_it() {
+    const ZARZAKH: u32 = 30_100_000;
+    /// Next to Zarzakh.
+    const ALSAVOINON: u32 = 30_003_841;
+    /// In Pochven, next to each other.
+    const NALVULA: u32 = 30_001_445;
+    const KINO: u32 = 30_001_372;
+    let notes = |d: &Destinations| Some(d.picked.as_ref()?.main.as_ref()?.notes.clone());
+
+    let world = World::new().await;
+    let shell = world.open("a").await;
+    let map = map(&shell, "Chain", &[ZARZAKH, KINO]).await;
+    (shell.connect(map.clone(), ALSAVOINON, NALVULA))
+        .await
+        .unwrap();
+    (shell.select_system(map.clone(), Some(ZARZAKH)))
+        .await
+        .unwrap();
+    pushed(&shell, "the start", |d| d.start.is_some()).await;
+    shell.pick_destination(Some(KINO)).unwrap();
+    let by_gate = vec!["Zarzakh", "Alsavoinon", "Nalvula", "Kino"];
+    picks(&shell, Some((KINO, Some(by_gate), None))).await;
+    let standing = RouteNote::Standing {
+        system_name: "Kino".into(),
+    };
+    assert_eq!(
+        notes(&shell.get_destinations()),
+        Some(vec![RouteNote::GateLock, standing])
+    );
+
+    // Neither matters through a connection.
+    shell.connect(map, ZARZAKH, KINO).await.unwrap();
+    picks(&shell, Some((KINO, Some(vec!["Zarzakh", "Kino"]), None))).await;
+    assert_eq!(notes(&shell.get_destinations()), Some(vec![]));
     shell.shutdown().await;
 }
 
