@@ -524,12 +524,13 @@ pub struct Removed {
     /// When it was written.
     pub at: Timestamp,
     /// The entries of the hole a re-point moved its founding signature off
-    /// (spec #100 §8), or a switch of founding signature replaced (#397),
-    /// empty for any other removal. Undo writes back or
-    /// clears the claims below, and takes off what it added, only if it
-    /// clears one of their marks: if another op holds them too (the same
-    /// re-point made concurrently), the old hole stays removed and so does
-    /// everything the re-point wrote (ADR 0011).
+    /// (spec #100 §8), a switch of founding signature replaced (#397), or
+    /// that lost a conflicting claim on its founding signature (§9.5),
+    /// empty for any other removal. Undo writes back or clears the claims
+    /// below, and takes off what it added, only if it clears one of their
+    /// marks: if another op holds them too (the same edit made
+    /// concurrently), the old hole stays removed, and everything else the
+    /// edit wrote but its other marks stays too (ADR 0011).
     pub old_hole: Vec<ConnectionId>,
     /// The hole that took the old one's place: a re-point's new hole, or
     /// what a switch of founding signature replaced it with. `None` if it
@@ -537,10 +538,12 @@ pub struct Removed {
     /// removal. If its mark has been written since, undo leaves the old
     /// hole removed (#569).
     pub new_hole: Option<ConnectionId>,
-    /// The document just after an edit that has an old hole, to tell what
-    /// has been written since: whether the new hole was removed, even if it
-    /// was added again, and whether another connection claimed a signature
-    /// the old hole would claim again (#572). `None` for any other removal.
+    /// The document just after an edit that has an old hole or fixed a
+    /// conflicting claim, to tell what has been written since: whether the
+    /// new hole was removed, even if it was added again, whether another
+    /// connection claimed a signature the edit cleared (#572), and whether
+    /// a connection that gave one up was hidden or shown again (#597).
+    /// `None` for any other removal.
     pub after: Option<Heads>,
     /// Claims it cleared: each connection with the signature its end gave
     /// up. They are the old hole's when a founding signature is re-pointed,

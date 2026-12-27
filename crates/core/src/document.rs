@@ -1370,13 +1370,11 @@ impl MapDocument {
                     .wormhole_in(end)
                     .and_then(|w| w.sig_id);
                 if let Some(sig_id) = held {
-                    let side = side_of(h, end)?;
-                    self.put_opt(&connections, &format!("{h}/{side}_sig"), None);
                     let key = SignatureKey {
                         system_id: end,
                         sig_id,
                     };
-                    removed.cleared_claims.push((h, key));
+                    self.give_up_claims(&mut removed, &state, [h], &key)?;
                 }
             }
         }
@@ -1459,15 +1457,16 @@ impl MapDocument {
             });
         };
         let mut removed = match conflict_cascade(&state, key, keep) {
-            Ok(cascade) => self.remove_dismissing(
-                &cascade.starts,
-                &Removal {
+            Ok(cascade) => {
+                let removal = Removal {
                     systems: cascade.systems,
                     connections: cascade.connections,
                     signatures: Default::default(),
-                },
-                at,
-            )?,
+                };
+                let mut removed = self.remove_dismissing(&cascade.starts, &removal, at)?;
+                removed.old_hole = cascade.starts.into_iter().collect();
+                removed
+            }
             Err(CascadeError::NotClaimed { .. }) => Removed {
                 epoch: self.id.epoch,
                 marks: Vec::new(),
@@ -1486,6 +1485,7 @@ impl MapDocument {
         };
         let losers = with_merged_twins(&state, losers);
         self.give_up_claims(&mut removed, &state, losers, key)?;
+        removed.after = Some(self.heads());
         Ok(Ok(removed))
     }
 
@@ -1533,11 +1533,12 @@ impl MapDocument {
     ///   since, as its signature has been re-pointed again, maybe back
     ///   onto the same hole, or the hole removed (#569), and if another
     ///   connection has claimed that signature since (#572). Choosing
-    ///   "Unknown" and switching a founding signature follow the same rule;
+    ///   "Unknown", switching a founding signature and fixing a conflicting
+    ///   claim that a founding claimant loses follow the same rule;
     /// - a claim the edit cleared goes back only where the end is still
     ///   empty and no other connection has claimed the signature since, and
-    ///   not onto a connection the edit removed that stays removed, or a
-    ///   hidden one shown again since;
+    ///   not onto a connection that stays removed by the edit, was hidden
+    ///   since, or was hidden then and has been shown again since;
     /// - a connection a re-point added is marked removed and gives up every
     ///   claim it holds; one it brought back from removed is instead put
     ///   back as it was, field by field, where nothing changed it since;
@@ -1670,16 +1671,16 @@ impl MapDocument {
                 .map(|w| w.sig_id)
         };
         // One the edit removed gets its claim back only if undo brought it
-        // back, and one hidden all along only while it still is: shown
-        // again since, it is a new hole.
+        // back. Any other does only while it is shown or hidden as it was:
+        // hidden since, it would go on claiming the signature out of sight,
+        // and shown again since, it is a new hole.
         let gets_back = |id: &ConnectionId| {
             let c = &present.connections[id];
             let marked = |m: &Mark| m.target == Marked::Connection(*id);
             if removed.marks.iter().any(marked) {
                 return c.removed_at.is_none();
             }
-            let hidden_then = after.is_some_and(|then| !is_shown(then, &then.connections[id]));
-            !(hidden_then && is_shown(present, c))
+            after.is_none_or(|then| is_shown(then, &then.connections[id]) == is_shown(present, c))
         };
         for (id, key) in &removed.cleared_claims {
             if holds(id, key) == Some(None) && gets_back(id) && !claimed_since(after, before, key) {

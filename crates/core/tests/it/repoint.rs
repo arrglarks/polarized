@@ -1368,15 +1368,20 @@ fn keeping_neither_of_two_members_re_points_brings_the_unknown_system_back() {
     assert_unknown(&c.doc, &c.abc);
 }
 
-#[test]
-fn re_pointing_a_merged_hole_makes_both_entries_give_the_signature_up() {
-    let mut c = chain();
-    let bare = c.doc.add_connection(S, T, t(3_500)).unwrap();
+/// Writes ABC-123 onto `hole`'s end in S, whatever else claims it.
+fn force_claim(c: &mut Chain, hole: ConnectionId) {
     let claim = Wormhole {
         sig_id: Some(c.abc.sig_id),
         hole_type: None,
     };
-    c.doc.force_wormhole(bare, S, &claim).unwrap();
+    c.doc.force_wormhole(hole, S, &claim).unwrap();
+}
+
+#[test]
+fn re_pointing_a_merged_hole_makes_both_entries_give_the_signature_up() {
+    let mut c = chain();
+    let bare = c.doc.add_connection(S, T, t(3_500)).unwrap();
+    force_claim(&mut c, bare);
 
     let removed = repoint_to(&mut c, X);
 
@@ -1396,11 +1401,8 @@ fn re_pointing_a_merged_hole_makes_both_entries_give_the_signature_up() {
 fn re_pointed_by_an_earlier_version() -> Chain {
     let mut c = chain();
     repoint_to(&mut c, X);
-    let claim = Wormhole {
-        sig_id: Some(c.abc.sig_id),
-        hole_type: None,
-    };
-    c.doc.force_wormhole(c.founded, S, &claim).unwrap();
+    let first = c.founded;
+    force_claim(&mut c, first);
     c
 }
 

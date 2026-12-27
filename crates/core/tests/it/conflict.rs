@@ -272,6 +272,60 @@ fn undoing_a_fix_another_member_made_too_leaves_the_removed_loser_without_the_si
 }
 
 #[test]
+fn undoing_a_fix_leaves_the_sig_where_it_was_named_since() {
+    let mut c = conflict();
+    let removed =
+        c.a.resolve_conflict(&c.abc, None, t(9_000))
+            .unwrap()
+            .unwrap();
+    let named = c.a.name_unknown_system(&c.abc, H, t(9_100)).unwrap();
+
+    c.a.undo_removal(&removed).unwrap();
+
+    let state = c.a.state().unwrap();
+    assert_eq!(claimants(&state, &c.abc), [named]);
+    assert!(state.connections[&c.founded].removed_at.is_some());
+    assert_eq!(state.systems[&U].removed_at, None, "the rest is undone");
+}
+
+#[test]
+fn undoing_a_fix_gives_nothing_back_to_a_loser_removed_since() {
+    // Neither claimant is founded on the sig, so the fix removes nothing.
+    // S – Y, removed since, would go on claiming it out of sight.
+    let (mut a, mut b, abc) = two_members();
+    a.add_system(T, t(3_000)).unwrap();
+    let other = a.add_connection(S, T, t(3_000)).unwrap();
+    a.claim_signature(other, &abc).unwrap();
+    b.claim_signature(id(S, Y), &abc).unwrap();
+    sync(&mut a, &mut b);
+    let removed = a.resolve_conflict(&abc, None, t(9_000)).unwrap().unwrap();
+    a.mark_connection_removed(id(S, Y), t(9_100)).unwrap();
+
+    a.undo_removal(&removed).unwrap();
+
+    assert_eq!(claimants(&a.state().unwrap(), &abc), [other]);
+    a.unclaim_signature(other, S).unwrap();
+    assert!(unknown_systems(&a.state().unwrap()).any(|sig| sig.key() == abc));
+}
+
+#[test]
+fn undoing_a_fix_another_member_made_too_gives_the_sig_back_to_no_loser() {
+    let mut c = conflict();
+    let removed =
+        c.a.resolve_conflict(&c.abc, None, t(9_000))
+            .unwrap()
+            .unwrap();
+    c.b.resolve_conflict(&c.abc, None, t(9_100))
+        .unwrap()
+        .unwrap();
+    sync(&mut c.a, &mut c.b);
+
+    c.a.undo_removal(&removed).unwrap();
+
+    assert!(unknown_systems(&c.a.state().unwrap()).any(|sig| sig.key() == c.abc));
+}
+
+#[test]
 fn keeping_the_founding_claim_un_claims_the_later_one_as_a_plain_edit() {
     let mut c = conflict();
     let state = c.a.state().unwrap();
