@@ -2270,6 +2270,195 @@ fn clearing_an_eol_report_that_is_not_there_writes_nothing() {
 }
 
 #[test]
+fn a_cleared_mass_report_leaves_the_connection_with_no_mass() {
+    let (mut doc, _) = two_members();
+    let id = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
+    doc.report_mass(id, MassState::Reduced, t(3_000)).unwrap();
+
+    doc.clear_mass(id).unwrap();
+
+    assert_eq!(doc.state().unwrap().connections[&id].mass, None);
+}
+
+#[test]
+fn clearing_mass_on_either_entry_of_a_merged_hole_clears_both() {
+    for clear_founded in [true, false] {
+        let (mut doc, _) = with_wormhole_sig();
+        doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+        doc.upsert_signature(&sig(OUT, "XYZ-999", SignatureGroup::Wormhole, 1_500))
+            .unwrap();
+        let founded = doc
+            .name_unknown_system(&key(OUT, "XYZ-999"), HOME, t(3_000))
+            .unwrap();
+        let bare = doc.add_connection(HOME, OUT, t(3_000)).unwrap();
+        doc.report_mass(founded, MassState::Reduced, t(4_000))
+            .unwrap();
+        doc.report_mass(bare, MassState::Reduced, t(5_000)).unwrap();
+
+        doc.clear_mass(if clear_founded { founded } else { bare })
+            .unwrap();
+
+        let state = doc.state().unwrap();
+        for id in [founded, bare] {
+            assert_eq!(state.connections[&id].mass, None, "{id}");
+        }
+    }
+}
+
+#[test]
+fn clearing_a_connections_mass_clears_the_report_its_claimed_signature_carried() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    doc.report_signature_mass(&abc, MassState::Reduced, t(3_000))
+        .unwrap();
+    let id = doc.add_connection(HOME, OUT, t(4_000)).unwrap();
+    doc.claim_signature(id, &abc).unwrap();
+    assert!(doc.state().unwrap().connections[&id].mass.is_some());
+
+    doc.clear_mass(id).unwrap();
+    // Un-claimed again, the signature's unknown system mustn't bring the
+    // cleared report back.
+    doc.unclaim_signature(id, HOME).unwrap();
+
+    let state = doc.state().unwrap();
+    assert_eq!(state.connections[&id].mass, None);
+    assert_eq!(state.signatures[&abc].mass, None);
+
+    doc.claim_signature(id, &abc).unwrap();
+    assert_eq!(doc.state().unwrap().connections[&id].mass, None);
+}
+
+#[test]
+fn clearing_mass_clears_a_removed_twin_that_merges_back_on_undo() {
+    let (mut doc, _) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    doc.upsert_signature(&sig(OUT, "XYZ-999", SignatureGroup::Wormhole, 1_500))
+        .unwrap();
+    let founded = doc
+        .name_unknown_system(&key(OUT, "XYZ-999"), HOME, t(3_000))
+        .unwrap();
+    let bare = doc.add_connection(HOME, OUT, t(3_000)).unwrap();
+    doc.report_mass(founded, MassState::Reduced, t(4_000))
+        .unwrap();
+    doc.report_mass(bare, MassState::Reduced, t(5_000)).unwrap();
+    let removed = doc
+        .remove(
+            &Removal {
+                systems: Default::default(),
+                connections: [founded].into(),
+                signatures: Default::default(),
+            },
+            t(6_000),
+        )
+        .unwrap();
+
+    doc.clear_mass(bare).unwrap();
+    doc.undo_removal(&removed).unwrap();
+
+    let state = doc.state().unwrap();
+    for id in [founded, bare] {
+        assert_eq!(state.connections[&id].mass, None, "{id}");
+    }
+}
+
+#[test]
+fn a_claimed_signatures_mass_is_cleared_on_its_connection_not_the_signature() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    doc.report_signature_mass(&abc, MassState::Reduced, t(3_000))
+        .unwrap();
+    let id = doc.add_connection(HOME, OUT, t(4_000)).unwrap();
+    doc.claim_signature(id, &abc).unwrap();
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.clear_signature_mass(&abc),
+        Err(EditError::AlreadyClaimed {
+            signature: abc,
+            by: id
+        })
+    );
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn a_clear_and_a_concurrent_mass_report_leave_the_report() {
+    let (mut a, mut b) = two_members();
+    let id = a.add_connection(HOME, OUT, t(2_000)).unwrap();
+    a.report_mass(id, MassState::Reduced, t(3_000)).unwrap();
+    sync(&mut a, &mut b);
+
+    a.clear_mass(id).unwrap();
+    b.report_mass(id, MassState::Reduced, t(4_000)).unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    let mass = state.connections[&id].mass.as_ref().unwrap();
+    assert_eq!((mass.at, &mass.by), (t(4_000), &actor(2)));
+    assert_eq!(state, b.state().unwrap());
+}
+
+#[test]
+fn a_cleared_signature_mass_report_leaves_the_signature_with_no_mass() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.report_signature_mass(&abc, MassState::Reduced, t(3_000))
+        .unwrap();
+
+    doc.clear_signature_mass(&abc).unwrap();
+
+    assert_eq!(doc.state().unwrap().signatures[&abc].mass, None);
+}
+
+#[test]
+fn undoing_a_signatures_mass_report_cleared_since_writes_nothing() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.report_signature_mass(&abc, MassState::Reduced, t(3_000))
+        .unwrap();
+    let written = doc
+        .report_signature_mass(&abc, MassState::Critical, t(4_000))
+        .unwrap()
+        .unwrap();
+    doc.clear_signature_mass(&abc).unwrap();
+    let before = doc.heads();
+
+    doc.undo_report(&written).unwrap();
+
+    assert_eq!(doc.heads(), before);
+    assert_eq!(doc.state().unwrap().signatures[&abc].mass, None);
+}
+
+#[test]
+fn clearing_mass_needs_the_connection_or_signature_on_the_map() {
+    let (mut doc, _) = with_wormhole_sig();
+    let missing = key(HOME, "XYZ-999");
+    let no_connection = ConnectionId::new(HOME, OUT).unwrap();
+    let before = doc.heads();
+
+    assert_eq!(
+        doc.clear_signature_mass(&missing),
+        Err(EditError::UnknownSignature(missing))
+    );
+    assert_eq!(
+        doc.clear_mass(no_connection),
+        Err(EditError::UnknownConnection(no_connection))
+    );
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
+fn clearing_a_mass_report_that_is_not_there_writes_nothing() {
+    let (mut doc, abc) = with_wormhole_sig();
+    doc.put_system(&System::new(OUT, t(1_000))).unwrap();
+    let id = doc.add_connection(HOME, OUT, t(2_000)).unwrap();
+    let before = doc.heads();
+
+    doc.clear_mass(id).unwrap();
+    doc.clear_signature_mass(&abc).unwrap();
+
+    assert_eq!(doc.heads(), before);
+}
+
+#[test]
 fn a_signature_never_leads_to_an_abyssal_system() {
     let (mut doc, abc) = with_wormhole_sig();
     let abyssal = SystemId(32000001);

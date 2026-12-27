@@ -1,6 +1,8 @@
 // #336: a connection's Seen in game buttons sit under a "Report" label, with
 // Collapsed as danger. Collapsed and the mass reports get an undo toast, and
 // undoing Collapsed brings back the line's size and the Seen in game section.
+// #587: Clear mass takes a mass report back, with no toast, and hands its
+// focus on.
 
 import { appTest } from "../lib/harness.js";
 import {
@@ -46,8 +48,9 @@ appTest("Collapsed is reported under Report and undone from its toast", "seen-in
   assert.equal(named, "Report");
   const collapsed = await report.$("button=Collapsed");
   assert.match(await collapsed.getAttribute("class"), /\bdanger\b/);
-  // No EOL report yet, so no Clear EOL.
+  // Nothing reported yet, so nothing to clear.
   assert.equal(await (await connectionPanel.$("button=Clear EOL")).isExisting(), false);
+  assert.equal(await (await connectionPanel.$("button=Clear mass")).isExisting(), false);
 
   // A mass report offers its undo.
   await (await report.$("button=Mass critical")).click();
@@ -79,4 +82,20 @@ appTest("Collapsed is reported under Report and undone from its toast", "seen-in
   );
   assert.match(await connectionPanel.getText(), /Mass critical reported/);
   await app.shot("collapsed-undone");
+
+  // Clear mass takes the report off the line and the panel, and goes itself.
+  await (await connectionPanel.$("button=Clear mass")).click();
+  await browser.waitUntil(
+    async () => (await (await browser.$(".connection-label")).getText()) === "L",
+    { timeoutMsg: "the line still shows the mass report" },
+  );
+  await (await connectionPanel.$("button=Clear mass")).waitForExist({ reverse: true });
+  assert.doesNotMatch(await connectionPanel.getText(), /Mass critical reported/);
+  assert.equal(await toast.isExisting(), false, "clearing has no undo toast");
+  // Its focus goes to the first mass button, never to the page's body.
+  await browser.waitUntil(
+    () => browser.execute(() => document.activeElement?.textContent === "Mass reduced"),
+    { timeoutMsg: "focus didn't go to Mass reduced" },
+  );
+  await app.shot("mass-cleared");
 });

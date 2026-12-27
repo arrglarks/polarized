@@ -375,6 +375,17 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Clears `connection`'s mass report, whoever made it.
+    pub async fn clear_mass(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member.clear_mass(args::connection_id(&connection)?).await?;
+        Ok(())
+    }
+
     /// Sets the kind of signature `sig_id` in `system`, its scan group and
     /// group together, and nothing else of it (#350).
     pub async fn set_signature_kind(
@@ -625,6 +636,20 @@ impl<S: Sink> Shell<S> {
             mass,
         };
         self.keep_report_for_undo(&member, action, written);
+        Ok(())
+    }
+
+    /// Clears the mass report on signature `sig_id` in `system`, whoever
+    /// made it.
+    pub async fn clear_signature_mass(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member.clear_signature_mass(key).await?;
         Ok(())
     }
 

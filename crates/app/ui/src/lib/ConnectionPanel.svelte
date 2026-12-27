@@ -257,9 +257,11 @@
   {#if !line.collapsed}
     <SeenInGame
       eolReported={line.reported.eol !== null}
+      massReported={line.reported.mass !== null}
       onEol={reportEol}
       onClearEol={() => run(() => commands.clearEol(mapId, line.id))}
       onMass={reportMass}
+      onClearMass={() => run(() => commands.clearMass(mapId, line.id))}
       onCollapsed={() => run(() => commands.markCollapsed(mapId, line.id))}
     />
   {/if}
