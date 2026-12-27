@@ -851,6 +851,10 @@ pub enum UndoAction {
     /// destinations, and its line went with it (#619): "Removed private
     /// destination Jita".
     RemovedPrivateDestination { system: String },
+    /// The system named `system` was taken off the map-wide destinations,
+    /// and its line went with it (#622): "Removed map-wide destination
+    /// Jita".
+    RemovedMapDestination { system: String },
 }
 
 /// The corporations and alliances of a gated map's access policy, as the UI

@@ -16,7 +16,7 @@
 //! [`UndoAction`] a variant for its toast's wording, and call
 //! `keep_for_undo` once the action has written.
 
-use polarized_runtime::{EditError, Removed, ReportWritten, Unpinned};
+use polarized_runtime::{EditError, Removed, RemovedMapDestination, ReportWritten, Unpinned};
 
 use super::*;
 use crate::topic::UndoAction;
@@ -36,6 +36,8 @@ pub(super) enum Undoable {
     /// A private destination taken off the list (#619). It is in this
     /// installation's settings, not in the map.
     PrivateDestination(SystemId),
+    /// A map-wide destination taken off the list (#622).
+    MapDestination(RemovedMapDestination),
 }
 
 impl Undoable {
@@ -47,6 +49,7 @@ impl Undoable {
             Self::Removal(removed) => member.undo_removal(removed).await,
             Self::Unpin(unpinned) => member.undo_unpin(unpinned).await,
             Self::Report(written) => member.undo_report(written).await,
+            Self::MapDestination(removed) => member.undo_remove_map_destination(removed).await,
             Self::PrivateDestination(system) => {
                 return shared.put_back_private_destination(system).await;
             }

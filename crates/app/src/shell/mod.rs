@@ -139,7 +139,7 @@ use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
-use self::changes::{Change, Reread, RosterChange};
+use self::changes::{Change, PartsChanged, Reread};
 use self::jump_sources::{HeldJump, LastJump};
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
@@ -497,23 +497,28 @@ impl Model {
         self.in_order().first().map(|(id, _)| *id)
     }
 
-    /// Keeps map `id`, just read as `state`, and says what became of its
-    /// roster.
-    fn keep_map(&mut self, id: MapId, state: MapState) -> RosterChange {
+    /// Keeps map `id`, just read as `state`, and says what of it is new.
+    fn keep_map(&mut self, id: MapId, state: MapState) -> PartsChanged {
         let Some(was) = self.maps.get_mut(&id) else {
             self.maps.insert(id, state);
-            return RosterChange::New;
+            return PartsChanged {
+                roster: true,
+                map_destinations: true,
+                rest: true,
+            };
         };
-        let roster_was = std::mem::replace(&mut was.roster, state.roster.clone());
-        let roster = if roster_was == state.roster {
-            RosterChange::Same
-        } else if *was == state {
-            RosterChange::NewAlone
-        } else {
-            RosterChange::New
-        };
+        let roster = was.roster != state.roster;
+        let map_destinations = was.map_destinations != state.map_destinations;
+        // What is left to differ is the rest.
+        was.roster.clone_from(&state.roster);
+        was.map_destinations.clone_from(&state.map_destinations);
+        let rest = *was != state || !(roster || map_destinations);
         *was = state;
-        roster
+        PartsChanged {
+            roster,
+            map_destinations,
+            rest,
+        }
     }
 
     /// Drops everything kept for map `id`, which was left. Only `active` is
@@ -1093,7 +1098,7 @@ impl<S: Sink> Shared<S> {
         let mut model = self.model();
         let name = state.meta.name.to_string();
         let reread = Reread {
-            roster: model.keep_map(id, state),
+            parts: model.keep_map(id, state),
             arrived: model.waiting.remove(&id),
             renamed: model.names.get(&id) != Some(&name),
         };
@@ -1147,7 +1152,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
         let rereading = shared.rereading.lock().await;
         if let Ok(state) = member.state().await {
             let mut model = shared.model();
-            if model.keep_map(id, state) != RosterChange::Same {
+            if model.keep_map(id, state).roster {
                 shared.changed(&model, Change::Roster);
             }
         }

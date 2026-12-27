@@ -261,6 +261,7 @@ mod idle;
 pub mod kill_feed;
 mod kill_sharing;
 mod kills;
+mod map_destinations;
 mod member;
 mod network;
 mod offline;
@@ -289,6 +290,7 @@ pub use idle::IDLE_TIMEOUT;
 pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
 use kills::OwnKills;
 pub use kills::{Kills, MAX_KILL_AHEAD, MAX_KILLS, keep_ageing_kills};
+pub use map_destinations::{MAX_MAP_DESTINATIONS, MapDestinationsRefused};
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
@@ -300,18 +302,19 @@ pub use polarized_core::{
     InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kill,
     KillmailId, LastHome, LedTo, Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark,
     MarkOp, Marked, MassState, MissingCascade, Narrowing, Note, Ownership, PairFacts, PasteScope,
-    Possible, Preference, Provenance, RECENT_KILL, Removal, Removed, Repoint, Report,
-    ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry, Route, RouteSettings,
-    Routes, RoutesTo, ScanGroup, Security, SigId, Signature, SignatureGroup, SignatureKey,
-    SigningPublicKey, Size, Skip, SkippedLine, Space, Step, SystemClasses, SystemId, TargetClass,
-    Timestamp, Unpinned, Wormhole, cascade_removal, cascade_removal_from, check_lead_to,
-    claim_suggestions, claimants, claimed_by, classify, conflict_cascade, conflict_losers,
-    connection_size, end_candidates, entry_of, estimate, eve_scout_actor, founded_in, founded_on,
-    hole_type_class, hole_type_matches, import_on, is_claimed, is_conflicting, is_listed, is_shown,
-    jump_candidates, jumps_from, listed_as, looks_like_scanner_paste, merged_connection,
-    merged_twin, missing_cascade, narrow, narrow_connection, narrow_signature, open_connections,
-    pair_info, repoint_cascade, signature_cascade, signature_estimate, signature_expires_at,
-    sparing_signatures, stands_alone, unknown_systems,
+    Possible, Preference, Provenance, RECENT_KILL, Removal, Removed, RemovedMapDestination,
+    Repoint, Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry,
+    Route, RouteSettings, Routes, RoutesTo, ScanGroup, Security, SigId, Signature, SignatureGroup,
+    SignatureKey, SigningPublicKey, Size, Skip, SkippedLine, Space, Step, SystemClasses, SystemId,
+    TargetClass, Timestamp, Unpinned, Wormhole, cascade_removal, cascade_removal_from,
+    check_lead_to, claim_suggestions, claimants, claimed_by, classify, conflict_cascade,
+    conflict_losers, connection_size, end_candidates, entry_of, estimate, eve_scout_actor,
+    founded_in, founded_on, hole_type_class, hole_type_matches, import_on, is_claimed,
+    is_conflicting, is_listed, is_shown, jump_candidates, jumps_from, listed_as,
+    looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
+    narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade,
+    signature_cascade, signature_estimate, signature_expires_at, sparing_signatures, stands_alone,
+    unknown_systems,
 };
 pub use polarized_core::{Acl, InvalidSnapshot};
 pub use polarized_net::{
@@ -1130,6 +1133,9 @@ pub enum MemberError {
     /// In a map with an owner key, this member can't rename the map: it is
     /// neither the owner nor a manager. Nothing was written.
     RenameNotPermitted,
+    /// This member can't change the map-wide destinations like that.
+    /// Nothing was written.
+    MapDestinations(MapDestinationsRefused),
 }
 
 fn too_many_characters(f: &mut fmt::Formatter<'_>, max: usize) -> fmt::Result {
@@ -1147,6 +1153,7 @@ impl fmt::Display for MemberError {
             Self::Read(e) => e.fmt(f),
             Self::Store(e) => write!(f, "the change couldn't be saved: {e}"),
             Self::Homes(e) => e.fmt(f),
+            Self::MapDestinations(e) => e.fmt(f),
             Self::RenameNotPermitted => {
                 f.write_str("only the map's owner or a manager can rename it")
             }
@@ -1161,6 +1168,7 @@ impl std::error::Error for MemberError {
             Self::Read(e) => Some(e),
             Self::Store(e) => Some(e),
             Self::Homes(e) => Some(e),
+            Self::MapDestinations(e) => Some(e),
             Self::Stopped | Self::RenameNotPermitted => None,
         }
     }

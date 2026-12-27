@@ -5,7 +5,14 @@
   import { commands, type Destination, type Destinations } from "./bindings";
   import ClassTag from "./ClassTag.svelte";
   import { classColour } from "./classColour";
-  import { lineParts, lineText, privateToggleText } from "./destinations";
+  import {
+    lineParts,
+    lineText,
+    mapWideIcon,
+    mapWideToggleText,
+    privateToggleText,
+  } from "./destinations";
+  import { keepFocusWhenHidden } from "./leavingControl.svelte";
   import { reportingRun } from "./sidePanel";
 
   let {
@@ -19,7 +26,32 @@
   } = $props();
   const parts = $derived(lineParts(destination, destinations));
   const privateToggle = $derived(privateToggleText(destination));
+  const mapWide = $derived(mapWideIcon(destination, destinations));
+  const mapWideToggle = $derived(mapWideToggleText(destination));
   const run = reportingRun((e) => onError(e));
+
+  // The map-wide button goes when this member may no longer edit them, or the
+  // system becomes a home. The private one is always there.
+  let mapWideButton = $state<HTMLButtonElement>();
+  let privateButton: HTMLButtonElement;
+  keepFocusWhenHidden(
+    () => mapWide === "button",
+    () => mapWideButton,
+    () => privateButton,
+  );
+
+  /** Puts it on every member's list or takes it off, with an undo as for a
+   * private one. */
+  function toggleMapWide() {
+    const { system_id, map_wide } = destination;
+    const { map_id } = destinations;
+    if (map_id === null) return;
+    void run(() =>
+      map_wide
+        ? commands.removeMapDestination(map_id, system_id, true)
+        : commands.addMapDestination(map_id, system_id),
+    );
+  }
 
   /** Puts it on this installation's own list or takes it off. If the line
    * goes with that, Rust offers an undo. */
@@ -32,6 +64,16 @@
     );
   }
 </script>
+
+{#snippet users()}
+  <!-- Lucide's users. -->
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+    <path d="M16 3.128a4 4 0 0 1 0 7.744" />
+    <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+    <circle cx="9" cy="7" r="4" />
+  </svg>
+{/snippet}
 
 <li data-system={destination.system_id}>
   <div class="line">
@@ -61,12 +103,27 @@
        not what these do. -->
   <div class="sorts">
     {#if destination.home}<span role="img" aria-label="Home" title="Home">⌂</span>{/if}
+    {#if mapWide === "button"}
+      <button
+        class="icon map-wide"
+        class:on={destination.map_wide}
+        aria-label={mapWideToggle}
+        title={mapWideToggle}
+        onclick={toggleMapWide}
+        bind:this={mapWideButton}>{@render users()}</button
+      >
+    {:else if mapWide === "mark"}
+      <span class="mark" role="img" aria-label="Map-wide destination" title="Map-wide destination"
+        >{@render users()}</span
+      >
+    {/if}
     <button
       class="icon private"
       class:on={destination.private}
       aria-label={privateToggle}
       title={privateToggle}
       onclick={togglePrivate}
+      bind:this={privateButton}
     >
       <!-- Lucide's user: filled while it is on the list. -->
       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -170,8 +227,14 @@
     stroke-linejoin: round;
   }
 
-  .on svg {
+  .on svg,
+  .mark svg {
     fill: currentColor;
+  }
+
+  /* As large as the button it is in place of. */
+  .mark {
+    padding: 0.2rem;
   }
 
   .visually-hidden {

@@ -68,6 +68,28 @@ export function privateToggleText({
     : `Make ${system_name} a private destination`;
 }
 
+/** What a line's map-wide icon is (L11): a button for whoever may edit
+ * map-wide destinations, and a mark for others if it is one. A home has none:
+ * it is on everyone's list already, and can't be added. */
+export function mapWideIcon(
+  { home, map_wide }: Pick<Destination, "home" | "map_wide">,
+  { may_edit_map_wide }: Pick<Destinations, "may_edit_map_wide">,
+): "button" | "mark" | null {
+  if (home) return null;
+  if (may_edit_map_wide) return "button";
+  return map_wide ? "mark" : null;
+}
+
+/** What pressing a line's map-wide icon does, worded as for the private one. */
+export function mapWideToggleText({
+  system_name,
+  map_wide,
+}: Pick<Destination, "system_name" | "map_wide">): string {
+  return map_wide
+    ? `Remove map-wide destination ${system_name}`
+    : `Make ${system_name} a map-wide destination`;
+}
+
 /** Whether `system` is a private destination, by the topic last pushed. */
 export function isPrivateDestination(topic: Destinations | null, system: number): boolean {
   return topic?.list.some((line) => line.system_id === system && line.private) ?? false;

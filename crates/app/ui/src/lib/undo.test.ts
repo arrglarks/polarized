@@ -77,6 +77,12 @@ describe("undoText", () => {
       "Removed private destination Jita",
     );
   });
+
+  test("a map-wide destination taken off the list is named", () => {
+    expect(undoText({ kind: "RemovedMapDestination", system: "Jita" })).toBe(
+      "Removed map-wide destination Jita",
+    );
+  });
 });
 
 describe("isUndoShortcut", () => {

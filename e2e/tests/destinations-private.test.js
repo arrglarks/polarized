@@ -6,7 +6,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { appTest } from "../lib/harness.js";
-import { BOX, privateIcon, waitForDestinations } from "../lib/destinations.js";
+import {
+  ADD,
+  BOX,
+  addWithPlus,
+  mapWideIcon,
+  plus,
+  press,
+  privateIcon,
+  search,
+  waitForDestinations,
+} from "../lib/destinations.js";
 import {
   addHome,
   assert,
@@ -14,7 +24,6 @@ import {
   createMap,
   cutOff,
   focused,
-  focusOn,
   invoke,
   panel,
   pickSetting,
@@ -33,25 +42,6 @@ const AMARR = 30002187;
 const DODIXIE = 30002659;
 const HEK = 30002053;
 const SELECT = "Select a system to see routes.";
-const ADD = "Add a private destination";
-
-/** The "+" in the box's heading. */
-function plus(browser) {
-  return browser.$(`${BOX} header button[aria-label="${ADD}"]`);
-}
-
-/** The search that "+" opens. */
-function search(browser) {
-  return browser.$(`${BOX} input[placeholder="${ADD}"]`);
-}
-
-/** Adds `name` with "+", which must be closed, and closes the search. */
-async function addWithPlus(browser, name) {
-  await (await plus(browser)).click();
-  await searchAndPick(browser, ADD, name);
-  await (await plus(browser)).click();
-  await (await search(browser)).waitForExist({ reverse: true });
-}
 
 /** Types into the open search, and waits for its hits. */
 async function typeAndWait(browser, text) {
@@ -59,12 +49,6 @@ async function typeAndWait(browser, text) {
   const hits = await browser.$(`${BOX} [role=listbox]`);
   await hits.waitForDisplayed();
   return hits;
-}
-
-/** Presses `button` from the keyboard. */
-async function press(browser, button) {
-  await focusOn(browser, button);
-  await browser.keys("Enter");
 }
 
 /** The systems that `installation.json` has as private destinations. */
@@ -189,6 +173,8 @@ appTest("the search and the icons fit, at 200% in the smallest window too", "des
     await waitForFocus(browser, "Remove private destination Jita");
     await press(browser, await privateIcon(browser, JITA));
     await waitForFocus(browser, "Make Jita a private destination");
+    await press(browser, await mapWideIcon(browser, DODIXIE));
+    await waitForFocus(browser, "Remove map-wide destination Dodixie");
     await (await card(browser, JITA)).click();
     await waitForPanel(browser, "System Jita");
 

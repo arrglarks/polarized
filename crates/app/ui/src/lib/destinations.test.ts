@@ -5,6 +5,8 @@ import {
   isPrivateDestination,
   lineParts,
   lineText,
+  mapWideIcon,
+  mapWideToggleText,
   privateToggleText,
   startText,
 } from "./destinations";
@@ -172,6 +174,33 @@ describe("a private destination", () => {
     expect(isPrivateDestination(topic({ list }), JITA)).toBe(false);
     expect(isPrivateDestination(topic(), JITA)).toBe(false);
     expect(isPrivateDestination(null, JITA)).toBe(false);
+  });
+});
+
+describe("a map-wide destination", () => {
+  const icon = (line: Partial<Destination>, may_edit_map_wide: boolean) =>
+    mapWideIcon(destination({ home: false, ...line }), { may_edit_map_wide });
+
+  it("is made and removed with an icon that says which", () => {
+    expect(mapWideToggleText(destination({}))).toBe("Make Amarr a map-wide destination");
+    expect(mapWideToggleText(destination({ map_wide: true }))).toBe(
+      "Remove map-wide destination Amarr",
+    );
+  });
+
+  it("is a button on every line for whoever may edit them", () => {
+    expect(icon({ map_wide: true }, true)).toBe("button");
+    expect(icon({ private: true }, true)).toBe("button");
+  });
+
+  it("is a mark for others, only where it is map-wide", () => {
+    expect(icon({ map_wide: true }, false)).toBe("mark");
+    expect(icon({ private: true }, false)).toBeNull();
+  });
+
+  it("is nothing on a home, which can't be added", () => {
+    expect(icon({ home: true }, true)).toBeNull();
+    expect(icon({ home: true, private: true }, false)).toBeNull();
   });
 });
 

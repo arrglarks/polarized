@@ -347,6 +347,32 @@ pub async fn remove_private_destination(
     shell.remove_private_destination(system, offer_undo).await
 }
 
+/// Makes `system` a destination for every member of the map. Refused to a
+/// member that may not edit the homes, for a home, and past 100.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_map_destination(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system: u32,
+) -> Result<(), CommandError> {
+    shell.add_map_destination(map_id, system).await
+}
+
+/// Takes `system` off the map-wide destinations, for every member. With
+/// `offer_undo`, the removal gets the undo toast if the system's line leaves
+/// the list with it.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_map_destination(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system: u32,
+    offer_undo: bool,
+) -> Result<(), CommandError> {
+    (shell.remove_map_destination(map_id, system, offer_undo)).await
+}
+
 /// Takes away the kill warning about `system`: its notice stays away until
 /// the system would alert again (spec #382 §8.5).
 #[tauri::command]

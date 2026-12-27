@@ -105,18 +105,19 @@ pub(super) struct Reread {
     pub renamed: bool,
     /// The map, joined earlier, has only now arrived.
     pub arrived: bool,
-    pub roster: RosterChange,
+    pub parts: PartsChanged,
 }
 
-/// How a map's roster compares with the one last read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RosterChange {
-    /// It is the same.
-    Same,
-    /// It is new, and so may the rest of the map be.
-    New,
-    /// It is new, and the rest of the map is as it was.
-    NewAlone,
+/// Which parts of a map differ from when it was last read. The roster and
+/// the map-wide destinations are apart from the rest because the view shows
+/// neither, and the UI lays the map out on every push of it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PartsChanged {
+    pub roster: bool,
+    pub map_destinations: bool,
+    /// Something else differs. Also if nothing does: an earlier read may have
+    /// found what the change was.
+    pub rest: bool,
 }
 
 /// Wakes the tasks that push `active_map_view`, `presence`, `kills` and
@@ -328,9 +329,9 @@ impl<S: Sink> Shared<S> {
         let Reread {
             renamed,
             arrived,
-            roster,
+            parts,
         } = reread;
-        if roster != RosterChange::Same {
+        if parts.roster {
             // The Network menu names the owner and managers by their
             // characters on the roster (ADR 0018), and the owner's controls
             // name members the same way.
@@ -350,13 +351,13 @@ impl<S: Sink> Shared<S> {
             // Its characters' switches are listed under its name.
             self.push_characters(model);
         }
-        // The view doesn't show the roster, and the UI lays the map out on
-        // every push of it.
-        if arrived || roster != RosterChange::NewAlone {
+        if arrived || parts.map_destinations || parts.rest {
+            self.wake_destinations_of(model, map);
+        }
+        if arrived || parts.rest {
             self.held_jumps_may_show(model);
             self.wake_waiting_scans(model);
             self.wake_view_of(model, map);
-            self.wake_destinations_of(model, map);
             // Which systems the view draws may have changed.
             if model.active == Some(map) {
                 self.wakes.kills.notify_one();
