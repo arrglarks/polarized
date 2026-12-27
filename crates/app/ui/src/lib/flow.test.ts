@@ -15,8 +15,10 @@ import {
   withKills,
   withOutline,
   withRemoval,
+  withRoute,
   type ConnectionPath,
   type GroupNode,
+  type MapNode,
   type SystemNode,
 } from "./flow";
 import { LABEL_BOX, labelSpot } from "./labelSpot";
@@ -402,6 +404,63 @@ describe("withRemoval", () => {
     expect(classes(moved.nodes.find((n) => n.id === String(NEXT))!.class)).toEqual([
       "removing",
     ]);
+  });
+});
+
+describe("withRoute", () => {
+  const none = { cards: new Set<string>(), lines: new Map<string, string>(), exits: new Map(), pointed: null };
+  const marks = {
+    cards: new Set([String(HOME), String(NEXT)]),
+    lines: new Map([[`${NEXT}:${HOME}`, String(NEXT)]]),
+    exits: new Map([[String(NEXT), ["7 gates → 1DQ1-A"]]]),
+    pointed: String(NEXT),
+  };
+  const marked = (items: { id: string; class?: unknown }[], name: string) =>
+    items.filter((i) => String(i.class).split(" ").includes(name)).map((i) => i.id);
+  const exits = (nodes: MapNode[]) =>
+    nodes.flatMap((n) => (n.type !== "unknown" && n.data.exits?.length ? [[n.id, n.data.exits]] : []));
+
+  test("marks the route's cards and lines without moving them, and clears them", () => {
+    const graph = flowGraph(view, null);
+    const { nodes, edges } = withRoute(graph.nodes, graph.edges, marks);
+
+    expect(marked(nodes, "on-route").sort()).toEqual([String(NEXT), String(HOME)].sort());
+    expect(marked(nodes, "pointed")).toEqual([String(NEXT)]);
+    expect(marked(edges, "on-route")).toEqual([`${NEXT}:${HOME}`]);
+    expect(exits(nodes)).toEqual([[String(NEXT), ["7 gates → 1DQ1-A"]]]);
+    expect(nodes.map((n) => n.position)).toEqual(graph.nodes.map((n) => n.position));
+
+    const cleared = withRoute(nodes, edges, none);
+    expect(marked([...cleared.nodes, ...cleared.edges], "on-route")).toEqual([]);
+    expect(marked(cleared.nodes, "pointed")).toEqual([]);
+    expect(exits(cleared.nodes)).toEqual([]);
+  });
+
+  test("tells a line flown to its source from one flown to its target", () => {
+    const graph = flowGraph(view, null);
+    const id = `${NEXT}:${HOME}`;
+    const { source, target } = graph.edges.find((e) => e.id === id)!;
+    const against = (to: string) =>
+      marked(withRoute(graph.nodes, graph.edges, { ...none, lines: new Map([[id, to]]) }).edges, "backwards");
+
+    expect(against(target)).toEqual([]);
+    expect(against(source)).toEqual([id]);
+  });
+
+  test("marks a group card, its line and its tag", () => {
+    const group = { hub: NEXT, systems: [1, 2], hs: 1, ls: 0, ns: 0, wh: 1 };
+    const graph = flowGraph(view, null, null, undefined, [group]);
+    const id = `group:${NEXT}`;
+    const { nodes, edges } = withRoute(graph.nodes, graph.edges, {
+      cards: new Set([id]),
+      lines: new Map([[id, id]]),
+      exits: new Map([[id, ["1 gate → Jita"]]]),
+      pointed: null,
+    });
+
+    expect(marked(nodes, "on-route")).toEqual([id]);
+    expect(marked(edges, "on-route")).toEqual([id]);
+    expect(exits(nodes)).toEqual([[id, ["1 gate → Jita"]]]);
   });
 });
 

@@ -25,17 +25,24 @@ import {
   type Point,
 } from "./labelSpot";
 import { CARD, layout, unknownKey, type TreeDirection } from "./layout";
+import type { RouteMarks } from "./routeMarks";
 import { isExpired } from "./unknown";
+
+/** The tags where the picked route leaves this card by gate (`withRoute`). */
+type RouteExits = { exits?: readonly string[] };
 
 /** A system card, with the characters in it (see `withCharacters`) and its kills (`withKills`). */
 export type SystemNode = Node<
-  { card: SystemCard; characters?: PresenceEntry[]; kills?: CardKills | null },
+  { card: SystemCard; characters?: PresenceEntry[]; kills?: CardKills | null } & RouteExits,
   "system"
 >;
 /** An unknown system's ghost card (#102). */
 export type UnknownNode = Node<{ unknown: UnknownSystem }, "unknown">;
 /** One hub's dead ends folded into a card (spec #131 §12.3), with all their kills. */
-export type GroupNode = Node<{ group: DeadEnds; kills?: CardKills | null }, "deadEnds">;
+export type GroupNode = Node<
+  { group: DeadEnds; kills?: CardKills | null } & RouteExits,
+  "deadEnds"
+>;
 export type MapNode = SystemNode | UnknownNode | GroupNode;
 
 /**
@@ -57,6 +64,8 @@ export type ConnectionPath = Edge<
     labelPlace: LabelPlace;
     /** Next to the selected system, so its label lights up with it. */
     nearSelected?: boolean;
+    /** On the picked route (`withRoute`), so its label isn't dimmed either. */
+    onRoute?: boolean;
   },
   "connection"
 >;
@@ -387,6 +396,40 @@ export function withRemoval(
           : systemsOf(e).some((id) => systems.has(id)),
       ),
     })),
+  };
+}
+
+/**
+ * `nodes` and `edges` with the picked route's `marks`, and nothing else's:
+ * its cards and lines are `on-route`, a line flown to its source is
+ * `backwards` too, the card pointed at in the ribbon is `pointed`, and a card
+ * it leaves by gate has the tags for that. Leaves the layout and other
+ * classes alone.
+ */
+export function withRoute(
+  nodes: MapNode[],
+  edges: MapEdge[],
+  marks: RouteMarks,
+): { nodes: MapNode[]; edges: MapEdge[] } {
+  return {
+    nodes: nodes.map((n) => {
+      if (n.type === "unknown") return n;
+      const onRoute = toggled(n.class, "on-route", marks.cards.has(n.id));
+      return {
+        ...n,
+        class: toggled(onRoute, "pointed", n.id === marks.pointed),
+        data: { ...n.data, exits: marks.exits.get(n.id) ?? [] },
+      } as SystemNode | GroupNode;
+    }),
+    edges: edges.map((e) => {
+      const to = marks.lines.get(e.id);
+      const onRoute = to !== undefined;
+      const classes = toggled(e.class, "on-route", onRoute);
+      const marked = { ...e, class: toggled(classes, "backwards", to === e.source) };
+      return marked.type === "connection"
+        ? { ...marked, data: { ...marked.data!, onRoute } }
+        : marked;
+    }),
   };
 }
 

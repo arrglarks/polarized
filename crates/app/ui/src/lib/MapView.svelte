@@ -39,6 +39,7 @@
     withKills,
     withOutline,
     withRemoval,
+    withRoute,
     type MapEdge,
     type MapNode,
     type GroupNode,
@@ -57,6 +58,7 @@
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
   import { markHandled, shortcutFires } from "./shortcuts";
   import { PickedRoute } from "./pickedRoute.svelte";
+  import { routeMarks } from "./routeMarks";
   import { placePresence } from "./presence";
   import type { Committable } from "./sidePanel";
   import PresenceCounts from "./PresenceCounts.svelte";
@@ -250,6 +252,15 @@
     onError: (e) => onError(e),
   });
 
+  /** The marks of the route the ribbon shows. */
+  const marks = $derived(
+    routeMarks(
+      destinationsState.open ? route.shown : null,
+      route.pointed?.system_id ?? null,
+      (system) => cardOf(fold, system),
+    ),
+  );
+
   // The connection and far system a hovered signature row outlines.
   let outline = $state<Outline | null>(null);
   // A row that goes with its panel takes its outline along: a removed
@@ -304,10 +315,11 @@
     const graph = withImports(laid.nodes, laid.edges, selected);
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
-      const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
-      const placedNodes = withCharacters(marked.nodes, placed.onCards);
+      const removed = withRemoval(outlined.nodes, outlined.edges, view.removal);
+      const routed = withRoute(removed.nodes, removed.edges, marks);
+      const placedNodes = withCharacters(routed.nodes, placed.onCards);
       nodes = keepMeasured(withKills(placedNodes, systemKills), nodes);
-      edges = marked.edges;
+      edges = routed.edges;
       laidDirection = direction;
     });
   });
@@ -319,6 +331,16 @@
       const outlined = withOutline(nodes, edges, o);
       nodes = outlined.nodes;
       edges = outlined.edges;
+    });
+  });
+
+  // The picked route is marked without laying the map out again.
+  $effect(() => {
+    const m = marks;
+    untrack(() => {
+      const routed = withRoute(nodes, edges, m);
+      nodes = routed.nodes;
+      edges = routed.edges;
     });
   });
 
@@ -1091,27 +1113,27 @@
 
   /* EVE-Scout's imports (spec #131 §12.2): drawn in its blue, unless their
      life state has a colour, and dimmed with the systems on the map only
-     through them. Each lights up on hover or next to the selected system.
-     Hubs are never dimmed. */
+     through them. Each lights up on hover, next to the selected system or on
+     the picked route. Hubs are never dimmed. */
   .canvas :global(.svelte-flow__edge.imported .svelte-flow__edge-path) {
     --xy-edge-stroke: var(--life-colour, var(--es));
   }
 
-  .canvas :global(.svelte-flow__edge.imported:not(.near-selected)),
+  .canvas :global(.svelte-flow__edge.imported:not(.near-selected, .on-route)),
   .canvas :global(.connection-label.imported:not(.near-selected)) {
     opacity: 0.3;
   }
 
-  .canvas :global(.svelte-flow__node.import-only:not(.selected):not(.near-selected)) {
+  .canvas :global(.svelte-flow__node.import-only:not(.selected, .near-selected, .on-route)) {
     opacity: 0.45;
   }
 
   /* Its card dims itself, all but its kills (spec #382 §7.2). */
-  .canvas :global(.svelte-flow__node-deadEnds:not(.near-selected):not(:hover)) {
+  .canvas :global(.svelte-flow__node-deadEnds:not(.near-selected, .on-route, :hover)) {
     --dim: 0.45;
   }
 
-  .canvas :global(.svelte-flow__edge-deadEnds:not(.near-selected)) {
+  .canvas :global(.svelte-flow__edge-deadEnds:not(.near-selected, .on-route)) {
     opacity: 0.3;
   }
 
@@ -1133,6 +1155,49 @@
   .canvas :global(.svelte-flow__edge-deadEnds) {
     cursor: default;
     pointer-events: none;
+  }
+
+  /* The picked route (spec #614, B7): dashes that move the way it goes, and
+     a dashed ring outside the selected card's solid one. A hovered signature
+     row's line is a solid accent one, and a line a removal would take stays
+     red. */
+  .canvas
+    :global(.svelte-flow__edge.on-route:not(.outlined, .removing) .svelte-flow__edge-path) {
+    stroke: var(--accent);
+    stroke-width: 5;
+    stroke-dasharray: 11 6;
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .canvas
+      :global(.svelte-flow__edge.on-route:not(.outlined, .removing) .svelte-flow__edge-path) {
+      animation: route-dashes 0.8s linear infinite var(--route-way, normal);
+    }
+  }
+
+  .canvas :global(.svelte-flow__edge.backwards) {
+    --route-way: reverse;
+  }
+
+  @keyframes -global-route-dashes {
+    to {
+      stroke-dashoffset: -17;
+    }
+  }
+
+  .canvas :global(.svelte-flow__node.on-route)::before {
+    content: "";
+    position: absolute;
+    inset: -7px;
+    border: 2px dashed var(--accent);
+    border-radius: 11px;
+    pointer-events: none;
+  }
+
+  /* The one pointed at in the ribbon. */
+  .canvas :global(.svelte-flow__node.on-route.pointed)::before {
+    border: 3px solid var(--text);
   }
 
   /* A hovered signature row's connection and far system. */
