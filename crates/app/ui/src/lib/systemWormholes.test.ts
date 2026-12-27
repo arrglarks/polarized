@@ -111,7 +111,7 @@ describe("which wormholes have a row", () => {
     const rows = rowsOf([sig("ABC-123", { unknown: true }), sig("DEF-456", { unknown: true, expires_at: 1 })], {
       unknowns: [unknown("ABC-123"), unknown("DEF-456")],
     });
-    expect(rows.map((r) => [r.key, r.hole.kind])).toEqual([
+    expect(rows.map((r) => [r.key, r.onMap.kind])).toEqual([
       ["ABC-123", "unknown"],
       ["DEF-456", "unknown"],
     ]);
@@ -130,7 +130,7 @@ describe("which wormholes have a row", () => {
         ],
       },
     );
-    expect(rows.map((r) => [r.key, r.hole.kind, r.far?.name])).toEqual([
+    expect(rows.map((r) => [r.key, r.onMap.kind, r.far?.name])).toEqual([
       ["ABC-123", "connection", "J211936"],
       ["DEF-456", "connection", "J105934"],
     ]);
@@ -147,7 +147,7 @@ describe("which wormholes have a row", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       key: "ABC-123",
-      hole: { kind: "conflict", claimants },
+      onMap: { kind: "conflict", claimants },
       holeType: null,
       class: null,
       far: null,
@@ -164,7 +164,7 @@ describe("which wormholes have a row", () => {
 
   test("a wormhole signature that only a removed connection claims keeps its row", () => {
     expect(rowsOf([sig("ABC-123")])).toMatchObject([
-      { key: "ABC-123", hole: { kind: "removed" }, holeType: null, far: null, line: null },
+      { key: "ABC-123", onMap: { kind: "removed" }, holeType: null, far: null, lifeline: null },
     ]);
   });
 
@@ -176,11 +176,11 @@ describe("which wormholes have a row", () => {
         key: jumped.id,
         sigId: null,
         sig: null,
-        hole: { kind: "connection", near: { system: JITA }, far: { system: J1 } },
+        onMap: { kind: "connection", near: { system: JITA }, far: { system: J1 } },
         holeType: { text: "K162", inferred: true },
         class: { text: "C3", inferred: false },
         far: { id: J1, name: "J211936", home: true },
-        line: jumped,
+        lifeline: jumped,
         outline: { connection: jumped.id, system: J1 },
       },
       { key: other.id, far: { name: "J105934" }, outline: { system: J2 } },
@@ -247,8 +247,8 @@ describe("what a row knows of its wormhole", () => {
       far: { id: J1, name: "J211936", class: "C3", label: "Farm", home: true },
       outline: { connection: line.id, system: J1 },
     });
-    expect(row.line).toBe(line);
-    expect(row.hole).toMatchObject({ near: { system: JITA }, far: { system: J1 } });
+    expect(row.lifeline).toBe(line);
+    expect(row.onMap).toMatchObject({ near: { system: JITA }, far: { system: J1 } });
   });
 
   test("an entered type counts before an inferred one", () => {
@@ -361,7 +361,7 @@ describe("what a wormhole's row still misses", () => {
   test("nothing from a conflicting claim, nor from one only a removed connection claims", () => {
     const claimants = [claimedFor(J1, "J211936"), claimedFor(J2, "J105934")];
     const rows = rowsOf([sig("ABC-123", { conflict: claimants }), sig("DEF-456")]);
-    expect(rows.map((r) => [r.hole.kind, missingFrom(r, NOW)])).toEqual([
+    expect(rows.map((r) => [r.onMap.kind, missingFrom(r, NOW)])).toEqual([
       ["conflict", []],
       ["removed", []],
     ]);

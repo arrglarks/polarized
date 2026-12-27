@@ -15,12 +15,14 @@ import {
   focusOn,
   invoke,
   leadToFromRow,
+  narrowPanel,
   openWormhole,
   resetPanelWidth,
   restoringSettings,
   searchAndPick,
   setTextSize,
   signatureRow,
+  startWithWormholes,
   waitForCard,
   waitForConnection,
   waitForFocus,
@@ -28,6 +30,7 @@ import {
   waitForLine,
   waitForMarks,
   waitForPanel,
+  waitForSelected,
   waitForText,
   waitUntil,
 } from "../lib/ui.js";
@@ -37,16 +40,6 @@ const AMARR = 30002187;
 /** A C2 whose static is a B274 to high-sec. */
 const J164417 = 31000355;
 const VIA = { system: JITA, sig: "ABC-123" };
-
-/** Creates a map with Jita as home, selected, and its wormhole ABC-123. */
-async function startWithHole(browser, name) {
-  await createMap(browser, name);
-  await addHome(browser, "Jita", JITA);
-  await select(browser, "Jita", JITA);
-  await paste(browser, wormholeScan("ABC-123"));
-  await openWormhole(browser, "ABC-123");
-  await resetPanelWidth(browser);
-}
 
 /** Selects a system by its card. */
 async function select(browser, name, id) {
@@ -143,7 +136,8 @@ function pushView(browser, selected, farSignature = null) {
 }
 
 appTest("a wormhole's row sets both hole types and claims the far signature", "wormhole-sides", async (app, browser) => {
-  await startWithHole(browser, "Sides");
+  await startWithWormholes(browser, "Sides", "ABC-123");
+  await openWormhole(browser, "ABC-123");
 
   // An unknown system: a possible type takes the place of what is typed. The
   // line never shows the typed one, so only the pick was written.
@@ -253,7 +247,7 @@ appTest("a wormhole's row stays open as its far side's founding signature is swi
 });
 
 appTest("a wormhole's row warns on the side a warning is about", "wormhole-sides-warnings", async (app, browser) => {
-  await startWithHole(browser, "Warnings");
+  await startWithWormholes(browser, "Warnings", "ABC-123");
   await searchAndPick(browser, "Pin a system", "Amarr");
   await select(browser, "Jita", JITA);
   // Seen to lead to a C5 by hand, which a C2 isn't.
@@ -283,7 +277,7 @@ appTest("a wormhole's row warns on the side a warning is about", "wormhole-sides
   // 6).
   await type(browser, NEAR, "K1");
   await pushView(browser, AMARR);
-  await browser.pause(300);
+  await waitForSelected(browser, AMARR);
   await waitForPanel(browser, "System Jita");
   // The first may only close the list of types; one puts the old value back.
   await browser.keys("Escape");
@@ -307,20 +301,12 @@ appTest("a wormhole's row warns on the side a warning is about", "wormhole-sides
 
 appTest("at the panel's narrowest, with text at 200%, both sides fit", "wormhole-sides-narrow", async (app, browser) => {
   await restoringSettings(app, async () => {
-    await startWithHole(browser, "Narrow");
+    await startWithWormholes(browser, "Narrow", "ABC-123");
     const connection = await connect(browser);
     await invoke(browser, "set_hole_type", { connection, systemId: J164417, holeType: "B274" });
     await waitForType(browser, NEAR, "", "K162");
-    await browser.execute(() => {
-      const edge = document.querySelector("[role=separator][aria-label='Resize panel']");
-      for (let i = 0; i < 40; i++) edge.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    });
+    await narrowPanel(browser);
     await setTextSize(browser, 200);
-    await waitUntil(
-      browser,
-      () => browser.execute(() => Math.round(document.querySelector("aside").getBoundingClientRect().width) === 240),
-      () => "the panel never was at its narrowest",
-    );
     assert.deepEqual(await cutOff(browser), []);
     await browser.execute(() => document.querySelector("aside .opened .side").scrollIntoView());
     await browser.pause(1500); // The screenshot shows what is painted.

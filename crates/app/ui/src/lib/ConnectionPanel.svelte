@@ -12,21 +12,18 @@
     type WormholeLine,
   } from "./bindings";
   import { clock } from "./clock.svelte";
-  import { claimedTooText } from "./conflict";
   import EditableField from "./EditableField.svelte";
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
   import { checkedText } from "./eveScout";
   import EveScoutSource from "./EveScoutSource.svelte";
   import FieldWarning from "./FieldWarning.svelte";
-  import HoleTypeFacts from "./HoleTypeFacts.svelte";
   import HoleTypeField from "./HoleTypeField.svelte";
-  import PossibleTypes from "./PossibleTypes.svelte";
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import SeenInGame from "./SeenInGame.svelte";
   import SignatureSelect from "./SignatureSelect.svelte";
   import ValueSelect from "./ValueSelect.svelte";
+  import WormholeNotes from "./WormholeNotes.svelte";
   import {
-    NO_TYPE_FITS,
     connectionLabel,
     eolReportText,
     firstSeenAt,
@@ -121,6 +118,7 @@
   </p>
 
   {#each wormholes as w, i (w.system)}
+    {@const sigId = w.sig_id}
     <!-- Each end edits in place (rule 1): the sig applies at once, the
          type commits on its own. -->
     <section class="end">
@@ -154,36 +152,17 @@
           />
         </div>
       </div>
-      <!-- A pick is the ordinary hole type edit, on the clicked end alone,
-           and replaces any typed text (rule 8). -->
-      <PossibleTypes
-        possible={w.possible_hole_types ?? []}
-        label="Possible hole types in {nameOf(w.system)}"
-        onPick={(code) => typeFields[i]?.replace(code)}
+      <WormholeNotes
+        wormhole={w}
+        types={{
+          label: `Possible hole types in ${nameOf(w.system)}`,
+          onPick: (code) => typeFields[i]?.replace(code),
+        }}
+        onClearClass={sigId === null
+          ? null
+          : () => run(() => commands.setSignatureClass(mapId, w.system, sigId, null))}
+        fix={{ systemName: nameOf(w.system), onFollow: () => onSelectSystem(w.system) }}
       />
-      <!-- A warning (#261) never blocks an edit: it sits under its field. -->
-      {#if w.no_type_fits}
-        <FieldWarning text={NO_TYPE_FITS} />
-      {/if}
-      {#if w.overridden_class !== null && w.sig_id !== null}
-        {@const sigId = w.sig_id}
-        <FieldWarning
-          text={overriddenText("Class", w.overridden_class, w.class)}
-          clear={w.overridden_class}
-          onClear={() => run(() => commands.setSignatureClass(mapId, w.system, sigId, null))}
-        />
-      {/if}
-      {#if w.conflict && w.sig_id !== null}
-        <p class="conflict" role="alert">
-          ⚠ {claimedTooText(w.sig_id)}
-          <button type="button" class="link" onclick={() => onSelectSystem(w.system)}>
-            Fix it on its row in {nameOf(w.system)}
-          </button>
-        </p>
-      {/if}
-      {#if w.details}
-        <HoleTypeFacts details={w.details} />
-      {/if}
     </section>
   {/each}
 
@@ -359,17 +338,10 @@
     padding-top: 0.75rem;
   }
 
-  /* This side's sig is claimed by another connection too (spec #100 §9). */
-  .conflict {
-    margin: 0.3rem 0 0;
-    color: var(--danger);
-    font-size: 0.85rem;
-  }
-
-  /* An end's chips, warnings (#259, #261) and facts sit just under its
-     fields. */
+  /* An end's `WormholeNotes` sit just under its fields. */
   .end > :global(.chips),
   .end > :global(.warn),
+  .end > :global(.conflict),
   .end > :global(.facts) {
     margin-top: 0.3rem;
   }

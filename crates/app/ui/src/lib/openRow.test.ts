@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { OpenRow, type RowFocus } from "./openRow.svelte";
-import type { WormholeRow } from "./systemWormholes";
+import type { ListedWormhole } from "./systemWormholes";
 
 const AMARR = 30002187;
 const DODIXIE = 30002659;
@@ -8,17 +8,17 @@ const [ABC, DEF, GHI] = ["ABC-123", "DEF-456", "GHI-789"];
 
 /** An unknown system's row, or with a connection the row of that. */
 function rowOf(sigId: string | null, connection?: string, far = AMARR) {
-  const hole = connection
+  const onMap = connection
     ? { kind: "connection", line: { id: connection }, far: { system: far } }
     : { kind: "unknown" };
-  return { key: sigId ?? connection, sigId, hole } as WormholeRow;
+  return { key: sigId ?? connection, sigId, onMap } as ListedWormhole;
 }
 /** A connection's row, with the signature claimed for it here, if any. */
 const jumped = (connection: string, sigId: string | null = null) => rowOf(sigId, connection);
 
 /** "c1 ABC-123", or the one there is. */
-function name({ sigId, hole }: WormholeRow): string {
-  return [hole.kind === "connection" && hole.line.id, sigId].filter(Boolean).join(" ");
+function name({ sigId, onMap }: ListedWormhole): string {
+  return [onMap.kind === "connection" && onMap.line.id, sigId].filter(Boolean).join(" ");
 }
 
 /** An answer the test gives when it likes. */
@@ -32,10 +32,13 @@ function answerable<T>() {
   return { promise, accept, refuse };
 }
 
+/** Lets everything that is only waiting for its turn run. */
+const settled = () => new Promise((resolve) => setTimeout(resolve));
+
 /** A section with these rows; a sig ID alone is an unknown system's. Every
  * commit lands and focus is outside the list, unless a test says otherwise. */
-function setUp(...start: (string | WormholeRow)[]) {
-  const asRows = (rows: (string | WormholeRow)[]) => rows.map((r) => (typeof r === "string" ? rowOf(r) : r));
+function setUp(...start: (string | ListedWormhole)[]) {
+  const asRows = (rows: (string | ListedWormhole)[]) => rows.map((r) => (typeof r === "string" ? rowOf(r) : r));
   let latest = asRows(start);
   /** The row focus is in. */
   const page = { focus: null as string | null };
@@ -57,7 +60,7 @@ function setUp(...start: (string | WormholeRow)[]) {
     seen,
     fields,
     /** Rust pushes these rows. */
-    push(...next: (string | WormholeRow)[]) {
+    push(...next: (string | ListedWormhole)[]) {
       latest = asRows(next);
       row.rowsChanged();
     },
@@ -253,7 +256,7 @@ describe("the open row follows its wormhole", () => {
   test("told where a claimed signature leads, it stays with that and not the connection", async () => {
     const { row, open, push } = setUp(jumped("c1", ABC), DEF);
     await row.press(ABC);
-    row.leading();
+    row.followSignature();
     push(jumped("c1"), jumped("c2", ABC), DEF);
     expect(open()).toBe("c2 ABC-123");
     push(jumped("c1"), ABC, DEF);
@@ -263,7 +266,7 @@ describe("the open row follows its wormhole", () => {
   test("taking the signature away afterwards stays with the connection", async () => {
     const { row, open, push } = setUp(jumped("c1", ABC));
     await row.press(ABC);
-    row.leading();
+    row.followSignature();
     await row.claim(async () => null);
     push(jumped("c1"), ABC);
     expect(open()).toBe("c1");
@@ -272,7 +275,7 @@ describe("the open row follows its wormhole", () => {
   test("a claim that starts to conflict, and is settled", async () => {
     const { row, open, push } = setUp(jumped("c1", ABC));
     await row.press(ABC);
-    push({ ...rowOf(ABC), hole: { kind: "conflict", claimants: [] } });
+    push({ ...rowOf(ABC), onMap: { kind: "conflict", claimants: [] } });
     expect(open()).toBe("ABC-123");
     push(jumped("c1"), jumped("c2", ABC));
     expect(open()).toBe("c2 ABC-123");
@@ -288,10 +291,10 @@ describe("the open row follows its wormhole", () => {
   });
 
   test("a field its new state doesn't have commits first", async () => {
-    const conflict: WormholeRow = { ...rowOf(ABC), hole: { kind: "conflict", claimants: [] } };
-    const removed: WormholeRow = { ...rowOf(ABC), hole: { kind: "removed" } };
+    const conflict: ListedWormhole = { ...rowOf(ABC), onMap: { kind: "conflict", claimants: [] } };
+    const removed: ListedWormhole = { ...rowOf(ABC), onMap: { kind: "removed" } };
     // Its hole type, and a connection's far side.
-    const losing: [WormholeRow, WormholeRow][] = [
+    const losing: [ListedWormhole, ListedWormhole][] = [
       [rowOf(ABC), conflict],
       [jumped("c1", ABC), conflict],
       [jumped("c1", ABC), removed],
@@ -457,16 +460,117 @@ describe("the open row's founding signature is switched, replacing its connectio
     expect(open()).toBe("DEF-456");
   });
 
-  test("an earlier switch answered late leaves the later one", async () => {
+  // Before the first answer, the section can only name the connection the
+  // first pick replaces.
+  describe("and switched again before that is answered", () => {
+    /** With c1's switch from ABC to DEF sent, and then GHI picked. */
+    async function twice() {
+      const section = await switching();
+      const sent: string[] = [];
+      const later = answerable<string | null>();
+      const again = section.row.claim((connection) => {
+        sent.push(connection);
+        return later.promise;
+      });
+      return { ...section, sent, later, again };
+    }
+
+    test("the second is sent for the connection that the first one founded", async () => {
+      const { row, sent, listed, open, push, answer, claimed, later, again } = await twice();
+      await settled();
+      expect(sent).toEqual([]);
+      answer.accept("c2");
+      await claimed;
+      await settled();
+      expect(sent).toEqual(["c2"]);
+      push(ABC, DEF, jumped("c3", GHI));
+      expect(listed()).toEqual(before);
+      expect(open()).toBe("c1 ABC-123");
+      later.accept("c3");
+      await again;
+      expect(listed()).toEqual(["ABC-123", "DEF-456", "c3 GHI-789"]);
+      expect(open()).toBe("c3 GHI-789");
+      expect(row.slot).toBe(ABC);
+    });
+
+    test("the row shows each in turn, whichever of push and answer comes first", async () => {
+      const { row, listed, open, push, answer, claimed, later, again } = await twice();
+      push(...replaced);
+      expect(open()).toBe("c1 ABC-123");
+      answer.accept("c2");
+      await claimed;
+      expect(listed()).toEqual(after);
+      expect(open()).toBe("c2 DEF-456");
+      push(ABC, DEF, jumped("c3", GHI));
+      expect(listed()).toEqual(after);
+      later.accept("c3");
+      await again;
+      expect(open()).toBe("c3 GHI-789");
+      expect(row.slot).toBe(ABC);
+    });
+
+    test("a push of the first that comes after both answers is followed too", async () => {
+      const { open, push, answer, claimed, later, again } = await twice();
+      answer.accept("c2");
+      await claimed;
+      later.accept("c3");
+      await again;
+      push(...replaced);
+      expect(open()).toBe("c2 DEF-456");
+      push(ABC, DEF, jumped("c3", GHI));
+      expect(open()).toBe("c3 GHI-789");
+    });
+
+    test("the second refused, the row stays with what the first one founded", async () => {
+      const { open, push, answer, claimed, later, again } = await twice();
+      push(...replaced);
+      answer.accept("c2");
+      await claimed;
+      later.refuse("taken");
+      await expect(again).rejects.toBe("taken");
+      push(...replaced);
+      expect(open()).toBe("c2 DEF-456");
+    });
+
+    test.each([
+      ["refused", (first: ReturnType<typeof answerable<string | null>>) => first.refuse("taken")],
+      ["replacing nothing", (first: ReturnType<typeof answerable<string | null>>) => first.accept(null)],
+    ])("the first %s, the second is for the same connection", async (_how, settle) => {
+      const { sent, open, push, answer, claimed, later, again } = await twice();
+      settle(answer);
+      await claimed.catch(() => {});
+      await settled();
+      expect(sent).toEqual(["c1"]);
+      push(ABC, DEF, jumped("c2", GHI));
+      expect(open()).toBe("c1 ABC-123");
+      later.accept("c2");
+      await again;
+      expect(open()).toBe("c2 GHI-789");
+    });
+
+    test("back to the first signature, the old connection takes its place again", async () => {
+      const { open, push, answer, claimed, later, again } = await twice();
+      push(...replaced);
+      answer.accept("c2");
+      await claimed;
+      push(jumped("c1", ABC), DEF, GHI);
+      later.accept("c1");
+      await again;
+      expect(open()).toBe("c1 ABC-123");
+    });
+  });
+
+  test("a pick after the answer but before the push is for the new connection too", async () => {
     const { row, open, push, answer, claimed } = await switching();
-    const later = answerable<string | null>();
-    const again = row.claim(() => later.promise);
-    answer.accept(null);
+    answer.accept("c2");
     await claimed;
-    push(ABC, DEF, jumped("c2", GHI));
-    expect(open()).toBe("c1 ABC-123");
-    later.accept("c2");
-    await again;
-    expect(open()).toBe("c2 GHI-789");
+    let sent: string | null = null;
+    await row.claim(async (connection) => {
+      sent = connection;
+      return "c3";
+    });
+    expect(sent).toBe("c2");
+    push(ABC, DEF, jumped("c3", GHI));
+    expect(open()).toBe("c3 GHI-789");
   });
 });

@@ -895,7 +895,7 @@ export type FarEnd = {
 	connection_id: string,
 	/**
 	 *  The hole type of this signature's wormhole, such as `N062`, if
-	 *  known: entered, else inferred (#259), shown alike.
+	 *  known: entered, else inferred (#259), with nothing to tell which.
 	 */
 	hole_type: string | null,
 	/**  The system the connection leads to. */
@@ -2066,7 +2066,7 @@ export type RemovalTrigger =
  *  [`ConnectionLine::id`]).
  */
 { kind: "Connection"; connection: string } | 
-/**  The × on claimed signature `sig_id`'s row in `system`. */
+/**  Remove in claimed signature `sig_id`'s row in `system`. */
 { kind: "Signature"; system: number; sig_id: string } | 
 /**  Remove in the paste offer of `system`. */
 { kind: "Paste"; system: number } | 
@@ -2142,7 +2142,13 @@ export type ShipShown = "WithName" | "WithoutName" | "Hidden";
 /**  What kind of site a signature is; `Unknown` until scanned far enough. */
 export type SignatureGroup = "Wormhole" | "Data" | "Relic" | "Gas" | "Combat" | "Ore" | "Unknown";
 
-/**  A signature in a system. */
+/**
+ *  A signature in a system.
+ * 
+ *  A wormhole's row in the System panel takes what is known of the wormhole
+ *  from its [`ConnectionLine`] or [`UnknownSystem`] (spec #585), not from
+ *  the copies of it here and in [`FarEnd`].
+ */
 export type SignatureLine = {
 	/**  `ABC-123`. */
 	sig_id: string,
@@ -2176,17 +2182,15 @@ export type SignatureLine = {
 	 */
 	expires_at: UtcMillis | null,
 	/**
-	 *  For an unclaimed Wormhole-group signature, its EOL report: the row
-	 *  names its stage and offers to clear it (#113), even once expired, as
-	 *  its unknown system can no longer be opened. `null` otherwise.
+	 *  For an unclaimed Wormhole-group signature, its EOL report, as
+	 *  [`UnknownSystem::reported`] has it. `null` otherwise.
 	 */
 	eol_reported: EolReport | null,
 	/**
 	 *  For an unclaimed Wormhole-group signature, its hole type, entered or
-	 *  else inferred (#260): the row lists what is known of its wormhole,
-	 *  entered and inferred alike, with no inferred mark, even once
-	 *  expired. `null` for any other signature, or when neither is known; a
-	 *  claimed one shows its hole type in [`FarEnd::hole_type`].
+	 *  else inferred (#260), with nothing to tell which, even once expired.
+	 *  `null` for any other signature, or when neither is known; a claimed
+	 *  one has its hole type in [`FarEnd::hole_type`].
 	 */
 	hole_type: string | null,
 	/**
@@ -2197,14 +2201,13 @@ export type SignatureLine = {
 	/**
 	 *  For an unclaimed Wormhole-group signature, the biggest ships it lets
 	 *  through, as [`UnknownSystem::size`] (#260). `null` for any other
-	 *  signature; a claimed one shows its size in [`FarEnd::size`].
+	 *  signature; a claimed one has its size in [`FarEnd::size`].
 	 */
 	size: Size | null,
 	/**
 	 *  Whether its wormhole has a warning (#261): on an unclaimed
 	 *  signature, as [`UnknownSystem::warning`]; on a claimed one, as
-	 *  [`ConnectionLine::warning`]. The row shows one ⚠, on its first
-	 *  line. `false` for any other signature.
+	 *  [`ConnectionLine::warning`]. `false` for any other signature.
 	 */
 	warning: boolean,
 	/**
@@ -2429,7 +2432,7 @@ export type UndoAction =
  */
 { kind: "RemovedSystem"; system: string } | 
 /**
- *  Unclaimed signatures deleted at once, by the × on a row or a paste
+ *  Unclaimed signatures deleted at once, from a row or by a paste
  *  offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
  */
 { kind: "DeletedSignatures"; sig_ids: string[] } | 

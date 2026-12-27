@@ -16,6 +16,7 @@ import {
   fitView,
   gear,
   ghost,
+  narrowPanel,
   networkButton,
   openCharacters,
   openMapMenu,
@@ -254,12 +255,7 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
     await waitForCard(browser, AMARR);
     await paste(browser, FULL_SCAN);
     await waitForGhosts(browser, [`${JITA}/ABC-123`]);
-    const narrow = () =>
-      browser.execute(() => {
-        const edge = document.querySelector("[role=separator][aria-label='Resize panel']");
-        for (let i = 0; i < 40; i++) edge.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-      });
-    await narrow();
+    await narrowPanel(browser);
     for (const [step, open] of [
       ["system", async () => {}],
       ["connection", () => clickConnection(browser, JITA, AMARR)],

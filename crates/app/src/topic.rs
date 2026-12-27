@@ -824,7 +824,7 @@ pub enum UndoAction {
     /// The system named `system`, which stood alone, was removed by itself
     /// (#582): "Removed Jita".
     RemovedSystem { system: String },
-    /// Unclaimed signatures deleted at once, by the × on a row or a paste
+    /// Unclaimed signatures deleted at once, from a row or by a paste
     /// offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
     DeletedSignatures { sig_ids: Vec<String> },
     /// Mass reduced or Mass critical, seen in game (#336), `reported_on`
@@ -1651,7 +1651,7 @@ pub enum RemovalTrigger {
     /// Remove… in the Connection panel of `connection` (as in
     /// [`ConnectionLine::id`]).
     Connection { connection: String },
-    /// The × on claimed signature `sig_id`'s row in `system`.
+    /// Remove in claimed signature `sig_id`'s row in `system`.
     Signature { system: u32, sig_id: String },
     /// Remove in the paste offer of `system`.
     Paste { system: u32 },
@@ -1791,6 +1791,10 @@ pub struct RemovalOffer {
 }
 
 /// A signature in a system.
+///
+/// A wormhole's row in the System panel takes what is known of the wormhole
+/// from its [`ConnectionLine`] or [`UnknownSystem`] (spec #585), not from
+/// the copies of it here and in [`FarEnd`].
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct SignatureLine {
     /// `ABC-123`.
@@ -1816,27 +1820,24 @@ pub struct SignatureLine {
     /// is hidden (spec #100 §2). Like [`EstimateTimes`], the UI compares it
     /// with its clock. `null` for any other signature.
     pub expires_at: Option<UtcMillis>,
-    /// For an unclaimed Wormhole-group signature, its EOL report: the row
-    /// names its stage and offers to clear it (#113), even once expired, as
-    /// its unknown system can no longer be opened. `null` otherwise.
+    /// For an unclaimed Wormhole-group signature, its EOL report, as
+    /// [`UnknownSystem::reported`] has it. `null` otherwise.
     pub eol_reported: Option<EolReport>,
     /// For an unclaimed Wormhole-group signature, its hole type, entered or
-    /// else inferred (#260): the row lists what is known of its wormhole,
-    /// entered and inferred alike, with no inferred mark, even once
-    /// expired. `null` for any other signature, or when neither is known; a
-    /// claimed one shows its hole type in [`FarEnd::hole_type`].
+    /// else inferred (#260), with nothing to tell which, even once expired.
+    /// `null` for any other signature, or when neither is known; a claimed
+    /// one has its hole type in [`FarEnd::hole_type`].
     pub hole_type: Option<String>,
     /// For an unclaimed Wormhole-group signature, the short class it leads
     /// into, as [`UnknownSystem::class`]. `null` for any other signature.
     pub class: Option<String>,
     /// For an unclaimed Wormhole-group signature, the biggest ships it lets
     /// through, as [`UnknownSystem::size`] (#260). `null` for any other
-    /// signature; a claimed one shows its size in [`FarEnd::size`].
+    /// signature; a claimed one has its size in [`FarEnd::size`].
     pub size: Option<Size>,
     /// Whether its wormhole has a warning (#261): on an unclaimed
     /// signature, as [`UnknownSystem::warning`]; on a claimed one, as
-    /// [`ConnectionLine::warning`]. The row shows one ⚠, on its first
-    /// line. `false` for any other signature.
+    /// [`ConnectionLine::warning`]. `false` for any other signature.
     pub warning: bool,
     /// For a conflicting claim (spec #100 §9): every visible connection
     /// claiming it, ordered by connection ID, a hole the view merges once.
@@ -1860,7 +1861,7 @@ pub struct FarEnd {
     /// The connection, as in [`ConnectionLine::id`].
     pub connection_id: String,
     /// The hole type of this signature's wormhole, such as `N062`, if
-    /// known: entered, else inferred (#259), shown alike.
+    /// known: entered, else inferred (#259), with nothing to tell which.
     pub hole_type: Option<String>,
     /// The system the connection leads to.
     pub system: FarSystem,

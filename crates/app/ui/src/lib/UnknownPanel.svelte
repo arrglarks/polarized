@@ -27,6 +27,7 @@
     eolStageText,
     lifeState,
     overriddenText,
+    reportedText,
   } from "./wormhole";
 
   let {
@@ -182,13 +183,13 @@
     <dd>
       {unknown.reported.eol === null
         ? "not reported"
-        : `${eolStageText(unknown.reported.eol.stage)} reported ${when(unknown.reported.eol.at)}`}
+        : `${eolStageText(unknown.reported.eol.stage)} ${reportedText(when(unknown.reported.eol.at))}`}
     </dd>
     <dt>Mass</dt>
     <dd>
       {unknown.reported.mass === null
         ? "not reported"
-        : `${unknown.reported.mass.mass.toLowerCase()}, reported ${when(unknown.reported.mass.at)}`}
+        : `${unknown.reported.mass.mass.toLowerCase()}, ${reportedText(when(unknown.reported.mass.at))}`}
     </dd>
   </dl>
 

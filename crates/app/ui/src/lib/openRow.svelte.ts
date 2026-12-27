@@ -12,7 +12,8 @@
 // No `$effect` here, as in `OpenPanel`: effects don't run in the unit tests.
 // SignaturePanel calls `rowsChanged` from one of its own.
 
-import type { WormholeRow } from "./systemWormholes";
+import { ConnectionClaims, type Claim } from "./connectionClaims.svelte";
+import type { ListedWormhole } from "./systemWormholes";
 
 /** Where focus goes when a row closes. */
 export type RowFocus =
@@ -24,7 +25,7 @@ export type RowFocus =
 /** The section, as its open row needs it. */
 export interface RowHost {
   /** The system's wormholes as last pushed, in order. */
-  rows(): readonly WormholeRow[];
+  rows(): readonly ListedWormhole[];
   /** Commits a field being edited in the row; whether nothing uncommitted is
    * left. */
   commit(slot: string): Promise<boolean>;
@@ -35,14 +36,6 @@ export interface RowHost {
   moveFocus(to: RowFocus): void;
 }
 
-/** A connection whose signature is being claimed. On its founding side that
- * makes another connection take its place (ADR 0010). */
-type Switching = {
-  from: string;
-  /** The one that takes its place, once Rust has answered with it. */
-  to: string | null;
-};
-
 export class OpenRow {
   readonly #host: RowHost;
   #slot = $state<string | null>(null);
@@ -52,12 +45,13 @@ export class OpenRow {
   #slots = $state.raw<ReadonlyMap<string, string>>(new Map());
   /** What the open row goes on with when a signature and a connection part. */
   #follows: "connection" | "signature" = "connection";
-  #switching: Switching | null = null;
+  /** The claims last sent, until the rows show what came of them. */
+  #claims: ConnectionClaims | null = null;
   /** The rows before the latest push, to tell what one was and a gone one's
    * neighbours. */
-  #before: readonly WormholeRow[] = [];
+  #before: readonly ListedWormhole[] = [];
   /** Those rows, shown until Rust's answer says where the open one went. */
-  #held = $state.raw<readonly WormholeRow[] | null>(null);
+  #held = $state.raw<readonly ListedWormhole[] | null>(null);
 
   /** The rows to list. */
   readonly rows = $derived.by(() => this.#held ?? this.#host.rows());
@@ -90,29 +84,25 @@ export class OpenRow {
   }
 
   /** Sends `claim`: a signature claimed for either end of the open connection,
-   * or un-claimed there. It answers with the ID of the connection that
-   * replaces that one, if one does. The row stays with whichever it is. */
-  async claim(claim: () => Promise<string | null>): Promise<void> {
-    const hole = this.#in(this.#slot, this.rows)?.hole;
-    if (hole?.kind !== "connection") return;
+   * or un-claimed there. If another connection takes its place, the row stays
+   * with that one. */
+  async claim(claim: Claim): Promise<void> {
+    const onMap = this.#in(this.#slot, this.rows)?.onMap;
+    if (onMap?.kind !== "connection") return;
     this.#follows = "connection";
-    const asked: Switching = { from: hole.line.id, to: null };
-    this.#switching = asked;
-    let to: string | null = null;
+    if (!this.#claims?.has(onMap.line.id)) this.#claims = new ConnectionClaims(onMap.line.id);
+    const claims = this.#claims;
     try {
-      to = await claim();
+      await claims.send(claim);
     } finally {
-      // A later claim has its own.
-      if (this.#switching === asked) {
-        this.#switching = to === null ? null : { ...asked, to };
-        this.rowsChanged();
-      }
+      // Another connection's, sent since, are the ones to follow.
+      if (this.#claims === claims) this.rowsChanged();
     }
   }
 
-  /** Call as "Leads to" is changed in the open row: that says where its
+  /** Call before "Leads to" is changed in the open row: that says where its
    * signature leads, so the row stays with the signature. */
-  leading(): void {
+  followSignature(): void {
     this.#follows = "signature";
   }
 
@@ -125,21 +115,23 @@ export class OpenRow {
    */
   rowsChanged(): void {
     const rows = this.#host.rows();
-    const switched = this.#switching;
-    const replaced =
-      switched && !rows.some((r) => isOf(r, switched.from))
-        ? this.#before.find((r) => isOf(r, switched.from))
-        : undefined;
+    const claims = this.#claims;
+    const present = rows.flatMap(({ onMap }) => (onMap.kind === "connection" ? [onMap.line.id] : []));
+    const replaced = this.#before.find(
+      ({ onMap }) =>
+        onMap.kind === "connection" && claims?.has(onMap.line.id) && !present.includes(onMap.line.id),
+    );
+    const replacedBy = claims?.among(present);
     // The push and Rust's answer come in either order, and only the answer
     // says which connection took the old one's place.
-    if (replaced && switched?.to === null) {
+    if (replaced && !replacedBy && claims?.waiting) {
       this.#held ??= this.#before;
       return;
     }
     this.#held = null;
 
-    const now = (row: WormholeRow) =>
-      row === replaced ? rows.find((r) => isOf(r, switched?.to)) : this.#sameWormhole(row, rows);
+    const now = (row: ListedWormhole) =>
+      row === replaced ? rows.find((r) => isOf(r, replacedBy)) : this.#sameWormhole(row, rows);
     const open = this.#in(this.#slot, this.#before);
     if (replaced) this.#keepSlot(this.slotOf(replaced.key), now(replaced));
     if (open && this.#slot !== null) {
@@ -154,8 +146,7 @@ export class OpenRow {
         if (moves) this.#host.moveFocus(this.#beside(open.key, rows));
       }
     }
-    // Done with: an undo may bring the old connection back as itself.
-    if (switched?.to && !rows.some((r) => isOf(r, switched.from))) this.#switching = null;
+    if (claims?.shownIn(present)) this.#claims = null;
     this.#before = rows;
   }
 
@@ -166,7 +157,7 @@ export class OpenRow {
     return row ? this.#beside(row.key, this.#host.rows()) : { kind: "heading" };
   }
 
-  #beside(key: string, left: readonly WormholeRow[]): RowFocus {
+  #beside(key: string, left: readonly ListedWormhole[]): RowFocus {
     const before = this.#before.map((r) => r.key);
     const at = before.indexOf(key);
     const stays = (k: string) => k !== key && left.some((r) => r.key === k);
@@ -175,16 +166,16 @@ export class OpenRow {
   }
 
   /** The row in `slot`, of `rows`. */
-  #in(slot: string | null, rows: readonly WormholeRow[]): WormholeRow | undefined {
+  #in(slot: string | null, rows: readonly ListedWormhole[]): ListedWormhole | undefined {
     return rows.find((r) => this.slotOf(r.key) === slot);
   }
 
   /** The open row's wormhole in `rows`: by its connection or its signature,
    * whichever the row follows, or by the other once that has gone. */
-  #sameWormhole(row: WormholeRow, rows: readonly WormholeRow[]): WormholeRow | undefined {
-    const { hole, sigId } = row;
+  #sameWormhole(row: ListedWormhole, rows: readonly ListedWormhole[]): ListedWormhole | undefined {
+    const { onMap, sigId } = row;
     const byConnection =
-      hole.kind === "connection" ? rows.find((r) => isOf(r, hole.line.id)) : undefined;
+      onMap.kind === "connection" ? rows.find((r) => isOf(r, onMap.line.id)) : undefined;
     const bySignature = sigId === null ? undefined : rows.find((r) => r.sigId === sigId);
     return this.#follows === "connection"
       ? (byConnection ?? bySignature)
@@ -192,7 +183,7 @@ export class OpenRow {
   }
 
   /** Lists `row` in `slot`, and what was there in the row's. */
-  #keepSlot(slot: string, row: WormholeRow | undefined): void {
+  #keepSlot(slot: string, row: ListedWormhole | undefined): void {
     if (!row) return;
     const was = this.slotOf(row.key);
     if (was === slot) return;
@@ -214,13 +205,13 @@ export class OpenRow {
 }
 
 /** Whether `row` is of the connection with this ID. */
-function isOf({ hole }: WormholeRow, connection: string | null | undefined): boolean {
-  return hole.kind === "connection" && hole.line.id === connection;
+function isOf({ onMap }: ListedWormhole, connection: string | null | undefined): boolean {
+  return onMap.kind === "connection" && onMap.line.id === connection;
 }
 
 /** Whether every side of its wormhole that `row` has fields for, `next` still
  * has. */
-function keepsSides({ hole: was }: WormholeRow, { hole: is }: WormholeRow): boolean {
+function keepsSides({ onMap: was }: ListedWormhole, { onMap: is }: ListedWormhole): boolean {
   if (was.kind === "connection") {
     return is.kind === "connection" && is.far.system === was.far.system;
   }

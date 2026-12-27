@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConnectionLine, UnknownSystem, WormholeLine } from "./bindings";
-import type { Hole } from "./systemWormholes";
+import type { OnMap } from "./systemWormholes";
 import { wormholeEdits } from "./wormholeEdits";
 
 const MAP = "map-1";
@@ -22,21 +22,21 @@ beforeEach(() => {
   vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
 });
 
-function connection({ sig = null as string | null, farSig = null as string | null, collapsed = false } = {}): Hole {
+function connection({ sig = null as string | null, farSig = null as string | null, collapsed = false } = {}): OnMap {
   const near = { system: JITA, sig_id: sig } as WormholeLine;
   const far = { system: FAR, sig_id: farSig } as WormholeLine;
   const line = { id: "c1", collapsed, a_wormhole: near, b_wormhole: far } as ConnectionLine;
   return { kind: "connection", line, near, far };
 }
 
-const unknown: Hole = { kind: "unknown", unknown: { system: JITA, sig_id: "ABC-123" } as UnknownSystem };
+const unknown: OnMap = { kind: "unknown", unknown: { system: JITA, sig_id: "ABC-123" } as UnknownSystem };
 
 describe("a connection's edits write to the connection", () => {
   test.each([
     ["with a signature here", connection({ sig: "ABC-123" })],
     ["without one", connection()],
-  ])("%s", async (_, hole) => {
-    const edits = wormholeEdits(MAP, hole)!;
+  ])("%s", async (_, onMap) => {
+    const edits = wormholeEdits(MAP, onMap)!;
     await edits.setSize("L");
     await edits.setSize(null);
     await edits.setEol("Eol1h");
@@ -89,10 +89,10 @@ test("an unknown system's edits write to its signature, and it has no first seen
 });
 
 describe("each side of a connection writes to its own end", () => {
-  const hole = connection({ sig: "ABC-123", farSig: "ZZZ-999" });
+  const onMap = connection({ sig: "ABC-123", farSig: "ZZZ-999" });
 
   test("its hole type", async () => {
-    const { near, far } = wormholeEdits(MAP, hole)!;
+    const { near, far } = wormholeEdits(MAP, onMap)!;
     expect(near.end).toEqual({ kind: "Connection", connection: "c1", system_id: JITA });
     expect(far!.end).toEqual({ kind: "Connection", connection: "c1", system_id: FAR });
     await near.setHoleType("B274");
@@ -103,19 +103,19 @@ describe("each side of a connection writes to its own end", () => {
     ]);
   });
 
-  test("its signature, and the answer says which connection took its place", async () => {
-    const { near, far } = wormholeEdits(MAP, hole)!;
+  test("its signature, for the connection it is by then, answering with the one that took its place", async () => {
+    const { near, far } = wormholeEdits(MAP, onMap)!;
     answer = "c2";
-    expect(await near.claim!("DEF-456")).toBe("c2");
-    await far!.claim!(null);
+    expect(await near.claim!("DEF-456")("c1")).toBe("c2");
+    await far!.claim!(null)("c2");
     expect(sent).toEqual([
       ["claim_signature", { mapId: MAP, connection: "c1", systemId: JITA, sigId: "DEF-456" }],
-      ["claim_signature", { mapId: MAP, connection: "c1", systemId: FAR, sigId: null }],
+      ["claim_signature", { mapId: MAP, connection: "c2", systemId: FAR, sigId: null }],
     ]);
   });
 
   test("the class set by hand on its signature, if it has one", async () => {
-    const { near, far } = wormholeEdits(MAP, hole)!;
+    const { near, far } = wormholeEdits(MAP, onMap)!;
     await near.clearClass!();
     await far!.clearClass!();
     expect(sent).toEqual([

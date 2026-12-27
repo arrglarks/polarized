@@ -7,6 +7,7 @@ import {
   assert,
   createMap,
   hasClass,
+  invoke,
   leadToFromRow,
   openWormhole,
   pressesLikeMacWebKit,
@@ -430,7 +431,12 @@ appTest("a paste moves a row to its section and keeps what is typed in it", "sig
   // Another edit, as a peer's, turns the row into a wormhole's while a name
   // is typed in it: the name is committed, and focus stays on the row.
   await name.setValue("Typed");
-  await setKind(browser, "DEF-456", "Wormhole");
+  await invoke(browser, "set_signature_kind", {
+    systemId: JITA,
+    sigId: "DEF-456",
+    scanGroup: "Signature",
+    group: "Wormhole",
+  });
   await sectionsAre(["Wormholes (2)", "ABC-123", "DEF-456", "Anomalies (1)", "GHI-789"]);
   await browser.waitUntil(
     () =>
@@ -446,20 +452,6 @@ appTest("a paste moves a row to its section and keeps what is typed in it", "sig
     timeoutMsg: "the name typed in the row was lost",
   });
 });
-
-/** Sets a signature's kind in Jita, as another member would. */
-async function setKind(browser, sigId, group) {
-  await browser.execute(
-    async (systemId, sigId, group) => {
-      const { invoke } = window.__TAURI_INTERNALS__;
-      const { active_map: mapId } = await invoke("get_installation");
-      await invoke("set_signature_kind", { mapId, systemId, sigId, scanGroup: "Signature", group });
-    },
-    JITA,
-    sigId,
-    group,
-  );
-}
 
 // #339 (spec #316 §1.5, §16.1): Add opens a staged form box that applies
 // nothing until Add is pressed. A refusal keeps what was typed and shows the

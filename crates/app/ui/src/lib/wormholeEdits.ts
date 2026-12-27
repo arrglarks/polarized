@@ -1,7 +1,8 @@
 // What a member can change about a wormhole from its row in the System panel
 // (spec #585 §7, W15). A connection keeps its facts itself and an unknown
 // system keeps them on its signature, so each edit has two commands: which
-// one a wormhole takes is chosen here and nowhere else. A connection is
+// one a row's wormhole takes is chosen here. The Connection and Unknown
+// panels each have one kind of wormhole, and call its commands. A connection is
 // reached by its ID, so it needs no signature on this side.
 
 import {
@@ -14,7 +15,8 @@ import {
   type UtcMillis,
   type WormholeLine,
 } from "./bindings";
-import type { Hole } from "./systemWormholes";
+import type { Claim } from "./connectionClaims.svelte";
+import type { OnMap } from "./systemWormholes";
 
 /** The edits of one side of a wormhole, as `WormholeEdits`. */
 export interface SideEdits {
@@ -22,10 +24,10 @@ export interface SideEdits {
   end: HoleTypeEnd;
   /** Sets its hole type; `""` clears it. */
   setHoleType: (code: string) => Promise<unknown>;
-  /** Claims a signature for it, or with `null` un-claims the one there;
-   * answers with the ID of the connection that replaces its own, if one does
-   * (ADR 0010). An unknown system is on its signature for good. */
-  claim: ((sigId: string | null) => Promise<string | null>) | null;
+  /** The claim of a signature for it, or with `null` the un-claim of the one
+   * there, for `OpenRow.claim` to send. An unknown system is on its signature
+   * for good. */
+  claim: ((sigId: string | null) => Claim) | null;
   /** Clears the class set by hand on its signature, which the known far
    * system overrides. */
   clearClass: (() => Promise<unknown>) | null;
@@ -55,22 +57,22 @@ export interface WormholeEdits {
   markCollapsed: (() => Promise<unknown>) | null;
 }
 
-/** The edits of `hole` on the map `mapId`, or `null` while the map doesn't
+/** The edits of `onMap` on the map `mapId`, or `null` while the map doesn't
  * show it as one wormhole: its claim conflicts, or its connection was
  * removed. */
-export function wormholeEdits(mapId: MapId, hole: Hole): WormholeEdits | null {
-  switch (hole.kind) {
+export function wormholeEdits(mapId: MapId, onMap: OnMap): WormholeEdits | null {
+  switch (onMap.kind) {
     case "connection": {
-      const { id } = hole.line;
+      const { id } = onMap.line;
       const sideOf = ({ system, sig_id: sig }: WormholeLine): SideEdits => ({
         end: { kind: "Connection", connection: id, system_id: system },
         setHoleType: (code) => commands.setHoleType(mapId, id, system, code),
-        claim: (sigId) => commands.claimSignature(mapId, id, system, sigId),
+        claim: (sigId) => (connection) => commands.claimSignature(mapId, connection, system, sigId),
         clearClass: sig === null ? null : () => commands.setSignatureClass(mapId, system, sig, null),
       });
       return {
-        near: sideOf(hole.near),
-        far: sideOf(hole.far),
+        near: sideOf(onMap.near),
+        far: sideOf(onMap.far),
         setClass: null,
         setSize: (size) => commands.setConnectionSize(mapId, id, size),
         setEol: (stage) => (stage ? commands.reportEol(mapId, id, stage) : commands.clearEol(mapId, id)),
@@ -80,7 +82,7 @@ export function wormholeEdits(mapId: MapId, hole: Hole): WormholeEdits | null {
       };
     }
     case "unknown": {
-      const { system, sig_id: sig } = hole.unknown;
+      const { system, sig_id: sig } = onMap.unknown;
       return {
         near: {
           end: { kind: "Unknown", system_id: system, sig_id: sig },

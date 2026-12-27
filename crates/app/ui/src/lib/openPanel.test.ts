@@ -47,12 +47,14 @@ function setUp(start: Partial<PanelView> = {}) {
     focus: [] as FocusTarget[],
     /** The systems Rust was told to select. */
     selects: [] as (number | null)[],
+    /** The connections Rust was told to claim a signature for. */
+    claims: [] as string[],
   };
   const page = { focusIn: "elsewhere" as FocusIn };
   const rust = {
     commit: async () => true,
     select: async (_system: number | null) => ++picks,
-    claim: async (): Promise<string | null> => null,
+    claim: async (_connection: string): Promise<string | null> => null,
   };
   const panel = new OpenPanel({
     view: () => view,
@@ -61,7 +63,10 @@ function setUp(start: Partial<PanelView> = {}) {
       seen.selects.push(system);
       return rust.select(system);
     },
-    claimSignature: () => rust.claim(),
+    claimSignature: (_mapId, connection) => {
+      seen.claims.push(connection);
+      return rust.claim(connection);
+    },
     focusIn: () => page.focusIn,
     moveFocus: (to) => seen.focus.push(to),
     onError: (e) => seen.errors.push(e),
@@ -439,6 +444,57 @@ describe("a connection replaced as its founding signature is switched (#397)", (
     later.accept("c2");
     await again;
     push({});
+    expect(showing()).toBe("c2");
+  });
+
+  /** With the switch sent, and then another signature picked. */
+  async function twice() {
+    const map = await switching();
+    const later = answerable<string | null>();
+    map.rust.claim = () => later.promise;
+    const again = map.panel.claimOnOpen(JITA, "GHI-789");
+    return { ...map, later, again };
+  }
+
+  test("a second pick before the answer is sent for the connection the first founded", async () => {
+    const { panel, showing, push, seen, answer, claimed, later, again, opening } = await twice();
+    await settled();
+    expect(seen.claims).toEqual(["c1"]);
+    push(replaced);
+    expect(showing()).toBe("c1");
+    answer.accept("c2");
+    await claimed;
+    push({});
+    expect(showing()).toBe("c2");
+    await settled();
+    expect(seen.claims).toEqual(["c1", "c2"]);
+    push({ connections: [line("c4"), line("c3")] });
+    expect(showing()).toBe("c2");
+    later.accept("c4");
+    await again;
+    push({});
+    expect(panel.showing).toEqual({ kind: "connection", line: line("c4"), opening });
+  });
+
+  test("both answered before a push, the panel follows to the last one", async () => {
+    const { showing, push, answer, claimed, later, again } = await twice();
+    answer.accept("c2");
+    await claimed;
+    later.accept("c4");
+    await again;
+    push({});
+    expect(showing()).toBe("c1");
+    push({ connections: [line("c4"), line("c3")] });
+    expect(showing()).toBe("c4");
+  });
+
+  test("a second pick refused leaves the panel with what the first founded", async () => {
+    const { showing, push, answer, claimed, later, again } = await twice();
+    answer.accept("c2");
+    await claimed;
+    later.refuse("taken");
+    await expect(again).rejects.toBe("taken");
+    push(replaced);
     expect(showing()).toBe("c2");
   });
 });
