@@ -103,14 +103,14 @@ describe("each side of a connection writes to its own end", () => {
     ]);
   });
 
-  test("its signature, and the answer says which connection took its place", async () => {
+  test("its signature, for the connection it is by then, answering with the one that took its place", async () => {
     const { near, far } = wormholeEdits(MAP, hole)!;
     answer = "c2";
-    expect(await near.claim!("DEF-456")).toBe("c2");
-    await far!.claim!(null);
+    expect(await near.claim!("DEF-456")("c1")).toBe("c2");
+    await far!.claim!(null)("c2");
     expect(sent).toEqual([
       ["claim_signature", { mapId: MAP, connection: "c1", systemId: JITA, sigId: "DEF-456" }],
-      ["claim_signature", { mapId: MAP, connection: "c1", systemId: FAR, sigId: null }],
+      ["claim_signature", { mapId: MAP, connection: "c2", systemId: FAR, sigId: null }],
     ]);
   });
 

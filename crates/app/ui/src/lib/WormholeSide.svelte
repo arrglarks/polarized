@@ -7,6 +7,7 @@
 <script lang="ts">
   import type { MapId, UnknownSystem, WormholeLine } from "./bindings";
   import { claimedTooText } from "./conflict";
+  import type { Claim } from "./connectionClaims.svelte";
   import FieldWarning from "./FieldWarning.svelte";
   import HoleTypeFacts from "./HoleTypeFacts.svelte";
   import HoleTypeField from "./HoleTypeField.svelte";
@@ -39,7 +40,7 @@
     run: (edit: () => Promise<unknown>) => Promise<boolean>;
     /** Sends a claim, or with none un-claims the signature: the row stays
      * open through it. */
-    onClaim: (claim: () => Promise<string | null>) => Promise<unknown>;
+    onClaim: (claim: Claim) => Promise<unknown>;
     /** Selects a system, showing its panel. */
     onSelectSystem: (system: number) => void;
     /** Shows a refused at-once change in the notices. */
@@ -63,7 +64,7 @@
       <SignatureSelect
         label="Signature on {side}"
         wormhole={end}
-        onClaim={(sigId) => onClaim(() => claim(sigId))}
+        onClaim={(sigId) => onClaim(claim(sigId))}
         {onError}
       />
     {:else}

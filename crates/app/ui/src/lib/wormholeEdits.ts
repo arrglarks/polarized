@@ -14,6 +14,7 @@ import {
   type UtcMillis,
   type WormholeLine,
 } from "./bindings";
+import type { Claim } from "./connectionClaims.svelte";
 import type { Hole } from "./systemWormholes";
 
 /** The edits of one side of a wormhole, as `WormholeEdits`. */
@@ -22,10 +23,10 @@ export interface SideEdits {
   end: HoleTypeEnd;
   /** Sets its hole type; `""` clears it. */
   setHoleType: (code: string) => Promise<unknown>;
-  /** Claims a signature for it, or with `null` un-claims the one there;
-   * answers with the ID of the connection that replaces its own, if one does
-   * (ADR 0010). An unknown system is on its signature for good. */
-  claim: ((sigId: string | null) => Promise<string | null>) | null;
+  /** The claim of a signature for it, or with `null` the un-claim of the one
+   * there, for `OpenRow.claim` to send. An unknown system is on its signature
+   * for good. */
+  claim: ((sigId: string | null) => Claim) | null;
   /** Clears the class set by hand on its signature, which the known far
    * system overrides. */
   clearClass: (() => Promise<unknown>) | null;
@@ -65,7 +66,7 @@ export function wormholeEdits(mapId: MapId, hole: Hole): WormholeEdits | null {
       const sideOf = ({ system, sig_id: sig }: WormholeLine): SideEdits => ({
         end: { kind: "Connection", connection: id, system_id: system },
         setHoleType: (code) => commands.setHoleType(mapId, id, system, code),
-        claim: (sigId) => commands.claimSignature(mapId, id, system, sigId),
+        claim: (sigId) => (connection) => commands.claimSignature(mapId, connection, system, sigId),
         clearClass: sig === null ? null : () => commands.setSignatureClass(mapId, system, sig, null),
       });
       return {

@@ -20,6 +20,7 @@
   import { innerSurface } from "./closingSurface";
   import { claimantsText } from "./conflict";
   import ConflictFix from "./ConflictFix.svelte";
+  import type { Claim } from "./connectionClaims.svelte";
   import EditableField from "./EditableField.svelte";
   import { checkedText } from "./eveScout";
   import EveScoutSource from "./EveScoutSource.svelte";
@@ -101,7 +102,7 @@
     onKind: (kind: SignatureKind) => void;
     /** Sends a claim for either end of its connection, or an un-claim. The
      * row stays open through it. */
-    onClaim: (claim: () => Promise<string | null>) => Promise<unknown>;
+    onClaim: (claim: Claim) => Promise<unknown>;
     /** Selects a system, showing its panel. */
     onSelectSystem: (system: number) => void;
     /** Where it leads is about to be changed. */

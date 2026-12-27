@@ -12,6 +12,7 @@
 // No `$effect` here, as in `OpenPanel`: effects don't run in the unit tests.
 // SignaturePanel calls `rowsChanged` from one of its own.
 
+import { ConnectionClaims, type Claim } from "./connectionClaims.svelte";
 import type { WormholeRow } from "./systemWormholes";
 
 /** Where focus goes when a row closes. */
@@ -35,14 +36,6 @@ export interface RowHost {
   moveFocus(to: RowFocus): void;
 }
 
-/** A connection whose signature is being claimed. On its founding side that
- * makes another connection take its place (ADR 0010). */
-type Switching = {
-  from: string;
-  /** The one that takes its place, once Rust has answered with it. */
-  to: string | null;
-};
-
 export class OpenRow {
   readonly #host: RowHost;
   #slot = $state<string | null>(null);
@@ -52,7 +45,8 @@ export class OpenRow {
   #slots = $state.raw<ReadonlyMap<string, string>>(new Map());
   /** What the open row goes on with when a signature and a connection part. */
   #follows: "connection" | "signature" = "connection";
-  #switching: Switching | null = null;
+  /** The claims last sent, until the rows show what came of them. */
+  #claims: ConnectionClaims | null = null;
   /** The rows before the latest push, to tell what one was and a gone one's
    * neighbours. */
   #before: readonly WormholeRow[] = [];
@@ -90,23 +84,19 @@ export class OpenRow {
   }
 
   /** Sends `claim`: a signature claimed for either end of the open connection,
-   * or un-claimed there. It answers with the ID of the connection that
-   * replaces that one, if one does. The row stays with whichever it is. */
-  async claim(claim: () => Promise<string | null>): Promise<void> {
+   * or un-claimed there. If another connection takes its place, the row stays
+   * with that one. */
+  async claim(claim: Claim): Promise<void> {
     const hole = this.#in(this.#slot, this.rows)?.hole;
     if (hole?.kind !== "connection") return;
     this.#follows = "connection";
-    const asked: Switching = { from: hole.line.id, to: null };
-    this.#switching = asked;
-    let to: string | null = null;
+    if (!this.#claims?.has(hole.line.id)) this.#claims = new ConnectionClaims(hole.line.id);
+    const claims = this.#claims;
     try {
-      to = await claim();
+      await claims.send(claim);
     } finally {
-      // A later claim has its own.
-      if (this.#switching === asked) {
-        this.#switching = to === null ? null : { ...asked, to };
-        this.rowsChanged();
-      }
+      // Another connection's, sent since, are the ones to follow.
+      if (this.#claims === claims) this.rowsChanged();
     }
   }
 
@@ -125,21 +115,23 @@ export class OpenRow {
    */
   rowsChanged(): void {
     const rows = this.#host.rows();
-    const switched = this.#switching;
-    const replaced =
-      switched && !rows.some((r) => isOf(r, switched.from))
-        ? this.#before.find((r) => isOf(r, switched.from))
-        : undefined;
+    const claims = this.#claims;
+    const present = rows.flatMap(({ hole }) => (hole.kind === "connection" ? [hole.line.id] : []));
+    const replaced = this.#before.find(
+      ({ hole }) =>
+        hole.kind === "connection" && claims?.has(hole.line.id) && !present.includes(hole.line.id),
+    );
+    const replacedBy = claims?.among(present);
     // The push and Rust's answer come in either order, and only the answer
     // says which connection took the old one's place.
-    if (replaced && switched?.to === null) {
+    if (replaced && !replacedBy && claims?.waiting) {
       this.#held ??= this.#before;
       return;
     }
     this.#held = null;
 
     const now = (row: WormholeRow) =>
-      row === replaced ? rows.find((r) => isOf(r, switched?.to)) : this.#sameWormhole(row, rows);
+      row === replaced ? rows.find((r) => isOf(r, replacedBy)) : this.#sameWormhole(row, rows);
     const open = this.#in(this.#slot, this.#before);
     if (replaced) this.#keepSlot(this.slotOf(replaced.key), now(replaced));
     if (open && this.#slot !== null) {
@@ -154,8 +146,7 @@ export class OpenRow {
         if (moves) this.#host.moveFocus(this.#beside(open.key, rows));
       }
     }
-    // Done with: an undo may bring the old connection back as itself.
-    if (switched?.to && !rows.some((r) => isOf(r, switched.from))) this.#switching = null;
+    if (claims?.shownIn(present)) this.#claims = null;
     this.#before = rows;
   }
 
