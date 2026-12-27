@@ -270,7 +270,9 @@ impl<S: Sink> Shell<S> {
     /// On the founding signature's side it switches that signature instead
     /// (#397): another connection between the same two systems takes
     /// `connection`'s place, with an undo, and its ID, as the view lists
-    /// it, is returned. `None` when `connection` keeps its ID.
+    /// it, is returned. So is the ID an un-claimed connection is then listed
+    /// under, if that makes the view merge it with another. `None` when
+    /// `connection` keeps its ID.
     pub async fn claim_signature(
         &self,
         map_id: UiMapId,
@@ -295,6 +297,8 @@ impl<S: Sink> Shell<S> {
                 member
                     .unclaim_signature(id, args::known_system(system)?)
                     .await?;
+                let listed = polarized_runtime::listed_as(&member.state().await?, id);
+                return Ok((listed != id).then(|| listed.to_string()));
             }
         }
         Ok(None)
