@@ -54,7 +54,7 @@ function rowFields(browser, sig) {
     );
     return [
       row?.querySelector(".kind-toggle")?.getAttribute("aria-label").replace(`Kind of ${sig}: `, ""),
-      row?.querySelector(".field input")?.value,
+      [...(row?.querySelectorAll("label") ?? [])].find((l) => l.textContent.trim() === `Name of ${sig}`)?.control.value,
     ];
   }, sig);
 }

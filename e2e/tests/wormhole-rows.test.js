@@ -11,6 +11,9 @@ import {
   card,
   connectionId,
   createMap,
+  focused,
+  focusOn,
+  invoke,
   leadToFromRow,
   openLeadsTo,
   openWormhole,
@@ -22,8 +25,10 @@ import {
   signatureLine,
   signatureRow,
   waitForConnection,
+  waitForFocus,
   waitForGhosts,
   waitForLeadsTo,
+  waitForLine,
   waitForNotice,
   waitForPanel,
   waitForText,
@@ -35,20 +40,6 @@ const JITA = 30000142;
 const AMARR = 30002187;
 const J214534 = 31000100;
 const SIGNATURES = "aside section[aria-label=Signatures]";
-
-/** Runs one of Rust's commands on the active map, as another control or
- * member would. */
-function invoke(browser, command, args) {
-  return browser.execute(
-    async (command, args) => {
-      const { invoke } = window.__TAURI_INTERNALS__;
-      const { active_map: mapId } = await invoke("get_installation");
-      await invoke(command, { mapId, ...args });
-    },
-    command,
-    args,
-  );
-}
 
 /** Creates a map with Jita as home, selected, and pastes `scan` there. */
 async function startWith(browser, name, scan) {
@@ -75,20 +66,6 @@ async function waitForSections(browser, want) {
   );
 }
 
-/** Waits until a wormhole's line says this. Read from the page, as WebDriver
- * leaves a name out that may be cut off. */
-async function waitForLine(browser, sig, pattern) {
-  let last;
-  await waitUntil(
-    browser,
-    async () => {
-      last = await browser.execute((el) => el.innerText.replace(/\s+/g, " ").trim(), await wormholeButton(browser, sig));
-      return pattern.test(last);
-    },
-    () => `${sig}'s line never matched ${pattern}; last: "${last}"`,
-  );
-}
-
 /** The sig IDs of the rows that are open. */
 const openRows = (browser) =>
   browser.execute(
@@ -103,30 +80,6 @@ async function waitForOpen(browser, ...want) {
     browser,
     async () => (last = await openRows(browser)).join() === want.join(),
     () => `the open row was never ${want.join() || "none"}; last: ${last.join() || "none"}`,
-  );
-}
-
-/** What has focus: "row ABC-123" for a wormhole's button, or else the
- * control's label or text. */
-function focused(browser) {
-  return browser.execute(() => {
-    const el = document.activeElement;
-    if (el === null || el === document.body) return "body";
-    if (el.matches("button.line")) return `row ${el.querySelector("strong").textContent.trim()}`;
-    return (
-      el.getAttribute("aria-label") ??
-      el.closest("label")?.querySelector(".label")?.textContent.trim() ??
-      el.textContent.trim()
-    );
-  });
-}
-
-async function waitForFocus(browser, want) {
-  let last;
-  await waitUntil(
-    browser,
-    async () => (last = await focused(browser)) === want,
-    () => `focus never went to ${want}; last: ${last}`,
   );
 }
 
@@ -153,8 +106,8 @@ function waitForRemovalShown(browser, shown) {
   );
 }
 
-const focusOn = (browser, element) => browser.execute((el) => el.focus(), element);
-const nameField = async (browser, sig) => (await signatureRow(browser, sig)).$(".field input");
+const nameField = async (browser, sig) =>
+  (await signatureRow(browser, sig)).$(`.//label[normalize-space(.)="Name of ${sig}"]/input`);
 
 appTest("a wormhole's row opens onto its fields, one at a time", "wormhole-rows", async (app, browser) => {
   await startWith(browser, "Rows", FULL_SCAN + wormholeScan("GHI-789"));
@@ -552,12 +505,7 @@ appTest("a wormhole's line says its state, and an open row lets the panel go", "
   await invoke(browser, "report_signature_eol", { systemId: JITA, sigId: "GHI-789", stage: "Eol1h" });
   await waitForLine(browser, "GHI-789", /^GHI-789 O128 C4 \? \S+ · (1h|59m)$/);
   await app.shot("states");
-  // Cleared there: its button goes, and focus to the row's.
-  const row = await openWormhole(browser, "GHI-789");
-  await focusOn(browser, await row.$("button=Clear EOL"));
-  await browser.keys("Enter");
-  await waitForLine(browser, "GHI-789", /^GHI-789 O128 C4 \? \S+$/);
-  await waitForFocus(browser, "row GHI-789");
+  await openWormhole(browser, "GHI-789");
 
   await invoke(browser, "mark_collapsed", { connection });
   await waitForText(browser, await abc.$(".state"), /collapsed$/);

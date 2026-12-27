@@ -15,7 +15,7 @@ These are interaction terms, not domain words, so they are defined here and not 
 - **Follow-up question:** a question attached to the control that started an action, asked before the action goes ahead. An **inline confirmation** is one kind of follow-up question: it asks whether to go ahead with a destructive action.
 - **Undo toast:** the toast that offers to undo your latest undoable action. *Undo* means only this.
 - **Focus fallback:** where focus goes when the focused element disappears (rule 21).
-- **Primary, plain, danger, link:** the four button styles (rule 24). **Chip** and **list option:** the two styles for a choice (rule 31).
+- **Primary, plain, danger, link:** the four button styles (rule 24). **Chip**, **list option** and **toggles:** the three styles for a choice (rule 31).
 
 ## Rules
 
@@ -69,7 +69,7 @@ These are interaction terms, not domain words, so they are defined here and not 
 28. **Cancel means abandoning without applying anything.** It appears only in dialogs, staged forms, follow-up questions and the login wait. Modeless surfaces close with ×, labelled "Close".
 29. **"…" means the button asks for more before anything happens**: it opens a dialog or a follow-up question. The only other use is a busy label ("Joining…"), shown only for commands that go over the network or wait on a person. A local map edit only disables its button until the change lands.
 30. **Buttons run safe-first**: Cancel or the safe choice first, the verb last on the trailing side, on every OS.
-31. **A choice isn't an action button.** Options are labelled with their own name and no verb, as a **chip** or a **list option**. The verb goes in the heading or question around them.
+31. **A choice isn't an action button.** Options are labelled with their own name and no verb, as a **chip**, a **list option** or **toggles**. The verb goes in the heading or question around them. Toggles are a strip of small buttons for a value that may be unset, at most one of them on: pressing one sets it, and pressing the one that is on clears it. A label too short to say what it sets, such as "4h", has its full name, "EOL 4h", for assistive technology and as its tooltip. ([Spec: edit every wormhole property from the System panel](https://github.com/arrglarks/polarized/issues/585))
 32. **Unavailable actions:** hide an action that doesn't apply in the current state. Disable one that applies but is blocked for now, and give the reason in text tied to it, not just a `title`.
 
 ### Reaching a connection
