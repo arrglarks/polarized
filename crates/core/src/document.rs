@@ -173,6 +173,24 @@ pub struct ReportWritten {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConnectionFields(BTreeMap<&'static str, ScalarValue>);
 
+/// A report that can be cleared: a field of a connection, and of a
+/// signature, whose copy goes with it.
+#[derive(Clone, Copy)]
+enum ReportField {
+    Eol,
+    Mass,
+}
+
+impl fmt::Display for ReportField {
+    /// The field's name in the document.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Eol => "eol",
+            Self::Mass => "mass",
+        })
+    }
+}
+
 /// The fields adding a removed connection again clears, so it is a new hole
 /// (ADR 0011), besides its mark. It also overwrites `first_seen`.
 ///
@@ -940,7 +958,7 @@ impl MapDocument {
     /// hidden is a new sighting, and keeps its own report. A claim made
     /// concurrently with the clear may keep its signature's copy.
     pub fn clear_eol(&mut self, id: ConnectionId) -> Result<(), EditError> {
-        self.clear_report(id, "eol")
+        self.clear_report(id, ReportField::Eol)
     }
 
     /// Records that this member saw the connection's mass at `mass` at `at`.
@@ -962,7 +980,7 @@ impl MapDocument {
     /// merged hole, on a removed twin, and on the copy a claimed signature
     /// keeps. A report made concurrently survives the clear.
     pub fn clear_mass(&mut self, id: ConnectionId) -> Result<(), EditError> {
-        self.clear_report(id, "mass")
+        self.clear_report(id, ReportField::Mass)
     }
 
     /// Marks the connection collapsed, as seen by this member at `at`.
@@ -1610,8 +1628,8 @@ impl MapDocument {
                     .filter(|c| holds_claim(&now, c, &key))
             };
             for (field, cleared) in [
-                ("eol", claimants().any(|c| c.eol.is_none())),
-                ("mass", claimants().any(|c| c.mass.is_none())),
+                (ReportField::Eol, claimants().any(|c| c.eol.is_none())),
+                (ReportField::Mass, claimants().any(|c| c.mass.is_none())),
             ] {
                 if cleared {
                     let copy = format!("{}/{field}", signature_entity(&key));
@@ -1849,7 +1867,7 @@ impl MapDocument {
     /// A claimed signature's report is shown on its connection, so it is
     /// refused with [`EditError::AlreadyClaimed`]: clear it there.
     pub fn clear_signature_eol(&mut self, key: &SignatureKey) -> Result<(), EditError> {
-        self.clear_signature_report(key, "eol")
+        self.clear_signature_report(key, ReportField::Eol)
     }
 
     /// Records that this member saw the mass of signature `key`'s wormhole
@@ -1872,7 +1890,7 @@ impl MapDocument {
     /// signature's is refused with [`EditError::AlreadyClaimed`]: clear it
     /// on its connection with [`MapDocument::clear_mass`].
     pub fn clear_signature_mass(&mut self, key: &SignatureKey) -> Result<(), EditError> {
-        self.clear_signature_report(key, "mass")
+        self.clear_signature_report(key, ReportField::Mass)
     }
 
     /// Names `target` as the system wormhole signature `key` leads to ("Leads
@@ -2907,9 +2925,9 @@ impl MapDocument {
         Ok(())
     }
 
-    /// Clears the report in `field` ("eol" or "mass") of connection `id`:
-    /// see [`MapDocument::clear_eol`].
-    fn clear_report(&mut self, id: ConnectionId, field: &str) -> Result<(), EditError> {
+    /// Clears the report in `field` of connection `id`: see
+    /// [`MapDocument::clear_eol`].
+    fn clear_report(&mut self, id: ConnectionId, field: ReportField) -> Result<(), EditError> {
         let connections = self.require_connection(id)?;
         let signatures = self.collection(SIGNATURES)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
@@ -2937,9 +2955,13 @@ impl MapDocument {
         Ok(())
     }
 
-    /// Clears the report in `field` ("eol" or "mass") of signature `key`:
-    /// see [`MapDocument::clear_signature_eol`].
-    fn clear_signature_report(&mut self, key: &SignatureKey, field: &str) -> Result<(), EditError> {
+    /// Clears the report in `field` of signature `key`: see
+    /// [`MapDocument::clear_signature_eol`].
+    fn clear_signature_report(
+        &mut self,
+        key: &SignatureKey,
+        field: ReportField,
+    ) -> Result<(), EditError> {
         let signatures = self.require_signature(key)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
         if let Some(c) = state
