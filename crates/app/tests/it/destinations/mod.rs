@@ -7,6 +7,7 @@ mod ageing;
 mod gated;
 mod homes;
 mod picked;
+mod private;
 mod pushes;
 mod settings;
 mod start;
@@ -23,19 +24,21 @@ use polarized_app::topic::{
 };
 use polarized_app::{Network, OpenOptions, Shell, TorStatus};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
-use polarized_runtime::MemoryNetwork;
+use polarized_runtime::{MemoryNetwork, Transport};
 use tokio::sync::watch;
 
 const JITA: u32 = 30_000_142;
-/// Next to Jita, as is Maurasi. All three are in high-sec.
+/// Next to Jita, as are Maurasi and New Caldari. All four are in high-sec.
 const PERIMETER: u32 = 30_000_144;
 const MAURASI: u32 = 30_000_140;
 /// A C2 and a C1, which no stargate leads to.
 const J123555: u32 = 31_000_709;
 const J105443: u32 = 31_000_007;
-/// Two more in J-space.
+/// Three more in J-space.
 const J111613: u32 = 31_002_318;
 const J150625: u32 = 31_001_827;
+const J214534: u32 = 31_000_100;
+const NEW_CALDARI: u32 = 30_000_145;
 /// 11 jumps from Jita by gate.
 const AMARR: u32 = 30_002_187;
 
@@ -74,10 +77,26 @@ impl World {
     /// Installation `name`, opened again if it has been shut down, which
     /// combines pushes over `window`.
     async fn open_with_window(&self, name: &str, window: Duration) -> Shell<Recorder> {
+        self.open_on(name, self.network.transport(), window).await
+    }
+
+    /// Installation `name` as [`open`](Self::open) gives it, on this
+    /// `transport` of the network's.
+    async fn open_through(&self, name: &str, transport: impl Transport) -> Shell<Recorder> {
+        self.open_on(name, transport, Duration::from_millis(1))
+            .await
+    }
+
+    async fn open_on(
+        &self,
+        name: &str,
+        transport: impl Transport,
+        window: Duration,
+    ) -> Shell<Recorder> {
         let (_, tor) = watch::channel(TorStatus::Ready);
         let options = OpenOptions {
             network: Network {
-                transport: Arc::new(self.network.transport()),
+                transport: Arc::new(transport),
                 tor,
             },
             combine_window: window,
@@ -126,7 +145,8 @@ async fn map(shell: &Shell<Recorder>, name: &str, homes: &[u32]) -> UiMapId {
         shell.add_home(map.clone(), home).await.unwrap();
     }
     pushed(shell, "the homes", |d| {
-        d.map_id.as_ref() == Some(&map) && d.list.len() == homes.len()
+        let listed = d.list.iter().filter(|line| line.home).count();
+        d.map_id.as_ref() == Some(&map) && listed == homes.len()
     })
     .await;
     map

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Destination, Destinations, RouteCounts, RouteStart } from "./bindings";
-import { destinationsOf, lineParts, lineText, startText } from "./destinations";
+import {
+  destinationsOf,
+  isPrivateDestination,
+  lineParts,
+  lineText,
+  privateToggleText,
+  startText,
+} from "./destinations";
 
 const JITA = 30000142;
 
@@ -148,6 +155,24 @@ describe("a line", () => {
       note: null,
     });
     expect(lineText(destination({ label: "Staging" }), noStart)).toBe("Amarr Staging");
+  });
+});
+
+describe("a private destination", () => {
+  it("is made and removed with an icon that says which", () => {
+    expect(privateToggleText(destination({}))).toBe("Make Amarr a private destination");
+    expect(privateToggleText(destination({ private: true }))).toBe(
+      "Remove private destination Amarr",
+    );
+  });
+
+  it("is told from one that is only a home, and from one that isn't listed", () => {
+    const home = destination({ system_id: JITA });
+    const list = [home, destination({ private: true })];
+    expect(isPrivateDestination(topic({ list }), 30002187)).toBe(true);
+    expect(isPrivateDestination(topic({ list }), JITA)).toBe(false);
+    expect(isPrivateDestination(topic(), JITA)).toBe(false);
+    expect(isPrivateDestination(null, JITA)).toBe(false);
   });
 });
 

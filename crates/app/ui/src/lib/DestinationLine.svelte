@@ -3,24 +3,40 @@
   // way, and why it is on the list. What a pointer shows as colours and
   // short counts is read out in words. Pressing it picks it, or ends its
   // pick (B1).
-  import type { Destination, Destinations } from "./bindings";
+  import { commands, type Destination, type Destinations } from "./bindings";
   import ClassTag from "./ClassTag.svelte";
   import { classColour } from "./classColour";
-  import { lineParts, lineText } from "./destinations";
+  import { lineParts, lineText, privateToggleText } from "./destinations";
+  import { reportingRun } from "./sidePanel";
 
   let {
     destination,
     destinations,
     picked,
     onPress,
+    onError,
   }: {
     destination: Destination;
     destinations: Destinations;
     /** Whether its route is shown. */
     picked: boolean;
     onPress: () => void;
+    onError: (e: unknown) => void;
   } = $props();
   const parts = $derived(lineParts(destination, destinations));
+  const privateToggle = $derived(privateToggleText(destination));
+  const run = reportingRun((e) => onError(e));
+
+  /** Puts it on this installation's own list or takes it off. If the line
+   * goes with that, Rust offers an undo. */
+  function togglePrivate() {
+    const { system_id, private: isPrivate } = destination;
+    void run(() =>
+      isPrivate
+        ? commands.removePrivateDestination(system_id, true)
+        : commands.addPrivateDestination(system_id),
+    );
+  }
 </script>
 
 <li data-system={destination.system_id} class:picked>
@@ -59,6 +75,19 @@
        not what these do. -->
   <div class="sorts">
     {#if destination.home}<span role="img" aria-label="Home" title="Home">⌂</span>{/if}
+    <button
+      class="icon private"
+      class:on={destination.private}
+      aria-label={privateToggle}
+      title={privateToggle}
+      onclick={togglePrivate}
+    >
+      <!-- Lucide's user: filled while it is on the list. -->
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+        <circle cx="12" cy="7" r="4" />
+      </svg>
+    </button>
   </div>
 </li>
 
@@ -66,7 +95,7 @@
   li {
     display: flex;
     align-items: center;
-    padding-right: 0.6rem;
+    padding-right: 0.4rem;
   }
 
   li:hover {
@@ -82,7 +111,7 @@
     position: relative;
     flex: 1;
     min-width: 0;
-    padding: 0.15rem 0.4rem 0.15rem 0.6rem;
+    padding: 0.15rem 0.4rem 0.15rem var(--side);
     border: none;
     background: none;
     text-align: left;
@@ -145,9 +174,34 @@
 
   .sorts {
     display: flex;
+    align-items: center;
     gap: 0.15rem;
     color: var(--muted);
     line-height: 1;
+  }
+
+  .sorts button {
+    padding: 0.2rem;
+    color: inherit;
+  }
+
+  .sorts button.on {
+    color: var(--accent);
+  }
+
+  svg {
+    display: block;
+    width: 0.95rem;
+    height: 0.95rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .on svg {
+    fill: currentColor;
   }
 
   .visually-hidden {

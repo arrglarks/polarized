@@ -1,9 +1,11 @@
 import {
+  fallbackTarget,
   focusIfLost,
   FocusFallback,
   heldControl,
   type Focusable,
   type Leaving,
+  type Places,
 } from "./focusFallback";
 
 /**
@@ -51,5 +53,46 @@ export function keepFocusAfter(
     changed();
     if (held instanceof Element && !held.isConnected) focusIfLost(next());
     held = null;
+  });
+}
+
+/**
+ * Keeps focus in a list whose lines go and change places by themselves. If
+ * it was on a control in a line that goes, it moves to the `control` of the
+ * next line, of the previous one, or else to the `heading` (ADR 0016 rule
+ * 21); in a line that only moved, it stays. `control` also gets what had
+ * focus, or was pressed, in the line that goes. `changed` reads the state the
+ * lines are drawn from. Call it while a component is set up.
+ */
+export function keepFocusInList(
+  changed: () => unknown,
+  list: () => Element | null | undefined,
+  control: (line: Element, held: Element) => Focusable | null,
+  heading: () => Focusable | null | undefined,
+) {
+  let left: { line: Element; focused: Element | null; places: Places } | null = null;
+  // Before the DOM changes: the line is still there, with its focus.
+  $effect.pre(() => {
+    changed();
+    left = null;
+    const from = list();
+    // Not always an `HTMLElement`: a press can land on an icon's drawing.
+    const held = from ? heldControl(from) : null;
+    if (!(held instanceof Element)) return;
+    const line = held.closest("li");
+    if (!line) return;
+    const of = (other: Element | null) => (other ? control(other, held) : null);
+    const [next, previous] = [of(line.nextElementSibling), of(line.previousElementSibling)];
+    const focused = held === document.activeElement ? document.activeElement : null;
+    left = { line, focused, places: { next, previous, container: heading() } };
+  });
+  $effect(() => {
+    changed();
+    if (!left) return;
+    const { line, focused, places } = left;
+    left = null;
+    if (!line.isConnected) focusIfLost(fallbackTarget(places));
+    // A browser drops focus from an element that is moved.
+    else if (focused instanceof HTMLElement) focusIfLost(focused);
   });
 }

@@ -8,6 +8,7 @@ import {
   BOX,
   RIBBON,
   destinationLine,
+  privateIcon,
   square,
   waitForDestinations,
   waitForLineFocus,
@@ -29,6 +30,7 @@ import {
   offCentre,
   overlap,
   pickSetting,
+  pressesLikeMacWebKit,
   restoringSettings,
   setTextSize,
   waitForCard,
@@ -40,6 +42,8 @@ import {
 const JITA = 30000142;
 const PERIMETER = 30000144;
 const AMARR = 30002187;
+const DODIXIE = 30002659;
+const HEK = 30002053;
 const J214534 = 31000100;
 
 const MAIN = {
@@ -218,6 +222,54 @@ appTest("the ribbon works by keyboard alone, and says when there is no route", "
   await (await destinationLine(browser, J214534)).click();
   await waitForRibbon(browser, { says: "Jita → J214534: no route", link: null, systems: 0 });
   await app.shot("no-route");
+});
+
+appTest("a picked line that goes takes the ribbon with it, and focus to the next line", "route-ribbon-focus", async (app, browser) => {
+  // With no home the list can become empty.
+  await createMap(browser, "Focus");
+  await pressesLikeMacWebKit(browser);
+  for (const system of [AMARR, DODIXIE, HEK]) {
+    await invoke(browser, "add_private_destination", { system });
+  }
+  const SELECT = "Select a system to see routes.";
+  await waitForDestinations(browser, SELECT, "Amarr", "Dodixie", "Hek");
+  const pick = async (system, name) => {
+    await (await destinationLine(browser, system)).click();
+    await waitForRibbon(browser, { says: `${name}: ${SELECT}`, link: null, systems: 0 });
+    await waitForLineFocus(browser, system);
+  };
+
+  // Esc in the search closes that, not the ribbon.
+  await pick(DODIXIE, "Dodixie");
+  const add = 'button[aria-label="Add a private destination"]';
+  await (await browser.$(`${BOX} ${add}`)).click();
+  const search = await browser.$(`${BOX} input`);
+  await search.waitForExist();
+  await browser.waitUntil(() => search.isFocused(), { timeoutMsg: "the search never had focus" });
+  await browser.keys("Escape");
+  await search.waitForExist({ reverse: true });
+  await waitForRibbon(browser, { says: `Dodixie: ${SELECT}`, link: null, systems: 0 });
+
+  // By itself, while its line has focus.
+  await (await destinationLine(browser, DODIXIE)).click();
+  await waitForRibbon(browser, null);
+  await pick(DODIXIE, "Dodixie");
+  await invoke(browser, "remove_private_destination", { system: DODIXIE, offerUndo: false });
+  await waitForDestinations(browser, SELECT, "Amarr", "Hek");
+  await waitForRibbon(browser, null);
+  await waitForLineFocus(browser, HEK);
+
+  // With its icon, by mouse, which on a Mac puts focus nowhere.
+  await pick(HEK, "Hek");
+  await (await privateIcon(browser, HEK)).click();
+  await waitForDestinations(browser, SELECT, "Amarr");
+  await waitForRibbon(browser, null);
+  await waitForFocus(browser, "Remove private destination Amarr");
+  await pick(AMARR, "Amarr");
+  await (await privateIcon(browser, AMARR)).click();
+  await waitForDestinations(browser, SELECT);
+  await waitForRibbon(browser, null);
+  await waitForFocus(browser, "Destinations");
 });
 
 appTest("the ribbon has room beside the box or below it", "route-ribbon-room", async (app, browser) => {

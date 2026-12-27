@@ -4,15 +4,18 @@
   // part of the main view, so Esc doesn't close it (B8). Its place over the
   // map is MapView's to give; a list too long for that scrolls, and the rest
   // of the box stays.
+  import { tick } from "svelte";
   import { commands, type Destinations } from "./bindings";
   import DestinationLine from "./DestinationLine.svelte";
   import { startText } from "./destinations";
-  import { FocusFallback, firstOf } from "./focusFallback";
+  import { firstOf } from "./focusFallback";
+  import { keepFocusAfter, keepFocusInList } from "./leavingControl.svelte";
   import type { PickedRoute } from "./pickedRoute.svelte";
   import { pressesInOrder } from "./pressSteps";
   import RouteRibbon from "./RouteRibbon.svelte";
   import { nextPreference, preferenceText, PREFERENCE } from "./routeSettings";
-  import { closesOnEsc } from "./sidePanel";
+  import { closesOnEsc, reportingRun } from "./sidePanel";
+  import SystemSearch from "./SystemSearch.svelte";
 
   let {
     destinations,
@@ -53,53 +56,59 @@
   const picked = $derived(route.line);
 
   let root = $state<HTMLElement>();
+  let list = $state<HTMLElement>();
   let heading = $state<HTMLElement>();
-
-  function lineOf(system: number | string | undefined): HTMLElement | null {
-    return root?.querySelector<HTMLElement>(`li[data-system="${system}"] > .line`) ?? null;
-  }
+  const inRibbon = (selector: string) => root?.querySelector<HTMLElement>(`.ribbon ${selector}`);
 
   /** Closes the ribbon, with focus on its line (B8). */
   function closeRibbon() {
-    firstOf(() => lineOf(picked?.system_id), () => heading).focus();
+    const line = list?.querySelector<HTMLElement>(`li[data-system="${picked?.system_id}"] > .line`);
+    firstOf(() => line, () => heading).focus();
     void route.close();
   }
 
   const closeRoute = closesOnEsc(() => void route.close());
 
-  // Lines and squares also go or change places by themselves. If focus was
-  // in one that goes, it moves on (ADR 0016 rule 21); in one that only
-  // moved, it stays.
-  const fallback = new FocusFallback();
-  let focused: HTMLElement | null = null;
-  $effect.pre(() => {
-    void destinations;
-    void route.shown;
-    const active = document.activeElement;
-    focused = active instanceof HTMLElement && root?.contains(active) ? active : null;
-    if (!focused) return;
-    const line = focused.closest<HTMLElement>("li[data-system]");
-    const beside = (li: Element | null | undefined) =>
-      lineOf((li as HTMLElement | null | undefined)?.dataset.system);
-    // From the ribbon to its ×, or if it goes too, to its line.
-    const system = picked?.system_id;
-    fallback.leaving(focused, {
-      next: beside(line?.nextElementSibling),
-      previous: beside(line?.previousElementSibling),
-      container: firstOf(
-        () => (line ? null : root?.querySelector<HTMLElement>(".ribbon button.icon")),
-        () => lineOf(system),
-        () => heading,
-      ),
-    });
-  });
-  $effect(() => {
-    void destinations;
-    void route.shown;
-    fallback.settle();
-    fallback.cancel();
-    if (focused?.isConnected && document.activeElement === document.body) focused.focus();
-  });
+  const run = reportingRun((e) => onError(e));
+
+  // "+" opens a search that adds a private destination (L8). It stays open
+  // after a pick, for the next one.
+  const ADD = "Add a private destination";
+  let adding = $state(false);
+  let addButton: HTMLButtonElement;
+  let search = $state<HTMLElement>();
+
+  async function toggleAdding() {
+    if (adding) return stopAdding();
+    adding = true;
+    await tick();
+    search?.querySelector("input")?.focus();
+  }
+
+  function stopAdding() {
+    // First, so that focus isn't in the search as it goes.
+    addButton.focus();
+    adding = false;
+  }
+
+  const searchKeydown = closesOnEsc(stopAdding);
+
+  // To the same control of another line. Every line has a private icon, and
+  // pressing it changes nothing for anyone else.
+  keepFocusInList(
+    () => destinations.list,
+    () => list,
+    (line, held) =>
+      line.querySelector<HTMLElement>(held.closest(".line") ? ".line" : "button.private"),
+    () => heading,
+  );
+
+  // What goes from the ribbon leaves focus to its ×, or if the ribbon goes
+  // too, to the heading.
+  const ribbonChanged = () => [destinations, route.shown];
+  const ribbonOrHeading = firstOf(() => inRibbon("button.icon"), () => heading);
+  keepFocusInList(ribbonChanged, () => inRibbon("ol"), () => null, () => ribbonOrHeading);
+  keepFocusAfter(ribbonChanged, () => root?.querySelector(".ribbon"), () => ribbonOrHeading);
 </script>
 
 <div class="beside" class:with-route={picked !== null} bind:this={root}>
@@ -111,6 +120,7 @@
       onkeydown={picked ? closeRoute : undefined}
     >
       <header>
+        <!-- Focus lands here from code, when the last line goes (B8). -->
         <h2 id="destinations-heading" tabindex="-1" bind:this={heading}>Destinations</h2>
         <button
           class="link"
@@ -118,15 +128,31 @@
           title="Switch between shorter, safer and less secure routes"
           onclick={pressPreference}>{preference}</button
         >
+        <button
+          class="icon"
+          aria-label={ADD}
+          title={ADD}
+          aria-expanded={adding}
+          onclick={toggleAdding}
+          bind:this={addButton}>+</button
+        >
       </header>
+      {#if adding}
+        <!-- Esc that the search has no more use for closes it. -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="add" onkeydown={searchKeydown} bind:this={search}>
+          <SystemSearch label={ADD} onPick={(hit) => run(() => commands.addPrivateDestination(hit.id))} />
+        </div>
+      {/if}
       {#if start !== null}<p>{start}</p>{/if}
-      <ul>
+      <ul bind:this={list}>
         {#each destinations.list as destination (destination.system_id)}
           <DestinationLine
             {destination}
             {destinations}
             picked={destination.system_id === picked?.system_id}
             onPress={() => route.press(destination.system_id)}
+            {onError}
           />
         {/each}
       </ul>
@@ -206,6 +232,8 @@
     border-radius: 6px;
     background: var(--surface);
     font-size: 0.867rem;
+    /* No more than at 100%, so that large text has the width. */
+    --side: min(0.6rem, 9px);
   }
 
   header {
@@ -213,8 +241,13 @@
     /* Only in a box narrowed by large text. */
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 0 0.6rem;
-    padding: 0.35rem 0.6rem;
+    padding: 0.35rem var(--side);
+  }
+
+  header .icon {
+    padding-inline: min(0.4rem, 6px);
   }
 
   h2 {
@@ -223,9 +256,13 @@
     font-size: inherit;
   }
 
+  .add {
+    padding: 0 var(--side) 0.4rem;
+  }
+
   p {
     margin: 0;
-    padding: 0 0.6rem 0.4rem;
+    padding: 0 var(--side) 0.4rem;
     color: var(--muted);
     overflow-wrap: break-word;
   }

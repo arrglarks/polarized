@@ -169,6 +169,17 @@ export const commands = {
 	 */
 	pickDestination: (system: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("pick_destination", { system }, options),
 	/**
+	 *  Puts `system` on this installation's own Destinations list, which every
+	 *  map shows and no peer sees. Refused past 100.
+	 */
+	addPrivateDestination: (system: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_private_destination", { system }, options),
+	/**
+	 *  Takes `system` off this installation's own Destinations list. With
+	 *  `offer_undo`, the removal gets the undo toast if the system's line leaves
+	 *  the list with it.
+	 */
+	removePrivateDestination: (system: number, offerUndo: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_private_destination", { system, offerUndo }, options),
+	/**
 	 *  Takes away the kill warning about `system`: its notice stays away until
 	 *  the system would alert again (spec #382 §8.5).
 	 */
@@ -2647,7 +2658,13 @@ export type UndoAction =
  *  Collapsed, seen in game (#336), on `connection`, by its ends' names
  *  ("Jita → J123456"): "Marked Jita → J123456 collapsed".
  */
-{ kind: "MarkedCollapsed"; connection: string };
+{ kind: "MarkedCollapsed"; connection: string } | 
+/**
+ *  The system named `system` was taken off this installation's own
+ *  destinations, and its line went with it (#619): "Removed private
+ *  destination Jita".
+ */
+{ kind: "RemovedPrivateDestination"; system: string };
 
 /**
  *  An unknown system: the far side of an unclaimed wormhole signature,
