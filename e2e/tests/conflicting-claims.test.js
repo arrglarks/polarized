@@ -28,6 +28,7 @@ import {
   waitForConnection,
   waitForGhosts,
   waitForLeadsTo,
+  waitForMarks,
   waitForNotice,
   waitForSwitcher,
   waitForSyncedCard,
@@ -179,6 +180,7 @@ sharedTest("a conflict with no founding claim is resolved at once, and undone", 
   // Once they sync, the row shows the conflict.
   await selectJita(ba);
   await waitForLeadsTo(ba, "ABC-123", CONFLICT, 90000);
+  await waitForMarks(ba, "ABC-123", { warned: "Conflict: leads to J214534 or J120335?" });
   await a.shot("conflict");
 
   const toast = await ba.$(".toast");

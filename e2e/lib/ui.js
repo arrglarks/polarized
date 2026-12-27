@@ -465,6 +465,42 @@ export function focusOn(browser, element) {
   return browser.execute((el) => el.focus(), element);
 }
 
+/** Picks a kind in a wormhole's opened row, by keyboard so that focus is in
+ * the row. */
+export async function pickKind(browser, sig, kind) {
+  const row = await openWormhole(browser, sig);
+  await focusOn(browser, await row.$(".kind-toggle"));
+  await browser.keys("Enter");
+  const option = await row.$(`.//*[@role="menu"]//button[normalize-space(.)="${kind}"]`);
+  await option.waitForDisplayed();
+  await focusOn(browser, option);
+  await browser.keys("Enter");
+}
+
+/**
+ * Waits until a wormhole's closed line marks exactly this: `warned`, the
+ * reason of its ⚠, and `missing`, what its dot names; `null` for no mark.
+ * Each is the mark's tooltip, and in the line's accessible description.
+ */
+export async function waitForMarks(browser, sig, { warned = null, missing = null }) {
+  const want = JSON.stringify([warned, missing, [warned, missing].filter(Boolean).join(" ")]);
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = JSON.stringify(
+        await browser.execute((line) => {
+          const title = (selector) => line.querySelector(selector)?.getAttribute("title") ?? null;
+          const described = document.getElementById(line.getAttribute("aria-describedby"))?.textContent ?? "";
+          return [title(".warn-mark"), title(".dot"), described];
+        }, await wormholeButton(browser, sig)),
+      );
+      return last === want;
+    },
+    () => `${sig}'s line never was marked ${want}; last: ${last}`,
+  );
+}
+
 /** Names the system a wormhole leads to from its row's "Leads to". */
 export async function leadToFromRow(browser, sig, system) {
   const row = await openLeadsTo(browser, sig);

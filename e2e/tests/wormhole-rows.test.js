@@ -17,6 +17,7 @@ import {
   leadToFromRow,
   openLeadsTo,
   openWormhole,
+  pickKind,
   pressesLikeMacWebKit,
   resetPanelWidth,
   restoringSettings,
@@ -29,6 +30,7 @@ import {
   waitForGhosts,
   waitForLeadsTo,
   waitForLine,
+  waitForMarks,
   waitForNotice,
   waitForPanel,
   waitForText,
@@ -399,19 +401,8 @@ appTest("a wormhole's row goes with its wormhole, and only then", "wormhole-row-
   await leadToFromRow(browser, "ABC-123", "J214534");
   await waitForLeadsTo(browser, "ABC-123", "J214534");
 
-  /** Picks `kind` in the opened row, by keyboard so focus is in it. */
-  async function pickKind(sig, kind) {
-    const row = await openWormhole(browser, sig);
-    await focusOn(browser, await row.$(".kind-toggle"));
-    await browser.keys("Enter");
-    const option = await row.$(`.//*[@role="menu"]//button[normalize-space(.)="${kind}"]`);
-    await option.waitForDisplayed();
-    await focusOn(browser, option);
-    await browser.keys("Enter");
-  }
-
   // Claimed, it stays under Wormholes whatever its kind, and nowhere else.
-  await pickKind("ABC-123", "Gas");
+  await pickKind(browser, "ABC-123", "Gas");
   await waitForFocus(browser, "Kind of ABC-123: Gas");
   await waitForSections(browser, ["Wormholes (3)", "ABC-123", "GHI-789", "JKL-012"]);
   await waitForOpen(browser, "ABC-123");
@@ -524,7 +515,7 @@ appTest("a wormhole's line says its state, and an open row lets the panel go", "
 
 appTest("in a narrow panel a wormhole takes two lines, and only its system is cut off", "wormhole-row-narrow", async (app, browser) => {
   await restoringSettings(app, async () => {
-    await startWith(browser, "Narrow", wormholeScan("ABC-123"));
+    await startWith(browser, "Narrow", wormholeScan("ABC-123", "GHI-789"));
     await leadToFromRow(browser, "ABC-123", "J214534");
     await waitForLeadsTo(browser, "ABC-123", "J214534");
     const connection = connectionId(JITA, J214534, { system: JITA, sig: "ABC-123" });
@@ -532,6 +523,9 @@ appTest("in a narrow panel a wormhole takes two lines, and only its system is cu
     await invoke(browser, "report_eol", { connection, stage: "Eol4h" });
     await invoke(browser, "report_mass", { connection, mass: "Reduced" });
     await waitForLine(browser, "ABC-123", /<50%$/);
+    // Its ⚠ takes room too.
+    await pickKind(browser, "ABC-123", "Gas");
+    await waitForMarks(browser, "ABC-123", { warned: "Its kind is Gas, but it leads to J214534." });
     await browser.execute(() => {
       const edge = document.querySelector("[role=separator][aria-label='Resize panel']");
       for (let i = 0; i < 40; i++) edge.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
@@ -548,15 +542,16 @@ appTest("in a narrow panel a wormhole takes two lines, and only its system is cu
             at(".state").top >= at("strong").bottom - 1 &&
             at(".state").bottom <= at("strong").bottom + 2 * at("strong").height,
           besideType: Math.abs(at(".type").top - at("strong").top) < 10,
+          dotAfterType: at(".dot").left >= at(".type").right && at(".dot").bottom <= at("strong").bottom,
           inside: [...line.children].every((e) => e.getBoundingClientRect().right <= line.getBoundingClientRect().right + 1),
           cut: cut.map((e) => e.className.split(" ")[0]).filter((c) => c !== "name"),
         };
       }, wormholeLine);
     const wormholeLine = await wormholeButton(browser, "ABC-123");
     await browser.waitUntil(async () => (await measure()).panel === 240, { timeoutMsg: "the panel never was at its narrowest" });
-    assert.deepEqual(await measure(), { panel: 240, twoLines: true, besideType: true, inside: true, cut: [] });
+    assert.deepEqual(await measure(), { panel: 240, twoLines: true, besideType: true, dotAfterType: true, inside: true, cut: [] });
     await browser.execute((line) => line.scrollIntoView(), wormholeLine);
-    await browser.pause(300); // The screenshot shows what is painted.
+    await browser.pause(500); // The screenshot shows what is painted.
     await app.shot("two-lines");
     await setTextSize(browser, 100);
     await resetPanelWidth(browser);

@@ -104,12 +104,16 @@
       onClear={() => run(clearClass)}
     />
   {/if}
-  {#if side === "the far side" && end?.conflict && end.sig_id !== null}
+  {#if end?.conflict && end.sig_id !== null}
     <p class="conflict" role="alert">
       ⚠ {claimedTooText(end.sig_id)}
-      <button type="button" class="link" onclick={() => onSelectSystem(end.system)}>
-        Fix it on its row in {systemName}
-      </button>
+      <!-- On this side the row says so itself, unless the signature has gone
+           from the system: then there is no row to fix it on. -->
+      {#if side === "the far side"}
+        <button type="button" class="link" onclick={() => onSelectSystem(end.system)}>
+          Fix it on its row in {systemName}
+        </button>
+      {/if}
     </p>
   {/if}
   {#if side === "this side" && end?.details}

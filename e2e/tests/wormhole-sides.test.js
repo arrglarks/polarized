@@ -26,6 +26,7 @@ import {
   waitForFocus,
   waitForLeadsTo,
   waitForLine,
+  waitForMarks,
   waitForPanel,
   waitForText,
   waitUntil,
@@ -119,8 +120,8 @@ async function waitForWarnings(browser, ...want) {
 }
 
 /** Pushes the map's view with the system `selected`, as Rust does when your
- * character jumps, and the one connection's end elsewhere claiming
- * `farSignature`, if given, which another connection claims too. */
+ * character jumps. With `farSignature`, the one connection's end elsewhere
+ * claims that, and another connection claims it and the signature here too. */
 function pushView(browser, selected, farSignature = null) {
   return browser.execute(
     async (selected, farSignature) => {
@@ -129,8 +130,10 @@ function pushView(browser, selected, farSignature = null) {
       map.selected = selected;
       if (farSignature !== null) {
         const [line] = map.connections;
-        const far = [line.a_wormhole, line.b_wormhole].find((w) => w.system !== selected);
-        Object.assign(far, { sig_id: farSignature, conflict: true });
+        for (const end of [line.a_wormhole, line.b_wormhole]) {
+          end.conflict = true;
+          if (end.system !== selected) end.sig_id = farSignature;
+        }
       }
       await invoke("plugin:event|emit", { event: "active-map-view", payload: { map } });
     },
@@ -257,19 +260,24 @@ appTest("a wormhole's row warns on the side a warning is about", "wormhole-sides
   await invoke(browser, "set_signature_class", { systemId: JITA, sigId: "ABC-123", targetClass: "C5" });
   await openWormhole(browser, "ABC-123");
   const connection = await connect(browser);
-  const near = "Class was set to C5 by hand, but it is C2. Clear C5";
+  // Under its field with a Clear, and on the closed row.
+  const overridden = "Class was set to C5 by hand, but it is C2.";
+  const near = `${overridden} Clear C5`;
   await waitForWarnings(browser, [near], []);
+  await waitForMarks(browser, "ABC-123", { warned: overridden, missing: "Missing: type" });
 
   // No pair of types fits two B274s: said under both fields.
   await invoke(browser, "set_hole_type", { connection, systemId: J164417, holeType: "B274" });
   await setType(browser, NEAR, "B274");
   const none = "No hole type fits what is known.";
   await waitForWarnings(browser, [none, near], [none]);
+  await waitForMarks(browser, "ABC-123", { warned: `${none} ${overridden}` });
   await app.shot("warnings");
   await setType(browser, NEAR, "");
   await waitForWarnings(browser, [near], []);
   await browser.$(await control(browser, "Clear C5")).click();
   await waitForWarnings(browser, [], []);
+  await waitForMarks(browser, "ABC-123", {});
 
   // A hole type being typed holds the panel when your character jumps (rule
   // 6).
@@ -282,12 +290,14 @@ appTest("a wormhole's row warns on the side a warning is about", "wormhole-sides
   await browser.keys("Escape");
   await waitForPanel(browser, "System Amarr");
 
-  // The far signature is another connection's too, as when two members claim
-  // it at once. The link shows its row, in the far system.
+  // The signatures are another connection's too, as when two members claim
+  // them at once. The link shows the far one's row, in the far system.
   await pushView(browser, JITA, "ZZZ-999");
   await waitForPanel(browser, "System Jita");
   await openWormhole(browser, "ABC-123");
-  await waitForWarnings(browser, [], ["ZZZ-999 is claimed by another connection too. Fix it on its row in J164417"]);
+  const twice = (sig) => `${sig} is claimed by another connection too.`;
+  await waitForWarnings(browser, [twice("ABC-123")], [`${twice("ZZZ-999")} Fix it on its row in J164417`]);
+  await waitForMarks(browser, "ABC-123", { warned: `${twice("ABC-123")} ${twice("ZZZ-999")}` });
   await app.shot("far-conflict");
   await focusOn(browser, await control(browser, "Fix it on its row in J164417"));
   await browser.keys("Enter");
