@@ -869,7 +869,8 @@
     bottom: 0;
     left: -3px;
     width: 7px;
-    z-index: 10;
+    /* Over the map and the panel, but under an open menu. */
+    z-index: 9;
     cursor: col-resize;
     touch-action: none;
   }

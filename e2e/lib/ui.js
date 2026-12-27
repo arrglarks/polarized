@@ -852,6 +852,7 @@ const SETTINGS = [
   "textSize",
   "theme",
   "panelSide",
+  "panelWidth",
   "notificationCorner",
   "treeDirection",
   "destinationsOpen",

@@ -11,6 +11,7 @@ import {
   fitView,
   hasClass,
   panel,
+  restoringSettings,
   searchAndPick,
   switchTo,
   viewport,
@@ -120,46 +121,48 @@ appTest("each map keeps the user's pan and zoom", "viewport", async (app, browse
 // The side panel is resizable by dragging its inner edge, and keeps its
 // width from one panel to the next.
 appTest("the side panel can be resized", "panel-resize", async (app, browser) => {
-  await createMap(browser, "Wide");
-  await searchAndPick(browser, "Add a home", "Jita");
-  const home = await waitForCard(browser, JITA);
-  await home.click();
-  const aside = await browser.$("aside[aria-label='System Jita']");
-  await aside.waitForDisplayed();
-  const before = (await aside.getSize()).width;
+  await restoringSettings(app, async () => {
+    await createMap(browser, "Wide");
+    await searchAndPick(browser, "Add a home", "Jita");
+    const home = await waitForCard(browser, JITA);
+    await home.click();
+    const aside = await browser.$("aside[aria-label='System Jita']");
+    await aside.waitForDisplayed();
+    const before = (await aside.getSize()).width;
 
-  const edge = await browser.$("[role='separator'][aria-label='Resize panel']");
-  await edge.dragAndDrop({ x: -150, y: 0 });
-  await browser.pause(300);
-  const after = (await aside.getSize()).width;
-  assert.ok(Math.abs(after - (before + 150)) <= 8, `dragged ${before} -> ${after}`);
-  await app.shot("wider");
+    const edge = await browser.$("[role='separator'][aria-label='Resize panel']");
+    await edge.dragAndDrop({ x: -150, y: 0 });
+    await browser.pause(300);
+    const after = (await aside.getSize()).width;
+    assert.ok(Math.abs(after - (before + 150)) <= 8, `dragged ${before} -> ${after}`);
+    await app.shot("wider");
 
-  // Closing and reopening the panel keeps the width.
-  await (await aside.$("button[aria-label='Close']")).click();
-  await aside.waitForDisplayed({ reverse: true });
-  await home.click();
-  const again = await browser.$("aside[aria-label='System Jita']");
-  await again.waitForDisplayed();
-  assert.ok(Math.abs((await again.getSize()).width - after) <= 1, "the width is kept");
+    // Closing and reopening the panel keeps the width.
+    await (await aside.$("button[aria-label='Close']")).click();
+    await aside.waitForDisplayed({ reverse: true });
+    await home.click();
+    const again = await browser.$("aside[aria-label='System Jita']");
+    await again.waitForDisplayed();
+    assert.ok(Math.abs((await again.getSize()).width - after) <= 1, "the width is kept");
 
-  // Esc during a drag puts the old width back.
-  const newEdge = await browser.$("[role='separator'][aria-label='Resize panel']");
-  await browser
-    .action("pointer")
-    .move({ origin: newEdge })
-    .down()
-    .move({ origin: "pointer", x: -120, y: 0 })
-    .perform(true);
-  await browser.pause(200);
-  assert.ok((await again.getSize()).width > after + 60, "the drag widens the panel");
-  await browser.keys("Escape");
-  await browser.action("pointer").up().perform();
-  await browser.pause(300);
-  assert.ok(
-    Math.abs((await again.getSize()).width - after) <= 1,
-    "Esc puts the width from before the drag back",
-  );
+    // Esc during a drag puts the old width back.
+    const newEdge = await browser.$("[role='separator'][aria-label='Resize panel']");
+    await browser
+      .action("pointer")
+      .move({ origin: newEdge })
+      .down()
+      .move({ origin: "pointer", x: -120, y: 0 })
+      .perform(true);
+    await browser.pause(200);
+    assert.ok((await again.getSize()).width > after + 60, "the drag widens the panel");
+    await browser.keys("Escape");
+    await browser.action("pointer").up().perform();
+    await browser.pause(300);
+    assert.ok(
+      Math.abs((await again.getSize()).width - after) <= 1,
+      "Esc puts the width from before the drag back",
+    );
+  });
 });
 
 /** The Svelte Flow node ID of the focused element, if it is a card. */

@@ -17,6 +17,7 @@ import {
   fitView,
   gear,
   holdToast,
+  narrowPanel,
   openSettings,
   overlap,
   panel,
@@ -218,6 +219,27 @@ appTest("cards stay put as a panel on either side comes, goes and resizes", "pan
 });
 
 // A jump or a peer's edit can open or close the panel at any moment.
+// The edge can be dragged a few px to either side, over what is under it.
+appTest("an open menu lies over the side panel's edge", "panel-edge", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await createMap(browser, "Edge");
+    await addHome(browser, "Jita", JITA);
+    await (await card(browser, JITA)).click();
+    await waitForPanel(browser, "System Jita");
+    await narrowPanel(browser);
+    await openSettings(browser);
+    const [edge, menu] = await boxes(browser, EDGE, ".settings-panel");
+    assert.ok(menu.left < edge.left && edge.right < menu.right, "the edge isn't behind the menu");
+    const hit = await browser.execute(
+      (x, y) => document.elementFromPoint(x, y).closest(".settings-panel") !== null,
+      (edge.left + edge.right) / 2,
+      (Math.max(edge.top, menu.top) + menu.bottom) / 2,
+    );
+    assert.ok(hit, "a press on the menu gets the panel's edge");
+    await app.shot("menu");
+  });
+});
+
 appTest("a left panel that opens or closes during a pan doesn't move the cards", "panel-pan", async (app, browser) => {
   await restoringSettings(app, async () => {
     await createMap(browser, "Panning");
