@@ -2628,7 +2628,7 @@ export type WormholeLine = {
 	/**
 	 *  The sig IDs a claim can pick for this end, in order: the system's
 	 *  unclaimed Wormhole-group signatures, expired ones included. Never a
-	 *  sig any connection claims, removed ones included.
+	 *  sig a connection claims.
 	 */
 	claimable: string[],
 	/**

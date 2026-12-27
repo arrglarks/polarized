@@ -138,7 +138,7 @@ fn only_visible_claimants_count_and_one_that_comes_back_brings_the_conflict_back
 }
 
 #[test]
-fn a_sig_whose_claimants_are_all_removed_stays_claimed_and_is_not_flagged() {
+fn a_sig_whose_claimants_are_all_removed_is_unknown_and_not_flagged() {
     let mut c = conflict();
     let removal = Removal {
         systems: [T, U, Y].into(),
@@ -150,7 +150,7 @@ fn a_sig_whose_claimants_are_all_removed_stays_claimed_and_is_not_flagged() {
     let state = c.a.state().unwrap();
     assert!(claimants(&state, &c.abc).is_empty());
     assert!(!is_conflicting(&state, &c.abc));
-    assert!(is_claimed(&state, &c.abc), "no unknown system comes back");
+    assert!(!is_claimed(&state, &c.abc), "its unknown system comes back");
 }
 
 #[test]

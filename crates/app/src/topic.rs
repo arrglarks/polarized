@@ -2171,7 +2171,7 @@ pub struct WormholeLine {
     pub details: Option<HoleTypeDetails>,
     /// The sig IDs a claim can pick for this end, in order: the system's
     /// unclaimed Wormhole-group signatures, expired ones included. Never a
-    /// sig any connection claims, removed ones included.
+    /// sig a connection claims.
     pub claimable: Vec<String>,
     /// Whether `sig_id` is a conflicting claim (spec #100 §9): another
     /// visible connection claims it too. The line shows a warning, and the

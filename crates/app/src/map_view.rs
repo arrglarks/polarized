@@ -393,8 +393,7 @@ fn preview(
 }
 
 /// Where signature `sig_id` in `system` leads, if a shown connection's
-/// wormhole in `system` claims it. A hidden connection still claims its
-/// signatures but leads nowhere on the view.
+/// wormhole in `system` claims it.
 fn far_end(
     state: &MapState,
     homes: &[SystemId],
@@ -1324,12 +1323,38 @@ mod tests {
         assert_eq!(leads(&v, B), Some(C.0));
 
         // A removed connection, and one whose far end is removed, lead
-        // nowhere, though they still claim their signatures.
+        // nowhere, and claim nothing (#611).
         doc.mark_connection_removed(id(A, B), T).unwrap();
         doc.mark_system_removed(C, T).unwrap();
         let v = view(&doc, None);
         assert_eq!(leads(&v, A), None);
         assert_eq!(leads(&v, B), None);
+        assert_eq!(unknowns(&v).len(), 2);
+    }
+
+    #[test]
+    fn a_signature_whose_connection_was_removed_can_be_led_somewhere_again() {
+        // C – D, D's DEF-456 claimed for it, then both C – D and D removed
+        // with a character in D (#611).
+        let d = SystemId(31000200);
+        let mut doc = chain();
+        doc.add_system(d, T).unwrap();
+        let cd = doc.add_connection(C, d, T).unwrap();
+        add_sig(&mut doc, d, "DEF-456", SignatureGroup::Wormhole);
+        claim(&mut doc, cd, d, "DEF-456");
+        doc.mark_connection_removed(cd, Timestamp(7_000)).unwrap();
+        doc.mark_system_removed(d, Timestamp(7_000)).unwrap();
+
+        let assert_unknown = |v: &MapView| {
+            let row = &card_of(v, d).signatures[0];
+            assert!(row.unknown && row.can_lead_to);
+            assert_eq!(unknowns(v).len(), 1);
+        };
+        assert_unknown(&view_with(&doc, None, None, &[d]));
+
+        // An edit there restores it, and it has a card of its own.
+        doc.add_system(d, Timestamp(8_000)).unwrap();
+        assert_unknown(&view_with(&doc, None, None, &[d]));
     }
 
     fn add_sig(doc: &mut MapDocument, system: SystemId, sig: &str, group: SignatureGroup) {
@@ -1393,7 +1418,7 @@ mod tests {
     }
 
     #[test]
-    fn claims_by_collapsed_and_removed_connections_count() {
+    fn claims_by_collapsed_connections_count_and_by_removed_ones_dont() {
         let mut doc = chain();
         add_sig(&mut doc, A, "ABC-123", SignatureGroup::Wormhole);
         add_sig(&mut doc, B, "DEF-456", SignatureGroup::Wormhole);
@@ -1403,7 +1428,9 @@ mod tests {
         doc.mark_connection_removed(id(B, C), T).unwrap();
 
         let v = view(&doc, None);
-        assert!(unknowns(&v).is_empty());
+        assert_eq!(unknowns(&v).len(), 1);
+        assert!(!card_of(&v, A).signatures[0].unknown);
+        assert!(card_of(&v, B).signatures[0].unknown);
     }
 
     #[test]
@@ -1991,7 +2018,7 @@ mod tests {
         add_sig(&mut doc, A, "DEF-456", SignatureGroup::Data);
         add_sig(&mut doc, A, "GHI-789", SignatureGroup::Wormhole);
         claim(&mut doc, id(HOME, A), A, "GHI-789");
-        // Claimed by a removed connection: still claimed.
+        // Claimed by a removed connection only: unclaimed (#611).
         add_sig(&mut doc, A, "JKL-012", SignatureGroup::Wormhole);
         doc.add_connection(A, C, T).unwrap();
         claim(&mut doc, id(A, C), A, "JKL-012");
@@ -2000,7 +2027,7 @@ mod tests {
         let v = view(&doc, None);
         let line = lines_between(&v, A, B)[0];
         assert_eq!(line.a, A.0);
-        assert_eq!(line.a_wormhole.claimable, ["ABC-123"]);
+        assert_eq!(line.a_wormhole.claimable, ["ABC-123", "JKL-012"]);
         assert!(line.b_wormhole.claimable.is_empty());
     }
 

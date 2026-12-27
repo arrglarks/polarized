@@ -1,6 +1,7 @@
 //! A signature added again after a cascade removal deleted it: the removed
-//! connection that claimed it gives it up, so it stands for an unknown
-//! system again and "Leads to" can name where it goes.
+//! connection that claimed it claims nothing while it is hidden, so the
+//! signature stands for an unknown system and "Leads to" can name where it
+//! goes.
 
 use polarized_core::{
     ActorId, ConnectionChoice, ConnectionId, EolStage, Homes, LedTo, MapDocument, MapId, MapName,
@@ -90,11 +91,6 @@ fn removed_chain() -> Removed {
 #[test]
 fn a_removed_signature_added_again_stands_for_an_unknown_system() {
     let mut r = removed_chain();
-    assert!(
-        is_claimed(&r.doc.state().unwrap(), &r.abc),
-        "the removed connection still claims it until it is added again"
-    );
-
     r.doc.upsert_signature(&wormhole_sig(r.abc, 5_000)).unwrap();
 
     let state = r.doc.state().unwrap();
@@ -126,10 +122,10 @@ fn leads_to_on_the_signature_added_again_brings_the_connection_back() {
 }
 
 #[test]
-fn updating_a_signature_that_was_never_deleted_keeps_a_removed_claim() {
+fn updating_a_signature_that_was_never_deleted_keeps_the_stored_claim() {
     // T's signature DEF-456, claimed by T – U, is kept and hidden with T
     // when the removal takes T (#84 §3). A paste into T later only updates
-    // it, so T – U keeps its claim.
+    // it: T – U, hidden, doesn't claim it, but will once it is shown again.
     let mut doc = MapDocument::create(
         MapId([5; 16]),
         MapName::new("Chain".into()).unwrap(),
@@ -157,11 +153,11 @@ fn updating_a_signature_that_was_never_deleted_keeps_a_removed_claim() {
     doc.upsert_signature(&wormhole_sig(def, 7_000)).unwrap();
 
     let state = doc.state().unwrap();
-    assert!(is_claimed(&state, &def));
+    assert!(!is_claimed(&state, &def));
     assert_eq!(
         state.connections[&tu].wormhole_in(T).unwrap().sig_id,
         Some(def.sig_id),
-        "an update is not an addition, so the removed claim stays"
+        "an update writes nothing on the removed connection"
     );
 }
 

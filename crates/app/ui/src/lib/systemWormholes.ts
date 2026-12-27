@@ -41,8 +41,8 @@ export type OnMap =
   | { kind: "unknown"; unknown: UnknownSystem }
   /** A conflicting claim: which connection's it is isn't settled (W23). */
   | { kind: "conflict"; claimants: Claimant[] }
-  /** Only a removed connection claims its signature (ADR 0011), so the map
-   * shows nothing for it. */
+  /** Only removed EVE-Scout imports claim its signature (ADR 0011), so the
+   * map shows nothing for it. */
   | { kind: "removed" };
 
 /** A wormhole as the section lists it: a row's data, which `WormholeRow`
@@ -98,7 +98,7 @@ export function systemWormholes(card: SystemCard, view: WormholesView): ListedWo
 
 /** What `row`'s wormhole still needs filling in at `now` (W9), as its dot
  * names it. Nothing for one that is gone, or whose claim conflicts; nor for
- * one that only a removed connection claims, as none of it can be filled in.
+ * one that only removed imports claim, as none of it can be filled in.
  * Apart from the rows, which don't change as time passes. */
 export function missingFrom(row: ListedWormhole, now: number): string[] {
   const { onMap, lifeline } = row;

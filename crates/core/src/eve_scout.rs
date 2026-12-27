@@ -100,7 +100,7 @@ use std::time::Duration;
 use crate::cascade::{is_shown, reached_from_homes};
 use crate::hole::{merged_connection, merged_twin};
 use crate::signature::{ScanGroup, Signature, SignatureGroup};
-use crate::unknown::holds_claim;
+use crate::unknown::stores_claim;
 use crate::wormhole::EOL_4H_LIFETIME;
 use crate::wormhole::{HoleTypes, LifeStatus, seen_estimate};
 use crate::{
@@ -532,14 +532,14 @@ pub(crate) fn signatures_left_by_retirement(
 }
 
 /// Whether `sig` is a stale import's signature: still as the import wrote
-/// it ([`as_imported`]), and claimed only by removed imported connections
-/// (at least one).
-fn left_by_imports(state: &MapState, sig: &Signature) -> bool {
+/// it ([`as_imported`]), and with only removed imported connections (at
+/// least one) stored as claiming it.
+pub(crate) fn left_by_imports(state: &MapState, sig: &Signature) -> bool {
     let key = sig.key();
     let mut claimants = state
         .connections
         .values()
-        .filter(|c| holds_claim(state, c, &key))
+        .filter(|c| stores_claim(state, c, &key))
         .peekable();
     as_imported(sig)
         && claimants.peek().is_some()

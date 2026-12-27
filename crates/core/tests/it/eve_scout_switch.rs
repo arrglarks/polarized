@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
-    ImportSwitch, MapDocument, MapId, MapName, PeerSyncState, Repoint, Retire, SigId, Skip, System,
-    SystemId, Timestamp, claimants, import_on, is_claimed,
+    ImportSwitch, MapDocument, MapId, MapName, PeerSyncState, Repoint, Retire, SigId, Signature,
+    SignatureKey, Skip, System, SystemId, Timestamp, claimants, import_on, is_claimed,
+    unknown_systems,
 };
 
 const MAP: MapId = MapId([9; 16]);
@@ -405,4 +406,31 @@ fn a_restored_import_claims_its_hub_signature_even_if_that_was_set_to_unknown_si
         claimants(&a.state().unwrap(), &e.hub_key()),
         [e.connection_id()]
     );
+}
+
+#[test]
+fn a_hub_signature_the_switch_leaves_is_an_unknown_system_only_once_a_member_edited_it() {
+    // A home in Thera keeps it on the map with the import off.
+    let (mut a, _, e1, e2) = two_members_two_imports();
+    a.set_homes(&Homes::try_from(vec![HOME, THERA]).unwrap())
+        .unwrap();
+    a.set_eve_scout_import(false, OFF).unwrap();
+
+    let unknown = |doc: &MapDocument| -> Vec<SignatureKey> {
+        unknown_systems(&doc.state().unwrap())
+            .map(Signature::key)
+            .filter(|key| key.system_id == THERA)
+            .collect()
+    };
+    assert!(a.state().unwrap().signatures.contains_key(&e1.hub_key()));
+    assert!(unknown(&a).is_empty(), "as the import wrote them");
+
+    let edited = a.state().unwrap().signatures[&e2.hub_key()].clone();
+    a.upsert_signature(&Signature {
+        name: Some("Unstable Wormhole".into()),
+        ..edited
+    })
+    .unwrap();
+
+    assert_eq!(unknown(&a), [e2.hub_key()]);
 }

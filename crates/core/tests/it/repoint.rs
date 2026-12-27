@@ -474,7 +474,7 @@ fn undoing_a_re_point_onto_a_removed_system_removes_it_again() {
     assert_eq!(
         x.removed_at,
         Some(t(5_000)),
-        "removed when it was: a claim that lapsed then stays lapsed"
+        "removed when it was, not when it was undone"
     );
 }
 
@@ -937,7 +937,10 @@ fn undoing_a_re_point_onto_a_removed_hole_puts_it_back_as_it_was() {
         Some(EolStage::Eol1h),
         "the EOL report keeps its stage"
     );
-    assert!(is_claimed(&state, &yyy));
+    assert!(
+        !is_claimed(&state, &yyy),
+        "removed again, it claims nothing"
+    );
 }
 
 #[test]

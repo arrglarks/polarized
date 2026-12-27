@@ -101,7 +101,7 @@ use crate::roster::RosterEntry;
 use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
-use crate::unknown::{holds_claim, jump_candidates};
+use crate::unknown::{holds_claim, jump_candidates, stores_claim};
 use crate::wormhole::{HoleTypes, Size, Space, SystemClasses, TargetClass, classify};
 
 const NAME: &str = "name";
@@ -1034,7 +1034,8 @@ impl MapDocument {
     }
 
     /// Marks a connection on the map removed at `at` (ADR 0011). It keeps
-    /// its fields, so it still claims its signatures.
+    /// its fields, so it claims its signatures again once it is shown again
+    /// ([`holds_claim`]).
     pub fn mark_connection_removed(
         &mut self,
         id: ConnectionId,
@@ -1123,8 +1124,8 @@ impl MapDocument {
     ///   as a new hole founded on it ([`MapDocument::name_unknown_system`]).
     ///   Re-pointing it to the system it already leads to writes nothing.
     /// - [`Repoint::Unknown`] names nothing, so its unknown system comes
-    ///   back. Every hidden connection still claiming the signature gives it
-    ///   up too.
+    ///   back. Every hidden connection with the signature stored as claimed
+    ///   gives it up too, so none claims it if it is shown again.
     ///
     /// Returns what was written, for [`MapDocument::undo_removal`]. The
     /// cascade's refusal ([`CascadeError::NotClaimed`] if no shown
@@ -1194,11 +1195,12 @@ impl MapDocument {
         self.give_up_claims(&mut removed, &state, cascade.starts, key)?;
         match repoint {
             Repoint::Unknown => {
-                // Earlier versions left a re-pointed hole claiming it.
+                // Left there by a removal, or by a re-point of an earlier
+                // version.
                 let hidden: Vec<ConnectionId> = state
                     .connections
                     .values()
-                    .filter(|c| !is_shown(&state, c) && holds_claim(&state, c, key))
+                    .filter(|c| !is_shown(&state, c) && stores_claim(&state, c, key))
                     .map(|c| c.id)
                     .collect();
                 self.give_up_claims(&mut removed, &state, hidden, key)?;
@@ -1709,11 +1711,10 @@ impl MapDocument {
         }
         // A connection the removal added is removed again, whatever was done
         // to it since, and gives up every claim it holds, its founding
-        // signature as "Unknown" would (spec #100 §8.2): removed connections
-        // keep claiming their signatures, so left claiming one, it would
-        // hold it claimed for good, and its unknown system couldn't come
-        // back. What else was written on it since stays, hidden. One it
-        // brought back from removed goes back as it was (ADR 0011).
+        // signature as "Unknown" would (spec #100 §8.2), so it doesn't claim
+        // one again if it is ever shown again. What else was written on it
+        // since stays, hidden. One it brought back from removed goes back as
+        // it was (ADR 0011).
         for added in &removed.added {
             let id = added.connection;
             if present.connections.contains_key(&id) {
@@ -2267,7 +2268,7 @@ impl MapDocument {
                 let elsewhere = state
                     .connections
                     .values()
-                    .any(|c| c.id != id && holds_claim(state, c, &old));
+                    .any(|c| c.id != id && stores_claim(state, c, &old));
                 if !elsewhere {
                     self.remove_signature(&old)?;
                 }
@@ -2399,9 +2400,9 @@ impl MapDocument {
     /// "Leads to" (spec #100 §5): says wormhole signature `key` leads to
     /// `target`. A sig claimed later by a visible connection is re-pointed:
     /// it is un-claimed there first (§6.4), on both entries of a hole the
-    /// view merges, all in this one edit; a removed connection keeps its
-    /// claim (§6.3). Then, as `choice`
-    /// says, it is claimed onto a shown `key`-system–`target` connection
+    /// view merges, all in this one edit. A removed connection's claim has
+    /// lapsed ([`holds_claim`]), and what it has stored stays. Then, as
+    /// `choice` says, it is claimed onto a shown `key`-system–`target` connection
     /// whose end in `key`'s system is still open
     /// ([`MapDocument::claim_signature`]), or written as a new hole
     /// ([`MapDocument::name_unknown_system`]). With several open ends and
@@ -2412,7 +2413,7 @@ impl MapDocument {
     /// ([`EditError::Conflicting`]), an Abyssal `target`
     /// ([`EditError::Abyssal`]), [`ConnectionChoice::Existing`] with a connection
     /// that isn't one of the open ends ([`EditError::NotOpen`]), and a claim
-    /// onto an existing connection while a removed one still claims the sig
+    /// onto an existing connection of a signature removed imports still claim
     /// ([`EditError::AlreadyClaimed`]).
     pub fn lead_to(
         &mut self,
@@ -2433,7 +2434,7 @@ impl MapDocument {
         // Where the sig is claimed now: by at most one visible hole, which
         // gives it up (§6.4), on both entries if the view merges them
         // (§7.3). It is cleared here as it will be before the open ends are
-        // looked for. A removed claimant keeps its claim (§6.3).
+        // looked for.
         let visible = crate::unknown::claimants(&state, key);
         let claimants: Vec<ConnectionId> = with_merged_twins(&state, visible)
             .into_iter()
@@ -2478,7 +2479,7 @@ impl MapDocument {
                 .find(|c| holds_claim(&state, c, key))
                 .map(|c| c.id)
         {
-            // A removed connection still claims it: nothing is written.
+            // Removed imports still claim it: nothing is written.
             return Err(EditError::AlreadyClaimed {
                 signature: *key,
                 by,
@@ -2561,9 +2562,8 @@ impl MapDocument {
     ///
     /// If the view shows `id` as one hole with a twin (ADR 0010), the claim
     /// is written to both, so they never split. Refused on a founding
-    /// signature's side ([`EditError::FoundingSide`]), and for a sig any
-    /// other connection claims, removed ones included
-    /// ([`EditError::AlreadyClaimed`]).
+    /// signature's side ([`EditError::FoundingSide`]), and for a sig
+    /// another connection claims ([`EditError::AlreadyClaimed`]).
     pub fn claim_signature(
         &mut self,
         id: ConnectionId,
@@ -2944,7 +2944,7 @@ impl MapDocument {
             state
                 .connections
                 .values()
-                .any(|c| !same_connection(&state, &c.id, &id) && holds_claim(&state, c, &key))
+                .any(|c| !same_connection(&state, &c.id, &id) && stores_claim(&state, c, &key))
         };
         let mut writes = Vec::new();
         for field in overwritten_on_readd() {

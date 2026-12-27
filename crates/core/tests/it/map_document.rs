@@ -1709,12 +1709,11 @@ fn the_founding_side_can_be_neither_claimed_nor_un_claimed() {
 }
 
 #[test]
-fn a_sig_claimed_by_another_connection_is_refused_even_if_removed() {
+fn a_sig_claimed_by_another_connection_is_refused_until_that_is_removed() {
     let (mut doc, abc, id) = with_sig_and_connection(5_000);
     doc.put_system(&System::new(THIRD, t(1_000))).unwrap();
     let other = doc.add_connection(HOME, THIRD, t(5_000)).unwrap();
     doc.claim_signature(other, &abc).unwrap();
-    doc.mark_connection_removed(other, t(6_000)).unwrap();
     let before = doc.heads();
 
     assert_eq!(
@@ -1726,6 +1725,9 @@ fn a_sig_claimed_by_another_connection_is_refused_even_if_removed() {
     );
     assert_eq!(doc.heads(), before);
     assert_eq!(doc.claim_signature(other, &abc), Ok(()), "its own claim");
+
+    doc.mark_connection_removed(other, t(6_000)).unwrap();
+    assert_eq!(doc.claim_signature(id, &abc), Ok(()));
 }
 
 #[test]
