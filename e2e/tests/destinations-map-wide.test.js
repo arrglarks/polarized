@@ -22,7 +22,7 @@ import {
   joinWith,
   logIn,
   setUpEve,
-  switchOnWithGateLogin,
+  switchOnGated,
 } from "../lib/gated.js";
 import {
   addHome,
@@ -95,13 +95,13 @@ sharedTest("a member's map-wide mark becomes a button as it is made a manager", 
   await createGatedMap(ba, MAP, [DWELLERS.name]);
   await waitForSwitcher(ba, [MAP], MAP);
   await logIn(a, ARR);
-  await switchOnWithGateLogin(a, ARR, MAP);
+  await switchOnGated(a, ARR, MAP);
   await closeCharacters(ba);
   await waitForTor(ba);
   await addHome(ba, "Jita", JITA);
   await joinWith(b, await copyInvite(a), MAP);
   await logIn(b, BEE);
-  await switchOnWithGateLogin(b, BEE, MAP);
+  await switchOnGated(b, BEE, MAP);
   await closeCharacters(bb);
   await waitForSyncedCard(bb, JITA);
 

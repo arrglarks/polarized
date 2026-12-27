@@ -1,7 +1,7 @@
 //! A gated map, whose homes only its owner and managers edit (ADR 0018).
 
 use super::*;
-use crate::common::{log_in_with_gate, switch_on};
+use crate::common::{log_in, switch_on};
 use polarized_app::topic::{ActiveMapPeers, PolicyIds};
 
 const BEE: u64 = 2_112_000_001;
@@ -20,7 +20,7 @@ impl Gated {
             world.sso.set_affiliation(character, CORP, None);
         }
         let (a, b) = (world.open("a").await, world.open("b").await);
-        log_in_with_gate(&a, &world.sso, ARR, "Arr Glarks").await;
+        log_in(&a, &world.sso, ARR, "Arr Glarks").await;
         let policy = PolicyIds {
             corp_ids: vec![CORP],
             alliance_ids: vec![],
@@ -28,7 +28,7 @@ impl Gated {
         let map = a.create_gated_map("Night Ops".into(), policy).await;
         let map = map.unwrap();
         switch_on(&a, ARR, &map).await;
-        log_in_with_gate(&b, &world.sso, BEE, "Bee Joiner").await;
+        log_in(&b, &world.sso, BEE, "Bee Joiner").await;
         b.join_map(invite(&a, &map).await).await.unwrap();
         b.confirm_shared_characters().await.unwrap();
         switch_on(&b, BEE, &map).await;
