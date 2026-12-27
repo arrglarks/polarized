@@ -40,11 +40,14 @@
   onMount(() => ribbon?.scrollIntoView({ block: "nearest" }));
 
   /** Lets go of a square that goes while it is pointed at: it hears no
-   * `mouseleave` or `blur`. */
-  const letGo = (system: number) => () => () => {
-    route.leave(system);
-    route.blur(system);
-  };
+   * `mouseleave` or `blur`. An action, as an attachment would run again on
+   * each push and let go of one that stays. */
+  const letGo = (_square: HTMLElement, system: number) => ({
+    destroy() {
+      route.leave(system);
+      route.blur(system);
+    },
+  });
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -86,7 +89,7 @@
             onmouseleave={() => route.leave(system_id)}
             onfocus={() => route.focusOn(system_id)}
             onblur={() => route.blur(system_id)}
-            {@attach letGo(system_id)}
+            use:letGo={system_id}
           ></button>
         </li>
       {/each}

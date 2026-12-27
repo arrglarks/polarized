@@ -1,5 +1,7 @@
 // The Destinations box over the map (#614), as the tests see it.
 
+import { isDeepStrictEqual } from "node:util";
+
 import { waitUntil } from "./ui.js";
 
 /** The box, by CSS. */
@@ -130,5 +132,51 @@ export async function waitForPointed(browser, want) {
         RIBBON,
       )) === want,
     () => `the ribbon never named “${want}”; last: “${last}”`,
+  );
+}
+
+/** The picked route's marks on the map: the lines drawn as accent-coloured
+ * dashes, by connection, which of them move, and which of those from their
+ * target to their source; the systems ringed, and the one ringed as pointed
+ * at; and the tags where it leaves by gate, by system. */
+export function routeOnMap(browser) {
+  return browser.execute(() => {
+    const probe = document.createElement("i");
+    probe.style.color = "var(--accent)";
+    document.body.append(probe);
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    const found = { dashes: [], move: [], back: [], rings: [], pointed: [], exits: {} };
+    for (const edge of document.querySelectorAll(".svelte-flow__edge")) {
+      const line = getComputedStyle(edge.querySelector(".svelte-flow__edge-path"));
+      if (line.stroke !== accent || line.strokeDasharray === "none") continue;
+      found.dashes.push(edge.dataset.id);
+      if (line.animationName !== "none") found.move.push(edge.dataset.id);
+      if (line.animationDirection === "reverse") found.back.push(edge.dataset.id);
+    }
+    for (const node of document.querySelectorAll(".svelte-flow__node")) {
+      const ring = getComputedStyle(node, "::before");
+      if (ring.content !== "none") {
+        found[ring.borderTopStyle === "dashed" ? "rings" : "pointed"].push(Number(node.dataset.id));
+      }
+      const tags = [...node.querySelectorAll(".exit-tags > div")].map((t) => t.textContent.trim());
+      if (tags.length > 0) found.exits[node.dataset.id] = tags.join(", ");
+    }
+    for (const list of [found.dashes, found.move, found.back]) list.sort();
+    for (const list of [found.rings, found.pointed]) list.sort((a, b) => a - b);
+    return found;
+  });
+}
+
+/** Waits until the map marks the route exactly so. What is left out is none,
+ * and dashes move unless it says otherwise. */
+export async function waitForRouteOnMap(browser, wanted) {
+  const { dashes = [], move = dashes, back = [], rings = [], pointed = [], exits = {} } = wanted;
+  const want = { dashes: [...dashes].sort(), move: [...move].sort(), back, rings, pointed, exits };
+  let last;
+  await waitUntil(
+    browser,
+    async () => isDeepStrictEqual((last = await routeOnMap(browser)), want),
+    () => `the map never marked ${JSON.stringify(want)}; last: ${JSON.stringify(last)}`,
   );
 }

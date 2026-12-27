@@ -8,6 +8,7 @@ import {
   BOX,
   RIBBON,
   destinationLine,
+  destinationsButton,
   legs,
   privateIcon,
   square,
@@ -16,6 +17,7 @@ import {
   waitForLineFocus,
   waitForPointed,
   waitForRibbon,
+  waitForRouteOnMap,
 } from "../lib/destinations.js";
 import {
   addHome,
@@ -36,6 +38,7 @@ import {
   restoringSettings,
   setTextSize,
   waitForCard,
+  waitForConnection,
   waitForFocus,
   waitForPanel,
   waitForSelected,
@@ -58,6 +61,13 @@ const DOUBTFUL = {
   link: "Show 11 jumps without a doubtful connection",
   systems: 3,
 };
+/** The same routes on the map (#626). */
+const MAIN_ON_MAP = { rings: [JITA, AMARR], exits: { [JITA]: "11 gates → Amarr" } };
+const DOUBTFUL_ON_MAP = {
+  dashes: [connectionId(JITA, J214534), connectionId(J214534, AMARR)],
+  back: [connectionId(J214534, AMARR)],
+  rings: [JITA, AMARR, J214534],
+};
 const HOLE = "J214534 (C1), A-R00001, through a doubtful connection";
 
 /** A map with Jita and Amarr as homes, Jita selected: 11 jumps by gate, or 2
@@ -70,6 +80,7 @@ async function setUp(browser) {
   await invoke(browser, "connect", { a: J214534, b: AMARR });
   await invoke(browser, "report_mass", { connection: connectionId(JITA, J214534), mass: "Critical" });
   await waitForCard(browser, J214534);
+  await waitForConnection(browser, J214534, AMARR);
   await fitView(browser);
   // Its card may be under the box.
   await invoke(browser, "select_system", { systemId: JITA });
@@ -95,6 +106,23 @@ async function scanTheWayIn(browser) {
   });
   await invoke(browser, "claim_signature", { connection, systemId: JITA, sigId: "ABC-123" });
   await invoke(browser, "report_eol", { connection, stage: "Eol1h" });
+  // Once the map shows them, so that nothing on it moves later.
+  await browser.waitUntil(
+    () =>
+      browser.execute(() =>
+        [...document.querySelectorAll(".connection-label")].some((l) => l.textContent.includes("EOL")),
+      ),
+    { timeoutMsg: "the map never showed the connection at EOL" },
+  );
+}
+
+/** Where the cards are and how the map is panned and zoomed. */
+function placed(browser) {
+  return browser.execute(() =>
+    [...document.querySelectorAll(".svelte-flow__viewport, .svelte-flow__node")].map(
+      (el) => `${el.dataset.id}: ${el.style.transform}`,
+    ),
+  );
 }
 
 /** Which squares are circles with a mark, and which marks are in the warning
@@ -120,11 +148,13 @@ appTest("a picked route shows in a ribbon, with its doubtful second route", "rou
   await restoringSettings(app, async () => {
     await setUp(browser);
     await scanTheWayIn(browser);
+    const before = await placed(browser);
 
     await (await destinationLine(browser, AMARR)).click();
     await waitForRibbon(browser, MAIN);
     await waitForLegs(browser, /^11 gates → Amarr$/);
     assert.deepEqual(await holes(browser), { round: [], warned: [] });
+    await waitForRouteOnMap(browser, MAIN_ON_MAP);
     await (await square(browser, 1)).moveTo();
     await waitForPointed(browser, "Ikuchi (0.9), The Forge");
     // Only for the pictures, which are drawn some time after the page changes.
@@ -145,6 +175,13 @@ appTest("a picked route shows in a ribbon, with its doubtful second route", "rou
     assert.deepEqual(await holes(browser), { round: [1, 2], warned: [1] });
     await (await square(browser, 1)).moveTo();
     await waitForPointed(browser, HOLE);
+    await waitForRouteOnMap(browser, { ...DOUBTFUL_ON_MAP, rings: [JITA, AMARR], pointed: [J214534] });
+    // The map marks the route the ribbon shows.
+    await (await destinationsButton(browser)).click();
+    await waitForRouteOnMap(browser, {});
+    await (await destinationsButton(browser)).click();
+    await waitForRouteOnMap(browser, DOUBTFUL_ON_MAP);
+    assert.deepEqual(await placed(browser), before, "showing a route moved the map");
     for (const theme of ["Light", "Dark"]) {
       await pickSetting(browser, "Theme", theme);
       await (await square(browser, 1)).moveTo();
@@ -163,6 +200,7 @@ appTest("a picked route shows in a ribbon, with its doubtful second route", "rou
     await browser.keys("Escape");
     await waitForRibbon(browser, null);
     await waitForLineFocus(browser, AMARR);
+    await waitForRouteOnMap(browser, {});
   });
 });
 
@@ -230,6 +268,11 @@ appTest("the ribbon works by keyboard alone, and says when there is no route", "
     systems: 13,
   });
   assert.equal(await focused(browser), "Jita (0.9), The Forge");
+  await waitForRouteOnMap(browser, {
+    rings: [PERIMETER, AMARR],
+    pointed: [JITA],
+    exits: { [PERIMETER]: "1 gate → Jita", [JITA]: "11 gates → Amarr" },
+  });
   await invoke(browser, "select_system", { systemId: AMARR });
   await waitForRibbon(browser, { says: "Amarr: you are here", link: null, systems: 0 });
   await waitForFocus(browser, "Close");

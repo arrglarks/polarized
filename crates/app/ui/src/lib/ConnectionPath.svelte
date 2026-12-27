@@ -53,15 +53,15 @@
   // One mark for a conflict or a warning (#261): facts that can't all be
   // true. The size leads, in the inferred style when inferred (#259).
   const label = $derived(lineLabel(line, clock.now, { conflict }));
-  // An import's label dims with it, and lights up with it on hover or next
-  // to the selected system (spec #131 §12.2): labels are drawn apart from
+  // An import's label dims with it, and lights up with it on hover, next to
+  // the selected system or on the picked route (spec #131 §12.2): labels are drawn apart from
   // their line, so the line's state is carried over.
   const imported = $derived(line.eve_scout_entry !== null);
   let hovered = $state(false);
   // The label opens the connection and lights up its line as the line
   // itself does: off the middle, it isn't over its line (#255).
   const open = getOpenConnection();
-  const lit = $derived(hovered || data!.nearSelected === true);
+  const lit = $derived(hovered || data!.nearSelected === true || data!.onRoute === true);
 </script>
 
 <BaseEdge
