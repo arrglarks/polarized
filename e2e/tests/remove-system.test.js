@@ -44,9 +44,10 @@ appTest("a system left alone can be removed, and undone", "remove-system", async
   const question = await line.$(".ask[role=group]");
   await question.waitForDisplayed();
   await (await question.$("button=Keep Amarr")).click();
-  const verb = await question.$("button=Remove");
-  await verb.waitForEnabled();
-  await verb.click();
+  // The chip's preview makes the question taller and moves Remove down. A
+  // click aimed before that misses it.
+  await waitForText(browser, question, /Remove 1 system\?/);
+  await (await question.$("button=Remove")).click();
   await waitForCardGone(browser, DODIXIE);
 
   // Now nothing but Remove system takes Amarr off the map.
