@@ -107,4 +107,6 @@ It is apart from `active_map_view`, so a route never lays the map out again. The
 
 The whole list is worked out anew on a new start, an edit to the map or its homes, a new role, a changed route setting and another active map, whether the box is open or not. It is pushed only when it differs from the last push, with bursts combined as for `active_map_view`. Its command is `get_destinations`.
 
+Time alone can push it too, as it does `kills`: a route changes when a connection reaches end of life, expires or, with no known hole type, gets older than any type lives. So Rust checks once a second whether any connection's standing changed, and only then searches again. It doesn't set a timer for the next change: a computer that slept would miss it, while with the check the routes are right within a second of waking. The times that say when a standing changes are `core`'s alone. Between two checks the topic goes by the time of the last one.
+
 `set_route_preference(preference)` changes the setting for shorter, safer or less secure routes, which is in the `installation` topic under `routes`, as the kill settings are under `kills`. Settings shows it from there. The box shows the `preference` that came with its counts.

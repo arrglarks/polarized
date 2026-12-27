@@ -70,9 +70,6 @@ pub(super) enum Change {
     RouteSettings,
     /// What is on the Destinations list changed, or how a connection stands
     /// just because time passed: what no topic but `destinations` shows.
-    // Private destinations (#619), the check for ageing connections (#617)
-    // and the pick (#624) are the first to say so.
-    #[expect(dead_code)]
     Destinations,
     /// What peers share about their characters may have changed.
     PeersPresence,

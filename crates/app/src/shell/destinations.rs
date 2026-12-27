@@ -5,19 +5,28 @@
 //! which settings they are chosen ([`Shared::route_settings`]). The rule
 //! numbers are the spec's.
 //!
-//! The whole topic is worked out anew each time, with nothing kept from the
-//! last time but what was pushed. It is made for a time, as connections age.
+//! The whole topic is worked out anew each time, and never from what was kept
+//! of the last time. As connections age, it is made for a time: the one of the
+//! last check for ageing connections (S5).
 
 use super::*;
 use crate::topic::{Destination, Destinations, RouteCounts, RoutePreference, RouteStart};
 
 use polarized_runtime::{Route, RouteSettings, Routes, Security, Space, classify};
 
+/// How often [`Shell::start_ageing_routes`] checks.
+const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
 /// What the Destinations list needs to remember, in memory only.
 #[derive(Debug, Default)]
 pub(super) struct Kept {
     /// The `destinations` topic as last pushed.
-    pub(super) pushed: Option<Destinations>,
+    pushed: Option<Destinations>,
+    /// The routes last searched for a push, to ask whether time has changed
+    /// them. `None` without a start.
+    routes: Option<Routes>,
+    /// The time now, for routes: when they were last checked, if ever.
+    checked_at: Option<Timestamp>,
 }
 
 /// Why a system is on the list (D1): for one reason or for several.
@@ -31,7 +40,28 @@ struct Sorts {
 impl<S: Sink> Shell<S> {
     /// The `destinations` topic's current value.
     pub fn get_destinations(&self) -> Destinations {
-        self.shared.destinations_topic(&self.model(), now())
+        self.shared.destinations_topic(&self.model()).0
+    }
+
+    /// Has the routes searched again if any connection stands otherwise at
+    /// `at` than when they were found (S5).
+    /// [`start_ageing_routes`](Self::start_ageing_routes) does this every
+    /// second.
+    pub fn age_routes_at(&self, at: SystemTime) {
+        self.shared.age_routes(timestamp(at))
+    }
+
+    /// Keeps the routes right as connections age, until shutdown. It looks
+    /// every second rather than when the next change is due, which a computer
+    /// that sleeps would miss.
+    pub fn start_ageing_routes(&self) {
+        let shared = self.shared.clone();
+        self.tasks().push(tokio::spawn(async move {
+            loop {
+                shared.age_routes(now());
+                tokio::time::sleep(CHECK_INTERVAL).await;
+            }
+        }));
     }
 
     /// Chooses which routes are preferred, on every map.
@@ -56,9 +86,33 @@ impl<S: Sink> Shell<S> {
 }
 
 impl<S: Sink> Shared<S> {
-    /// The `destinations` topic for `model`'s active map, with the routes as
-    /// they are at `at`.
-    pub(super) fn destinations_topic(&self, model: &Model, at: Timestamp) -> Destinations {
+    fn age_routes(&self, at: Timestamp) {
+        let mut model = self.model();
+        model.destinations.checked_at = Some(at);
+        let routes = model.destinations.routes.as_ref();
+        if routes.is_some_and(|routes| routes.standing_differs_at(at)) {
+            self.changed(&model, Change::Destinations);
+        }
+    }
+
+    /// Works out the `destinations` topic for the next push and keeps it in
+    /// `model`, with its routes. Gives it if it differs from the last push.
+    pub(super) fn renew_destinations<'a>(&self, model: &'a mut Model) -> Option<&'a Destinations> {
+        let (topic, routes) = self.destinations_topic(model);
+        let kept = &mut model.destinations;
+        // Even if the topic is the same, or every check from now on would
+        // find that they differ.
+        kept.routes = routes;
+        if kept.pushed.as_ref() == Some(&topic) {
+            return None;
+        }
+        Some(kept.pushed.insert(topic))
+    }
+
+    /// The `destinations` topic for `model`'s active map as of the last
+    /// check, and the routes it was made from if there is a start.
+    fn destinations_topic(&self, model: &Model) -> (Destinations, Option<Routes>) {
+        let at = model.destinations.checked_at.unwrap_or_else(now);
         let settings = self.route_settings();
         let mut topic = Destinations {
             map_id: model.active.map(UiMapId::from),
@@ -69,7 +123,7 @@ impl<S: Sink> Shared<S> {
         };
         // Left, or not arrived yet.
         let Some((member, state)) = self.active_map(model) else {
-            return topic;
+            return (topic, None);
         };
         let on_map = map_view::drawn(state, &self.present(model, &member, Some(state)));
         topic.may_edit_map_wide = member.may_edit_homes();
@@ -96,7 +150,7 @@ impl<S: Sink> Shared<S> {
         };
         topic.list = self.listed(state).into_iter().map(line).collect();
         topic.list.sort_by_cached_key(place);
-        topic
+        (topic, routes)
     }
 
     /// The systems on the list for the map `state`, each once (D1).
@@ -196,13 +250,8 @@ pub(super) async fn push_destinations<S: Sink>(shared: Arc<Shared<S>>, window: D
         shared.wakes.destinations_changed().await;
         let pushed = {
             let mut model = shared.model();
-            let destinations = shared.destinations_topic(&model, now());
-            let changed = model.destinations.pushed.as_ref() != Some(&destinations);
-            if changed {
-                shared.sink.emit(&destinations);
-                model.destinations.pushed = Some(destinations);
-            }
-            changed
+            let renewed = shared.renew_destinations(&mut model);
+            renewed.inspect(|topic| shared.sink.emit(*topic)).is_some()
         };
         if pushed {
             // A change during the sleep leaves a permit, so the next
