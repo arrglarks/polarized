@@ -114,6 +114,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::confirm_shared_characters,
             commands::get_presence,
             commands::get_kills,
+            commands::get_destinations,
             commands::dismiss_kill_warning,
             commands::open_kill,
             commands::open_system_kills,
@@ -182,6 +183,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             topic::ActiveMapView,
             topic::Presence,
             topic::Kills,
+            topic::Destinations,
             topic::ActiveMapPeers,
         ])
 }

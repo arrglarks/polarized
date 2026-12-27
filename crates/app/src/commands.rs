@@ -309,6 +309,13 @@ pub fn get_kills(shell: AppShell<'_>) -> topic::Kills {
     shell.get_kills()
 }
 
+/// The `destinations` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_destinations(shell: AppShell<'_>) -> topic::Destinations {
+    shell.get_destinations()
+}
+
 /// Takes away the kill warning about `system`: its notice stays away until
 /// the system would alert again (spec #382 §8.5).
 #[tauri::command]

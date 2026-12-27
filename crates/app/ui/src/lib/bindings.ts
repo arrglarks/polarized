@@ -158,6 +158,8 @@ export const commands = {
 	getPresence: (options?: InvokeOptions) => __TAURI_INVOKE<Presence>("get_presence", undefined, options),
 	/**  The `kills` topic's current value. */
 	getKills: (options?: InvokeOptions) => __TAURI_INVOKE<Kills>("get_kills", undefined, options),
+	/**  The `destinations` topic's current value. */
+	getDestinations: (options?: InvokeOptions) => __TAURI_INVOKE<Destinations>("get_destinations", undefined, options),
 	/**
 	 *  Takes away the kill warning about `system`: its notice stays away until
 	 *  the system would alert again (spec #382 §8.5).
@@ -441,6 +443,7 @@ export const events = {
 	activeMapPeers: makeEvent<ActiveMapPeers, ActiveMapPeers>("active-map-peers"),
 	activeMapView: makeEvent<ActiveMapView, ActiveMapView>("active-map-view"),
 	characters: makeEvent<Characters, Characters>("characters"),
+	destinations: makeEvent<Destinations, Destinations>("destinations"),
 	installation: makeEvent<Installation, Installation>("installation"),
 	kills: makeEvent<Kills, Kills>("kills"),
 	maps: makeEvent<Maps, Maps>("maps"),
@@ -721,6 +724,70 @@ export type DeadEnds = {
 	ls: number,
 	ns: number,
 	wh: number,
+};
+
+/**
+ *  One line of the list, in the [`Destinations`] topic. A system that is a
+ *  destination for several reasons has one line.
+ */
+export type Destination = {
+	/**  As in [`SystemCard::id`](super::SystemCard::id). */
+	system_id: number,
+	system_name: string,
+	/**  Its label on the map, if it has a card there. */
+	label: string | null,
+	/**  Whether it has a card on the map, or is folded into a group's. */
+	on_map: boolean,
+	/**  Whether it is one of the map's homes. */
+	home: boolean,
+	/**  Whether it is on the map's own list, for every member. */
+	map_wide: boolean,
+	/**  Whether it is on this installation's list, for every map. */
+	private: boolean,
+	/**  Whether the routes start here. */
+	is_start: boolean,
+	/**
+	 *  The best route without a doubtful connection, or `null` if there is
+	 *  none.
+	 */
+	main: RouteCounts | null,
+	/**
+	 *  The best route with doubtful connections, only if it is better than
+	 *  the main one or there is no main one.
+	 */
+	doubtful: RouteCounts | null,
+};
+
+/**
+ *  Topic `destinations`: the active map's Destinations list, with the routes
+ *  to each from the selected system. Apart from
+ *  [`ActiveMapView`](super::ActiveMapView), so that a route never lays the
+ *  map out again. Pushed only when it changes; changes are combined as for
+ *  `ActiveMapView`.
+ */
+export type Destinations = {
+	/**  The map this is for (the active map), or `null` when there is none. */
+	map_id: MapId | null,
+	/**
+	 *  Where the routes start, or `null` when nowhere: the destinations then
+	 *  have no routes. It can differ for a moment from
+	 *  [`MapView::selected`](super::MapView::selected), as the two topics
+	 *  are pushed apart: the counts are for this one.
+	 */
+	start: RouteStart | null,
+	/**  The preference the routes were chosen by. */
+	preference: RoutePreference,
+	/**
+	 *  Whether this member may add and remove map-wide destinations: as for
+	 *  the map's homes.
+	 */
+	may_edit_map_wide: boolean,
+	/**
+	 *  The destinations in the order they are shown: the start, the others
+	 *  by the main route's jumps, those with only a doubtful route by its
+	 *  jumps, then those with none. Ties by name.
+	 */
+	list: Destination[],
 };
 
 /**  A corporation or alliance, named if ESI could say. */
@@ -2126,6 +2193,42 @@ export type RoleMember = {
 	short_address: string | null,
 	/**  Whether it is this member. */
 	you: boolean,
+};
+
+/**
+ *  How long a route is, and through which space it goes. The start isn't
+ *  counted, the destination is.
+ */
+export type RouteCounts = {
+	jumps: number,
+	/**  How many systems of each it enters: `jumps` in all. */
+	high_sec: number,
+	low_sec: number,
+	/**  Without J-space. */
+	null_sec: number,
+	/**  Thera included. */
+	j_space: number,
+};
+
+/**  Which routes the member prefers. None of them refuses a system. */
+export type RoutePreference = 
+/**  The fewest jumps. */
+"Shorter" | 
+/**  Through as little low-sec and null-sec as there can be. */
+"Safer" | 
+/**  Through as little high-sec and null-sec as there can be. */
+"LessSecure";
+
+/**  Where routes start, in the [`Destinations`] topic. */
+export type RouteStart = {
+	/**  As in [`SystemCard::id`](super::SystemCard::id). */
+	system_id: number,
+	system_name: string,
+	/**
+	 *  The followed character's name, if the start is its system and has no
+	 *  card on the map.
+	 */
+	character: string | null,
 };
 
 /**  The probe scanner's top-level category. */

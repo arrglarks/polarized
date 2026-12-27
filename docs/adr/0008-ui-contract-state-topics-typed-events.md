@@ -9,6 +9,7 @@ The contract between `app`'s Rust side and the Svelte UI is a small set of **sta
 - `characters`: each character with its per-map switches and its status (`Ok`, `TokenExpired`, `EsiError { retry_at }`, `Offline`). ESI and SSO trouble is shown as state rather than a toast, so it stays visible until it's fixed. It also carries `login`, how far the login in progress has got (`WaitingForBrowser`, `SavingToKeychain`) or `null`, so the UI can point the user at a keychain prompt rather than the browser.
 - `presence`: one merged list for the active map, covering our own switched-on characters (from ESI) and each peer's characters (from the member's presence stream). Each entry has character ID and name, whether it's ours or a peer's, online, system ID, ship type name, ship name, `last_heard_at` and `stale`. It's pushed at most once a second. Staleness is worked out differently for the two kinds of entry. For our own characters, Rust sets `stale` when polling that character isn't working (its status is `TokenExpired`, `EsiError` or `Offline`). A character sitting still is never re-pushed, so its `last_heard_at` only says when the entry last changed and isn't aged. For a peer's characters, `stale` comes from the member's presence stream: it is set 150 s after the peer's last snapshot, or as soon as the peer's connection drops, and the entry is removed 10 minutes after the last snapshot (Decide: presence, #30). Here `last_heard_at` is when the last snapshot arrived, and the UI shows a stale entry's age from it. The UI never works out staleness itself. The UI puts characters in systems on the map on that system's card, and lists the rest in the peer list.
 - `kills`: zKillboard's recent kills on the active map (ADR 0019). It carries each system the map view draws that had any, with how many, when the latest was and its newest 10 kills; where the map's kills come from and whether that is a danger, for the Network menu; and the kill warnings whose notices show now, one per system, the nearest first. Type names and distances come resolved from Rust. It is apart from `active_map_view`, so a kill never lays the map out again. It gives times and never ages, and is pushed only when it changes, with bursts combined as for `active_map_view`. See the #498 and #506 amendments.
+- `destinations`: the active map's Destinations list, with the routes to each destination from the selected system. See the #614 amendment.
 
 **Notices** are one-off events: a paste was accepted (into which map, and how many signatures) or ignored (and why, only when the text looked like a scan), and background failures.
 
@@ -90,3 +91,18 @@ In a map with an owner key only the owner and the managers rename the map ([ADR 
 ## Amendment: an online character can put a system on the view (#607)
 
 `active_map_view` is no longer built from the map alone. A J-space system with an online character in it has a card even if the map doesn't have the system or it is removed ([ADR 0011](0011-cascade-removal-hides-its-subtree.md)). So the view is pushed again when such a character comes or goes, and `kills` follows every member's characters, not only our own. `select_system` and the edits in a system accept one that only has such a card, and the first edit adds it to the map.
+
+## Amendment: the `destinations` topic (#614)
+
+`destinations` carries the active map's **destinations** and how far each is by **route**, over stargates and connections:
+
+- `start`: the system the routes start at, or `null`. It is the selected system if that has a card on the map, or if the followed character is in it. In the second case, with no card, it carries the character's name too.
+- `preference`: whether the counts are for shorter, safer or less secure routes.
+- `may_edit_map_wide`: whether this member may edit map-wide destinations, by the same check as for homes.
+- `list`: one line per destination in the order they are shown, with its label, whether it is on the map, whether it is a home, map-wide or private, and whether it is the start. For the main route and the better doubtful one it has the jumps and how many systems of each kind of space they enter.
+
+Which connections a route may use, which route is best and the order of the list are decided in Rust, in `core`'s routes and the shell. The UI only words them.
+
+It is apart from `active_map_view`, so a route never lays the map out again. The two are pushed apart, so for a moment the start can differ from the view's `selected`. That is why the topic carries its own start: the box always shows it with the counts that belong to it. The start can also be off the map, where `selected` is `null`, and it changes neither `selected` nor where a paste goes.
+
+The whole list is worked out anew on a new start, an edit to the map or its homes, a new role and another active map, whether the box is open or not. It is pushed only when it differs from the last push, with bursts combined as for `active_map_view`. Its command is `get_destinations`.

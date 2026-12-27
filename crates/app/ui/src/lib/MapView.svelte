@@ -16,6 +16,7 @@
   import {
     commands,
     events,
+    type Destinations,
     type EveScoutState,
     type Kills,
     type MapView,
@@ -26,6 +27,9 @@
   import ConnectionPathLine from "./ConnectionPath.svelte";
   import ConnectionPanel from "./ConnectionPanel.svelte";
   import { cardKey } from "./cardKeys";
+  import { destinationsOf } from "./destinations";
+  import DestinationsBox from "./DestinationsBox.svelte";
+  import { destinationsState } from "./destinationsState.svelte";
   import {
     flowGraph,
     groupNodeId,
@@ -231,6 +235,13 @@
   const systemKills = $derived(killsBySystem(kills, view.map_id));
   const killWarnings = $derived(warningsOf(kills, view.map_id));
 
+  // How far the systems on the Destinations list are.
+  let destinations = $state.raw<Destinations | null>(null);
+  onMount(() =>
+    subscribe(events.destinations, commands.getDestinations, (v) => (destinations = v), onError),
+  );
+  const shownDestinations = $derived(destinationsOf(destinations, view.map_id));
+
   // The connection and far system a hovered signature row outlines.
   let outline = $state<Outline | null>(null);
   // A row that goes with its panel takes its outline along: a removed
@@ -356,6 +367,7 @@
   const controlsCorner = $derived(corner === "bottom-left" ? "bottom-right" : "bottom-left");
   let canvasHeight = $state(0);
   let foldsHeight = $state(0);
+  let destinationsHeight = $state(0);
   /** Too low, in px, for notifications in a top corner to end above the zoom
    * controls: they go beside them. */
   const LOW_CANVAS = 400;
@@ -511,6 +523,11 @@
   style:--panel-width="{panelWidth}px"
 >
   <div class="toolbar">
+    <!-- Above the box it opens, and beside a search: after the counts it
+         would take a row of its own in a narrow window with large text. -->
+    <button class="destinations-toggle" onclick={() => destinationsState.toggle()}>
+      {destinationsState.open ? "Hide destinations" : "Destinations"}
+    </button>
     {#if view.may_edit_homes}
       <div class="tool" bind:this={homeTool}>
         <SystemSearch
@@ -538,6 +555,7 @@
     role="region"
     aria-label="Map"
     bind:clientHeight={canvasHeight}
+    style:--destinations-height="{destinationsHeight}px"
     onkeydowncapture={cardKeydown}
   >
     <!-- Over the map area, beside the panel and never over it, with nothing
@@ -545,12 +563,18 @@
          Settings (#447): the signature prompts, the offers to remove
          signatures a scan didn't contain (#576), the kill warnings, the
          notices, then the undo toast nearest the corner (spec #316 §1.8,
-         §14.4), so in a top corner it runs upwards. -->
+         §14.4), so in a top corner it runs upwards. The Destinations box has
+         the top-left corner (#614). -->
     <div
       class="over-map {corner} controls-{controlsCorner}"
       class:low={canvasHeight < LOW_CANVAS}
       style:--folds-height="{foldsHeight}px"
     >
+      <div class="destinations" bind:offsetHeight={destinationsHeight}>
+        {#if destinationsState.open && shownDestinations}
+          <DestinationsBox destinations={shownDestinations} />
+        {/if}
+      </div>
       <div class="stack">
         <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
         <RemovalOffers mapId={view.map_id} systems={view.systems} {onError} />
@@ -831,8 +855,13 @@
   }
 
   .tool {
-    flex: 1 1 8rem;
+    flex: 1 1 6rem;
     max-width: 16rem;
+  }
+
+  .destinations-toggle {
+    align-self: center;
+    white-space: nowrap;
   }
 
   /* The fold buttons and the notifications, over the whole map area: with
@@ -865,6 +894,39 @@
 
   .over-map.top-left {
     flex-direction: row-reverse;
+  }
+
+  /* The Destinations box, in the top-left corner. It ends above the zoom
+     controls, or is beside them when the map area is low, and takes as much
+     of the room as its lines need. */
+  .destinations {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    max-width: 100%;
+    max-height: calc(100% - var(--controls-height));
+  }
+
+  .destinations:not(:empty) {
+    padding: 10px;
+  }
+
+  .over-map.low > .destinations:not(:empty) {
+    max-height: 100%;
+  }
+
+  .over-map.low.controls-bottom-left > .destinations:not(:empty) {
+    padding-left: var(--controls-width);
+  }
+
+  .over-map.low.controls-bottom-right > .destinations:not(:empty) {
+    padding-right: var(--controls-width);
+  }
+
+  .destinations > :global(*) {
+    pointer-events: auto;
   }
 
   .stack {
@@ -937,6 +999,8 @@
   /* "Fold Thera's N dead ends", one per hub unfolded on this screen: top
      right, or top left while the notifications are there. */
   .folds {
+    /* Drawn over the Destinations box. */
+    position: relative;
     align-self: flex-end;
     max-width: 100%;
     display: grid;
@@ -965,6 +1029,8 @@
 
   .hint {
     padding: 1rem;
+    /* Below the Destinations box, which would hide it. */
+    margin-top: max(1em, var(--destinations-height));
     color: var(--muted);
   }
 

@@ -1,0 +1,106 @@
+//! Topic `destinations`: how far the systems on the Destinations list are
+//! from where the member is looking (spec #614).
+
+use serde::Serialize;
+use specta::Type;
+use tauri_specta::Event;
+
+use super::UiMapId;
+
+/// Topic `destinations`: the active map's Destinations list, with the routes
+/// to each from the selected system. Apart from
+/// [`ActiveMapView`](super::ActiveMapView), so that a route never lays the
+/// map out again. Pushed only when it changes; changes are combined as for
+/// `ActiveMapView`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type, Event)]
+pub struct Destinations {
+    /// The map this is for (the active map), or `null` when there is none.
+    pub map_id: Option<UiMapId>,
+    /// Where the routes start, or `null` when nowhere: the destinations then
+    /// have no routes. It can differ for a moment from
+    /// [`MapView::selected`](super::MapView::selected), as the two topics
+    /// are pushed apart: the counts are for this one.
+    pub start: Option<RouteStart>,
+    /// The preference the routes were chosen by.
+    pub preference: RoutePreference,
+    /// Whether this member may add and remove map-wide destinations: as for
+    /// the map's homes.
+    pub may_edit_map_wide: bool,
+    /// The destinations in the order they are shown: the start, the others
+    /// by the main route's jumps, those with only a doubtful route by its
+    /// jumps, then those with none. Ties by name.
+    pub list: Vec<Destination>,
+}
+
+/// Where routes start, in the [`Destinations`] topic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RouteStart {
+    /// As in [`SystemCard::id`](super::SystemCard::id).
+    pub system_id: u32,
+    pub system_name: String,
+    /// The followed character's name, if the start is its system and has no
+    /// card on the map.
+    pub character: Option<String>,
+}
+
+/// Which routes the member prefers. None of them refuses a system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub enum RoutePreference {
+    /// The fewest jumps.
+    Shorter,
+    /// Through as little low-sec and null-sec as there can be.
+    Safer,
+    /// Through as little high-sec and null-sec as there can be.
+    LessSecure,
+}
+
+impl From<polarized_runtime::Preference> for RoutePreference {
+    fn from(preference: polarized_runtime::Preference) -> Self {
+        match preference {
+            polarized_runtime::Preference::Shorter => Self::Shorter,
+            polarized_runtime::Preference::Safer => Self::Safer,
+            polarized_runtime::Preference::LessSecure => Self::LessSecure,
+        }
+    }
+}
+
+/// One line of the list, in the [`Destinations`] topic. A system that is a
+/// destination for several reasons has one line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct Destination {
+    /// As in [`SystemCard::id`](super::SystemCard::id).
+    pub system_id: u32,
+    pub system_name: String,
+    /// Its label on the map, if it has a card there.
+    pub label: Option<String>,
+    /// Whether it has a card on the map, or is folded into a group's.
+    pub on_map: bool,
+    /// Whether it is one of the map's homes.
+    pub home: bool,
+    /// Whether it is on the map's own list, for every member.
+    pub map_wide: bool,
+    /// Whether it is on this installation's list, for every map.
+    pub private: bool,
+    /// Whether the routes start here.
+    pub is_start: bool,
+    /// The best route without a doubtful connection, or `null` if there is
+    /// none.
+    pub main: Option<RouteCounts>,
+    /// The best route with doubtful connections, only if it is better than
+    /// the main one or there is no main one.
+    pub doubtful: Option<RouteCounts>,
+}
+
+/// How long a route is, and through which space it goes. The start isn't
+/// counted, the destination is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Type)]
+pub struct RouteCounts {
+    pub jumps: u32,
+    /// How many systems of each it enters: `jumps` in all.
+    pub high_sec: u32,
+    pub low_sec: u32,
+    /// Without J-space.
+    pub null_sec: u32,
+    /// Thera included.
+    pub j_space: u32,
+}

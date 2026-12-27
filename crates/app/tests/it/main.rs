@@ -11,6 +11,7 @@ mod clipboard;
 mod common;
 mod conflicting_claims;
 mod dead_end_presence;
+mod destinations;
 mod eve_scout;
 mod eve_scout_import;
 mod eve_scout_shared_fetch;

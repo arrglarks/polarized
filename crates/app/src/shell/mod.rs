@@ -11,14 +11,16 @@
 //! (`names`), ESI polling and the `presence` topic (`presence`), reading
 //! EVE's logs (`logs`), what the characters' logs and ESI come to
 //! (`jump_sources`), EVE-Scout's feed (`eve_scout`), zKillboard's kills
-//! (`kills`), the alerts for kill warnings (`alerts`), signature prompts
-//! (`prompts`), sharing maps: Tor status, invites, joining, leaving and peers
-//! (`sharing`), and the check for new versions (`updates`).
+//! (`kills`), the alerts for kill warnings (`alerts`), the Destinations list
+//! and its routes (`destinations`), signature prompts (`prompts`), sharing
+//! maps: Tor status, invites, joining, leaving and peers (`sharing`), and the
+//! check for new versions (`updates`).
 
 mod acl;
 mod alerts;
 mod changes;
 mod characters;
+mod destinations;
 mod edits;
 mod eve_scout;
 mod gate;
@@ -215,8 +217,8 @@ pub struct Shell<S> {
     /// Held while the active map is being changed, so the order settings are
     /// written in is the order the model changes in.
     switching: tokio::sync::Mutex<()>,
-    /// The view, presence, kill and Tor status pushers, and what else runs
-    /// until shutdown.
+    /// The view, presence, kill, destination and Tor status pushers, and what
+    /// else runs until shutdown.
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// One status watcher per map, stopped when the map is left.
     watchers: Mutex<BTreeMap<MapId, JoinHandle<()>>>,
@@ -277,7 +279,7 @@ struct Shared<S> {
     /// `rereading` and the model's lock, and never while `jump_sources` is
     /// held.
     pasting: tokio::sync::Mutex<()>,
-    /// Wakes the view, presence and kill pushers, and lets waiting scans go.
+    /// Wakes the view, presence, kill and destination pushers, and lets waiting scans go.
     wakes: changes::Wakes,
     /// The clipboard text last read or pasted.
     clipboard_seen: Mutex<Seen>,
@@ -356,6 +358,8 @@ struct Model {
     /// The systems that alerted since the last sound and desktop
     /// notification, by ID (see [`alerts`]).
     alerting: BTreeMap<u32, topic::KillWarning>,
+    /// What the Destinations list needs to remember.
+    destinations: destinations::Kept,
     /// The cards that the view last built has only from presence, to tell
     /// when presence changes which those are (#400, #607).
     presence_cards: Option<PresenceCards>,
@@ -541,6 +545,7 @@ impl Model {
             pushed_kills: _,
             kill_warnings: _,
             alerting: _,
+            destinations: _,
             presence_cards,
             homes_shown,
             offers,
@@ -684,6 +689,7 @@ impl<S: Sink> Shell<S> {
             let mut model = shared.model();
             model.pushed_presence = Some(shared.presence_topic(&model));
             model.pushed_kills = Some(shared.kills_topic(&model));
+            model.destinations.pushed = Some(shared.destinations_topic(&model, now()));
             model.updates = shared.updates_topic(&model);
             model.kill_settings = shared.kill_settings();
             model.eve_logs = shared.eve_logs_topic(&model);
@@ -692,6 +698,10 @@ impl<S: Sink> Shell<S> {
             tokio::spawn(push_views(shared.clone(), combine_window)),
             tokio::spawn(presence::push_presence(shared.clone(), presence_interval)),
             tokio::spawn(kills::push_kills(shared.clone(), combine_window)),
+            tokio::spawn(destinations::push_destinations(
+                shared.clone(),
+                combine_window,
+            )),
             tokio::spawn(waiting_scans::release_waiting_scans(shared.clone())),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
             tokio::spawn(characters::push_login_phase(shared.clone())),
@@ -980,6 +990,16 @@ impl<S: Sink> Shared<S> {
     /// Never held while taking the model's lock.
     fn esi_names(&self) -> MutexGuard<'_, names::EsiNames> {
         self.esi_names.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn active_member(&self, model: &Model) -> Option<Member> {
+        self.installation.member(model.active?)
+    }
+
+    /// `model`'s active map as last read; `None` until it has arrived.
+    fn active_map<'m>(&self, model: &'m Model) -> Option<(Member, &'m MapState)> {
+        let state = model.maps.get(&model.active?)?;
+        Some((self.active_member(model)?, state))
     }
 
     /// The view of map `active`, read now.

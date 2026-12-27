@@ -7,7 +7,7 @@
 //!
 //! # Adding a topic
 //!
-//! 1. Define its type here with
+//! 1. Define its type here, or in a file of its own in `topic/`, with
 //!    `#[derive(Debug, Clone, PartialEq, Serialize, Type, Event)]`. The event
 //!    name is the type name in kebab case.
 //! 2. Build its value in [`Shell`](crate::Shell) from the model there, add a
@@ -21,6 +21,10 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
+
+mod destinations;
+
+pub use destinations::{Destination, Destinations, RouteCounts, RoutePreference, RouteStart};
 
 /// A map ID as the UI sends and sees it: 32 lowercase hex digits, as text.
 /// Whatever the UI sends is only checked when a command parses it into a

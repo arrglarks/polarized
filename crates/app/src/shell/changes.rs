@@ -4,10 +4,11 @@
 //! [`Shared::changed`] does all the pushing for it. It takes the locked
 //! model, so what it pushes at once reaches the sink in the order the model
 //! changed, and it never takes that lock itself. `active_map_view`,
-//! `presence` and `kills` aren't pushed at once: their pushers
-//! ([`push_views`], [`push_presence`](presence::push_presence) and
-//! [`push_kills`](kills::push_kills)) are woken, combine changes and read the
-//! model later (ADR 0008).
+//! `presence`, `kills` and `destinations` aren't pushed at once: their
+//! pushers ([`push_views`], [`push_presence`](presence::push_presence),
+//! [`push_kills`](kills::push_kills) and
+//! [`push_destinations`](destinations::push_destinations)) are woken, combine
+//! changes and read the model later (ADR 0008).
 //!
 //! To add a change: give [`Change`] a variant that says what happened, not
 //! what to push, give it an arm in [`Shared::changed`], and name it where
@@ -65,6 +66,13 @@ pub(super) enum Change {
     KillSettings,
     /// A kill warning was dismissed, or is over just because time passed.
     KillWarnings,
+    /// What is on the Destinations list changed, by which settings its routes
+    /// are chosen, or how a connection stands just because time passed: what
+    /// no topic but `destinations` shows.
+    // Private destinations (#619), the route settings (#620), the check for
+    // ageing connections (#617) and the pick (#624) are the first to say so.
+    #[expect(dead_code)]
+    Destinations,
     /// What peers share about their characters may have changed.
     PeersPresence,
     /// A character was logged in or out, or switched on or off for a map.
@@ -113,8 +121,8 @@ pub(super) enum RosterChange {
     NewAlone,
 }
 
-/// Wakes the tasks that push `active_map_view`, `presence` and `kills`, and
-/// the one that lets waiting scans go. Only [`Shared::changed`] does, except
+/// Wakes the tasks that push `active_map_view`, `presence`, `kills` and
+/// `destinations`, and the one that lets waiting scans go. Only [`Shared::changed`] does, except
 /// for a scan that has just begun to wait; the tasks wait here.
 #[derive(Default)]
 pub(super) struct Wakes {
@@ -127,6 +135,7 @@ pub(super) struct Wakes {
     presence: Notify,
     presence_at_once: Notify,
     kills: Notify,
+    destinations: Notify,
     waiting_scans: Notify,
 }
 
@@ -169,6 +178,11 @@ impl Wakes {
         self.kills.notified().await;
     }
 
+    /// Waits until the `destinations` topic may have changed.
+    pub(super) async fn destinations_changed(&self) {
+        self.destinations.notified().await;
+    }
+
     /// Waits until a waiting scan's system may be on its map, or its jump
     /// may be over.
     pub(super) async fn waiting_scans_may_go(&self) {
@@ -193,6 +207,7 @@ impl<S: Sink> Shared<S> {
                 self.push_characters(model);
                 self.wakes.wake_view();
                 self.wakes.kills.notify_one();
+                self.wakes.destinations.notify_one();
                 self.our_presence_changed(model);
             }
             Change::ActiveMap => {
@@ -204,12 +219,16 @@ impl<S: Sink> Shared<S> {
                 // shown.
                 self.wakes.presence.notify_one();
                 self.wakes.kills.notify_one();
+                self.wakes.destinations.notify_one();
             }
             Change::Renamed => {
                 self.push_maps(model);
                 self.push_active_map_peers(model);
             }
-            Change::Shown(map) => self.wake_view_of(model, map),
+            Change::Shown(map) => {
+                self.wake_view_of(model, map);
+                self.wake_destinations_of(model, map);
+            }
             Change::Document(map, reread) => self.document_changed(model, map, reread),
             Change::Kills(map) => {
                 if model.active == Some(map) {
@@ -222,6 +241,7 @@ impl<S: Sink> Shared<S> {
             Change::SignedHomes(map) => {
                 self.held_jumps_may_show(model);
                 self.wake_waiting_scans(model);
+                self.wake_destinations_of(model, map);
                 if model.active == Some(map) {
                     self.wakes.kills.notify_one();
                 }
@@ -231,12 +251,18 @@ impl<S: Sink> Shared<S> {
                 self.push_installation(model);
                 self.wakes.kills.notify_one();
             }
-            Change::Roster => self.wakes.presence.notify_one(),
+            Change::Destinations => self.wakes.destinations.notify_one(),
+            Change::Roster => {
+                self.wakes.presence.notify_one();
+                // The rest of the map may be new too.
+                self.wakes.destinations.notify_one();
+            }
             Change::PeersPresence => {
                 // Which decides whether the view changes too.
                 self.wakes.presence.notify_one();
                 // Which systems the view draws may have changed.
                 self.wakes.kills.notify_one();
+                self.wakes.destinations.notify_one();
             }
             Change::Peers(map) => self.push_peers_of(model, map),
             Change::Roles(map) => {
@@ -248,6 +274,8 @@ impl<S: Sink> Shared<S> {
                 if shown.map(|(_, shown)| shown) != now {
                     self.wake_view_of(model, map);
                 }
+                // Who may edit the homes may edit map-wide destinations.
+                self.wake_destinations_of(model, map);
             }
             Change::Characters { map } => {
                 self.push_characters(model);
@@ -261,6 +289,7 @@ impl<S: Sink> Shared<S> {
                 // A gated map gets no kills without a character, and only
                 // one that is switched on gets kill warnings.
                 self.wakes.kills.notify_one();
+                self.wakes.destinations.notify_one();
                 self.wake_waiting_scans(model);
                 self.our_presence_changed(model);
             }
@@ -280,6 +309,8 @@ impl<S: Sink> Shared<S> {
                     // Kill warnings are about where characters are, as long
                     // as their logins work.
                     self.wakes.kills.notify_one();
+                    // The start can be where one of them is.
+                    self.wakes.destinations.notify_one();
                 }
                 self.wake_waiting_scans(model);
                 self.our_presence_changed(model);
@@ -323,6 +354,7 @@ impl<S: Sink> Shared<S> {
             self.held_jumps_may_show(model);
             self.wake_waiting_scans(model);
             self.wake_view_of(model, map);
+            self.wake_destinations_of(model, map);
             // Which systems the view draws may have changed.
             if model.active == Some(map) {
                 self.wakes.kills.notify_one();
@@ -335,6 +367,14 @@ impl<S: Sink> Shared<S> {
     fn wake_view_of(&self, model: &Model, map: MapId) {
         if model.active == Some(map) {
             self.wakes.wake_view();
+        }
+    }
+
+    /// Wakes the pusher of `destinations` if `map` is the active map, the
+    /// only one whose destinations are pushed.
+    fn wake_destinations_of(&self, model: &Model, map: MapId) {
+        if model.active == Some(map) {
+            self.wakes.destinations.notify_one();
         }
     }
 
