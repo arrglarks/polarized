@@ -314,6 +314,32 @@ async fn reported_mass_is_shown_with_when_it_was_reported() {
 }
 
 #[tokio::test]
+async fn clearing_mass_takes_the_report_off_the_connection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = with_connection(tmp.path()).await;
+    shell
+        .report_mass(map.clone(), conn.clone(), MassState::Critical)
+        .await
+        .unwrap();
+
+    shell.clear_mass(map.clone(), conn.clone()).await.unwrap();
+
+    assert_eq!(line(&shell).await.reported.mass, None);
+
+    let e = shell
+        .clear_mass(map.clone(), "nonsense".into())
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    let e = shell
+        .clear_mass(map.clone(), format!("{J105443}:30000142"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_collapsed_connection_has_no_estimate_but_stays_on_the_map() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;
@@ -584,6 +610,30 @@ async fn an_unknown_systems_eol_report_is_cleared_from_its_panel() {
 
     let e = shell
         .clear_signature_eol(map.clone(), J123555, "XYZ-999".into())
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidArgument);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unknown_systems_mass_report_is_cleared_from_its_panel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell
+        .report_signature_mass(map.clone(), J123555, "ABC-123".into(), MassState::Reduced)
+        .await
+        .unwrap();
+
+    shell
+        .clear_signature_mass(map.clone(), J123555, "ABC-123".into())
+        .await
+        .unwrap();
+
+    assert_eq!(unknown(&shell).await.reported.mass, None);
+
+    let e = shell
+        .clear_signature_mass(map.clone(), J123555, "XYZ-999".into())
         .await
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::InvalidArgument);

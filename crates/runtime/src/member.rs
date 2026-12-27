@@ -1297,6 +1297,11 @@ impl Member {
         self.edit(move |doc| doc.report_mass(id, mass, at)).await
     }
 
+    /// Clears connection `id`'s mass report: see [`MapDocument::clear_mass`].
+    pub async fn clear_mass(&self, id: ConnectionId) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.clear_mass(id)).await
+    }
+
     /// Sets the kind of signature `key`, its scan group and group together,
     /// in one edit (#350).
     pub async fn set_signature_kind(
@@ -1416,6 +1421,12 @@ impl Member {
     ) -> Result<Option<ReportWritten>, MemberError> {
         self.edit(move |doc| doc.report_signature_mass(&key, mass, at))
             .await
+    }
+
+    /// Clears the mass report on wormhole signature `key`: see
+    /// [`MapDocument::clear_signature_mass`].
+    pub async fn clear_signature_mass(&self, key: SignatureKey) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.clear_signature_mass(&key)).await
     }
 
     /// Marks connection `id` collapsed, returning what it wrote for

@@ -199,10 +199,13 @@
 
   <SeenInGame
     eolReported={unknown.reported.eol !== null}
+    massReported={unknown.reported.mass !== null}
     onEol={reportEol}
     onClearEol={() =>
       run(() => commands.clearSignatureEol(mapId, unknown.system, unknown.sig_id))}
     onMass={reportMass}
+    onClearMass={() =>
+      run(() => commands.clearSignatureMass(mapId, unknown.system, unknown.sig_id))}
   />
 </aside>
 

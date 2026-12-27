@@ -839,6 +839,17 @@ pub async fn report_mass(
     shell.report_mass(map_id, connection, mass).await
 }
 
+/// Clears a connection's mass report, whoever made it (#587).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_mass(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+) -> Result<(), CommandError> {
+    shell.clear_mass(map_id, connection).await
+}
+
 /// Sets the hole type seen on an unknown system's wormhole signature
 /// (`sig_id` in `system_id`). Blank clears it; it must be a real type.
 #[tauri::command]
@@ -932,6 +943,19 @@ pub async fn report_signature_mass(
     shell
         .report_signature_mass(map_id, system_id, sig_id, mass)
         .await
+}
+
+/// Clears the mass report on an unknown system's wormhole (signature
+/// `sig_id` in `system_id`), whoever made it (#587).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_signature_mass(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+) -> Result<(), CommandError> {
+    shell.clear_signature_mass(map_id, system_id, sig_id).await
 }
 
 /// Marks a connection collapsed. It stays on the map with no estimate.
