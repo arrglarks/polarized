@@ -21,7 +21,7 @@
 //!                                    once each by the member they name
 //! destinations/<system>/added_at  Int  the map-wide destinations (spec
 //!                                    #614): keys of the root itself too
-//! homes        List<Int>  replaced whole by set_homes; in a map with a
+//! homes        List<Int>  replaced whole by every edit; in a map with a
 //!                         signed home list only a copy for old clients
 //!                         (ADR 0018)
 //! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool,
@@ -710,10 +710,37 @@ impl MapDocument {
         Ok(())
     }
 
-    /// Replaces the homes in the document. They are the map's homes only
-    /// while no signed list counts ([`MapDocument::set_signed_homes`]).
+    /// Replaces the homes in the document, as [`edit_homes`](Self::edit_homes)
+    /// does.
     pub fn set_homes(&mut self, homes: &Homes) -> Result<(), EditError> {
-        self.write_homes(homes.as_slice())
+        self.edit_homes(homes.as_slice())
+    }
+
+    /// Makes `homes` the document's own, as an edit in a map without an owner
+    /// key: also deletes the map-wide entries of the homes this adds or
+    /// removes. They are the map's homes only while no signed list counts
+    /// ([`MapDocument::set_signed_homes`]).
+    pub fn edit_homes(&mut self, homes: &[SystemId]) -> Result<(), EditError> {
+        let before = self.document_homes().ok_or(EditError::NotInitialised)?;
+        self.write_homes(homes)?;
+        self.clear_changed_homes(&before, homes)
+    }
+
+    /// Deletes the map-wide entry of each system that is in only one of
+    /// `before` and `after`, the homes before and after an edit to them (spec
+    /// #614, D6). It belongs in the same commit as that edit. Without such an
+    /// entry nothing is written.
+    pub fn clear_changed_homes(
+        &mut self,
+        before: &[SystemId],
+        after: &[SystemId],
+    ) -> Result<(), EditError> {
+        let removed = before.iter().filter(|home| !after.contains(home));
+        let added = after.iter().filter(|home| !before.contains(home));
+        for &system in removed.chain(added) {
+            self.remove_map_destination(system)?;
+        }
+        Ok(())
     }
 
     /// Takes `homes` as the homes in force, from the signed list that counts
@@ -737,9 +764,10 @@ impl MapDocument {
         })
     }
 
-    /// Writes `homes` as the document's own: an edit in a map without an
-    /// owner key, or a copy of the signed list for clients from before
-    /// signed homes. An empty list leaves the document with no homes.
+    /// Writes `homes` as the document's own and nothing else: a copy of the
+    /// signed list for clients from before signed homes, where
+    /// [`edit_homes`](Self::edit_homes) is an edit. An empty list leaves the
+    /// document with no homes.
     pub fn write_homes(&mut self, homes: &[SystemId]) -> Result<(), EditError> {
         let current = self.document_homes().ok_or(EditError::NotInitialised)?;
         if current == homes {

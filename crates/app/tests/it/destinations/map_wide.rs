@@ -1,4 +1,4 @@
-//! Map-wide destinations (D2 to D6, D8, T7): in the map, for every member,
+//! Map-wide destinations (D2 to D8, T7): in the map, for every member,
 //! edited by whoever may edit its homes. What concurrent edits come to is
 //! tested in `core`.
 
@@ -178,6 +178,109 @@ async fn a_home_with_an_entry_shows_as_a_home_only_and_cannot_be_added() {
     let shown = pushed(&shell, "both lines", |d| d.list.len() == 2).await;
     assert_eq!(map_wide(&shown), ["Amarr"]);
     shell.shutdown().await;
+}
+
+/// Makes Amarr map-wide in `shell`'s map `map`, then a home, and then no home
+/// any more, twice: the second time it is given an entry while it is a home.
+/// It is private throughout (D7), so its line stays. No push may show it as a
+/// home and map-wide, or as neither before it stops being a home.
+async fn becomes_a_home_and_stops_being_one(shell: &Shell<Recorder>, map: &UiMapId) {
+    let sorts = |d: &Destinations| {
+        let amarr = d.list.iter().find(|line| line.system_id == AMARR);
+        amarr.map(|line| (line.home, line.map_wide, line.private))
+    };
+    const MAP_WIDE: (bool, bool, bool) = (false, true, true);
+    const HOME: (bool, bool, bool) = (true, false, true);
+    const PRIVATE: (bool, bool, bool) = (false, false, true);
+    let shows = async |expected| {
+        pushed(shell, &format!("{expected:?}"), |d| {
+            sorts(d) == Some(expected)
+        })
+        .await;
+    };
+    shell.add_private_destination(AMARR).await.unwrap();
+    shows(PRIVATE).await;
+    shell.sink().clear();
+
+    shell.add_map_destination(map.clone(), AMARR).await.unwrap();
+    shows(MAP_WIDE).await;
+    shell.add_home(map.clone(), AMARR).await.unwrap();
+    shows(HOME).await;
+    shell.remove_home(map.clone(), AMARR).await.unwrap();
+    shows(PRIVATE).await;
+    shell.add_home(map.clone(), AMARR).await.unwrap();
+    shows(HOME).await;
+    // Another member's, written while this one made it a home.
+    shell.write_map_destinations(map, vec![AMARR]).await;
+    shell.remove_home(map.clone(), AMARR).await.unwrap();
+    shows(PRIVATE).await;
+
+    let mut seen: Vec<_> = shell
+        .sink()
+        .all::<Destinations>()
+        .iter()
+        .map(sorts)
+        .collect();
+    seen.dedup();
+    let expected = [MAP_WIDE, HOME, PRIVATE, HOME, PRIVATE];
+    assert_eq!(seen, expected.map(Some));
+    assert_eq!(shell.get_destinations().list.len(), 2);
+}
+
+// 34, without signed homes.
+#[tokio::test]
+async fn one_that_becomes_a_home_and_stops_being_one_is_off_the_list() {
+    let world = World::new().await;
+    let shell = world.open("a").await;
+    let map = map(&shell, "Chain", &[JITA]).await;
+    becomes_a_home_and_stops_being_one(&shell, &map).await;
+    shell.shutdown().await;
+}
+
+// 34, with signed homes.
+#[tokio::test]
+async fn one_that_becomes_a_signed_home_and_stops_being_one_is_off_the_list() {
+    let world = World::new().await;
+    let gated = Gated::new(&world).await;
+    let Gated { a, b, map } = &gated;
+    pushed(a, "the home", |d| d.list.len() == 1).await;
+    becomes_a_home_and_stops_being_one(a, map).await;
+    pushed(b, "the home alone", |d| {
+        d.list.len() == 1 && d.list[0].home && map_wide(d).is_empty()
+    })
+    .await;
+    gated.shutdown().await;
+}
+
+// The signed list and the document reach the shell apart.
+#[tokio::test]
+async fn a_signed_home_and_its_entry_go_in_one_push_whatever_else_is_signed() {
+    let world = World::new().await;
+    let gated = Gated::new(&world).await;
+    let Gated { a, map, .. } = &gated;
+    let mut bee = gated.make_b_a_manager().await;
+    for _ in 0..5 {
+        a.add_home(map.clone(), AMARR).await.unwrap();
+        a.write_map_destinations(map, vec![AMARR]).await;
+        pushed(a, "Amarr as a home", |d| d.list.len() == 2).await;
+        a.sink().clear();
+
+        // The news of the managers can have the shell read the homes before
+        // it hears that the document changed.
+        let (managers, home) = tokio::join!(
+            a.remove_manager(map.clone(), bee),
+            a.remove_home(map.clone(), AMARR),
+        );
+        managers.unwrap();
+        home.unwrap();
+
+        pushed(a, "Perimeter alone", |d| d.list.len() == 1).await;
+        for push in a.sink().all::<Destinations>() {
+            assert_eq!(map_wide(&push), [""; 0]);
+        }
+        bee = gated.make_b_a_manager().await;
+    }
+    gated.shutdown().await;
 }
 
 // 37, and D5: what this version doesn't know isn't shown, but counts.

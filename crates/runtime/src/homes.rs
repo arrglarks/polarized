@@ -9,6 +9,10 @@
 //! The same edit copies what was signed into the document, for clients from
 //! before signed homes. Nothing else writes them there.
 //!
+//! An edit that adds or removes a home also deletes that system's map-wide
+//! entry, signed homes or not (spec #614, D6). Signing the same homes again
+//! deletes none.
+//!
 //! Besides the edits a member asks for, a list is signed:
 //!
 //! - by a member that [owes](polarized_core::MapRoles::owes_homes) one, as
@@ -115,8 +119,9 @@ impl HomeEdit {
 
 /// Signs with `make`, given what is held and the homes in force (`None` if
 /// they are in a document that hasn't arrived). If that signed any homes,
-/// copies the ones then in force into `doc`. Returns whether what is held
-/// changed.
+/// copies the ones then in force into `doc`, and deletes the map-wide
+/// entries of those that the new list adds or removes. Returns whether what
+/// is held changed.
 fn sign_on(
     doc: &mut MapDocument,
     shared: &RolesShared,
@@ -124,6 +129,7 @@ fn sign_on(
 ) -> Result<bool, SignError> {
     let document = doc.document_homes();
     let mut signed_homes = false;
+    let mut edited = None;
     let changed = shared.sign(|roles, key| {
         let homes = match roles.homes() {
             Some(list) => Some(list.homes().to_vec()),
@@ -133,15 +139,26 @@ fn sign_on(
                 homes
             }),
         };
+        let before = homes.clone();
         let signed = make(roles, key, homes)?;
         signed_homes = signed
             .iter()
             .any(|s| matches!(s, Snapshot::Homes(_) | Snapshot::CarriedHomes(_)));
+        // What a handover carries are the homes in force.
+        let list = signed.iter().find_map(|s| match s {
+            Snapshot::Homes(list) => Some(list.homes().to_vec()),
+            _ => None,
+        });
+        edited = before.zip(list);
         Ok(signed)
     })?;
+    // Both fail only if the map hasn't arrived: there is nothing to copy to,
+    // and no entry.
     if signed_homes && let Some(homes) = shared.signed_homes() {
-        // Fails only if the map hasn't arrived: there is nothing to copy to.
         let _ = doc.write_homes(&homes);
+    }
+    if let Some((before, after)) = edited {
+        let _ = doc.clear_changed_homes(&before, &after);
     }
     Ok(changed)
 }
@@ -183,7 +200,7 @@ impl Member {
         self.edit(move |doc| {
             doc.add_system(system, at)?;
             let homes = HomeEdit::Add(system).on(&document_homes(doc)?);
-            doc.write_homes(&homes.expect("only removing a home can leave none"))
+            doc.edit_homes(&homes.expect("only removing a home can leave none"))
         })
         .await
     }
@@ -199,7 +216,7 @@ impl Member {
             return self.sign_home_edit(edit, None).await;
         }
         self.edit(move |doc| match edit.on(&document_homes(doc)?) {
-            Ok(homes) => doc.write_homes(&homes).map(Ok),
+            Ok(homes) => doc.edit_homes(&homes).map(Ok),
             Err(last) => Ok(Err(last)),
         })
         .await
@@ -210,7 +227,8 @@ impl Member {
     /// with the `fixtures` feature.
     #[cfg(feature = "fixtures")]
     pub async fn set_document_homes(&self, homes: Homes) -> Result<(), MemberError> {
-        self.edit(move |doc| doc.set_homes(&homes)).await
+        self.edit(move |doc| doc.write_homes(homes.as_slice()))
+            .await
     }
 
     /// Test fixture: signs `homes` without copying them into the document, so

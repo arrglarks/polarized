@@ -3993,6 +3993,66 @@ async fn a_home_edit_that_loses_the_tie_break_is_made_again_on_top_of_the_winner
     a.installation.shutdown().await.unwrap();
 }
 
+/// The systems with a map-wide entry in `member`'s map.
+async fn map_wide(member: &Member) -> Vec<SystemId> {
+    let destinations = member.state().await.unwrap().map_destinations;
+    destinations.into_keys().collect()
+}
+
+// D6 of #614.
+#[tokio::test]
+async fn an_edit_to_signed_homes_deletes_the_map_wide_entries_of_those_it_adds_or_removes() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let list = async |systems: &[SystemId]| {
+        let written = map_a.write_map_destinations(systems.to_vec(), Timestamp(1));
+        written.await.unwrap();
+    };
+    list(&[HOME, SECOND, THIRD]).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    assert_eq!(map_wide(&map_a).await, [SECOND, THIRD]);
+
+    // No edit to the homes: HOME is one already and the only one, and
+    // SECOND isn't one.
+    list(&[HOME]).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    assert!(map_a.remove_home(HOME).await.unwrap().is_err());
+    assert_eq!(map_a.remove_home(SECOND).await.unwrap(), Ok(()));
+    assert_eq!(map_wide(&map_a).await, [HOME, SECOND, THIRD]);
+
+    let homes = polarized_core::Homes::try_from(vec![HOME, SECOND]).unwrap();
+    map_a.set_homes(homes).await.unwrap();
+    assert_eq!(map_wide(&map_a).await, [HOME, THIRD]);
+    assert_eq!(map_a.remove_home(HOME).await.unwrap(), Ok(()));
+    assert_eq!(map_wide(&map_a).await, [THIRD]);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_edit_to_the_homes_made_again_deletes_the_map_wide_entry_again() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    let manager = outside_manager(&map_a, true).await;
+    let base = map_a.roles().unwrap();
+    map_a.add_home(SECOND, Timestamp(1)).await.unwrap();
+    // Written at once by another member, as THIRD's was.
+    let written = map_a.write_map_destinations(vec![SECOND, THIRD], Timestamp(1));
+    written.await.unwrap();
+
+    let theirs = base.sign_homes(&manager, vec![HOME, THIRD]).unwrap();
+    let mut held = map_a.role_snapshots().unwrap();
+    held.insert(polarized_core::Snapshot::Homes(theirs));
+    assert!(map_a.insert_snapshots(&held).await.unwrap());
+
+    assert_eq!(homes(&map_a).await, [HOME, THIRD, SECOND]);
+    // THIRD is the manager's edit, and its app's to clear.
+    assert_eq!(map_wide(&map_a).await, [THIRD]);
+    a.installation.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn two_members_adding_a_home_at_once_both_end_up_in_the_list() {
     let network = MemoryNetwork::new();

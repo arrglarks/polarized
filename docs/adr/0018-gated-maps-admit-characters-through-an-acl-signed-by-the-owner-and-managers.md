@@ -90,6 +90,9 @@ A map can have **map-wide destinations**: systems that every member sees on the 
 
 **Only the member's own app enforces it**, as for the name. It refuses the edit and writes nothing, and undoing a removal needs the right too. The destinations are in the shared document, unsigned, and an entry that comes from a peer is taken whoever wrote it. Unlike the homes, they change nothing on the map itself: a wrong one is an extra line on a list, and one edit puts it right. The signed snapshots, the invite and `proto_version` stay as they are, and older versions keep the entries and pass them on.
 
-We accept this limit:
+A home has no entry of its own. Signing a list that adds or removes a home deletes that system's entry in the same step as it copies the list into the document. Signing the same homes again, as a new owner does, deletes none.
+
+We accept these limits:
 
 - **A modified client can still change the map-wide destinations** for everyone. The owner or a manager can change them back.
+- **An older version that adds or removes a home leaves the entry.** It doesn't show while the system is a home, but can again afterwards.

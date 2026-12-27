@@ -1,14 +1,15 @@
-//! Map-wide destinations in the map document (spec #614, D3 and D4): what
-//! concurrent edits come to. The scenario numbers are the spec's.
+//! Map-wide destinations in the map document (spec #614, D3, D4 and D6):
+//! what concurrent edits come to, and what an edit to the homes deletes. The scenario numbers are the spec's.
 
 use polarized_core::hex::from_hex;
 use polarized_core::{
-    ActorId, DocumentId, EditError, Epoch, MapDocument, MapId, MapName, PeerSyncState, SystemId,
-    Timestamp,
+    ActorId, DocumentId, EditError, Epoch, Homes, MapDocument, MapId, MapName, PeerSyncState,
+    SystemId, Timestamp,
 };
 
 const JITA: SystemId = SystemId(30_000_142);
 const AMARR: SystemId = SystemId(30_002_187);
+const PERIMETER: SystemId = SystemId(30_000_144);
 const DODIXIE: SystemId = SystemId(30_002_659);
 
 /// A map called "Chain" with the home Jita, as saved by 0.11.0, which knew
@@ -53,6 +54,10 @@ fn with_bob(mut alice: MapDocument) -> (MapDocument, MapDocument) {
     let mut bob = MapDocument::empty(alice.id(), actor(2));
     sync(&mut alice, &mut bob);
     (alice, bob)
+}
+
+fn homes(systems: &[SystemId]) -> Homes {
+    Homes::try_from(systems.to_vec()).unwrap()
 }
 
 fn listed(doc: &MapDocument) -> Vec<SystemId> {
@@ -115,6 +120,50 @@ fn an_add_wins_over_a_remove_that_hadnt_seen_it() {
     sync(&mut alice, &mut bob);
     assert_eq!(listed(&alice), [AMARR]);
     assert_eq!(listed(&bob), [AMARR]);
+}
+
+// 30
+#[test]
+fn one_made_a_home_and_map_wide_at_once_is_a_home_and_gone_once_it_stops_being_one() {
+    let mut alice = create(1);
+    alice.set_homes(&Homes::new(JITA)).unwrap();
+    let (mut alice, mut bob) = with_bob(alice);
+    alice.set_homes(&homes(&[JITA, AMARR])).unwrap();
+    bob.add_map_destination(AMARR, Timestamp(1_000)).unwrap();
+    sync(&mut alice, &mut bob);
+    for doc in [&alice, &bob] {
+        // It has an entry, which doesn't count while it is a home.
+        assert!(doc.state().unwrap().is_home(AMARR));
+        assert_eq!(listed(doc), [AMARR]);
+    }
+
+    alice.set_homes(&Homes::new(JITA)).unwrap();
+    sync(&mut alice, &mut bob);
+    for doc in [&alice, &bob] {
+        assert!(!doc.state().unwrap().is_home(AMARR));
+        assert_eq!(listed(doc), []);
+    }
+}
+
+#[test]
+fn an_edit_to_the_homes_deletes_only_the_entries_of_those_it_adds_or_removes() {
+    let mut doc = create(1);
+    doc.set_homes(&homes(&[JITA, DODIXIE])).unwrap();
+    for system in [JITA, AMARR, DODIXIE, PERIMETER] {
+        doc.add_map_destination(system, Timestamp(1_000)).unwrap();
+    }
+    // Dodixie goes, Amarr comes, and Jita stays.
+    doc.set_homes(&homes(&[AMARR, JITA])).unwrap();
+    assert_eq!(listed(&doc), [JITA, PERIMETER]);
+}
+
+// D9: the copy of a signed list isn't an edit to the homes.
+#[test]
+fn copying_the_homes_into_the_document_deletes_no_entry() {
+    let mut doc = create(1);
+    doc.add_map_destination(AMARR, Timestamp(1_000)).unwrap();
+    doc.write_homes(&[AMARR]).unwrap();
+    assert_eq!(listed(&doc), [AMARR]);
 }
 
 // 31

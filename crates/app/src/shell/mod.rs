@@ -1107,19 +1107,23 @@ impl<S: Sink> Shared<S> {
     }
 
     /// `member`'s signed snapshots changed, and with them the homes may
-    /// have, which the document needn't say (ADR 0018): keeps them.
+    /// have, which the document needn't say (ADR 0018): keeps them. With them
+    /// go the map-wide destinations, as an edit to the homes clears theirs in
+    /// the same step (spec #614, D6), and this may be read before
+    /// [`map_changed`](Self::map_changed) hears of it.
     async fn signed_homes_changed(&self, member: &Member) {
         let _rereading = self.rereading.lock().await;
-        let Ok(MapState { homes, .. }) = member.state().await else {
+        let Ok(state) = member.state().await else {
             return;
         };
         let id = member.map_id();
         let mut model = self.model();
-        // Only the homes: what else is new is for `map_changed` to find.
-        if let Some(state) = model.maps.get_mut(&id)
-            && state.homes != homes
+        // Nothing more: what else is new is for `map_changed` to find.
+        if let Some(kept) = model.maps.get_mut(&id)
+            && kept.homes != state.homes
         {
-            state.homes = homes;
+            kept.homes = state.homes;
+            kept.map_destinations = state.map_destinations;
             self.changed(&model, Change::SignedHomes(id));
         }
     }
