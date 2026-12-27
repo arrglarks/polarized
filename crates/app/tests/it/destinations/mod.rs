@@ -6,6 +6,7 @@
 mod ageing;
 mod gated;
 mod homes;
+mod picked;
 mod private;
 mod pushes;
 mod settings;

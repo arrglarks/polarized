@@ -43,3 +43,70 @@ export function privateIcon(browser, system) {
 export function preferenceLink(browser) {
   return browser.$(BOX).$("header button.link");
 }
+
+/** The picked route's ribbon, by CSS. */
+export const RIBBON = "section[aria-labelledby='route-heading']";
+
+/** A destination's line in the box, by system ID: a button. */
+export function destinationLine(browser, system) {
+  return browser.$(`${BOX} li[data-system="${system}"] > .line`);
+}
+
+/** Waits until focus is on a destination's line. */
+export async function waitForLineFocus(browser, system) {
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        (id) => document.activeElement?.closest(".line")?.parentElement.dataset.system === id,
+        String(system),
+      ),
+    { timeoutMsg: `focus never went to ${system}'s line` },
+  );
+}
+
+/** What the ribbon shows: what its heading and the text beside it say, its
+ * link, if any, and how many systems are on the route. `null` when closed. */
+export function ribbon(browser) {
+  return browser.execute((ribbon) => {
+    const el = document.querySelector(ribbon);
+    if (!el) return null;
+    const text = (part) => part.textContent.replace(/\s+/g, " ").trim();
+    const link = el.querySelector("header .link");
+    return {
+      says: `${text(el.querySelector("h2"))}: ${text(el.querySelector("header > span"))}`,
+      link: link && text(link),
+      systems: el.querySelectorAll("ol button").length,
+    };
+  }, RIBBON);
+}
+
+/** Waits until the ribbon shows exactly this, as `ribbon` gives it. */
+export async function waitForRibbon(browser, wanted) {
+  const want = JSON.stringify(wanted);
+  let last;
+  await waitUntil(
+    browser,
+    async () => (last = JSON.stringify(await ribbon(browser))) === want,
+    () => `the ribbon never showed ${want}; last: ${last}`,
+  );
+}
+
+/** The square of the `n`th system on the route, the start being 0. */
+export function square(browser, n) {
+  return browser.$(`${RIBBON} ol li:nth-child(${n + 1}) button`);
+}
+
+/** Waits until the ribbon names this system, as one that is pointed at, or
+ * none with "". */
+export async function waitForPointed(browser, want) {
+  let last;
+  await waitUntil(
+    browser,
+    async () =>
+      (last = await browser.execute(
+        (ribbon) => document.querySelector(`${ribbon} .pointed`)?.textContent.trim(),
+        RIBBON,
+      )) === want,
+    () => `the ribbon never named “${want}”; last: “${last}”`,
+  );
+}

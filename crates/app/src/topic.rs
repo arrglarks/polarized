@@ -25,8 +25,9 @@ use tauri_specta::Event;
 mod destinations;
 
 pub use destinations::{
-    Destination, Destinations, RouteCounts, RouteEol, RouteMass, RoutePreference, RouteSettings,
-    RouteStart, SmallestHole,
+    Destination, Destinations, FullRoute, PickedDestination, RouteConnection, RouteCounts,
+    RouteEntry, RouteEol, RouteMass, RoutePreference, RouteSettings, RouteSpace, RouteStart,
+    RouteSystem, SmallestHole,
 };
 
 /// A map ID as the UI sends and sees it: 32 lowercase hex digits, as text.

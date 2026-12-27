@@ -19,8 +19,8 @@ use crate::topic::{
     Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, EveScoutImport, FarEnd,
     FarSystem, FollowedCharacter, HoleTypeDetails, KeepChoice, Kilograms, MapView, MassReport,
     OpenConnection, PastePreview, PossibleHoleType, RemovalOffer, RemovalPreview, RemovalTrigger,
-    RepointPreview, Reported, SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit,
-    UnknownSystem, UtcMillis, WormholeLine,
+    RepointPreview, Reported, RouteConnection, SeenReports, SignatureLine, Size, Static,
+    SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -543,12 +543,16 @@ fn other_end(id: ConnectionId, end: SystemId) -> SystemId {
     if end == id.low() { id.high() } else { id.low() }
 }
 
+/// Connection `c`'s estimate as a topic carries it. Its times don't depend on
+/// the time it is made for, only its status does. A topic carries just the
+/// times, so it never goes stale; the UI works the status out from them on
+/// its 1 s tick.
+fn line_estimate(c: &Connection) -> Option<EstimateTimes> {
+    polarized_runtime::estimate(c, Sde::embedded(), Timestamp(0)).map(times)
+}
+
 fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
     let (low, high) = (c.id.low(), c.id.high());
-    // The estimate's times don't depend on the time it is made for, only
-    // its status does. The view carries just the times, so it never goes
-    // stale; the UI works the status out from them on its 1 s tick.
-    let estimate = polarized_runtime::estimate(c, Sde::embedded(), Timestamp(0)).map(times);
     // What the pair's facts infer (#259), worked out on read, never written.
     let narrowing = connection_narrowing(state, c);
     let size = PairSize::of(c, &narrowing);
@@ -587,7 +591,7 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
             mass: c.mass.as_ref().map(mass_report),
             collapsed: c.collapsed.as_ref().map(|r| r.at.into()),
         },
-        estimate,
+        estimate: line_estimate(c),
         size: size.value,
         size_inferred: size.inferred,
         size_given: size.given,
@@ -1007,6 +1011,25 @@ pub(crate) fn system_name(id: SystemId) -> String {
     Sde::embedded()
         .system(id)
         .map_or_else(|| id.to_string(), |s| s.name.clone())
+}
+
+/// `connection` as a route goes through it out of `from`: what the map shows
+/// of it, and whether it is `doubtful`.
+pub(crate) fn route_connection(
+    state: &MapState,
+    connection: &Connection,
+    from: SystemId,
+    doubtful: bool,
+) -> RouteConnection {
+    let sig_id = connection.wormhole_in(from).and_then(|w| w.sig_id);
+    RouteConnection {
+        id: connection.id.to_string(),
+        sig_id: sig_id.map(|sig| sig.to_string()),
+        size: PairSize::of(connection, &connection_narrowing(state, connection)).value,
+        mass: connection.mass.as_ref().map(|report| report.value.into()),
+        doubtful,
+        estimate: line_estimate(connection),
+    }
 }
 
 /// A card with everything static data says about `id`, and nothing from the

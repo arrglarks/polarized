@@ -60,13 +60,14 @@ export function keepFocusAfter(
  * Keeps focus in a list whose lines go and change places by themselves. If
  * it was on a control in a line that goes, it moves to the `control` of the
  * next line, of the previous one, or else to the `heading` (ADR 0016 rule
- * 21); in a line that only moved, it stays. `changed` reads the state the
+ * 21); in a line that only moved, it stays. `control` also gets what had
+ * focus, or was pressed, in the line that goes. `changed` reads the state the
  * lines are drawn from. Call it while a component is set up.
  */
 export function keepFocusInList(
   changed: () => unknown,
   list: () => Element | null | undefined,
-  control: (line: Element) => Focusable | null,
+  control: (line: Element, held: Element) => Focusable | null,
   heading: () => Focusable | null | undefined,
 ) {
   let left: { line: Element; focused: Element | null; places: Places } | null = null;
@@ -77,9 +78,10 @@ export function keepFocusInList(
     const from = list();
     // Not always an `HTMLElement`: a press can land on an icon's drawing.
     const held = from ? heldControl(from) : null;
-    const line = held instanceof Element ? held.closest("li") : null;
+    if (!(held instanceof Element)) return;
+    const line = held.closest("li");
     if (!line) return;
-    const of = (other: Element | null) => (other ? control(other) : null);
+    const of = (other: Element | null) => (other ? control(other, held) : null);
     const [next, previous] = [of(line.nextElementSibling), of(line.previousElementSibling)];
     const focused = held === document.activeElement ? document.activeElement : null;
     left = { line, focused, places: { next, previous, container: heading() } };

@@ -42,6 +42,7 @@ function topic(changes: Partial<Destinations> = {}): Destinations {
     preference: "Shorter",
     may_edit_map_wide: true,
     list: [],
+    picked: null,
     ...changes,
   };
 }

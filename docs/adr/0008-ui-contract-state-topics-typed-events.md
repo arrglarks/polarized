@@ -100,6 +100,7 @@ In a map with an owner key only the owner and the managers rename the map ([ADR 
 - `preference`: whether the counts are for shorter, safer or less secure routes.
 - `may_edit_map_wide`: whether this member may edit map-wide destinations, by the same check as for homes.
 - `list`: one line per destination in the order they are shown, with its label, whether it is on the map, whether it is a home, map-wide or private, and whether it is the start. For the main route and the better doubtful one it has the jumps and how many systems of each kind of space they enter.
+- `picked`: the destination whose route the member looks at, or `null`, with its main and its doubtful route in full. Each is its systems in order from the start: name, region, security, class and kind of space, and how the system is entered. That is by gate, or through a connection with its ID, the signature to warp to, its size, mass state and estimate as absolute times, and whether it is doubtful. No other destination has its routes in full.
 
 Which connections a route may use, which route is best and the order of the list are decided in Rust, in `core`'s routes and the shell. The UI only words them.
 
@@ -108,6 +109,8 @@ It is apart from `active_map_view`, so a route never lays the map out again. The
 The whole list is worked out anew on a new start, an edit to the map or its homes, a changed private destination, a new role, a changed route setting and another active map, whether the box is open or not. It is pushed only when it differs from the last push, with bursts combined as for `active_map_view`. Its command is `get_destinations`.
 
 Time alone can push it too, as it does `kills`: a route changes when a connection reaches end of life, expires or, with no known hole type, gets older than any type lives. So Rust checks once a second whether any connection's standing changed, and only then searches again. It doesn't set a timer for the next change: a computer that slept would miss it, while with the check the routes are right within a second of waking. The times that say when a standing changes are `core`'s alone. Between two checks the topic goes by the time of the last one.
+
+`pick_destination(system or none)` picks a destination of the active map. The pick is in Rust's memory only, as the routes in full come from there. It stays while the start moves, without a route too, and ends when it is closed, its destination leaves the list or another map becomes active. It isn't an edit, so it names no map. Which of the two routes is shown is the UI's own.
 
 `set_route_preference(preference)` changes the setting for shorter, safer or less secure routes, which is in the `installation` topic under `routes`, as the kill settings are under `kills`. Settings shows it from there. The box shows the `preference` that came with its counts. `set_route_eol(eol)`, `set_route_mass(mass)` and `set_smallest_route_hole(smallest)` change the other three beside it, which say what connections routes count on. No other topic depends on them.
 

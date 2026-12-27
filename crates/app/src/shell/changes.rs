@@ -68,8 +68,9 @@ pub(super) enum Change {
     KillWarnings,
     /// The user changed a setting that routes are chosen by.
     RouteSettings,
-    /// What is on the Destinations list changed, or how a connection stands
-    /// just because time passed: what no topic but `destinations` shows.
+    /// What is on the Destinations list changed, which of them is picked, or
+    /// how a connection stands just because time passed: what no topic but
+    /// `destinations` shows.
     Destinations,
     /// What peers share about their characters may have changed.
     PeersPresence,
