@@ -7,6 +7,7 @@
   import {
     commands,
     type MapId,
+    type MapView,
     type SystemCard,
   } from "./bindings";
   import { tick, untrack } from "svelte";
@@ -36,8 +37,9 @@
   }: {
     mapId: MapId;
     card: SystemCard;
-    /** The map's view, for the system's wormholes. */
-    view: WormholesView;
+    /** The map's view, for the system's wormholes and what can be set on
+     * them by hand. */
+    view: WormholesView & Pick<MapView, "classes" | "sizes">;
     /** Runs an edit, reporting a refused one; says whether it worked. */
     run: (edit: () => Promise<unknown>) => Promise<boolean>;
     /** Reports a refused at-once change in the notices. */
@@ -299,9 +301,12 @@
             {mapId}
             system={card.id}
             row={wormhole}
+            classes={view.classes}
+            sizes={view.sizes}
             open={openRow.key === key}
             {offered}
             {run}
+            {onError}
             onPress={() => openRow.press(key)}
             onEsc={() => openRow.close()}
             onKind={(kind) => setKind(sigId, kind)}
