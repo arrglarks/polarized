@@ -1,4 +1,4 @@
-//! What a line says, and the order of lines, private ones among them.
+//! What a line says, and the order of lines, of every sort.
 
 use super::*;
 
@@ -81,7 +81,7 @@ async fn each_home_says_how_far_it_is_and_through_which_space() {
     shell.shutdown().await;
 }
 
-// 48, without the lines that only map-wide destinations bring.
+// 48
 #[tokio::test]
 async fn the_closest_comes_first_then_what_only_a_doubtful_connection_leads_to() {
     let world = World::new().await;
@@ -91,9 +91,10 @@ async fn the_closest_comes_first_then_what_only_a_doubtful_connection_leads_to()
     ];
     let map = map(&shell, "Chain", &homes).await;
     // Neither is on the map. Nothing leads to the second.
-    for private in [NEW_CALDARI, J214534] {
-        shell.add_private_destination(private).await.unwrap();
-    }
+    shell.add_private_destination(NEW_CALDARI).await.unwrap();
+    (shell.add_map_destination(map.clone(), J214534))
+        .await
+        .unwrap();
     for (a, b) in [(JITA, AMARR), (JITA, J123555), (J123555, J105443)] {
         shell.connect(map.clone(), a, b).await.unwrap();
     }

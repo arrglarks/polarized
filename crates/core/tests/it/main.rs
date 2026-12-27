@@ -12,6 +12,7 @@ mod hidden_claim;
 mod home_list;
 mod jump;
 mod jumps;
+mod map_destinations;
 mod map_document;
 mod map_roles;
 mod readded_signature;

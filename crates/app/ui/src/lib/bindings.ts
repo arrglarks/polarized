@@ -186,6 +186,17 @@ export const commands = {
 	 */
 	removePrivateDestination: (system: number, offerUndo: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_private_destination", { system, offerUndo }, options),
 	/**
+	 *  Makes `system` a destination for every member of the map. Refused to a
+	 *  member that may not edit the homes, for a home, and past 100.
+	 */
+	addMapDestination: (mapId: MapId, system: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_map_destination", { mapId, system }, options),
+	/**
+	 *  Takes `system` off the map-wide destinations, for every member. With
+	 *  `offer_undo`, the removal gets the undo toast if the system's line leaves
+	 *  the list with it.
+	 */
+	removeMapDestination: (mapId: MapId, system: number, offerUndo: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_map_destination", { mapId, system, offerUndo }, options),
+	/**
 	 *  Takes away the kill warning about `system`: its notice stays away until
 	 *  the system would alert again (spec #382 §8.5).
 	 */
@@ -2713,7 +2724,13 @@ export type UndoAction =
  *  destinations, and its line went with it (#619): "Removed private
  *  destination Jita".
  */
-{ kind: "RemovedPrivateDestination"; system: string };
+{ kind: "RemovedPrivateDestination"; system: string } | 
+/**
+ *  The system named `system` was taken off the map-wide destinations,
+ *  and its line went with it (#622): "Removed map-wide destination
+ *  Jita".
+ */
+{ kind: "RemovedMapDestination"; system: string };
 
 /**
  *  An unknown system: the far side of an unclaimed wormhole signature,

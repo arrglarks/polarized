@@ -148,6 +148,61 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
+    /// Makes `system` a destination for every member of the map. One that is
+    /// already stays as it is. Refused to a member that may not edit the
+    /// homes, for a home, and past the limit (D2, D6, D8).
+    pub async fn add_map_destination(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = args::known_system(system)?;
+        member.add_map_destination(system, now()).await?;
+        Ok(())
+    }
+
+    /// Takes `system` off the map's own list, for every member. Refused to
+    /// one that may not edit the homes. If its line leaves the list with
+    /// that, and `offer_undo` says that the caller wants one, the removal
+    /// gets the undo toast (L9).
+    pub async fn remove_map_destination(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        offer_undo: bool,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = args::known_system(system)?;
+        let Some(removed) = member.remove_map_destination(system).await? else {
+            return Ok(());
+        };
+        // As the edit left it: the model follows the document a moment later.
+        let state = member.state().await?;
+        let id = member.map_id();
+        let mut model = self.model();
+        let gone = !listed(&model, &state).contains_key(&system);
+        if offer_undo && gone && model.active == Some(id) {
+            let action = UndoAction::RemovedMapDestination {
+                system: map_view::system_name(system),
+            };
+            let undoable = undo::Undoable::MapDestination(removed);
+            model.keep_for_undo(self.sink(), id, action, undoable);
+        }
+        Ok(())
+    }
+
+    /// Test fixture: writes these entries into the document of map `map_id`
+    /// whoever may, as a modified client does. Built only with the
+    /// `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub async fn write_map_destinations(&self, map_id: &UiMapId, systems: Vec<u32>) {
+        let member = self.member(map_id).expect("a map");
+        let systems = systems.into_iter().map(SystemId).collect();
+        let written = member.write_map_destinations(systems, now()).await;
+        written.expect("written");
+    }
+
     /// Chooses which routes are preferred, on every map.
     pub async fn set_route_preference(
         &self,
@@ -351,11 +406,16 @@ fn listed(model: &Model, state: &MapState) -> BTreeMap<SystemId, Sorts> {
     for home in state.homes.iter().flat_map(|homes| homes.as_slice()) {
         listed.entry(*home).or_default().home = true;
     }
-    for system in &model.destinations.private {
-        // One that this version doesn't know isn't shown (D5).
-        if Sde::embedded().system(*system).is_some() {
-            listed.entry(*system).or_default().private = true;
+    // One that this version doesn't know isn't shown (D5).
+    let known = |system: &&SystemId| Sde::embedded().system(**system).is_some();
+    for system in state.map_destinations.keys().filter(known) {
+        // A home with an entry shows as a home only (D6).
+        if !state.is_home(*system) {
+            listed.entry(*system).or_default().map_wide = true;
         }
+    }
+    for system in model.destinations.private.iter().filter(known) {
+        listed.entry(*system).or_default().private = true;
     }
     listed
 }

@@ -122,6 +122,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::pick_destination,
             commands::add_private_destination,
             commands::remove_private_destination,
+            commands::add_map_destination,
+            commands::remove_map_destination,
             commands::dismiss_kill_warning,
             commands::open_kill,
             commands::open_system_kills,
