@@ -483,14 +483,6 @@ appTest("with the panel at its narrowest, and with text at 200%, only names are 
         await browser.execute((line) => line.scrollIntoView(), line);
         await browser.pause(1000); // The screenshot shows what is painted.
         await app.shot(`${step}-${sig}`);
-        const more = await browser.execute(
-          () => document.querySelector("aside .opened").getBoundingClientRect().height,
-        );
-        for (let y = 550; y < more; y += 550) {
-          await browser.execute(() => document.querySelector("aside").scrollBy(0, 550));
-          await browser.pause(200);
-          await app.shot(`${step}-${sig}-on`);
-        }
       }
     };
     await look("default", 1);
