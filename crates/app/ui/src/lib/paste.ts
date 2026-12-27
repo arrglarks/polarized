@@ -53,7 +53,7 @@ function droppedWhy(gate: GateRefusal): string {
     case "Unverifiable":
       return "its characters couldn't be checked with the EVE servers for over 24 h";
     case "BadToken":
-      return "none of its gate logins verifies any more";
+      return "none of its characters can be verified any more";
     case "NotAdmitted":
       return "none of its characters is on the map's ACL any more";
   }

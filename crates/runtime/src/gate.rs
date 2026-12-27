@@ -4,8 +4,9 @@
 //!
 //! The runtime has no ESI or SSO code. The app hands it both as
 //! [`GateServices`]: a gate token for each of this member's characters,
-//! whether one has a gate login at all, a [`GateTokenCheck`] per peer session (it remembers each character's
-//! owner hash for that session), and the [`AffiliationLookup`].
+//! whether one has a login that gives them, a [`GateTokenCheck`] per peer
+//! session (it remembers each character's owner hash for that session), and
+//! the [`AffiliationLookup`].
 //!
 //! A peer passes when at least one of its characters' tokens verifies and
 //! that character passes the access policy, through the map's
@@ -73,7 +74,7 @@ pub const GATE_RENEW_BEFORE: Duration = Duration::from_secs(30);
 pub(crate) const GATE_TOKEN_SKEW: Duration = Duration::from_secs(60);
 
 /// How long a member waits before asking again for a token it couldn't
-/// get (no gate login, or SSO unreachable).
+/// get (no login that gives one, or SSO unreachable).
 const GATE_TOKEN_RETRY: Duration = Duration::from_secs(60);
 
 /// One of this member's gate tokens.
@@ -110,36 +111,33 @@ pub trait GateTokenCheck: Send + Sync {
     fn check<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<VerifiedToken, TokenRejected>>;
 }
 
-/// The gate logins couldn't be read, such as from a locked keychain. Says
+/// The characters' logins couldn't be read, such as from a locked keychain. Says
 /// why.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GateLoginsUnreadable(pub String);
+pub struct LoginsUnreadable(pub String);
 
-impl fmt::Display for GateLoginsUnreadable {
+impl fmt::Display for LoginsUnreadable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
 }
 
-impl std::error::Error for GateLoginsUnreadable {}
+impl std::error::Error for LoginsUnreadable {}
 
 /// What gated maps need from ESI and SSO, which the runtime can't reach
 /// itself. The app implements it; [`Installation::open`](crate::Installation::open)
 /// uses one that has no tokens and can't check any.
 pub trait GateServices: Send + Sync {
     /// A gate token for one of this member's characters, or `None` if it
-    /// has no gate login (or one can't be had right now). Asked for again
+    /// has no login that gives one, or one can't be had right now. Asked for again
     /// [`GATE_RENEW_BEFORE`] the last one's `expires_at`, so it must then
     /// hand out a new one.
     fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<OwnToken>>;
 
-    /// Whether one of this member's characters has a gate login: unlike
-    /// [`own_token`](Self::own_token), it doesn't matter whether EVE SSO
-    /// can be reached.
-    fn has_gate_login(
-        &self,
-        character_id: u64,
-    ) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>>;
+    /// Whether one of this member's characters has a login that gives gate
+    /// tokens. While EVE SSO can't be reached, one that may have such a login
+    /// counts as having it, though [`own_token`](Self::own_token) gets none.
+    fn can_prove(&self, character_id: u64) -> BoxFuture<'_, Result<bool, LoginsUnreadable>>;
 
     /// A token check for one peer session.
     fn token_checker(&self) -> Box<dyn GateTokenCheck>;
@@ -185,7 +183,7 @@ impl GateServices for NoGateServices {
         Box::pin(async { None })
     }
 
-    fn has_gate_login(&self, _: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+    fn can_prove(&self, _: u64) -> BoxFuture<'_, Result<bool, LoginsUnreadable>> {
         Box::pin(async { Ok(false) })
     }
 

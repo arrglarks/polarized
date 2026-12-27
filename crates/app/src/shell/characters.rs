@@ -25,7 +25,7 @@ impl<S: Sink> Shell<S> {
     /// switched on (see [`Member::set_switch`]). If not, nothing changes and
     /// the outcome says why ([`SwitchOutcome::NotOnAcl`],
     /// [`SwitchOutcome::NotAllowed`], [`SwitchOutcome::Unverifiable`],
-    /// [`SwitchOutcome::NeedsGateLogin`]).
+    /// [`SwitchOutcome::NeedsLogin`]).
     /// Switching off the last character on a gated map disconnects from it,
     /// so it is only asked about ([`SwitchOutcome::NeedsLastOffConfirmation`]);
     /// [`switch_off_last_character`](Self::switch_off_last_character) does it.
@@ -98,11 +98,11 @@ impl<S: Sink> Shell<S> {
         let id = character.id;
         let result = self.shared.set_switch(member, id, true).await;
         let verdict = match &result {
-            // Refused on the way to the gate login, or after it.
+            // Refused on the way to the check of its login, or after it.
             Ok(())
             | Err(
-                SwitchError::NoGateLogin
-                | SwitchError::GateLoginsUnreadable(_)
+                SwitchError::Unprovable
+                | SwitchError::LoginsUnreadable(_)
                 | SwitchError::TooManyCharacters { .. },
             ) => Some(CheckVerdict::Passes),
             Err(SwitchError::NotAllowed) => Some(CheckVerdict::NotAllowed),
@@ -116,10 +116,10 @@ impl<S: Sink> Shell<S> {
             }
             match &result {
                 Ok(()) => {
-                    model.gate_logins.insert(id);
+                    model.unproven.remove(&id);
                 }
-                Err(SwitchError::NoGateLogin) => {
-                    model.gate_logins.remove(&id);
+                Err(SwitchError::Unprovable) => {
+                    model.unproven.insert(id);
                 }
                 Err(_) => {}
             }
@@ -139,9 +139,9 @@ impl<S: Sink> Shell<S> {
                 self.sink().emit(&unchecked(&e));
                 SwitchOutcome::Unverifiable { character, map }
             }
-            Err(SwitchError::NoGateLogin) => SwitchOutcome::NeedsGateLogin { character, map },
+            Err(SwitchError::Unprovable) => SwitchOutcome::NeedsLogin { character, map },
             Err(
-                e @ (SwitchError::GateLoginsUnreadable(_)
+                e @ (SwitchError::LoginsUnreadable(_)
                 | SwitchError::TooManyCharacters { .. }
                 | SwitchError::Member(_)),
             ) => return Err(e.into()),
@@ -183,26 +183,6 @@ impl<S: Sink> Shell<S> {
             return Err(unknown_character(id));
         }
         self.switch(&member, id, false).await
-    }
-
-    /// Runs `character_id`'s gate login (ADR 0014): a second EVE SSO login
-    /// with no scopes, which proves the character to members of gated maps
-    /// and grants no access. It is kept in the OS keychain apart from the
-    /// character's tracking login. The `characters` topic's `login` follows
-    /// it like any login.
-    pub async fn gate_login_character(
-        &self,
-        character_id: CharacterId,
-    ) -> Result<(), CommandError> {
-        let CharacterId(id) = character_id;
-        if !self.character_ids().contains(&id) {
-            return Err(unknown_character(id));
-        }
-        self.shared.characters.gate_login(id).await?;
-        let mut model = self.model();
-        model.gate_logins.insert(id);
-        self.shared.changed(&model, Change::CharacterDetails);
-        Ok(())
     }
 
     /// Sets the switch and tells the UI.
@@ -264,7 +244,7 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Checks `characters` against every gated map's access policy, and
-    /// finds which of those switched on for one hold a gate login.
+    /// finds which of those switched on for one can be proven to its members.
     async fn check_all_gated(&self, characters: &[u64]) {
         let gated: Vec<Member> = self
             .shared
@@ -278,7 +258,7 @@ impl<S: Sink> Shell<S> {
         }
         for id in characters {
             if gated.iter().any(|m| m.is_switched_on(*id)) {
-                self.shared.refresh_gate_login(*id).await;
+                self.shared.refresh_unproven(*id).await;
             }
         }
     }
@@ -301,8 +281,8 @@ impl<S: Sink> Shell<S> {
     ///
     /// A character new to this installation is left switched on in at most
     /// one map: the first it is on in (active map first), or else the first
-    /// ungated map (active map first): a gated map needs its check and gate
-    /// login first. It never becomes a shared character by logging in.
+    /// ungated map (active map first): a gated map needs its check
+    /// first. It never becomes a shared character by logging in.
     pub async fn login_character(&self) -> Result<CharacterEntry, CommandError> {
         let expired: Vec<u64> = self
             .shared
@@ -385,7 +365,7 @@ impl<S: Sink> Shell<S> {
             model.heard.remove(&id);
             model.forget_held_jumps(|listed| listed != id);
             model.last_jump.remove(&id);
-            model.gate_logins.remove(&id);
+            model.unproven.remove(&id);
             model.gate_checks.retain(|(_, c), _| *c != id);
             self.shared
                 .changed(&model, Change::Characters { map: None });
@@ -402,13 +382,7 @@ impl<S: Sink> Shell<S> {
                 message: format!("character {id}: {e}"),
             });
         }
-        // A login found expired is no longer shared with peers (#61).
-        let checked = Change::Polled {
-            statuses: true,
-            moved: false,
-            settled: false,
-        };
-        self.shared.changed(&self.model(), checked);
+        self.shared.changed(&self.model(), Change::LOGINS_CHECKED);
         self.check_all_gated(&self.character_ids()).await;
     }
 
@@ -425,8 +399,7 @@ impl<S: Sink> Shell<S> {
                 .filter_map(|id| self.shared.installation.member(id))
                 .collect()
         };
-        // A gated map needs the character checked and its gate login
-        // first (ADR 0014), so it is never switched on there here.
+        // A gated map needs the character checked first (ADR 0014), so it is never switched on there here.
         let keep = maps
             .iter()
             .position(|m| m.is_switched_on(character))
@@ -460,18 +433,19 @@ impl<S: Sink> Shared<S> {
         Ok(())
     }
 
-    /// Asks the keychain whether `id` holds a gate login, for the
-    /// `characters` topic, which is pushed if that changed. Keychain trouble
-    /// changes nothing: it shows when the gate login is next needed.
-    async fn refresh_gate_login(&self, id: u64) {
-        let Ok(has) = self.characters.has_gate_login(id).await else {
+    /// Looks up whether `id` has a login that can prove it to members of
+    /// gated maps, for the `characters` topic, which is pushed if that
+    /// changed. Keychain trouble changes nothing: it shows when a gate
+    /// token is next needed.
+    async fn refresh_unproven(&self, id: u64) {
+        let Ok(can_prove) = self.characters.can_prove(id).await else {
             return;
         };
         let mut model = self.model();
-        let changed = if has {
-            model.gate_logins.insert(id)
+        let changed = if can_prove {
+            model.unproven.remove(&id)
         } else {
-            model.gate_logins.remove(&id)
+            model.unproven.insert(id)
         };
         if changed {
             self.changed(&model, Change::CharacterDetails);
@@ -507,7 +481,7 @@ impl<S: Sink> Shared<S> {
     }
 
     pub(super) fn entry(&self, model: &Model, c: polarized_esi::CharacterState) -> CharacterEntry {
-        let switches = model
+        let switches: Vec<MapSwitch> = model
             .in_order()
             .into_iter()
             .filter_map(|(id, _)| {
@@ -528,7 +502,9 @@ impl<S: Sink> Shared<S> {
             .collect();
         CharacterEntry {
             character_id: CharacterId(c.id),
-            gate_login: model.gate_logins.contains(&c.id),
+            needs_login_for_gating: model.unproven.contains(&c.id)
+                && c.status != CharacterStatus::TokenExpired
+                && switches.iter().any(|s| s.on && s.gated),
             jump_source: jump_source_shown(model, &c),
             name: c.name,
             status: c.status.into(),
@@ -562,27 +538,29 @@ pub(super) async fn push_login_phase<S: Sink>(shared: Arc<Shared<S>>) {
     }
 }
 
-/// Forgets each gate login that was found revoked when a gated map asked
-/// for a gate token, and pushes the `characters` topic: the character stays
-/// switched on, and the Characters menu asks for its gate login again.
-///
-/// The keychain is asked rather than trusted blindly, as the character may
-/// have logged in again since. Keychain trouble shows when the gate login is
-/// next needed.
-pub(super) async fn forget_revoked_gate_logins<S: Sink>(shared: Arc<Shared<S>>) {
-    let mut revoked = shared.characters.watch_gate_logins_revoked();
+/// Notes when it turns out whether a character can be proven to members of
+/// gated maps, such as when one of them asked for a gate token, and pushes
+/// what that changes. A character that can't be stays switched on, and the
+/// Characters menu asks to log it in again. If its tracking login was
+/// revoked, its status says so.
+pub(super) async fn note_proof<S: Sink>(shared: Arc<Shared<S>>) {
+    let mut proof = shared.characters.watch_proof();
     loop {
-        let ids: Vec<u64> = match revoked.recv().await {
+        let ids: Vec<u64> = match proof.recv().await {
             Ok(id) => vec![id],
             // Some were missed: ask about every one.
             Err(broadcast::error::RecvError::Lagged(_)) => {
-                shared.model().gate_logins.iter().copied().collect()
+                shared.characters.list().into_iter().map(|c| c.id).collect()
             }
             Err(broadcast::error::RecvError::Closed) => return,
         };
         for id in ids {
-            shared.refresh_gate_login(id).await;
+            // Asked rather than trusted blindly, as it may have logged in
+            // again since.
+            shared.refresh_unproven(id).await;
         }
+        // Their status may have changed even if that didn't.
+        shared.changed(&shared.model(), Change::LOGINS_CHECKED);
     }
 }
 

@@ -4,8 +4,9 @@
 //!
 //! Tests steer it over HTTP with form posts:
 //!
-//! - `POST /fake/will-log-in` `id`, `name`: the next login logs in this
-//!   character.
+//! - `POST /fake/will-log-in` `id`, `name`[, `granted`]: the next login
+//!   logs in this character, and gets only the scopes in `granted` (with
+//!   spaces between), as one made by an earlier version did.
 //! - `POST /fake/character` `id`, `system`[, `online`]: ESI reports the
 //!   character in space in that system.
 //! - `POST /fake/affiliation` `id`, `corporation`[, `alliance`]:
@@ -19,15 +20,14 @@
 //! - `POST /fake/public-down` `down` (`true` or `false`): while down, the
 //!   public routes (`/characters/affiliation`, `/universe/names`,
 //!   `/universe/ids`) answer 503.
-//! - `POST /fake/revoke-gate` `id`: revokes the character's gate login; its
-//!   tracking login stays.
+//! - `POST /fake/revoke` `id`: revokes the character's logins.
 //! - `POST /fake/access-lifetime` `secs`: access tokens issued from now
 //!   live that long, so gate tokens are renewed sooner.
 //!
 //! A bad parameter gets a 400 with `{ "error": … }`.
 //!
-//! It also serves what gated maps need: the public routes above, the gate
-//! login (an authorization with no `scope` gets scopeless tokens) and
+//! It also serves what gated maps need: the public routes above, tokens
+//! narrowed to `publicData` (a refresh with that `scope`) and
 //! `GET /oauth/jwks`. Every fake signs with the same test key, so a gate
 //! token from one app's fake verifies on another's.
 

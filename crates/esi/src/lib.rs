@@ -15,16 +15,18 @@
 //!   installation data. [`Characters::login_phase`] says whether it is
 //!   waiting for the browser or for the keychain (which may be showing a
 //!   prompt), and [`Characters::cancel_login`] abandons it.
-//! - [`Characters::gate_login`] logs in a character's **gate login**: the
-//!   same flow with `scope` left out, stored in its own keychain entry.
-//!   [`Characters::gate_token`] hands out its access tokens, refreshed
-//!   without the browser, for showing to peers, and [`GateVerifier`] checks
-//!   the ones peers show (ADR 0014).
-//! - [`Characters::add_gate_login`] logs in a gate login alone, for
-//!   whichever character the user picks, on a box with no browser (the
-//!   always-on member, ADR 0001): the browser only shows the URL, and the
-//!   login completes from the loopback listener or from the redirect URL
-//!   pasted back, whichever comes first.
+//! - [`Characters::gate_token`] hands out access tokens for showing to
+//!   peers, which grant nothing: the tracking login's, narrowed to
+//!   `publicData`, refreshed without the browser. [`Characters::can_prove`]
+//!   says whether a character has a login that gives them, and
+//!   [`GateVerifier`] checks the ones peers show (ADR 0014).
+//! - [`Characters::add_gate_login`] logs in a **gate login**, for whichever
+//!   character the user picks, on a box with no browser (the always-on
+//!   member, ADR 0001): the same flow with `scope` left out, stored in its
+//!   own keychain entry. The browser only shows the URL, and the login
+//!   completes from the loopback listener or from the redirect URL pasted
+//!   back, whichever comes first. A character that has a gate login, also
+//!   one made in an earlier version of the app, gets its gate tokens from it.
 //! - [`Characters::logout`] deletes the keychain entries, the gate login's
 //!   too.
 //! - [`Characters::check_all`] refreshes every character's token at start-up,
@@ -102,9 +104,9 @@ pub use token::{AccessToken, RefreshToken};
 
 /// The scopes a tracking login asks for: where a character is, in what ship,
 /// and whether it's online, and `publicData`, which grants nothing. Its
-/// tokens can later be narrowed to that one, for showing to peers (ADR 0014).
-/// Logins made before `publicData` was asked for don't have it, and need
-/// not be made again to be tracked.
+/// tokens can be narrowed to that one, for showing to peers (ADR 0014).
+/// Logins made before `publicData` was asked for don't have it. They need
+/// not be made again to be tracked, only for gated maps.
 pub const SCOPES: [&str; 4] = [
     "esi-location.read_location.v1",
     "esi-location.read_ship_type.v1",

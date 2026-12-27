@@ -9,8 +9,8 @@ use std::sync::Arc;
 use polarized_esi::{Browser, Characters, EsiConfig, FileKeychain, Poller, SsoConfig};
 use polarized_gate::EsiGate;
 use polarized_runtime::{
-    AffiliationLookup, BoxFuture, Character, GateLoginsUnreadable, GateServices, GateTokenCheck,
-    Installation, OpenError, OwnToken, RecheckTiming, Transport,
+    AffiliationLookup, BoxFuture, Character, GateServices, GateTokenCheck, Installation,
+    LoginsUnreadable, OpenError, OwnToken, RecheckTiming, Transport,
 };
 
 use crate::{Config, info, warn};
@@ -112,11 +112,8 @@ impl GateServices for Logged {
         })
     }
 
-    fn has_gate_login(
-        &self,
-        character_id: u64,
-    ) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
-        self.0.has_gate_login(character_id)
+    fn can_prove(&self, character_id: u64) -> BoxFuture<'_, Result<bool, LoginsUnreadable>> {
+        self.0.can_prove(character_id)
     }
 
     fn token_checker(&self) -> Box<dyn GateTokenCheck> {

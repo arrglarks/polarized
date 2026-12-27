@@ -49,7 +49,7 @@ fn a_gate_login_saved_again_replaces_the_old_one_and_deleting_removes_it() {
 }
 
 #[test]
-fn no_file_yet_means_no_gate_logins() {
+fn no_file_yet_means_unprovables() {
     let dir = tempfile::tempdir().unwrap();
     let store = FileKeychain::new(dir.path().join("gate-logins"));
     assert_eq!(store.load_gate(ARR).unwrap(), None);

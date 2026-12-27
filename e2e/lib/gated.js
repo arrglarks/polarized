@@ -1,7 +1,7 @@
 // Gated maps (ADR 0014) in WebDriver terms: the characters and
 // corporations the fake EVE knows, creating a gated map with the policy
-// picker, logging characters in, and switching them on with their gate
-// login. Selectors follow what is on screen, as in `ui.js`.
+// picker, logging characters in, and switching them on. Selectors follow
+// what is on screen, as in `ui.js`.
 
 import {
   addHome,
@@ -168,7 +168,7 @@ export async function logIn(app, character) {
 
 /**
  * The follow-up question on `row` whose verb is `verb` ("Switch on",
- * "Log in for gating", "Switch off", "Log out"). It sits in the place of
+ * "Log in again", "Switch off", "Log out"). It sits in the place of
  * the control that started it.
  */
 export function rowQuestion(row, verb) {
@@ -178,13 +178,13 @@ export function rowQuestion(row, verb) {
 /**
  * Clicks `character`'s switch for `map` in the (open) characters `panel`.
  * If that asks, once, whether a character may be on in two maps, says yes.
- * `settled` is the element whose showing means the switch was answered.
+ * `isSettled` tells whether the switch was answered otherwise.
  */
-export async function clickSwitch(browser, panel, character, map, settled) {
+export async function clickSwitch(browser, panel, character, map, isSettled) {
   const row = await characterRow(panel, character.name);
   await (await mapSwitch(row, map)).click();
   const question = await rowQuestion(row, "Switch on");
-  await browser.waitUntil(async () => (await question.isDisplayed()) || (await settled.isDisplayed()), {
+  await browser.waitUntil(async () => (await question.isDisplayed()) || (await isSettled()), {
     timeoutMsg: `switching ${character.name} on for ${map} was never answered`,
   });
   if (await question.isDisplayed()) {
@@ -194,28 +194,16 @@ export async function clickSwitch(browser, panel, character, map, settled) {
 }
 
 /**
- * Switches `character` on for gated map `map` in the characters menu, going
- * through its gate login: the question on its row that asks for it, then
- * the login itself. Returns the row.
+ * Switches `character` on for gated map `map` in the characters menu, which
+ * asks for no other login. Returns the row.
  */
-export async function switchOnWithGateLogin(app, character, map) {
+export async function switchOnGated(app, character, map) {
   const browser = app.browser;
   const panel = await openCharacters(browser);
   const row = await characterRow(panel, character.name);
-  const box = await rowQuestion(row, "Log in for gating");
-  await clickSwitch(browser, panel, character, map, box);
-  await box.waitForDisplayed({ timeoutMsg: `switching ${character.name} on never asked for a gate login` });
-  assert.match(await box.getText(), new RegExp(`Log in ${character.name} for gating on ${map}\\?`));
-  assert.match(await box.getText(), new RegExp(`${character.name} passes\\. Members of ${map} check it themselves`));
-  await app.eve.willLogIn(character.id, character.name);
-  await (await box.$("button=Log in for gating")).click();
-  // The question goes, and the switch is back in its place.
-  await box.waitForExist({ reverse: true });
-  const toggle = await mapSwitch(row, map);
-  await browser.waitUntil(async () => toggle.isSelected(), {
-    timeoutMsg: `${character.name} was never switched on for ${map}`,
-  });
-  await waitForText(browser, await row.$(".status"), /gate login ✓/);
+  const isOn = async () => (await mapSwitch(row, map)).isSelected();
+  await clickSwitch(browser, panel, character, map, isOn);
+  await browser.waitUntil(isOn, { timeoutMsg: `${character.name} was never switched on for ${map}` });
   return row;
 }
 
@@ -250,7 +238,7 @@ export async function gateCharacters(item) {
 
 /**
  * A creates gated map `map` for Hole Dwellers with Jita on it, logs ARR in
- * and switches it on with its gate login, and returns an invite.
+ * and switches it on, and returns an invite.
  */
 export async function gatedMapWithArr(a, map) {
   const browser = a.browser;
@@ -258,7 +246,7 @@ export async function gatedMapWithArr(a, map) {
   await waitForSwitcher(browser, [map], map);
   await addHome(browser, "Jita", JITA);
   await logIn(a, ARR);
-  await switchOnWithGateLogin(a, ARR, map);
+  await switchOnGated(a, ARR, map);
   await closeCharacters(browser);
   await waitForTor(browser);
   return copyInvite(a);

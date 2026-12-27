@@ -135,7 +135,7 @@ pub enum RefusalReason {
     /// characters.
     TheirCharactersRefused(GateReason),
     /// In a gated map, none of this member's characters switched on for it
-    /// could get a gate token (a revoked gate login, or EVE SSO out of
+    /// could get a gate token (its login revoked, or EVE SSO out of
     /// reach), so it ended the handshake before showing any. Not the peer's
     /// doing: it isn't told why.
     NoGateToken,
@@ -176,7 +176,9 @@ impl fmt::Display for RefusalReason {
                 GateReason::NotAllowed => {
                     f.write_str("none of your characters switched on for this map is in an allowed corporation or alliance")
                 }
-                GateReason::BadToken => f.write_str("it couldn't verify your characters' gate logins"),
+                GateReason::BadToken => f.write_str(
+                    "it couldn't verify your characters; it may need to update Polarized",
+                ),
                 GateReason::Unverifiable => {
                     f.write_str("it couldn't check your characters with EVE's servers")
                 }
@@ -188,7 +190,7 @@ impl fmt::Display for RefusalReason {
                 GateReason::NotAllowed => {
                     f.write_str("none of its characters is in an allowed corporation or alliance")
                 }
-                GateReason::BadToken => f.write_str("its characters' gate logins didn't verify"),
+                GateReason::BadToken => f.write_str("its characters couldn't be verified"),
                 GateReason::Unverifiable => {
                     f.write_str("its characters couldn't be checked with EVE's servers")
                 }
@@ -771,7 +773,7 @@ impl Member {
     /// In a gated map, a character is switched on only if the map's ACL
     /// [admits](Self::admits) it, it passes the access policy (through the
     /// map's affiliation cache, asking ESI if its check is stale) and it has
-    /// a gate login, checked in that order; at most
+    /// a login that gives gate tokens, checked in that order; at most
     /// [`MAX_GATE_CHARACTERS`] can be on at once. Otherwise nothing changes
     /// and the [`SwitchError`] says why. One already on isn't checked again
     /// (such as at login, putting it on the roster), and switching off is

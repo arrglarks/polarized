@@ -130,14 +130,11 @@ impl Setup {
         }
     }
 
-    /// Logs `character` in on an app, tracking and gate logins both, and
-    /// lists it in the installation as the app does, so the app opened
+    /// Logs `character` in on an app, and lists it in the installation as the app does, so the app opened
     /// there again knows it from the start.
     async fn log_in(&self, app: &App, character: u64, name: &str) {
         self.sso.will_log_in(character, name);
         app.characters.login().await.unwrap();
-        self.sso.will_log_in(character, name);
-        app.characters.gate_login(character).await.unwrap();
         let listed = Character {
             id: character,
             name: name.to_owned(),

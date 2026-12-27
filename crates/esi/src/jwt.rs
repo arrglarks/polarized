@@ -45,6 +45,8 @@ pub struct VerifiedToken {
     pub name: String,
     /// Unix seconds.
     pub expires_at: i64,
+    /// What it grants: the scopes in `scp`, none if that is absent.
+    pub scopes: Vec<String>,
 }
 
 /// Why a token was refused.
@@ -65,6 +67,9 @@ pub enum JwtError {
     /// A gate token carries a scope other than [`PUBLIC_DATA`]: it could be
     /// a tracking token, which must never be shown to peers.
     Scoped,
+    /// A token asked to be narrowed to [`PUBLIC_DATA`] carries anything
+    /// else, such as every scope of its login.
+    NotNarrowed,
     /// A gate token's `owner` differs from the one seen earlier for its
     /// character: the character changed hands.
     OwnerChanged,
@@ -85,6 +90,9 @@ impl fmt::Display for JwtError {
             Self::NotACharacter => f.write_str("the access token isn't for a character"),
             Self::Scoped => {
                 write!(f, "the gate token carries scopes other than {PUBLIC_DATA}")
+            }
+            Self::NotNarrowed => {
+                write!(f, "EVE SSO didn't narrow the token to {PUBLIC_DATA}")
             }
             Self::OwnerChanged => f.write_str("the character changed hands"),
         }
@@ -128,7 +136,20 @@ pub fn verify(token: &str, jwks: &Jwks, client_id: &str) -> Result<VerifiedToken
         character_id,
         name: claims.name,
         expires_at: claims.exp,
+        scopes: scopes(claims.scp.as_ref()),
     })
+}
+
+/// The scopes in `scp`: a list, or a string for a single one, as EVE SSO
+/// writes them. A string with spaces between scopes counts as several.
+fn scopes(scp: Option<&serde_json::Value>) -> Vec<String> {
+    let strings: Vec<&str> = match scp {
+        Some(serde_json::Value::String(s)) => vec![s],
+        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|s| s.as_str()).collect(),
+        _ => vec![],
+    };
+    let split = strings.into_iter().flat_map(str::split_whitespace);
+    split.map(Into::into).collect()
 }
 
 /// What a verified gate token says.
@@ -145,6 +166,11 @@ pub struct GateIdentity {
 /// only [`PUBLIC_DATA`].
 pub fn verify_gate(token: &str, jwks: &Jwks, client_id: &str) -> Result<GateIdentity, JwtError> {
     let (character_id, claims) = decode(token, jwks, client_id)?;
+    gate_identity(character_id, claims)
+}
+
+/// What only a gate token must have, on top of what [`decode`] checks.
+fn gate_identity(character_id: u64, claims: Claims) -> Result<GateIdentity, JwtError> {
     if !grants_nothing(claims.scp.as_ref()) {
         return Err(JwtError::Scoped);
     }
@@ -156,6 +182,18 @@ pub fn verify_gate(token: &str, jwks: &Jwks, client_id: &str) -> Result<GateIden
         owner,
         expires_at: claims.exp,
     })
+}
+
+/// Verifies a token that a tracking login was narrowed to, before any peer is
+/// shown it: as [`verify_gate`] does, and it must carry exactly
+/// [`PUBLIC_DATA`]. That EVE SSO answered proves nothing: asked wrongly, it
+/// answers with every scope of the login (ADR 0014).
+pub fn verify_narrowed(token: &str, jwks: &Jwks, client_id: &str) -> Result<(), JwtError> {
+    let (character_id, claims) = decode(token, jwks, client_id)?;
+    if scopes(claims.scp.as_ref()) != [PUBLIC_DATA] {
+        return Err(JwtError::NotNarrowed);
+    }
+    gate_identity(character_id, claims).map(|_| ())
 }
 
 /// Whether `scp` grants nothing: absent (or `null`), `""` or `[]`, or exactly

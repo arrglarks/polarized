@@ -308,13 +308,13 @@ fn refused(character: &Character, why: SwitchError) -> CommandError {
             ),
         ),
         SwitchError::Unchecked(e) => return storage(format!("couldn't check {who}: {e}")),
-        SwitchError::NoGateLogin => (
+        SwitchError::Unprovable => (
             ErrorKind::NoGateLogin,
             format!(
                 "{who} has no gate login on this box; log it in with `polarized-headless login`"
             ),
         ),
-        SwitchError::GateLoginsUnreadable(e) => return gate_logins_unreadable(e),
+        SwitchError::LoginsUnreadable(e) => return gate_logins_unreadable(e),
         SwitchError::TooManyCharacters { .. } | SwitchError::Member(_) => {
             (ErrorKind::Map, format!("couldn't switch {who}: {why}"))
         }

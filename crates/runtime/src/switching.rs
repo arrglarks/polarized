@@ -3,7 +3,7 @@
 //!
 //! A character may be switched on for a gated map when it is on the map's
 //! ACL (tested first, without asking ESI), then passes the access policy,
-//! then has a gate login ([`Member::set_switch`]). Joining needs the same
+//! then has a login that gives gate tokens ([`Member::set_switch`]). Joining needs the same
 //! ([`check_to_join`]) but for the ACL, which arrives with the first sync.
 //!
 //! A character that stops passing is switched off here, not by whoever
@@ -21,7 +21,7 @@ use polarized_net::MAX_GATE_CHARACTERS;
 use tokio::sync::watch;
 
 use crate::affiliation::{AffiliationLookup, CharacterAffiliation, LookedUp, Verdict};
-use crate::gate::{GateLoginsUnreadable, GateServices, MapGate};
+use crate::gate::{GateServices, LoginsUnreadable, MapGate};
 use crate::member::{Member, Status};
 use crate::{MemberError, too_many_characters};
 
@@ -39,10 +39,10 @@ pub enum SwitchError {
     /// The map's affiliation cache couldn't be read or saved, so it wasn't
     /// checked.
     Unchecked(MemberError),
-    /// It has no gate login to show peers.
-    NoGateLogin,
-    /// Whether it has a gate login couldn't be read.
-    GateLoginsUnreadable(GateLoginsUnreadable),
+    /// It has no login that gives gate tokens to show peers.
+    Unprovable,
+    /// Whether it has such a login couldn't be read.
+    LoginsUnreadable(LoginsUnreadable),
     /// The gated map already has `max` characters switched on
     /// ([`MAX_GATE_CHARACTERS`]).
     TooManyCharacters { max: usize },
@@ -61,8 +61,8 @@ impl fmt::Display for SwitchError {
                 f.write_str("it couldn't be checked against this map's access policy")
             }
             Self::Unchecked(e) | Self::Member(e) => e.fmt(f),
-            Self::NoGateLogin => f.write_str("it has no gate login"),
-            Self::GateLoginsUnreadable(e) => e.fmt(f),
+            Self::Unprovable => f.write_str("it has no login that can prove it to peers"),
+            Self::LoginsUnreadable(e) => e.fmt(f),
             Self::TooManyCharacters { max } => too_many_characters(f, *max),
         }
     }
@@ -72,7 +72,7 @@ impl std::error::Error for SwitchError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Unchecked(e) | Self::Member(e) => Some(e),
-            Self::GateLoginsUnreadable(e) => Some(e),
+            Self::LoginsUnreadable(e) => Some(e),
             _ => None,
         }
     }
@@ -156,8 +156,8 @@ fn policy_check(answer: &LookedUp, policy: &AccessPolicy, id: u64) -> PolicyChec
 /// may not and why. Needs no open installation and writes nothing, so a
 /// refused join leaves everything as it was.
 ///
-/// Gate logins are checked first, as that needs no ESI: a character with
-/// none is refused without telling ESI about it. The map's ACL can't be
+/// Logins are checked first, as that needs no ESI: a character with
+/// none that gives gate tokens is refused without telling ESI about it. The map's ACL can't be
 /// checked yet: it arrives with the first sync, and a character it doesn't
 /// list is switched off then.
 pub async fn check_to_join(
@@ -170,9 +170,7 @@ pub async fn check_to_join(
         return Err((one_too_many, SwitchError::TooManyCharacters { max }));
     }
     for &id in characters {
-        has_gate_login(services, id)
-            .await
-            .map_err(|why| (id, why))?;
+        can_be_proven(services, id).await.map_err(|why| (id, why))?;
     }
     let now = services.now();
     let checked = check_policy(services.affiliations(), policy, characters, now).await;
@@ -191,17 +189,17 @@ fn passes(verdict: Verdict) -> Result<(), SwitchError> {
     }
 }
 
-async fn has_gate_login(services: &dyn GateServices, character_id: u64) -> Result<(), SwitchError> {
-    match services.has_gate_login(character_id).await {
+async fn can_be_proven(services: &dyn GateServices, character_id: u64) -> Result<(), SwitchError> {
+    match services.can_prove(character_id).await {
         Ok(true) => Ok(()),
-        Ok(false) => Err(SwitchError::NoGateLogin),
-        Err(e) => Err(SwitchError::GateLoginsUnreadable(e)),
+        Ok(false) => Err(SwitchError::Unprovable),
+        Err(e) => Err(SwitchError::LoginsUnreadable(e)),
     }
 }
 
 impl MapGate {
     /// Whether `character_id` may be switched on for the map: on its ACL,
-    /// passing its policy (through the map's cache), with a gate login.
+    /// passing its policy (through the map's cache), with a login that gives gate tokens.
     pub async fn may_switch_on(&self, character_id: u64) -> Result<(), SwitchError> {
         if !self.admits(character_id) {
             return Err(SwitchError::NotOnAcl);
@@ -214,7 +212,7 @@ impl MapGate {
             .get(&character_id)
             .map_or(Verdict::Unverifiable, |c| c.verdict);
         passes(verdict)?;
-        has_gate_login(&*self.services, character_id).await
+        can_be_proven(&*self.services, character_id).await
     }
 }
 
