@@ -11,26 +11,23 @@
     type Size,
     type WormholeLine,
   } from "./bindings";
-  import { changeAtOnce } from "./atOnce";
   import { clock } from "./clock.svelte";
   import EditableField from "./EditableField.svelte";
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
-  import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
+  import { checkedText } from "./eveScout";
+  import EveScoutSource from "./EveScoutSource.svelte";
   import FieldWarning from "./FieldWarning.svelte";
   import HoleTypeField from "./HoleTypeField.svelte";
-  import PossibleTypes from "./PossibleTypes.svelte";
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import SeenInGame from "./SeenInGame.svelte";
+  import SignatureSelect from "./SignatureSelect.svelte";
   import ValueSelect from "./ValueSelect.svelte";
-  import ClassTag from "./ClassTag.svelte";
+  import WormholeNotes from "./WormholeNotes.svelte";
   import {
-    NO_TYPE_FITS,
     connectionLabel,
     eolReportText,
     firstSeenAt,
     lifeState,
-    lifetimeText,
-    massText,
     overriddenText,
     toLocalInput,
   } from "./wormhole";
@@ -90,18 +87,6 @@
     return commands.setHoleType(mapId, line.id, w.system, code);
   }
 
-  // Picking a sig claims it for this end at once; "none" un-claims the one
-  // there. A refused pick goes back to the claimed sig (rule 9).
-  function claim(select: HTMLSelectElement, i: number) {
-    const sig = select.value;
-    changeAtOnce(
-      select,
-      () => wormholes[i].sig_id ?? "",
-      () => onClaim(wormholes[i].system, sig || null),
-      onError,
-    );
-  }
-
   // The pair's size set by hand (#256): `null` clears it.
   function setSize(value: Size | null) {
     return commands.setConnectionSize(mapId, line.id, value);
@@ -133,6 +118,7 @@
   </p>
 
   {#each wormholes as w, i (w.system)}
+    {@const sigId = w.sig_id}
     <!-- Each end edits in place (rule 1): the sig applies at once, the
          type commits on its own. -->
     <section class="end">
@@ -146,15 +132,12 @@
       <div class="fields">
         <label>
           Sig
-          <select value={w.sig_id ?? ""} onchange={(e) => claim(e.currentTarget, i)}>
-            <option value="">none</option>
-            {#if w.sig_id}
-              <option value={w.sig_id}>{w.sig_id}</option>
-            {/if}
-            {#each w.claimable as sig (sig)}
-              <option value={sig}>{sig}</option>
-            {/each}
-          </select>
+          <SignatureSelect
+            label="Sig"
+            wormhole={w}
+            onClaim={(sigId) => onClaim(w.system, sigId)}
+            {onError}
+          />
         </label>
         <!-- An inferred type (#259) is the placeholder: typing overrides it. -->
         <div class="type">
@@ -169,43 +152,17 @@
           />
         </div>
       </div>
-      <!-- A pick is the ordinary hole type edit, on the clicked end alone,
-           and replaces any typed text (rule 8). -->
-      <PossibleTypes
-        possible={w.possible_hole_types ?? []}
-        label="Possible hole types in {nameOf(w.system)}"
-        onPick={(code) => typeFields[i]?.replace(code)}
+      <WormholeNotes
+        wormhole={w}
+        types={{
+          label: `Possible hole types in ${nameOf(w.system)}`,
+          onPick: (code) => typeFields[i]?.replace(code),
+        }}
+        onClearClass={sigId === null
+          ? null
+          : () => run(() => commands.setSignatureClass(mapId, w.system, sigId, null))}
+        fix={{ systemName: nameOf(w.system), onFollow: () => onSelectSystem(w.system) }}
       />
-      <!-- A warning (#261) never blocks an edit: it sits under its field. -->
-      {#if w.no_type_fits}
-        <FieldWarning text={NO_TYPE_FITS} />
-      {/if}
-      {#if w.overridden_class !== null && w.sig_id !== null}
-        {@const sigId = w.sig_id}
-        <FieldWarning
-          text={overriddenText("Class", w.overridden_class, w.class)}
-          clear={w.overridden_class}
-          onClear={() => run(() => commands.setSignatureClass(mapId, w.system, sigId, null))}
-        />
-      {/if}
-      {#if w.conflict}
-        <p class="conflict" role="alert">
-          ⚠ {w.sig_id} is claimed by another connection too.
-          <button type="button" class="link" onclick={() => onSelectSystem(w.system)}>
-            Fix it on its row in {nameOf(w.system)}
-          </button>
-        </p>
-      {/if}
-      {#if w.details}
-        <p class="facts">
-          {lifetimeText(w.details.lifetime_minutes)}
-          · {massText(w.details.max_mass_kg)}
-          · jump {massText(w.details.max_jump_mass_kg)} ({w.details.size})
-          {#if w.details.class}
-            · to <ClassTag cls={w.details.class} />
-          {/if}
-        </p>
-      {/if}
     </section>
   {/each}
 
@@ -236,10 +193,7 @@
   {#if line.eve_scout_entry !== null}
     <dl class="source">
       <dt>Source</dt>
-      <dd>
-        <a href={EVE_SCOUT_WEBSITE} onclick={(e) => openEveScout(e, onError)}>EVE-Scout</a>
-        entry {line.eve_scout_entry}
-      </dd>
+      <dd><EveScoutSource entry={line.eve_scout_entry} {onError} /></dd>
       <dt>Checked</dt>
       <dd>{checkedText(eveScout, clock.now)}</dd>
     </dl>
@@ -257,9 +211,11 @@
   {#if !line.collapsed}
     <SeenInGame
       eolReported={line.reported.eol !== null}
+      massReported={line.reported.mass !== null}
       onEol={reportEol}
       onClearEol={() => run(() => commands.clearEol(mapId, line.id))}
       onMass={reportMass}
+      onClearMass={() => run(() => commands.clearMass(mapId, line.id))}
       onCollapsed={() => run(() => commands.markCollapsed(mapId, line.id))}
     />
   {/if}
@@ -340,10 +296,6 @@
     margin: 0;
   }
 
-  .source a {
-    color: var(--es);
-  }
-
   .status {
     margin: 0;
     font-weight: 600;
@@ -373,19 +325,6 @@
     width: 6.5rem;
   }
 
-  select {
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-  }
-
-  .facts {
-    margin: 0.3rem 0 0;
-    color: var(--muted);
-    font-size: 0.85rem;
-  }
-
   .size {
     justify-self: start;
   }
@@ -399,16 +338,11 @@
     padding-top: 0.75rem;
   }
 
-  /* This side's sig is claimed by another connection too (spec #100 §9). */
-  .conflict {
-    margin: 0.3rem 0 0;
-    color: var(--danger);
-    font-size: 0.85rem;
-  }
-
-  /* An end's chips and warnings (#259, #261) sit just under its fields. */
+  /* An end's `WormholeNotes` sit just under its fields. */
   .end > :global(.chips),
-  .end > :global(.warn) {
+  .end > :global(.warn),
+  .end > :global(.conflict),
+  .end > :global(.facts) {
     margin-top: 0.3rem;
   }
 

@@ -16,6 +16,7 @@ import {
   fitView,
   gear,
   ghost,
+  narrowPanel,
   networkButton,
   openCharacters,
   openMapMenu,
@@ -31,6 +32,7 @@ import {
   waitForCard,
   waitForGhosts,
   waitForSwitcher,
+  wormholeButton,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -253,12 +255,7 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
     await waitForCard(browser, AMARR);
     await paste(browser, FULL_SCAN);
     await waitForGhosts(browser, [`${JITA}/ABC-123`]);
-    const narrow = () =>
-      browser.execute(() => {
-        const edge = document.querySelector("[role=separator][aria-label='Resize panel']");
-        for (let i = 0; i < 40; i++) edge.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-      });
-    await narrow();
+    await narrowPanel(browser);
     for (const [step, open] of [
       ["system", async () => {}],
       ["connection", () => clickConnection(browser, JITA, AMARR)],
@@ -280,7 +277,7 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
         await browser.execute((top) => (document.querySelector("aside").scrollTop = top), y);
         await app.shot(`${step}-${n}`);
       }
-      // What opens in it: the Add form and its kinds, Leads to, and the
+      // What opens in it: a wormhole's row, the Add form and its kinds, and the
       // removal question.
       const pressed = async (label, as) => {
         await browser.execute((text) => {
@@ -300,7 +297,17 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
           await look(`system-search-${typed}`);
           await search.clearValue();
         }
-        await pressed("Leads to", "leads-to");
+        for (const [sig, group, as] of [
+          ["no sig", "Wormhole to Amarr", "connection"],
+          ["ABC-123", "Wormhole ABC-123", "wormhole"],
+        ]) {
+          const line = await wormholeButton(browser, sig);
+          await browser.execute((el) => el.click(), line);
+          await (await aside.$(`[role=group][aria-label='${group}']`)).waitForDisplayed();
+          await browser.execute((el) => el.scrollIntoView(), line);
+          await look(`system-${as}`);
+        }
+        await pressed("Kind of ABC-123: Wormhole", "wormhole-kinds");
         await pressed("Add", "add");
         await pressed("Kind: Unknown", "kinds");
       } else if (step === "connection") {

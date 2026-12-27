@@ -203,6 +203,54 @@ async fn reporting_mass_on_a_signatures_wormhole_offers_an_undo() {
 }
 
 #[tokio::test]
+async fn clearing_a_mass_report_offers_no_undo_and_the_reports_own_brings_nothing_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map, conn) = with_connection(tmp.path()).await;
+    shell
+        .report_mass(map.clone(), conn.clone(), MassState::Reduced)
+        .await
+        .unwrap();
+    shell
+        .report_mass(map.clone(), conn.clone(), MassState::Critical)
+        .await
+        .unwrap();
+    let (_, token) = last_undoable(&shell);
+
+    shell.clear_mass(map.clone(), conn.clone()).await.unwrap();
+
+    assert_eq!(
+        undoables(&shell),
+        2,
+        "one for each report, none for the clear"
+    );
+    shell.undo(map.clone(), token).await.unwrap();
+    assert_eq!(line(&shell).await.reported.mass, None);
+    shell.shutdown().await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    shell
+        .report_signature_mass(map.clone(), J123555, "ABC-123".into(), MassState::Reduced)
+        .await
+        .unwrap();
+    let (_, token) = last_undoable(&shell);
+
+    shell
+        .clear_signature_mass(map.clone(), J123555, "ABC-123".into())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        undoables(&shell),
+        1,
+        "one for the report, none for the clear"
+    );
+    shell.undo(map.clone(), token).await.unwrap();
+    assert_eq!(unknown(&shell).await.reported.mass, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_report_then_a_newer_report_refuses_the_older_token() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map, conn) = with_connection(tmp.path()).await;

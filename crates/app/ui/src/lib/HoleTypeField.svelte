@@ -13,13 +13,17 @@
 
   let {
     label,
+    labelHidden = false,
     mapId,
     end,
     value,
     placeholder,
     onCommit,
+    editing = $bindable(false),
   }: {
     label: string;
+    /** Keeps the label for assistive technology only. */
+    labelHidden?: boolean;
     mapId: MapId;
     /** The end whose type this is: what the suggestions fit. */
     end: HoleTypeEnd;
@@ -28,6 +32,8 @@
     /** An inferred type, shown until you type. */
     placeholder?: string;
     onCommit: (code: string) => Promise<unknown>;
+    /** Whether it is being edited, so its panel's swap can wait. */
+    editing?: boolean;
   } = $props();
 
   let field = $state<EditableField<Match>>();
@@ -46,11 +52,13 @@
 
 <EditableField
   {label}
+  {labelHidden}
   {value}
   maxlength={8}
   {placeholder}
   {onCommit}
   {suggest}
+  bind:editing
   bind:this={field}
 >
   {#snippet option(m: Match)}

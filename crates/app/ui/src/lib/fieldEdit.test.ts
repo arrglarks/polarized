@@ -201,6 +201,71 @@ describe("FieldEdit", () => {
     expect(field.draft).toBe("Hold");
   });
 
+  describe("Esc while a commit runs", () => {
+    /** A field whose "Farm" is being written, with "Typo" typed over it and Esc pressed. */
+    async function putBack() {
+      let finish!: () => void;
+      const write = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+      const field = new FieldEdit("Staging", write);
+      field.draft = "Farm";
+      const running = field.commit();
+      field.draft = "Typo";
+      await field.keydown(key("Escape"));
+      expect(field.draft).toBe("Staging");
+      const written = () => {
+        finish();
+        return running;
+      };
+      return { field, write, written };
+    }
+
+    test("shows the committed value once it is pushed, and writes nothing more", async () => {
+      const { field, write, written } = await putBack();
+      expect(await written()).toBe(true);
+      expect(field.editing).toBe(false);
+      field.pushed("Farm");
+      expect(field.draft).toBe("Farm");
+
+      // Leaving the field doesn't write the old value over the new one.
+      await field.commit();
+      expect(write).toHaveBeenCalledExactlyOnceWith("Farm");
+    });
+
+    test("shows the committed value when its push comes before the write returns", async () => {
+      const { field, written } = await putBack();
+      field.pushed("Farm");
+      await written();
+      expect(field.draft).toBe("Farm");
+      expect(field.editing).toBe(false);
+    });
+
+    test("keeps what you type after it, and the commit isn't a peer's change", async () => {
+      const { field, written } = await putBack();
+      field.draft = "Hold";
+      await written();
+      field.pushed("Farm");
+      expect(field.draft).toBe("Hold");
+      expect(field.editing).toBe(true);
+      expect(field.peerValue).toBeNull();
+    });
+  });
+
+  test("the old value typed again while a commit runs is a change of its own", async () => {
+    let finish!: () => void;
+    const field = new FieldEdit(
+      "Staging",
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    field.draft = "Farm";
+    const running = field.commit();
+    field.draft = "Staging";
+    finish();
+    await running;
+    field.pushed("Farm");
+    expect(field.draft).toBe("Staging");
+    expect(field.editing).toBe(true);
+  });
+
   test("a value chosen over typed text replaces it and commits once", async () => {
     const commit = vi.fn(() => Promise.resolve());
     const field = new FieldEdit("", commit);

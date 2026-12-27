@@ -759,8 +759,9 @@ pub async fn set_connection_size(
 /// ID, as in `ConnectionLine::id`), carrying over what was seen on it.
 /// `null` or blank un-claims the sig claimed at that end.
 /// On a founding signature's side it switches that signature: another
-/// connection takes `connection`'s place, whose ID is returned. `null` when
-/// `connection` keeps its ID.
+/// connection takes `connection`'s place, whose ID is returned. Un-claiming
+/// can also make the view show `connection` as one with another (ADR 0010),
+/// whose ID is then returned. `null` when `connection` keeps its ID.
 #[tauri::command]
 #[specta::specta]
 pub async fn claim_signature(
@@ -837,6 +838,17 @@ pub async fn report_mass(
     mass: topic::MassState,
 ) -> Result<(), CommandError> {
     shell.report_mass(map_id, connection, mass).await
+}
+
+/// Clears a connection's mass report, whoever made it (#587).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_mass(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    connection: String,
+) -> Result<(), CommandError> {
+    shell.clear_mass(map_id, connection).await
 }
 
 /// Sets the hole type seen on an unknown system's wormhole signature
@@ -932,6 +944,19 @@ pub async fn report_signature_mass(
     shell
         .report_signature_mass(map_id, system_id, sig_id, mass)
         .await
+}
+
+/// Clears the mass report on an unknown system's wormhole (signature
+/// `sig_id` in `system_id`), whoever made it (#587).
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_signature_mass(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system_id: u32,
+    sig_id: String,
+) -> Result<(), CommandError> {
+    shell.clear_signature_mass(map_id, system_id, sig_id).await
 }
 
 /// Marks a connection collapsed. It stays on the map with no estimate.

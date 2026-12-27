@@ -142,17 +142,16 @@
     else rest.cancel();
   }
 
-  /** Cancel, Esc, or the question went with its control: Rust drops the
-   * preview, unless it is already another's or gone. */
+  /** Cancel, Esc, or the question went with its control, or the control now
+   * removes something else: Rust drops the preview asked about, unless it is
+   * already another's or gone. */
   function cancelled() {
     picked = null;
-    if (preview) commands.cancelRemoval(host.mapId).catch(host.onError);
+    if (shown && sameTrigger(shown.trigger, host.removal?.trigger)) commands.cancelRemoval(host.mapId).catch(host.onError);
   }
 </script>
 
-<!-- While it asks, a disclosure menu it is in (Leads to) stays open on an
-     outside press: the user may be looking at the preview on the map. -->
-<div class="removal" bind:this={place} data-holds-open={question.asking || undefined}>
+<div class="removal" bind:this={place}>
   <FollowUpQuestion
     bind:this={follow}
     {question}

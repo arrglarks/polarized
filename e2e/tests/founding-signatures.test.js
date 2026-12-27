@@ -23,6 +23,7 @@ import {
   waitForCardGone,
   waitForConnection,
   waitForGhosts,
+  waitForLeadsTo,
   waitForNotice,
   waitForText,
 } from "../lib/ui.js";
@@ -43,7 +44,7 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   await waitForConnection(browser, JITA, J214534, { via: VIA });
   await waitForCard(browser, J214534);
   const row = await signatureRow(browser, "ABC-123");
-  await waitForText(browser, row, /→ J214534/);
+  await waitForLeadsTo(browser, "ABC-123", "J214534");
 
   // Re-pointing to Amarr previews J214534's removal first.
   await leadToFromRow(browser, "ABC-123", "Amarr");
@@ -62,7 +63,7 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   await waitForConnection(browser, JITA, AMARR, { via: VIA });
   await waitForConnection(browser, JITA, J214534, { via: VIA, gone: true });
   await waitForCardGone(browser, J214534);
-  await waitForText(browser, row, /→ Amarr/);
+  await waitForLeadsTo(browser, "ABC-123", "Amarr");
   await fitView(browser);
   await app.shot("repointed");
 
@@ -89,7 +90,7 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   await waitForConnection(browser, JITA, J214534, { via: VIA });
   await waitForCard(browser, J214534);
   await waitForConnection(browser, JITA, AMARR, { via: VIA, gone: true });
-  await waitForText(browser, row, /→ J214534/);
+  await waitForLeadsTo(browser, "ABC-123", "J214534");
   await fitView(browser);
   await app.shot("undone");
 
@@ -112,7 +113,7 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   await toast.waitForExist({ reverse: true });
   await waitForConnection(browser, JITA, J214534, { via: VIA });
   await waitForCard(browser, J214534);
-  await waitForText(browser, row, /→ J214534/);
+  await waitForLeadsTo(browser, "ABC-123", "J214534");
 });
 
 appTest("a founding signature is switched in the Connection panel", "founding-switch", async (app, browser) => {

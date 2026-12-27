@@ -7,6 +7,7 @@
 
 import { untrack } from "svelte";
 import type { ConnectionLine, MapId, MapView, SystemCard, UnknownSystem } from "./bindings";
+import { ConnectionClaims } from "./connectionClaims.svelte";
 import { unknownKey } from "./layout";
 import { Selection } from "./selection.svelte";
 
@@ -65,14 +66,13 @@ export interface PanelHost {
   onError(e: unknown): void;
 }
 
-/** A connection whose founding signature is being switched (#397): another
- * connection, with another ID, takes its place. */
-type Switching = {
-  /** The connection being switched. */
-  from: string;
-  /** The one that takes its place, once Rust has answered with it. */
-  to: string | null;
-  /** The old one, shown until the new one is in the view. */
+/** A connection with claims sent from its panel. Switching its founding
+ * signature (#397) makes another connection, with another ID, take its
+ * place. */
+type Claiming = {
+  claims: ConnectionClaims;
+  /** The connection, shown until the one that takes its place is in the
+   * view. */
   line: ConnectionLine;
 };
 
@@ -89,7 +89,7 @@ export class OpenPanel {
   #over = $state.raw<Over | null>(null);
   /** Kept apart from `#over`, so a panel closed and opened again meanwhile
    * still follows. */
-  #switching = $state.raw<Switching | null>(null);
+  #claiming = $state.raw<Claiming | null>(null);
   #openings = 0;
   #editing = $state(false);
   /** While `#editing`, the system whose panel the edit holds, though a jump
@@ -105,7 +105,7 @@ export class OpenPanel {
     if (over?.kind !== "connection") return null;
     const line = this.#host.view().connections.find((c) => c.id === over.id);
     if (line) return line;
-    return this.#switching?.from === over.id ? this.#switching.line : null;
+    return this.#claiming?.claims.has(over.id) ? this.#claiming.line : null;
   });
   readonly #unknown = $derived.by(() => {
     const over = this.#over;
@@ -170,7 +170,7 @@ export class OpenPanel {
     if (this.#held !== null && !view.systems.some((s) => s.id === this.#held)) {
       this.#held = null;
     }
-    this.#connectionsChanged(view.connections.map((c) => c.id));
+    this.#connectionsChanged(view.connections);
 
     const over = this.#over;
     if (over?.kind !== "unknown") return;
@@ -181,21 +181,26 @@ export class OpenPanel {
     this.#host.moveFocus({ kind: "system", id: over.system, orCanvas: true });
   }
 
-  /** Closes a Connection panel whose connection isn't one of `present`, or
-   * moves it to the one that replaced it. */
-  #connectionsChanged(present: readonly string[]): void {
+  /** Closes a Connection panel whose connection isn't one of `connections`,
+   * or moves it to the one that replaced it. */
+  #connectionsChanged(connections: readonly ConnectionLine[]): void {
     const over = this.#over;
-    const switching = this.#switching;
-    if (over?.kind === "connection") {
-      const own = switching?.from === over.id ? switching : null;
-      // The push and Rust's answer come in either order, so until the
-      // answer the panel stays, even with its connection gone.
-      const waits = own !== null && own.to === null;
-      if (own?.to && present.includes(own.to)) this.#over = { ...over, id: own.to };
-      else if (!waits && !present.includes(over.id)) this.#over = null;
+    const claims = this.#claiming?.claims;
+    const present = connections.map((c) => c.id);
+    if (over?.kind === "connection" && !present.includes(over.id)) {
+      const own = claims?.has(over.id) ? claims : null;
+      const to = own?.among(present);
+      const line = connections.find((c) => c.id === to);
+      if (own && line) {
+        this.#over = { ...over, id: line.id };
+        this.#claiming = { claims: own, line };
+      } else if (!own?.waiting) {
+        // The push and Rust's answer come in either order, so until the
+        // answer the panel stays, even with its connection gone.
+        this.#over = null;
+      }
     }
-    // Replaced, so done with: an undo may bring the old one back as itself.
-    if (switching?.to && !present.includes(switching.from)) this.#switching = null;
+    if (claims?.shownIn(present)) this.#claiming = null;
   }
 
   /** Selects a system, or none, and shows its panel. Whether a field being
@@ -233,9 +238,9 @@ export class OpenPanel {
     });
   }
 
-  /** "In X" in a Connection panel: selects X, focus on its panel's heading
-   * (rule 34). */
-  async followConnection(system: number): Promise<void> {
+  /** "In X" in a Connection panel, or the link to a conflicting claim's row in
+   * X: selects X, focus on its panel's heading (rule 34). */
+  async follow(system: number): Promise<void> {
     const moves = this.#focusMovesOn();
     if ((await this.select(system)) && moves) this.#host.moveFocus({ kind: "heading" });
   }
@@ -246,16 +251,11 @@ export class OpenPanel {
     const over = this.#over;
     const line = this.#line;
     if (over?.kind !== "connection" || line === null) return;
-    const asked: Switching = { from: over.id, to: null, line };
-    this.#switching = asked;
-    let to: string | null = null;
-    try {
-      const mapId = this.#host.view().map_id;
-      to = await this.#host.claimSignature(mapId, over.id, system, sigId);
-    } finally {
-      // A later claim has its own.
-      if (this.#switching === asked) this.#switching = to === null ? null : { ...asked, to };
-    }
+    const earlier = this.#claiming?.claims;
+    const claims = earlier?.has(over.id) ? earlier : new ConnectionClaims(over.id);
+    this.#claiming = { claims, line };
+    const mapId = this.#host.view().map_id;
+    await claims.send((connection) => this.#host.claimSignature(mapId, connection, system, sigId));
   }
 
   /**

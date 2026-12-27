@@ -270,7 +270,9 @@ impl<S: Sink> Shell<S> {
     /// On the founding signature's side it switches that signature instead
     /// (#397): another connection between the same two systems takes
     /// `connection`'s place, with an undo, and its ID, as the view lists
-    /// it, is returned. `None` when `connection` keeps its ID.
+    /// it, is returned. So is the ID an un-claimed connection is then listed
+    /// under, if that makes the view merge it with another. `None` when
+    /// `connection` keeps its ID.
     pub async fn claim_signature(
         &self,
         map_id: UiMapId,
@@ -295,6 +297,8 @@ impl<S: Sink> Shell<S> {
                 member
                     .unclaim_signature(id, args::known_system(system)?)
                     .await?;
+                let listed = polarized_runtime::listed_as(&member.state().await?, id);
+                return Ok((listed != id).then(|| listed.to_string()));
             }
         }
         Ok(None)
@@ -372,6 +376,17 @@ impl<S: Sink> Shell<S> {
             mass,
         };
         self.keep_report_for_undo(&member, action, written);
+        Ok(())
+    }
+
+    /// Clears `connection`'s mass report, whoever made it.
+    pub async fn clear_mass(
+        &self,
+        map_id: UiMapId,
+        connection: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        member.clear_mass(args::connection_id(&connection)?).await?;
         Ok(())
     }
 
@@ -625,6 +640,20 @@ impl<S: Sink> Shell<S> {
             mass,
         };
         self.keep_report_for_undo(&member, action, written);
+        Ok(())
+    }
+
+    /// Clears the mass report on signature `sig_id` in `system`, whoever
+    /// made it.
+    pub async fn clear_signature_mass(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+        sig_id: String,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let key = args::signature_key(system, &sig_id)?;
+        member.clear_signature_mass(key).await?;
         Ok(())
     }
 

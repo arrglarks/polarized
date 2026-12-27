@@ -101,6 +101,20 @@ export function fallbackTarget(places: Places): Focusable | undefined {
   return order.find((p): p is Focusable => !!p && p.isConnected);
 }
 
+/**
+ * The control in `origin` that has focus, or `null`. While focus is on
+ * `body`, that is the one pressed last: WebKit doesn't focus a clicked
+ * button.
+ */
+export function heldControl(
+  origin: { contains(other: unknown): boolean },
+  page: FocusPage = document,
+  pressed: () => unknown = () => lastPressed,
+): unknown {
+  const control = lost(page) ? pressed() : page.activeElement;
+  return origin.contains(control) ? control : null;
+}
+
 /** The target of the window's latest pointer press. */
 let lastPressed: unknown = null;
 if (typeof document !== "undefined") {
@@ -129,9 +143,7 @@ export class FocusFallback {
 
   /** `origin` may be about to go; plans where focus goes if it had it. */
   leaving(origin: Leaving, places: Places) {
-    const had =
-      origin.contains(this.page.activeElement) ||
-      (this.lost() && origin.contains(this.pressed()));
+    const had = heldControl(origin, this.page, this.pressed);
     this.plan = had ? { origin, places } : null;
   }
 

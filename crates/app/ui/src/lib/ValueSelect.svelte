@@ -9,6 +9,8 @@
 
   let {
     label,
+    labelHidden = false,
+    describedBy,
     value,
     inferred,
     given,
@@ -17,6 +19,10 @@
     onError,
   }: {
     label: string;
+    /** The label is only the select's name: something beside it shows it. */
+    labelHidden?: boolean;
+    /** The id of what says why it is disabled, if something does. */
+    describedBy?: string;
     value: T | null;
     inferred: boolean;
     /** Given by a hole type or the far system: the select is disabled. */
@@ -38,9 +44,10 @@
 </script>
 
 <label>
-  {label}
+  {#if !labelHidden}{label}{/if}
   <select
     aria-label={label}
+    aria-describedby={describedBy}
     value={pick.value}
     disabled={given}
     class:inferred={pick.inferredDefault}

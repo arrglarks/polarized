@@ -2,7 +2,7 @@
 // longer exist (#104, spec #100 §2). Rust sends when, as `expires_at`, and
 // the UI compares it with its clock, so the test moves the webview's clock
 // on rather than waiting: the ghost card goes, and the signature's row is
-// dimmed and marked "expired".
+// dimmed and says "expired".
 
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste } from "../lib/scans.js";
@@ -12,6 +12,7 @@ import {
   card,
   createMap,
   fitView,
+  openWormhole,
   resetPanelWidth,
   signatureLine,
   signatureRow,
@@ -34,7 +35,7 @@ async function advanceClock(browser, ms) {
 
 /** The computed opacity of `row`'s visible line. */
 async function opacity(row) {
-  return Number((await (await row.$(".row")).getCSSProperty("opacity")).value);
+  return Number((await (await row.$(".line strong")).getCSSProperty("opacity")).value);
 }
 
 appTest("a wormhole signature expires: its ghost goes and its row is marked", "signature-expiry", async (app, browser) => {
@@ -55,25 +56,19 @@ appTest("a wormhole signature expires: its ghost goes and its row is marked", "s
   await advanceClock(browser, A_WEEK);
 
   await waitForGhosts(browser, []);
-  await waitForText(browser, await row.$(".expired-mark"), /^expired$/);
+  await waitForText(browser, await row.$(".state"), /^expired$/);
   assert.ok((await opacity(row)) < 1, "the row is dimmed");
   await resetPanelWidth(browser);
-  // Its name still fits on the line beside the mark and controls (#363).
+  // Its system still fits on the line beside it (#363).
   const line = await signatureLine(browser, "ABC-123");
   assert.ok(line.oneLine, "the expired row wrapped");
-  assert.ok(line.nameWidth >= 60, `the name is only ${line.nameWidth}px wide`);
+  assert.ok(line.nameWidth >= 60, `the system is only ${line.nameWidth}px wide`);
   assert.ok(await (await card(browser, JITA)).isDisplayed(), "Jita stays");
   await app.shot("expired");
-  // With a warning too, the most a line can hold.
-  await browser.execute((li) => {
-    const expired = li.querySelector(".expired-mark");
-    const warning = expired.cloneNode();
-    warning.className = expired.className.replace("expired-mark", "warn-mark");
-    warning.textContent = "⚠";
-    expired.after(warning);
-  }, row);
-  const full = await signatureLine(browser, "ABC-123");
-  assert.ok(full.oneLine, "the expired row with a warning wrapped");
-  assert.ok(full.nameWidth >= 45, `the name is only ${full.nameWidth}px wide`);
-  await app.shot("expired-warning");
+
+  // Its fields aren't dimmed, and it can still be named.
+  const opened = await (await openWormhole(browser, "ABC-123")).$("[role=group]");
+  assert.equal((await opened.getCSSProperty("opacity")).value, 1, "the fields are dimmed");
+  assert.ok(await (await opened.$('input[placeholder="Leads to"]')).isDisplayed());
+  await app.shot("expired-opened");
 });

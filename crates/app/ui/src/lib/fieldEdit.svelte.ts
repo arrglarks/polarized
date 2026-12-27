@@ -20,6 +20,8 @@ export class FieldEdit {
   #write: (value: string) => Promise<unknown>;
   /** The commit running, if one is. */
   #running: Promise<boolean> | null = null;
+  /** Whether Esc or Use theirs ended the edit while a commit ran. */
+  #putBack = false;
   #multiline: boolean;
 
   constructor(
@@ -115,9 +117,14 @@ export class FieldEdit {
       this.#runner.failure = null;
       return true;
     }
+    this.#putBack = false;
     await this.#runner.run(async () => {
       await this.#write(value);
+      // Put back while the write ran, the field may show a value from before
+      // it. That is no edit: it goes on showing what is pushed.
+      const untouched = this.#putBack && this.draft === this.#base;
       this.#base = value;
+      if (untouched) this.#reset();
     });
     return !this.editing;
   }
@@ -127,6 +134,7 @@ export class FieldEdit {
     this.draft = this.#pushed;
     this.#base = this.#pushed;
     this.#runner.failure = null;
+    this.#putBack = true;
   }
 }
 

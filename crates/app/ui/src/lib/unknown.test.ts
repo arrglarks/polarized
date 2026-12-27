@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Size, UnknownSystem } from "./bindings";
-import { expiredKeys, ghostBadge, ghostColour, ghostLine, isExpired, rowKnown, sameKeys } from "./unknown";
+import { expiredKeys, ghostBadge, ghostColour, ghostLine, isExpired, sameKeys } from "./unknown";
 import { connectionLabel, lifeState, lineLabel } from "./wormhole";
 
 const H = 60 * 60 * 1000;
@@ -93,28 +93,6 @@ describe("the ghost card's colour (#424)", () => {
   test("is none without a class, so the card stays muted", () => {
     expect(ghostColour(unknown())).toBeNull();
     expect(ghostColour(unknown({ hole_type: "K162" }))).toBeNull();
-  });
-});
-
-describe("an unclaimed signature's row", () => {
-  const row = (hole_type: string | null, cls: string | null, size: Size | null = null) => ({
-    hole_type,
-    class: cls,
-    size,
-  });
-
-  test("lists the known type, class and size in plain text", () => {
-    expect(rowKnown(row("H296", "C5", "XL"))).toBe("H296 → C5 · XL");
-    expect(rowKnown(row("K162", null))).toBe("K162");
-    expect(rowKnown(row(null, null, "L"))).toBe("L");
-  });
-
-  test("never says type ? for a type that isn't known", () => {
-    expect(rowKnown(row(null, "C3", "M"))).toBe("→ C3 · M");
-  });
-
-  test("says nothing when nothing is known", () => {
-    expect(rowKnown(row(null, null))).toBeNull();
   });
 });
 

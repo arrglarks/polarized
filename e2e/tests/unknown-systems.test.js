@@ -16,7 +16,7 @@ import {
   ghostLine,
   createMap,
   hasClass,
-  signatureRow,
+  openWormhole,
   waitForColours,
   waitForGhosts,
   waitForNotice,
@@ -139,23 +139,37 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
     "aside[aria-label='Unknown system through ABC-123'] [role=status]",
   ]);
 
+  // A mass report is cleared from the panel too, beside Clear EOL (#587).
+  const clearMass = await unknownPanel.$("button=Clear mass");
+  assert.equal(await clearMass.isExisting(), false, "no mass report to clear yet");
+  await (await unknownPanel.$("button=Mass reduced")).click();
+  await waitForText(browser, unknownPanel, /Mass\s+reduced, reported/);
+  await app.shot("mass-reported");
+  await (await unknownPanel.$("button=Clear mass")).click();
+  await waitForText(browser, unknownPanel, /Mass\s+not reported/);
+  await clearMass.waitForExist({ reverse: true });
+  assert.ok(await (await unknownPanel.$("button=Clear EOL")).isExisting(), "the EOL report stays");
+
   // A paste still goes to Jita, the selected system.
   await paste(browser, FULL_SCAN + wormholeScan("GHI-789"));
   await waitForNotice(browser, "Scan pasted into Jita: 1 added");
   await waitForGhosts(browser, [`${JITA}/ABC-123`, `${JITA}/GHI-789`]);
   assert.ok(await unknownPanel.isDisplayed(), "the unknown system's panel stays open");
 
-  // The panel's link goes back to Jita's, where × removes the signature
+  // The panel's link goes back to Jita's, where Remove takes the signature
   // and its ghost at once: no preview, and an undo.
   await (await unknownPanel.$("button=Jita")).click();
   await systemPanel.waitForDisplayed();
 
-  // The signature's row offers Clear EOL too, for when its report has
-  // expired the ghost and its panel can't be opened (#113).
-  const row = await signatureRow(browser, "ABC-123");
-  await waitForText(browser, row, /EOL 4h reported/);
-  await (await row.$("button[aria-label='Clear EOL on ABC-123']")).click();
-  await browser.waitUntil(async () => !/EOL \dh reported/.test(await row.getText()), {
+  // The signature's opened row shows the report too, as a toggle that clears
+  // it (#591).
+  const row = await openWormhole(browser, "ABC-123");
+  const eol4h = await row.$("button[aria-label='EOL 4h']");
+  await browser.waitUntil(async () => (await eol4h.getAttribute("aria-pressed")) === "true", {
+    timeoutMsg: "the row doesn't show the EOL report",
+  });
+  await eol4h.click();
+  await browser.waitUntil(async () => (await eol4h.getAttribute("aria-pressed")) === "false", {
     timeoutMsg: "the row still shows the EOL report",
   });
 

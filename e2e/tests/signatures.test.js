@@ -7,8 +7,9 @@ import {
   assert,
   createMap,
   hasClass,
+  invoke,
   leadToFromRow,
-  mapMenuToggle,
+  openWormhole,
   pressesLikeMacWebKit,
   resetPanelWidth,
   searchAndPick,
@@ -45,15 +46,16 @@ function sections(browser) {
   );
 }
 
-/** What signature `sig`'s row shows: its kind, from its icon, and name. */
+/** The kind and name in signature `sig`'s row, or in its opened row if it is
+ * a wormhole's. */
 function rowFields(browser, sig) {
   return browser.execute((sig) => {
     const row = [...document.querySelectorAll("section[aria-label=Signatures] li")].find(
       (li) => li.querySelector("strong")?.textContent.trim() === sig,
     );
     return [
-      row?.querySelector(".kind-toggle")?.title,
-      row?.querySelector("input")?.value,
+      row?.querySelector(".kind-toggle")?.getAttribute("aria-label").replace(`Kind of ${sig}: `, ""),
+      [...(row?.querySelectorAll("label") ?? [])].find((l) => l.textContent.trim() === `Name of ${sig}`)?.control.value,
     ];
   }, sig);
 }
@@ -95,6 +97,7 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
     "Wormholes (1)",
     "ABC-123",
   ]);
+  await openWormhole(browser, "ABC-123");
   assert.deepEqual(await rowFields(browser, "ABC-123"), ["Wormhole", "Unstable Wormhole"]);
   await app.shot("pasted");
 
@@ -255,6 +258,13 @@ appTest("the offer's removal question opens in the popup and holds it", "removal
   await paste(browser, wormholeScan("ABC-123"));
   const offer = await browser.$(".offer");
   await offer.waitForDisplayed();
+  assert.deepEqual(
+    await browser.execute(() =>
+      [...document.querySelectorAll("button.line strong")].map((e) => getComputedStyle(e).textDecorationLine),
+    ),
+    ["none", "line-through"],
+    "a wormhole's row doesn't show that its signature is offered for removal",
+  );
   const question = await offer.$(".ask[role=group]");
   /** Whether the popup's time stands still. */
   const held = () =>
@@ -317,8 +327,9 @@ appTest("the offer's removal question opens in the popup and holds it", "removal
   await app.shot("removed");
 });
 
-// #338: the × on an unclaimed signature deletes it at once with an undo,
-// and focus moves to the next row, the previous one, or the heading.
+// #338, #588: the × on a signature's row, or Remove in a wormhole's opened
+// one, deletes an unclaimed signature at once with an undo, and focus moves to
+// the next row, the previous one, or the heading.
 appTest("deleting a signature gets an undo and keeps focus in the list", "signature-delete", async (app, browser) => {
   await createMap(browser, "Deletes");
   await searchAndPick(browser, "Add a home", "Jita");
@@ -330,14 +341,18 @@ appTest("deleting a signature gets an undo and keeps focus in the list", "signat
     timeoutMsg: "the signatures never showed",
   });
 
-  /** Presses the × on `sig`'s row from the keyboard. */
+  /** Presses × or Remove on `sig`'s row from the keyboard. */
   async function deleteByKey(sig) {
     const x = await signatures.$(`button[aria-label='Remove ${sig}']`);
     await browser.execute((el) => el.focus(), x);
     await browser.keys("Enter");
   }
+  /** What has focus: a control by its label, or a wormhole's row by its sig ID. */
   const focused = () =>
-    browser.execute(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+    browser.execute(() => {
+      const el = document.activeElement;
+      return el?.getAttribute("aria-label") ?? el?.querySelector("strong")?.textContent ?? el?.tagName;
+    });
 
   await deleteByKey("DEF-456");
   await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123", {
@@ -345,7 +360,7 @@ appTest("deleting a signature gets an undo and keeps focus in the list", "signat
   });
   const toast = await browser.$(".toast");
   await waitForText(browser, toast, /Deleted signature DEF-456/);
-  await browser.waitUntil(async () => (await focused()) === "Remove ABC-123", {
+  await browser.waitUntil(async () => (await focused()) === "ABC-123", {
     timeoutMsg: "focus didn't go to the next row, in the next section",
   });
   await app.shot("deleted");
@@ -356,11 +371,27 @@ appTest("deleting a signature gets an undo and keeps focus in the list", "signat
   });
   await toast.waitForExist({ reverse: true });
 
-  // The last row: focus goes to the previous one, then to the heading.
-  await deleteByKey("ABC-123");
-  await browser.waitUntil(async () => (await focused()) === "Remove DEF-456", {
-    timeoutMsg: "focus didn't go to the previous row",
+  // A wormhole's: focus goes to the next one, the previous one, and with
+  // none left to the heading, not to another section.
+  await paste(browser, FULL_SCAN + wormholeScan("GHI-789", "JKL-012"));
+  await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123,GHI-789,JKL-012", {
+    timeoutMsg: "the wormholes never showed",
   });
+  for (const [sig, to] of [["GHI-789", "JKL-012"], ["JKL-012", "ABC-123"], ["ABC-123", "H3"]]) {
+    await openWormhole(browser, sig);
+    await deleteByKey(sig);
+    let last;
+    await waitUntil(
+      browser,
+      async () => (last = await focused()) === to,
+      () => `removing ${sig} never put focus on ${to}; last: ${last}`,
+    );
+  }
+  assert.deepEqual(await listed(browser), ["DEF-456"]);
+  assert.equal(await (await browser.$("aside .ask")).isExisting(), false, "an unclaimed signature asked");
+
+  // The last row: focus goes to the heading.
+  await browser.execute(() => document.activeElement.blur());
   await deleteByKey("DEF-456");
   await browser.waitUntil(async () => (await focused()) === "H3", {
     timeoutMsg: "focus didn't go to the heading",
@@ -397,29 +428,29 @@ appTest("a paste moves a row to its section and keeps what is typed in it", "sig
   );
   await app.shot("moved");
 
-  // Another edit, as a peer's, takes "Leads to" away while it has focus:
-  // focus goes to the moved row's kind.
-  const leadsTo = await (await signatureRow(browser, "ABC-123")).$("button=Leads to");
-  await browser.execute((el) => el.focus(), leadsTo);
-  await browser.execute(async (systemId) => {
-    const { invoke } = window.__TAURI_INTERNALS__;
-    const { active_map: mapId } = await invoke("get_installation");
-    await invoke("set_signature_kind", {
-      mapId,
-      systemId,
-      sigId: "ABC-123",
-      scanGroup: "Signature",
-      group: "Relic",
-    });
-  }, JITA);
+  // Another edit, as a peer's, turns the row into a wormhole's while a name
+  // is typed in it: the name is committed, and focus stays on the row.
+  await name.setValue("Typed");
+  await invoke(browser, "set_signature_kind", {
+    systemId: JITA,
+    sigId: "DEF-456",
+    scanGroup: "Signature",
+    group: "Wormhole",
+  });
+  await sectionsAre(["Wormholes (2)", "ABC-123", "DEF-456", "Anomalies (1)", "GHI-789"]);
   await browser.waitUntil(
     () =>
       browser.execute(
-        () => document.activeElement?.getAttribute("aria-label") === "Kind of ABC-123: Relic",
+        () =>
+          document.activeElement?.matches("button.line") &&
+          document.activeElement.querySelector("strong").textContent === "DEF-456",
       ),
-    { timeoutMsg: "focus didn't go to the moved row's kind" },
+    { timeoutMsg: "focus didn't go to the wormhole's row" },
   );
-  await sectionsAre(["Other Signatures (2)", "ABC-123", "DEF-456", "Anomalies (1)", "GHI-789"]);
+  await openWormhole(browser, "DEF-456");
+  await browser.waitUntil(async () => (await rowFields(browser, "DEF-456")).join() === "Wormhole,Typed", {
+    timeoutMsg: "the name typed in the row was lost",
+  });
 });
 
 // #339 (spec #316 §1.5, §16.1): Add opens a staged form box that applies
@@ -552,8 +583,8 @@ appTest("a signature's sig ID opens its kind picker", "signature-id-kind", async
     timeoutMsg: "the signatures never showed",
   });
 
-  const row = await signatureRow(browser, "ABC-123");
-  const control = await row.$("button[aria-label='Kind of ABC-123: Wormhole']");
+  const row = await signatureRow(browser, "DEF-456");
+  const control = await row.$("button[aria-label='Kind of DEF-456: Unknown']");
   const menu = () => row.$("[role=menu]");
   const focusedLabel = () => browser.execute(() => document.activeElement?.getAttribute("aria-label"));
   /** Clicks the row's line at `spot`: on the icon, the sig ID or between them. */
@@ -585,20 +616,20 @@ appTest("a signature's sig ID opens its kind picker", "signature-id-kind", async
       timeoutMsg: `clicking the ${spot} again didn't close the picker`,
     });
   }
-  assert.equal(await control.getAttribute("title"), "Wormhole");
+  assert.equal(await control.getAttribute("title"), "Unknown");
 
   // Esc and a pick put focus back on it.
   await clickAt("id");
   await (await menu()).waitForDisplayed();
   await browser.keys("Escape");
-  await browser.waitUntil(async () => (await focusedLabel()) === "Kind of ABC-123: Wormhole", {
+  await browser.waitUntil(async () => (await focusedLabel()) === "Kind of DEF-456: Unknown", {
     timeoutMsg: "Esc didn't put focus back on the control",
   });
   await (await row.$("strong")).click();
   const gas = await row.$('.//*[@role="menu"]//button[normalize-space(.)="Gas"]');
   await gas.waitForDisplayed();
   await gas.click();
-  await browser.waitUntil(async () => (await focusedLabel()) === "Kind of ABC-123: Gas", {
+  await browser.waitUntil(async () => (await focusedLabel()) === "Kind of DEF-456: Gas", {
     timeoutMsg: "the pick didn't put focus back on the control",
   });
 
@@ -617,9 +648,9 @@ appTest("a signature's sig ID opens its kind picker", "signature-id-kind", async
 
 // #340 (spec #316 §16.2, §16.7, §16.1): a row's kind, picked from its
 // icon and sig ID (#350, #364), applies at once and its name is an editable
-// field; Leads to is a disclosure, one open at a time. The System panel commits a row's name before it closes or
-// swaps, opening the Add box commits it too, and a draft in the Add box is
-// never dropped.
+// field. The System panel commits a row's name before it closes or swaps,
+// opening the Add box commits it too, and a draft in the Add box is never
+// dropped. A wormhole's row has its own tests (wormhole-rows.test.js).
 appTest("a signature row edits its name and kind in place", "signature-row", async (app, browser) => {
   await createMap(browser, "Rows");
   await searchAndPick(browser, "Add a home", "Jita");
@@ -630,8 +661,8 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   const panelSelector = "aside[aria-label='System Jita']";
   let signatures = await browser.$(`${panelSelector} section[aria-label=Signatures]`);
   await signatures.waitForDisplayed();
-  await paste(browser, FULL_SCAN);
-  await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123", {
+  await paste(browser, `${FULL_SCAN}GHI-789\tCosmic Signature\tData Site\tUnsecured Frontier\t100.0%\t2.00 AU\n`);
+  await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123,GHI-789", {
     timeoutMsg: "the signatures never showed",
   });
 
@@ -663,7 +694,7 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
 
   assert.equal(await signatures.$("button*=✎").isExisting(), false, "a row still has ✎");
   assert.equal(await signatures.$("button=Save").isExisting(), false, "a row still has Save");
-  assert.equal(await (await name("ABC-123")).getValue(), "Unstable Wormhole");
+  assert.equal(await (await name("GHI-789")).getValue(), "Unsecured Frontier");
 
   // The kind picker takes focus at the current kind; the arrows move focus
   // and pick nothing, and Esc closes it without a change (#350).
@@ -698,17 +729,22 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   await optionIs("Unknown");
   await browser.keys("ArrowDown");
   await optionIs("Wormhole");
+  await browser.keys("ArrowDown");
+  await optionIs("Data");
   await browser.keys("Enter");
-  await browser.waitUntil(async () => (await focused()) === "Kind of DEF-456: Wormhole", {
+  await browser.waitUntil(async () => (await focused()) === "Kind of DEF-456: Data", {
     timeoutMsg: "the pick never showed on the focused icon",
   });
-  // Its row moved to the Wormholes section, focus with it (#360).
-  assert.deepEqual(await sections(browser), ["Wormholes (2)", "ABC-123", "DEF-456"]);
-  await (await (await signatureRow(browser, "DEF-456")).$("button=Leads to")).waitForExist({
-    timeout: 10000,
-  });
+  // Its row moved to the Other Signatures section, focus with it (#360).
+  assert.deepEqual(await sections(browser), [
+    "Wormholes (1)",
+    "ABC-123",
+    "Other Signatures (2)",
+    "DEF-456",
+    "GHI-789",
+  ]);
   await reopen();
-  assert.equal(await kind("DEF-456"), "Wormhole");
+  assert.equal(await kind("DEF-456"), "Data");
 
   // The name commits on Enter, and focus stays in it.
   await (await name("DEF-456")).setValue("Forgotten Frontier");
@@ -726,35 +762,31 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   // The name is on the sig ID's line, and a long one stays there (#363).
   await resetPanelWidth(browser);
   const longName = "A very long name that can't fit beside the sig ID in the panel";
-  await (await name("ABC-123")).setValue(longName);
+  await (await name("GHI-789")).setValue(longName);
   await browser.keys("Enter");
-  for (const sig of ["ABC-123", "DEF-456"]) {
+  for (const sig of ["GHI-789", "DEF-456"]) {
     const line = await signatureLine(browser, sig);
     assert.ok(line.oneLine, `${sig}'s row isn't one line`);
     assert.ok(line.nameWidth >= 60, `${sig}'s name is only ${line.nameWidth}px wide`);
   }
-  // Tab goes as it reads: icon and sig ID, name, Leads to.
-  const abcKind = await (await signatureRow(browser, "ABC-123")).$(".kind-toggle");
-  await browser.execute((el) => el.focus(), abcKind);
+  // Tab goes as it reads: icon and sig ID, name, ×.
+  const ghiKind = await (await signatureRow(browser, "GHI-789")).$(".kind-toggle");
+  await browser.execute((el) => el.focus(), ghiKind);
   await browser.keys("Tab");
-  assert.ok(await (await name("ABC-123")).isFocused(), "Tab from the icon didn't go to the name");
+  assert.ok(await (await name("GHI-789")).isFocused(), "Tab from the icon didn't go to the name");
   await browser.keys("Tab");
-  assert.equal(
-    await browser.execute(() => document.activeElement?.textContent.trim()),
-    "Leads to",
-    "Tab from the name didn't go to Leads to",
-  );
+  assert.equal(await focused(), "Remove GHI-789", "Tab from the name didn't go to ×");
 
   // A peer's change shows under the line, at its full width.
-  await (await name("ABC-123")).setValue("Mine");
+  await (await name("GHI-789")).setValue("Mine");
   await browser.execute(async (system) => {
     const { invoke } = window.__TAURI_INTERNALS__;
     const { active_map: mapId } = await invoke("get_installation");
-    await invoke("set_signature_name", { mapId, systemId: system, sigId: "ABC-123", name: "Theirs" });
+    await invoke("set_signature_name", { mapId, systemId: system, sigId: "GHI-789", name: "Theirs" });
   }, JITA);
-  const note = await (await signatureRow(browser, "ABC-123")).$("p*=A peer changed this to");
+  const note = await (await signatureRow(browser, "GHI-789")).$("p*=A peer changed this to");
   await note.waitForDisplayed({ timeoutMsg: "no peer note" });
-  assert.ok((await signatureLine(browser, "ABC-123")).oneLine, "the note broke up the line");
+  assert.ok((await signatureLine(browser, "GHI-789")).oneLine, "the note broke up the line");
   const [noteBox, rowBox] = await browser.execute(
     (p) => [p, p.closest(".row")].map((e) => e.getBoundingClientRect().width),
     note,
@@ -762,22 +794,22 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   assert.ok(noteBox >= rowBox - 1, "the note doesn't have the line's full width");
   await app.shot("peer-note");
   await (await note.$("button=Use theirs")).click();
-  await waitForName("ABC-123", "Theirs");
+  await waitForName("GHI-789", "Theirs");
   await note.waitForExist({ reverse: true });
 
   // Closing the panel commits a name being edited.
-  await (await name("ABC-123")).setValue("Big hole");
+  await (await name("GHI-789")).setValue("Big site");
   await reopen();
-  await waitForName("ABC-123", "Big hole");
+  await waitForName("GHI-789", "Big site");
   await waitForName("DEF-456", "Forgotten Frontier");
-  assert.equal(await kind("ABC-123"), "Wormhole", "the name wrote only itself");
+  assert.equal(await kind("GHI-789"), "Data", "the name wrote only itself");
 
   // So does swapping it for another system's.
-  await (await name("ABC-123")).setValue("Bigger hole");
+  await (await name("GHI-789")).setValue("Bigger site");
   await amarr.click();
   await waitForPanel(browser, "System Amarr");
   await reopen();
-  await waitForName("ABC-123", "Bigger hole");
+  await waitForName("GHI-789", "Bigger site");
 
   // Opening the Add box commits a name being edited elsewhere in the panel.
   await (await name("DEF-456")).setValue("Ruined Site");
@@ -785,7 +817,7 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   const form = await signatures.$("form.staged");
   await form.waitForDisplayed();
   // What is typed in the Add box isn't dropped: the panel stays with it.
-  await (await form.$("input[name=id]")).setValue("GHI-789");
+  await (await form.$("input[name=id]")).setValue("JKL-012");
   await (await browser.$(`${panelSelector} button[aria-label=Close]`)).click();
   await browser.waitUntil(
     () => browser.execute(() => document.activeElement?.getAttribute("name") === "id"),
@@ -796,62 +828,4 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   await form.waitForExist({ reverse: true });
   await reopen();
   await waitForName("DEF-456", "Ruined Site");
-
-  // Leads to is a disclosure: focus stays on its toggle, Esc inside closes
-  // it and puts focus back, and only one row has it open.
-  const toggle = async (sig) => (await signatureRow(browser, sig)).$("button=Leads to");
-  const expanded = async (sig) => (await toggle(sig)).getAttribute("aria-expanded");
-  await browser.execute((el) => el.focus(), await toggle("ABC-123"));
-  await browser.keys("Enter");
-  await browser.waitUntil(async () => (await expanded("ABC-123")) === "true", {
-    timeoutMsg: "Leads to never opened",
-  });
-  assert.equal(
-    await browser.execute(() => document.activeElement?.textContent.trim()),
-    "Leads to",
-    "opening Leads to moved focus",
-  );
-  await browser.keys("Tab");
-  assert.equal(await focused(), "Leads to", "Tab didn't go into Leads to");
-  await browser.keys("Escape");
-  await browser.waitUntil(async () => (await expanded("ABC-123")) === "false", {
-    timeoutMsg: "Esc didn't close Leads to",
-  });
-  assert.equal(
-    await browser.execute(() => document.activeElement?.textContent.trim()),
-    "Leads to",
-    "focus didn't go back to the toggle",
-  );
-  assert.ok(await (await browser.$(panelSelector)).isDisplayed(), "Esc closed the panel too");
-
-  // It is one of the window's disclosure menus: opening it closes the Map
-  // menu, by keyboard too (no press outside the Map menu to close it).
-  const mapToggle = await mapMenuToggle(browser);
-  await browser.execute((el) => el.focus(), mapToggle);
-  await browser.keys("Enter");
-  await browser.waitUntil(async () => (await mapToggle.getAttribute("aria-expanded")) === "true", {
-    timeoutMsg: "the Map menu never opened",
-  });
-  await browser.execute((el) => el.focus(), await toggle("ABC-123"));
-  await browser.keys("Enter");
-  await browser.waitUntil(async () => (await expanded("ABC-123")) === "true", {
-    timeoutMsg: "Leads to never opened over the Map menu",
-  });
-  await browser.waitUntil(async () => (await mapToggle.getAttribute("aria-expanded")) === "false", {
-    timeoutMsg: "opening Leads to left the Map menu open",
-  });
-
-  // Only one row has it open: another row's toggle opens its own in its place.
-  await (await toggle("DEF-456")).click();
-  await browser.waitUntil(async () => (await expanded("DEF-456")) === "true", {
-    timeoutMsg: "Leads to on DEF-456 never opened",
-  });
-  assert.equal(await expanded("ABC-123"), "false", "two rows have Leads to open");
-  await app.shot("leads-to");
-
-  // A click outside closes it.
-  await (await browser.$(`${panelSelector} h2`)).click();
-  await browser.waitUntil(async () => (await expanded("DEF-456")) === "false", {
-    timeoutMsg: "a click outside didn't close Leads to",
-  });
 });

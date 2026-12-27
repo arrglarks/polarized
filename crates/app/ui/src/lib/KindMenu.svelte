@@ -85,7 +85,7 @@
 </div>
 
 <style>
-  /* In a signature's row, a line of its own under the row, as Leads to's. */
+  /* In a signature's row, a line of its own under the row. */
   .kinds {
     order: 1;
     flex-basis: 100%;

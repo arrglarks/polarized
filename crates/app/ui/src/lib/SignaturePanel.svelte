@@ -2,50 +2,59 @@
   // The selected system's signatures, sorted into sections by signature kind
   // (#360), and adding, editing and removing them by hand. A row edits in
   // place (spec #316 §16.2): its kind, picked from its icon and sig ID
-  // (#350, #364), applies at once and its name is an editable field.
+  // (#350, #364), applies at once and its name is an editable field. A
+  // wormhole's row is one line that opens onto its fields (spec #585).
   import {
     commands,
+    type EveScoutState,
     type MapId,
-    type SignatureLine,
+    type MapView,
     type SystemCard,
   } from "./bindings";
-  import { clock } from "./clock.svelte";
-  import ConflictFix from "./ConflictFix.svelte";
-  import DisclosureMenu from "./DisclosureMenu.svelte";
+  import { tick, untrack } from "svelte";
   import EditableField from "./EditableField.svelte";
-  import { farEndText } from "./farEnd";
-  import { FocusFallback, firstOf, focusIfLost } from "./focusFallback";
+  import { FocusFallback, firstOf, focusIfLost, heldControl } from "./focusFallback";
   import type { Outline } from "./flow";
   import { closingSurface } from "./closingSurface";
   import { inSections } from "./kindSections";
   import { holdsDraft, keepDraft } from "./signatureSection";
   import KindPicker from "./KindPicker.svelte";
-  import LeadsToSearch from "./LeadsToSearch.svelte";
-  import RemovalQuestion from "./RemovalQuestion.svelte";
+  import { OpenRow, type RowFocus } from "./openRow.svelte";
   import StagedFormBox from "./StagedFormBox.svelte";
   import { sigIdInput } from "./sigIdInput";
   import { kindOf, UNKNOWN, type SignatureKind } from "./signatureKind";
-  import { isExpired, rowKnown } from "./unknown";
-  import { eolStageText } from "./wormhole";
+  import { systemWormholes, type WormholesView } from "./systemWormholes";
+  import WormholeRow from "./WormholeRow.svelte";
 
   let {
     mapId,
     card,
+    view,
+    eveScout,
     run,
     onError,
     onOutline,
+    onSelectSystem,
     commitPanel,
     editing = $bindable(false),
   }: {
     mapId: MapId;
     card: SystemCard;
+    /** The map's view, for the system's wormholes and what can be set on
+     * them by hand. */
+    view: WormholesView & Pick<MapView, "classes" | "sizes">;
+    /** How fresh EVE-Scout's feed is here, for an imported connection. */
+    eveScout: EveScoutState;
     /** Runs an edit, reporting a refused one; says whether it worked. */
     run: (edit: () => Promise<unknown>) => Promise<boolean>;
     /** Reports a refused at-once change in the notices. */
     onError: (e: unknown) => void;
-    /** Outlines a claimed signature's connection and far system on the map
-     * while its row is hovered or holds focus; `null` clears it. */
+    /** Outlines a wormhole's connection and far system on the map while its
+     * row is hovered or holds focus; `null` clears it. */
     onOutline: (outline: Outline | null) => void;
+    /** Selects a system, showing its panel, once a field being edited has
+     * committed: the fix for a far signature claimed twice is there. */
+    onSelectSystem: (system: number) => void;
     /** Commits the panel's fields, this section's names too, as opening the Add
      * box does (spec #316 §16.1). */
     commitPanel: () => Promise<boolean>;
@@ -54,18 +63,21 @@
     editing?: boolean;
   } = $props();
 
-  function outline(sig: SignatureLine) {
-    const far = sig.far_end;
-    onOutline(far && { connection: far.connection_id, system: far.system.id });
+  /** The slot of the row hovered or holding focus, whichever came last. Its
+   * wormhole is what the map outlines, also once another connection takes the
+   * place of the row's (W12). */
+  let pointedAt = $state<string | null>(null);
+
+  /** The pointer left a row: the one holding focus is pointed at again. */
+  function pointerOut() {
+    pointedAt = listed.find((r) => rows[r.slot]?.contains(document.activeElement))?.slot ?? null;
   }
 
   /** Focus leaving a row clears its outline, unless it stays in the row. */
   function rowFocusOut(event: FocusEvent) {
     const row = event.currentTarget as HTMLElement;
-    if (!row.contains(event.relatedTarget as Node | null)) onOutline(null);
+    if (!row.contains(event.relatedTarget as Node | null)) pointedAt = null;
   }
-
-  const when = (ms: number) => new Date(ms).toLocaleString();
 
   /** The Add box's fields, as it opens. */
   function blank(): { sigId: string; kind: SignatureKind; name: string } {
@@ -105,12 +117,11 @@
 
   const id = $props.id();
 
-  /** Whether each row's name is being edited, by sig ID. */
-  let namesEditing = $state<Record<string, boolean>>({});
+  /** Whether a field in each row is being edited, by the row's slot. */
+  let rowsEditing = $state<Record<string, boolean>>({});
 
   $effect(() => {
-    editing =
-      card.signatures.some((s) => namesEditing[s.sig_id]) || (adding && holdsDraft(added));
+    editing = listed.some((r) => rowsEditing[r.slot]) || (adding && holdsDraft(added));
   });
 
   // Each row's name commits with the panel, as any field in it does. A
@@ -125,36 +136,99 @@
     commands.setSignatureKind(mapId, card.id, sigId, scanGroup, group).catch(onError);
   }
 
-  /** Every row in section order, the first of each section with its
-   * count, for the heading. One list, so a row that changes section moves
-   * there with what is typed or open in it, instead of being made anew. */
+  const wormholes = $derived(systemWormholes(card, view));
+
+  // Which wormhole's row is open, and how it follows its wormhole. The rules
+  // for that are all in `OpenRow`.
+  const openRow = new OpenRow({
+    rows: () => wormholes,
+    commit: async (slot) => (await holes[slot]?.commit()) ?? true,
+    holdsFocus: (slot) => !!rows[slot] && heldControl(rows[slot]) !== null,
+    moveFocus: (to) => void tick().then(() => focusIfLost(placeOf(to))),
+  });
+
+  /** Every row in section order, each by its slot. One list, so a row that
+   * changes section moves there with what is typed or open in it, instead of
+   * being made anew: only becoming a wormhole, or no longer being one,
+   * changes what the row is. */
   const listed = $derived(
-    inSections(card.signatures).flatMap(({ name, signatures }) =>
-      signatures.map((sig, i) => ({
-        sig,
-        section: name,
-        count: i === 0 ? signatures.length : null,
-      })),
-    ),
+    inSections(card.signatures, openRow.rows).map((row) => ({
+      ...row,
+      slot: openRow.slotOf(row.key),
+    })),
   );
 
+  const outline = $derived(listed.find((r) => r.slot === pointedAt)?.wormhole?.outline ?? null);
+  $effect(() => onOutline(outline));
+
+  /** Each row's element, by its slot. */
+  const rows: Record<string, HTMLElement> = $state({});
+  /** The name of each row that isn't a wormhole, by its slot. */
+  const names: Record<string, { commit: () => Promise<boolean> }> = $state({});
+  /** Each wormhole's row, by its slot. */
+  const holes: Record<string, WormholeRow> = $state({});
+
+  function placeOf(to: RowFocus): HTMLElement | null | undefined {
+    return to.kind === "row" ? mainControl(rows[to.slot]) : heading;
+  }
+
+  /** A row's control that focus goes to when a row beside it goes: the
+   * button a wormhole's row is, or another row's ×. */
+  function mainControl(row: Element | null | undefined): HTMLElement | null {
+    return row?.querySelector<HTMLElement>("button.line, button.remove") ?? null;
+  }
+
+  // Before the page is updated for changed rows. Apart from the effect below,
+  // which reads what this one changes: that one has to run once, while focus
+  // is still where it was.
+  $effect.pre(() => {
+    void card.signatures;
+    void wormholes;
+    untrack(() => {
+      // The name being typed in a row goes with it when a scan or a peer
+      // makes it a wormhole's: it commits first (rule 5).
+      for (const { slot, wormhole } of listed) {
+        if (wormhole && rowsEditing[slot]) void names[slot]?.commit();
+      }
+      openRow.rowsChanged();
+    });
+  });
+
+  /** The row open on the page as it is, to tell that it closes. */
+  let wasOpen: string | null = null;
+  $effect(() => {
+    wasOpen = openRow.slot;
+  });
+
   // Moving a row in the page drops focus from it: put it back, or on the
-  // row's kind if the new kind took the focused control away (rule 21).
+  // row's kind (a wormhole's button) if the new kind took the focused control
+  // away. If a peer took the row, focus goes to one beside it (rule 21).
   let list: HTMLElement;
-  let held: { control: HTMLElement; row: HTMLElement; section?: string } | null = null;
+  let held: {
+    control: HTMLElement;
+    row: HTMLElement;
+    beside: ReturnType<typeof neighbours>;
+  } | null = null;
   $effect.pre(() => {
     void listed;
     const control = document.activeElement;
     const row = list?.contains(control) ? control?.closest("li") : null;
+    // Its wormhole left the section: focus in it doesn't follow the signature
+    // to another one (spec #585 W17).
+    const left = untrack(
+      () => wasOpen !== null && openRow.slot === null && row === rows[wasOpen],
+    );
     held =
-      row && control instanceof HTMLElement
-        ? { control, row, section: row.dataset.section }
+      row && control instanceof HTMLElement && !left
+        ? { control, row, beside: neighbours(row) }
         : null;
   });
   $effect(() => {
     void listed;
-    if (held && held.row.dataset.section !== held.section) {
-      focusIfLost(held.control, held.row.querySelector<HTMLElement>(".kind-toggle"));
+    if (held && !held.row.isConnected) {
+      focusIfLost(held.beside.next, held.beside.previous, heading);
+    } else if (held) {
+      focusIfLost(held.control, held.row.querySelector<HTMLElement>(".line, .kind-toggle"));
     }
     held = null;
   });
@@ -170,12 +244,13 @@
     fallback.settle();
   });
 
-  /** The × on the nearest row after `row` and before it, in any section. */
+  /** The main control of the nearest row after `row` and before it, in any
+   * section. */
   function neighbours(row: Element | undefined) {
     const nearest = (way: "nextElementSibling" | "previousElementSibling") => {
       for (let el = row?.[way]; el; el = el[way]) {
-        const x = el.querySelector<HTMLElement>("button.remove");
-        if (x) return x;
+        const control = mainControl(el);
+        if (control) return control;
       }
       return null;
     };
@@ -193,27 +268,12 @@
     if (!(await run(edit))) fallback.cancel();
   }
 
-  /** The × on a row. A claimed signature previews its cascade removal,
-   * and its question takes the ×'s place; an unclaimed one is deleted at
-   * once with an undo (Rust decides which). */
+  /** The × on a row that isn't a wormhole's: no connection on the map claims
+   * its signature, so it is deleted at once with an undo. */
   function removeOne(event: Event, sigId: string) {
     const row = (event.currentTarget as HTMLElement).closest("li");
     if (!row) return;
     deleting(row, neighbours(row), () => commands.removeSignature(mapId, card.id, sigId));
-  }
-
-  /** Each row's element, by sig ID. */
-  const rows: Record<string, HTMLElement> = $state({});
-
-  /** Where focus goes once a row's removal took the row: the × on the
-   * next row, the previous one, or else the heading (rule 21). */
-  function afterRow(sigId: string) {
-    const { next, previous } = neighbours(rows[sigId]);
-    return firstOf(
-      () => next,
-      () => previous,
-      () => heading,
-    );
   }
 </script>
 
@@ -262,110 +322,69 @@
   {/if}
 
   <ul bind:this={list}>
-    {#each listed as { sig, section, count } (sig.sig_id)}
+    {#each listed as { slot, section, count, wormhole, sig } (slot)}
       {#if count !== null}
         <li class="section"><h4>{section} ({count})</h4></li>
       {/if}
+      {@const sigId = (wormhole ? wormhole.sigId : sig?.sig_id) ?? ""}
+      {@const offered = card.offered_for_removal?.sig_ids.includes(sigId) ?? false}
       <li
-        bind:this={rows[sig.sig_id]}
-        data-section={section}
-        class:missing={card.offered_for_removal?.sig_ids.includes(sig.sig_id)}
-        class:expired={isExpired(sig, clock.now)}
-        onmouseenter={() => outline(sig)}
-        onmouseleave={() => onOutline(null)}
-        onfocusin={() => outline(sig)}
+        bind:this={rows[slot]}
+        class:missing={offered}
+        onmouseenter={() => (pointedAt = slot)}
+        onmouseleave={pointerOut}
+        onfocusin={() => (pointedAt = slot)}
         onfocusout={rowFocusOut}
       >
-        <div class="row">
-          <KindPicker
-            label="Kind of {sig.sig_id}"
-            kind={kindOf(sig.scan_group, sig.group)}
-            onPick={(kind) => setKind(sig.sig_id, kind)}
-          >
-            <strong>{sig.sig_id}</strong>
-          </KindPicker>
-          <EditableField
-            label="Name of {sig.sig_id}"
-            labelHidden
-            placeholder="Name"
-            value={sig.name}
-            onCommit={(v) => commands.setSignatureName(mapId, card.id, sig.sig_id, v)}
-            bind:editing={
-              () => namesEditing[sig.sig_id] ?? false, (v) => (namesEditing[sig.sig_id] = v)
-            }
+        {#if wormhole}
+          <WormholeRow
+            {mapId}
+            system={card.id}
+            row={wormhole}
+            classes={view.classes}
+            sizes={view.sizes}
+            {eveScout}
+            open={openRow.slot === slot}
+            {offered}
+            {run}
+            onPress={() => openRow.press(slot)}
+            onEsc={() => openRow.close()}
+            onKind={(kind) => setKind(sigId, kind)}
+            onClaim={(claim) => openRow.claim(claim)}
+            {onSelectSystem}
+            onLeadsTo={() => openRow.followSignature()}
+            {onError}
+            afterRemoval={() => {
+              const to = openRow.after(slot);
+              return firstOf(() => placeOf(to));
+            }}
+            bind:editing={() => rowsEditing[slot] ?? false, (v) => (rowsEditing[slot] = v)}
+            bind:this={holes[slot]}
           />
-          {#if isExpired(sig, clock.now)}
-            <span class="expired-mark">expired</span>
-          {/if}
-          {#if sig.warning}
-            <!-- Facts about its wormhole that can't all be true (#261):
-                 the panel the row leads to says which. -->
-            <span class="warn-mark" title="The facts about this wormhole can't all be true"
-              >⚠</span
+        {:else if sig}
+          <div class="row">
+            <KindPicker
+              label="Kind of {sig.sig_id}"
+              kind={kindOf(sig.scan_group, sig.group)}
+              onPick={(kind) => setKind(sig.sig_id, kind)}
             >
-          {/if}
-          {#if sig.can_lead_to}
-            <!-- One of the window's disclosure menus (rule 18, spec #316
-                 §16.7): opening it closes any other, another row's Leads to
-                 included. The search comes right after its toggle, so Tab
-                 goes in from it; it is drawn under the row. -->
-            <DisclosureMenu>
-              {#snippet toggle(attrs)}
-                <button {...attrs} class="leads-to-toggle">Leads to</button>
-              {/snippet}
-              {#snippet children(close)}
-                <div class="leads-to-search">
-                  <LeadsToSearch
-                    {mapId}
-                    system={card.id}
-                    sigId={sig.sig_id}
-                    founding={sig.far_end?.founding ?? false}
-                    {run}
-                    onDone={close}
-                    fallback={() =>
-                      rows[sig.sig_id]?.querySelector<HTMLElement>(".leads-to-toggle") ?? null}
-                  />
-                </div>
-              {/snippet}
-            </DisclosureMenu>
-          {/if}
-          <RemovalQuestion
-            trigger={{ kind: "Signature", system: card.id, sig_id: sig.sig_id }}
-            fallback={() => afterRow(sig.sig_id)}
-            onOpen={() => fallback.cancel()}
-          >
-            {#snippet control()}
-              <button
-                class="icon danger remove"
-                onclick={(e) => removeOne(e, sig.sig_id)}
-                aria-label="Remove {sig.sig_id}">×</button
-              >
-            {/snippet}
-          </RemovalQuestion>
-        </div>
-        {#if sig.eol_reported !== null}
-          <!-- Offered here too, as an unknown system its report expired
-               can't be opened on the map (#113). -->
-          <div class="eol">
-            {eolStageText(sig.eol_reported.stage)} reported
-            {when(sig.eol_reported.at)}
+              <strong>{sig.sig_id}</strong>
+            </KindPicker>
+            <EditableField
+              label="Name of {sig.sig_id}"
+              labelHidden
+              placeholder="Name"
+              value={sig.name}
+              onCommit={(v) => commands.setSignatureName(mapId, card.id, sig.sig_id, v)}
+              bind:editing={() => rowsEditing[slot] ?? false, (v) => (rowsEditing[slot] = v)}
+              bind:this={names[slot]}
+            />
             <button
-              onclick={() =>
-                run(() => commands.clearSignatureEol(mapId, card.id, sig.sig_id))}
-              aria-label="Clear EOL on {sig.sig_id}"
+              class="icon danger remove"
+              onclick={(e) => removeOne(e, sig.sig_id)}
+              aria-label="Remove {sig.sig_id}">×</button
             >
-              Clear EOL
-            </button>
           </div>
-        {/if}
-        {#if sig.conflict.length > 0}
-          <ConflictFix {mapId} system={card.id} {sig} />
-        {:else if sig.far_end}
-          <div class="leads-to">{farEndText(sig.far_end)}</div>
-        {:else}
-          <!-- What is known of its wormhole, kept once it expires (#260). -->
-          {@const known = rowKnown(sig)}
-          {#if known !== null}<div class="leads-to">{known}</div>{/if}
         {/if}
       </li>
     {/each}
@@ -416,28 +435,10 @@
     font-size: 0.85rem;
   }
 
-  /* Offered for removal (`RemovalOffers`). */
+  /* Offered for removal (`RemovalOffers`). A wormhole's row does its own. */
   li.missing strong {
     text-decoration: line-through;
     color: var(--muted);
-  }
-
-  /* An unclaimed wormhole signature whose hole can no longer exist: kept,
-     dimmed, its unknown system hidden (spec #100 §2). Its open kind menu
-     isn't dimmed, nor is its name while you edit it or it has a message. */
-  li.expired .row:not(:has(:global([role="menu"], .field :focus, .field p))) {
-    opacity: 0.55;
-  }
-
-  .expired-mark {
-    color: var(--muted);
-    font-size: 0.8rem;
-    font-style: italic;
-  }
-
-  /* Facts about its wormhole that can't all be true (#261). */
-  .warn-mark {
-    color: var(--danger);
   }
 
   .row {
@@ -480,28 +481,15 @@
     font-size: 0.85rem;
   }
 
-  /* The kind picker and Leads to lay their toggle and popover out in the
-     row itself: the popover after its toggle in Tab order, on a line of its
-     own under the row. */
+  /* The kind picker lays its toggle and menu out in the row itself: the menu
+     after its toggle in Tab order, on a line of its own under the row. */
   .row > :global(.disclosure) {
     display: contents;
   }
 
-  .leads-to-search {
-    order: 1;
-    flex-basis: 100%;
-    display: grid;
-    gap: 0.3rem;
-  }
-
-  .leads-to,
-  .eol,
-  .hint {
-    color: var(--muted);
-  }
-
   .hint {
     margin: 0;
+    color: var(--muted);
     font-size: 0.9rem;
   }
 
@@ -509,13 +497,6 @@
     border: none;
     padding: 0 0.3rem;
     background: none;
-  }
-
-  .row .leads-to-toggle {
-    padding: 0 0.15rem;
-    color: var(--accent);
-    font-size: 0.85rem;
-    white-space: nowrap;
   }
 
   .visually-hidden {

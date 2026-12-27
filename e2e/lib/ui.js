@@ -3,6 +3,7 @@
 // where the UI offers them.
 
 import assert from "node:assert/strict";
+import { paste, wormholeScan } from "./scans.js";
 
 /**
  * `browser.waitUntil` with a message made when it gives up, so that it can
@@ -206,6 +207,19 @@ export async function waitForCard(browser, systemId) {
   return found;
 }
 
+/** Waits until the map shows `systemId` as the selected system. A field being
+ * edited can hold the panel of another one meanwhile (ADR 0016 rule 6). */
+export async function waitForSelected(browser, systemId) {
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        (id) => document.querySelector(`.svelte-flow__node[data-id="${id}"] .card.selected`) !== null,
+        String(systemId),
+      ),
+    { timeoutMsg: `${systemId} never became the selected system` },
+  );
+}
+
 /** Waits until a system's card has left the map (asking the page, as `waitForConnection` does). */
 export async function waitForCardGone(browser, systemId, timeout = 10000) {
   await browser.waitUntil(
@@ -249,6 +263,22 @@ export async function waitForConnection(browser, a, b, { via = null, gone = fals
         id,
       )) !== gone,
     { timeout, timeoutMsg: timeoutMsg ?? `connection ${id} never ${gone ? "went" : "showed"}` },
+  );
+}
+
+/** Waits until the label of the map's one line says `want`, a text or a
+ * pattern, or with `null` until it has none. */
+export async function waitForLabel(browser, want) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute(
+        () => document.querySelector(".connection-label")?.textContent.replace(/\s+/g, " ").trim() ?? null,
+      );
+      return want instanceof RegExp ? last !== null && want.test(last) : last === want;
+    },
+    () => `the map's label never was ${want}; last: ${last}`,
   );
 }
 
@@ -320,6 +350,27 @@ export function signatureRow(browser, sig) {
   );
 }
 
+/** The side panel's default width, and its narrowest, in px (`panelWidth.ts`). */
+const DEFAULT_WIDTH = 330;
+const MIN_WIDTH = 240;
+
+/** Waits until the side panel is `width` px wide, or as wide as the window
+ * lets it be. */
+async function waitForPanelWidth(browser, width) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute(() => ({
+        width: Math.round(document.querySelector("aside").getBoundingClientRect().width),
+        most: Number(document.querySelector("[role=separator][aria-label='Resize panel']").getAttribute("aria-valuemax")),
+      }));
+      return last.width === Math.min(width, last.most);
+    },
+    () => `the panel never was ${width} px wide; last: ${last.width}, of at most ${last.most}`,
+  );
+}
+
 /** Puts the side panel back to its default width: tests share what is saved. */
 export async function resetPanelWidth(browser) {
   await browser.execute(() =>
@@ -327,18 +378,29 @@ export async function resetPanelWidth(browser) {
       .querySelector("[role='separator'][aria-label='Resize panel']")
       .dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
   );
+  await waitForPanelWidth(browser, DEFAULT_WIDTH);
+}
+
+/** Makes the side panel, on the right, as narrow as it goes. */
+export async function narrowPanel(browser) {
+  await browser.execute(() => {
+    const edge = document.querySelector("[role=separator][aria-label='Resize panel']");
+    for (let i = 0; i < 40; i++) edge.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  });
+  await waitForPanelWidth(browser, MIN_WIDTH);
 }
 
 /**
- * Whether what shows on a signature's line (kind icon with sig ID, name,
- * marks, Leads to, remove) is on one line, in that order and inside the
- * panel; and the width of its name field (#363).
+ * Whether what shows on a signature's line (kind icon with sig ID, name and
+ * remove; or a wormhole's icon, sig ID, hole type, system and state) is on
+ * one line, in that order and inside the panel; and the width of its name,
+ * a wormhole's being its system's (#363, #588).
  */
 export async function signatureLine(browser, sig) {
   return browser.execute((li) => {
-    const row = li.querySelector(".row");
+    const row = li.querySelector(".row, .line");
     const parts = [
-      ...row.querySelectorAll(".kind-toggle, input, .expired-mark, .warn-mark, .leads-to-toggle, .remove"),
+      ...(row.matches(".line") ? row.children : row.querySelectorAll(".kind-toggle, input, .remove")),
     ].map((e) => e.getBoundingClientRect());
     const box = row.getBoundingClientRect();
     const middle = (r) => r.y + r.height / 2;
@@ -349,23 +411,158 @@ export async function signatureLine(browser, sig) {
           r.right <= box.right + 1 &&
           (i === 0 || r.left >= parts[i - 1].right),
       ),
-      nameWidth: row.querySelector("input").getBoundingClientRect().width,
+      nameWidth: row.querySelector("input, .name").getBoundingClientRect().width,
     };
   }, await signatureRow(browser, sig));
 }
 
-/**
- * Opens "Leads to" on a signature's row in the open system panel, and
- * returns the row.
- */
-export async function openLeadsTo(browser, sig) {
+/** The button that a wormhole's row in the open system panel is. */
+export async function wormholeButton(browser, sig) {
+  return (await signatureRow(browser, sig)).$("button.line");
+}
+
+/** Opens a wormhole's row in the open system panel if it is closed, and
+ * returns the row. */
+export async function openWormhole(browser, sig) {
+  const button = await wormholeButton(browser, sig);
+  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
   const row = await signatureRow(browser, sig);
-  const toggle = await row.$("button=Leads to");
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await (await row.$("[role=group]")).waitForDisplayed({ timeoutMsg: `${sig}'s row never opened` });
   return row;
 }
 
-/** Names the system a signature leads to from its row's "Leads to". */
+/**
+ * Opens a wormhole's row and the "Leads to" search in it, behind "Change"
+ * once it is known where the hole leads, and returns the row.
+ */
+export async function openLeadsTo(browser, sig) {
+  const row = await openWormhole(browser, sig);
+  const change = await row.$("button=Change");
+  if (await change.isExisting()) await change.click();
+  await (await row.$('input[placeholder="Leads to"]')).waitForDisplayed();
+  return row;
+}
+
+/**
+ * Waits until a wormhole's line in the open system panel says it leads to
+ * `expected`: a system's name, "?", or for a conflicting claim a pattern for
+ * its question. What else the row says, a search or a question, doesn't
+ * count.
+ */
+export async function waitForLeadsTo(browser, sig, expected, timeout = 10000) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute(
+        (sig) =>
+          [...document.querySelectorAll("section[aria-label=Signatures] button.line")]
+            .find((line) => line.querySelector("strong").textContent.trim() === sig)
+            ?.querySelector(".name")
+            .textContent.trim() ?? null,
+        sig,
+      );
+      return typeof expected === "string" ? last === expected : last !== null && expected.test(last);
+    },
+    () => `${sig} never led to ${expected}; last: ${last}`,
+    { timeout },
+  );
+}
+
+/** Waits until a wormhole's line says this. Read from the page, as WebDriver
+ * leaves a name out that may be cut off. */
+export async function waitForLine(browser, sig, pattern) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute((el) => el.innerText.replace(/\s+/g, " ").trim(), await wormholeButton(browser, sig));
+      return pattern.test(last);
+    },
+    () => `${sig}'s line never matched ${pattern}; last: "${last}"`,
+  );
+}
+
+/** What has focus: "row ABC-123" for a wormhole's button, or else the
+ * control's label or text. */
+export function focused(browser) {
+  return browser.execute(() => {
+    const el = document.activeElement;
+    if (el === null || el === document.body) return "body";
+    if (el.matches("button.line")) return `row ${el.querySelector("strong").textContent.trim()}`;
+    return (
+      el.getAttribute("aria-label") ??
+      el.closest("label")?.querySelector(".label")?.textContent.trim() ??
+      el.textContent.trim()
+    );
+  });
+}
+
+export async function waitForFocus(browser, want) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => (last = await focused(browser)) === want,
+    () => `focus never went to ${want}; last: ${last}`,
+  );
+}
+
+/** Runs one of Rust's commands on the active map, as another control or
+ * member would. */
+export function invoke(browser, command, args) {
+  return browser.execute(
+    async (command, args) => {
+      const { invoke } = window.__TAURI_INTERNALS__;
+      const { active_map: mapId } = await invoke("get_installation");
+      await invoke(command, { mapId, ...args });
+    },
+    command,
+    args,
+  );
+}
+
+/** Puts focus on `element`, as Tab would. */
+export function focusOn(browser, element) {
+  return browser.execute((el) => el.focus(), element);
+}
+
+/** Picks a kind in a wormhole's opened row, by keyboard so that focus is in
+ * the row. */
+export async function pickKind(browser, sig, kind) {
+  const row = await openWormhole(browser, sig);
+  await focusOn(browser, await row.$(".kind-toggle"));
+  await browser.keys("Enter");
+  const option = await row.$(`.//*[@role="menu"]//button[normalize-space(.)="${kind}"]`);
+  await option.waitForDisplayed();
+  await focusOn(browser, option);
+  await browser.keys("Enter");
+}
+
+/**
+ * Waits until a wormhole's closed line marks exactly this: `warned`, the
+ * reason of its ⚠, and `missing`, what its dot names; `null` for no mark.
+ * Each is the mark's tooltip, and in the line's accessible description.
+ */
+export async function waitForMarks(browser, sig, { warned = null, missing = null }) {
+  const want = JSON.stringify([warned, missing, [warned, missing].filter(Boolean).join(" ")]);
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = JSON.stringify(
+        await browser.execute((line) => {
+          const title = (selector) => line.querySelector(selector)?.getAttribute("title") ?? null;
+          const described = document.getElementById(line.getAttribute("aria-describedby"))?.textContent ?? "";
+          return [title(".warn-mark"), title(".dot"), described];
+        }, await wormholeButton(browser, sig)),
+      );
+      return last === want;
+    },
+    () => `${sig}'s line never was marked ${want}; last: ${last}`,
+  );
+}
+
+/** Names the system a wormhole leads to from its row's "Leads to". */
 export async function leadToFromRow(browser, sig, system) {
   const row = await openLeadsTo(browser, sig);
   await searchAndPick(browser, "Leads to", system, row);
@@ -543,6 +740,25 @@ export async function addHome(browser, name, id) {
   await searchAndPick(browser, "Add a home", name);
   await fitView(browser);
   await waitForCard(browser, id);
+}
+
+const JITA = 30000142;
+
+/** Creates a map with Jita as home, selected, and pastes `scan` there. */
+export async function startInJita(browser, name, scan = null) {
+  await createMap(browser, name);
+  await addHome(browser, "Jita", JITA);
+  await (await card(browser, JITA)).click();
+  await waitForPanel(browser, "System Jita");
+  if (scan !== null) await paste(browser, scan);
+}
+
+/** `startInJita` with the wormholes `sigs` there, once the map shows them, and
+ * the side panel at its default width. */
+export async function startWithWormholes(browser, name, ...sigs) {
+  await startInJita(browser, name, wormholeScan(...sigs));
+  await waitForGhosts(browser, sigs.map((sig) => `${JITA}/${sig}`));
+  await resetPanelWidth(browser);
 }
 
 /** Waits for a card that arrives by sync, fitting the view as it may land off screen. */

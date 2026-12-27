@@ -193,7 +193,7 @@ pub(crate) fn removal_preview(
     ))
 }
 
-/// The preview of removing claimed signature `key` with the × on its row
+/// The preview of removing claimed signature `key` with Remove in its row
 /// (#84 §6): the cascade removal from the connection that claims it, read
 /// from the signature's system ("Removing ABC-123 (to J150401)"). There is
 /// never a Keep choice: with no home reached, that system is the anchor.
@@ -385,7 +385,7 @@ fn far_end(
     let far = other_end(c.id, system);
     let near_wormhole = c.wormhole_in(system)?;
     let far_wormhole = c.wormhole_in(far)?;
-    // Entered, else inferred (#259): the row lists known values alike.
+    // Entered, else inferred (#259).
     let hole_type = near_wormhole.hole_type.clone().or_else(|| {
         let [low, high] = connection_narrowing(state, c).ends;
         if system == c.id.low() { low } else { high }.inferred
@@ -682,7 +682,7 @@ fn hole_type(sig: &Signature) -> Option<String> {
     sig.hole_type.as_ref().map(HoleType::to_string)
 }
 
-/// What a signature's row lists of its wormhole (#260), beside where it
+/// What a [`SignatureLine`] has of its wormhole (#260), beside where it
 /// leads, and whether it has a warning (#261).
 #[derive(Debug, Clone, Default)]
 struct RowKnown {
@@ -692,9 +692,9 @@ struct RowKnown {
     warning: bool,
 }
 
-/// What the row of unclaimed wormhole signature `sig` lists of its
-/// wormhole (#260): its hole type, class and size, each entered or else
-/// inferred, as its unknown system has them, with no inferred mark; and
+/// What the [`SignatureLine`] of unclaimed wormhole signature `sig` has of
+/// its wormhole (#260): its hole type, class and size, each entered or else
+/// inferred, as its unknown system has them, with nothing to tell which; and
 /// whether it has a warning (#261).
 fn row_known(sig: &Signature) -> RowKnown {
     let narrowing = narrow_signature(sig, Sde::embedded());
@@ -1667,7 +1667,7 @@ mod tests {
         doc.report_signature_eol(&abc, EolStage::Eol1h, T).unwrap();
 
         // The view doesn't depend on the clock: the UI hides the ghost
-        // from expires_at on, while the row keeps what it shows.
+        // from expires_at on, and what is known of it stays.
         let v = view(&doc, None);
         let l = sig_row(&v, A, "ABC-123");
         assert_eq!(l.expires_at, Some(Timestamp(T.0 + HOUR).into()));

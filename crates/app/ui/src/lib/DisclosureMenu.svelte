@@ -7,7 +7,7 @@
       {#snippet children(close)}<MenuPanel label="Map" …>…</MenuPanel>{/snippet}
     </DisclosureMenu>
 
-  A top bar menu's popover is a `MenuPanel`; a signature row draws its own.
+  A top bar menu's popover is a `MenuPanel`; a signature's kind picker draws its own.
 
   `attrs` carries `onclick`, `aria-expanded` and `data-menu-toggle`; the
   toggle must be the menu's first element. Logic lives in `disclosure.svelte.ts`.
@@ -45,12 +45,7 @@
   onDestroy(menu.close);
 </script>
 
-<!-- Something asking inside (a cascade removal question) marks itself
-     `data-holds-open`: an outside press then leaves the menu open. -->
-<svelte:document
-  onpointerdown={(e) =>
-    root && menu.pointerdown(e.target, root, !!root.querySelector("[data-holds-open]"))}
-/>
+<svelte:document onpointerdown={(e) => root && menu.pointerdown(e.target, root)} />
 
 <!-- Esc on the menu's own element only, while focus is inside it (rule 16).
      Svelte's delegated onkeydown, not a native listener, so an inner layer's
