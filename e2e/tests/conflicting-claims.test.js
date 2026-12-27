@@ -142,10 +142,11 @@ sharedTest("a conflicting claim is shown on the row and resolved", "conflicting-
   const fix = await row.$(".argument[role=group]");
   assert.match(await fix.getText(), /Which hole/i);
   await keepHole(ba, "J214534");
-  // The question takes Keep's place (#337).
+  // The row asks which, and has no other field for the wormhole.
   assert.match(await row.getText(), /Conflict: leads to J\d+ or J\d+\?/);
   assert.equal(await (await row.$('input[placeholder="Leads to"]')).isExisting(), false, "it offers Leads to");
   assert.doesNotMatch(await row.getText(), /This side|Far side|hole type/i, "it has a wormhole's fields");
+  // The question takes Keep's place (#337).
   const question = await row.$(".ask[role=group]");
   await question.waitForDisplayed({ timeoutMsg: "the losing founding claim showed no removal question" });
   assert.match(await question.getText(), /Point ABC-123 at J214534\?/);
