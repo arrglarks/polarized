@@ -68,6 +68,11 @@
    * place of the row's (W12). */
   let pointedAt = $state<string | null>(null);
 
+  /** The pointer left a row: the one holding focus is pointed at again. */
+  function pointerOut() {
+    pointedAt = listed.find((r) => rows[r.slot]?.contains(document.activeElement))?.slot ?? null;
+  }
+
   /** Focus leaving a row clears its outline, unless it stays in the row. */
   function rowFocusOut(event: FocusEvent) {
     const row = event.currentTarget as HTMLElement;
@@ -327,7 +332,7 @@
         bind:this={rows[slot]}
         class:missing={offered}
         onmouseenter={() => (pointedAt = slot)}
-        onmouseleave={() => (pointedAt = null)}
+        onmouseleave={pointerOut}
         onfocusin={() => (pointedAt = slot)}
         onfocusout={rowFocusOut}
       >

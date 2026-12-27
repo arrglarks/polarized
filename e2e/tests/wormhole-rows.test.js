@@ -218,6 +218,12 @@ appTest("a wormhole's row stays open as where it leads changes", "wormhole-row-l
   await outlineIs();
   await (await wormholeButton(browser, "ABC-123")).moveTo();
   await outlineIs(id, String(J214534));
+  // The pointer leaving a row gives the outline back to the one with focus.
+  await focusOn(browser, await wormholeButton(browser, "ABC-123"));
+  await (await wormholeButton(browser, "GHI-789")).moveTo();
+  await outlineIs();
+  await title.moveTo();
+  await outlineIs(id, String(J214534));
 
   // Change puts the search in its place, with focus; Esc goes back.
   await focusOn(browser, await (await signatureRow(browser, "ABC-123")).$("button=Change"));
@@ -393,6 +399,34 @@ appTest("a wormhole's row follows a switch of its founding signature", "wormhole
   await waitForOpen(browser, "ABC-123");
   await openWormhole(browser, "GHI-789");
   await waitForOpen(browser, "GHI-789");
+});
+
+appTest("two founding signatures picked at once leave the row on the last", "wormhole-row-switch-twice", async (app, browser) => {
+  await startWith(browser, "Switch twice", wormholeScan("ABC-123", "GHI-789", "JKL-012"));
+  await waitForSections(browser, ["Wormholes (3)", "ABC-123", "GHI-789", "JKL-012"]);
+  await leadToFromRow(browser, "ABC-123", "J214534");
+  await waitForLeadsTo(browser, "ABC-123", "J214534");
+  const pick = await (await signatureRow(browser, "ABC-123")).$("select[aria-label='Signature on this side']");
+  await focusOn(browser, pick);
+
+  // As the arrow keys do on a closed select: the second pick comes before
+  // Rust has said which connection the first one founded.
+  await browser.execute((select) => {
+    for (const sig of ["GHI-789", "JKL-012"]) {
+      select.value = sig;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }, pick);
+  await waitForConnection(browser, JITA, J214534, { via: { system: JITA, sig: "JKL-012" } });
+  await waitForGhosts(browser, [`${JITA}/ABC-123`, `${JITA}/GHI-789`]);
+  await waitForOpen(browser, "JKL-012");
+  await waitForLine(browser, "JKL-012", /J214534 M$/);
+  await waitForFocus(browser, "Signature on this side");
+  await browser.waitUntil(async () => (await pick.getValue()) === "JKL-012", {
+    timeoutMsg: "the picker never showed the last pick",
+  });
+  const notices = await browser.execute(() => [...document.querySelectorAll(".notices li")].map((li) => li.textContent));
+  assert.deepEqual(notices.filter((text) => /connection|signature/i.test(text)), [], "a pick was refused");
 });
 
 appTest("a wormhole's row goes with its wormhole, and only then", "wormhole-row-leaves", async (app, browser) => {
