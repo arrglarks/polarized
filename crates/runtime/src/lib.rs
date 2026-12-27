@@ -281,7 +281,7 @@ pub use affiliation::{
 pub use dropped::{DroppedPeer, FORGET_AFTER};
 pub use feed_turns::{FeedTurns, KillSource, NO_NEWS_AFTER, WAIT_SPREAD};
 pub use gate::{
-    GATE_RENEW_BEFORE, GateLoginsUnreadable, GateServices, GateTokenCheck, OwnToken, RecheckTiming,
+    GATE_RENEW_BEFORE, GateServices, GateTokenCheck, LoginsUnreadable, OwnToken, RecheckTiming,
     TokenRejected, VerifiedToken,
 };
 pub use homes::HomesRefused;

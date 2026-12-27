@@ -1,7 +1,7 @@
 // Gated maps (ADR 0014) in WebDriver terms: the characters and
 // corporations the fake EVE knows, creating a gated map with the policy
-// picker, logging characters in, and switching them on with their gate
-// login. Selectors follow what is on screen, as in `ui.js`.
+// picker, logging characters in, and switching them on. Selectors follow
+// what is on screen, as in `ui.js`.
 
 import {
   addHome,

@@ -21,7 +21,7 @@ use polarized_net::MAX_GATE_CHARACTERS;
 use tokio::sync::watch;
 
 use crate::affiliation::{AffiliationLookup, CharacterAffiliation, LookedUp, Verdict};
-use crate::gate::{GateLoginsUnreadable, GateServices, MapGate};
+use crate::gate::{GateServices, LoginsUnreadable, MapGate};
 use crate::member::{Member, Status};
 use crate::{MemberError, too_many_characters};
 
@@ -40,9 +40,9 @@ pub enum SwitchError {
     /// checked.
     Unchecked(MemberError),
     /// It has no login that gives gate tokens to show peers.
-    NoGateLogin,
+    Unprovable,
     /// Whether it has such a login couldn't be read.
-    GateLoginsUnreadable(GateLoginsUnreadable),
+    LoginsUnreadable(LoginsUnreadable),
     /// The gated map already has `max` characters switched on
     /// ([`MAX_GATE_CHARACTERS`]).
     TooManyCharacters { max: usize },
@@ -61,8 +61,8 @@ impl fmt::Display for SwitchError {
                 f.write_str("it couldn't be checked against this map's access policy")
             }
             Self::Unchecked(e) | Self::Member(e) => e.fmt(f),
-            Self::NoGateLogin => f.write_str("it has no login that can prove it to peers"),
-            Self::GateLoginsUnreadable(e) => e.fmt(f),
+            Self::Unprovable => f.write_str("it has no login that can prove it to peers"),
+            Self::LoginsUnreadable(e) => e.fmt(f),
             Self::TooManyCharacters { max } => too_many_characters(f, *max),
         }
     }
@@ -72,7 +72,7 @@ impl std::error::Error for SwitchError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Unchecked(e) | Self::Member(e) => Some(e),
-            Self::GateLoginsUnreadable(e) => Some(e),
+            Self::LoginsUnreadable(e) => Some(e),
             _ => None,
         }
     }
@@ -192,8 +192,8 @@ fn passes(verdict: Verdict) -> Result<(), SwitchError> {
 async fn can_be_proven(services: &dyn GateServices, character_id: u64) -> Result<(), SwitchError> {
     match services.can_prove(character_id).await {
         Ok(true) => Ok(()),
-        Ok(false) => Err(SwitchError::NoGateLogin),
-        Err(e) => Err(SwitchError::GateLoginsUnreadable(e)),
+        Ok(false) => Err(SwitchError::Unprovable),
+        Err(e) => Err(SwitchError::LoginsUnreadable(e)),
     }
 }
 

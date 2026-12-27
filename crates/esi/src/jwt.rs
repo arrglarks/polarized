@@ -166,6 +166,11 @@ pub struct GateIdentity {
 /// only [`PUBLIC_DATA`].
 pub fn verify_gate(token: &str, jwks: &Jwks, client_id: &str) -> Result<GateIdentity, JwtError> {
     let (character_id, claims) = decode(token, jwks, client_id)?;
+    gate_identity(character_id, claims)
+}
+
+/// What only a gate token must have, on top of what [`decode`] checks.
+fn gate_identity(character_id: u64, claims: Claims) -> Result<GateIdentity, JwtError> {
     if !grants_nothing(claims.scp.as_ref()) {
         return Err(JwtError::Scoped);
     }
@@ -184,11 +189,11 @@ pub fn verify_gate(token: &str, jwks: &Jwks, client_id: &str) -> Result<GateIden
 /// [`PUBLIC_DATA`]. That EVE SSO answered proves nothing: asked wrongly, it
 /// answers with every scope of the login (ADR 0014).
 pub fn verify_narrowed(token: &str, jwks: &Jwks, client_id: &str) -> Result<(), JwtError> {
-    let verified = verify(token, jwks, client_id)?;
-    if verified.scopes != [PUBLIC_DATA] {
+    let (character_id, claims) = decode(token, jwks, client_id)?;
+    if scopes(claims.scp.as_ref()) != [PUBLIC_DATA] {
         return Err(JwtError::NotNarrowed);
     }
-    verify_gate(token, jwks, client_id).map(|_| ())
+    gate_identity(character_id, claims).map(|_| ())
 }
 
 /// Whether `scp` grants nothing: absent (or `null`), `""` or `[]`, or exactly

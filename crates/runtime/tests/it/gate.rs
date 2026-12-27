@@ -21,8 +21,8 @@ use polarized_core::{SystemId, Timestamp};
 use polarized_net::PeerMsg;
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
-    CharacterAffiliation, CharacterPresence, CreateMapError, FeedTurns, GateLoginsUnreadable,
-    GateReason, GateServices, GateTokenCheck, HomesRefused, IDLE_TIMEOUT, JoinError, LookedUp,
+    CharacterAffiliation, CharacterPresence, CreateMapError, FeedTurns, GateReason, GateServices,
+    GateTokenCheck, HomesRefused, IDLE_TIMEOUT, JoinError, LoginsUnreadable, LookedUp,
     LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OffReason,
     OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason,
     Reported, SignError, Status, SwitchError, TokenRejected, Verdict, VerifiedToken,
@@ -57,7 +57,7 @@ struct World {
     /// Characters whose login hands out no gate tokens, though it is there.
     no_tokens: BTreeSet<u64>,
     /// Characters with no login that gives gate tokens.
-    no_gate_login: BTreeSet<u64>,
+    unprovable: BTreeSet<u64>,
     /// The keychain with the logins can't be read.
     keychain_locked: bool,
     /// Characters ESI leaves out of its answers, neither found nor invalid.
@@ -92,7 +92,7 @@ impl FakeEsi {
             affiliations: BTreeMap::new(),
             scoped: BTreeSet::new(),
             no_tokens: BTreeSet::new(),
-            no_gate_login: BTreeSet::new(),
+            unprovable: BTreeSet::new(),
             keychain_locked: false,
             left_out: BTreeSet::new(),
             esi_down: false,
@@ -250,7 +250,7 @@ impl GateServices for FakeEsi {
         let world = self.world();
         let scoped = world.scoped.contains(&character_id);
         let gone =
-            world.no_tokens.contains(&character_id) || world.no_gate_login.contains(&character_id);
+            world.no_tokens.contains(&character_id) || world.unprovable.contains(&character_id);
         drop(world);
         let expires_at = self.wall_clock() + TOKEN_LIFETIME;
         let exp = expires_at.duration_since(UNIX_EPOCH).unwrap().as_secs();
@@ -266,12 +266,12 @@ impl GateServices for FakeEsi {
         })
     }
 
-    fn can_prove(&self, character_id: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+    fn can_prove(&self, character_id: u64) -> BoxFuture<'_, Result<bool, LoginsUnreadable>> {
         let world = self.world();
         let has = if world.keychain_locked {
-            Err(GateLoginsUnreadable("the keychain is locked".into()))
+            Err(LoginsUnreadable("the keychain is locked".into()))
         } else {
-            Ok(!world.no_gate_login.contains(&character_id))
+            Ok(!world.unprovable.contains(&character_id))
         };
         Box::pin(async move { has })
     }
@@ -2975,21 +2975,21 @@ async fn a_character_that_can_not_be_checked_can_not_be_switched_on() {
 }
 
 #[tokio::test]
-async fn a_character_without_a_gate_login_can_not_be_switched_on() {
+async fn a_character_that_can_not_be_proven_can_not_be_switched_on() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, _b) = gated_map(&network, &dirs).await;
 
-    a.esi.world().no_gate_login.insert(CEE);
+    a.esi.world().unprovable.insert(CEE);
     let refused = map_a.set_switch(CEE, true).await;
     assert!(
-        matches!(refused, Err(SwitchError::NoGateLogin)),
+        matches!(refused, Err(SwitchError::Unprovable)),
         "{refused:?}"
     );
     a.esi.world().keychain_locked = true;
     let refused = map_a.set_switch(CEE, true).await;
     assert!(
-        matches!(refused, Err(SwitchError::GateLoginsUnreadable(_))),
+        matches!(refused, Err(SwitchError::LoginsUnreadable(_))),
         "{refused:?}"
     );
     assert_eq!(map_a.switched_on(), [ARR]);
@@ -3022,7 +3022,7 @@ async fn joining_with_a_character_that_may_not_be_switched_on_writes_nothing() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
-    b.esi.world().no_gate_login.insert(CEE);
+    b.esi.world().unprovable.insert(CEE);
     let invite = map_a.invite().await.unwrap();
 
     let refused = async |characters: &[u64]| {
@@ -3035,7 +3035,7 @@ async fn joining_with_a_character_that_may_not_be_switched_on_writes_nothing() {
     let not_allowed = refused(&[BEE, OUTSIDER]).await;
     assert!(matches!(not_allowed, (OUTSIDER, SwitchError::NotAllowed)));
     let no_login = refused(&[BEE, CEE]).await;
-    assert!(matches!(no_login, (CEE, SwitchError::NoGateLogin)));
+    assert!(matches!(no_login, (CEE, SwitchError::Unprovable)));
     b.esi.world().left_out.insert(BEE);
     let left_out = refused(&[BEE]).await;
     assert!(matches!(left_out, (BEE, SwitchError::Unverifiable)));

@@ -4,7 +4,9 @@
 use std::net::TcpListener;
 use std::sync::Arc;
 
-use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain, PromptingKeychain};
+use polarized_esi::fake::{
+    FakeCharacter, FakeSso, MemoryKeychain, PromptingKeychain, SCOPES_BEFORE_PUBLIC_DATA,
+};
 use polarized_esi::{
     CharacterState, CharacterStatus, Characters, Keychain, KeychainError, LoginError, LoginPhase,
     Poller,
@@ -133,12 +135,9 @@ async fn known_characters_with_working_refresh_tokens_check_ok() {
 #[tokio::test]
 async fn a_character_logged_in_before_public_data_was_asked_for_needs_no_new_login() {
     let setup = Setup::new().await;
-    let location_scopes = [
-        "esi-location.read_location.v1",
-        "esi-location.read_ship_type.v1",
-        "esi-location.read_online.v1",
-    ];
-    let old_login = setup.sso.issue_earlier_login(7, "Seven", &location_scopes);
+    let old_login = setup
+        .sso
+        .issue_earlier_login(7, "Seven", &SCOPES_BEFORE_PUBLIC_DATA);
     setup.keychain.save(7, &old_login).unwrap();
     setup
         .sso

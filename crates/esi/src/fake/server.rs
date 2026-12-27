@@ -45,7 +45,7 @@ enum TokenAnswers {
 struct FakeLogin {
     character_id: u64,
     name: String,
-    /// The scopes the login asked for: none if it's a gate login.
+    /// The scopes the login got: none if it's a gate login.
     scopes: Vec<String>,
 }
 

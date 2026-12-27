@@ -114,15 +114,15 @@ pub trait GateTokenCheck: Send + Sync {
 /// The characters' logins couldn't be read, such as from a locked keychain. Says
 /// why.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GateLoginsUnreadable(pub String);
+pub struct LoginsUnreadable(pub String);
 
-impl fmt::Display for GateLoginsUnreadable {
+impl fmt::Display for LoginsUnreadable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
 }
 
-impl std::error::Error for GateLoginsUnreadable {}
+impl std::error::Error for LoginsUnreadable {}
 
 /// What gated maps need from ESI and SSO, which the runtime can't reach
 /// itself. The app implements it; [`Installation::open`](crate::Installation::open)
@@ -135,9 +135,9 @@ pub trait GateServices: Send + Sync {
     fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<OwnToken>>;
 
     /// Whether one of this member's characters has a login that gives gate
-    /// tokens: unlike [`own_token`](Self::own_token), it is no `false` that
-    /// EVE SSO can't be reached.
-    fn can_prove(&self, character_id: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>>;
+    /// tokens. While EVE SSO can't be reached, one that may have such a login
+    /// counts as having it, though [`own_token`](Self::own_token) gets none.
+    fn can_prove(&self, character_id: u64) -> BoxFuture<'_, Result<bool, LoginsUnreadable>>;
 
     /// A token check for one peer session.
     fn token_checker(&self) -> Box<dyn GateTokenCheck>;
@@ -183,7 +183,7 @@ impl GateServices for NoGateServices {
         Box::pin(async { None })
     }
 
-    fn can_prove(&self, _: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+    fn can_prove(&self, _: u64) -> BoxFuture<'_, Result<bool, LoginsUnreadable>> {
         Box::pin(async { Ok(false) })
     }
 

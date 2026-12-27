@@ -3,15 +3,8 @@
 
 use std::sync::Arc;
 
-use polarized_esi::fake::{FakeSso, MemoryKeychain};
+use polarized_esi::fake::{FakeSso, MemoryKeychain, PromptingKeychain, SCOPES_BEFORE_PUBLIC_DATA};
 use polarized_esi::{CharacterStatus, Characters, GateVerifier, Keychain, TokenError};
-
-/// What tracking logins asked for before `publicData`.
-const LOCATION_SCOPES: [&str; 3] = [
-    "esi-location.read_location.v1",
-    "esi-location.read_ship_type.v1",
-    "esi-location.read_online.v1",
-];
 
 struct Setup {
     sso: FakeSso,
@@ -32,7 +25,7 @@ impl Setup {
         let setup = Self::logged_out().await;
         setup
             .sso
-            .will_log_in_with_only(7, "Seven", &LOCATION_SCOPES);
+            .will_log_in_with_only(7, "Seven", &SCOPES_BEFORE_PUBLIC_DATA);
         setup.characters(vec![]).login().await.unwrap();
         setup
     }
@@ -169,13 +162,13 @@ async fn with_its_gate_login_revoked_a_character_with_an_older_login_needs_anoth
     setup.gate_login(&setup.seven(), "Seven").await;
     let characters = setup.seven();
     assert!(characters.can_prove(7).await.unwrap());
-    let mut unproven = characters.watch_unproven();
+    let mut proof = characters.watch_proof();
     setup.sso.revoke_gate(7);
 
     let refused = characters.gate_token(7).await.unwrap_err();
 
     assert_eq!(refused, TokenError::Expired);
-    assert_eq!(unproven.try_recv(), Ok(7));
+    assert_eq!(proof.try_recv(), Ok(7));
     assert!(!characters.can_prove(7).await.unwrap());
     assert!(characters.access_token(7).await.is_ok(), "still tracked");
 }
@@ -396,14 +389,14 @@ async fn a_revoked_tracking_login_is_found_by_asking_for_a_gate_token() {
     let setup = Setup::new().await;
     let characters = setup.seven();
     assert!(characters.can_prove(7).await.unwrap());
-    let mut unproven = characters.watch_unproven();
+    let mut proof = characters.watch_proof();
     setup.sso.revoke(7);
 
     let refused = characters.gate_token(7).await.unwrap_err();
 
     assert_eq!(refused, TokenError::Expired);
     assert_eq!(characters.list()[0].status, CharacterStatus::TokenExpired);
-    assert_eq!(unproven.try_recv(), Ok(7));
+    assert_eq!(proof.try_recv(), Ok(7));
     assert!(!characters.can_prove(7).await.unwrap());
 }
 
@@ -411,14 +404,62 @@ async fn a_revoked_tracking_login_is_found_by_asking_for_a_gate_token() {
 async fn while_sso_is_unreachable_no_other_login_is_asked_for() {
     let setup = Setup::new().await;
     let characters = setup.seven();
-    let mut unproven = characters.watch_unproven();
+    let mut proof = characters.watch_proof();
     setup.sso.set_down(true);
 
     assert!(characters.can_prove(7).await.unwrap());
     let refused = characters.gate_token(7).await.unwrap_err();
     assert!(matches!(refused, TokenError::Failed(_)), "{refused:?}");
-    assert!(unproven.try_recv().is_err());
+    assert!(proof.try_recv().is_err());
 
     setup.sso.set_down(false);
     assert!(characters.gate_token(7).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_cancelled_login_that_the_keychain_still_saved_can_prove_the_character() {
+    let sso = FakeSso::start().await;
+    let keychain = Arc::new(PromptingKeychain::default());
+    let browser = Arc::new(sso.browser());
+    let characters = Characters::new(sso.config(), keychain.clone(), browser, vec![]);
+    keychain.answer();
+    sso.will_log_in_with_only(7, "Seven", &SCOPES_BEFORE_PUBLIC_DATA);
+    characters.login().await.unwrap();
+    assert!(!characters.can_prove(7).await.unwrap());
+    let mut proof = characters.watch_proof();
+    keychain.prompt_again();
+    sso.will_log_in(7, "Seven");
+    let cancel = async {
+        while keychain.waiting() == 0 {
+            tokio::task::yield_now().await;
+        }
+        characters.cancel_login();
+    };
+    let (login, ()) = tokio::join!(characters.login(), cancel);
+    login.unwrap_err();
+
+    keychain.answer();
+
+    let told = tokio::time::timeout(std::time::Duration::from_secs(20), proof.recv());
+    assert_eq!(told.await.unwrap(), Ok(7));
+    assert!(characters.can_prove(7).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_locked_keychain_is_no_reason_to_log_in_again() {
+    let setup = Setup::new().await;
+    let characters = setup.seven();
+    setup.keychain.set_locked(true);
+    assert_eq!(characters.check_all().await.len(), 1);
+    assert!(characters.can_prove(7).await.is_err());
+    assert!(matches!(
+        characters.gate_token(7).await.unwrap_err(),
+        TokenError::Failed(_)
+    ));
+
+    setup.keychain.set_locked(false);
+
+    assert!(characters.can_prove(7).await.unwrap());
+    assert!(characters.gate_token(7).await.is_ok());
+    assert_eq!(characters.list()[0].status, CharacterStatus::Ok);
 }

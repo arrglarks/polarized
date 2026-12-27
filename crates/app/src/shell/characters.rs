@@ -101,8 +101,8 @@ impl<S: Sink> Shell<S> {
             // Refused on the way to the check of its login, or after it.
             Ok(())
             | Err(
-                SwitchError::NoGateLogin
-                | SwitchError::GateLoginsUnreadable(_)
+                SwitchError::Unprovable
+                | SwitchError::LoginsUnreadable(_)
                 | SwitchError::TooManyCharacters { .. },
             ) => Some(CheckVerdict::Passes),
             Err(SwitchError::NotAllowed) => Some(CheckVerdict::NotAllowed),
@@ -118,7 +118,7 @@ impl<S: Sink> Shell<S> {
                 Ok(()) => {
                     model.unproven.remove(&id);
                 }
-                Err(SwitchError::NoGateLogin) => {
+                Err(SwitchError::Unprovable) => {
                     model.unproven.insert(id);
                 }
                 Err(_) => {}
@@ -139,9 +139,9 @@ impl<S: Sink> Shell<S> {
                 self.sink().emit(&unchecked(&e));
                 SwitchOutcome::Unverifiable { character, map }
             }
-            Err(SwitchError::NoGateLogin) => SwitchOutcome::NeedsLogin { character, map },
+            Err(SwitchError::Unprovable) => SwitchOutcome::NeedsLogin { character, map },
             Err(
-                e @ (SwitchError::GateLoginsUnreadable(_)
+                e @ (SwitchError::LoginsUnreadable(_)
                 | SwitchError::TooManyCharacters { .. }
                 | SwitchError::Member(_)),
             ) => return Err(e.into()),
@@ -435,8 +435,7 @@ impl<S: Sink> Shared<S> {
 
     /// Looks up whether `id` has a login that can prove it to members of
     /// gated maps, for the `characters` topic, which is pushed if that
-    /// changed. Its status may have changed with it: its login may turn out to
-    /// be revoked. Keychain trouble changes nothing: it shows when a gate
+    /// changed. Keychain trouble changes nothing: it shows when a gate
     /// token is next needed.
     async fn refresh_unproven(&self, id: u64) {
         let Ok(can_prove) = self.characters.can_prove(id).await else {
@@ -449,7 +448,7 @@ impl<S: Sink> Shared<S> {
             model.unproven.insert(id)
         };
         if changed {
-            self.changed(&model, Change::LOGINS_CHECKED);
+            self.changed(&model, Change::CharacterDetails);
         }
     }
 
@@ -539,14 +538,15 @@ pub(super) async fn push_login_phase<S: Sink>(shared: Arc<Shared<S>>) {
     }
 }
 
-/// Notes each character that turned out to have no login that can prove it
-/// when a gated map asked for a gate token, and pushes what that changes: the
-/// character stays switched on, and the Characters menu asks to log it in
-/// again. If its tracking login was revoked, its status says so.
-pub(super) async fn note_unproven<S: Sink>(shared: Arc<Shared<S>>) {
-    let mut unproven = shared.characters.watch_unproven();
+/// Notes when it turns out whether a character can be proven to members of
+/// gated maps, such as when one of them asked for a gate token, and pushes
+/// what that changes. A character that can't be stays switched on, and the
+/// Characters menu asks to log it in again. If its tracking login was
+/// revoked, its status says so.
+pub(super) async fn note_proof<S: Sink>(shared: Arc<Shared<S>>) {
+    let mut proof = shared.characters.watch_proof();
     loop {
-        let ids: Vec<u64> = match unproven.recv().await {
+        let ids: Vec<u64> = match proof.recv().await {
             Ok(id) => vec![id],
             // Some were missed: ask about every one.
             Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -559,6 +559,8 @@ pub(super) async fn note_unproven<S: Sink>(shared: Arc<Shared<S>>) {
             // again since.
             shared.refresh_unproven(id).await;
         }
+        // Their status may have changed even if that didn't.
+        shared.changed(&shared.model(), Change::LOGINS_CHECKED);
     }
 }
 

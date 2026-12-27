@@ -111,10 +111,10 @@ describe("switchQuestion", () => {
     ).toBe("Switch Arr on in A, B and C?");
   });
 
-  test("asks to log a passing character in once more if its login can't prove it", () => {
+  test("asks to log a passing character in again if its login can't prove it", () => {
     expect(switchQuestion({ kind: "NeedsLogin", character: "Arr", map: "Night Ops" })).toEqual({
       kind: "login",
-      message: "Log in Arr once more?",
+      message: "Log in Arr again?",
       detail:
         "Arr passes. Members of Night Ops check it themselves, but its EVE login is too old " +
         "or has expired, so it can't prove who it is. Logging in again fixes that.",
@@ -254,7 +254,7 @@ describe("a character on for a gated map whose login can't prove it", () => {
   test("flags the menu and its row", () => {
     const arr = character({ needs_login_for_gating: true });
     expect(menuNeedsAttention([arr], [])).toBe(true);
-    expect(gatingLoginText(arr)).toBe("Log in once more to sync gated maps");
+    expect(gatingLoginText(arr)).toBe("Log in again to sync gated maps");
   });
 
   test("is fine once it has logged in again", () => {

@@ -5,6 +5,7 @@
 //! sign nothing outside tests.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -38,10 +39,12 @@ impl crate::Browser for NoBrowser {
 pub struct MemoryKeychain {
     /// Keyed by character, and whether it's the gate login's.
     tokens: Mutex<BTreeMap<(u64, bool), RefreshToken>>,
+    locked: AtomicBool,
 }
 
 impl Keychain for MemoryKeychain {
     fn load(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
+        self.check()?;
         Ok(self.lock().get(&(character_id, false)).cloned())
     }
 
@@ -56,6 +59,7 @@ impl Keychain for MemoryKeychain {
     }
 
     fn load_gate(&self, character_id: u64) -> Result<Option<RefreshToken>, KeychainError> {
+        self.check()?;
         Ok(self.lock().get(&(character_id, true)).cloned())
     }
 
@@ -71,6 +75,18 @@ impl Keychain for MemoryKeychain {
 }
 
 impl MemoryKeychain {
+    /// While locked, loading fails.
+    pub fn set_locked(&self, locked: bool) {
+        self.locked.store(locked, Ordering::SeqCst);
+    }
+
+    fn check(&self) -> Result<(), KeychainError> {
+        if self.locked.load(Ordering::SeqCst) {
+            return Err(KeychainError::Locked("a test locked it".into()));
+        }
+        Ok(())
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<(u64, bool), RefreshToken>> {
         self.tokens.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -99,6 +115,11 @@ impl PromptingKeychain {
     pub fn answer(&self) {
         self.lock().answered = true;
         self.changed.notify_all();
+    }
+
+    /// Later saves block again, until the next answer.
+    pub fn prompt_again(&self) {
+        self.lock().answered = false;
     }
 
     /// How many saves are blocked on the prompt.
@@ -151,6 +172,14 @@ impl Keychain for PromptingKeychain {
     }
 }
 
+/// The scopes a tracking login asked for before `publicData`: a login made
+/// then has no others.
+pub const SCOPES_BEFORE_PUBLIC_DATA: [&str; 3] = [
+    "esi-location.read_location.v1",
+    "esi-location.read_ship_type.v1",
+    "esi-location.read_online.v1",
+];
+
 /// A JWKS holding the public half of the key [`Claims::sign`] uses.
 pub const JWKS: &str = include_str!("jwks.json");
 
@@ -174,7 +203,8 @@ pub fn now_secs() -> i64 {
 pub struct Claims {
     #[serde(skip)]
     pub kid: String,
-    /// The scopes: a list in a tracking token, left out of a gate login's.
+    /// The scopes: a list, a string for a single one, or left out of a gate
+    /// login's token.
     /// Tests may set any JSON here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scp: Option<serde_json::Value>,

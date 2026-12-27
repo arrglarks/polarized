@@ -134,11 +134,11 @@ impl From<SwitchError> for CommandError {
     fn from(e: SwitchError) -> Self {
         match e {
             SwitchError::Unchecked(e) | SwitchError::Member(e) => e.into(),
-            SwitchError::GateLoginsUnreadable(_) => Self::new(ErrorKind::Keychain, e),
+            SwitchError::LoginsUnreadable(_) => Self::new(ErrorKind::Keychain, e),
             SwitchError::Unverifiable => Self::new(ErrorKind::EsiUnreachable, e),
             SwitchError::NotOnAcl
             | SwitchError::NotAllowed
-            | SwitchError::NoGateLogin
+            | SwitchError::Unprovable
             | SwitchError::TooManyCharacters { .. } => Self::new(ErrorKind::InvalidArgument, e),
         }
     }

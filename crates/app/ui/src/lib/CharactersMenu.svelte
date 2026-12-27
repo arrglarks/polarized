@@ -183,7 +183,10 @@
    */
   async function loginThenSwitch(id: CharacterId, mapId: string) {
     setPending(id, mapId, { kind: "browser" });
-    if (await login()) await setSwitch(id, mapId, true, true);
+    const loggedIn = await login();
+    // Cancel may come once the login is done, too late to stop it.
+    if (pending[key(id, mapId)]?.kind !== "browser") return;
+    if (loggedIn) await setSwitch(id, mapId, true, true);
     else setPending(id, mapId, null);
   }
 

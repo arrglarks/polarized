@@ -358,7 +358,7 @@ sharedTest(
 );
 
 appTest(
-  "a character whose login is from before publicData logs in once more to be switched on",
+  "a character whose login is from before publicData logs in again to be switched on",
   "gated-older-login",
   async (app) => {
     const browser = app.browser;
@@ -374,7 +374,7 @@ appTest(
 
     const question = await rowQuestion(row, "Log in again");
     await clickSwitch(browser, panel, ARR, MAP, () => question.isDisplayed());
-    assert.match(await question.getText(), new RegExp(`Log in ${ARR.name} once more\\?`));
+    assert.match(await question.getText(), new RegExp(`Log in ${ARR.name} again\\?`));
     await app.shot("asked");
 
     await app.eve.willLogIn(ARR.id, ARR.name);

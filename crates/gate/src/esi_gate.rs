@@ -22,7 +22,7 @@ use polarized_esi::{
     Browser, Characters, GateSession, GateTokenError, GateVerifier, Keychain, Poller, SsoConfig,
 };
 use polarized_runtime::{
-    AffiliationLookup, BoxFuture, GateLoginsUnreadable, GateServices, GateTokenCheck, Installation,
+    AffiliationLookup, BoxFuture, GateServices, GateTokenCheck, Installation, LoginsUnreadable,
     OwnToken, RecheckTiming, TokenRejected, VerifiedToken,
 };
 
@@ -119,7 +119,7 @@ impl GateServices for EsiGate {
         })
     }
 
-    fn can_prove(&self, character_id: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+    fn can_prove(&self, character_id: u64) -> BoxFuture<'_, Result<bool, LoginsUnreadable>> {
         Box::pin(async move {
             let Some(characters) = self.characters().await else {
                 return Ok(false);
@@ -127,7 +127,7 @@ impl GateServices for EsiGate {
             characters
                 .can_prove(character_id)
                 .await
-                .map_err(|e| GateLoginsUnreadable(e.to_string()))
+                .map_err(|e| LoginsUnreadable(e.to_string()))
         })
     }
 

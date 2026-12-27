@@ -13,7 +13,7 @@ use polarized_app::topic::{
     SwitchOutcome, UiMapId,
 };
 use polarized_esi::Keychain;
-use polarized_esi::fake::{FakeSso, MemoryKeychain};
+use polarized_esi::fake::{FakeSso, MemoryKeychain, SCOPES_BEFORE_PUBLIC_DATA};
 
 const ARR: u64 = 2112625428;
 const BEE: u64 = 2112000001;
@@ -52,13 +52,8 @@ impl Setup {
 
     /// Logs `character` in as before the app asked for `publicData`.
     async fn log_in_as_before(&self, shell: &Shell<Recorder>, character: u64, name: &str) {
-        let location_scopes = [
-            "esi-location.read_location.v1",
-            "esi-location.read_ship_type.v1",
-            "esi-location.read_online.v1",
-        ];
         self.sso
-            .will_log_in_with_only(character, name, &location_scopes);
+            .will_log_in_with_only(character, name, &SCOPES_BEFORE_PUBLIC_DATA);
         shell.login_character().await.unwrap();
     }
 }

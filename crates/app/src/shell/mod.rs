@@ -697,7 +697,7 @@ impl<S: Sink> Shell<S> {
             tokio::spawn(waiting_scans::release_waiting_scans(shared.clone())),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
             tokio::spawn(characters::push_login_phase(shared.clone())),
-            tokio::spawn(characters::note_unproven(shared.clone())),
+            tokio::spawn(characters::note_proof(shared.clone())),
             tokio::spawn(names::resolve_names(shared.clone())),
         ];
         let watchers = members

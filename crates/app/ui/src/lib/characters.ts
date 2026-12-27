@@ -144,7 +144,7 @@ export function switchQuestion(outcome: SwitchOutcome): SwitchQuestion | null {
     case "NeedsLogin":
       return {
         kind: "login",
-        message: `Log in ${outcome.character} once more?`,
+        message: `Log in ${outcome.character} again?`,
         detail:
           `${outcome.character} passes. Members of ${outcome.map} check it themselves, ` +
           "but its EVE login is too old or has expired, so it can't prove who it is. " +
@@ -196,7 +196,7 @@ export function menuNeedsAttention(
  * login can't prove it to the map's members, or `null` when it can.
  */
 export function gatingLoginText(character: CharacterEntry): string | null {
-  return character.needs_login_for_gating ? "Log in once more to sync gated maps" : null;
+  return character.needs_login_for_gating ? "Log in again to sync gated maps" : null;
 }
 
 /** The red line for a gated map with no character switched on. */

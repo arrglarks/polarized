@@ -80,8 +80,9 @@ struct Logins {
     /// Held while writing to the keychain, so a refresh that finishes after
     /// a logout can't put the token back.
     writes: Arc<tokio::sync::Mutex<()>>,
-    /// Tells of each character found to have no login that can prove it.
-    unproven: broadcast::Sender<u64>,
+    /// Tells of each character that may or may not be proven to peers any
+    /// more: see [`Characters::watch_proof`].
+    proof_changed: broadcast::Sender<u64>,
 }
 
 /// The newest login: its number (counting from 1), and how to cancel it
@@ -100,9 +101,9 @@ struct Known {
     /// narrowed from the tracking login. It was checked before it was put
     /// here, and is never used for tracking, nor `access` for peers.
     gate_access: Option<(AccessToken, i64)>,
-    /// Whether the tracking login has `publicData`, so that it can be
-    /// narrowed to it. `None` until one of its tokens has said.
-    has_public_data: Option<bool>,
+    /// Whether the tracking login can be narrowed for showing to peers: it
+    /// works, and has `publicData`. `None` until EVE SSO has said.
+    can_narrow: Option<bool>,
     /// Held while a login is refreshed. A tracking login's refresh token may
     /// change on every use, so a second refresh at the same time would send
     /// a spent one and make a working login look revoked (#217).
@@ -116,7 +117,7 @@ impl Known {
             status: CharacterStatus::Ok,
             access: None,
             gate_access: None,
-            has_public_data: None,
+            can_narrow: None,
             turn: Arc::default(),
         }
     }
@@ -128,13 +129,10 @@ impl Known {
         }
     }
 
-    /// Whether the tracking login can be narrowed for showing to peers;
-    /// `None` if that isn't known yet.
-    fn can_narrow(&self) -> Option<bool> {
-        if self.status == CharacterStatus::TokenExpired {
-            return Some(false);
-        }
-        self.has_public_data
+    /// The tracking login is gone or revoked: only another one helps.
+    fn expire(&mut self) {
+        self.set_status(CharacterStatus::TokenExpired);
+        self.can_narrow = Some(false);
     }
 }
 
@@ -198,7 +196,7 @@ impl Characters {
                 keychain,
                 known: Arc::new(Mutex::new(known)),
                 writes: Arc::default(),
-                unproven: broadcast::Sender::new(16),
+                proof_changed: broadcast::Sender::new(16),
             },
             browser,
             login: tokio::sync::Mutex::new(()),
@@ -237,7 +235,7 @@ impl Characters {
         entry.name.clone_from(&session.name);
         entry.status = CharacterStatus::Ok;
         entry.access = Some((session.access_token, session.expires_at));
-        entry.has_public_data = Some(session.has_public_data);
+        entry.can_narrow = Some(session.has_public_data);
         Ok(CharacterState {
             id: session.character_id,
             name: session.name,
@@ -341,8 +339,7 @@ impl Characters {
                 tokio::spawn(abandon_save(
                     save,
                     writes,
-                    self.logins.keychain.clone(),
-                    self.logins.known.clone(),
+                    self.logins.clone(),
                     kind,
                     id,
                 ));
@@ -416,14 +413,15 @@ impl Characters {
     /// token, so EVE SSO may be asked for one. If it can't be reached, this is
     /// `true`: asking for another login wouldn't help, and the first gate
     /// token asked for settles it (see
-    /// [`watch_unproven`](Self::watch_unproven)).
+    /// [`watch_proof`](Self::watch_proof)). A keychain that can't be read is an
+    /// error, not a `false`.
     pub async fn can_prove(&self, character_id: u64) -> Result<bool, KeychainError> {
         if self.has_gate_login(character_id).await? {
             return Ok(true);
         }
         let known = match self.lock().get(&character_id) {
             None => return Ok(false),
-            Some(known) => known.can_narrow(),
+            Some(known) => known.can_narrow,
         };
         if let Some(can_narrow) = known {
             return Ok(can_narrow);
@@ -431,7 +429,7 @@ impl Characters {
         let logins = self.logins.clone();
         let asked = to_the_end(async move {
             let _turn = logins.turn(character_id).await?;
-            logins.can_narrow(character_id).await
+            logins.ask_can_narrow(character_id).await
         });
         match asked.await {
             Ok(can_narrow) => Ok(can_narrow),
@@ -449,8 +447,10 @@ impl Characters {
     /// [`TokenError::Expired`] means that neither can give one: log in again
     /// ([`login`](Self::login)). A gate login found revoked is deleted from
     /// the keychain. A tracking login found revoked makes the character's
-    /// status `TokenExpired`; otherwise the status isn't changed, nor is the
-    /// token [`access_token`](Self::access_token) hands out.
+    /// status `TokenExpired`. Until it is known whether the tracking login has
+    /// `publicData`, this first refreshes it as
+    /// [`access_token`](Self::access_token) does, which sets the status.
+    /// Otherwise neither the status nor the token that hands out changes.
     pub async fn gate_token(&self, character_id: u64) -> Result<AccessToken, TokenError> {
         Ok(self.gate_token_expiring(character_id).await?.0)
     }
@@ -474,21 +474,21 @@ impl Characters {
         let token = to_the_end(async move {
             let token = logins.gate_token(character_id).await;
             if let Err(TokenErrorOrKeychain::Token(TokenError::Expired)) = token {
-                let _ = logins.unproven.send(character_id);
+                let _ = logins.proof_changed.send(character_id);
             }
             token
         });
         Ok(token.await?)
     }
 
-    /// Hears the ID of each character that turned out to have no login that
-    /// can prove it to peers, whenever a gate token was asked for:
-    /// [`can_prove`](Self::can_prove) is `false` from then on, until
-    /// [`login`](Self::login) runs again. Its status may have become
-    /// `TokenExpired`. A receiver that falls behind is told how many it
-    /// missed.
-    pub fn watch_unproven(&self) -> broadcast::Receiver<u64> {
-        self.logins.unproven.subscribe()
+    /// Hears the ID of each character for which
+    /// [`can_prove`](Self::can_prove) may have another answer now, other than
+    /// by a [`login`](Self::login) that succeeded: a gate token was asked for
+    /// and no login gave one, EVE SSO has said what the tracking login has, or
+    /// a cancelled login was saved after all. Its status may have changed too.
+    /// A receiver that falls behind is told how many it missed.
+    pub fn watch_proof(&self) -> broadcast::Receiver<u64> {
+        self.logins.proof_changed.subscribe()
     }
 
     /// Checks every character's refresh token with EVE SSO and updates its
@@ -561,11 +561,11 @@ impl Logins {
         self.known.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// What `read` says of the character.
-    fn with<T>(&self, id: u64, read: impl FnOnce(&mut Known) -> T) -> Result<T, TokenError> {
+    /// Reads or changes what is known of the character, with `act`.
+    fn with<T>(&self, id: u64, act: impl FnOnce(&mut Known) -> T) -> Result<T, TokenError> {
         let mut known = self.lock();
         let entry = known.get_mut(&id).ok_or(TokenError::UnknownCharacter)?;
-        Ok(read(entry))
+        Ok(act(entry))
     }
 
     /// Waits until no other refresh of the character's logins runs, and
@@ -590,11 +590,16 @@ impl Logins {
         let stored = match self.load(Kind::Tracking, id).await {
             Ok(Some(token)) => token,
             Ok(None) => {
-                set_status(CharacterStatus::TokenExpired)?;
+                self.with(id, Known::expire)?;
                 return Err(TokenError::Expired.into());
             }
             Err(e) => {
-                set_status(CharacterStatus::TokenExpired)?;
+                // The login may be fine: once the keychain can be read, the
+                // next gate token asked for finds out.
+                self.with(id, |k| {
+                    k.set_status(CharacterStatus::TokenExpired);
+                    k.can_narrow = None;
+                })?;
                 return Err(TokenErrorOrKeychain::Keychain(e));
             }
         };
@@ -614,7 +619,7 @@ impl Logins {
                         |k| {
                             k.status = CharacterStatus::Ok;
                             k.access = Some((session.access_token, session.expires_at));
-                            k.has_public_data = Some(session.has_public_data);
+                            k.can_narrow = Some(session.has_public_data);
                         },
                     )
                     .await?;
@@ -625,7 +630,7 @@ impl Logins {
                 }
             }
             Ok(_) => {
-                set_status(CharacterStatus::TokenExpired)?;
+                self.with(id, Known::expire)?;
                 Err(another_character().into())
             }
             Err(RefreshError::Revoked) => {
@@ -660,8 +665,7 @@ impl Logins {
     /// refreshed.
     fn newer_access(&self, id: u64) -> Result<AccessToken, TokenErrorOrKeychain> {
         let newer = self.with(id, |k| fresh(&k.access))?;
-        let failed = || TokenError::Failed("the character logged in again meanwhile".into());
-        Ok(newer.ok_or_else(failed)?.0)
+        Ok(newer.ok_or_else(logged_in_meanwhile)?.0)
     }
 
     /// See [`Characters::gate_token`].
@@ -677,7 +681,7 @@ impl Logins {
                 answer => return self.gate_answer(Kind::Gate, id, stored, answer).await,
             }
         }
-        if !self.can_narrow(id).await? {
+        if !self.ask_can_narrow(id).await? {
             return Err(TokenError::Expired.into());
         }
         let Some(stored) = self.load(Kind::Tracking, id).await? else {
@@ -688,8 +692,7 @@ impl Logins {
                 if self.expire(id, stored).await? {
                     return Err(TokenError::Expired.into());
                 }
-                let why = "the character logged in again meanwhile";
-                Err(TokenError::Failed(why.into()).into())
+                Err(logged_in_meanwhile().into())
             }
             answer => self.gate_answer(Kind::Tracking, id, stored, answer).await,
         }
@@ -728,11 +731,10 @@ impl Logins {
         }
     }
 
-    /// Whether the character's tracking login has `publicData`, asking EVE
-    /// SSO for an access token if none has said yet. The caller holds the
-    /// [`turn`](Self::turn).
-    async fn can_narrow(&self, id: u64) -> Result<bool, TokenErrorOrKeychain> {
-        if let Some(can_narrow) = self.with(id, |k| k.can_narrow())? {
+    /// [`Known::can_narrow`], asking EVE SSO for an access token if none has
+    /// said yet. The caller holds the [`turn`](Self::turn).
+    async fn ask_can_narrow(&self, id: u64) -> Result<bool, TokenErrorOrKeychain> {
+        if let Some(can_narrow) = self.with(id, |k| k.can_narrow)? {
             return Ok(can_narrow);
         }
         // On an always-on member there is no tracking login, and nothing
@@ -740,17 +742,20 @@ impl Logins {
         if self.load(Kind::Tracking, id).await?.is_none() {
             return Ok(false);
         }
-        self.refresh(id).await?;
-        Ok(self.with(id, |k| k.can_narrow())? == Some(true))
+        let refreshed = self.refresh(id).await;
+        let can_narrow = self.with(id, |k| k.can_narrow)?;
+        if can_narrow.is_some() {
+            let _ = self.proof_changed.send(id);
+        }
+        refreshed?;
+        Ok(can_narrow == Some(true))
     }
 
     /// Notes that EVE SSO called the tracking login with refresh token
     /// `stored` revoked. `false` if another login took its place meanwhile.
     async fn expire(&self, id: u64, stored: RefreshToken) -> Result<bool, TokenErrorOrKeychain> {
-        self.settle(Kind::Tracking, id, stored, None, |k| {
-            k.set_status(CharacterStatus::TokenExpired);
-        })
-        .await
+        self.settle(Kind::Tracking, id, stored, None, Known::expire)
+            .await
     }
 
     /// Settles EVE SSO's answer to a refresh with the refresh token `stored`:
@@ -813,6 +818,10 @@ fn another_character() -> TokenError {
     TokenError::Failed("EVE SSO answered for another character".into())
 }
 
+fn logged_in_meanwhile() -> TokenError {
+    TokenError::Failed("the character logged in again meanwhile".into())
+}
+
 /// Runs `refresh` in a task of its own, so that it ends even if the caller
 /// stops waiting, as the runtime does for a gate token that takes too long.
 /// EVE SSO may have replaced the refresh token by then, and a login whose new
@@ -829,25 +838,22 @@ async fn to_the_end<T: Send + 'static>(
 
 /// Undoes the keychain save of a cancelled login once the keychain lets it
 /// finish, holding the keychain writes until then. A character listed by
-/// then keeps the token.
+/// then keeps the token, and what its new login can do is asked anew.
 async fn abandon_save(
     save: tokio::task::JoinHandle<Result<(), KeychainError>>,
     _writes: tokio::sync::OwnedMutexGuard<()>,
-    keychain: Arc<dyn Keychain>,
-    known: Arc<Mutex<BTreeMap<u64, Known>>>,
+    logins: Logins,
     kind: Kind,
     id: u64,
 ) {
     if !matches!(save.await, Ok(Ok(()))) {
         return;
     }
-    if known
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains_key(&id)
-    {
+    if logins.with(id, |k| k.can_narrow = None).is_ok() {
+        let _ = logins.proof_changed.send(id);
         return;
     }
+    let keychain = logins.keychain;
     let _ = tokio::task::spawn_blocking(move || kind.delete(keychain.as_ref(), id)).await;
 }
 
