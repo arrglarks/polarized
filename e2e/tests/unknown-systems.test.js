@@ -161,12 +161,15 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await (await unknownPanel.$("button=Jita")).click();
   await systemPanel.waitForDisplayed();
 
-  // The signature's opened row offers Clear EOL too, for when its report has
-  // expired the ghost and its panel can't be opened (#113).
+  // The signature's opened row shows the report too, as a toggle that clears
+  // it (#591).
   const row = await openWormhole(browser, "ABC-123");
-  await waitForText(browser, row, /EOL 4h reported/);
-  await (await row.$("button[aria-label='Clear EOL on ABC-123']")).click();
-  await browser.waitUntil(async () => !/EOL \dh reported/.test(await row.getText()), {
+  const eol4h = await row.$("button[aria-label='EOL 4h']");
+  await browser.waitUntil(async () => (await eol4h.getAttribute("aria-pressed")) === "true", {
+    timeoutMsg: "the row doesn't show the EOL report",
+  });
+  await eol4h.click();
+  await browser.waitUntil(async () => (await eol4h.getAttribute("aria-pressed")) === "false", {
     timeoutMsg: "the row still shows the EOL report",
   });
 

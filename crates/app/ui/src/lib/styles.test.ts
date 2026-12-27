@@ -42,6 +42,10 @@ test("app.css draws chips as radios and list options as options", () => {
   expect(hasRule(appCss, /\.option\[role="option"\]\[aria-selected="true"\]/)).toBe(true);
 });
 
+test("app.css draws toggles as pressed buttons", () => {
+  expect(hasRule(appCss, /\.toggles > button\[aria-pressed="true"\]/)).toBe(true);
+});
+
 test("every control shows the 2px accent focus ring", () => {
   const ring = appCss.match(/([^{}]*:focus-visible[^{}]*)\{([^}]*)\}/);
   expect(ring, "no :focus-visible rule in app.css").not.toBeNull();

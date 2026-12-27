@@ -108,7 +108,7 @@ export function lineLabel(
 }
 
 /** Mass left, as a wormhole's row says it. */
-const MASS_LEFT: Record<MassState, string> = { Reduced: "<50%", Critical: "<10%" };
+export const MASS_LEFT: Record<MassState, string> = { Reduced: "<50%", Critical: "<10%" };
 
 /** Time left at end of life: whole hours, or minutes under an hour. */
 function timeLeft(ms: number): string {
@@ -186,8 +186,13 @@ export function eolStageText(stage: EolStage): string {
  * it for a scout's EOL.
  */
 export function eolReportText(report: EolReport, when: string): string {
-  const by = report.by_eve_scout ? " by EVE-Scout" : "";
-  return `${eolStageText(report.stage)} reported ${when}${by}`;
+  return `${eolStageText(report.stage)} ${reportedText(when, report.by_eve_scout)}`;
+}
+
+/** When something was reported, `when` being the time as shown, and that the
+ * import wrote it if it did. */
+export function reportedText(when: string, byEveScout = false): string {
+  return `reported ${when}${byEveScout ? " by EVE-Scout" : ""}`;
 }
 
 /** A mass, as `3.3B kg` or `375M kg`. */
