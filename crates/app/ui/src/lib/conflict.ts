@@ -46,6 +46,12 @@ export function conflictText(claimants: Claimant[]): string {
   return `Conflict: leads to ${claimantsText(claimants)}`;
 }
 
+/** What an end of a connection says of its conflicting claim, beside the
+ * link to the fix. */
+export function claimedTooText(sigId: string): string {
+  return `${sigId} is claimed by another connection too.`;
+}
+
 /** Whether a connection's line carries the conflict warning. */
 export function isConflicted(line: ConnectionLine): boolean {
   return line.a_wormhole.conflict || line.b_wormhole.conflict;

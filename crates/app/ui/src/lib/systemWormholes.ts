@@ -15,8 +15,11 @@ import type {
   UnknownSystem,
   WormholeLine,
 } from "./bindings";
+import { claimedTooText, conflictText } from "./conflict";
 import type { Outline } from "./flow";
+import { kindOf } from "./signatureKind";
 import type { Shown } from "./unknown";
+import { NO_TYPE_FITS, overriddenText, shortState } from "./wormhole";
 
 /** What the rows read of the map's view. */
 export type WormholesView = Pick<MapView, "systems" | "connections" | "unknowns">;
@@ -57,8 +60,11 @@ export interface WormholeRow {
   far: FarSystem | null;
   /** Its size, life and mass, for `shortState` and `connectionLabel`. */
   line: ConnectionLine | UnknownSystem | null;
-  /** Some of its facts can't all be true (#261), or its claim conflicts. */
-  warning: boolean;
+  /** Why its facts can't all be true (W10), in the words the opened row's
+   * fields use; empty when they can. */
+  warnings: string[];
+  /** The one of them about its signature's kind (W22). */
+  kindWarning: string | null;
   /** What hovering or focusing the row outlines on the map (W12). */
   outline: Outline | null;
 }
@@ -82,6 +88,27 @@ export function systemWormholes(card: SystemCard, view: WormholesView): Wormhole
     if (a.sigId === null || b.sigId === null) return group(a) - group(b);
     return a.sigId < b.sigId ? -1 : a.sigId > b.sigId ? 1 : 0;
   });
+}
+
+/** What `row`'s wormhole still needs filling in at `now` (W9), as its dot
+ * names it. Nothing for one that is gone, or whose claim conflicts; nor for
+ * one that only a removed connection claims, as none of it can be filled in.
+ * Apart from the rows, which don't change as time passes. */
+export function missingFrom(row: WormholeRow, now: number): string[] {
+  const { hole, line } = row;
+  if (line === null) return [];
+  const { life } = shortState(line, now);
+  if (life === "expired" || life === "collapsed") return [];
+  const missing: string[] = [];
+  if (row.sigId === null) missing.push("signature");
+  if (row.holeType === null) missing.push("type");
+  if (row.far === null) missing.push("system");
+  // Only while there is one to pick: most far systems are never scanned.
+  if (hole.kind === "connection" && hole.far.sig_id === null && hole.far.claimable.length > 0) {
+    missing.push("far signature");
+  }
+  if (line.size === null) missing.push("size");
+  return missing;
 }
 
 function group({ sigId, hole }: WormholeRow): number {
@@ -121,7 +148,8 @@ function rowOf(key: string, sig: SignatureLine | null, hole: Hole, view: Wormhol
     class: null,
     far: null,
     line: null,
-    warning: (sig ?? claim?.line)?.warning || hole.kind === "conflict",
+    warnings: [],
+    kindWarning: null,
     outline: null,
   };
   const claimed = sig?.far_end;
@@ -139,7 +167,38 @@ function rowOf(key: string, sig: SignatureLine | null, hole: Hole, view: Wormhol
     row.class = u.class === null ? null : { text: u.class, inferred: u.class_inferred };
     row.line = u;
   }
+  row.kindWarning = kindWarning(row);
+  row.warnings = warningsOf(row);
   return row;
+}
+
+/** That a claimed signature's kind isn't Wormhole (W22). A conflicting
+ * claim's isn't said: where it leads isn't settled. */
+function kindWarning({ sig, far }: WormholeRow): string | null {
+  if (sig === null || far === null) return null;
+  const kind = kindOf(sig.scan_group, sig.group).name;
+  return kind === "Wormhole" ? null : `Its kind is ${kind}, but it leads to ${far.name}.`;
+}
+
+/** What Rust found that can't all be true (#261), a conflicting claim at
+ * either end (W23), and a kind that isn't Wormhole. */
+function warningsOf({ hole, line, kindWarning }: WormholeRow): string[] {
+  if (hole.kind === "conflict") return [conflictText(hole.claimants)];
+  const ends = hole.kind === "connection" ? [hole.near, hole.far] : [];
+  const typed = hole.kind === "unknown" ? [hole.unknown] : ends;
+  const warnings: string[] = [];
+  if (typed.some((w) => w.no_type_fits)) warnings.push(NO_TYPE_FITS);
+  for (const w of typed) {
+    if (w.overridden_class !== null) warnings.push(overriddenText("Class", w.overridden_class, w.class));
+  }
+  if (line !== null && line.overridden_size !== null) {
+    warnings.push(overriddenText("Size", line.overridden_size, line.size));
+  }
+  for (const w of ends) {
+    if (w.conflict && w.sig_id !== null) warnings.push(claimedTooText(w.sig_id));
+  }
+  if (kindWarning !== null) warnings.push(kindWarning);
+  return warnings;
 }
 
 function typeOf(w: Pick<WormholeLine, "hole_type" | "inferred_hole_type">): Shown | null {

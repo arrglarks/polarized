@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Claimant, ConnectionLine, WormholeLine } from "./bindings";
-import { claimantsText, conflictText, isConflicted, keepArgument, NEITHER } from "./conflict";
+import { claimantsText, claimedTooText, conflictText, isConflicted, keepArgument, NEITHER } from "./conflict";
 
 function claimant(id: number, name: string, label: string | null = null): Claimant {
   return {
@@ -11,6 +11,10 @@ function claimant(id: number, name: string, label: string | null = null): Claima
 
 test("a conflicting claim's row asks which system it is (#588)", () => {
   expect(claimantsText([claimant(1, "J211936"), claimant(2, "J105934")])).toBe("J211936 or J105934?");
+});
+
+test("an end of a connection says that its sig is claimed twice", () => {
+  expect(claimedTooText("ABC-123")).toBe("ABC-123 is claimed by another connection too.");
 });
 
 describe("conflictText", () => {
