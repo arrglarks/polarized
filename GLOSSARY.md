@@ -41,11 +41,11 @@ How far a system is from a character on a map: the fewest open connections betwe
 _Avoid_: Range (that is the **warning range**), hops, distance in light years
 
 **Route**:
-A way from one system to another over stargates and open connections, mixed freely. It never uses a connection that is expired, or that has outlived every hole type while its own isn't known. Its length is counted in jumps, so it can be shorter than the system's **jumps away**, which leaves stargates out.
+A way from one system to another over stargates and open connections, mixed freely. It never uses a connection that is expired, or that has outlived every hole type while its own isn't known. Which one is best depends on a setting: shorter takes the fewest jumps, while safer and less secure avoid systems of unwanted security, J-space counting as null-sec, but never refuse them. Its length is counted in jumps, so it can be shorter than the system's **jumps away**, which leaves stargates out.
 _Avoid_: Path, autopilot route (that is the EVE client's own, which knows no connections)
 
 **Doubtful connection**:
-A connection a **route** could use but that you would rather not count on: its end-of-life stage or mass state is one your settings leave out, or its size isn't known while you have set a smallest hole. Which connections are doubtful can differ between installations. A route through one is shown, marked, only when it is shorter than the route without, or is the only one.
+A connection a **route** could use but that you would rather not count on: its end-of-life stage or mass state is one your settings leave out, or its size isn't known while you have set a smallest hole. Which connections are doubtful can differ between installations. A route through one is shown, marked, only when it is better by your shorter, safer or less secure setting than the route without, or is the only one.
 _Avoid_: Risky connection, unsafe connection (safety is about a system's security), likely expired (an expired connection is on no route)
 
 **Destination**:
