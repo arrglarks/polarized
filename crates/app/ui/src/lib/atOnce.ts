@@ -39,6 +39,19 @@ export function switchAsAnswered(
   return switchAtOnce(control, pushed, async () => (control.checked = await write()), onError);
 }
 
+/** A chip pressed for a setting that Rust keeps, whose push then says what is
+ * picked: a refused one changes nothing. Neither does pressing the picked
+ * one, as Rust would keep a default as if the user had chosen it. */
+export async function pickAtOnce<T>(
+  option: T,
+  /** What is picked, as last pushed. */
+  picked: T,
+  write: (option: T) => Promise<unknown>,
+  onError: (e: unknown) => void,
+): Promise<void> {
+  if (option !== picked) await writeAtOnce(() => write(option), onError, () => {});
+}
+
 async function writeAtOnce(
   write: () => Promise<unknown>,
   onError: (e: unknown) => void,

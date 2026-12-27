@@ -585,6 +585,7 @@
             {route}
             hasCard={(system) => cardOf(fold, system) !== null}
             onCentre={centreOnSystem}
+            {onError}
           />
         {/if}
       </div>

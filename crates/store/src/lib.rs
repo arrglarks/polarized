@@ -48,7 +48,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use polarized_core::MapId;
+use polarized_core::{MapId, Preference, RouteSettings};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -145,6 +145,15 @@ pub struct Settings {
     /// The user switched off the desktop notification for a kill warning.
     #[serde(default)]
     pub kill_notification_off: bool,
+    /// Which routes the user chose to prefer (spec #614, L13), or `None` if
+    /// they never did, as with `kills`. Read it with
+    /// [`Settings::route_settings`].
+    #[serde(
+        default,
+        deserialize_with = "known_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub route_preference: Option<Preference>,
     /// Whether the user chose to have jumps mapped from EVE's logs (#541),
     /// or `None` if they never did, as with `kills`. The default depends on
     /// the operating system, so it is for the app to say.
@@ -185,6 +194,16 @@ impl Settings {
         self.kill_warning_range
             .unwrap_or(DEFAULT_WARNING_RANGE)
             .min(MAX_WARNING_RANGE)
+    }
+
+    /// By which settings routes are chosen: the user's choices, and the
+    /// default for each they never made.
+    pub fn route_settings(&self) -> RouteSettings {
+        let default = RouteSettings::default();
+        RouteSettings {
+            preference: self.route_preference.unwrap_or(default.preference),
+            ..default
+        }
     }
 }
 

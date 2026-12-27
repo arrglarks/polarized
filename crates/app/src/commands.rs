@@ -201,6 +201,16 @@ pub async fn set_kill_notification(shell: AppShell<'_>, on: bool) -> Result<(), 
     shell.set_kill_notification(on).await
 }
 
+/// Chooses whether routes are shorter, safer or less secure (#620).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_route_preference(
+    shell: AppShell<'_>,
+    preference: topic::RoutePreference,
+) -> Result<(), CommandError> {
+    shell.set_route_preference(preference).await
+}
+
 /// Chooses whether jumps are mapped from EVE's logs (#541). On a Mac it asks
 /// for the logs folder first if none is chosen. Returns whether the logs are
 /// read now: not if the user cancelled that.

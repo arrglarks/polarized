@@ -12,8 +12,8 @@
 
 use super::*;
 use crate::topic::{
-    Destination, Destinations, FullRoute, PickedDestination, RouteCounts, RouteEntry, RouteSpace,
-    RouteStart, RouteSystem,
+    Destination, Destinations, FullRoute, PickedDestination, RouteCounts, RouteEntry,
+    RoutePreference, RouteSpace, RouteStart, RouteSystem,
 };
 
 use polarized_runtime::{
@@ -88,6 +88,26 @@ impl<S: Sink> Shell<S> {
         model.destinations.picked = picked;
         self.shared.changed(&model, Change::Destinations);
         Ok(())
+    }
+
+    /// Chooses which routes are preferred, on every map.
+    pub async fn set_route_preference(
+        &self,
+        preference: RoutePreference,
+    ) -> Result<(), CommandError> {
+        self.shared
+            .installation
+            .update_settings(move |s| s.route_preference = Some(preference.into()))
+            .await?;
+        self.route_settings_changed();
+        Ok(())
+    }
+
+    fn route_settings_changed(&self) {
+        let mut model = self.model();
+        // Read with the model locked, as the settings for kills are.
+        model.route_settings = self.shared.route_settings().into();
+        self.shared.changed(&model, Change::RouteSettings);
     }
 }
 
@@ -190,8 +210,8 @@ impl<S: Sink> Shared<S> {
     }
 
     /// By which settings routes are chosen.
-    fn route_settings(&self) -> RouteSettings {
-        RouteSettings::default()
+    pub(super) fn route_settings(&self) -> RouteSettings {
+        self.installation.settings().route_settings()
     }
 
     /// Where routes start on `member`'s map, `state`, whose cards are

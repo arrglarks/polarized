@@ -94,6 +94,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_warning_range,
             commands::set_kill_sound,
             commands::set_kill_notification,
+            commands::set_route_preference,
             commands::set_log_reading,
             commands::choose_log_folder,
             commands::use_default_log_folders,

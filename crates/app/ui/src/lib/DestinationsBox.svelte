@@ -4,12 +4,14 @@
   // part of the main view, so Esc doesn't close it (B8). Its place over the
   // map is MapView's to give; a list too long for that scrolls, and the rest
   // of the box stays.
-  import type { Destinations } from "./bindings";
+  import { commands, type Destinations } from "./bindings";
   import DestinationLine from "./DestinationLine.svelte";
   import { startText } from "./destinations";
   import { FocusFallback, firstOf } from "./focusFallback";
   import type { PickedRoute } from "./pickedRoute.svelte";
+  import { pressesInOrder } from "./pressSteps";
   import RouteRibbon from "./RouteRibbon.svelte";
+  import { nextPreference, preferenceText, PREFERENCE } from "./routeSettings";
   import { closesOnEsc } from "./sidePanel";
 
   let {
@@ -17,6 +19,7 @@
     route,
     hasCard,
     onCentre,
+    onError,
   }: {
     destinations: Destinations;
     route: PickedRoute;
@@ -24,8 +27,29 @@
     hasCard: (system: number) => boolean;
     /** Centres the map on a system, without selecting it. */
     onCentre: (system: number) => void;
+    onError: (e: unknown) => void;
   } = $props();
   const start = $derived(startText(destinations));
+  const preference = $derived(preferenceText(destinations.preference));
+
+  const preferencePresses = pressesInOrder(
+    () => destinations.preference,
+    commands.setRoutePreference,
+    (e) => onError(e),
+  );
+  // Settings changes it too, so presses count from each push.
+  $effect(() => {
+    void destinations;
+    preferencePresses.pushCame();
+  });
+
+  /** The link keeps focus, which a click doesn't give a button in WebKit on
+   * macOS. */
+  function pressPreference(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+    event.currentTarget.focus();
+    void preferencePresses.press(nextPreference);
+  }
+
   const picked = $derived(route.line);
 
   let root = $state<HTMLElement>();
@@ -88,6 +112,12 @@
     >
       <header>
         <h2 id="destinations-heading" tabindex="-1" bind:this={heading}>Destinations</h2>
+        <button
+          class="link"
+          aria-label="{PREFERENCE.label}: {preference}"
+          title="Switch between shorter, safer and less secure routes"
+          onclick={pressPreference}>{preference}</button
+        >
       </header>
       {#if start !== null}<p>{start}</p>{/if}
       <ul>
@@ -180,8 +210,10 @@
 
   header {
     display: flex;
+    /* Only in a box narrowed by large text. */
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0 0.6rem;
     padding: 0.35rem 0.6rem;
   }
 

@@ -34,6 +34,11 @@ export async function waitForDestinations(browser, start, ...lines) {
   );
 }
 
+/** The heading's link with which routes are preferred. */
+export function preferenceLink(browser) {
+  return browser.$(BOX).$("header button.link");
+}
+
 /** The picked route's ribbon, by CSS. */
 export const RIBBON = "section[aria-labelledby='route-heading']";
 
