@@ -108,7 +108,8 @@ function waitForRemovalShown(browser, shown) {
   );
 }
 
-const nameField = async (browser, sig) => (await signatureRow(browser, sig)).$(".field input");
+const nameField = async (browser, sig) =>
+  (await signatureRow(browser, sig)).$(`.//label[normalize-space(.)="Name of ${sig}"]/input`);
 
 appTest("a wormhole's row opens onto its fields, one at a time", "wormhole-rows", async (app, browser) => {
   await startWith(browser, "Rows", FULL_SCAN + wormholeScan("GHI-789"));
@@ -374,6 +375,8 @@ appTest("a wormhole's row follows a switch of its founding signature", "wormhole
   await waitForLine(browser, "GHI-789", /J214534 M$/);
   await waitForFocus(browser, "Signature on this side");
   assert.equal(await pick.getValue(), "GHI-789", "the picker was made anew");
+  // So does the outline, though neither focus nor the pointer moved.
+  await waitForOutline(browser, connectionId(JITA, J214534, { system: JITA, sig: "GHI-789" }), String(J214534));
   await app.shot("switched");
 
   // To none: the pair's bare connection.
@@ -382,6 +385,7 @@ appTest("a wormhole's row follows a switch of its founding signature", "wormhole
   await waitForSections(browser, ["Wormholes (3)", "no sig", "ABC-123", "GHI-789"]);
   await waitForOpen(browser, "no sig");
   await waitForFocus(browser, "Signature on this side");
+  await waitForOutline(browser, connectionId(JITA, J214534), String(J214534));
   await app.shot("switched-to-none");
 
   // Every row still opens by its own button.

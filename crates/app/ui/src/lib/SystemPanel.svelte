@@ -25,6 +25,7 @@
     onClose,
     onError,
     onOutline,
+    onSelectSystem,
     editing = $bindable(false),
     fallback,
   }: {
@@ -40,6 +41,8 @@
     onClose: () => void;
     onError: (e: unknown) => void;
     onOutline: (outline: Outline | null) => void;
+    /** Selects another system, showing its panel in this one's place. */
+    onSelectSystem: (system: number) => void;
     /** Whether a field in the panel is being edited, so the panel's swap
      * can wait for it (rule 6). */
     editing?: boolean;
@@ -159,6 +162,7 @@
     {run}
     {onError}
     {onOutline}
+    {onSelectSystem}
     commitPanel={commit}
     bind:editing={signaturesEditing}
   />

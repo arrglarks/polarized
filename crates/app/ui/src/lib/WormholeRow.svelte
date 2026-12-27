@@ -28,7 +28,6 @@
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import { closesOnEsc } from "./sidePanel";
   import { kindOf, type SignatureKind } from "./signatureKind";
-  import SignatureSelect from "./SignatureSelect.svelte";
   import { missingFrom, type WormholeRow } from "./systemWormholes";
   import Toggles from "./Toggles.svelte";
   import type { Shown } from "./unknown";
@@ -42,6 +41,7 @@
     shortState,
   } from "./wormhole";
   import { wormholeEdits } from "./wormholeEdits";
+  import WormholeSide from "./WormholeSide.svelte";
 
   const EOLS: { value: EolStage; text: string; name: string }[] = [
     { value: "Eol4h", text: "4h", name: eolStageText("Eol4h") },
@@ -65,6 +65,7 @@
     onEsc,
     onKind,
     onClaim,
+    onSelectSystem,
     onLeading,
     onError,
     afterRemoval,
@@ -90,9 +91,11 @@
     onEsc: () => void;
     /** Writes its signature's kind at once. */
     onKind: (kind: SignatureKind) => void;
-    /** Claims a signature for its connection's end in a system, or with
-     * `null` un-claims the one there. The row stays open through it. */
-    onClaim: (system: number, sigId: string | null) => Promise<unknown>;
+    /** Sends a claim for either end of its connection, or an un-claim. The
+     * row stays open through it. */
+    onClaim: (claim: () => Promise<string | null>) => Promise<unknown>;
+    /** Selects a system, showing its panel. */
+    onSelectSystem: (system: number) => void;
     /** Where it leads is about to be changed. */
     onLeading: () => void;
     /** Shows a refused at-once change in the notices. */
@@ -107,6 +110,15 @@
   const sig = $derived(row.sig);
   const edits = $derived(wormholeEdits(mapId, row.hole));
   const collapsed = $derived(row.hole.kind === "connection" && row.hole.line.collapsed);
+  /** Which of its fields are being edited. */
+  const fieldsEditing = $state({ name: false, near: false, far: false });
+  $effect(() => {
+    editing = Object.values(fieldsEditing).some(Boolean);
+  });
+  // A row that has gone holds nothing back.
+  $effect(() => () => {
+    editing = false;
+  });
   /** What the line ends in. */
   const brief = $derived(row.line && shortState(row.line, clock.now));
   /** The same in full, as the wormhole's own panel says it. */
@@ -252,20 +264,39 @@
             {/if}
           </div>
         {/if}
-        <span class="label" aria-hidden={row.hole.kind === "connection"}>This side</span>
-        {#if row.hole.kind === "connection"}
-          <SignatureSelect
-            label="Signature on this side"
-            wormhole={row.hole.near}
-            onClaim={(sigId) => onClaim(system, sigId)}
+        <!-- One side component for a connection and an unknown system: a hole
+             type being typed stays when the one becomes the other. -->
+        {#if edits && (row.hole.kind === "connection" || row.hole.kind === "unknown")}
+          <span class="label tall" aria-hidden={row.hole.kind === "connection"}>This side</span>
+          <WormholeSide
+            {mapId}
+            side="this side"
+            wormhole={row.hole.kind === "connection" ? row.hole.near : row.hole.unknown}
+            edits={edits.near}
+            {run}
+            {onClaim}
+            {onSelectSystem}
             {onError}
+            bind:editing={fieldsEditing.near}
           />
         {:else}
+          <span class="label">This side</span>
           <code>{row.sigId}</code>
         {/if}
-        {#if row.hole.kind === "connection" && row.hole.far.sig_id !== null}
-          <span class="label">Far side</span>
-          <code>{row.hole.far.sig_id}</code>
+        {#if row.hole.kind === "connection" && edits?.far}
+          <span class="label tall" aria-hidden="true">Far side</span>
+          <WormholeSide
+            {mapId}
+            side="the far side"
+            wormhole={row.hole.far}
+            edits={edits.far}
+            systemName={row.far?.name}
+            {run}
+            {onClaim}
+            {onSelectSystem}
+            {onError}
+            bind:editing={fieldsEditing.far}
+          />
         {/if}
         {#if row.line && edits && !collapsed}
           {@const { line } = row}
@@ -329,7 +360,7 @@
             placeholder="Name"
             value={sig.name}
             onCommit={(v) => commands.setSignatureName(mapId, system, sig.sig_id, v)}
-            bind:editing
+            bind:editing={fieldsEditing.name}
           />
         {/key}
         <span class="label" aria-hidden="true">Kind</span>
@@ -502,6 +533,12 @@
     font-size: 0.8rem;
   }
 
+  /* Level with the first line of the side it names. */
+  .label.tall {
+    align-self: start;
+    padding-top: 0.4rem;
+  }
+
   .wide {
     grid-column: 1 / -1;
   }
@@ -579,6 +616,10 @@
       grid-template-columns: minmax(0, 1fr);
       gap: 0.2rem;
       padding-inline: 0.1rem;
+    }
+
+    .label.tall {
+      padding-top: 0;
     }
 
     .wide {

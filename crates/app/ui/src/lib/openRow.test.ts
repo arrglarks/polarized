@@ -2,12 +2,15 @@ import { describe, expect, test } from "vitest";
 import { OpenRow, type RowFocus } from "./openRow.svelte";
 import type { WormholeRow } from "./systemWormholes";
 
-const JITA = 30000142;
+const AMARR = 30002187;
+const DODIXIE = 30002659;
 const [ABC, DEF, GHI] = ["ABC-123", "DEF-456", "GHI-789"];
 
 /** An unknown system's row, or with a connection the row of that. */
-function rowOf(sigId: string | null, connection?: string) {
-  const hole = connection ? { kind: "connection", line: { id: connection } } : { kind: "unknown" };
+function rowOf(sigId: string | null, connection?: string, far = AMARR) {
+  const hole = connection
+    ? { kind: "connection", line: { id: connection }, far: { system: far } }
+    : { kind: "unknown" };
   return { key: sigId ?? connection, sigId, hole } as WormholeRow;
 }
 /** A connection's row, with the signature claimed for it here, if any. */
@@ -36,9 +39,8 @@ function setUp(...start: (string | WormholeRow)[]) {
   let latest = asRows(start);
   /** The row focus is in. */
   const page = { focus: null as string | null };
-  const seen = { focus: [] as RowFocus[], commits: [] as string[], claims: [] as unknown[] };
+  const seen = { focus: [] as RowFocus[], commits: [] as string[] };
   const fields = { commit: async () => true };
-  const rust = { claim: async (): Promise<string | null> => null };
   const row = new OpenRow({
     rows: () => latest,
     commit(slot) {
@@ -47,10 +49,6 @@ function setUp(...start: (string | WormholeRow)[]) {
     },
     holdsFocus: (slot) => page.focus === slot,
     moveFocus: (to) => seen.focus.push(to),
-    claimSignature(...claim) {
-      seen.claims.push(claim);
-      return rust.claim();
-    },
   });
   row.rowsChanged();
   return {
@@ -58,7 +56,6 @@ function setUp(...start: (string | WormholeRow)[]) {
     page,
     seen,
     fields,
-    rust,
     /** Rust pushes these rows. */
     push(...next: (string | WormholeRow)[]) {
       latest = asRows(next);
@@ -267,7 +264,7 @@ describe("the open row follows its wormhole", () => {
     const { row, open, push } = setUp(jumped("c1", ABC));
     await row.press(ABC);
     row.leading();
-    await row.claim(JITA, null);
+    await row.claim(async () => null);
     push(jumped("c1"), ABC);
     expect(open()).toBe("c1");
   });
@@ -288,6 +285,33 @@ describe("the open row follows its wormhole", () => {
     expect(seen.commits).toEqual([]);
     push(jumped("c1", DEF), ABC, GHI);
     expect(seen.commits).toEqual([ABC]);
+  });
+
+  test("a field its new state doesn't have commits first", async () => {
+    const conflict: WormholeRow = { ...rowOf(ABC), hole: { kind: "conflict", claimants: [] } };
+    const removed: WormholeRow = { ...rowOf(ABC), hole: { kind: "removed" } };
+    // Its hole type, and a connection's far side.
+    const losing: [WormholeRow, WormholeRow][] = [
+      [rowOf(ABC), conflict],
+      [jumped("c1", ABC), conflict],
+      [jumped("c1", ABC), removed],
+      [jumped("c1", ABC), rowOf(ABC)],
+      [jumped("c1", ABC), rowOf(ABC, "c2", DODIXIE)],
+    ];
+    for (const [from, to] of losing) {
+      const { row, seen, push } = setUp(from, DEF);
+      await row.press(ABC);
+      push(to, DEF);
+      expect(seen.commits).toEqual([ABC]);
+    }
+  });
+
+  test("a field it keeps stays as it is", async () => {
+    const { row, seen, push } = setUp(ABC, DEF);
+    await row.press(ABC);
+    push(jumped("c1", ABC), DEF);
+    push(jumped("c2", ABC), DEF);
+    expect(seen.commits).toEqual([]);
   });
 
   test("every row has a slot of its own, and another can open", async () => {
@@ -319,8 +343,7 @@ describe("the open row's founding signature is switched, replacing its connectio
     await section.row.press(ABC);
     section.page.focus = ABC;
     const answer = answerable<string | null>();
-    section.rust.claim = () => answer.promise;
-    const claimed = section.row.claim(JITA, DEF);
+    const claimed = section.row.claim(() => answer.promise);
     return { ...section, answer, claimed };
   }
   const replaced = [ABC, jumped("c2", DEF), GHI];
@@ -329,7 +352,6 @@ describe("the open row's founding signature is switched, replacing its connectio
 
   test("the push first: the rows stay as they were until the answer", async () => {
     const { row, seen, listed, open, push, answer, claimed } = await switching();
-    expect(seen.claims).toEqual([["c1", JITA, DEF]]);
     push(...replaced);
     expect(listed()).toEqual(before);
     expect(open()).toBe("c1 ABC-123");
@@ -436,10 +458,9 @@ describe("the open row's founding signature is switched, replacing its connectio
   });
 
   test("an earlier switch answered late leaves the later one", async () => {
-    const { row, rust, open, push, answer, claimed } = await switching();
+    const { row, open, push, answer, claimed } = await switching();
     const later = answerable<string | null>();
-    rust.claim = () => later.promise;
-    const again = row.claim(JITA, GHI);
+    const again = row.claim(() => later.promise);
     answer.accept(null);
     await claimed;
     push(ABC, DEF, jumped("c2", GHI));

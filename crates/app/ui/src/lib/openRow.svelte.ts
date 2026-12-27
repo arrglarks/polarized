@@ -33,9 +33,6 @@ export interface RowHost {
   holdsFocus(slot: string): boolean;
   /** Focuses `to` once it is on the page. */
   moveFocus(to: RowFocus): void;
-  /** Claims a signature for a connection's end in `system`; the ID of the
-   * connection that replaces it, if one does. */
-  claimSignature(connection: string, system: number, sigId: string | null): Promise<string | null>;
 }
 
 /** A connection whose signature is being claimed. On its founding side that
@@ -92,9 +89,10 @@ export class OpenRow {
     this.#host.moveFocus({ kind: "row", slot });
   }
 
-  /** Claims `sigId`, or none, for the open connection's end in `system`. The
-   * row stays with the connection, or the one that takes its place. */
-  async claim(system: number, sigId: string | null): Promise<void> {
+  /** Sends `claim`: a signature claimed for either end of the open connection,
+   * or un-claimed there. It answers with the ID of the connection that
+   * replaces that one, if one does. The row stays with whichever it is. */
+  async claim(claim: () => Promise<string | null>): Promise<void> {
     const hole = this.#in(this.#slot, this.rows)?.hole;
     if (hole?.kind !== "connection") return;
     this.#follows = "connection";
@@ -102,7 +100,7 @@ export class OpenRow {
     this.#switching = asked;
     let to: string | null = null;
     try {
-      to = await this.#host.claimSignature(asked.from, system, sigId);
+      to = await claim();
     } finally {
       // A later claim has its own.
       if (this.#switching === asked) {
@@ -122,8 +120,8 @@ export class OpenRow {
    * Call before the page is updated for changed rows. The open row follows
    * its wormhole, and closes for good once that has left the section (W17):
    * focus in it then moves on. Either way a field being edited in it commits
-   * if its signature is no longer the row's, as the signature may still be
-   * there under another kind (rule 5).
+   * if what the field is about is no longer the row's: its signature, which
+   * may still be there under another kind, or a side of its wormhole (rule 5).
    */
   rowsChanged(): void {
     const rows = this.#host.rows();
@@ -147,7 +145,7 @@ export class OpenRow {
     if (open && this.#slot !== null) {
       const slot = this.#slot;
       const still = now(open);
-      if (still?.sigId !== open.sigId) void this.#host.commit(slot);
+      if (still?.sigId !== open.sigId || !keepsSides(open, still)) void this.#host.commit(slot);
       if (still) {
         this.#keepSlot(slot, still);
       } else {
@@ -218,4 +216,13 @@ export class OpenRow {
 /** Whether `row` is of the connection with this ID. */
 function isOf({ hole }: WormholeRow, connection: string | null | undefined): boolean {
   return hole.kind === "connection" && hole.line.id === connection;
+}
+
+/** Whether every side of its wormhole that `row` has fields for, `next` still
+ * has. */
+function keepsSides({ hole: was }: WormholeRow, { hole: is }: WormholeRow): boolean {
+  if (was.kind === "connection") {
+    return is.kind === "connection" && is.far.system === was.far.system;
+  }
+  return was.kind !== "unknown" || is.kind === "unknown" || is.kind === "connection";
 }

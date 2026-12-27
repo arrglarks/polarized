@@ -145,6 +145,7 @@ sharedTest("a conflicting claim is shown on the row and resolved", "conflicting-
   // The question takes Keep's place (#337).
   assert.match(await row.getText(), /Conflict: leads to J\d+ or J\d+\?/);
   assert.equal(await (await row.$('input[placeholder="Leads to"]')).isExisting(), false, "it offers Leads to");
+  assert.doesNotMatch(await row.getText(), /This side|Far side|hole type/i, "it has a wormhole's fields");
   const question = await row.$(".ask[role=group]");
   await question.waitForDisplayed({ timeoutMsg: "the losing founding claim showed no removal question" });
   assert.match(await question.getText(), /Point ABC-123 at J214534\?/);

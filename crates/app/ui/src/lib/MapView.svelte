@@ -644,7 +644,7 @@
         {eveScout}
         {nameOf}
         onClaim={(system, sigId) => openPanel.claimOnOpen(system, sigId)}
-        onSelectSystem={(system) => openPanel.followConnection(system)}
+        onSelectSystem={(system) => openPanel.follow(system)}
         onClose={() => openPanel.close()}
         {onError}
         bind:this={panel}
@@ -675,6 +675,7 @@
         onClose={() => openPanel.close()}
         {onError}
         onOutline={(o) => (outline = o)}
+        onSelectSystem={(system) => openPanel.follow(system)}
         bind:editing={openPanel.editing}
         bind:this={panel}
         fallback={panelFallback}
