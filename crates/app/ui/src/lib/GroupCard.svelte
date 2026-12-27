@@ -7,6 +7,7 @@
   // and 64px stays sharp enough when the map is zoomed in.
   import dog from "../assets/eve-scout-dog-64.png";
   import EveScoutBadge from "./EveScoutBadge.svelte";
+  import ExitTags from "./ExitTags.svelte";
   import KillStrip from "./KillStrip.svelte";
   import { SHOW_EVE_SCOUT_LOGO } from "./eveScout";
   import { countsText } from "./folding";
@@ -31,6 +32,7 @@
   </div>
   {#if data.kills}<KillStrip kills={data.kills} />{/if}
 </div>
+<ExitTags exits={data.exits} />
 <Handle type="source" position={sourcePosition ?? Position.Right} />
 
 <style>
