@@ -76,6 +76,12 @@ export const commands = {
 	setKillNotification: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_notification", { on }, options),
 	/**  Chooses whether routes are shorter, safer or less secure (#620). */
 	setRoutePreference: (preference: RoutePreference, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_route_preference", { preference }, options),
+	/**  Chooses which connections near their end of life routes count on (#621). */
+	setRouteEol: (eol: RouteEol, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_route_eol", { eol }, options),
+	/**  Chooses which connections low on mass routes count on (#621). */
+	setRouteMass: (mass: RouteMass, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_route_mass", { mass }, options),
+	/**  Chooses the smallest hole routes may go through (#621). */
+	setSmallestRouteHole: (smallest: SmallestHole, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_smallest_route_hole", { smallest }, options),
 	/**
 	 *  Chooses whether jumps are mapped from EVE's logs (#541). On a Mac it asks
 	 *  for the logs folder first if none is chosen. Returns whether the logs are
@@ -2284,6 +2290,23 @@ export type RouteEntry = { kind: "Gate" } | {
 	kind: "Connection",
 } & RouteConnection;
 
+/**
+ *  Which connections near their end of life routes count on. The others are
+ *  doubtful.
+ */
+export type RouteEol = "None" | 
+/**  Those at EOL 4h. */
+"Eol4h" | 
+/**  Those at EOL 1h too. */
+"Eol1h";
+
+/**  Which connections low on mass routes count on. The others are doubtful. */
+export type RouteMass = "None" | 
+/**  Those with reduced mass. */
+"Reduced" | 
+/**  Those with critical mass too. */
+"Critical";
+
 /**  Something to know before flying a [`FullRoute`]. */
 export type RouteNote = 
 /**
@@ -2314,6 +2337,9 @@ export type RoutePreference =
 export type RouteSettings = {
 	/**  As [`Destinations::preference`], which is the one its counts are for. */
 	preference: RoutePreference,
+	eol: RouteEol,
+	mass: RouteMass,
+	smallest_hole: SmallestHole,
 };
 
 /**  The kind of space a system on a route is in. */
@@ -2476,6 +2502,14 @@ export type SignaturePrompt = {
  *  `M`, `L` or `XL`.
  */
 export type Size = "S" | "M" | "L" | "XL";
+
+/**
+ *  The smallest hole routes may go through. A connection known to be smaller
+ *  is never used, and one of unknown size is doubtful.
+ */
+export type SmallestHole = 
+/**  Size plays no part, known or not. */
+"Any" | "M" | "L" | "XL";
 
 /**  A static wormhole of a system. */
 export type Static = {

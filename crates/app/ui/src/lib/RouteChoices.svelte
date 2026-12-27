@@ -3,7 +3,7 @@
   // L13).
   import { pickAtOnce } from "./atOnce";
   import { commands, type RouteSettings } from "./bindings";
-  import { PREFERENCE } from "./routeSettings";
+  import { EOL, MASS, PREFERENCE, SMALLEST_HOLE } from "./routeSettings";
   import SettingChoice from "./SettingChoice.svelte";
 
   let {
@@ -21,5 +21,26 @@
     setting: PREFERENCE,
     value: routes.preference,
     pick: (to) => pickAtOnce(to, routes.preference, commands.setRoutePreference, onError),
+  }}
+/>
+<SettingChoice
+  choice={{
+    setting: EOL,
+    value: routes.eol,
+    pick: (to) => pickAtOnce(to, routes.eol, commands.setRouteEol, onError),
+  }}
+/>
+<SettingChoice
+  choice={{
+    setting: MASS,
+    value: routes.mass,
+    pick: (to) => pickAtOnce(to, routes.mass, commands.setRouteMass, onError),
+  }}
+/>
+<SettingChoice
+  choice={{
+    setting: SMALLEST_HOLE,
+    value: routes.smallest_hole,
+    pick: (to) => pickAtOnce(to, routes.smallest_hole, commands.setSmallestRouteHole, onError),
   }}
 />
