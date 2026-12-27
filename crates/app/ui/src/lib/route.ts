@@ -26,10 +26,10 @@ export function ribbonText(
   const to = line.system_name;
   if (start === null) return { title: to, says: startText({ start }) ?? "" };
   if (line.is_start) return { title: to, says: "you are here" };
-  const jumps = doubtful ? line.doubtful : line.main;
+  const counts = doubtful ? line.doubtful : line.main;
   return {
     title: `${start.system_name} → ${to}`,
-    says: jumps === null ? "no route" : routeText({ jumps, doubtful }),
+    says: counts === null ? "no route" : routeText({ counts, doubtful }),
   };
 }
 
@@ -38,8 +38,8 @@ export function switchText(other: OtherRoute): string {
   return `Show ${routeText(other)}${other.doubtful ? "" : " without a doubtful connection"}`;
 }
 
-function routeText({ jumps, doubtful }: OtherRoute): string {
-  return plural(jumps.jumps, "jump") + (doubtful ? " through a doubtful connection" : "");
+function routeText({ counts, doubtful }: OtherRoute): string {
+  return plural(counts.jumps, "jump") + (doubtful ? " through a doubtful connection" : "");
 }
 
 /** What a square says of its system (B3): its name, security or class, and

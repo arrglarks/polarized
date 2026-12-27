@@ -113,10 +113,10 @@ describe("the ribbon", () => {
   });
 
   it("offers the other route by its jumps", () => {
-    expect(switchText({ jumps: jumps(1), doubtful: true })).toBe(
+    expect(switchText({ counts: jumps(1), doubtful: true })).toBe(
       "Show 1 jump through a doubtful connection",
     );
-    expect(switchText({ jumps: jumps(11), doubtful: false })).toBe(
+    expect(switchText({ counts: jumps(11), doubtful: false })).toBe(
       "Show 11 jumps without a doubtful connection",
     );
   });

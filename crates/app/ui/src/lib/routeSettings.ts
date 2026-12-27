@@ -5,10 +5,10 @@ import type { RouteEol, RouteMass, RoutePreference, SmallestHole } from "./bindi
 import type { ChoiceSetting } from "./choice.svelte";
 
 /** What Settings shows of a setting that Rust keeps. */
-type Shown<T extends string> = Pick<ChoiceSetting<T>, "label" | "options">;
+type KeptSetting<T extends string> = Pick<ChoiceSetting<T>, "label" | "options">;
 
 /** In the order the link in the Destinations box's heading takes them. */
-export const PREFERENCE: Shown<RoutePreference> = {
+export const PREFERENCE: KeptSetting<RoutePreference> = {
   label: "Routes",
   options: [
     { value: "Shorter", label: "Shorter" },
@@ -17,7 +17,7 @@ export const PREFERENCE: Shown<RoutePreference> = {
   ],
 };
 
-export const EOL: Shown<RouteEol> = {
+export const EOL: KeptSetting<RouteEol> = {
   label: "Routes use end-of-life connections",
   options: [
     { value: "None", label: "None" },
@@ -26,7 +26,7 @@ export const EOL: Shown<RouteEol> = {
   ],
 };
 
-export const MASS: Shown<RouteMass> = {
+export const MASS: KeptSetting<RouteMass> = {
   label: "Routes use low-mass connections",
   options: [
     { value: "None", label: "None" },
@@ -35,7 +35,7 @@ export const MASS: Shown<RouteMass> = {
   ],
 };
 
-export const SMALLEST_HOLE: Shown<SmallestHole> = {
+export const SMALLEST_HOLE: KeptSetting<SmallestHole> = {
   label: "Smallest hole for routes",
   options: [
     { value: "Any", label: "Any" },

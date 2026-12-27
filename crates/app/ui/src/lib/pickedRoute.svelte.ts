@@ -1,7 +1,7 @@
 // The picked destination's route as this screen shows it (spec #614 §7):
 // which of its two routes, and the system pointed at. Rust keeps the pick and
-// pushes its routes; the rest is this screen's own. The ribbon draws it, and
-// the map can read the same from here.
+// pushes its routes; the rest is this screen's own. The ribbon and the map both
+// draw it.
 import type { Destination, Destinations, FullRoute, RouteCounts, RouteSystem } from "./bindings";
 
 export interface RouteHost {
@@ -14,7 +14,7 @@ export interface RouteHost {
 
 /** The route to switch to. */
 export interface OtherRoute {
-  jumps: RouteCounts;
+  counts: RouteCounts;
   doubtful: boolean;
 }
 
@@ -56,8 +56,8 @@ export class PickedRoute {
     const line = this.line;
     if (!line?.main || !line.doubtful) return null;
     return this.doubtful
-      ? { jumps: line.main, doubtful: false }
-      : { jumps: line.doubtful, doubtful: true };
+      ? { counts: line.main, doubtful: false }
+      : { counts: line.doubtful, doubtful: true };
   }
 
   /** The system on the route shown that is hovered, or else has focus. */

@@ -77,10 +77,10 @@ describe("the picked route", () => {
   test("it switches to the doubtful route and back", () => {
     const { picked, push } = setUp();
     push(AMARR);
-    expect(picked.other).toEqual({ jumps: counts(DOUBTFUL), doubtful: true });
+    expect(picked.other).toEqual({ counts: counts(DOUBTFUL), doubtful: true });
     picked.switch();
     expect([picked.shown, picked.doubtful]).toEqual([DOUBTFUL, true]);
-    expect(picked.other).toEqual({ jumps: counts(MAIN), doubtful: false });
+    expect(picked.other).toEqual({ counts: counts(MAIN), doubtful: false });
     picked.switch();
     expect([picked.shown, picked.doubtful]).toEqual([MAIN, false]);
   });

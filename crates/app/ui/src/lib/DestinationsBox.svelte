@@ -2,7 +2,7 @@
   // The Destinations list (spec #614 §6): how far each destination is from
   // where the routes start, and beside it the picked one's route (§7). It is
   // part of the main view, so Esc doesn't close it (B8). Its heading folds it
-  // to one line (L1), and the route goes with the list. MapView places the
+  // to one line (L1), and the route goes with the list. MapCorners places the
   // two over the map, among the notifications and the fold buttons; what is
   // too long for its place scrolls, and the heading stays.
   import { tick } from "svelte";
@@ -72,7 +72,7 @@
   const ribbonShown = $derived(picked !== null && !destinationsState.folded);
 
   // How high what stays and what scrolls would be, for the least height that
-  // MapView leaves the box.
+  // MapCorners leaves the box.
   let headHeight = $state(0);
   let bodyHeight = $state(0);
 
@@ -217,7 +217,7 @@
 </div>
 
 <style>
-  /* Each has its own place in MapView's grid. */
+  /* Each has its own place in MapCorners' grid. */
   .places {
     display: contents;
   }
