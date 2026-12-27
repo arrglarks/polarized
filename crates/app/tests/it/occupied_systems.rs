@@ -199,8 +199,14 @@ async fn being_in_a_system_writes_nothing_and_any_edit_there_adds_it() {
     let labelled =
         |v: &MapView| card(v, J105443).is_some_and(|c| c.label.as_deref() == Some("Staging"));
     pushed(a, "the label in A", labelled).await;
+    b.pin_system(pair.map.clone(), J105443).await.unwrap();
+    pushed(b, "the pin in B", |v| {
+        card(v, J105443).is_some_and(|c| c.pinned)
+    })
+    .await;
     b.unpin_system(pair.map.clone(), J105443).await.unwrap();
-    pushed(b, "the card still in B", labelled).await;
+    let unpinned = |v: &MapView| labelled(v) && card(v, J105443).is_some_and(|c| !c.pinned);
+    pushed(b, "the card still in B", unpinned).await;
     pair.shutdown().await;
 }
 
@@ -230,15 +236,20 @@ async fn an_occupied_system_keeps_its_card_when_it_is_removed_and_an_edit_restor
     assert_eq!(shown.selected, Some(J105443), "it hasn't left the view");
     pushed(b, "the card alone in B", alone).await;
 
-    // An edit of what the removed system still has. Restored, it stays on
-    // the view once the character has left: its removed connection still
-    // counts, as for any system left alone.
-    let kind = a.set_signature_name(map.clone(), J105443, "DEF-456".into(), Some("Gas".into()));
-    kind.await.unwrap();
-    pair.set_online(ARR, false).await;
+    // An edit of what the removed system still has. Only a system that isn't
+    // removed can be.
+    let rename = a.set_signature_name(map.clone(), J105443, "DEF-456".into(), Some("Gas".into()));
+    rename.await.unwrap();
     let restored = |v: &MapView| card(v, J105443).is_some_and(|c| c.can_remove);
     pushed(a, "the restored system in A", restored).await;
     pushed(b, "the restored system in B", restored).await;
+
+    // Removed by itself, it keeps its card and the selection again.
+    a.remove_system(map.clone(), J105443).await.unwrap();
+    let removed = |v: &MapView| card(v, J105443).is_some_and(|c| !c.can_remove);
+    let shown = pushed(a, "the removed system in A", removed).await;
+    assert_eq!(shown.selected, Some(J105443));
+    pushed(b, "the removed system in B", removed).await;
     pair.shutdown().await;
 }
 

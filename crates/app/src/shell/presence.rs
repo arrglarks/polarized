@@ -183,13 +183,25 @@ impl<S: Sink> Shared<S> {
         map_view::on_view(map, &self.present(model, member, Some(map)), system)
     }
 
+    /// Whether an online character keeps `system` on the view of `member`'s
+    /// map, `map`, whatever the map says of it (#607).
+    pub(super) fn gives_card(
+        &self,
+        model: &Model,
+        member: &Member,
+        map: Option<&MapState>,
+        system: SystemId,
+    ) -> bool {
+        map_view::gives_card(&self.present(model, member, map), system)
+    }
+
     /// `member`, for an edit in `system` itself. If an online character
     /// keeps that system on the view, the map may not have it: the edit then
     /// adds it or restores it (#607).
     pub(super) fn editing_in(&self, member: &Member, system: SystemId) -> Member {
         let model = self.model();
         let map = model.maps.get(&member.map_id());
-        if map_view::gives_card(&self.present(&model, member, map), system) {
+        if self.gives_card(&model, member, map, system) {
             member.adding(system, now())
         } else {
             member.clone()
@@ -233,6 +245,19 @@ impl Model {
             heard.presence.solar_system_id = Some(held.from.0);
         }
         Some(heard)
+    }
+
+    /// Whether our character `id` is [playing](Heard::is_playing) in
+    /// `system`, as `member`'s map, `map`, shows it.
+    pub(super) fn is_in(
+        &self,
+        member: &Member,
+        map: Option<&MapState>,
+        id: u64,
+        system: SystemId,
+    ) -> bool {
+        self.our_systems(member, map)
+            .any(|there| there == (id, system))
     }
 
     /// Where each of our characters that are switched on for `member`'s map,

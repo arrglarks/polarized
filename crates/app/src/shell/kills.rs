@@ -244,7 +244,7 @@ impl<S: Sink> Shared<S> {
             .filter(|(_, presence)| presence.online)
             .filter_map(|(c, presence)| Some((c.id, SystemId(presence.solar_system_id?))));
         let mut in_range = kill_warnings::in_range(state, characters, settings.warning_range);
-        // The system of a character that isn't on the map isn't either.
+        // A character can be in a system that isn't on the view.
         let present = self.present(model, &member, Some(state));
         in_range.retain(|system, _| map_view::on_view(state, &present, *system));
         kill_warnings::nearby(&in_range, member.kills().borrow().iter(), now)

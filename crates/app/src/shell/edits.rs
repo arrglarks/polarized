@@ -114,7 +114,7 @@ impl<S: Sink> Shell<S> {
         let id = member.map_id();
         let mut model = self.model();
         // Nothing but a character in it keeps a removed system on the view.
-        if !map_view::gives_card(&self.shared.present(&model, &member, Some(&before)), system) {
+        if !(self.shared).gives_card(&model, &member, Some(&before), system) {
             model.deselect(&member, &before, system);
         }
         let action = UndoAction::RemovedSystem { system: name };

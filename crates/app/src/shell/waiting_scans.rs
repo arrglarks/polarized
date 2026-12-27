@@ -133,10 +133,19 @@ impl<S: Sink> Shared<S> {
         self.wakes.scan_waits();
     }
 
+    /// Whether the character that `scan` waited for is in its system, which
+    /// has a card on the view of `member`'s map, `state`. Another character
+    /// there doesn't count: the scan may not be of that system at all.
+    fn shows_its_character(&self, scan: &WaitingScan, member: &Member, state: &MapState) -> bool {
+        let model = self.model();
+        model.is_in(member, Some(state), scan.character, scan.system)
+            && self.on_view(&model, member, state, scan.system)
+    }
+
     /// Lets every waiting scan go in whose system is on its map by now, or,
-    /// once its jump is over, has a character's card there (#607), in
-    /// the order they were pasted, and says why of those that never will.
-    /// The caller holds [`pasting`](Shared::pasting).
+    /// once its jump is over, has a card because its character is there
+    /// (#607), in the order they were pasted, and says why of those that
+    /// never will. The caller holds [`pasting`](Shared::pasting).
     pub(super) async fn release_scans(&self) {
         // From before the maps are read: a jump that was over by then has
         // reached the map, if it was mapped.
@@ -148,11 +157,9 @@ impl<S: Sink> Shared<S> {
             };
             let state = member.state().await;
             for scan in waiting.iter().filter(|scan| scan.map == map) {
-                // While the jump is held, only the map itself can have the
-                // system. Once it is over, a character in it counts too.
-                let may_go_in = state.as_ref().is_ok_and(|state| match scan.over {
-                    None => presence::is_on_map(state, scan.system),
-                    Some(_) => self.on_view(&self.model(), &member, state, scan.system),
+                let may_go_in = state.as_ref().is_ok_and(|state| {
+                    presence::is_on_map(state, scan.system)
+                        || scan.over.is_some() && self.shows_its_character(scan, &member, state)
                 });
                 let ignored = scan.over.as_ref().filter(|_| !may_go_in);
                 let still_waits = !may_go_in && ignored.is_none();

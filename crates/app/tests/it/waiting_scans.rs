@@ -277,6 +277,30 @@ async fn a_waiting_scan_goes_in_after_a_respawn_in_thera() {
     shell.shutdown().await;
 }
 
+/// Another character in Thera gives it a card, but the scan is Arr's (#607).
+#[tokio::test]
+async fn a_contradicted_scan_stays_out_of_a_system_another_character_is_in() {
+    let setup = Setup::new().await;
+    let time = &setup.time;
+    let (shell, home) = setup.arr_at_home().await;
+    time.log(ARR, "Thera");
+    time.run_to(&shell, 6).await;
+    ctrl_v(&shell, &home, J123555, SCAN).await;
+    time.start_log(BEE);
+    time.log(BEE, "Thera");
+    time.log_in(&shell, BEE, "Bee", THERA).await;
+    time.run_to(&shell, 12).await;
+    assert_eq!(sig_ids(&shell, THERA).await, Some(vec![]), "Bee's card");
+
+    time.run_to(&shell, 36).await;
+
+    let told = notices_reach(&shell, 2).await;
+    let reason = "EVE's servers say Arr isn't in Thera.";
+    assert_eq!(told[1..], [ignored(reason)]);
+    assert_eq!(sig_ids(&shell, THERA).await, Some(vec![]));
+    shell.shutdown().await;
+}
+
 /// S86 (P2): ESI names the old system until the jump is dropped, 30 s after
 /// it was read.
 #[tokio::test]

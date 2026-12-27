@@ -86,3 +86,7 @@ The commands are `set_log_reading(on)`, `choose_log_folder`, `use_default_log_fo
 ## Amendment: `maps` says whether this member may rename each map (#511)
 
 In a map with an owner key only the owner and the managers rename the map ([ADR 0018](0018-gated-maps-admit-characters-through-an-acl-signed-by-the-owner-and-managers.md)). So each map in `maps` carries `may_rename`. The Map menu shows the name as a field if it is true, and as text if not. It is in `maps` rather than `active_map_view` because the name is, and because the menu is there before the map has arrived. Every change to a map's signed snapshots already pushes `maps`, so a role that changes shows at once. `rename_map` is refused with `InvalidArgument` when `may_rename` is false.
+
+## Amendment: an online character can put a system on the view (#607)
+
+`active_map_view` is no longer built from the map alone. A J-space system with an online character in it has a card even if the map doesn't have the system or it is removed ([ADR 0011](0011-cascade-removal-hides-its-subtree.md)). So the view is pushed again when such a character comes or goes, and `kills` follows every member's characters, not only our own. `select_system` and the edits in a system accept one that only has such a card, and the first edit adds it to the map.

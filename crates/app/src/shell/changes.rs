@@ -119,7 +119,10 @@ pub(super) enum RosterChange {
 #[derive(Default)]
 pub(super) struct Wakes {
     view: Notify,
-    /// The view pusher was woken, and hasn't read the model since.
+    /// The view pusher was woken, and hasn't read the model since. The
+    /// presence pusher then doesn't wake it for the same change, which would
+    /// push the view twice. It may be false while a view is coming, at the
+    /// cost of such a second push, but never true while none is.
     view_coming: AtomicBool,
     presence: Notify,
     presence_at_once: Notify,

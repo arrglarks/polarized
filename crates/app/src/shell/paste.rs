@@ -24,7 +24,7 @@ impl<S: Sink> Shell<S> {
         let mut model = self.model();
         if let Some(system) = system
             && !state.systems.contains_key(&system)
-            && !map_view::gives_card(&self.shared.present(&model, &member, Some(&state)), system)
+            && !(self.shared).gives_card(&model, &member, Some(&state), system)
         {
             return Err(not_on_map(system));
         }

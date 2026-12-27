@@ -56,7 +56,7 @@ pub(crate) fn build(
                 card.pinned = s.pinned && s.removed_at.is_none();
             }
             card.home = homes.contains(&id);
-            card.can_remove = stands_alone(state, id) && !gives_card(present, id);
+            card.can_remove = stands_alone(state, id);
             card.signatures = state
                 .signatures
                 .values()
@@ -1269,18 +1269,6 @@ mod tests {
         assert_eq!(card.label.as_deref(), Some("Staging"));
         assert!(!card.pinned, "the pin doesn't keep it");
         assert!(!card.can_remove, "it already is removed");
-    }
-
-    #[test]
-    fn a_system_left_alone_can_not_be_removed_while_a_character_keeps_its_card() {
-        let mut doc = chain();
-        doc.mark_connection_removed(id(A, B), T).unwrap();
-        doc.mark_connection_removed(id(B, C), T).unwrap();
-        for (present, can_remove) in [(vec![], true), (vec![B], false)] {
-            let v = view_with(&doc, None, None, &present);
-            let card = v.systems.iter().find(|s| s.id == B.0).unwrap();
-            assert_eq!(card.can_remove, can_remove);
-        }
     }
 
     #[test]

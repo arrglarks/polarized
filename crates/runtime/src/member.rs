@@ -1146,7 +1146,7 @@ impl Member {
     /// edit made through it first adds `system`, with `at` as its
     /// `added_at`, or restores it if it is removed (ADR 0011), in the same
     /// commit. One that changes nothing else adds nothing (see
-    /// [`MapDocument::adding`]).
+    /// [`MapDocument::adding`]), except a [scan](Member::apply_scan).
     ///
     /// Only for edits in a system itself: its label, notes and signatures.
     pub fn adding(&self, system: SystemId, at: Timestamp) -> Self {
@@ -1679,16 +1679,23 @@ impl Member {
     /// (a known group or name is never blanked). Known signatures that aren't
     /// in the paste are only returned in [`ScanApplied::missing`]: removing
     /// them is the caller's decision. A paste with no usable line changes
-    /// nothing and comes back as [`UnusableScan`].
+    /// nothing and comes back as [`UnusableScan`]. Any other counts as an
+    /// edit for [`Member::adding`], even if it finds nothing new.
     pub async fn apply_scan(
         &self,
         system: SystemId,
         text: String,
         at: Timestamp,
     ) -> Result<Result<ScanApplied, UnusableScan>, MemberError> {
-        self.edit(move |doc| {
-            let state = read(doc)?;
-            if !state.systems.contains_key(&system) {
+        // It adds the system itself: `edit` would take that back after a
+        // scan that writes nothing.
+        let adds = self.adds.filter(|(added, _)| *added == system);
+        let member = Self {
+            adds: None,
+            ..self.clone()
+        };
+        let apply = move |doc: &mut MapDocument| {
+            if adds.is_none() && !read(doc)?.systems.contains_key(&system) {
                 return Err(EditError::UnknownSystem(system));
             }
             let scan = parse_scan(&text);
@@ -1697,6 +1704,10 @@ impl Member {
                     skipped: scan.skipped,
                 }));
             }
+            if let Some((_, added_at)) = adds {
+                doc.add_system(system, added_at)?;
+            }
+            let state = read(doc)?;
             let existing: Vec<Signature> = state
                 .signatures
                 .into_values()
@@ -1728,8 +1739,8 @@ impl Member {
                 updated: ids(diff.updated),
                 missing: diff.missing,
             }))
-        })
-        .await
+        };
+        member.edit(apply).await
     }
 
     pub(crate) async fn edit<T: Send + 'static>(

@@ -1463,7 +1463,7 @@ pub struct PresenceEntry {
 }
 
 /// Topic `active_map_view`: the active map's whole view model, rebuilt from
-/// the map on every change. Everything shown is already resolved through
+/// the map, and from who is where, on every change. Everything shown is already resolved through
 /// static data, so the UI holds none. Changes are combined: the first in a
 /// burst is pushed at once and the rest within 100 ms go out as one push.
 #[derive(Debug, Clone, PartialEq, Serialize, Type, Event)]
@@ -1769,9 +1769,9 @@ pub struct SystemCard {
     /// view shows at it is imported, and it isn't a home, a pin or a hub.
     /// Dimmed with the imports (spec #131 §12.2).
     pub import_only: bool,
-    /// Whether `remove_system` takes it off the view: it isn't a home or
-    /// pinned, no connection at it is shown (#582), and no online character
-    /// keeps it there (#607).
+    /// Whether `remove_system` can remove it: it is on the map, isn't a home
+    /// or pinned, and no connection at it is shown (#582). An online
+    /// character in it keeps its card even then (#607).
     pub can_remove: bool,
     /// The system's signatures, ordered by sig ID.
     pub signatures: Vec<SignatureLine>,

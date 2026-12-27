@@ -213,6 +213,17 @@ async fn an_edit_in_a_system_that_is_not_on_the_map_can_add_it_in_the_same_commi
     assert_eq!(state.systems[&A].added_at, Timestamp(5));
     assert_eq!(state.systems[&A].label.as_deref(), Some("Staging"));
     assert_eq!(state.signatures.len(), 1);
+
+    // By a scan too, even one that finds nothing new.
+    member.remove_system(A, Timestamp(8)).await.unwrap();
+    let applied = (member.adding(A, Timestamp(9)))
+        .apply_scan(A, scan.into(), Timestamp(9))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((applied.added, applied.updated), (vec![], vec![]));
+    let state = member.state().await.unwrap();
+    assert_eq!(state.systems[&A].removed_at, None);
     installation.shutdown().await.unwrap();
 }
 
